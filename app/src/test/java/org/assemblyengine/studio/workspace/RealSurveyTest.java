@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.ActionEvent;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.FileVisitResult;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import javax.swing.AbstractButton;
+import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
@@ -60,12 +62,12 @@ class RealSurveyTest {
 
       run(view, "survey-box");
       awaitState(() -> view.toolsForTest().session().hostDraft() != null, "the box drawing", 90);
-      // By the keyboard: each corner and the height typed, then Enter on the finished box.
+      // By the keyboard: the first corner typed as coordinates, then the width, the length and the
+      // height typed on the canvas, the last of which finishes the box.
       type(view, "2, 4, 4");
-      type(view, "8, 4, 8");
-      type(view, "7");
-      awaitState(() -> view.unavailableReason("tools.commit") == null, "the finished box", 90);
-      SwingUtilities.invokeAndWait(() -> view.run("tools.commit"));
+      measure(view, "7");
+      measure(view, "5");
+      measure(view, "4");
       start(view, "Run Copy Style", "7 × 4 × 5 blocks");
       awaitState(() -> view.unavailableReason("proposal.accept") == null, "the review", 90);
       assertEquals(before, files(open), "a review writes nothing");
@@ -134,6 +136,32 @@ class RealSurveyTest {
     if (root instanceof Container container)
       for (var child : container.getComponents()) {
         var found = coordinateField(child);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  /// The canvas's own keys for a measurement: its digits, then Enter.
+  private static void measure(WorkspaceView view, String digits) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var canvas = measuring(view);
+      assertNotNull(canvas);
+      for (char digit : digits.toCharArray()) press(canvas, "measurement.type." + (int) digit);
+      press(canvas, "measurement.accept");
+    });
+  }
+
+  private static void press(JComponent canvas, String key) {
+    var action = canvas.getActionMap().get(key);
+    action.actionPerformed(new ActionEvent(canvas, ActionEvent.ACTION_PERFORMED, key));
+  }
+
+  private static JComponent measuring(Component root) {
+    if (root instanceof JComponent component
+        && component.getActionMap().get("measurement.accept") != null) return component;
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = measuring(child);
         if (found != null) return found;
       }
     return null;
