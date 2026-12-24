@@ -8,10 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.GraphicsEnvironment;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.nio.file.Path;
@@ -25,6 +27,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.JButton;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
 import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -360,6 +364,43 @@ class ToolGestureEditorsTest {
       assertTrue(note.isVisible());
     });
     ReviewScreenshotTest.shoot("tool-range-lines", theme, editor[0], editor[0].getPreferredSize());
+  }
+
+  // Plant: changing the note without fitting the sheet again leaves the note no room in it.
+  @Test
+  void rangeSheetGrowsToShowTheRangeLineNote() throws Exception {
+    assumeFalse(GraphicsEnvironment.isHeadless(), "needs a display");
+    var state = state("ranges", "range-fraction-decimal");
+    var frame = new AtomicReference<JFrame>();
+    var sheet = new AtomicReference<JDialog>();
+    var editor = new AtomicReference<ToolRangeEditor>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        var owner = new JFrame("Owner");
+        owner.setBounds(120, 120, 900, 640);
+        owner.setVisible(true);
+        frame.set(owner);
+        editor.set(
+            new ToolRangeEditor(
+                state.ranges(), List.of(), "", context(new ArrayList<>()), () -> {}));
+        sheet.set(editor.get().show(owner, "Edit tool range"));
+      });
+      awaitState(() -> sheet.get().isShowing(), "the sheet to show");
+      var before = onEdt(() -> sheet.get().getHeight());
+
+      SwingUtilities.invokeAndWait(() -> editor.get().states(state.ranges(), List.of("height")));
+      awaitState(
+          () ->
+              sheet.get().getHeight() > before
+                  && editor.get().getHeight() == editor.get().getPreferredSize().height,
+          "the sheet to grow for the note");
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        if (sheet.get() != null) sheet.get().dispose();
+        if (frame.get() != null) frame.get().dispose();
+      });
+    }
   }
 
   @Test
