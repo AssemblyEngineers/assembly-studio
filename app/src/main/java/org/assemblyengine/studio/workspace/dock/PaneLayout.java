@@ -167,7 +167,7 @@ public record PaneLayout(
     }
 
     /// These sizes, with each size named in `chosen` taken from `choices`.
-    Sizes with(Set<Size> chosen, Sizes choices) {
+    public Sizes with(Set<Size> chosen, Sizes choices) {
       return new Sizes(
           chosen.contains(Size.LEFT) ? choices.left : left,
           chosen.contains(Size.RIGHT) ? choices.right : right,

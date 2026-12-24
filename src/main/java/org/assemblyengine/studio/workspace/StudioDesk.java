@@ -31,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
@@ -70,6 +71,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.dock.DividerGrip;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.DrawerFocus;
@@ -142,8 +144,12 @@ public final class StudioDesk extends StudioPanel
   private boolean automatic = true, previewOpen = true, previewOnly;
   private VisiblePanes shown;
   private Runnable arranged = () -> {};
-  private Map<String, Object> beforeInspect;
+  private Inspected beforeInspect;
   private long revision;
+  private final DeskChoices choices = new DeskChoices();
+  private final DividerGrip grip = new DividerGrip(() -> {});
+  private boolean resizing;
+  private Runnable afterResize = () -> {};
   private PaneLayout.Sizes saved = PaneLayout.Sizes.defaults();
   // The profile panel comes and goes with the module that supplies it, which loads after the
   // arrangement is restored. Where it was waits here until it is back.
@@ -153,6 +159,21 @@ public final class StudioDesk extends StudioPanel
   ///
   /// @param bounds where its floating window was, or null when that is not known
   private record Place(PaneRegion region, boolean front, boolean floating, Rectangle bounds) {}
+
+  /// The arrangement that returning from a plan or Inspector beside the preview goes back to, and
+  /// what had been chosen by then.
+  private record Inspected(Map<String, Object> fields, Set<String> chosen) {
+    /// The same, for a remembered arrangement that was read in the meantime.
+    Inspected over(Map<String, Object> remembered) {
+      var merged = DeskChoices.over(remembered, fields, chosen);
+      // A reopened site docks what floated, so going back opens no window on its own.
+      merged.put("floating", fields.get("floating"));
+      // A remembered arrangement with no pin leaves the Inspector where the width put it.
+      if (merged.get("pinned") == null && !chosen.contains("pinned"))
+        merged.put("pinned", fields.get("pinned"));
+      return new Inspected(merged, chosen);
+    }
+  }
 
   StudioDesk(PaneRegistry registry, WorkspaceView owner) {
     this(registry, owner, BackgroundRead.readers());
@@ -413,7 +434,24 @@ public final class StudioDesk extends StudioPanel
           else if (by == MouseEvent.MOUSE_RELEASED) revalidate();
         });
     split.putClientProperty(Splitter.DEFAULT_LOCATION, (Runnable) () -> resetDivider(split));
-    split.putClientProperty(PaneResize.READ, (Supplier<Runnable>) () -> read(split));
+    split.putClientProperty(
+        PaneResize.READ,
+        (Supplier<Runnable>)
+            () -> {
+              var record = read(split);
+              return () -> {
+                choices.add(sizeField(split));
+                record.run();
+              };
+            });
+    // The listener above records a drag as it goes, so only one brought back needs anything.
+    grip.watch(split, new DividerGrip.Drag(this::snapshot, () -> {}, () -> {}));
+  }
+
+  private String sizeField(Splitter split) {
+    if (split == body) return "left";
+    if (split == tools) return "right";
+    return split == pair ? "editor" : "drawer";
   }
 
   /// The id of the pointer event on the split's divider that is moving it, or 0. Swing also moves
@@ -438,6 +476,7 @@ public final class StudioDesk extends StudioPanel
             split == tools ? fresh.right() : saved.right(),
             split == pair ? fresh.editor() : saved.editor(),
             split == work ? fresh.bottom() : saved.bottom());
+    choices.add(sizeField(split));
     revision++;
     revalidate();
   }
@@ -906,8 +945,25 @@ public final class StudioDesk extends StudioPanel
     }
   }
 
+  /// Runs what a person asked for, and keeps the fields it changed over a remembered arrangement
+  /// that is still being read.
+  private void choosing(Runnable change) {
+    var before = snapshot(false);
+    change.run();
+    choices.note(before, snapshot(false));
+  }
+
   @Override
   public void showPane(String id) {
+    choosing(() -> bringForward(id));
+  }
+
+  @Override
+  public void refocusPane(String id) {
+    choices.ignoring(() -> focusPane(id));
+  }
+
+  private void bringForward(String id) {
     var pane = registry.find(id);
     if (pane == null) return;
     revision++;
@@ -981,13 +1037,15 @@ public final class StudioDesk extends StudioPanel
   public void closePane(String id) {
     var spec = registry.find(id);
     if (spec == null || !spec.closable()) return;
-    revision++;
-    forgetFront(region(spec));
-    clearSlot(id);
-    unfloat(id);
-    closed.remove(id);
-    closed.addFirst(id);
-    sync();
+    choosing(() -> {
+      revision++;
+      forgetFront(region(spec));
+      clearSlot(id);
+      unfloat(id);
+      closed.remove(id);
+      closed.addFirst(id);
+      sync();
+    });
   }
 
   @Override
@@ -1087,6 +1145,8 @@ public final class StudioDesk extends StudioPanel
     if (!isOpen(id) || isFloating(id)) return;
     revision++;
     maximized = id;
+    // A pane given the whole window stays shown when a remembered arrangement would hide it.
+    choices.add(id.equals("view3d") ? "preview" : slot(region(registry.find(id))));
     sync();
   }
 
@@ -1104,9 +1164,11 @@ public final class StudioDesk extends StudioPanel
     else if (previewOnly) {
       previewOnly = false;
       if (beforeInspect != null) {
-        var snapshot = beforeInspect;
+        var back = beforeInspect;
         beforeInspect = null;
-        applySnapshot(snapshot, false);
+        applySnapshot(back.fields(), false);
+        // Going back undoes what inspecting chose, so those fields are not chosen either.
+        choices.keep(back.chosen());
       }
     } else if (output != null) {
       expanded = false;
@@ -1117,7 +1179,13 @@ public final class StudioDesk extends StudioPanel
   }
 
   private void inspect(String id) {
-    if (!previewOnly) beforeInspect = snapshot(false);
+    if (!previewOnly) beforeInspect = new Inspected(snapshot(false), choices.fields());
+    choosing(() -> placeBesidePreview(id));
+    // These make up the view asked for, also where one already stood as it wants it.
+    for (var field : List.of("active", "pinned", "output", "preview", "last")) choices.add(field);
+  }
+
+  private void placeBesidePreview(String id) {
     if (isFloating(id) || region(registry.find(id)) == PaneRegion.CENTER) dockPane(id);
     if (isFloating("view3d") || region(registry.find("view3d")) != PaneRegion.CENTER)
       dockPane("view3d");
@@ -1150,10 +1218,12 @@ public final class StudioDesk extends StudioPanel
   public void movePane(String id, PaneRegion target) {
     var pane = registry.find(id);
     if (pane == null || !pane.closable()) return;
-    clearSlot(id);
-    unfloat(id);
-    placePage(pane, target);
-    focusPane(id);
+    choosing(() -> {
+      clearSlot(id);
+      unfloat(id);
+      placePage(pane, target);
+      focusPane(id);
+    });
   }
 
   private void unfloat(String id) {
@@ -1178,6 +1248,11 @@ public final class StudioDesk extends StudioPanel
         || !pane.closable()
         || isFloating(id)
         || GraphicsEnvironment.isHeadless()) return;
+    choosing(() -> detach(pane, bounds, focus));
+  }
+
+  private void detach(PaneSpec pane, Rectangle bounds, boolean focus) {
+    var id = pane.id();
     revision++;
     var page = pages.get(id);
     var size = page.component().getSize();
@@ -1255,6 +1330,33 @@ public final class StudioDesk extends StudioPanel
   @Override
   public void paneResizeStarted() {
     revision++;
+    resizing = true;
+  }
+
+  @Override
+  public void paneResizeEnded() {
+    resizing = false;
+    var next = afterResize;
+    afterResize = () -> {};
+    whenDividersFree(next);
+  }
+
+  @Override
+  public void whenDividersFree(Runnable action) {
+    if (resizing) afterResize = action;
+    // A keyboard resize can start under a held divider, so ask again when the pointer lets go.
+    else if (grip.held()) grip.whenFree(() -> whenDividersFree(action));
+    else action.run();
+  }
+
+  @Override
+  public Runnable snapshot() {
+    var unchoose = choices.sizeSnapshot();
+    var sizes = saved;
+    return () -> {
+      saved = sizes;
+      unchoose.run();
+    };
   }
 
   @Override
@@ -1264,7 +1366,48 @@ public final class StudioDesk extends StudioPanel
 
   @Override
   public void applyLayout(LayoutStore.Layout layout) throws IOException {
-    applySnapshot(DeskLayouts.decode(layout), false);
+    open(DeskLayouts.decode(layout));
+  }
+
+  /// Puts an arrangement the person opened in place of the one here.
+  void open(Map<String, Object> fields) {
+    choices.chooseAll();
+    applySnapshot(fields, false);
+  }
+
+  DeskChoices choices() {
+    return choices;
+  }
+
+  /// Fills what the person has not chosen from the arrangement remembered for this site.
+  void takeRemembered(Map<String, Object> remembered) {
+    var chosen = choices.fields();
+    var focused = maximized;
+    if (beforeInspect != null) beforeInspect = beforeInspect.over(remembered);
+    quietly(() -> {
+      place(DeskChoices.over(remembered, snapshot(false), chosen), true, chosen);
+      maximized = focused;
+      for (var region : PaneRegion.values()) if (chosen.contains(slot(region))) forgetFront(region);
+      sync();
+      arranged.run();
+    });
+  }
+
+  /// Takes the shared pane sizes for each size the person has not given.
+  void takeShared(PaneLayout.Sizes shared) {
+    var chosen = choices.sizes();
+    quietly(() -> sizes(shared.with(chosen, saved)));
+  }
+
+  /// Restores what was remembered, which is neither a choice nor a reason to drop what a dialog for
+  /// a named layout is reading.
+  private void quietly(Runnable restore) {
+    long before = revision;
+    try {
+      choices.ignoring(restore);
+    } finally {
+      revision = before;
+    }
   }
 
   long revision() {
@@ -1332,7 +1475,16 @@ public final class StudioDesk extends StudioPanel
   }
 
   void applySnapshot(Map<String, Object> fields, boolean reopening) {
-    resetLayout();
+    arrangeByDefault();
+    place(fields, reopening, Set.of());
+    sync();
+    arranged.run();
+  }
+
+  /// Sets the desk as `fields` have it, over what is here.
+  ///
+  /// @param kept the fields the person chose, which a remembered floating pane must not displace
+  private void place(Map<String, Object> fields, boolean reopening, Set<String> kept) {
     restoreLocations(fields.get("locations"));
     automatic = Boolean.TRUE.equals(fields.get("automatic"));
     active = available(fields.get("active"), PaneRegion.LEFT, "site");
@@ -1357,18 +1509,19 @@ public final class StudioDesk extends StudioPanel
       for (var value : detached)
         if (value instanceof String id && registry.find(id) != null) {
           if (!reopening && isShowing()) floatPane(id);
-          else showPane(id);
+          else if (!isFloating(id) && !kept.contains(slot(region(registry.find(id))))) showPane(id);
         }
     if (registry.find(WorkspacePanes.PROFILE) == null) away = awayIn(fields, reopening);
-    sync();
-    arranged.run();
   }
 
   private void restoreLocations(Object value) {
     if (!(value instanceof Map<?, ?> locations)) return;
     // A saved key only places an already registered pane. Old kit hashes cannot identify a file.
     for (var pane : registry.panes()) {
-      if (!pane.closable() || !(locations.get(pane.id()) instanceof String name)) continue;
+      // A floating pane's page is in its window, which placing it would take it out of.
+      if (!pane.closable()
+          || isFloating(pane.id())
+          || !(locations.get(pane.id()) instanceof String name)) continue;
       try {
         placePage(pane, PaneRegion.valueOf(name));
       } catch (IllegalArgumentException ignored) {
@@ -1518,6 +1671,11 @@ public final class StudioDesk extends StudioPanel
 
   @Override
   public void resetLayout() {
+    choices.chooseAll();
+    arrangeByDefault();
+  }
+
+  private void arrangeByDefault() {
     saved = PaneLayout.Sizes.defaults();
     active = "site";
     output = null;
@@ -1574,7 +1732,9 @@ public final class StudioDesk extends StudioPanel
   }
 
   private void remember(Splitter split) {
+    var before = saved;
     read(split).run();
+    if (!saved.equals(before)) choices.add(sizeField(split));
   }
 
   /// Reads where the divider of `split` stands, and returns what records it.

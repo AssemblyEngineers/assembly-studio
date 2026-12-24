@@ -90,6 +90,7 @@ public final class WorkspaceLayout {
 
   private void resizeEnded() {
     resize = null;
+    dock.paneResizeEnded();
     var next = afterResize;
     afterResize = () -> {};
     next.run();
@@ -175,7 +176,7 @@ public final class WorkspaceLayout {
             spec.viewAction(),
             spec.component()));
     // A narrow fit leaves the existing task pane in front unless the Inspector had focus.
-    if (retainFocus) dock.focusPane(INSPECTOR);
+    if (retainFocus) dock.refocusPane(INSPECTOR);
   }
 
   public void close() {

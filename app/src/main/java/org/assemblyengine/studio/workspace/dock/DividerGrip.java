@@ -9,13 +9,13 @@ import javax.swing.plaf.basic.BasicSplitPaneUI;
 
 /// Follows the pointer's hold on a host's dividers, from a press to its release, so that nothing
 /// places a divider under the pointer.
-final class DividerGrip {
+public final class DividerGrip {
   private final Runnable letGo;
   private Component held;
   private Runnable waiting = () -> {};
 
   /// @param letGo runs each time a held divider is let go
-  DividerGrip(Runnable letGo) {
+  public DividerGrip(Runnable letGo) {
     this.letGo = letGo;
   }
 
@@ -25,15 +25,15 @@ final class DividerGrip {
   ///   brought back to where it was taken
   /// @param moved runs for each drag event that has the divider elsewhere
   /// @param left runs at the release of a divider the pointer moved
-  record Drag(Supplier<Runnable> press, Runnable moved, Runnable left) {}
+  public record Drag(Supplier<Runnable> press, Runnable moved, Runnable left) {}
 
   /// Watches the divider of `split`, and each new one that a theme switch or a move gives it.
-  void watch(JSplitPane split, Drag drag) {
+  public void watch(JSplitPane split, Drag drag) {
     listen(split, drag);
     split.addPropertyChangeListener("UI", event -> listen(split, drag));
   }
 
-  boolean held() {
+  public boolean held() {
     return held != null;
   }
 
@@ -42,7 +42,7 @@ final class DividerGrip {
   }
 
   /// Runs `action` now, or once the held divider is let go. One action waits at a time.
-  void whenFree(Runnable action) {
+  public void whenFree(Runnable action) {
     if (held == null) action.run();
     else waiting = action;
   }

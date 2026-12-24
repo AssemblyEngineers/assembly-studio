@@ -13,7 +13,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -32,13 +34,17 @@ import org.assemblyengine.studio.workspace.dock.PaneLayout;
 /// Owns the desktop arrangement, including its divider sizes. Shares the classic workspace's
 /// per-site key and write queue.
 final class DeskLayouts {
+  private static final Duration READ_LIMIT = Duration.ofSeconds(10);
+
   private final StudioDesk desk;
   private final LayoutStore base;
   private final Consumer<String> status;
   private final Executor readers;
   private long request;
-  private long openingRevision;
-  private boolean loadedLast;
+  // The remembered arrangement, or the shared sizes without one, has been read and taken.
+  private boolean loaded;
+  // The read ended with a file it could not use. One that ran out of time has not ended.
+  private boolean unreadable;
   private boolean disposed;
 
   DeskLayouts(StudioDesk desk, LayoutStore base, Consumer<String> status, Executor readers) {
@@ -95,7 +101,7 @@ final class DeskLayouts {
   private <T> void read(Callable<T> read, Consumer<T> use) {
     long ticket = ++request;
     long version = desk.revision();
-    new BackgroundRead<>(readers, Duration.ofSeconds(10), read)
+    new BackgroundRead<>(readers, READ_LIMIT, read)
         .result()
         .whenComplete((result, error) ->
             SwingUtilities.invokeLater(() -> {
@@ -105,16 +111,33 @@ final class DeskLayouts {
             }));
   }
 
+  /// Reads apart from [#read], whose answer is dropped once the desk changes: a person who changes
+  /// something while this read is out keeps that, and gets the rest as remembered.
   void reopen() {
     if (base.file() == null) return;
-    openingRevision = desk.revision();
+    desk.choices().clear();
     var last = file("last");
-    read(
+    Callable<Reopening> remembered =
         () ->
             last.exists()
                 ? new Reopening.Arrangement(decode(last.read()))
-                : new Reopening.SharedSizes(base.readRememberedSizes()),
-        this::applyReopening);
+                : new Reopening.SharedSizes(base.readRememberedSizes());
+    new BackgroundRead<>(readers, READ_LIMIT, remembered)
+        .result()
+        .whenComplete(
+            (saved, failure) -> SwingUtilities.invokeLater(() -> reopened(saved, failure)));
+  }
+
+  private void reopened(Reopening saved, Throwable failure) {
+    if (disposed) return;
+    if (failure == null) {
+      // Not under a held divider, which this would move.
+      desk.whenDividersFree(() -> applyReopening(saved));
+      return;
+    }
+    unreadable =
+        !(failure instanceof CompletionException && failure.getCause() instanceof TimeoutException);
+    if (!desk.choices().all()) status.accept("Studio couldn’t read the layout for this site.");
   }
 
   private sealed interface Reopening {
@@ -124,22 +147,26 @@ final class DeskLayouts {
   }
 
   private void applyReopening(Reopening saved) {
+    if (disposed) return;
     try {
-      switch (saved) {
-        case Reopening.Arrangement arrangement -> desk.applySnapshot(arrangement.fields(), true);
-        case Reopening.SharedSizes shared -> {
-          if (shared.sizes() != null) desk.sizes(shared.sizes());
+      // A reset or a named layout opened in the meantime replaced the whole arrangement.
+      if (!desk.choices().all())
+        switch (saved) {
+          case Reopening.Arrangement arrangement -> desk.takeRemembered(arrangement.fields());
+          case Reopening.SharedSizes shared -> {
+            if (shared.sizes() != null) desk.takeShared(shared.sizes());
+          }
         }
-      }
-      loadedLast = true;
+      loaded = true;
     } catch (IllegalArgumentException failure) {
+      unreadable = true;
       status.accept("Studio couldn’t restore that layout. Try Reset layout.");
     }
   }
 
   private void apply(LayoutStore.Layout data) {
     try {
-      desk.applySnapshot(decode(data), false);
+      desk.open(decode(data));
     } catch (IOException | IllegalArgumentException failure) {
       status.accept("Studio couldn’t restore that layout. Try Reset layout.");
     }
@@ -147,8 +174,9 @@ final class DeskLayouts {
 
   void close() {
     disposed = true;
-    // An untouched window may close before the read returns. Keep the prior arrangement intact.
-    if (base.file() != null && (loadedLast || desk.revision() != openingRevision))
+    // Until the read ends, the file may hold what the screen does not, so it stays. A file that
+    // cannot be used is replaced only by what the person has arranged since.
+    if (base.file() != null && (loaded || unreadable && desk.choices().any()))
       file("last").save(desk.captureLayout());
   }
 
