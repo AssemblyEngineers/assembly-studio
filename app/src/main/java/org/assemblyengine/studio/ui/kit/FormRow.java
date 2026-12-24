@@ -277,6 +277,11 @@ public final class FormRow extends StudioPanel {
   }
 
   private static void setWidthHint(Component component, int width) {
+    // Its line stands beside a mark, so it is narrower than the field.
+    if (component instanceof DataFileField file) {
+      file.setWidthHint(width);
+      return;
+    }
     if (component instanceof Prose prose) prose.setWidthHint(width);
     if (component instanceof Container container)
       for (var child : container.getComponents()) setWidthHint(child, width);

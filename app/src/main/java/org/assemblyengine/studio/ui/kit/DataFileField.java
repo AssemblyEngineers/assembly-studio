@@ -32,6 +32,7 @@ public final class DataFileField extends StudioPanel {
   private final JLabel mark = new JLabel();
   private final Prose note = Prose.small("", "text-secondary");
   private final String described;
+  private int widthHint;
 
   /// @param value the field, or a label when nothing can be edited
   /// @param label the setting's name, for the buttons' accessible names
@@ -123,6 +124,19 @@ public final class DataFileField extends StudioPanel {
     if (choose != null) choose.setName("choose-" + name);
   }
 
+  /// Takes the width the control will get, so the line's height is measured at the width it wraps
+  /// in.
+  void setWidthHint(int width) {
+    widthHint = width;
+    hintNote();
+  }
+
+  private void hintNote() {
+    if (widthHint <= 0) return;
+    int beside = mark.isVisible() ? mark.getPreferredSize().width + px("space-4") : 0;
+    note.setWidthHint(Math.max(1, widthHint - beside));
+  }
+
   /// Holds the list back while the form writes, since a choice made then would be dropped.
   public void writing(boolean writing) {
     if (choose != null) choose.setEnabled(!writing);
@@ -140,6 +154,7 @@ public final class DataFileField extends StudioPanel {
     note.getAccessibleContext().setAccessibleName(text);
     mark.setVisible(problem);
     status.setVisible(text != null);
+    hintNote();
     String help = described == null ? "" : described;
     value
         .getAccessibleContext()
