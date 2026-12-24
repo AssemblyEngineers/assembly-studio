@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
@@ -780,6 +781,13 @@ public interface LanguageServer extends AutoCloseable {
   /// The engine's latest pending solve count, when its status protocol supplies it.
   default OptionalInt pendingSolveCount() {
     return OptionalInt.empty();
+  }
+
+  /// The number of the latest compile when its findings and counts answer for the text open now and
+  /// no check of it is still out, else empty. A caller that compares two numbers learns whether an
+  /// answer is newer than the one it saw.
+  default OptionalLong answeredCompile() {
+    return OptionalLong.empty();
   }
 
   /// The findings of the recorded plan result. This transitional demo API does not identify a plan.

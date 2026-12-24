@@ -920,6 +920,18 @@ public final class LiveLanguageServer implements LanguageServer {
     return current == null ? java.util.OptionalInt.empty() : current.pendingSolves();
   }
 
+  @Override
+  public synchronized java.util.OptionalLong answeredCompile() {
+    var latest = status;
+    boolean answered =
+        latest != null
+            && (state == State.READY || state == State.PAUSED)
+            && !checkingDesign()
+            && inputs.matchesCompile(latest.context())
+            && statusCoversOpenText(statusVersions);
+    return answered ? java.util.OptionalLong.of(latest.compile()) : java.util.OptionalLong.empty();
+  }
+
   /// A compile that ended early leaves the retained elements stale until a later one publishes.
   ///
   /// The engine answers the queries the stopped process held before it announces the stop, so a
