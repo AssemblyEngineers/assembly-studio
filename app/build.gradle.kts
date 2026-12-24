@@ -157,6 +157,7 @@ fun Test.refuseSkippedTests(message: (Long) -> String) {
 val displayTests = listOf(
     "*ShellScreenshotTest",
     "*SolvePreviewWindowTest",
+    "*SolvePreviewListWindowTest",
     "*DockingHostTest",
     "*MutationPanelTest.frozenReviewTakesFocusOnCancel",
     "*DialogEditAcceleratorsTest",

@@ -9,15 +9,20 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.geom.RoundRectangle2D;
+import java.util.HashMap;
+import java.util.function.ToIntFunction;
 import javax.swing.AbstractAction;
 import javax.swing.AbstractButton;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.ScrollPaneConstants;
@@ -33,7 +38,7 @@ import org.assemblyengine.studio.ui.Ui;
 
 /// The surface of [SolvePreview]: what will be solved, the exact command and the two answers.
 final class SolvePreviewCard extends StudioPanel {
-  private final javax.swing.JLabel title = Ui.title("");
+  private final JLabel title = Ui.title("");
   private final Prose note = Prose.small("", "text-secondary");
   private final Listing rows = new Listing();
   private final CommandBlock command = new CommandBlock("solveCommand").whole();
@@ -139,6 +144,7 @@ final class SolvePreviewCard extends StudioPanel {
   }
 
   void show(SolveContent next) {
+    var held = heldLine();
     content = next;
     title.setText(next.title());
     getAccessibleContext().setAccessibleName(next.title());
@@ -156,6 +162,34 @@ final class SolvePreviewCard extends StudioPanel {
     reason.setVisible(why != null);
     revalidate();
     repaint();
+    if (held != null) restore(held);
+  }
+
+  /// The line that has the keys, by what it says and which of the lines saying that it is.
+  private record Held(String text, int nth) {}
+
+  private Held heldLine() {
+    var focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    var said = new HashMap<String, Integer>();
+    for (var line : rows.getComponents()) {
+      if (!(line instanceof Prose prose)) continue;
+      int nth = said.merge(prose.getText(), 1, Integer::sum);
+      if (prose == focused) return new Held(prose.getText(), nth);
+    }
+    return null;
+  }
+
+  /// Taking a line off the list would send the keys to something behind the card.
+  private void restore(Held held) {
+    int nth = 0;
+    for (var line : rows.getComponents())
+      if (line instanceof Prose prose
+          && prose.getText().equals(held.text())
+          && ++nth == held.nth()) {
+        prose.requestFocusInWindow();
+        return;
+      }
+    takeFocus();
   }
 
   private void list(SolveContent next) {
@@ -170,14 +204,30 @@ final class SolvePreviewCard extends StudioPanel {
       var said = Prose.small(finding.message(), "text-primary");
       said.setName("solvePreviewFinding");
       append(said, "space-8");
-      var where = finding.path() == null ? "" : " · " + finding.path();
+      var where = finding.path() == null ? "" : finding.path();
       if (finding.line() != null) where += ":" + finding.line();
-      var code =
-          Ui.mono(finding.code() + where, "text-muted", StudioTheme.font("code-small").getSize2D());
+      var code = new Place(finding.code(), where);
       code.setName("solvePreviewFindingCode");
       append(code, "space-4");
+      reveal(said, code);
     }
     rows.revalidate();
+  }
+
+  /// Scrolls a finding and its place into view when the finding gets the keys. A finding taller
+  /// than the list shows from its start.
+  private static void reveal(JComponent said, JComponent place) {
+    said.addFocusListener(
+        new FocusAdapter() {
+          @Override
+          public void focusGained(FocusEvent event) {
+            // After the list has been laid out, which a rebuilt one has not been yet.
+            SwingUtilities.invokeLater(() -> {
+              place.scrollRectToVisible(new Rectangle(place.getSize()));
+              said.scrollRectToVisible(new Rectangle(said.getSize()));
+            });
+          }
+        });
   }
 
   private void append(JComponent line, String gap) {
@@ -192,6 +242,10 @@ final class SolvePreviewCard extends StudioPanel {
   private static JComponent row(SolveContent.Row row) {
     var name = Ui.mono(row.element(), "text-primary", StudioTheme.font("code-small").getSize2D());
     name.setName("solvePreviewElement");
+    // The name alone gives way when the line is too long, so that the reason and mark stay.
+    name.setMinimumSize(new Dimension(0, 0));
+    name.setToolTipText(row.element());
+    name.getAccessibleContext().setAccessibleName(row.element());
     var line = Ui.row(StudioTheme.px("space-12"), name);
     if (row.reason() != null) {
       var why = Ui.small(row.reason(), "text-secondary");
@@ -233,6 +287,73 @@ final class SolvePreviewCard extends StudioPanel {
     for (var child : parent.getComponents())
       if (child instanceof java.awt.Container container) invalidateTree(container);
     parent.invalidate();
+  }
+
+  /// A finding's code and place on one line. A place too long for the line is cut before the name
+  /// of its file, since the file and line are where the builder goes. The tooltip has all of it.
+  private static final class Place extends JLabel {
+    private final String code;
+    private final String place;
+    private final String full;
+
+    Place(String code, String place) {
+      this.code = code;
+      this.place = place;
+      full = place.isEmpty() ? code : code + " · " + place;
+      setText(full);
+      setFont(StudioTheme.font("code-small"));
+      StudioTheme.fg(this, "text-muted");
+      setToolTipText(full);
+      getAccessibleContext().setAccessibleName(full);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      var insets = getInsets();
+      return new Dimension(
+          getFontMetrics(getFont()).stringWidth(full) + insets.left + insets.right,
+          super.getPreferredSize().height);
+    }
+
+    @Override
+    public Dimension getMinimumSize() {
+      return new Dimension(0, getPreferredSize().height);
+    }
+
+    @Override
+    public Dimension getMaximumSize() {
+      return getPreferredSize();
+    }
+
+    @Override
+    public void setBounds(int x, int y, int width, int height) {
+      super.setBounds(x, y, width, height);
+      var insets = getInsets();
+      var fitted =
+          fit(
+              code,
+              place,
+              getFontMetrics(getFont())::stringWidth,
+              width - insets.left - insets.right);
+      if (!fitted.equals(getText())) setText(fitted);
+    }
+  }
+
+  /// `code · place` made at most `available` wide: the folders go first, then, for a file name too
+  /// long by itself, its start. The line number always stays.
+  static String fit(String code, String place, ToIntFunction<String> width, int available) {
+    var full = place.isEmpty() ? code : code + " · " + place;
+    if (available <= 0 || place.isEmpty() || width.applyAsInt(full) <= available) return full;
+    int file = place.lastIndexOf('/');
+    var head = code + " · " + place.substring(0, Math.max(0, file));
+    var tail = place.substring(Math.max(0, file));
+    for (int keep = head.length() - 1; keep >= 0; keep--) {
+      var cut = head.substring(0, keep) + "…" + tail;
+      if (width.applyAsInt(cut) <= available) return cut;
+    }
+    int from = 1;
+    while (from < tail.length() && width.applyAsInt("…" + tail.substring(from)) > available) from++;
+    return "…" + tail.substring(from);
   }
 
   /// The elements and findings, as wide as the card so that a finding wraps inside it.
