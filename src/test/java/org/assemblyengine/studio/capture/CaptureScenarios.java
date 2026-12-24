@@ -418,6 +418,8 @@ final class CaptureScenarios {
         List.of(SMALL, LAPTOP),
         stage -> {
           startSpan(stage);
+          // Top draws no cells for the sample, which only clears, so it is picked from Site.
+          pickSample(stage);
           stage.run("scene.mode-plan");
           var pane = WorkspaceParts.preview(stage.workspace());
           stage.edt(() -> {
@@ -425,10 +427,6 @@ final class CaptureScenarios {
             pane.sliceView().fit();
           });
           var top = CaptureStage.ask(pane::sliceView);
-          var road = planPoint(top, 4, 5);
-          stage.await("the road in Top", () -> "sample".equals(top.elementAt(road.x, road.y)));
-          stage.click(top, road);
-          awaitStations(stage, "From station");
           stage.click(top, planPoint(top, 5, 6));
           awaitStations(stage, "To station");
           stage.hover(top, planPoint(top, 13, 9));
@@ -440,17 +438,22 @@ final class CaptureScenarios {
         List.of(LAPTOP),
         stage -> {
           startSpan(stage);
-          stage.edt(() -> stage.workspace().reveal("sample"));
-          stage.await("the pick command", () -> canRun(stage, "tools.pick"));
-          stage.run("tools.pick");
-          stage.await("the selected road", () -> canRun(stage, "tools.pick-selected"));
-          stage.run("tools.pick-selected");
-          // With the pick editor open, the pick command previews the selection.
-          stage.run("tools.pick");
-          awaitStations(stage, "From station");
+          pickSample(stage);
           stage.await("the range command", () -> canRun(stage, "tools.range"));
           stage.open("tools.range");
         });
+  }
+
+  /// Picks the sample through the pick editor, as a person who selects it in Site would.
+  private static void pickSample(CaptureStage stage) throws Exception {
+    stage.edt(() -> stage.workspace().reveal("sample"));
+    stage.await("the pick command", () -> canRun(stage, "tools.pick"));
+    stage.run("tools.pick");
+    stage.await("the selected road", () -> canRun(stage, "tools.pick-selected"));
+    stage.run("tools.pick-selected");
+    // With the pick editor open, the pick command previews the selection.
+    stage.run("tools.pick");
+    awaitStations(stage, "From station");
   }
 
   private static boolean canRun(CaptureStage stage, String action) {
@@ -505,9 +508,8 @@ final class CaptureScenarios {
   /// The middle of a cell as Top draws it.
   private static Point planPoint(SchematicView top, long x, long z) throws Exception {
     return CaptureStage.ask(() -> {
-      var corner = top.placementPixel(x, 3, z);
-      var next = top.placementPixel(x + 1, 3, z + 1);
-      return new Point((int) ((corner[0] + next[0]) / 2), (int) ((corner[1] + next[1]) / 2));
+      var middle = top.placementPixel(x, 3, z);
+      return new Point((int) middle[0], (int) middle[1]);
     });
   }
 
