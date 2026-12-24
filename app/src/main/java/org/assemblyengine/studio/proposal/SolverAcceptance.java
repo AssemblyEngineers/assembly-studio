@@ -1052,8 +1052,8 @@ public final class SolverAcceptance {
       throw new Told(
           "Studio stopped partway through saving, and these files changed since: "
               + String.join(", ", foreign.reversed())
-              + ". Studio left them as they are. Move your copy elsewhere, put the earlier text"
-              + " back, then reopen the site.");
+              + ". Studio left them as they are. Move your copies elsewhere, put back the earlier"
+              + " text where there was one, then reopen the site.");
   }
 
   private void restore(Original e, int i) throws IOException {
