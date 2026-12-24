@@ -25,9 +25,7 @@ final class DividerGrip {
   ///   brought back to where it was taken
   /// @param moved runs for each drag event that has the divider elsewhere
   /// @param left runs at the release of a divider the pointer moved
-  record Drag(Supplier<Runnable> press, Runnable moved, Runnable left) {
-    static final Drag NONE = new Drag(() -> () -> {}, () -> {}, () -> {});
-  }
+  record Drag(Supplier<Runnable> press, Runnable moved, Runnable left) {}
 
   /// Watches the divider of `split`, and each new one that a theme switch or a move gives it.
   void watch(JSplitPane split, Drag drag) {

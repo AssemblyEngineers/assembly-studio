@@ -1701,6 +1701,37 @@ class DockingHostTest {
   }
 
   @Test
+  void escapeLeavesADragDuringAKeyboardResizeUnchosen() throws Exception {
+    var remembered = new PaneLayout.Sizes(300, 395, .62, .39);
+    var store = storeWithSizes(remembered);
+    for (boolean readDuring : List.of(false, true))
+      for (var size : PaneLayout.Size.values()) {
+        store.saveSizes(remembered).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        openEveryRegion();
+        var reads = new java.util.ArrayDeque<Runnable>();
+        var owner = new WorkspaceLayout[1];
+        SwingUtilities.invokeAndWait(() -> {
+          owner[0] = new WorkspaceLayout(store, registry, host, new StatusBar(), reads::add);
+          owner[0].restore();
+          owner[0].resizeWithKeyboard();
+          drag(divider(size), toward(size));
+          if (readDuring) reads.forEach(Runnable::run);
+        });
+        drain();
+        SwingUtilities.invokeAndWait(() -> {
+          globalKey(KeyEvent.VK_ESCAPE);
+          if (!readDuring) reads.forEach(Runnable::run);
+        });
+        drain();
+        SwingUtilities.invokeAndWait(() -> {
+          assertSizes(remembered, host.sizes(), size + " " + readDuring);
+          owner[0].close();
+        });
+        assertSizes(remembered, store.readSizes(), "saved, " + size);
+      }
+  }
+
+  @Test
   void aReadDuringAKeyboardResizeIsAppliedWhenItEnds() throws Exception {
     var remembered = new PaneLayout.Sizes(300, 395, .62, .39);
     var store = storeWithSizes(remembered);

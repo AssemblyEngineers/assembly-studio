@@ -131,6 +131,32 @@ class WorkspaceLayoutTest {
     }
   }
 
+  /// Escape takes back the choice a drag made during the mode, so the remembered size still
+  /// applies.
+  @Test
+  void escapeLeavesADragDuringAKeyboardResizeUnchosen() throws Exception {
+    for (boolean readDuring : new boolean[] {false, true})
+      for (var size : PaneLayout.Size.values()) {
+        var opened = open("escape-" + readDuring + "-" + size);
+        SwingUtilities.invokeAndWait(() -> {
+          opened.owner.resizeWithKeyboard();
+          var split = DockAreaTest.divider(opened.area, size);
+          DockAreaTest.dragDivider(split, toward(size), true);
+          DockAreaTest.layoutTree(opened.area);
+          if (readDuring) opened.read();
+        });
+        SwingUtilities.invokeAndWait(() -> {
+          key(opened.area, KeyEvent.VK_ESCAPE);
+          if (!readDuring) opened.read();
+        });
+        SwingUtilities.invokeAndWait(() -> {
+          assertSizes(REMEMBERED, opened.area.sizes(), size + " " + readDuring);
+          opened.close();
+        });
+        assertSizes(REMEMBERED, opened.store.readSizes(), "saved, " + size);
+      }
+  }
+
   @Test
   void aReadDuringAKeyboardResizeIsAppliedWhenItEnds() throws Exception {
     for (int end : List.of(KeyEvent.VK_ENTER, KeyEvent.VK_ESCAPE))

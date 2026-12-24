@@ -50,11 +50,12 @@ public final class PaneResize implements KeyEventDispatcher {
   private record Stage(Dimension window, Set<JSplitPane> showing) {}
 
   /// What the arrows have done to one divider: the stage they did it in, where it stood before
-  /// them, whether it stands elsewhere now, and what records where they left it.
-  private record Step(Stage stage, int from, boolean moved, Runnable keep) {}
+  /// them, how far they have moved it in all, and what records where they left it.
+  private record Step(Stage stage, int from, int moved, Runnable keep) {}
 
   private final DockHost dock;
   private final PaneLayout.Sizes sizes;
+  private final Runnable restore;
   private final List<JSplitPane> splits;
   private final Stage started;
   private final List<Integer> entry;
@@ -69,6 +70,7 @@ public final class PaneResize implements KeyEventDispatcher {
       DockHost dock, List<JSplitPane> splits, Consumer<String> status, Runnable ended) {
     this.dock = dock;
     this.sizes = dock.sizes();
+    this.restore = dock.snapshot();
     this.splits = splits;
     this.status = status;
     this.ended = ended;
@@ -229,12 +231,16 @@ public final class PaneResize implements KeyEventDispatcher {
     if (next != split.getDividerLocation()) {
       var stage = stage();
       var step = steps.get(split);
-      int from =
-          step != null && step.stage().equals(stage) ? step.from() : split.getDividerLocation();
+      boolean again = step != null && step.stage().equals(stage);
+      int before = split.getDividerLocation();
+      // Added up step by step, since a step on another divider can bring this one back to its
+      // pixel. A drag clears the mark, and the count starts again from there.
+      int moved = again && split.getClientProperty(PENDING) != null ? step.moved() : 0;
       split.putClientProperty(PENDING, true);
       split.setDividerLocation(next);
       split.validate();
-      steps.put(split, new Step(stage, from, split.getDividerLocation() != from, read(split)));
+      moved += split.getDividerLocation() - before;
+      steps.put(split, new Step(stage, again ? step.from() : before, moved, read(split)));
     }
     marker.place();
   }
@@ -271,7 +277,7 @@ public final class PaneResize implements KeyEventDispatcher {
       // A drag with the mouse since the step has cleared the mark, and recorded the divider itself.
       if (step != null
           && step.stage().equals(now)
-          && step.moved()
+          && step.moved() != 0
           && split.getClientProperty(PENDING) != null) {
         step.keep().run();
         recorded = true;
@@ -297,6 +303,8 @@ public final class PaneResize implements KeyEventDispatcher {
     // A drag with the mouse during the mode was saved as it ended, so the sizes go back too. After
     // the dividers, since a host may record a location as it is set.
     if (stepped || !sizes.equals(dock.sizes())) dock.sizes(sizes);
+    // What that drag chose is not chosen either.
+    restore.run();
   }
 
   private void show() {

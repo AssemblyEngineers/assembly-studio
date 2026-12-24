@@ -47,6 +47,11 @@ public interface DockHost {
   /// A keyboard resize owns the visible dividers until it is kept or canceled.
   default void paneResizeStarted() {}
 
+  /// Returns what puts the sizes and the choices back as they are now.
+  default Runnable snapshot() {
+    return () -> {};
+  }
+
   /// Runs `action` now, or once the pointer lets go of the divider it holds, for what would
   /// otherwise move that divider under it. One action waits at a time.
   default void whenDividersFree(Runnable action) {
