@@ -998,6 +998,7 @@ final class ReviewPane extends ToolWindow {
       if (design.shown()) {
         var diff = new DiffView(name, design.before(), design.after());
         diff.setName("reviewDesignDiff");
+        diff.proposed();
         diff.scrollWithin();
         rows.add(diff);
         for (var block : ProposedBoxes.added(List.of(design)))

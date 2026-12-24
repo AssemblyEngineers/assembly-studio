@@ -134,7 +134,13 @@ class JobResultScreenshotTest {
     var channel = JobSite.channel(site, false);
     channel.offerDesignEdit(site);
     var result = new JobClient(channel).result(JobSite.DONE).get();
-    shoot(theme, site, result, "review-design-edit");
+    var shown = shoot(theme, site, result, "review-design-edit");
+    // Plant: the review says the design file changed before Accept has written it.
+    var chips = new ArrayList<JLabel>();
+    collectLabels(shown, chips);
+    Assertions.assertTrue(chips.stream().anyMatch(each -> "Proposed".equals(each.getText())));
+    Assertions.assertTrue(
+        chips.stream().noneMatch(each -> "Design file changed".equals(each.getText())));
     var design = site.resolve("decks.ae");
     Files.writeString(design, Files.readString(design) + "# changed since\n");
     shoot(theme, site, result, "review-design-misfit");
@@ -261,7 +267,7 @@ class JobResultScreenshotTest {
       for (var child : parent.getComponents()) collectButtons(child, found);
   }
 
-  private void shoot(Theme theme, Path site, JobClient.Result result, String name)
+  private java.awt.Container shoot(Theme theme, Path site, JobClient.Result result, String name)
       throws Exception {
     var offer =
         SolverOffer.decode(site, JobSite.DONE, "org.example.solver", JobSite.BINDING, result);
@@ -306,6 +312,7 @@ class JobResultScreenshotTest {
             "ground_profile_samples_for_the_northern_approach.bin",
             longName.getText().replace("crossing/", "").replace("\n", ""));
       });
+    return pane;
   }
 
   private static void collectPaths(Component c, List<javax.swing.text.JTextComponent> found) {

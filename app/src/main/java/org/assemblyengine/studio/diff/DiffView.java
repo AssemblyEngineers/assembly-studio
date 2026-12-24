@@ -102,8 +102,14 @@ public final class DiffView extends StudioPanel {
       this.chipKind = chipKind;
     }
 
-    String label(boolean designFile) {
+    /// A proposal has written nothing, so it can't say the file changed.
+    String shortLabel(boolean proposed) {
+      return proposed && this != UNCHANGED ? "Proposed" : compactLabel;
+    }
+
+    String label(boolean designFile, boolean proposed) {
       if (this == UNCHANGED) return compactLabel;
+      if (proposed) return this == ADDED ? "Proposed new file" : shortLabel(true);
       return (designFile ? "Design file " : "File ") + compactLabel.toLowerCase(Locale.ROOT);
     }
   }
@@ -126,6 +132,7 @@ public final class DiffView extends StudioPanel {
   private boolean touched;
   private boolean rebuilding;
   private boolean within;
+  private boolean proposed;
 
   /// Shows how a file changed.
   ///
@@ -161,6 +168,13 @@ public final class DiffView extends StudioPanel {
     installInput();
 
     setTexts(before, after);
+  }
+
+  /// Says that the text after is only proposed: nothing has written it.
+  public void proposed() {
+    proposed = true;
+    area.getAccessibleContext().setAccessibleName("Proposed changes to " + fileName);
+    showSummary();
   }
 
   /// For a view inside a page that scrolls. The view is as tall as its text up to a dozen rows, the
@@ -536,17 +550,21 @@ public final class DiffView extends StudioPanel {
     }
     gutter.setDigits(Integer.toString(widest).length());
     restyle();
-    header.setSummary(
-        new Chip(state.label(designFile), state.chipKind),
-        state.compactLabel,
-        diff.added(),
-        diff.removed());
+    showSummary();
     updatePosition();
     if (anchorRow < 0) {
       viewport.reset();
     } else if (oldItem instanceof FoldItem fold) {
       viewport.foldExpanded(oldLine, fold.fold().size());
     }
+  }
+
+  private void showSummary() {
+    header.setSummary(
+        new Chip(state.label(designFile, proposed), state.chipKind),
+        state.shortLabel(proposed),
+        diff.added(),
+        diff.removed());
   }
 
   private void append(StringBuilder text, Item item, String line) {
