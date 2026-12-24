@@ -122,11 +122,14 @@ final class DocumentActions implements AutoCloseable {
     status.clearProblem("file.reload");
     long generation = editor.selectionGeneration();
     // The question is about the text with what was painted in it.
+    var asked = editor.current();
     boolean waits =
         editor.whenPainted(
-            editor.current(),
+            asked,
             () -> {
-              if (generation == editor.selectionGeneration()) reloadCurrent();
+              // Another tab may be in front by now.
+              if (editor.hasOpenTab(asked) && editor.selectPath(asked.editor.file()))
+                reloadCurrent();
             },
             status::message);
     if (waits) return;

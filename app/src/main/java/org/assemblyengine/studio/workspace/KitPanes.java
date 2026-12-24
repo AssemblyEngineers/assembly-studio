@@ -101,6 +101,23 @@ final class KitPanes implements AutoCloseable {
   private final Map<KitEditor, CompletableFuture<Optional<String>>> writing = new HashMap<>();
   // How many runs of Save all have kits left to save.
   private int batches;
+  // The `.aekit` kits whose tab is on its way, by canonical path.
+  private final Map<Path, Opening> opening = new HashMap<>();
+
+  /// An open of a kit that has no tab yet, which later requests for the file join.
+  private static final class Opening {
+    boolean focus;
+    final List<Runnable> done = new ArrayList<>();
+
+    void join(boolean wantsKeys, Runnable then) {
+      focus |= wantsKeys;
+      done.add(then);
+    }
+
+    void finished() {
+      done.forEach(Runnable::run);
+    }
+  }
 
   KitPanes(KitPlaces places, Path root) {
     this.places = places;
@@ -236,21 +253,31 @@ final class KitPanes implements AutoCloseable {
       done.run();
       return;
     }
+    var under = opening.get(path);
+    if (under != null) {
+      under.join(focus, done);
+      return;
+    }
+    var first = new Opening();
+    first.join(focus, done);
+    opening.put(path, first);
     places
         .tabs()
         .open(
             read.entry().file(),
             path,
             text -> {
-              mountKit(read, text, focus);
-              done.run();
+              opening.remove(path);
+              mountKit(read, text, first.focus);
+              first.finished();
             },
             () -> {
-              if (focus) cancelFocus();
+              opening.remove(path);
+              if (first.focus) cancelFocus();
               var busy = places.tabs().busyReason();
               var refused = "Studio didn’t open " + read.entry().shownPath() + ".";
               places.commands().status(busy == null ? refused : refused + " " + busy);
-              done.run();
+              first.finished();
             });
   }
 
@@ -260,7 +287,8 @@ final class KitPanes implements AutoCloseable {
       return;
     }
     places.dock().focusPane(kit.paneId());
-    if (kit.editor() != null) FocusReturn.request(kit.editor().grid());
+    if (kit.view() != null) kit.view().takeKeys();
+    else FocusReturn.request(kit.editor().grid());
   }
 
   private void expectFocus() {
@@ -376,27 +404,36 @@ final class KitPanes implements AutoCloseable {
   }
 
   /// Shows the grid of the kit whose text is at `relative`, with its cursor on the row the caret is
-  /// on.
+  /// on. A grid already open shows what the text holds, so only a new one needs the file.
   ///
+  /// @param document the canonical path of the tab's file
   /// @param text the tab's text
   /// @param caret the offset of the caret in it
-  void showGrid(Path relative, String text, int caret) {
+  void showGrid(Path relative, Path document, String text, int caret) {
     var kits = new EngineKits(places.language());
-    openKit(relative, true)
-        .thenCompose(shown -> kits.read(text))
+    var existing = open.get(document);
+    CompletableFuture<Void> shown;
+    if (existing == null) shown = openKit(relative, true);
+    else {
+      cancelFocus();
+      reveal(existing, true);
+      shown = CompletableFuture.completedFuture(null);
+    }
+    shown
+        .thenCompose(up -> kits.read(text))
         .thenCompose(reading ->
             reading instanceof EngineKits.Grids grids
                 ? kits.cellAt(text, grids, caret)
                 : CompletableFuture.completedFuture(Optional.<EngineKits.Cell>empty()))
         // A text the engine can't place the caret in leaves the grid's cursor where it was.
         .whenComplete((cell, failure) -> {
-          if (failure == null) cell.ifPresent(found -> goTo(relative, found));
+          if (failure == null) cell.ifPresent(found -> goTo(document, found));
         });
   }
 
-  private void goTo(Path relative, EngineKits.Cell cell) {
-    for (var kit : open.values())
-      if (kit.view() != null && inSite(kit.file()).equals(relative)) kit.view().goTo(cell);
+  private void goTo(Path document, EngineKits.Cell cell) {
+    var kit = open.get(document);
+    if (kit != null && kit.view() != null) kit.view().goTo(cell);
   }
 
   /// Opens the text where the cursor of `view` is.

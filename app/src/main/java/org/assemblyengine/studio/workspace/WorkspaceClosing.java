@@ -38,6 +38,9 @@ final class WorkspaceClosing implements AutoCloseable {
   private boolean disposed;
   // A second close request must not interrupt a draft decision or checkpoint resolution.
   private CloseRequest exclusiveRequest;
+  // Whether a request waits for painted cells. It asks its question once they are in the text, and
+  // another request meanwhile would ask it again.
+  private boolean awaitingPaint;
   private final List<CloseRequest> pendingCloseRequests = new ArrayList<>();
 
   private final class CloseRequest {
@@ -120,7 +123,7 @@ final class WorkspaceClosing implements AutoCloseable {
       Function<State, VerificationClose> decideProgress,
       Consumer<Approval> accept,
       Runnable cancel) {
-    if (disposed || exclusiveRequest != null) {
+    if (disposed || exclusiveRequest != null || awaitingPaint) {
       cancel.run();
       return;
     }
@@ -132,12 +135,20 @@ final class WorkspaceClosing implements AutoCloseable {
     // What was painted is part of the files being decided on.
     boolean waits =
         editor.whenPainted(
-            () -> request(title, decide, decideProgress, accept, cancel),
+            () -> {
+              awaitingPaint = false;
+              request(title, decide, decideProgress, accept, cancel);
+            },
             why -> {
+              awaitingPaint = false;
               status.message(why);
               cancel.run();
             });
-    if (waits) return;
+    if (waits) {
+      awaitingPaint = true;
+      status.message("Closing waits for the engine to take the painted cells.");
+      return;
+    }
     var prompted = capture();
     var request = new CloseRequest(decideProgress, accept, cancel, prompted.parkedDrafts());
     pendingCloseRequests.add(request);

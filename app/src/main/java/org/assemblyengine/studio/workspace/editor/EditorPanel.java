@@ -2425,8 +2425,7 @@ public final class EditorPanel extends ToolWindow
     }
   }
 
-  /// Registers the server buffer before attaching listeners that forward edits or caret changes. A
-  /// kit's text has its grid one press away, at the head of the tab.
+  /// A kit's text has its grid one press away, at the head of the tab.
   private void offerGrid(Tab tab) {
     var grid = Buttons.quiet("Show grid", Buttons.Height.COMPACT);
     grid.setName("kitShowGrid");
@@ -2434,6 +2433,7 @@ public final class EditorPanel extends ToolWindow
     tab.crumbRow.add(grid, BorderLayout.EAST);
   }
 
+  /// Registers the server buffer before attaching listeners that forward edits or caret changes.
   private Tab createLocationTab(Path file, StudioDocument loaded) {
     boolean taken = engineTakes(file);
     // A library's file can come to be a document while its tab is open, so it is built as one.
