@@ -21,6 +21,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.awt.image.ColorModel;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.AbstractMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -411,6 +412,57 @@ class KitPreviewCanvasTest {
       canvas.close();
       fresh.close();
     });
+  }
+
+  @Test
+  void aPreviewPaintedAgainWithNothingNewDrawsNothing() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    onEdt(() -> {
+      canvas.show(bay("minecraft:stone", 2, 2, null));
+      canvas.setSize(120, 120);
+      paintOnce(canvas);
+    });
+    var renderer = canvas.rendererForTest();
+    awaitFrame(canvas);
+    assertTrue(renderer.awaitRest(30_000));
+    long turns = renderer.turns();
+    onEdt(() -> paintOnce(canvas));
+    assertTrue(renderer.awaitRest(30_000));
+    assertEquals(turns, renderer.turns());
+    onEdt(canvas::close);
+  }
+
+  @Test
+  void aHiddenPreviewKeepsItsRendererForTwoMinutes() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    onEdt(() -> {
+      assertEquals(Duration.ofMinutes(2).toMillis(), canvas.keptHiddenForTest());
+      canvas.close();
+    });
+  }
+
+  // Swing tells a hidden preview again each time something around it is shown or hidden.
+  @Test
+  void showingAndHidingAroundAHiddenPreviewDoesNotStartItsTimeAgain() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    onEdt(() -> {
+      canvas.show(bay("minecraft:stone", 2, 2, null));
+      canvas.setSize(120, 120);
+      paintOnce(canvas);
+    });
+    var renderer = canvas.rendererForTest();
+    awaitFrame(canvas);
+    onEdt(() -> {
+      canvas.keepHiddenForTest(1500);
+      hide(canvas);
+    });
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    while (renderer.isAlive()) {
+      assertTrue(System.nanoTime() < deadline, "not ended in 30 seconds");
+      onEdt(() -> hide(canvas));
+      Thread.sleep(100);
+    }
+    onEdt(canvas::close);
   }
 
   @Test
