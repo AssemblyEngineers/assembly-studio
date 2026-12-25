@@ -105,6 +105,27 @@ class RecordLimitsTest {
     assertEquals("Request fingerprint mismatch", store.reason());
   }
 
+  /// A lost quote runs one entry to the end of the file, past the most bytes of an entry, before
+  /// the file has given its fingerprint.
+  @Test
+  void aDamagedRequestThatReachesALimitIsRefusedAsChangedAndNotAsTooLarge() throws IOException {
+    Path request = file("request.json");
+    int longest = longestCell(Files.readString(request));
+    var limits = limits(DEFAULT.cells(), DEFAULT.requestBytes(), longest);
+    String text = Files.readString(request);
+    int quote = text.indexOf("minecraft:stone") + "minecraft:stone".length();
+    Files.writeString(request, text.substring(0, quote) + text.substring(quote + 1));
+
+    var record = ReceiptInspection.inspect(temp, "r-000000000001", limits);
+    var store = ReceiptStoreInspection.inspect(temp, limits);
+
+    assertEquals(ReceiptInspection.Status.MALFORMED, record.status(), record.reason());
+    assertEquals("Receipt request fingerprint does not match its bytes", record.reason());
+    assertEquals(ReceiptStoreInspection.Status.MALFORMED, store.status(), store.reason());
+    assertEquals("Request fingerprint mismatch", store.reason());
+    assertNotNull(store.rollbackStoreProblem());
+  }
+
   @Test
   void aChangedRequestThatIsNotCanonicalSaysTheFingerprintFirst() throws IOException {
     Path request = file("request.json");

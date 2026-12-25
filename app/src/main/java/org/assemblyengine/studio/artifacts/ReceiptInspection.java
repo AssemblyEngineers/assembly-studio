@@ -288,14 +288,23 @@ public final class ReceiptInspection {
       return Read.refused(result(Status.PARTIAL, "Receipt request is absent"));
     if (!Files.isRegularFile(requestFile, LinkOption.NOFOLLOW_LINKS))
       return Read.refused(result(Status.UNREADABLE, "Receipt request is not a regular file"));
-    return checkRequest(header, RecordReader.request(requestFile, limits, RecordReader.Cells.NONE));
+    try {
+      return checkRequest(
+          header, RecordReader.request(requestFile, limits, RecordReader.Cells.NONE));
+    } catch (ArtifactJson.LimitException past) {
+      if (RecordReader.changed(past, requestFile, receipt.get("request"), limits))
+        return Read.refused(mismatch());
+      throw past;
+    }
+  }
+
+  private static Result mismatch() {
+    return result(Status.MALFORMED, "Receipt request fingerprint does not match its bytes");
   }
 
   private static Read checkRequest(RecordReader.Header header, RecordReader.Request request) {
     var receipt = header.members();
-    if (!receipt.get("request").equals(request.fingerprint()))
-      return Read.refused(
-          result(Status.MALFORMED, "Receipt request fingerprint does not match its bytes"));
+    if (!receipt.get("request").equals(request.fingerprint())) return Read.refused(mismatch());
     String key = receipt.get("plan_id") + ":" + receipt.get("receipt_id");
     if (!key.equals(request.key()))
       return Read.refused(

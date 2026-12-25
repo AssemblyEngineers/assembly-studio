@@ -2,6 +2,7 @@ package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -115,9 +116,24 @@ final class RecordReader {
     var digest = sha256();
     try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
       var buffer = new byte[1 << 16];
-      for (int read; (read = input.read(buffer)) >= 0; ) digest.update(buffer, 0, read);
+      for (int read; (read = input.read(buffer)) >= 0; ) {
+        if (Thread.currentThread().isInterrupted())
+          throw new InterruptedIOException("Reading the record was stopped");
+        digest.update(buffer, 0, read);
+      }
     }
     return hex(digest);
+  }
+
+  /// Whether a request given up as too large turns out not to be the file its record names. Damage,
+  /// such as a lost quote, can run one entry to the end of a file, so a file within the size Studio
+  /// reads is only too large when its bytes are the ones recorded.
+  static boolean changed(
+      ArtifactJson.LimitException past, Path file, Object fingerprint, RecordLimits limits)
+      throws IOException {
+    return past.getMessage().startsWith(RecordLimits.TOO_LARGE)
+        && Files.size(file) <= limits.requestBytes()
+        && !fingerprint(file).equals(fingerprint);
   }
 
   private static InputStream open(Path file, String name, long maximum) throws IOException {

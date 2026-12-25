@@ -164,6 +164,10 @@ record ReceiptStoreEntry(
         if (!request.fingerprint().equals(fingerprint))
           throw malformed("Request fingerprint mismatch");
         return request;
+      } catch (ArtifactJson.LimitException past) {
+        if (RecordReader.changed(past, file, fingerprint, limits))
+          throw malformed("Request fingerprint mismatch");
+        throw past;
       } catch (IOException | IllegalArgumentException failure) {
         if (!RecordReader.wrongContent(failure)) throw failure;
         if (!RecordReader.fingerprint(file).equals(fingerprint))
