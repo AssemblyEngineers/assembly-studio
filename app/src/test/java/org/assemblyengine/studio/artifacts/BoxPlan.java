@@ -31,6 +31,7 @@ public final class BoxPlan {
   private int floating = -1;
   private int payload;
   private int properties;
+  private boolean inPlace;
 
   private BoxPlan(int width, int height, int depth) {
     this.width = width;
@@ -63,6 +64,12 @@ public final class BoxPlan {
   /// Gives each cell's block this many properties that no other cell's has.
   public BoxPlan properties(int count) {
     properties = count;
+    return this;
+  }
+
+  /// Makes each cell one that already holds what the plan sets there.
+  public BoxPlan inPlace() {
+    inPlace = true;
     return this;
   }
 
@@ -103,9 +110,12 @@ public final class BoxPlan {
               for (int x = cx * 16; x < Math.min(width, cx * 16 + 16); x++) {
                 if (!first) out.write(",");
                 first = false;
-                out.write("{\"at\":[" + x + "," + (Y + y) + "," + z + "],\"from\":" + AIR);
-                out.write(",\"kind\":\"write\",\"owner\":" + OWNER);
-                out.write(",\"to\":" + written(x + "_" + y + "_" + z) + "}");
+                out.write("{\"at\":[" + x + "," + (Y + y) + "," + z + "],\"from\":");
+                if (inPlace) out.write(STONE + ",\"kind\":\"confirm\",\"owner\":" + OWNER + "}");
+                else {
+                  out.write(AIR + ",\"kind\":\"write\",\"owner\":" + OWNER);
+                  out.write(",\"to\":" + written(x + "_" + y + "_" + z) + "}");
+                }
               }
             }
           }
@@ -130,13 +140,15 @@ public final class BoxPlan {
         folder,
         "order.json",
         out -> {
+          // A cell already in place is in no unit, since nothing is written there.
+          int written = inPlace ? 0 : cells();
           out.write("{\"units\":[");
-          for (int i = 0; i < cells(); i++) {
+          for (int i = 0; i < written; i++) {
             if (i % unitSize == 0) out.write(i == 0 ? "[" : "],[");
             else out.write(",");
             out.write(position(i));
           }
-          out.write(cells() == 0 ? "]}" : "]]}");
+          out.write(written == 0 ? "]}" : "]]}");
         });
   }
 

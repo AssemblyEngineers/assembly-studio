@@ -976,8 +976,14 @@ final class SlicePane extends StudioPanel {
 
   /// Shows a plan with more cells than are listed for this view. It draws none, since part of a
   /// layer would read as the whole of it.
-  void showUnlistedPlan() {
-    showPlan(List.of(), "This plan has too many cells for Top and Side. Show it in 3D.");
+  ///
+  /// @param changes whether the plan writes or clears any cell, which is all the 3D view draws
+  void showUnlistedPlan(boolean changes) {
+    showPlan(
+        List.of(),
+        changes
+            ? "This plan has too many cells for Top and Side. Show it in 3D."
+            : "This plan has too many cells for Top and Side, and changes no blocks.");
   }
 
   private void showPlan(List<PlanCells.Cell> cells, String said) {

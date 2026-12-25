@@ -3193,9 +3193,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Takes Top and Side to a plan that has too many cells to be listed for them.
-  public void showUnlistedPlanCells() {
+  public void showUnlistedPlanCells(boolean changes) {
     pointer.sliceSourceChanged();
-    slices.showUnlistedPlan();
+    slices.showUnlistedPlan(changes);
     syncBadge();
     refreshNoticeSlot();
   }

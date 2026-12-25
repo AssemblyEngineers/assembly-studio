@@ -622,6 +622,31 @@ class ArtifactDispatchTest {
     }
   }
 
+  /// The 3D view draws only what a plan writes or clears, so it is offered only where that is
+  /// something.
+  @Test
+  void aPlanTooLargeForTopThatChangesNothingDoesNotPointToThreeD() throws Exception {
+    var site = createSite();
+    String id = BoxPlan.of(320, 1, 320).inPlace().write(site);
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> view.selectStoredPlan(id));
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), id), "the plan, counted whole");
+      SwingUtilities.invokeAndWait(() -> view.run("plan.show-in-preview"));
+      awaitState(
+          () -> shows(view.view3dPane(), "· Too many cells"), "the large plan in the preview");
+      SwingUtilities.invokeAndWait(() -> {
+        view.view3dPane().setMode(ViewMode.PLAN);
+        assertTrue(
+            shows(view.view3dPane(), "too many cells for Top and Side, and changes no blocks."));
+        assertFalse(shows(view.view3dPane(), "Show it in 3D."));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
   private static boolean shows(Component part, String text) {
     if (part instanceof JLabel label && label.getText() != null && label.getText().contains(text))
       return true;

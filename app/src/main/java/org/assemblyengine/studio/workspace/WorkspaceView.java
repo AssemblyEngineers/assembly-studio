@@ -1592,7 +1592,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     else preview.onTaken(reading -> view3d.useTakenCells(reading.runs(), reading.truncated()));
     preview.onPlanCells(cells -> {
       if (cells == null) view3d.clearPlanCells();
-      else if (preview.isPlanUnlisted()) view3d.showUnlistedPlanCells();
+      else if (preview.isPlanUnlisted()) view3d.showUnlistedPlanCells(preview.changesBlocks());
       else view3d.showPlanCells(cells);
     });
     preview.onChange(() -> {
