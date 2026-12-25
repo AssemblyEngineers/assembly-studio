@@ -729,7 +729,25 @@ class FocusReturnRealTest {
         said.append(at.getClass().getSimpleName()).append(' ').append(at.getName()).append("; ");
     var prompt = LiveSelectionTest.drawingPrompt(preview);
     return said
-        + (prompt == null ? "no prompt" : prompt.getAccessibleContext().getAccessibleName());
+        + (prompt == null ? "no prompt" : prompt.getAccessibleContext().getAccessibleName())
+        + "; on screen: "
+        + shownText(preview);
+  }
+
+  private static List<String> shownText(Component at) {
+    if (!at.isVisible()) return List.of();
+    var said = new java.util.ArrayList<String>();
+    var text =
+        switch (at) {
+          case javax.swing.JLabel label -> label.getText();
+          case javax.swing.AbstractButton button -> button.getText();
+          case javax.swing.text.JTextComponent area -> area.getText();
+          default -> null;
+        };
+    if (text != null && !text.isBlank()) said.add(text);
+    if (at instanceof Container nested)
+      for (var child : nested.getComponents()) said.addAll(shownText(child));
+    return said;
   }
 
   // A progress or diagnostic notice owns the footer until it finishes. Wait for the ordinary
