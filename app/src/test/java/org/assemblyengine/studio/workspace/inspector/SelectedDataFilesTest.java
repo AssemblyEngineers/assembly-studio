@@ -1,0 +1,283 @@
+package org.assemblyengine.studio.workspace.inspector;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.lang.reflect.Proxy;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Element;
+import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/// The data file that an extension reads for the selected element's member, and the requests it
+/// costs. The Inspector here is in no window, as a hidden one is not on screen.
+class SelectedDataFilesTest {
+  private static final Element YARD =
+      new Element("yard_deck", "test_deck", "fixture.test", "yard.ae", 0, 0, null);
+  private static final Element PLAIN =
+      new Element("plain_deck", "test_deck", "fixture.test", "plain.ae", 0, 0, null);
+  private static final String DEFAULT_KIT = "fixture.test:kits/plain.aekit";
+
+  private final Map<String, String> written = new HashMap<>(Map.of("yard.ae", "kits/yard.aekit"));
+  // The file of each members request, in order.
+  private final List<String> requests = new CopyOnWriteArrayList<>();
+  private final List<Optional<String>> heard = new ArrayList<>();
+  private final ElementSelection selection = new ElementSelection();
+  private int version = 1;
+  // Whether a members request is left without its reply.
+  private boolean slow;
+  private ElementInspector inspector;
+  private Workspace.Selection extension;
+
+  @BeforeEach
+  void open() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var server = server();
+      extension = selection.forExtension(server);
+      inspector =
+          new ElementInspector(
+              server,
+              new SchematicView(),
+              selection,
+              new WorkspaceClient(channel()),
+              (edit, done) -> {
+                throw new AssertionError("Unexpected edit");
+              },
+              action -> {});
+    });
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    SwingUtilities.invokeAndWait(inspector::dispose);
+  }
+
+  @Test
+  void aListenerHearsWhenOnlyTheDataFileChanges() throws Exception {
+    select(YARD);
+    onEdt(() -> extension.listen(value -> heard.add(extension.dataFile(YARD.name(), "kit"))));
+    assertEquals(Optional.of("kits/yard.aekit"), dataFile(YARD));
+    var before = current();
+
+    written.put("yard.ae", "kits/other.aekit");
+    changeDesign();
+
+    assertEquals(Optional.of("kits/other.aekit"), heard.getLast());
+    assertEquals(before, current(), "nothing else about the selection changed");
+  }
+
+  @Test
+  void theFirstValueIsHeardWhenItArrivesAndAnUnwrittenMemberGivesItsDefault() throws Exception {
+    onEdt(() -> {
+      extension.listen(value -> heard.add(extension.dataFile(PLAIN.name(), "kit")));
+      selection.select(PLAIN.name(), Path.of("plain.ae"));
+      assertEquals(Optional.empty(), extension.dataFile(PLAIN.name(), "kit"), "not there yet");
+    });
+    settle();
+
+    assertEquals(Optional.of(DEFAULT_KIT), heard.getLast());
+    assertEquals(Optional.of(DEFAULT_KIT), dataFile(PLAIN));
+    assertEquals(Optional.empty(), dataFile(YARD), "another element than the selected one");
+    onEdt(() -> assertEquals(Optional.empty(), extension.dataFile(PLAIN.name(), "no_such_member")));
+    assertEquals(List.of("plain.ae"), requests, "the Inspector's own request answers");
+  }
+
+  @Test
+  void theSelectedElementIsAnsweredWhileTheInspectorHoldsAnother() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    select(PLAIN);
+    assertEquals(List.of("yard.ae"), requests, "nothing is read for a member nobody asks about");
+    onEdt(() -> extension.listen(value -> heard.add(extension.dataFile(PLAIN.name(), "kit"))));
+
+    assertEquals(Optional.empty(), dataFile(PLAIN), "asked, and on its way");
+    assertEquals(Optional.of(DEFAULT_KIT), heard.getLast());
+    assertEquals(Optional.of(DEFAULT_KIT), dataFile(PLAIN));
+    assertEquals(List.of("yard.ae", "plain.ae"), requests, "asked once");
+
+    written.put("plain.ae", "kits/other.aekit");
+    changeDesign();
+    assertEquals(Optional.of("kits/other.aekit"), dataFile(PLAIN));
+    assertEquals(Optional.of("kits/other.aekit"), heard.getLast());
+  }
+
+  @Test
+  void anElementSelectedAgainWhileAnotherIsHeldIsAnsweredAgain() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    select(PLAIN);
+    dataFile(PLAIN);
+    assertEquals(Optional.of(DEFAULT_KIT), dataFile(PLAIN));
+
+    onEdt(() -> selection.select(null));
+    settle();
+    select(PLAIN);
+
+    assertEquals(Optional.of(DEFAULT_KIT), dataFile(PLAIN));
+  }
+
+  @Test
+  void aValueFromOtherTextStopsAnsweringWhileItIsReadAgain() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    select(PLAIN);
+    dataFile(PLAIN);
+    assertEquals(Optional.of(DEFAULT_KIT), dataFile(PLAIN));
+
+    slow = true;
+    written.put("plain.ae", "kits/other.aekit");
+    changeDesign();
+
+    assertEquals(Optional.empty(), dataFile(PLAIN));
+  }
+
+  @Test
+  void anElementTheInspectorShowsIsAskedForOnce() throws Exception {
+    select(YARD);
+    assertEquals(Optional.of("kits/yard.aekit"), dataFile(YARD));
+    onEdt(inspector::hold);
+    // A pick selects the element before the held pane turns to it.
+    onEdt(
+        () -> selection.select(PLAIN.name(), Path.of("plain.ae"), ElementSelection.Origin.PICKED));
+    settle();
+
+    assertEquals(Optional.of(DEFAULT_KIT), dataFile(PLAIN));
+    assertEquals(List.of("yard.ae", "plain.ae"), requests);
+  }
+
+  private void select(Element element) throws Exception {
+    onEdt(() -> selection.select(element.name(), Path.of(element.path())));
+    settle();
+  }
+
+  private Optional<String> dataFile(Element element) throws Exception {
+    var value = new ArrayList<Optional<String>>();
+    onEdt(() -> value.add(extension.dataFile(element.name(), "kit")));
+    settle();
+    return value.getFirst();
+  }
+
+  private Workspace.Selected current() throws Exception {
+    var value = new ArrayList<Workspace.Selected>();
+    onEdt(() -> value.add(extension.current()));
+    return value.getFirst();
+  }
+
+  /// The design's text changes on disk and the engine reads it again.
+  private void changeDesign() throws Exception {
+    onEdt(() -> {
+      version++;
+      inspector.refreshFromLanguage();
+    });
+    settle();
+  }
+
+  private static void onEdt(Runnable work) throws Exception {
+    SwingUtilities.invokeAndWait(work);
+  }
+
+  /// Lets a deferred read start, its reply arrive and what follows from it run.
+  private static void settle() throws Exception {
+    for (int turn = 0; turn < 4; turn++) onEdt(() -> {});
+  }
+
+  private String snapshot() {
+    return String.valueOf(version % 10).repeat(64);
+  }
+
+  private LanguageServer server() {
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "state" -> LanguageServer.State.READY;
+                  case "elementsSnapshot" -> Optional.of(snapshot());
+                  case "connectionGeneration" -> 0L;
+                  case "elementsRevision", "designCheckRevision" -> (long) version;
+                  case "fileVersions" -> Map.of("yard.ae", version, "plain.ae", version);
+                  case "checkingDesign" -> false;
+                  case "elements" -> List.of(YARD, PLAIN);
+                  case "components" ->
+                      List.of(new LanguageServer.Component("fixture.test", "1.0", "kernel"));
+                  case "elementCells" -> Optional.empty();
+                  case "diagnostics" -> List.of();
+                  case "toString" -> "test language server";
+                  default -> throw new AssertionError("Unexpected language server call: " + method);
+                });
+  }
+
+  private ServeChannel channel() {
+    return new ServeChannel() {
+      @Override
+      public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+        var reply = new HashMap<String, Object>();
+        reply.put("compile", 1L);
+        reply.put("snapshot", snapshot());
+        reply.put("versions", Map.of());
+        reply.put("stale", false);
+        if (method.equals("ae/workspace/settings")) reply.put("groups", List.of());
+        else if (method.equals("ae/workspace/members")) {
+          var file = (String) params.get("path");
+          requests.add(file);
+          var element = file.equals(YARD.path()) ? YARD : PLAIN;
+          reply.put(
+              "element",
+              Map.of(
+                  "name",
+                  element.name(),
+                  "kind",
+                  element.kind(),
+                  "component",
+                  element.component()));
+          reply.put("members", List.of(kit(written.get(file))));
+        } else throw new AssertionError("Unexpected request: " + method);
+        return slow ? new CompletableFuture<>() : CompletableFuture.completedFuture(reply);
+      }
+
+      @Override
+      public boolean notify(String method, Map<String, Object> params, Object key) {
+        return false;
+      }
+
+      @Override
+      public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+        return () -> {};
+      }
+    };
+  }
+
+  /// The member as the engine lists it, written or left to its default.
+  private static Map<String, Object> kit(String value) {
+    var member = new HashMap<String, Object>();
+    member.put("name", "kit");
+    member.put("type", "DATA_FILE");
+    member.put("presence", "optional");
+    member.put("words", null);
+    member.put("fields", null);
+    member.put("default", DEFAULT_KIT);
+    var at = Map.of("line", 0L, "character", 0L);
+    member.put("value", value);
+    member.put("range", value == null ? null : Map.of("start", at, "end", at));
+    return member;
+  }
+}

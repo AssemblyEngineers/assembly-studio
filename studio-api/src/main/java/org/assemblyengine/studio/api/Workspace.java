@@ -65,12 +65,33 @@ public interface Workspace {
     /// {@return the current selection and the solved member states available for it}
     Selected current();
 
-    /// Subscribes to subsequent changes to the selection or its solved member states. Read
-    /// [#current()] separately for the initial state.
+    /// Subscribes to subsequent changes to the selection, its solved member states or the data
+    /// files its members name. Read [#current()] separately for the initial state.
     ///
     /// @param listener receives the replacement selection snapshot
     /// @return a registration that removes this subscription
     Registration listen(Consumer<Selected> listener);
+
+    /// The data file a member of the selected element names, as a design writes it, such as
+    /// `kits/stone.aekit` for a file under the site's `data`, or `library:kits/stone.aekit` for a
+    /// file of a locked library. A member the design leaves out has its inherited value, or the
+    /// default its component declares. Call on the EDT.
+    ///
+    /// Studio asks the engine for this, so empty can mean that the answer isn't there yet, as it is
+    /// just after the selection or the design changes. A listener given to [#listen] then hears
+    /// when it arrives, also when nothing else about the selection changes, and reads it here.
+    /// Empty also means that `element` is not the one selected element, that it has no such member,
+    /// that the member holds no data file and that the engine can't say. While the design has
+    /// errors the value can be that of the last design the engine read, as the Inspector shows it.
+    ///
+    /// @param element the exact name of the selected element
+    /// @param member the engine's name of the member, such as `kit`
+    /// @return the value, or empty as described above
+    default Optional<String> dataFile(String element, String member) {
+      Objects.requireNonNull(element);
+      Objects.requireNonNull(member);
+      return Optional.empty();
+    }
   }
 
   /// A source range with zero-based lines and UTF-16 columns.

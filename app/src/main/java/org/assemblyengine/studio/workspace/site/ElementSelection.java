@@ -43,8 +43,11 @@ public final class ElementSelection {
 
   private final List<Consumer<String>> listeners = new CopyOnWriteArrayList<>();
   private final List<Consumer<Pick>> pickListeners = new CopyOnWriteArrayList<>();
-  private final List<Runnable> solvedListeners = new CopyOnWriteArrayList<>();
+  // Hear of what the engine says about the selected element, which arrives after the selection.
+  private final List<Runnable> factListeners = new CopyOnWriteArrayList<>();
   private Map<String, SolveState> solved = Map.of();
+  private Map<String, String> dataFiles = Map.of();
+  private Runnable dataFileAsked = () -> {};
   private String element;
   private Path file;
   private long navigationRevision;
@@ -95,6 +98,7 @@ public final class ElementSelection {
       element = name;
       file = source;
       solved = Map.of();
+      dataFiles = Map.of();
       for (var listener : listeners) listener.accept(name);
     }
     if (origin == Origin.PICKED && name != null && !disposed) {
@@ -123,7 +127,21 @@ public final class ElementSelection {
   public void solved(Map<String, SolveState> states) {
     if (disposed || solved.equals(states)) return;
     solved = states;
-    for (var listener : solvedListeners) listener.run();
+    for (var listener : factListeners) listener.run();
+  }
+
+  /// Publishes the data files that the members of `name` name, by member. A call about an element
+  /// that is no longer selected changes nothing.
+  public void dataFiles(String name, Map<String, String> files) {
+    if (disposed || !Objects.equals(element, name) || dataFiles.equals(files)) return;
+    dataFiles = Map.copyOf(files);
+    for (var listener : factListeners) listener.run();
+  }
+
+  /// Runs `listener` each time an extension asks for a data file of the selected element, so that
+  /// whatever reads them knows that they are wanted.
+  public void onDataFileAsked(Runnable listener) {
+    dataFileAsked = Objects.requireNonNull(listener);
   }
 
   public Workspace.Selection forExtension(LanguageServer lsp) {
@@ -145,11 +163,20 @@ public final class ElementSelection {
       public Registration listen(Consumer<Workspace.Selected> listener) {
         Runnable update = () -> listener.accept(current());
         Runnable remove = onChange(unused -> update.run());
-        solvedListeners.add(update);
+        factListeners.add(update);
         return () -> {
           remove.run();
-          solvedListeners.remove(update);
+          factListeners.remove(update);
         };
+      }
+
+      @Override
+      public Optional<String> dataFile(String name, String member) {
+        Objects.requireNonNull(name);
+        Objects.requireNonNull(member);
+        if (!name.equals(element)) return Optional.empty();
+        dataFileAsked.run();
+        return Optional.ofNullable(dataFiles.get(member));
       }
     };
   }
@@ -161,8 +188,10 @@ public final class ElementSelection {
     element = null;
     file = null;
     solved = Map.of();
+    dataFiles = Map.of();
+    dataFileAsked = () -> {};
     listeners.clear();
     pickListeners.clear();
-    solvedListeners.clear();
+    factListeners.clear();
   }
 }

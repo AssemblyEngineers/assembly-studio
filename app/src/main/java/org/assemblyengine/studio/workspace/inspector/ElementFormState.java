@@ -161,10 +161,15 @@ final class ElementFormState {
   }
 
   Resolution resolve(List<Element> elements) {
+    return resolve(elements, selectedName, selectedFile);
+  }
+
+  /// The one element called `name`, in `selectedFile` when that is known.
+  static Resolution resolve(List<Element> elements, String name, Path selectedFile) {
     var file = selectedFile == null ? null : selectedFile.toString().replace('\\', '/');
     var matches =
         elements.stream()
-            .filter(element -> element.name().equals(selectedName))
+            .filter(element -> element.name().equals(name))
             .filter(element -> file == null || file.equals(element.path()))
             .limit(2)
             .toList();

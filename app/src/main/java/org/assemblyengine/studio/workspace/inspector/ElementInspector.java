@@ -160,6 +160,7 @@ public final class ElementInspector extends ToolWindow {
 
   private ReadState lastRead;
   private final MemberReads reads;
+  private final SelectedDataFiles selectedFiles;
 
   private ReadState readState() {
     return ReadState.capture(lsp, trusted.getAsBoolean());
@@ -665,6 +666,15 @@ public final class ElementInspector extends ToolWindow {
     elementEdits = new ElementEdits(edits, formState, lsp, access, place());
     reads = new MemberReads(lsp, this::current, replies());
     settingsForm = new ElementSettingsForm(lsp, memberArea, facts, slots, formParts());
+    selectedFiles =
+        new SelectedDataFiles(
+            lsp,
+            selection,
+            () -> workspace,
+            this::readState,
+            held::selectedIsShown,
+            this::publishDataFiles);
+    selection.onDataFileAsked(selectedFiles::wanted);
     buildElementHeader();
 
     emptyPage.setOpaque(false);
@@ -679,7 +689,11 @@ public final class ElementInspector extends ToolWindow {
     // Registered last, so a change that arrives while this is built finds every field set.
     unsubscribe =
         selection.onChange(name -> {
-          if (!held.showsSelectionChange()) return;
+          selectedFiles.selectionChanged();
+          if (!held.showsSelectionChange()) {
+            publishDataFiles();
+            return;
+          }
           if (name != null) showElementTab();
           show(name);
           held.adoptIfWaiting(name);
@@ -818,6 +832,7 @@ public final class ElementInspector extends ToolWindow {
     disposed = true;
     reads.close();
     formState.invalidateRead();
+    selectedFiles.close();
     elementEdits.close();
     settingsForm.dispose();
     if (siteSettings != null) siteSettings.dispose();
@@ -884,6 +899,20 @@ public final class ElementInspector extends ToolWindow {
     elementEdits.notice().refresh();
     var selected = elementForDisplay(element, read);
     if (selected != null) showDeclaration(selected, read, force, selectionChanged);
+    publishDataFiles();
+  }
+
+  /// Tells the selection which data files the selected element names. The pane's own reply says
+  /// while it shows that element, so the engine is asked once for it. A pane that holds another
+  /// element leaves the selected one to be read apart.
+  private void publishDataFiles() {
+    if (disposed) return;
+    if (!held.selectedIsShown()) {
+      selectedFiles.heldElsewhere();
+      return;
+    }
+    var shownMembers = currentMembers();
+    selectedFiles.shown(shownMembers == null ? null : shownMembers.members());
   }
 
   private void showDeclaration(
@@ -1019,6 +1048,7 @@ public final class ElementInspector extends ToolWindow {
     if (siteSettings != null) siteSettings.clearLevelSettings();
     membersChanged.accept(null);
     addressChanged.run();
+    publishDataFiles();
   }
 
   private void clearMemberForm(boolean retain) {
@@ -1085,6 +1115,7 @@ public final class ElementInspector extends ToolWindow {
     formState.publish(read, next);
     // The host updates geometry before the controls restore their address against it.
     if (changed) membersChanged.accept(next);
+    publishDataFiles();
     if (!current(read)) return;
     var change = formState.install(binding, displays);
     if (change != FormChange.KEEP) {

@@ -114,6 +114,12 @@ public final class ModuleContext implements StudioContext {
           requireActiveEdt();
           return follow(listener, selectionSource::listen);
         }
+
+        @Override
+        public Optional<String> dataFile(String element, String member) {
+          requireActiveEdt();
+          return selectionSource.dataFile(element, member);
+        }
       };
 
   private final Workspace.Findings findings =

@@ -101,6 +101,9 @@ public final class FakeStudioContext implements StudioContext {
   private final List<String> openedReceipts = new ArrayList<>();
   private final List<String> hostActionRuns = new ArrayList<>();
   private final java.util.Map<String, String> hostActionReasons = new java.util.HashMap<>();
+  private final java.util.Map<DataMember, String> dataFiles = new java.util.HashMap<>();
+
+  private record DataMember(String element, String member) {}
   private final Listeners<Void> designListeners = new Listeners<>();
   private final Listeners<Void> findingListeners = new Listeners<>();
   private List<Workspace.Finding> findings = List.of();
@@ -592,6 +595,25 @@ public final class FakeStudioContext implements StudioContext {
     return List.copyOf(hostActionRuns);
   }
 
+  /// Sets the data file a member of an element names, for [Workspace.Selection#dataFile] to give
+  /// while that element is the one selected, and tells selection listeners, as Studio does when the
+  /// value arrives or changes. A member the design leaves out is given the default here. Call on
+  /// the EDT.
+  ///
+  /// @param element the element's name
+  /// @param member the member's name
+  /// @param value the text the member holds, or null for none
+  public void setDataFile(String element, String member, String value) {
+    requirePublisher("setDataFile");
+    var named = new DataMember(Objects.requireNonNull(element), Objects.requireNonNull(member));
+    var before = value == null ? dataFiles.remove(named) : dataFiles.put(named, value);
+    if (!Objects.equals(before, value) && isSelected(element)) selections.publish(selected);
+  }
+
+  private boolean isSelected(String element) {
+    return selected.elements().size() == 1 && selected.elements().getFirst().id().equals(element);
+  }
+
   /// Records a refresh request for [#actionAvailabilityRefreshes()]. Call on the EDT.
   @Override
   public void refreshActionAvailability() {
@@ -1070,6 +1092,15 @@ public final class FakeStudioContext implements StudioContext {
       public Registration listen(Consumer<Workspace.Selected> listener) {
         requireUi();
         return selections.add("selection listener", listener);
+      }
+
+      @Override
+      public java.util.Optional<String> dataFile(String element, String member) {
+        requireUi();
+        var named = new DataMember(element, member);
+        return isSelected(element)
+            ? java.util.Optional.ofNullable(dataFiles.get(named))
+            : java.util.Optional.empty();
       }
     };
   }

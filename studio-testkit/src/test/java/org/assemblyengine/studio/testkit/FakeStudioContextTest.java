@@ -30,6 +30,7 @@ import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.api.Workspace;
 import org.junit.jupiter.api.Test;
 
 class FakeStudioContextTest {
@@ -47,6 +48,36 @@ class FakeStudioContextTest {
           "Open a kit first.", context.hostActionUnavailableReason("kit.add-role").orElseThrow());
       context.hostActionReason("kit.add-role", null);
       assertTrue(context.hostActionUnavailableReason("kit.add-role").isEmpty());
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
+  void theDataFileOfTheOneSelectedElementIsGivenAndItsListenersHearItChange() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      var selection = context.selection();
+      var heard = new ArrayList<Optional<String>>();
+      selection.listen(value -> heard.add(selection.dataFile("north", "kit")));
+      context.setDataFile("north", "kit", "kits/stone.aekit");
+      assertEquals(List.of(), heard, "an element that isn't selected changes nothing");
+      assertEquals(Optional.empty(), selection.dataFile("north", "kit"));
+
+      var north = new Workspace.Element("north", Optional.of("site.ae"));
+      context.select(new Workspace.Selected(List.of(north)));
+      context.setDataFile("north", "kit", "kits/brick.aekit");
+      context.setDataFile("north", "kit", "kits/brick.aekit");
+      context.setDataFile("north", "kit", null);
+      assertEquals(
+          List.of(
+              Optional.of("kits/stone.aekit"), Optional.of("kits/brick.aekit"), Optional.empty()),
+          heard);
+
+      context.setDataFile("north", "kit", "kits/brick.aekit");
+      var south = new Workspace.Element("south", Optional.of("site.ae"));
+      context.select(new Workspace.Selected(List.of(north, south)));
+      assertEquals(Optional.empty(), selection.dataFile("north", "kit"));
       context.close();
       return null;
     });
