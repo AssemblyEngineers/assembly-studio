@@ -147,6 +147,9 @@ class PlanSliceHistoryTest {
             return framePlan(view, raisedCanopy);
           });
       selectPlan(view, older);
+      // Loading has the notice row until it ends.
+      awaitState(
+          () -> hasVisibleText(view.view3dPane(), "Jump to Y 88"), "the empty layer's notice");
       SwingUtilities.invokeAndWait(() -> {
         WorkspaceModesTest.layoutAll(view);
         assertEquals(ViewMode.PLAN, view.view3dPane().mode());
