@@ -867,7 +867,8 @@ tasks.register<QueuedTest>("queuedTest") {
     suite = tasks.test.get()
     runtime = file(providers.environmentVariable("AE_TEST_RUNTIME").orNull ?: "${System.getProperty("user.home")}/.config/assembly-studio/runtimes/"
         + rootProject.file("tools/engine-runtime/runtime-revision").readText().trim())
-    dependsOn(suite.classpath, suite.dependsOn)
+    // Everything the suite reads, since some tests read more than the class path, such as the desktop classes.
+    dependsOn(suite.inputs.files, suite.dependsOn)
     processes = (findProperty("testForks") as String?)?.toInt() ?: 4
     only = providers.gradleProperty("queueClasses").orNull?.split(",")?.toSet() ?: emptySet()
     without = displayTests + "*RealRegionTest"
