@@ -583,6 +583,7 @@ class KitCommandsTest {
       awaitState(() -> site.pane(bare, "kitCopy") != null, "the empty library kit", 30);
 
       var reason = "Finish the open review before creating a kit.";
+      var buttons = edt(() -> List.of(site.pane(grid, "kitCopy"), site.pane(bare, "kitCopy")));
       for (var open : List.of(true, false, true)) {
         edt(() -> {
           reviewing.set(open);
@@ -592,6 +593,7 @@ class KitCommandsTest {
             var copy = (JButton) site.pane(kit, "kitCopy");
             assertEquals(!open, Buttons.acts(copy), kit + " " + open);
             if (open) assertTrue(copy.getToolTipText().contains(reason), copy.getToolTipText());
+            assertTrue(buttons.contains(copy), "a button in place keeps the keys");
           }
           return null;
         });

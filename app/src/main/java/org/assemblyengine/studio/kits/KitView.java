@@ -85,6 +85,8 @@ public final class KitView extends StudioPanel {
   private EngineKits.Cell wanted;
   // The buttons of the grid's headings, each with its command.
   private final List<JButton> gridActions = new ArrayList<>();
+  // The buttons of the page of a kit with no section, each with its command.
+  private final List<JButton> emptyActions = new ArrayList<>();
 
   /// @param readOnly why this kit takes no painting, or null when it does
   public KitView(
@@ -307,12 +309,16 @@ public final class KitView extends StudioPanel {
   public void availabilityChanged() {
     if (closed) return;
     if (editor() != null) followActions();
-    else if (shown instanceof NoSections && text.reading() instanceof EngineKits.Grids grids)
-      showEmpty(grids);
+    else if (shown instanceof NoSections) follow(emptyActions);
   }
 
   private void followActions() {
-    for (var button : gridActions)
+    follow(gridActions);
+  }
+
+  /// Blocks and unblocks the buttons in place, so that the one with the keys keeps them.
+  private void follow(List<JButton> buttons) {
+    for (var button : buttons)
       Buttons.block(
           button, host.unavailableReason((String) button.getClientProperty("studio.actionId")));
   }
@@ -327,8 +333,7 @@ public final class KitView extends StudioPanel {
   }
 
   /// What the page of a kit with no section was built from.
-  private record NoSections(
-      String held, boolean savable, String sectionReason, String roleReason, String copyReason) {}
+  private record NoSections(String held, boolean savable) {}
 
   /// A kit with no section, and the way to give it one.
   private void showEmpty(EngineKits.Grids grids) {
@@ -339,22 +344,27 @@ public final class KitView extends StudioPanel {
           case 1 -> "It has 1 role or brace.";
           default -> "It has " + paints + " roles and braces.";
         };
-    var sectionReason = host.unavailableReason("kit.new-section");
-    var roleReason = host.unavailableReason("kit.add-role");
     boolean savable = readOnly == null && text.unsaved();
-    var copyReason = offersCopy() ? host.unavailableReason("kit.new") : null;
-    var state = new NoSections(held, savable, sectionReason, roleReason, copyReason);
-    if (state.equals(shown)) return;
-    var add = emptyAction("kit.new-section", Buttons.secondary("New section…"), sectionReason);
+    var state = new NoSections(held, savable);
+    if (state.equals(shown)) {
+      follow(emptyActions);
+      return;
+    }
+    emptyActions.clear();
+    var add = emptyAction("kit.new-section", Buttons.secondary("New section…"));
     var actions = new ArrayList<JButton>();
-    actions.add(emptyAction("kit.add-role", Buttons.secondary("Add role…"), roleReason));
+    actions.add(emptyAction("kit.add-role", Buttons.secondary("Add role…")));
     if (savable) {
       var save = Buttons.secondary("Save kit");
       save.setName("kitSave");
       save.addActionListener(event -> host.save());
       actions.add(save);
     }
-    if (offersCopy()) actions.add(copyButton(Buttons.secondary("Copy kit…")));
+    if (offersCopy()) {
+      var copy = copyButton(Buttons.secondary("Copy kit…"));
+      emptyActions.add(copy);
+      actions.add(copy);
+    }
     showState(
         state,
         "No sections yet",
@@ -364,11 +374,12 @@ public final class KitView extends StudioPanel {
         actions);
   }
 
-  private JButton emptyAction(String id, JButton button, String reason) {
+  private JButton emptyAction(String id, JButton button) {
     button.setName(id);
     button.putClientProperty("studio.actionId", id);
     button.addActionListener(event -> host.run(id));
-    Buttons.block(button, reason);
+    Buttons.block(button, host.unavailableReason(id));
+    emptyActions.add(button);
     return button;
   }
 

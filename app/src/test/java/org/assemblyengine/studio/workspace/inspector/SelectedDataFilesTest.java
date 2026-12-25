@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.inspector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
@@ -43,6 +44,8 @@ class SelectedDataFilesTest {
   private final List<Optional<String>> heard = new ArrayList<>();
   private final ElementSelection selection = new ElementSelection();
   private int version = 1;
+  // How often the engine has checked the design again without a change of its text.
+  private int rechecks;
   // Whether a members request is left without its reply.
   private boolean slow;
   // The replies that were left out, each to be given later.
@@ -208,6 +211,31 @@ class SelectedDataFilesTest {
   }
 
   @Test
+  void aValueFromTheSameTextStaysWhileAFailedReadIsTriedAgain() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    select(PLAIN);
+    dataFile(PLAIN);
+    assertEquals(Optional.of(DEFAULT_KIT), dataFile(PLAIN));
+    onEdt(() -> extension.listen(value -> heard.add(extension.dataFile(PLAIN.name(), "kit"))));
+
+    failing = "plain.ae";
+    rechecks++;
+    onEdt(inspector::refreshFromLanguage);
+    settle();
+    int failed = requests.size();
+    assertEquals(
+        List.of("yard.ae", "plain.ae"), requests.subList(2, failed), "both are read once more");
+    heard.clear();
+
+    dataFile(PLAIN);
+
+    assertEquals(failed + 1, requests.size(), "one request for one ask");
+    assertEquals(Optional.of(DEFAULT_KIT), dataFile(PLAIN));
+    assertFalse(heard.contains(Optional.empty()), "no listener hears that the kit is gone");
+  }
+
+  @Test
   void aReadStillOutWhenTheInspectorIsDisposedIsNotPublished() throws Exception {
     select(YARD);
     onEdt(inspector::hold);
@@ -272,7 +300,8 @@ class SelectedDataFilesTest {
                   case "state" -> LanguageServer.State.READY;
                   case "elementsSnapshot" -> Optional.of(snapshot());
                   case "connectionGeneration" -> 0L;
-                  case "elementsRevision", "designCheckRevision" -> (long) version;
+                  case "elementsRevision" -> (long) version;
+                  case "designCheckRevision" -> (long) version + rechecks;
                   case "fileVersions" -> Map.of("yard.ae", version, "plain.ae", version);
                   case "checkingDesign" -> false;
                   case "elements" -> moved ? List.of(MOVED_YARD) : List.of(YARD, PLAIN);

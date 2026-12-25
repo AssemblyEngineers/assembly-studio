@@ -106,7 +106,7 @@ final class SelectedDataFiles {
       return;
     }
     var next = new Asked(ElementFormState.Declaration.of(element, state.connection()), state);
-    if (next.equals(asked)) return;
+    if (next.equals(asked) && !unanswered) return;
     var source = state.elementSource(0);
     boolean sameInput =
         asked != null
@@ -136,9 +136,8 @@ final class SelectedDataFiles {
 
       @Override
       public void failed(ElementFormState.Read read, DesignMessage problem) {
-        // Forgotten, so that it is read again when a module next asks. Nothing is published, so no
-        // listener is told and an engine that keeps failing is not asked in a loop.
-        asked = null;
+        // It is read again when a module next asks. Nothing is published, so a value from the same
+        // text stays, and an engine that keeps failing is not asked in a loop.
         unanswered = true;
       }
 
