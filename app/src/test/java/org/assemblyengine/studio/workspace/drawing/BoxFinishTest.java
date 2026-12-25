@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.serve.Point;
@@ -12,6 +13,7 @@ import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.tools.LineWorker;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -61,6 +63,38 @@ class BoxFinishTest {
       assertEquals(List.of(gesture(shown)), bench.worker.gestures);
       assertEquals(1, bench.commits());
     }
+  }
+
+  /// The arrow asks for a top below the bottom, which the length step doesn't set.
+  @ParameterizedTest
+  @CsvSource({"SCENE", "PLAN"})
+  void aHeightRefusedAtTheLengthStepLeavesTheBoxToFinish(ViewMode mode) throws Exception {
+    try (var bench = atLength(mode)) {
+      for (int i = 0; i < 20; i++) bench.press(KeyEvent.VK_DOWN);
+      finishesAsShown(bench);
+    }
+  }
+
+  @Test
+  void aPointerThatPassesBelowTheBoxLeavesItToFinish() throws Exception {
+    try (var bench = atLength(ViewMode.SCENE)) {
+      int[] at = bench.pixel(ACROSS);
+      var view = bench.canvas();
+      for (int down = 0; down <= 200; down += 20) {
+        var moved =
+            new MouseEvent(view, MouseEvent.MOUSE_MOVED, 0, 0, at[0], at[1] + down, 0, false);
+        bench.edt(() -> view.dispatchEvent(moved));
+      }
+      finishesAsShown(bench);
+    }
+  }
+
+  private static void finishesAsShown(StationBench bench) throws Exception {
+    assertLength(bench);
+    var shown = drawing(bench);
+    finish(bench, Finish.COMMAND);
+    assertEquals(List.of(gesture(shown)), bench.worker.gestures);
+    assertEquals(1, bench.commits());
   }
 
   /// The session is opened again for the new text before the box is sent.

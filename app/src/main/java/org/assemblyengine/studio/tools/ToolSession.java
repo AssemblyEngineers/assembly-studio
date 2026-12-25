@@ -715,6 +715,11 @@ public final class ToolSession implements AutoCloseable {
     else addCell(last);
   }
 
+  /// Whether a refused height keeps the drawn box from being finished.
+  boolean refusesHeight() {
+    return drawingDraft.refusesHeight();
+  }
+
   public String boxDimensionsError(long width, long length) {
     return drawingDraft.boxDimensionsError(width, length);
   }
