@@ -128,7 +128,14 @@ public final class MeasurementModel {
     length = blocks(first.z(), pointer.z());
     error = session.boxDimensionsError(width, length);
     // Only a complete footprint can follow the cursor in the draft during length entry.
-    if (error == null && points.size() == 2) session.setBoxDimensions(width, length);
+    if (error == null && points.size() == 2 && resizes(points.getLast()))
+      session.setBoxDimensions(width, length);
+  }
+
+  // The session's own changes refresh this too, as when a save starts or is refused. Asking then
+  // for the box that is already drawn would be refused, or would clear why it wasn't saved.
+  private boolean resizes(Point corner) {
+    return corner.x() != first.x() + width - 1 || corner.z() != first.z() + length - 1;
   }
 
   private void readPlacedFootprint(Point last) {

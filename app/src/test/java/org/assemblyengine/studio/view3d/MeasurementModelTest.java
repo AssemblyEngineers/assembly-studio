@@ -63,6 +63,27 @@ class MeasurementModelTest {
   }
 
   @Test
+  void theBoxFollowsThePointerAtTheLengthStep() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try (var session = ToolLayerTest.overlaySession(List.of())) {
+        session.beginDrawing(
+            new ToolSession.HostDraft(
+                "Add pad", new ToolClient.Box(), List.of(), (points, done) -> done.accept(null)));
+        var model = new MeasurementModel(session, () -> {});
+        model.refresh(new Point(2, 5, 3));
+        model.accept();
+        model.type('4');
+        model.accept();
+
+        model.refresh(new Point(2, 5, 8));
+        assertEquals("6", model.state().displayValue());
+        var corner = session.drawing().getLast();
+        assertEquals(List.of(5L, 8L), List.of(corner.x(), corner.z()));
+      }
+    });
+  }
+
+  @Test
   void acceptsTypedFootprintLevelAfterBothDimensions() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       try (var session = ToolLayerTest.overlaySession(List.of())) {
