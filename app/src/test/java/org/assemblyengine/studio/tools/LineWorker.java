@@ -61,6 +61,9 @@ public final class LineWorker implements ServeChannel {
   public boolean holdRanges;
   public boolean refuseMoves;
 
+  /// Leaves the start of a session unanswered.
+  public boolean holdOpen;
+
   /// What comes back instead of the reply to a drawing, a commit or the start of a session.
   public Throwable gestureFailure;
 
@@ -195,6 +198,7 @@ public final class LineWorker implements ServeChannel {
     return switch (method) {
       case "ae/tool/begin", "ae/tool/scratch" -> {
         if (openFailure != null) yield CompletableFuture.failedFuture(openFailure);
+        if (holdOpen) yield new CompletableFuture<>();
         // The engine begins every session with its picks and ranges empty.
         picked = List.of();
         selections.clear();

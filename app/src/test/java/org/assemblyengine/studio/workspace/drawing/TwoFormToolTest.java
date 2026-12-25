@@ -297,6 +297,21 @@ class TwoFormToolTest {
   }
 
   @Test
+  void theHeldPickThatCantBeClearedIsTheOneNamed() throws Exception {
+    var road = new ToolClient.PickSpec("road", List.of("test_piece"), 0, 1);
+    var host = new ToolClient.PickSpec("host", List.of("test_piece"), 1, 1);
+    try (var bench = added(picking(road, host))) {
+      bench.edt(() -> bench.ui.panel.session().pick("road", List.of("road_a")));
+      bench.edt(() -> bench.ui.panel.session().pick("host", List.of("road_b")));
+      bench.click(FIRST);
+      assertEquals(
+          "The host pick holds road_b. Remove the points to finish with it.",
+          refusal(bench, "tools.commit"));
+      assertEquals(STARTED, refusal(bench, "tools.pick"));
+    }
+  }
+
+  @Test
   void oneFilledPickOfTwoIsEnough() throws Exception {
     var road = new ToolClient.PickSpec("road", List.of("test_piece"), 0, 1);
     var host = new ToolClient.PickSpec("host", List.of("test_piece"), 0, 1);
@@ -362,6 +377,7 @@ class TwoFormToolTest {
         bench.click(SECOND);
         lose(bench, how);
         assertEquals(List.of(FIRST, SECOND), onEdt(() -> bench.ui.panel.session().drawing()));
+        assertNull(refusal(bench, "tools.commit"));
         int sent = bench.worker.gestures.size();
         long commits = bench.commits();
 
@@ -434,6 +450,39 @@ class TwoFormToolTest {
         if (retried) assertNull(refusal(bench, "tools.commit"));
         else assertEquals(EITHER, refusal(bench, "tools.commit"));
       }
+    }
+  }
+
+  @Test
+  void aLostPickIsMentionedOnlyForTheSessionItWentWith() throws Exception {
+    for (boolean cancelled : new boolean[] {false, true}) {
+      try (var bench = added(ROUTE)) {
+        bench.worker.unlined.add("span");
+        pick(bench, "road_a", Finish.BUTTON);
+        bench.click(FIRST);
+        lose(bench, Lost.WORKER_STOPPED);
+        if (cancelled) {
+          bench.edt(() -> bench.ui.panel.session().cancel());
+          add(bench, ROUTE);
+          bench.click(FIRST);
+        } else bench.edt(() -> bench.ui.run("tools.retry-drawing"));
+        lose(bench, Lost.WORKER_STOPPED);
+        assertEquals("The drawing tool stopped. Your draft hasn’t been saved.", message(bench));
+      }
+    }
+  }
+
+  @Test
+  void aToolBeingOpenedAgainAsksToBeWaitedFor() throws Exception {
+    try (var bench = bench()) {
+      bench.begin(ROUTE);
+      bench.click(FIRST);
+      lose(bench, Lost.CONNECTION_CHANGED);
+      bench.worker.holdOpen = true;
+      bench.press(KeyEvent.VK_BACK_SPACE);
+      var wait = "Wait for the tool operation to finish.";
+      assertEquals(wait, refusal(bench, "tools.commit"));
+      assertEquals(wait, refusal(bench, "tools.pick"));
     }
   }
 
