@@ -1011,7 +1011,7 @@ class AgentChangesReviewTest {
     keepWhileTheAnswerArrives(answers, () -> {});
     assertEquals(1, ui(() -> proposals(view.proposals()).answersWhileClosingForTest()));
     undoTheKeep();
-    until(() -> !listed().isEmpty());
+    until(() -> !proposals(view.proposals()).pane().addresses().changes().isEmpty());
     assertEquals(List.of(MOVE), listed());
   }
 
