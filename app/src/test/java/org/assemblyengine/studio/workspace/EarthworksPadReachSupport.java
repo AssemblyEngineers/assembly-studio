@@ -470,6 +470,18 @@ abstract class EarthworksPadReachSupport {
   static String typeRefusedLevel(
       Live live, Jobs.Subject address, Contributions.ReachableLevels expected, String level)
       throws Exception {
+    return typeRefusedLevel(live, address, expected, level, () -> {});
+  }
+
+  /// @param whileShown runs in the same event as the refusal. The refusal goes away as soon as a
+  ///   new check leaves the range unknown, which can happen before the next event.
+  static String typeRefusedLevel(
+      Live live,
+      Jobs.Subject address,
+      Contributions.ReachableLevels expected,
+      String level,
+      Runnable whileShown)
+      throws Exception {
     var view = live.view();
     var source = live.source();
     String suffix = "pads-" + address.row().orElseThrow() + "-level";
@@ -496,6 +508,7 @@ abstract class EarthworksPadReachSupport {
               assertFalse(
                   field.getVisibleRect().isEmpty(), "The pad level is in view before typing");
               refused.set(enterRefusedLevel(inspector, source, field, suffix, level));
+              whileShown.run();
               return true;
             }),
         () ->
