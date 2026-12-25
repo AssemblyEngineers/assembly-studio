@@ -1160,8 +1160,9 @@ public final class ToolPanel {
 
   void run(String id) {
     if (unavailableReason(id) != null) return;
-    // A point typed and not placed would hold Finish back from behind the pick or the stations.
-    if (id.equals("tools.pick") || id.equals("tools.stations")) drawingEditor.close();
+    // A point typed and not placed would hold Finish back from behind the station steps. A pick
+    // closes the field by the request it sends.
+    if (id.equals("tools.stations")) drawingEditor.close();
     switch (id) {
       case "tools.draw" -> openDrawingEditor("");
       case "tools.draw-add", "tools.draw-height" -> submitDrawingInput();

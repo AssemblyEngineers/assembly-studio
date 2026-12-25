@@ -12,6 +12,8 @@ import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
+import javax.swing.AbstractButton;
 import javax.swing.DefaultListModel;
 import javax.swing.JList;
 import javax.swing.JTextField;
@@ -66,6 +68,7 @@ class TwoFormToolTest {
     try (var bench = added(ROUTE)) {
       assertEquals(EITHER, refusal(bench, "tools.commit"));
       assertTrue(bench.said().contains(EITHER), bench.said());
+      assertTrue(offersBack(bench));
       bench.click(FIRST);
       assertEquals(POINTS, refusal(bench, "tools.commit"));
       bench.click(SECOND);
@@ -89,12 +92,19 @@ class TwoFormToolTest {
     }
   }
 
-  @Test
-  void aPickAndTwoClicksFinishTheTool() throws Exception {
-    try (var bench = added(ROUTE)) {
+  @ParameterizedTest
+  @EnumSource(
+      value = ViewMode.class,
+      names = {"SCENE", "PLAN"})
+  void aPickAndTwoClicksFinishTheTool(ViewMode mode) throws Exception {
+    try (var bench = new StationBench(mode)) {
+      add(bench, ROUTE);
       pick(bench, "road_a", Finish.BUTTON);
       assertEquals(Phase.FROM, bench.phase());
+      assertTrue(bench.said().contains("From station"), bench.said());
       bench.clickStation(101);
+      bench.move(StationBench.ROAD_A.get(3));
+      assertEquals(OptionalLong.of(103), bench.at());
       bench.clickStation(104);
       assertEquals(List.of(List.of("101", "104")), bench.worker.spans);
       assertEquals(1, bench.commits());
@@ -123,6 +133,7 @@ class TwoFormToolTest {
       assertFalse(bench.said().contains("First point"), bench.said());
       assertFalse(bench.said().contains(EITHER), bench.said());
       assertEquals("Cancel edit", onEdt(() -> bench.ui.panel.drawingActionName("tools.cancel")));
+      assertFalse(offersBack(bench));
       finish(bench, how);
       assertEquals(List.of(), bench.worker.gestures);
       assertEquals(1, bench.commits());
@@ -210,6 +221,7 @@ class TwoFormToolTest {
       assertNull(refusal(bench, "tools.pick"));
       pick(bench, "road_a", Finish.BUTTON);
       assertNull(refusal(bench, "tools.commit"));
+      assertNull(refusal(bench, "tools.stations"));
     }
   }
 
@@ -275,7 +287,9 @@ class TwoFormToolTest {
   void theOpenPickEditorHasTheViewToItself() throws Exception {
     try (var bench = added(ROUTE)) {
       bench.edt(() -> bench.ui.run("tools.pick"));
-      bench.click(FIRST);
+      // A cell the editor leaves in view. The click selects it for the list and places nothing.
+      bench.click(StationBench.ROAD_A.get(1));
+      assertEquals("road_a", onEdt(() -> bench.ui.view.sliceView().selected()));
       typed(bench, '3');
       assertEquals(List.of(), onEdt(() -> bench.ui.panel.session().drawing()));
       assertEquals("Finish picking elements first.", refusal(bench, "tools.draw"));
@@ -295,6 +309,25 @@ class TwoFormToolTest {
         coordinates(bench).setText("1,4,");
       });
       pick(bench, "road_a", Finish.BUTTON);
+      assertNull(onEdt(() -> coordinates(bench)));
+      assertNull(refusal(bench, "tools.commit"));
+    }
+  }
+
+  /// The command sends no request of its own, which would close the field.
+  @Test
+  void aTypedPointLeftUnplacedDoesNotFollowIntoTheStations() throws Exception {
+    try (var bench = added(ROUTE)) {
+      pick(bench, "road_a", Finish.BUTTON);
+      // Back from From opens the pick, and Cancel leaves it, so no station is waited for.
+      bench.press(KeyEvent.VK_ESCAPE, KeyEvent.VK_ESCAPE);
+      assertEquals(Phase.IDLE, bench.phase());
+      bench.edt(() -> {
+        bench.ui.run("tools.draw");
+        coordinates(bench).setText("1,4,");
+      });
+      bench.edt(() -> bench.ui.run("tools.stations"));
+      assertEquals(Phase.FROM, bench.phase());
       assertNull(onEdt(() -> coordinates(bench)));
       assertNull(refusal(bench, "tools.commit"));
     }
@@ -381,10 +414,15 @@ class TwoFormToolTest {
   @Test
   void anUnansweredPickAsksForPoints() throws Exception {
     try (var bench = bench()) {
+      bench.worker.lineAtBegin = true;
       bench.begin(ROUTE);
+      assertEquals(Phase.FROM, bench.phase());
       bench.worker.pickFailure = ServeError.of(-32803, "Response too large", Map.of());
       bench.edt(() -> bench.ui.panel.session().pick("road", List.of()));
       assertEquals(EITHER, refusal(bench, "tools.commit"));
+      assertEquals(Phase.IDLE, bench.phase());
+      bench.click(FIRST);
+      assertEquals(List.of(FIRST), onEdt(() -> bench.ui.panel.session().drawing()));
     }
   }
 
@@ -453,6 +491,12 @@ class TwoFormToolTest {
       assertEquals(1, bench.commits());
       assertEquals(List.of(), bench.worker.gestures);
     }
+  }
+
+  private static boolean offersBack(StationBench bench) throws Exception {
+    return onEdt(() ->
+        StationBench.all(bench.ui.view, AbstractButton.class).stream()
+            .anyMatch(button -> "Back".equals(button.getText()) && button.isVisible()));
   }
 
   private static void finish(StationBench bench, Finish how) throws Exception {
