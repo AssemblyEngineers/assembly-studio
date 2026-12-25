@@ -91,6 +91,8 @@ class AgentChangesReviewTest {
   private final AtomicBoolean checking = new AtomicBoolean();
   // While set, the engine's answers about members wait for it, as a slow check would make them.
   private final AtomicReference<CompletableFuture<Void>> held = new AtomicReference<>();
+  // What the last question about members that found `held` set is waiting for.
+  private final AtomicReference<CompletableFuture<Void>> asked = new AtomicReference<>();
 
   private static Span span(long x0, long x1) {
     return new Span(new Point(x0, 63, -38), new Point(x1, 66, -30));
@@ -124,6 +126,7 @@ class AgentChangesReviewTest {
             LanguageServer.Element element, String snapshot) {
           var answer = reply("gate", areas(area.get()));
           var wait = held.get();
+          if (wait != null) asked.set(wait);
           return wait == null
               ? CompletableFuture.completedFuture(answer)
               : wait.thenApply(ignored -> answer);
@@ -947,6 +950,8 @@ class AgentChangesReviewTest {
     ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     until(() ->
         proposals(view.proposals()).pane().showingAgent() && !proposals(view.proposals()).busy());
+    // The review can show before it asks, and a question asked after this is answered at once.
+    until(() -> asked.get() == answers);
     held.set(null);
   }
 
