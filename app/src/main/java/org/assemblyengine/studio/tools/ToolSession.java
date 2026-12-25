@@ -767,8 +767,11 @@ public final class ToolSession implements AutoCloseable {
       rebase(true);
     } else {
       phase = Phase.ACTIVE;
-      if (unwrap(failure) instanceof ServeError.ResponseTooLarge) live().forgetGesture();
-      refused(live(), "The drawing wasn’t saved. Check the draft before finishing again.", failure);
+      var worker = live();
+      // A refused commit has already retired the session.
+      if (worker != null && unwrap(failure) instanceof ServeError.ResponseTooLarge)
+        worker.forgetGesture();
+      refused(worker, "The drawing wasn’t saved. Check the draft before finishing again.", failure);
     }
   }
 

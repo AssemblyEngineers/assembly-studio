@@ -525,6 +525,22 @@ class TwoFormToolTest {
   }
 
   @Test
+  void aCommitWithAnAnswerTooLargeToSendSaysThatNothingWasSaved() throws Exception {
+    for (var tool : List.of(ROUTE, LineWorker.drawn(PATH))) {
+      try (var bench = bench()) {
+        bench.begin(tool);
+        bench.worker.commitFailure = ServeError.of(-32803, "Response too large", Map.of());
+        bench.click(FIRST);
+        bench.click(SECOND);
+        bench.press(KeyEvent.VK_ENTER);
+        assertEquals(1, bench.worker.count("ae/tool/commit"));
+        assertEquals(
+            "The drawing wasn’t saved. Check the draft before finishing again.", error(bench));
+      }
+    }
+  }
+
+  @Test
   void aToolWithNothingToPickIsNotOpenedAgain() throws Exception {
     try (var bench = bench()) {
       bench.begin(LineWorker.drawn(PATH));
