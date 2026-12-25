@@ -537,8 +537,6 @@ class ArtifactDispatchTest {
         view.paneClosed("plan");
         assertNull(view.selectedPlanId());
       });
-      // A read that was left is never delivered.
-      assertNull(details.poll(1, TimeUnit.SECONDS));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }

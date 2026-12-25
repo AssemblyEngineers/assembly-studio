@@ -121,7 +121,7 @@ final class ComparisonBuild implements AutoCloseable {
       } finally {
         synchronized (lock) {
           reading = null;
-          // An interrupt meant for this read must not reach the next one.
+          // An interrupt meant for this read must not reach the meshing that follows it.
           Thread.interrupted();
         }
       }
