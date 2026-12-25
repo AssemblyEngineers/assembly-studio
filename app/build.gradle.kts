@@ -55,7 +55,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(project(":studio-testkit"))
     testImplementation(libs.junit.jupiter)
-    testRuntimeOnly(libs.junit.launcher)
+    testImplementation(libs.junit.launcher)
 }
 
 // Keep the packaged resource names stable for Studio's schema reader.
@@ -567,6 +567,80 @@ tasks.test {
     // The sockets of engines already running, for `ae serve` sessions to share, separated by commas.
     providers.gradleProperty("engineHosts").orNull?.let { systemProperty("studio.engineHosts", it) }
     providers.gradleProperty("testTemporaryFolder").orNull?.let { systemProperty("java.io.tmpdir", it) }
+}
+
+// The tests of `test`, handed out as each process becomes free. Gradle deals its classes out in
+// advance, so with many processes most of them sit idle while the unluckiest finishes.
+// -PtestForks sets how many processes run, and -PqueueClasses=Name,Other runs only those classes.
+abstract class QueuedTest : DefaultTask() {
+    @get:javax.inject.Inject abstract val layout: ProjectLayout
+
+    @get:Internal lateinit var suite: Test
+    @get:Internal var processes = 4
+    @get:Internal var only: Set<String> = emptySet()
+    @get:Internal var without: List<String> = emptyList()
+
+    @TaskAction
+    fun run() {
+        val classes = suite.testClassesDirs.files.filter { it.isDirectory }.flatMap { root ->
+            root.walk().filter { it.name.endsWith("Test.class") && '$' !in it.name }
+                .map { it.relativeTo(root).path.removeSuffix(".class").replace(File.separatorChar, '.') }
+        }.filter { only.isEmpty() || it.substringAfterLast('.') in only }
+        if (classes.isEmpty()) throw GradleException("No test class matches.")
+        val results = suite.reports.junitXml.outputLocation.get().asFile
+        // The slowest of the last run go first, so none is left to start at the end.
+        val times = layout.buildDirectory.file("queued-test/times.txt").get().asFile
+        val took = if (times.isFile) times.readLines().associate { it.substringBefore(' ') to it.substringAfter(' ').toDouble() } else emptyMap()
+        val work = temporaryDir.also { it.deleteRecursively(); it.mkdirs() }
+        val list = work.resolve("classes.txt")
+        list.writeText(classes.sortedWith(compareByDescending<String> { took[it] ?: Double.MAX_VALUE }.thenBy { it }).joinToString("\n"))
+        results.deleteRecursively()
+        results.mkdirs()
+        val started = (1..processes).map { number ->
+            val command = listOf(suite.javaLauncher.get().executablePath.asFile.path) + suite.allJvmArgs + listOf(
+                "-Dorg.gradle.test.worker=$number", "-Dstudio.queue.without=${without.joinToString(",")}",
+                "-cp", suite.classpath.asPath, "org.assemblyengine.studio.queue.TestQueue",
+                list.path, work.resolve("taken").path, results.path)
+            ProcessBuilder(command).directory(suite.workingDir).redirectErrorStream(true)
+                .redirectOutput(work.resolve("output-$number.txt"))
+                .also { it.environment().clear(); suite.environment.forEach { (name, value) -> it.environment()[name] = value.toString() } }
+                .start()
+        }
+        val ended = try {
+            started.map { it.waitFor() }
+        } finally {
+            started.forEach { process -> process.descendants().forEach { it.destroy() }; process.destroy() }
+        }
+        val builder = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        val suites = results.listFiles { file -> file.name.endsWith(".xml") }!!.map { builder.parse(it).documentElement }
+        fun total(name: String) = suites.sumOf { it.getAttribute(name).toInt() }
+        val now = took + suites.associate { it.getAttribute("name") to it.getAttribute("time").toDouble() }
+        times.parentFile.mkdirs()
+        times.writeText(now.entries.joinToString("\n") { "${it.key} ${it.value}" })
+        logger.lifecycle("${total("tests")} tests in ${suites.size} classes, ${total("failures")} failed, ${total("skipped")} skipped")
+        for (failed in suites.filter { it.getAttribute("failures") != "0" }) {
+            val cases = failed.getElementsByTagName("failure")
+            for (at in 0 until cases.length) {
+                val failure = cases.item(at) as org.w3c.dom.Element
+                val test = failure.parentNode as org.w3c.dom.Element
+                logger.error("${test.getAttribute("classname")} > ${test.getAttribute("name")} FAILED\n    ${failure.getAttribute("message")}")
+            }
+        }
+        // A process that dies takes the class it was running with it, which no result file shows.
+        if (ended.any { it != 0 }) throw GradleException("A test process ended with ${ended.first { it != 0 }}. See $work.")
+        if (total("failures") > 0) throw GradleException("There were failing tests. See the results in $results.")
+    }
+}
+
+tasks.register<QueuedTest>("queuedTest") {
+    group = "verification"
+    description = "Runs the tests of `test`, each process taking the next class when it is free."
+    suite = tasks.test.get()
+    dependsOn(suite.classpath, suite.dependsOn)
+    processes = (findProperty("testForks") as String?)?.toInt() ?: 4
+    only = providers.gradleProperty("queueClasses").orNull?.split(",")?.toSet() ?: emptySet()
+    without = displayTests + "*RealRegionTest"
+    doNotTrackState("Integration tests read mutable Engine runtimes, extension components and terrain fixtures.")
 }
 
 fun offlineTestEnvironment(home: File, os: String): Map<String, String> {
