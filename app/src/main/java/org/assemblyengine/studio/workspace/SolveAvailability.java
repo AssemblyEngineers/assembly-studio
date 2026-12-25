@@ -103,6 +103,13 @@ final class SolveAvailability {
     return solves.waitingForCheck() || modules != null && modules.solveWaitingForCheck();
   }
 
+  /// Whether Cancel would stop a module's survey that is held for that check, since a module's wait
+  /// is given up before the window's own.
+  boolean surveyWaitingForCheck() {
+    var modules = extensions.get();
+    return modules != null && modules.surveyWaitingForCheck();
+  }
+
   /// Keeps the disabled run widget in place while a site with solves waits for its selection or
   /// engine. A null reason leaves it hidden when the current selection has no solve controls.
   private String idleReason() {

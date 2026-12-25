@@ -4,6 +4,7 @@ import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.KeyboardFocusManager;
@@ -214,7 +215,7 @@ final class SolvePreviewCard extends StudioPanel {
       append(said, "space-8");
       var where = finding.path() == null ? "" : finding.path();
       if (finding.line() != null) where += ":" + finding.line();
-      var code = new Place(finding.code(), where);
+      var code = new Fitted(finding.code(), where, StudioTheme.font("code-small"), "text-muted");
       code.setName("solvePreviewFindingCode");
       append(code, "space-4");
       reveal(said, code);
@@ -247,7 +248,20 @@ final class SolvePreviewCard extends StudioPanel {
     rows.add(line);
   }
 
+  /// A survey's line. Its value can be a long path, which is cut before the name of its file.
+  private static JComponent field(SolveContent.Row row) {
+    var label = Ui.mono(row.element(), "text-primary", StudioTheme.font("code-small").getSize2D());
+    label.setName("solvePreviewElement");
+    var value = new Fitted("", row.reason(), StudioTheme.font("ui-small"), "text-secondary");
+    value.setName("solvePreviewElementReason");
+    var line = Ui.row(StudioTheme.px("space-12"), label);
+    line.add(Box.createHorizontalStrut(StudioTheme.px("space-12")));
+    line.add(value);
+    return line;
+  }
+
   private static JComponent row(SolveContent.Row row) {
+    if (row.field()) return field(row);
     var name = Ui.mono(row.element(), "text-primary", StudioTheme.font("code-small").getSize2D());
     name.setName("solvePreviewElement");
     // The name alone gives way when the line is too long, so that the reason and mark stay.
@@ -297,20 +311,21 @@ final class SolvePreviewCard extends StudioPanel {
     parent.invalidate();
   }
 
-  /// A finding's code and place on one line. A place too long for the line is cut before the name
-  /// of its file, since the file and line are where the builder goes. The tooltip has all of it.
-  private static final class Place extends JLabel {
+  /// A finding's code and place on one line, or a place alone. A place too long for the line is cut
+  /// before the name of its file, since the file and line are where the builder goes. The tooltip
+  /// has all of it.
+  private static final class Fitted extends JLabel {
     private final String code;
     private final String place;
     private final String full;
 
-    Place(String code, String place) {
+    Fitted(String code, String place, Font font, String color) {
       this.code = code;
       this.place = place;
-      full = place.isEmpty() ? code : code + " · " + place;
+      full = joined(code, place);
       setText(full);
-      setFont(StudioTheme.font("code-small"));
-      StudioTheme.fg(this, "text-muted");
+      setFont(font);
+      StudioTheme.fg(this, color);
       setToolTipText(full);
       getAccessibleContext().setAccessibleName(full);
     }
@@ -347,13 +362,18 @@ final class SolvePreviewCard extends StudioPanel {
     }
   }
 
+  private static String joined(String code, String place) {
+    if (code.isEmpty()) return place;
+    return place.isEmpty() ? code : code + " · " + place;
+  }
+
   /// `code · place` made at most `available` wide: the folders go first, then, for a file name too
   /// long by itself, its start. The line number always stays.
   static String fit(String code, String place, ToIntFunction<String> width, int available) {
-    var full = place.isEmpty() ? code : code + " · " + place;
+    var full = joined(code, place);
     if (available <= 0 || place.isEmpty() || width.applyAsInt(full) <= available) return full;
     int file = place.lastIndexOf('/');
-    var head = code + " · " + place.substring(0, Math.max(0, file));
+    var head = joined(code, place.substring(0, Math.max(0, file)));
     var tail = place.substring(Math.max(0, file));
     for (int keep = head.length() - 1; keep >= 0; keep--) {
       var cut = head.substring(0, keep) + "…" + tail;

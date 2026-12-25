@@ -19,6 +19,7 @@ import java.awt.event.KeyEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -29,6 +30,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
@@ -456,6 +458,45 @@ class SolveAndCheckpointReviewLiveTest {
 
   private void reportGrade() {
     engine.watchedFileChanged(Path.of("grade.ae"), LanguageServer.FileEvent.CHANGED);
+  }
+
+  // Plant: a survey starts beside a solve that waits for the check, which then runs into it.
+  @Test
+  void aSurveyGivesUpTheSolveThatWaitsForTheCheck() throws Exception {
+    open(Theme.DARK);
+    var hold = holdChecksAfterReject();
+    // With nothing selected Studio solves the last element again, which it holds for the check.
+    edt(() -> {
+      var source = ExtensionUiFixture.currentEditor(view.editorPanel());
+      source.setCaretPosition(source.getDocument().getLength());
+      return null;
+    });
+    await(
+        () ->
+            edt(() -> {
+              if (!engine.checkingDesign() || view.unavailableReason("solve.last-element") != null)
+                return false;
+              view.run("solve.last-element");
+              return view.unavailableReason(CANCEL_SOLVE) == null;
+            }),
+        () ->
+            "The last solve was never held for a design check: "
+                + edt(() -> view.unavailableReason("solve.last-element"))
+                + ", "
+                + state());
+    edt(() -> {
+      view.extensionSession()
+          .loadedModules()
+          .getFirst()
+          .context()
+          .jobs()
+          .startSurvey(
+              new Jobs.SurveyRequest(
+                  "copy_style", Jobs.SurveyArea.DRAWN_BOX, Map.of(), "surveyed.ae"));
+      assertNotNull(view.unavailableReason(CANCEL_SOLVE), "the survey gave the solve up");
+      return null;
+    });
+    hold.run();
   }
 
   /// The module rereads the design after the report, so Solve comes back while the check runs.

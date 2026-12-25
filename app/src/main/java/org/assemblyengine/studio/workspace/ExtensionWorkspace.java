@@ -266,7 +266,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       @Override
       public OwnedJob startSurvey(SurveyRequest request) {
         requireNoJob(componentId, job);
-        return job.startSurvey(request);
+        return host.startSurvey(job, request);
       }
 
       @Override
@@ -432,6 +432,15 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
         });
   }
 
+  private static String recoveryLabel(Notice problem) {
+    if (problem.actionLabel() != null) return problem.actionLabel();
+    return switch (problem.actionId()) {
+      case "tools.cancel-job" -> "Stop";
+      case "view.runs" -> "Open solve report";
+      default -> Actions.get(problem.actionId()).name();
+    };
+  }
+
   static JComponent noticeRow(String name, Notice problem, Runnable recovery) {
     int gap = StudioTheme.px("space-4");
     var headline =
@@ -442,14 +451,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     row.setBorder(Ui.pad(gap, StudioTheme.px("space-12"), gap, StudioTheme.px("space-12")));
     String id = problem.actionId();
     if (recovery != null) {
-      var button =
-          Buttons.secondary(
-              switch (id) {
-                case "tools.cancel-job" -> "Stop";
-                case "view.runs" -> "Open solve report";
-                default -> Actions.get(id).name();
-              },
-              Buttons.Height.COMPACT);
+      var button = Buttons.secondary(recoveryLabel(problem), Buttons.Height.COMPACT);
       button.setName(name + "Action");
       button.putClientProperty("studio.actionId", id);
       button.setActionCommand(id);
@@ -548,6 +550,11 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   /// Whether a module's solve is held until the design check in flight settles.
   boolean solveWaitingForCheck() {
     return jobs.values().stream().anyMatch(ExtensionJobs::waitingForCheck);
+  }
+
+  /// Whether a module's survey is what that check holds.
+  boolean surveyWaitingForCheck() {
+    return jobs.values().stream().anyMatch(ExtensionJobs::surveyWaitingForCheck);
   }
 
   /// Cancels the solve that waits for the design check, before it reaches the engine.

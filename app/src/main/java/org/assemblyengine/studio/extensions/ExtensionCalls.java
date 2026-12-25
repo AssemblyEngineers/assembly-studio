@@ -28,8 +28,19 @@ public final class ExtensionCalls {
       new CopyOnWriteArrayList<>();
   private static boolean eventQueueInstalled;
 
+  /// @param actionLabel what the action's button says, or null for what the action is named
   public record Notice(
-      String message, String details, String actionId, Runnable action, boolean warning) {
+      String message,
+      String details,
+      String actionId,
+      Runnable action,
+      boolean warning,
+      String actionLabel) {
+    public Notice(
+        String message, String details, String actionId, Runnable action, boolean warning) {
+      this(message, details, actionId, action, warning, null);
+    }
+
     public Notice(String message, String details, String actionId, Runnable action) {
       this(message, details, actionId, action, true);
     }
