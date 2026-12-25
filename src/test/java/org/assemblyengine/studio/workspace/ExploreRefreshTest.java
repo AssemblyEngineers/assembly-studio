@@ -54,7 +54,7 @@ class ExploreRefreshTest {
         var explore = explore(view);
         assertNotNull(find(explore, JButton.class, EXTENSION_ACTION));
         assertSame(result, find(explore, JButton.class, "go.element"));
-        assertTrue(result.isFocusOwner());
+        assertSame(result, KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner());
         assertFalse(detached.get());
       });
     } finally {
