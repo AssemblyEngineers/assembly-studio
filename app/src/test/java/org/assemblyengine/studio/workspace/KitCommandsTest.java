@@ -932,13 +932,21 @@ class KitCommandsTest {
     /// Runs a command and gives the dialog it asks in.
     DialogScaffold ask(String command) throws Exception {
       dialog.set(null);
-      awaitState(() -> view.unavailableReason(command) == null, command, 10);
       standIns.fileDialog.set((title, shown) -> dialog.set(shown));
-      edt(() -> {
-        view.run(command);
-        return null;
-      });
-      awaitState(() -> dialog.get() != null, "the dialog of " + command);
+      // Run in the same turn that finds it available. Studio can be busy again by the next one.
+      awaitState(
+          () -> {
+            if (view.unavailableReason(command) != null) return false;
+            view.run(command);
+            return true;
+          },
+          command);
+      try {
+        awaitState(() -> dialog.get() != null, "the dialog of " + command);
+      } catch (AssertionError never) {
+        throw new AssertionError(
+            never.getMessage() + "; on screen: " + edt(() -> texts(view)), never);
+      }
       return dialog.get();
     }
 
