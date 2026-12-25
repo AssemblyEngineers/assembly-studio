@@ -568,6 +568,15 @@ tasks.test {
     maxParallelForks = (findProperty("testForks") as String?)?.toInt() ?: 4
 }
 
+object Folders {
+    /** Deletes a folder and the links in it, never what they lead to. Kotlin's deleteRecursively
+     *  goes through links, and the stand-in engine is made of links to the installed one. */
+    fun delete(folder: Path) {
+        if (!Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walk(folder).use { found -> found.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) } }
+    }
+}
+
 // Engines that many tests share, each one JVM that serves `ae serve` sessions over a socket, so that
 // a session does not start a JVM. The installed Engine has the program in its test-host folder.
 class SharedEngines(private val runtime: File, work: File) : AutoCloseable {
@@ -635,7 +644,49 @@ class SharedEngines(private val runtime: File, work: File) : AutoCloseable {
     override fun close() {
         engines.forEach { it.destroyForcibly() }
         engines.forEach { it.waitFor() }
-        folder.toFile().deleteRecursively()
+        Folders.delete(folder)
+        Folders.delete(standIn.toPath())
+    }
+}
+
+// A disk in memory for the tests' temporary files on macOS, where forcing a file to the disk takes
+// milliseconds and the tests of saved work do it many thousands of times. It takes only the memory
+// that files fill, and it stands inside the usual temporary folder, where the tests expect to be.
+class MemoryDisk private constructor(private val device: String, val folder: Path) : AutoCloseable {
+    override fun close() {
+        run("hdiutil", "detach", device, "-force")
+        Files.deleteIfExists(folder)
+    }
+
+    companion object {
+        private const val GIGABYTES = 24
+        private const val SECTORS_IN_A_GIGABYTE = 2097152
+
+        /** A new disk, or null where this computer cannot make one. */
+        fun make(): MemoryDisk? {
+            if (!System.getProperty("os.name").startsWith("Mac")) return null
+            val temporary = run("getconf", "DARWIN_USER_TEMP_DIR") ?: return null
+            val device = run("hdiutil", "attach", "-owners", "on", "-nomount",
+                "ram://${GIGABYTES * SECTORS_IN_A_GIGABYTE}")?.substringBefore(' ') ?: return null
+            val folder = Files.createTempDirectory(Path.of(temporary), "studio-tests")
+            val disk = MemoryDisk(device, folder)
+            val name = folder.fileName.toString()
+            val volume = run("diskutil", "erasevolume", "APFS", name, device)
+                ?.let { run("diskutil", "info", "/Volumes/$name") }
+                ?.lines()?.firstOrNull { "Device Node:" in it }?.substringAfter(':')?.trim()
+            val mounted = volume != null && run("diskutil", "unmount", volume) != null
+                && run("diskutil", "mount", "-mountPoint", folder.toString(), volume) != null
+                && run("chmod", "700", folder.toString()) != null
+            if (!mounted) disk.close()
+            return disk.takeIf { mounted }
+        }
+
+        /** What the command printed, or null when it failed. */
+        private fun run(vararg command: String): String? {
+            val process = ProcessBuilder(*command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            val printed = process.inputStream.bufferedReader().readText().trim()
+            return printed.takeIf { process.waitFor() == 0 }
+        }
     }
 }
 
@@ -663,13 +714,15 @@ abstract class QueuedTest : DefaultTask() {
         // The slowest of the last run go first, so none is left to start at the end.
         val times = layout.buildDirectory.file("queued-test/times.txt").get().asFile
         val took = if (times.isFile) times.readLines().associate { it.substringBefore(' ') to it.substringAfter(' ').toDouble() } else emptyMap()
-        val work = temporaryDir.also { it.deleteRecursively(); it.mkdirs() }
-        val results = suite.reports.junitXml.outputLocation.get().asFile.also { it.deleteRecursively(); it.mkdirs() }
+        val work = temporaryDir.also { Folders.delete(it.toPath()); it.mkdirs() }
+        val results = suite.reports.junitXml.outputLocation.get().asFile.also { Folders.delete(it.toPath()); it.mkdirs() }
         val queue = classes.sortedWith(compareByDescending<String> { took[it] ?: Double.MAX_VALUE }.thenBy { it })
-        if (runtime.resolve("test-host").isDirectory) SharedEngines(runtime, work).use { take(queue, work, results, it) }
+        if (runtime.resolve("test-host").isDirectory) SharedEngines(runtime, work).use { engines ->
+            MemoryDisk.make().use { disk -> take(queue, work, results, engines, disk) }
+        }
         else {
             logger.lifecycle("$runtime has no shared engine, so each test starts its own.")
-            take(queue, work, results, null)
+            take(queue, work, results)
         }
         val first = read(results)
         times.parentFile.mkdirs()
@@ -680,23 +733,27 @@ abstract class QueuedTest : DefaultTask() {
         if (failed.isEmpty()) return
         // Something is broken when this many fail, and running them again would only take longer.
         if (failed.size > 20) throw GradleException("There were failing tests. See the results in $results.")
+        // The second run writes over these, and what an unreliable class did is worth reading.
+        val kept = work.resolve("failed-once").also { it.mkdirs() }
+        failed.map { "TEST-${it.getAttribute("name")}.xml" }.forEach { results.resolve(it).copyTo(kept.resolve(it)) }
         val again = work.resolve("again").also { it.mkdirs() }
         logger.lifecycle("Running ${failed.size} failed classes again with engines of their own.")
-        take(failed.map { it.getAttribute("name") }, again, results, null)
+        take(failed.map { it.getAttribute("name") }, again, results)
         val second = read(results).filter { suite -> failed.any { it.getAttribute("name") == suite.getAttribute("name") } }
         report(second, "failed again")
         if (second.any { it.getAttribute("failures") != "0" })
             throw GradleException("There were failing tests. See the results in $results.")
-        logger.warn("Unreliable, passed only when run again: ${failed.joinToString { it.getAttribute("name").substringAfterLast('.') }}")
+        logger.warn("Unreliable, passed only when run again: ${failed.joinToString { it.getAttribute("name").substringAfterLast('.') }}. See $kept.")
     }
 
     /** Runs the classes in processes that each take the next, and waits for them all. */
-    private fun take(classes: List<String>, work: File, results: File, shared: SharedEngines?) {
+    private fun take(classes: List<String>, work: File, results: File, shared: SharedEngines? = null, disk: MemoryDisk? = null) {
         val list = work.resolve("classes.txt").also { it.writeText(classes.joinToString("\n")) }
         val started = (1..minOf(processes, classes.size)).map { number ->
             val command = listOf(suite.javaLauncher.get().executablePath.asFile.path) + suite.allJvmArgs + listOf(
                 "-Dorg.gradle.test.worker=$number", "-Dstudio.queue.without=${without.joinToString(",")}",
-                "-Dstudio.engineHosts=${shared?.sockets?.joinToString(",") ?: ""}",
+                "-Dstudio.engineHosts=${shared?.sockets?.joinToString(",") ?: ""}") +
+                listOfNotNull(disk?.let { "-Djava.io.tmpdir=${it.folder}" }) + listOf(
                 "-cp", suite.classpath.asPath, "org.assemblyengine.studio.queue.TestQueue",
                 list.path, work.resolve("taken").path, results.path)
             ProcessBuilder(command).directory(suite.workingDir).redirectErrorStream(true)
