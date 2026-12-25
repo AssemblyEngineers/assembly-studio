@@ -2,6 +2,7 @@ package org.assemblyengine.studio.contracts;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /// The world cells a finding points at, as the finding positions contract gives them: up to 16
 /// distinct cells in ascending order of y, then z, then x, and how many more the engine found and
@@ -87,5 +88,13 @@ public record FindingCells(List<Cell> cells, int omitted) {
 
   public boolean isEmpty() {
     return cells.isEmpty();
+  }
+
+  /// How many more cells the engine found than are listed, as a sentence, or empty for none.
+  public String unlisted() {
+    if (omitted == 0) return "";
+    return omitted == 1
+        ? "1 more cell is not listed."
+        : String.format(Locale.ROOT, "%,d more cells are not listed.", omitted);
   }
 }

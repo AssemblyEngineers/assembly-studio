@@ -882,6 +882,13 @@ public final class AllFindings {
         note.setAlignmentX(Component.LEFT_ALIGNMENT);
         column.add(note);
       }
+      var unlisted = finding.cells().unlisted();
+      if (!unlisted.isEmpty()) {
+        var note = Prose.small(unlisted, "text-secondary");
+        note.setName("findingUnlistedNote");
+        note.setAlignmentX(Component.LEFT_ALIGNMENT);
+        column.add(note);
+      }
       if (!finding.cells().isEmpty())
         addAction("scene.show-finding", "Show in view", this::showCells);
       if (content.row().run() != null && message.action() == null)

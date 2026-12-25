@@ -14,6 +14,7 @@ import java.awt.KeyboardFocusManager;
 import java.awt.event.FocusEvent;
 import java.awt.event.HierarchyEvent;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JButton;
@@ -100,6 +101,33 @@ class AllFindingsDetailTest {
         findings.close();
       }
     });
+  }
+
+  @Test
+  void aFindingThatLeftCellsOutSaysHowManyUnderItsDetails() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var findings = openFindings();
+      try {
+        var pane = findings.pane(() -> {});
+        var list = component(pane, JList.class);
+        var notes = new java.util.ArrayList<String>();
+        for (int i = 0; i < list.getModel().getSize(); i++) {
+          list.setSelectedIndex(i);
+          unlisted(pane, notes);
+        }
+        // One finding of the recorded site names 16 cells and leaves 40 out.
+        assertEquals(List.of("40 more cells are not listed."), notes.stream().distinct().toList());
+      } finally {
+        findings.close();
+      }
+    });
+  }
+
+  private static void unlisted(Component part, List<String> notes) {
+    if ("findingUnlistedNote".equals(part.getName()))
+      notes.add(((javax.swing.JTextArea) part).getText());
+    if (part instanceof Container container)
+      for (var child : container.getComponents()) unlisted(child, notes);
   }
 
   private static AllFindings openFindings() {

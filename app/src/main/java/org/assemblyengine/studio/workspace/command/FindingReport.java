@@ -27,10 +27,6 @@ public final class FindingReport {
             .map(cell ->
                 "X\u00a0" + cell.x() + ",\u00a0Y\u00a0" + cell.y() + ",\u00a0Z\u00a0" + cell.z())
             .collect(Collectors.joining("; ", "Cells left: ", "."));
-    if (cells.omitted() == 0) return listed;
-    return listed
-        + (cells.omitted() == 1
-            ? " 1 more cell is not listed."
-            : String.format(" %,d more cells are not listed.", cells.omitted()));
+    return cells.omitted() == 0 ? listed : listed + " " + cells.unlisted();
   }
 }
