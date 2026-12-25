@@ -1,19 +1,19 @@
 {
-  "source_revision": "88202e9c3ba1863ea5c4a40d416f4fec9447b42e",
+  "source_revision": "1b225d8047dc5c65b13a851f097a88a23624b4f0",
   "launcher_sha256": "38d07cc50a1c1eee01fe8e0e2201b60910bafbea596f010de3a6ed3bfc5ff69d",
   "jdk_feature": "25",
   "runtime_sha256": {
-    "authoring-api.jar": "350f16d983b24c7db530a38b087bbb5912ccb2574924650a0f91e4d4ef48bbb8",
-    "authoring.jar": "c4f416f853fdbe4699ab9de267adebb6ab46e8fecbd65990663708956a9546b4",
+    "authoring-api.jar": "ef1e28955e583ea8f01401c96ecf0aef3b8a61c5611f2e1c4819b428e44b5436",
+    "authoring.jar": "d23433c1c16ceb46bab3f6e94b8d5d3aa77c1415f462b54755180b76d46a0707",
     "canonical-json.jar": "9d084d53a2ffadac0ccba14e5328f6573e23d40b6ed25c6200d861482095b897",
-    "cli.jar": "77fb70b0979f2df70d07af6077b234a54b0adcd0fcbd8771ece6ea34c7c98fa7",
-    "engine.jar": "6f3fa6769dd5e840e84de366f3eaa5c2ed1b27ecda2cbcb1528a2836232de4ca",
+    "cli.jar": "e7672a39b97f39b65bb702526b9104c0cd2b36251ea64059bce6b85cee7e63a7",
+    "engine.jar": "acfe17294fba2d83a6d3d3a4bd55790f752301273ecfa57d426e9ec22bc24c52",
     "extension-api.jar": "f3f28f26b341ebca6d3cb32b1a563a48ac57fa4444cc958cd8b19c9112c8c35c",
     "lsp.jar": "78326350f98fe3dd273125135ad9c0a6212f5d71323a283e6534331c50d1c569",
     "picocli-4.7.7.jar": "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8",
     "serve.jar": "16bc0ed16ff1a610056f9323c29fe007f6239fccaac9852f3af86c02b3c80338",
     "sync-protocol.jar": "399a8c4911ec0c99accbc2021af90288ec3065f543eb5ad69a9d037741a4a878",
     "workspace.jar": "210e2e681a837d6d3a308ab1685c39e5a0b13c2ba148a250463f774d87d53e46",
-    "world.jar": "0087eff9d54fdf8674e4713c02da76846b0d93e2fe727cfe63e8dcf251f43358"
+    "world.jar": "86f784de176bf42db1ffc84add2831e56c83921ba21c306e4400f383fdb5f850"
   }
 }

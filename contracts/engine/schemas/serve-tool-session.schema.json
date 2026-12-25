@@ -12,6 +12,18 @@
   "$defs": {
     "session": {"type": "string", "pattern": "^[1-9][0-9]*$"},
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "refusedInput": {
+      "description": "The data of the error -32602 \"Input refused\", with which the tool refuses an ae/tool/pick, ae/tool/range or ae/tool/gesture request. One of pick, range and gesture names the input. text is there only when the tool gave a reason. It is the tool's own words, at most 200 code points on one line, and a client shows it as plain text, never as markup.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pick": {"$ref": "#/$defs/name"},
+        "range": {"$ref": "#/$defs/name"},
+        "gesture": {"enum": ["box", "sequence"]},
+        "text": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\n\\r]*(?![\\s\\S])"}
+      },
+      "oneOf": [{"required": ["pick"]}, {"required": ["range"]}, {"required": ["gesture"]}]
+    },
     "cell": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
     "cellPoint": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"$ref": "#/$defs/cell"}},
     "style": {"enum": ["guide", "proposed", "warning"]},
@@ -45,6 +57,7 @@
       ]
     },
     "picks": {
+      "description": "The selection of each pick that the tool declares, by element name. A tool reads a selected element from the last compile that bound when the session began, which can be older than the text of the element's file. Only the session's own file is compared with that compile, so no later request and no commit checks the files of the selected elements.",
       "type": "array",
       "items": {
         "type": "object", "additionalProperties": false, "required": ["name", "kinds", "min", "max", "elements"],
