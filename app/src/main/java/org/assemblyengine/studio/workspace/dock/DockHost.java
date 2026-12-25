@@ -47,6 +47,15 @@ public interface DockHost {
   /// A keyboard resize owns the visible dividers until it is kept or canceled.
   default void paneResizeStarted() {}
 
+  /// The keyboard resize that [#paneResizeStarted()] announced is over.
+  default void paneResizeEnded() {}
+
+  /// Puts a pane that had focus in front again after the window's width moved it. No person asked
+  /// for that, so a host that tracks what was chosen leaves it out.
+  default void refocusPane(String id) {
+    focusPane(id);
+  }
+
   /// Returns what puts the sizes and the choices back as they are now.
   default Runnable snapshot() {
     return () -> {};
