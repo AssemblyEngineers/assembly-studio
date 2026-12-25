@@ -31,6 +31,7 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.SwingTestSignals;
 import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFixture;
@@ -324,6 +325,9 @@ class FetchWorldPanelTest {
       }
       assertEquals(1, batches.size());
       assertEquals(2, batches.get(0).size());
+      // The panel remembers the choice in an event posted once the run has ended.
+      SwingTestSignals.awaitState(
+          () -> memory.state().server() != null, "the panel to remember the server");
       SwingUtilities.invokeAndWait(() -> {
         var state = memory.state();
         assertEquals("main", state.server());

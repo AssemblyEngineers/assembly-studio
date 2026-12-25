@@ -2450,6 +2450,8 @@ class JobResultWorkspaceTest {
   }
 
   private void previewUndo() throws Exception {
+    // The key does nothing while the editor or the review still works on the last step.
+    until("settle before the undo", () -> settled() && !ui(view.editorPanel()::isBusy));
     SwingUtilities.invokeAndWait(this::pressPreviewUndo);
   }
 

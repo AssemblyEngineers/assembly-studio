@@ -38,6 +38,7 @@ import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
+import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -153,6 +154,11 @@ class WorkspaceQuitTest {
     try {
       var kit = openKit(first, firstSite, new TestKitFormat()).editor();
       var before = Files.readString(kit.file());
+      for (var window : List.of(first, second)) {
+        WorkspaceTestSupport.awaitLoaded(window);
+        SwingTestSignals.awaitState(
+            () -> !find(window, EditorPanel.class).isBusy(), "the editor to finish opening");
+      }
       SwingUtilities.invokeAndWait(() -> {
         kit.chooseFill("leg");
         kit.paintCell();
