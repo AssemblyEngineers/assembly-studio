@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.command;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.swing.JTextArea;
@@ -53,8 +54,23 @@ public final class CommandConfirmation {
   ///
   /// @param engine the engine's executable, or its name where Studio has none
   public static String rollbackLine(String engine, String receipt, Path servers, String server) {
+    return rollbackLine(engine, receipt, false, servers, server);
+  }
+
+  /// @param everyStage whether to take back every applied stage of the receipt's plan, which the
+  ///   Engine takes `--stage` before the receipt for
+  public static String rollbackLine(
+      String engine, String receipt, boolean everyStage, Path servers, String server) {
     return Stream.of(
-            engine, "rollback", receipt, "--servers", servers.toString(), "--server", server)
+            engine,
+            "rollback",
+            everyStage ? "--stage" : null,
+            receipt,
+            "--servers",
+            servers.toString(),
+            "--server",
+            server)
+        .filter(Objects::nonNull)
         .map(CommandConfirmation::quote)
         .collect(Collectors.joining(" "));
   }

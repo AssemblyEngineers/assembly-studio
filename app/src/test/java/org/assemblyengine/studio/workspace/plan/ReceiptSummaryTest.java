@@ -11,6 +11,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +35,7 @@ import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.workspace.ReviewScreenshotTest;
 import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -126,11 +128,13 @@ class ReceiptSummaryTest {
               id -> {},
               id -> {},
               receipt ->
-                  CommandConfirmation.rollbackLine(
-                      "/opt/engine/bin/ae",
-                      receipt.id(),
-                      Path.of("/Users/builder/Library/servers.json"),
-                      receipt.server()));
+                  new ReceiptSummary.RollbackCommand(
+                      CommandConfirmation.rollbackLine(
+                          "/opt/engine/bin/ae",
+                          receipt.id(),
+                          Path.of("/Users/builder/Library/servers.json"),
+                          receipt.server()),
+                      false));
       summary.viewportChanged(320);
       summary.showReceipt(selected.metadata(), selected.result());
       var note = named(summary, "receiptNote", JTextArea.class);
@@ -163,6 +167,39 @@ class ReceiptSummaryTest {
       while (!(parent instanceof CommandBlock)) parent = parent.getParent();
       assertFalse(parent.isVisible());
     });
+  }
+
+  /// Only a change that can still be rolled back gets a command.
+  @Test
+  void aRollbackAndAChangeThatIsOverGetNoCommand() throws Exception {
+    var tooLarge =
+        new ReceiptInspection.Result(
+            ReceiptInspection.Status.REFUSED, "Record is too large for Studio. synthetic", null);
+    SwingUtilities.invokeAndWait(() -> {
+      var summary =
+          new ReceiptSummary(
+              id -> {},
+              id -> {},
+              id -> {},
+              receipt -> new ReceiptSummary.RollbackCommand("ae rollback", false));
+      summary.showReceipt(listed("apply", "done"), tooLarge);
+      var block = named(summary, "receiptCliPreview", JTextArea.class).getParent();
+      while (!(block instanceof CommandBlock)) block = block.getParent();
+      assertTrue(block.isVisible());
+      for (var over :
+          List.of(
+              listed("rollback", "done"),
+              listed("apply", "rolled_back"),
+              listed("apply", "failed"))) {
+        summary.showReceipt(over, tooLarge);
+        assertFalse(block.isVisible(), over.kind() + " " + over.state());
+      }
+    });
+  }
+
+  private static SiteArtifacts.Receipt listed(String kind, String state) {
+    return new SiteArtifacts.Receipt(
+        APPLIED, "p-49bcd844612d72ac", kind, state, "sandbox", Instant.EPOCH);
   }
 
   private static SelectedReceipt allLeftReceipt(Path site) throws Exception {

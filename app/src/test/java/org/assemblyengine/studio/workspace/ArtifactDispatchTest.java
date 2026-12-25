@@ -755,6 +755,39 @@ class ArtifactDispatchTest {
                   .getText()
                   .contains("rollback " + APPLY),
           "the command that rolls the change back");
+      // The server is the one the record names, not one Studio remembers.
+      var command = onEdt(() -> named(view.planPane(), "receiptCliPreview", JTextArea.class));
+      String shown = onEdt(command::getText);
+      assertTrue(shown.endsWith("--server sandbox"), shown);
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void anEarlierStageTooLargeToOpenIsRolledBackWithTheStagesAfterIt() throws Exception {
+    var site = createSite();
+    savePlans(site);
+    copyTree(
+        Path.of("src/test/resources/mutation-evidence/receipt/applied-staged/receipts"),
+        site.resolve("receipts"));
+    var first = "r-000000000001";
+    RecordFixtures.sparse(
+        site.resolve("receipts").resolve(first).resolve("request.json"), 2L << 30);
+    var view =
+        workspace(
+            site, new StudioPreferences(directory.resolve("settings/preferences.properties")));
+    try {
+      awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> view.openReceipt(first));
+      awaitState(
+          () ->
+              named(view.planPane(), "receiptCliPreview", JTextArea.class)
+                  .getText()
+                  .contains("rollback --stage " + first),
+          "the command that takes back every applied stage");
+      var note = onEdt(() -> named(view.planPane(), "receiptNote", JTextArea.class));
+      assertTrue(onEdt(note::getText).contains("Later stages of its plan are applied"));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }

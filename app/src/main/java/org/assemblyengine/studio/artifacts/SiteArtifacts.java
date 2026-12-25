@@ -272,6 +272,31 @@ public final class SiteArtifacts {
     return latest;
   }
 
+  /// Whether the Engine refuses to roll `receipt` back alone, because a later stage of its plan is
+  /// applied on its server. Unknown when a record that could be one can't be read, or a later stage
+  /// is still under way.
+  public enum LaterStages {
+    NONE,
+    APPLIED,
+    UNKNOWN
+  }
+
+  public static LaterStages laterStages(List<Receipt> receipts, Receipt receipt) {
+    if (receipt.state().equals("unavailable")) return LaterStages.UNKNOWN;
+    if (receipt.stage() == null) return LaterStages.NONE;
+    if (receipt.server().isBlank()) return LaterStages.UNKNOWN;
+    var later = LaterStages.NONE;
+    for (var other : receipts) {
+      if (other.state().equals("unavailable")) return LaterStages.UNKNOWN;
+      if (!applyTo(other, receipt.planId(), receipt.server())
+          || other.stage() == null
+          || other.stage() <= receipt.stage()) continue;
+      if (other.state().equals("prepared")) return LaterStages.UNKNOWN;
+      if (other.state().equals("done")) later = LaterStages.APPLIED;
+    }
+    return later;
+  }
+
   private static boolean applyTo(Receipt receipt, String plan, String server) {
     return receipt.planId().equals(plan)
         && receipt.kind().equals("apply")

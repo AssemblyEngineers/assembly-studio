@@ -68,7 +68,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   // How to roll back a change Studio can't open.
   private final CommandBlock commandBlock =
       new CommandBlock("receiptCli").foldNames("the rollback command").open();
-  private final Function<SiteArtifacts.Receipt, String> rollbackLine;
+  private final Function<SiteArtifacts.Receipt, RollbackCommand> rollbackLine;
   private final JButton retry =
       named("receiptRetry", Buttons.secondary("Retry", Buttons.Height.COMPACT));
   // The state is said on show, above the facts: under the collapsed Details nobody read it.
@@ -102,12 +102,18 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     this(rollbackRequested, checkRequested, retryRequested, receipt -> null);
   }
 
-  /// @param rollbackLine the command that rolls a listed change back, or null to show none
+  /// The command that rolls a listed change back.
+  ///
+  /// @param everyStage whether it takes back every applied stage of the change's plan, since later
+  ///   stages are applied and the change can't be rolled back alone
+  public record RollbackCommand(String line, boolean everyStage) {}
+
+  /// @param rollbackLine the command for a listed change, or null to show none
   public ReceiptSummary(
       Consumer<String> rollbackRequested,
       Consumer<String> checkRequested,
       Consumer<String> retryRequested,
-      Function<SiteArtifacts.Receipt, String> rollbackLine) {
+      Function<SiteArtifacts.Receipt, RollbackCommand> rollbackLine) {
     super(new BorderLayout());
     this.rollbackLine = rollbackLine;
     setName("receiptSummary");
@@ -296,11 +302,16 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
         || metadata.kind().equals("rollback")
         || metadata.state().equals("rolled_back")
         || metadata.state().equals("failed")) return;
-    var line = rollbackLine.apply(metadata);
-    if (line == null) return;
+    var command = rollbackLine.apply(metadata);
+    if (command == null) return;
     note.setText(
-        receiptReason + " You can roll it back from the command line, in the site’s folder.");
-    commandBlock.show(line);
+        receiptReason
+            + (command.everyStage()
+                ? " Later stages of its plan are applied, so it can’t be rolled back alone. From"
+                    + " the command line, in the site’s folder, you can take back every applied"
+                    + " stage of the plan, the later ones included."
+                : " You can roll it back from the command line, in the site’s folder."));
+    commandBlock.show(command.line());
     commandBlock.setVisible(true);
   }
 

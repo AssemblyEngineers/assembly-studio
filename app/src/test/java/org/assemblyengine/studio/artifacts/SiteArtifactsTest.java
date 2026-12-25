@@ -141,4 +141,42 @@ class SiteArtifactsTest {
             + "\"}");
     Files.setLastModifiedTime(file, FileTime.from(Instant.parse(time)));
   }
+
+  @Test
+  void onlyARecordKnownToHaveNoLaterStageIsRolledBackAlone() {
+    var first = stage("r-000000000001", "plan", "done", "sandbox", 0L);
+    var second = stage("r-000000000002", "plan", "done", "sandbox", 1L);
+    var unstaged = stage("r-000000000003", "plan", "done", "sandbox", null);
+    var unread =
+        new SiteArtifacts.Receipt("r-000000000004", "", "", "unavailable", "", Instant.EPOCH);
+    var all = List.of(first, second, unstaged);
+
+    assertEquals(SiteArtifacts.LaterStages.APPLIED, SiteArtifacts.laterStages(all, first));
+    assertEquals(SiteArtifacts.LaterStages.NONE, SiteArtifacts.laterStages(all, second));
+    assertEquals(SiteArtifacts.LaterStages.NONE, SiteArtifacts.laterStages(all, unstaged));
+    assertEquals(SiteArtifacts.LaterStages.UNKNOWN, SiteArtifacts.laterStages(all, unread));
+    // A record that can't be read could be a later stage.
+    assertEquals(
+        SiteArtifacts.LaterStages.UNKNOWN,
+        SiteArtifacts.laterStages(List.of(first, unread), first));
+    assertEquals(
+        SiteArtifacts.LaterStages.UNKNOWN,
+        SiteArtifacts.laterStages(
+            List.of(first, stage("r-000000000002", "plan", "prepared", "sandbox", 1L)), first));
+    for (var other :
+        List.of(
+            stage("r-000000000002", "plan", "rolled_back", "sandbox", 1L),
+            stage("r-000000000002", "plan", "done", "live", 1L),
+            stage("r-000000000002", "another", "done", "sandbox", 1L)))
+      assertEquals(
+          SiteArtifacts.LaterStages.NONE,
+          SiteArtifacts.laterStages(List.of(first, other), first),
+          other.toString());
+  }
+
+  private static SiteArtifacts.Receipt stage(
+      String id, String plan, String state, String server, Long stage) {
+    return new SiteArtifacts.Receipt(
+        id, plan, "apply", state, server, Instant.EPOCH, null, null, stage);
+  }
 }
