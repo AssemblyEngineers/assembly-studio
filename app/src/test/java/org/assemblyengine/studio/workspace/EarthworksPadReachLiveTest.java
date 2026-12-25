@@ -488,7 +488,24 @@ class EarthworksPadReachLiveTest {
                         + ", laid out "
                         + inspector.isValid()
                         + ", showing "
-                        + refusal.isShowing());
+                        + refusal.isShowing()
+                        + ", refusal \""
+                        + refusal.getText()
+                        + "\", field "
+                        + (named(inspector, "field-pads-" + test.row() + "-level")
+                                instanceof JTextField field
+                            ? field.getText()
+                                + " enabled "
+                                + field.isEnabled()
+                                + " focused "
+                                + (live.window().getFocusOwner() == field)
+                                + " range "
+                                + numberField(field).rangeText()
+                            : "none")
+                        + ", reach "
+                        + earthworks(live.view()).levelRange(level, Optional.empty())
+                        + ", inspector "
+                        + text(inspector));
             var middle =
                 SwingUtilities.convertPoint(
                     refusal, bounds.width / 2, bounds.height / 2, live.view());

@@ -64,7 +64,12 @@ class RealAddedCellsReviewTest {
   void anAgentsAddedPlatformIsDrawnAndFramedAfter() throws Exception {
     try (var review = open(true)) {
       review.platformIsDrawnAndFramed();
-      assertEquals("", edt(() -> review.pane.reviewSaysForTest(true)), "the checkpoint kept cells");
+      assertEquals(
+          "",
+          edt(() -> review.pane.reviewSaysForTest(true)),
+          () ->
+              "the checkpoint kept cells: "
+                  + proposals(review.view.proposals()).review().beforeUnread());
       review.selectingAnElementFramesItInBothViews();
     }
     noEngineLeftRunning();
@@ -278,7 +283,11 @@ class RealAddedCellsReviewTest {
         return null;
       });
       await(
-          () -> engine.elementsSnapshot().isPresent() && !engine.checkingDesign(),
+          () ->
+              engine.elementsSnapshot().isPresent()
+                  && !engine.checkingDesign()
+                  && !engine.selectingSavedInputs()
+                  && engine.checkedWithChosenInputs(),
           () -> "The engine did not settle: " + engine.state() + engine.diagnostics());
       await(
           () -> edt(() -> proposals(view.proposals()).agentTurnUnavailableReason()) == null,
