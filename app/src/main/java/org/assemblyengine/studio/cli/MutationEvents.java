@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.Set;
+import org.assemblyengine.studio.artifacts.RecordLimits;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.contracts.RollbackLeft;
 import org.assemblyengine.studio.json.Json;
@@ -142,7 +143,7 @@ public final class MutationEvents {
     }
   }
 
-  private static final int MAX_CAPTURE = 1024 * 1024;
+  private static final int MAX_CAPTURE = RecordLimits.DEFAULT.outputBytes();
 
   /// A malformed suffix makes the outcome unknown. Keep the validated prefix so recovery can still
   /// show the receipts the process reported before it stopped.
@@ -169,7 +170,8 @@ public final class MutationEvents {
       if (inputFullId == null || !inputFullId.matches(apply ? "p-[0-9a-f]{16}" : "r-[0-9]{12}"))
         throw bad("invalid input identity");
       // Leave any excess as one unterminated line, preserving the valid stages before it.
-      String[] lines = stdout.split("\n", 4098);
+      // The most stages come with a start, a warning, a terminal line and what follows its newline.
+      String[] lines = stdout.split("\n", MutationRecovery.MAX_STAGES + 4);
       if (lines.length < 2) throw bad("invalid stream length");
       start(object(Json.parse(lines[0])), server);
       for (int i = 1; i < lines.length - 1; i++) {
@@ -209,6 +211,7 @@ public final class MutationEvents {
     /// Apply reports increasing stage numbers. Staged rollback unwinds them in reverse.
     private void stageFinished(Map<String, Object> event) {
       if (mode == MutationReview.Mode.ROLLBACK) throw bad("unexpected stage");
+      if (stages.size() == MutationRecovery.MAX_STAGES) throw bad("too many stages");
       Stage stage = readStage(event);
       boolean ordered = apply ? stage.stage() > previous : stage.stage() < previous;
       if (!ordered) throw bad("stage order");

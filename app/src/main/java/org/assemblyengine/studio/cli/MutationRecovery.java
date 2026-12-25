@@ -10,6 +10,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.assemblyengine.studio.artifacts.RecordLimits;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 
 /// Historical claims for a stopped mutation whose result could not be established. The capture
@@ -25,8 +26,9 @@ public record MutationRecovery(
     String reportedReceipt,
     MutationOutcome.Status capturedStatus,
     List<Stage> stages) {
-  // A captured event stream can contain at most this many validated stage lines.
-  static final int MAX_STAGES = 4096;
+  // A captured event stream can contain at most this many validated stage lines. A stage holds a
+  // number of cells the builder chose, so their count follows the cells.
+  static final int MAX_STAGES = RecordLimits.DEFAULT.stages();
 
   public record Stage(long index, String receipt, String reverses, long cells) {
     public Stage {

@@ -35,7 +35,8 @@ import org.assemblyengine.studio.lifecycle.SaveQueue;
 /// One journal per preferences folder, shared across sites and bounded by count and bytes.
 final class MutationRecoveryStore {
   static final int MAX_RECORDS = 16;
-  static final int MAX_BYTES = 1024 * 1024;
+  // A command of the most stages takes about 1 MiB of it.
+  static final int MAX_BYTES = 4 * 1024 * 1024;
   private static final long VERSION = 1;
   private static final String HEADER = "{\"version\":" + VERSION + ",\"records\":[";
   private static final String FOOTER = "]}";

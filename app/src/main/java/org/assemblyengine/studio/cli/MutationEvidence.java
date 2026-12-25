@@ -22,13 +22,16 @@ import java.util.stream.LongStream;
 import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.artifacts.RecordLimits;
 import org.assemblyengine.studio.contracts.RollbackLeft;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 
 /** A frozen local observation, not proof of provenance, server identity, or world state. */
 public final class MutationEvidence {
-  private static final int MAX_ENTRIES = 10000, MAX_EVENTS = 256;
-  private static final long MAX_BYTES = 128L * 1024 * 1024;
+  // Each record is a folder of up to three files, and the index a file for each chunk.
+  private static final int MAX_ENTRIES = 2 * RecordLimits.DEFAULT.indexFiles();
+  private static final int MAX_EVENTS = RecordLimits.DEFAULT.stages();
+  private static final long MAX_BYTES = RecordLimits.DEFAULT.siteBytes();
 
   public enum Status {
     CONSISTENT,
@@ -444,7 +447,7 @@ public final class MutationEvidence {
         throw new AssertionError(e);
       }
       try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-        byte[] buffer = new byte[8192];
+        byte[] buffer = new byte[64 * 1024];
         int n;
         while ((n = input.read(buffer)) != -1) {
           total[0] += n;

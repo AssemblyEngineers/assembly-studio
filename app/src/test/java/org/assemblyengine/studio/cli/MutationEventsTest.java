@@ -356,11 +356,59 @@ class MutationEventsTest {
   }
 
   @Test
+  void theMostStagesAreReadAndOneMoreIsNot() {
+    int most = org.assemblyengine.studio.artifacts.RecordLimits.DEFAULT.stages();
+    var all = parse(staged(most), 0, MutationReview.Mode.APPLY, PLAN, true);
+    assertEquals(MutationEvents.Status.COMPLETE_SUCCESS, all.status(), all.reason());
+    assertEquals(most, all.reportedStages().size());
+    var past = parse(staged(most + 1), 0, MutationReview.Mode.APPLY, PLAN, true);
+    assertEquals(MutationEvents.Status.INCOMPLETE, past.status());
+  }
+
+  /// An apply of this many stages of one cell, as the Engine reports it.
+  private static String staged(int stages) {
+    var stream =
+        new StringBuilder("{\"command\":\"apply\",\"event\":\"started\",\"plan_id\":\"")
+            .append(PLAN)
+            .append("\",\"server\":\"sandbox\"}\n");
+    for (int stage = 0; stage < stages; stage++) {
+      String receipt = String.format("r-%012d", stage + 1);
+      stream
+          .append("{\"cells\":1,\"event\":\"stage_finished\",\"path\":\"receipts/")
+          .append(receipt)
+          .append("\",\"plan_id\":\"")
+          .append(PLAN)
+          .append("\",\"receipt_id\":\"")
+          .append(receipt)
+          .append("\",\"stage\":")
+          .append(stage)
+          .append("}\n");
+    }
+    return stream
+        .append("{\"cells\":")
+        .append(stages)
+        .append(",\"event\":\"finished\",\"plan_id\":\"")
+        .append(PLAN)
+        .append("\"}\n")
+        .toString();
+  }
+
+  @Test
   void captureLimitPreservesCompleteStagesButDoesNotAcceptACutOffTerminal() throws Exception {
     String stream = fixture("apply-applied-staged-json");
     int terminal = stream.lastIndexOf('{');
+    int room =
+        org.assemblyengine.studio.artifacts.RecordLimits.DEFAULT.outputBytes() - stream.length();
+    var fits =
+        parse(
+            stream.substring(0, terminal) + " ".repeat(room) + stream.substring(terminal),
+            0,
+            MutationReview.Mode.APPLY,
+            PLAN,
+            true);
+    assertEquals(MutationEvents.Status.COMPLETE_SUCCESS, fits.status());
     String oversized =
-        stream.substring(0, terminal) + " ".repeat(1024 * 1024) + stream.substring(terminal);
+        stream.substring(0, terminal) + " ".repeat(room + 1) + stream.substring(terminal);
     var result = parse(oversized, 0, MutationReview.Mode.APPLY, PLAN, true);
     assertEquals(MutationEvents.Status.INCOMPLETE, result.status());
     assertEquals(2, result.reportedStages().size());

@@ -33,6 +33,51 @@ class OwnershipIndexInspectionTest {
   }
 
   @Test
+  void theMostOfAnIndexIsReadAndOneMoreIsRefused() throws Exception {
+    Path site = copy("drift-accepted");
+    Path index = site.resolve("index");
+    int entries;
+    long chunk;
+    long bytes = 0;
+    try (var walk = Files.walk(index)) {
+      var files = walk.filter(path -> !path.equals(index)).toList();
+      entries = files.size();
+      for (Path file : files) if (Files.isRegularFile(file)) bytes += Files.size(file);
+      chunk =
+          Files.size(
+              files.stream().filter(path -> path.toString().endsWith(".own")).findAny().get());
+    }
+    var store = ReceiptStoreInspection.inspect(site).acceptedReceipts().orElseThrow();
+    assertEquals(
+        OwnershipIndexInspection.Status.RECORDED,
+        OwnershipIndexInspection.inspect(site, store, index(entries, (int) chunk, bytes)).status());
+    for (var past :
+        List.of(
+            index(entries - 1, (int) chunk, bytes),
+            index(entries, (int) chunk - 1, bytes),
+            index(entries, (int) chunk, bytes - 1)))
+      assertEquals(
+          OwnershipIndexInspection.Status.REFUSED,
+          OwnershipIndexInspection.inspect(site, store, past).status(),
+          past.toString());
+  }
+
+  private static RecordLimits index(int files, int chunk, long bytes) {
+    var limits = RecordLimits.DEFAULT;
+    return new RecordLimits(
+        limits.cells(),
+        limits.requestBytes(),
+        limits.receiptBytes(),
+        limits.entryBytes(),
+        files,
+        chunk,
+        bytes,
+        limits.siteBytes(),
+        limits.stages(),
+        limits.outputBytes());
+  }
+
+  @Test
   void pinnedValidIndexesAndNoIndex() throws Exception {
     for (String name :
         List.of("no-index", "merged-claim", "merged-adopted", "drift-accepted", "unmerged")) {

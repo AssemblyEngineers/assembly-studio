@@ -19,6 +19,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.artifacts.RecordLimits;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.contracts.SitePath;
 
@@ -26,7 +27,8 @@ import org.assemblyengine.studio.contracts.SitePath;
 public final class MutationReview {
   // Sized for a real site once its caches and content-named stores are left out (see [#unread]);
   // a guard against a runaway folder, not a measure of a normal one.
-  static final Limits LIMITS = new Limits(50_000, 128, 1024L * 1024 * 1024);
+  // The receipts are among the files, and each holds every cell of its change.
+  static final Limits LIMITS = new Limits(50_000, 128, RecordLimits.DEFAULT.siteBytes());
   private static final int MAX_CONFIG = 1024 * 1024;
   private static final int MAX_EXECUTABLE = 64 * 1024 * 1024;
 

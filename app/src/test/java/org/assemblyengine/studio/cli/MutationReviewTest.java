@@ -1126,7 +1126,7 @@ class MutationReviewTest {
     var bytes = assertThrows(MutationReview.ReviewException.class, () -> apply(fixture));
     assertEquals(MutationReview.Failure.LIMIT, bytes.reason());
     assertEquals(
-        "The files to check hold more than 1 GB. Studio stopped at data/huge.bin.",
+        "The files to check hold more than 16 GB. Studio stopped at data/huge.bin.",
         bytes.getMessage());
   }
 }

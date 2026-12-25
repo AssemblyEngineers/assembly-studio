@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -20,9 +21,6 @@ import java.util.regex.Pattern;
 
 /** Reads recorded index integrity against a receipt store already accepted by its reader. */
 public final class OwnershipIndexInspection {
-  // Studio resource policies, not Engine validity rules.
-  private static final int MAX_FILES = 10000, MAX_CHUNK = 16 * 1024 * 1024;
-  private static final long MAX_TOTAL = 128L * 1024 * 1024;
   private static final String ID = "r-[0-9]{12}", HASH = "sha256:[0-9a-f]{64}";
   private static final String RESOURCE = "[a-z0-9_.-]+:[a-z0-9_./-]+", ELEMENT = "[a-z][a-z0-9_]*";
   private static final Pattern CHUNK =
@@ -53,6 +51,11 @@ public final class OwnershipIndexInspection {
   private OwnershipIndexInspection() {}
 
   public static Result inspect(Path site, ReceiptStoreInspection.AcceptedReceipts accepted) {
+    return inspect(site, accepted, RecordLimits.DEFAULT);
+  }
+
+  static Result inspect(
+      Path site, ReceiptStoreInspection.AcceptedReceipts accepted, RecordLimits limits) {
     if (site == null || accepted == null)
       return fail(Status.REFUSED, "Accepted receipts folder required");
     Path root = site.toAbsolutePath().normalize(),
@@ -67,11 +70,12 @@ public final class OwnershipIndexInspection {
           throw bad("Missing manifest");
         return new Result(Status.ABSENT, "No index", null, 0, 0);
       }
-      Map<String, Path> files = indexFiles(index);
+      Map<String, Path> files = indexFiles(index, limits);
       Path manifestPath = files.remove("manifest.json");
       if (manifestPath == null) throw bad("Missing manifest");
-      ReadBudget budget = new ReadBudget();
-      String manifestText = ArtifactJson.decode(budget.read(manifestPath, 1_048_576));
+      ReadBudget budget = new ReadBudget(limits.indexBytes());
+      String manifestText =
+          ArtifactJson.decode(budget.read(manifestPath, limits.entryBytes()), limits.entryBytes());
       Map<?, ?> manifest =
           object(
               ArtifactJson.parse(manifestText),
@@ -94,10 +98,13 @@ public final class OwnershipIndexInspection {
       Map<String, Path> chunks = indexFiles.chunks();
       Map<String, Path> acceptances = indexFiles.acceptances();
       checkListedChunks(listed, chunks);
-      String latestAfter = checkAcceptances(acceptances, accepted.receipts(), receipt, budget);
+      String latestAfter =
+          checkAcceptances(acceptances, accepted.receipts(), receipt, budget, limits);
       checkManifestHash(accepted.receipts().get(receipt), manifestHash, latestAfter);
       for (var e : chunks.entrySet()) {
-        byte[] raw = budget.read(e.getValue(), MAX_CHUNK);
+        if (Thread.currentThread().isInterrupted())
+          throw new InterruptedIOException("Reading the index was stopped");
+        byte[] raw = budget.read(e.getValue(), limits.indexChunkBytes());
         if (!hash(raw).equals(listed.get(e.getKey()))) throw bad("Chunk hash does not match");
         records(raw, coordinates(e.getKey()), elementIds, roleIds, accepted.receipts());
       }
@@ -112,7 +119,7 @@ public final class OwnershipIndexInspection {
       return fail(Status.REFUSED, e.getMessage());
     } catch (Refusal e) {
       return fail(Status.REFUSED, e.getMessage());
-    } catch (IllegalArgumentException e) {
+    } catch (IllegalArgumentException | PlanJsonStream.Mismatch e) {
       return fail(Status.REFUSED, "Ownership index file is invalid");
     } catch (IOException | java.io.UncheckedIOException | SecurityException e) {
       return fail(Status.UNREADABLE, "Unable to read index");
@@ -126,7 +133,8 @@ public final class OwnershipIndexInspection {
     if (present(pending)) throw bad("A pending write exists");
   }
 
-  private static Map<String, Path> indexFiles(Path index) throws IOException, Refusal {
+  private static Map<String, Path> indexFiles(Path index, RecordLimits limits)
+      throws IOException, Refusal {
     if (Files.isSymbolicLink(index)) throw bad("Linked index directory");
     if (!Files.isDirectory(index, LinkOption.NOFOLLOW_LINKS)) throw bad("Invalid index directory");
     Map<String, Path> files = new TreeMap<>();
@@ -135,14 +143,14 @@ public final class OwnershipIndexInspection {
     try (var walk = Files.walk(index, 65)) {
       for (Path p : (Iterable<Path>) walk::iterator) {
         if (p.equals(index)) continue;
-        if (++entries > MAX_FILES || index.relativize(p).getNameCount() > 64)
+        if (++entries > limits.indexFiles() || index.relativize(p).getNameCount() > 64)
           throw bad("Studio directory limit");
         if (Files.isSymbolicLink(p)) throw bad("Linked index entry");
         if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) continue;
         if (!Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) throw bad("Nonregular index entry");
-        if (files.size() >= MAX_FILES) throw bad("Studio file limit");
+        if (files.size() >= limits.indexFiles()) throw bad("Studio file limit");
         total += Files.size(p);
-        if (total > MAX_TOTAL) throw bad("Studio aggregate byte limit");
+        if (total > limits.indexBytes()) throw bad("Studio aggregate byte limit");
         files.put(index.relativize(p).toString().replace('\\', '/'), p);
       }
     }
@@ -204,7 +212,8 @@ public final class OwnershipIndexInspection {
       Map<String, Path> acceptances,
       Map<String, ReceiptStoreInspection.IndexReceipt> receipts,
       String receipt,
-      ReadBudget budget)
+      ReadBudget budget,
+      RecordLimits limits)
       throws IOException, Refusal {
     String latestAfter = null;
     int expected = 1;
@@ -212,15 +221,7 @@ public final class OwnershipIndexInspection {
       if (!e.getKey()
           .equals("accepted/a-" + String.format(Locale.ROOT, "%012d", expected++) + ".json"))
         throw bad("Missing acceptance record");
-      Map<?, ?> a =
-          object(
-              ArtifactJson.parse(ArtifactJson.decode(budget.read(e.getValue(), 1_048_576))),
-              "after",
-              "dimension",
-              "receipt",
-              "records",
-              "snapshot",
-              "tick");
+      Map<?, ?> a = acceptance(e.getValue(), budget, limits);
       String after = matching(a.get("after"), HASH), ar = matching(a.get("receipt"), ID);
       resource(a.get("dimension"));
       matching(a.get("snapshot"), HASH);
@@ -229,11 +230,47 @@ public final class OwnershipIndexInspection {
       if (referenced == null || referenced.indexAfter().isEmpty())
         throw bad("Acceptance refers to a receipt without a recorded index");
       if (ar.equals(receipt)) latestAfter = after;
-      List<?> records = list(a.get("records"));
-      if (records.isEmpty()) throw bad("Empty acceptance record");
-      for (Object item : records) acceptanceRecord(item);
     }
     return latestAfter;
+  }
+
+  /// One acceptance lists each cell it accepted, so those are checked as they are read.
+  private static Map<?, ?> acceptance(Path file, ReadBudget budget, RecordLimits limits)
+      throws IOException, Refusal {
+    long size = budget.take(file, limits.indexBytes());
+    var members = new HashMap<String, Object>();
+    var refused = new Refusal[1];
+    try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+      var stream =
+          new PlanJsonStream(
+              input,
+              null,
+              "An acceptance record",
+              size,
+              limits.entryBytes(),
+              RecordLimits::tooLarge);
+      stream.object(name -> {
+        if (!name.equals("records")) {
+          members.put(name, stream.value());
+          return;
+        }
+        int count =
+            stream.array(() -> {
+              var item = stream.value();
+              try {
+                acceptanceRecord(item);
+              } catch (Refusal wrong) {
+                if (refused[0] == null) refused[0] = wrong;
+              }
+            });
+        members.put(name, count);
+      });
+      stream.end();
+    }
+    if (refused[0] != null) throw refused[0];
+    Map<?, ?> a = object(members, "after", "dimension", "receipt", "records", "snapshot", "tick");
+    if (a.get("records").equals(0)) throw bad("Empty acceptance record");
+    return a;
   }
 
   private static void checkManifestHash(
@@ -259,7 +296,11 @@ public final class OwnershipIndexInspection {
   }
 
   private static final class ReadBudget {
-    private long remaining = MAX_TOTAL;
+    private long remaining;
+
+    ReadBudget(long total) {
+      remaining = total;
+    }
 
     byte[] read(Path path, int limit) throws IOException, Refusal {
       int allowed = (int) Math.min(remaining, limit);
@@ -270,6 +311,14 @@ public final class OwnershipIndexInspection {
       if (bytes.length > allowed) throw bad("Studio read byte limit");
       remaining -= bytes.length;
       return bytes;
+    }
+
+    /// Counts a file that is read an entry at a time, and returns its size.
+    long take(Path path, long limit) throws IOException, Refusal {
+      long size = Files.size(path);
+      if (size > Math.min(remaining, limit)) throw bad("Studio read byte limit");
+      remaining -= size;
+      return size;
     }
   }
 

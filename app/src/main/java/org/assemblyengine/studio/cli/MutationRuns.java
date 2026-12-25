@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.artifacts.RecordLimits;
 
 /** Retains bounded local process observations independently of any workspace view. */
 public final class MutationRuns {
@@ -389,7 +390,8 @@ public final class MutationRuns {
     this(
         ownership,
         () -> {
-          var runner = new ProcessRunner(1024 * 1024);
+          // A rollback lists each cell it left, and past the limit Studio stops the command.
+          var runner = new ProcessRunner(RecordLimits.DEFAULT.outputBytes());
           return new Command() {
             public ProcessRunner.Result run(Invocation invocation) {
               return runner.run(invocation);
