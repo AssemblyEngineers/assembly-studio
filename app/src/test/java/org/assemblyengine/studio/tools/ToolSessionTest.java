@@ -27,8 +27,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicHTML;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.json.Json;
@@ -52,6 +54,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolSessionTest {
@@ -76,6 +79,12 @@ class ToolSessionTest {
   private static final Object RESULT =
       recorded("job.jsonl", "method", "ae/job/result").get("result");
   private static final String JOB = (String) Json.object(STARTED).get("job");
+  private static final String PICK_NOT_TAKEN =
+      "The selection didn’t change. Check the selected elements and preview again.";
+  private static final String RANGE_NOT_TAKEN =
+      "The range didn’t change. Check both endpoints and preview again.";
+  private static final String DRAWING_NOT_SAVED =
+      "The drawing wasn’t saved. Check the draft before finishing again.";
   private Channel channel;
   private Host host;
   private ToolSession session;
@@ -2056,6 +2065,193 @@ class ToolSessionTest {
   }
 
   @Test
+  void aRefusedPickShowsTheToolsReasonAndKeepsThePreviousSelection() throws Exception {
+    edt(() -> {
+      beginGestures();
+      session.pick("targets", List.of("a"));
+      replyInputChanged("ae/tool/pick", Map.of());
+      var picks = session.picks();
+      assertEquals(List.of("a"), picks.getFirst().elements());
+
+      session.pick("targets", List.of("b"));
+      channel.refuse("ae/tool/pick", Map.of("pick", "targets", "text", "Road b has no end."));
+
+      assertShows("Road b has no end.");
+      assertSame(picks, session.picks());
+      assertEquals(List.of("a"), session.picks().getFirst().elements());
+    });
+  }
+
+  @Test
+  void aRefusedRangeShowsTheToolsReasonAndKeepsThePreviousEndpoints() throws Exception {
+    edt(() -> {
+      beginGestures();
+      session.range("station", "2/12", "6.250");
+      channel.reply("ae/tool/range", gestureReply("ranges", "range-fraction-decimal"));
+      var ranges = session.ranges();
+
+      session.range("station", "0", "900");
+      channel.refuse("ae/tool/range", Map.of("range", "station", "text", "The road ends at 40."));
+
+      assertShows("The road ends at 40.");
+      assertSame(ranges, session.ranges());
+      assertEquals(
+          new ToolClient.RangeValue("1/6", "6.25"),
+          session.ranges().getFirst().value().orElseThrow());
+    });
+  }
+
+  @Test
+  void aRefusedDrawingShowsTheToolsReasonAndKeepsThePoints() throws Exception {
+    edt(() -> {
+      var points = beginRefusableDrawing();
+
+      session.commit();
+      channel.refuse(
+          "ae/tool/gesture", Map.of("gesture", "sequence", "text", "The points cross a river."));
+
+      assertShows("The points cross a river.");
+      assertEquals("The points cross a river.", session.drawingError());
+      assertEquals(points, session.drawing());
+      assertEquals(0, channel.count("ae/tool/commit"));
+    });
+  }
+
+  @Test
+  void aRefusalWithoutAReasonShowsTheGeneralSentence() throws Exception {
+    edt(() -> {
+      var points = beginRefusableDrawing();
+
+      session.pick("targets", List.of("a"));
+      channel.refuse("ae/tool/pick", Map.of("pick", "targets"));
+      assertShows(PICK_NOT_TAKEN);
+
+      session.range("station", "0", "1");
+      channel.refuse("ae/tool/range", Map.of("range", "station"));
+      assertShows(RANGE_NOT_TAKEN);
+
+      session.commit();
+      channel.refuse("ae/tool/gesture", Map.of("gesture", "sequence"));
+      assertShows(DRAWING_NOT_SAVED);
+      assertEquals(points, session.drawing());
+    });
+  }
+
+  static Stream<Object> reasonsOutsideTheContract() {
+    return Stream.of(
+        null,
+        7L,
+        true,
+        List.of("Too far."),
+        Map.of("text", "Too far."),
+        "",
+        "a".repeat(201),
+        "\ud83d\ude00".repeat(201),
+        "Too\nfar.",
+        "Too\rfar.",
+        "Too\tfar.",
+        "Too\u0000far.",
+        "Too\u007ffar.",
+        "Too\u0085far.",
+        "Too\u2028far.",
+        "Too\u2029far.",
+        "Too \ud83d far.");
+  }
+
+  @ParameterizedTest
+  @MethodSource("reasonsOutsideTheContract")
+  void aReasonOutsideTheContractIsIgnored(Object text) throws Exception {
+    edt(() -> {
+      var points = beginRefusableDrawing();
+      var picks = session.picks();
+      var ranges = session.ranges();
+      var data = new LinkedHashMap<String, Object>();
+      data.put("text", text);
+
+      session.pick("targets", List.of("a"));
+      channel.refuse("ae/tool/pick", data);
+      assertShows(PICK_NOT_TAKEN);
+      assertSame(picks, session.picks());
+
+      session.range("station", "0", "1");
+      channel.refuse("ae/tool/range", data);
+      assertShows(RANGE_NOT_TAKEN);
+      assertSame(ranges, session.ranges());
+
+      session.commit();
+      channel.refuse("ae/tool/gesture", data);
+      assertShows(DRAWING_NOT_SAVED);
+      assertEquals(points, session.drawing());
+    });
+  }
+
+  @Test
+  void aReasonOfTwoHundredCodePointsIsShownWhole() throws Exception {
+    edt(() -> {
+      beginGestures();
+      var reason = "\ud83d\ude00".repeat(200);
+
+      session.range("station", "0", "1");
+      channel.refuse("ae/tool/range", Map.of("range", "station", "text", reason));
+
+      assertShows(reason);
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"<html><b>Too far.</b></html>", "<HTML><img src='file:/x'>"})
+  void aReasonThatLooksLikeMarkupIsNeverReadAsMarkup(String reason) throws Exception {
+    edt(() -> {
+      beginRefusableDrawing();
+
+      session.pick("targets", List.of("a"));
+      channel.refuse("ae/tool/pick", Map.of("pick", "targets", "text", reason));
+      assertShowsLiterally(reason);
+
+      session.range("station", "0", "1");
+      channel.refuse("ae/tool/range", Map.of("range", "station", "text", reason));
+      assertShowsLiterally(reason);
+
+      session.commit();
+      channel.refuse("ae/tool/gesture", Map.of("gesture", "sequence", "text", reason));
+      assertShowsLiterally(reason);
+      assertFalse(BasicHTML.isHTMLString(session.drawingError()));
+    });
+  }
+
+  /// The notice the inputs show, over a session that still takes input.
+  private void assertShows(String text) {
+    assertEquals(text, session.notice().text());
+    assertEquals(text, session.message());
+    assertEquals("1", session.session());
+    assertFalse(session.busy());
+  }
+
+  /// The reason reads as written, behind a character that shows nothing and keeps Swing from taking
+  /// it as markup.
+  private void assertShowsLiterally(String reason) {
+    assertShows("\u2060" + reason);
+    assertFalse(BasicHTML.isHTMLString(session.notice().text()));
+  }
+
+  /// A tool with one pick, one range and a sequence gesture, with two points drawn.
+  private List<Point> beginRefusableDrawing() {
+    var info =
+        new ToolClient.ToolInfo(
+            TOOL.component(),
+            TOOL.name(),
+            TOOL.kinds(),
+            TOOL.handles(),
+            List.of(new ToolClient.PickSpec("targets", List.of("route"), 1, 2)),
+            List.of(new ToolClient.RangeSpec("station")),
+            Optional.of(new ToolClient.Sequence(1, 10, false)));
+    beginGestures(info, Map.of());
+    var points = List.of(new Point(1000, 5000, 1000), new Point(2000, 5000, 1000));
+    points.forEach(session::addCell);
+    return points;
+  }
+
+  @Test
   void gestureBarriersFlushMovesAndRejectOldPreviewsAndLateRepliesAfterConnectionReplacement()
       throws Exception {
     edt(() -> {
@@ -2201,6 +2397,10 @@ class ToolSessionTest {
             TOOL.handles(),
             List.of(new ToolClient.PickSpec("targets", List.of("route"), 1, 2)),
             List.of(new ToolClient.RangeSpec("station")));
+    beginGestures(info, extra);
+  }
+
+  private void beginGestures(ToolClient.ToolInfo info, Map<String, Object> extra) {
     session.begin(info, TARGET);
     var begun = new LinkedHashMap<>(Json.object(BEGUN));
     begun.put(
@@ -2425,6 +2625,11 @@ class ToolSessionTest {
 
     void reply(String method, Object result) {
       pending(method).reply().complete(result);
+    }
+
+    /// Refuses the pending input as the tool does, with `data` as the error's.
+    void refuse(String method, Map<String, Object> data) {
+      pending(method).reply().completeExceptionally(ServeError.of(-32602, "Input refused", data));
     }
 
     long count(String method) {
