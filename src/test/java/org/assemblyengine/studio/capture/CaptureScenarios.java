@@ -30,7 +30,6 @@ import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPopupMenu;
-import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
@@ -439,13 +438,11 @@ final class CaptureScenarios {
         List.of(SMALL, LAPTOP),
         stage -> {
           selectDeck(stage, "yard_deck");
-          stage.await(
-              "the button that opens the kit",
-              () -> stage.named(AbstractButton.class, "open-field-kit") != null);
+          stage.await("the button that opens the kit", () -> opensKit(stage.frame()));
           stage.edt(() -> stage.named(AbstractButton.class, "open-field-kit").doClick(0));
           stage.await(
               "the title's count",
-              () -> tabTitled(stage.frame().getRootPane(), "Kit yard.aekit · 1 element"));
+              () -> CaptureStage.says(stage.frame().getRootPane(), "Kit yard.aekit · 1 element"));
         });
     typedKit(
         "kit-setting-typed-kind",
@@ -482,12 +479,11 @@ final class CaptureScenarios {
 
   private static final String BUTTON = "choose-field-kit";
 
-  /// Whether a tab in `root` has this title.
-  private static boolean tabTitled(Container root, String title) {
-    if (root instanceof JTabbedPane tabs && tabs.indexOfTab(title) >= 0) return true;
-    for (var child : root.getComponents())
-      if (child instanceof Container nested && tabTitled(nested, title)) return true;
-    return false;
+  /// Whether the `kit` setting's button would open its kit. It is there from the start, disabled,
+  /// and pressing it does nothing until the engine has said what the value names.
+  static boolean opensKit(Container root) {
+    var open = CaptureStage.named(root, AbstractButton.class, "open-field-kit");
+    return open != null && open.isEnabled();
   }
 
   /// Whether the list holds rows, and the engine has named the kit of every file among them.
