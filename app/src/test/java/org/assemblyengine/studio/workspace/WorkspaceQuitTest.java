@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -21,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -46,6 +48,7 @@ import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
+import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -140,41 +143,31 @@ class WorkspaceQuitTest {
     }
   }
 
-  @Test
-  void lateKitPaintCancelsQuitAndUnchangedDiscardCanRetry() throws Exception {
-    var firstSite = Files.createDirectory(directory.resolve("first"));
-    var secondSite = Files.createDirectory(directory.resolve("second"));
-    Files.writeString(firstSite.resolve("site.ae"), "first original");
-    Files.writeString(secondSite.resolve("site.ae"), "second original");
-    var firstStandIns = new StandIns();
-    var first = workspace(firstSite, firstStandIns);
-    var secondStandIns = new StandIns();
-    var second = workspace(secondSite, secondStandIns);
-    try {
-      var kit = openKit(first, firstSite, new TestKitFormat()).editor();
-      var before = Files.readString(kit.file());
+  /// A stroke made after a window approved closing is not in the kit's text when the quit commits,
+  /// whether or not the kit already had unsaved painting that the builder chose to discard.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void lateKitPaintCancelsQuitAndUnchangedDiscardCanRetry(boolean unsaved) throws Exception {
+    try (var first = KitSite.open(directory.resolve("first"), KitSite.TEXT);
+        var second = KitSite.open(directory.resolve("second"), KitSite.TEXT)) {
+      var kit = first.openGrid();
+      if (unsaved) {
+        KitSite.paint(kit);
+        first.painted();
+      }
+      var coordinator = coordinator();
+      var closed = new AtomicInteger();
+      var cancelled = new AtomicBoolean();
+      var completed = new AtomicBoolean();
       SwingUtilities.invokeAndWait(() -> {
-        kit.chooseFill("leg");
-        kit.paintCell();
-        assertTrue(kit.changed());
-        firstStandIns.closeSite.set(() -> 1);
-        area(find(second, EditorPanel.class)).setText("second edits");
-        secondStandIns.closeSite.set(() -> {
-          kit.moveTo(1, 0);
-          kit.paintCell();
+        area(second.view.editorPanel()).setText("second edits");
+        first.standIns.closeSite.set(() -> 1);
+        second.standIns.closeSite.set(() -> {
+          paintFirstCell(kit);
           return 1;
         });
-        var coordinator =
-            new QuitCoordinator(
-                new ChildProcesses(ChildProcesses.Waits.DEFAULT),
-                Runnable::run,
-                Runnable::run,
-                expired -> () -> {});
-        var closed = new AtomicInteger();
-        var cancelled = new AtomicBoolean();
-        var completed = new AtomicBoolean();
-        coordinator.register(done -> first.prepareQuit(done, closed::incrementAndGet));
-        coordinator.register(done -> second.prepareQuit(done, closed::incrementAndGet));
+        coordinator.register(done -> first.view.prepareQuit(done, closed::incrementAndGet));
+        coordinator.register(done -> second.view.prepareQuit(done, closed::incrementAndGet));
 
         coordinator.requestQuit(() -> completed.set(true), () -> cancelled.set(true));
 
@@ -182,23 +175,98 @@ class WorkspaceQuitTest {
         assertFalse(completed.get());
         assertEquals(0, closed.get());
         assertTrue(kit.changed());
-        assertEquals("leg", kit.kit().sections().getFirst().cells().get(1));
-
-        cancelled.set(false);
-        secondStandIns.closeSite.set(() -> 1);
-        coordinator.requestQuit(() -> completed.set(true), () -> cancelled.set(true));
-
-        assertFalse(cancelled.get());
-        assertTrue(completed.get());
-        assertEquals(2, closed.get());
+        assertEquals("wood", kit.kit().sections().getFirst().cell(0, 0));
       });
-      assertEquals(before, Files.readString(kit.file()));
-    } finally {
+      first.painted();
+
       SwingUtilities.invokeAndWait(() -> {
-        first.dispose();
-        second.dispose();
+        cancelled.set(false);
+        second.standIns.closeSite.set(() -> 1);
+        coordinator.requestQuit(() -> completed.set(true), () -> cancelled.set(true));
       });
+
+      awaitState(completed::get, "the second try to quit", 10);
+      assertFalse(cancelled.get());
+      assertEquals(2, closed.get());
+      assertEquals(KitSite.TEXT, first.text());
     }
+  }
+
+  @Test
+  void aStrokeMadeWhileTheCloseQuestionIsUpKeepsTheSiteOpen() throws Exception {
+    try (var site = KitSite.open(directory, KitSite.TEXT)) {
+      var kit = site.openGrid();
+      KitSite.paint(kit);
+      site.painted();
+      var closed = new CompletableFuture<Boolean>();
+      SwingUtilities.invokeAndWait(() -> {
+        site.standIns.closeSite.set(() -> {
+          paintFirstCell(kit);
+          return 1;
+        });
+        requestClose(site.view, false, closed);
+        assertEquals(Boolean.FALSE, closed.getNow(null));
+      });
+      site.painted();
+
+      var retried = new CompletableFuture<Boolean>();
+      SwingUtilities.invokeAndWait(() -> {
+        site.standIns.closeSite.set(() -> 1);
+        requestClose(site.view, false, retried);
+      });
+      assertTrue(retried.get(5, TimeUnit.SECONDS));
+      assertEquals(KitSite.TEXT, site.text());
+    }
+  }
+
+  /// A stroke the engine refuses, or one painted back, leaves the kit as it was approved. It still
+  /// cancels the close that was under way, and only that one.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aStrokeThatComesToNothingCancelsOneCloseAndNotTheNext(boolean refused) throws Exception {
+    try (var site = KitSite.open(directory, KitSite.TEXT)) {
+      var kit = site.openGrid();
+      KitSite.paint(kit);
+      site.painted();
+      var approved = site.tabText();
+      var closed = new CompletableFuture<Boolean>();
+      SwingUtilities.invokeAndWait(() -> {
+        if (refused) site.engine.refusePaints(new ServeRefusal(-32803, "Unreadable kit", Map.of()));
+        site.standIns.closeSite.set(() -> {
+          paintFirstCell(kit);
+          if (!refused) {
+            kit.chooseFill("stone");
+            kit.paintCell();
+          }
+          return 1;
+        });
+        requestClose(site.view, false, closed);
+        assertEquals(Boolean.FALSE, closed.getNow(null));
+      });
+      site.painted();
+      assertEquals(approved, site.tabText());
+
+      var retried = new CompletableFuture<Boolean>();
+      SwingUtilities.invokeAndWait(() -> {
+        site.standIns.closeSite.set(() -> 1);
+        requestClose(site.view, false, retried);
+      });
+      assertTrue(retried.get(5, TimeUnit.SECONDS));
+    }
+  }
+
+  private static void paintFirstCell(KitEditor kit) {
+    kit.chooseFill("wood");
+    kit.moveTo(0, 0);
+    kit.paintCell();
+  }
+
+  private static QuitCoordinator coordinator() {
+    return new QuitCoordinator(
+        new ChildProcesses(ChildProcesses.Waits.DEFAULT),
+        Runnable::run,
+        Runnable::run,
+        expired -> () -> {});
   }
 
   @ParameterizedTest
