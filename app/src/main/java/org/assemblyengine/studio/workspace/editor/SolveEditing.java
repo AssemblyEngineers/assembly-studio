@@ -21,6 +21,10 @@ public interface SolveEditing {
   /// no version of it.
   Long openVersion(Path file);
 
+  /// An open file's text, or empty when it is not open. Unlike [#editBuffer] it needs no engine, so
+  /// a document listener and the watcher can ask after one has stopped.
+  Optional<String> openDesignText(Path file);
+
   /// Whether the editor can take a solve now, with the reason when it cannot.
   EditorPanel.SolveAdmission solveAdmission();
 

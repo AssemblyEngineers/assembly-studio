@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.review;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -15,7 +16,6 @@ import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
-import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.editor.SolveEditing;
 
@@ -277,9 +277,10 @@ final class SolveAcceptPress {
   }
 
   /// Whether the design and kit files the accept wrote are still as it left them, on disk and in
-  /// their tabs. An open tab reloading one, and the watcher seeing the write, come after the accept
-  /// is said and aren't changes since it. Text another tab holds unsaved says nothing of them, and
-  /// neither does text one of theirs already held. Never true when it wrote no such file.
+  /// their tabs. An open tab reloading one, one opened since, and the watcher seeing the write,
+  /// come after the accept is said and aren't changes since it. Text another tab holds unsaved says
+  /// nothing of them, and neither does text one of theirs already held. Never true when it wrote no
+  /// such file.
   private BooleanSupplier unchangedSince(List<SolverOffer> accepted) {
     var written = new LinkedHashMap<Path, Written>();
     for (var offer : accepted) {
@@ -299,14 +300,18 @@ final class SolveAcceptPress {
   }
 
   private record Written(byte[] onDisk, String inTab) {
-    /// Whether the file and its tab, if it has one now, hold what they did.
+    /// Whether the file holds what it did, and its tab, if it has one now, holds that or what it
+    /// held then.
     boolean stands(byte[] disk, String tab) {
-      return Arrays.equals(onDisk, disk) && (tab == null || tab.equals(inTab));
+      return Arrays.equals(onDisk, disk)
+          && (tab == null
+              || tab.equals(inTab)
+              || disk != null && tab.equals(new String(disk, StandardCharsets.UTF_8)));
     }
   }
 
   private String openText(Path file) {
-    return editor.editBuffer(file).map(EditorPanel.EditBuffer::text).orElse(null);
+    return editor.openDesignText(file).orElse(null);
   }
 
   // Null for a file that can't be read, which then counts as changed once it can.

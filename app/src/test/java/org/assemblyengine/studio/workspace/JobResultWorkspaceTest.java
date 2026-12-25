@@ -14,10 +14,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.AWTEvent;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
+import java.awt.EventQueue;
 import java.awt.KeyboardFocusManager;
 import java.awt.Toolkit;
 import java.awt.event.KeyEvent;
@@ -959,17 +961,241 @@ class JobResultWorkspaceTest {
     until("take Survey accepted away", () -> ui(this::solveConfirmation) == null);
   }
 
-  private void typeInto(Path file) throws Exception {
-    typeInto(file, "# typing\n");
+  // Plant: reading the tabs through the engine throws from every keystroke once it has stopped,
+  // which also keeps the typing out of Undo and stops the disk being followed.
+  @Test
+  void typingAndTheDiskAreStillFollowedWhenTheEngineStopsAfterAnAccept() throws Exception {
+    var other = Path.of("other.ae");
+    Files.writeString(site.resolve(other), "# other\n");
+    openVersionedDesign();
+    openTab(other);
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    preview(JobSite.DONE);
+    acceptSolve();
+    SwingUtilities.invokeAndWait(() -> ((LanguageServerSession) model.lsp()).disconnect());
+
+    typeKey('x');
+    assertEquals("x# other\n", tabText(other));
+    pressKey("edit.undo");
+    assertEquals("# other\n", tabText(other));
+    assertNotNull(ui(this::solveConfirmation), "Survey accepted");
+
+    Files.writeString(site.resolve(other), "# changed outside\n");
+    until("follow the disk", () -> "# changed outside\n".equals(tabText(other)));
   }
 
-  private void typeInto(Path file, String text) throws Exception {
+  // Plant: the accept is published by asking the engine about the open tabs, so an engine that
+  // stopped while the files were written leaves the accept unsaid and its new files unlisted.
+  @Test
+  void anEngineThatStopsWhileAnAcceptWritesStillEndsInAccepted() throws Exception {
+    openVersionedDesign();
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    preview(JobSite.DONE);
+    var listed = new AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      view.stopWatchingSiteForTest();
+      view.editorPanel().onSiteFilesChanged(listed::incrementAndGet);
+    });
+    var written = JobSite.BEFORE + GUARD;
+    var lsp = (LanguageServerSession) model.lsp();
+    var stop = new StopOnceWritten(site, written, lsp);
+    Toolkit.getDefaultToolkit().getSystemEventQueue().push(stop);
+    try {
+      acceptSolve();
+    } finally {
+      stop.remove();
+    }
+
+    assertTrue(stop.stopped, "the engine stopped before the accept was published");
+    assertTrue(statusText().contains("Survey accepted."), statusText());
+    assertEquals(written, read("decks.ae"));
+    assertEquals(1, listed.get(), "the new file is listed");
+  }
+
+  /// Stops the engine before the first event dispatched once the accept has written its files, so
+  /// it is stopped by the time the accept is published.
+  private static final class StopOnceWritten extends EventQueue {
+    private final Path site;
+    private final String written;
+    private final LanguageServerSession lsp;
+    private volatile boolean stopped;
+
+    StopOnceWritten(Path site, String written, LanguageServerSession lsp) {
+      this.site = site;
+      this.written = written;
+      this.lsp = lsp;
+    }
+
+    @Override
+    protected void dispatchEvent(AWTEvent event) {
+      if (!stopped && filesWritten()) {
+        stopped = true;
+        lsp.disconnect();
+      }
+      super.dispatchEvent(event);
+    }
+
+    private boolean filesWritten() {
+      try {
+        return Files.exists(site.resolve("data/notes/read.txt"))
+            && written.equals(Files.readString(site.resolve("decks.ae")));
+      } catch (IOException unreadable) {
+        return false;
+      }
+    }
+
+    void remove() {
+      pop();
+    }
+  }
+
+  // Plant: a file the accept wrote and no tab showed then is taken for changed once one does.
+  @ParameterizedTest
+  @ValueSource(strings = {"decks.ae", "data/kits/stone.aekit"})
+  void openingAFileTheAcceptWroteIsNotAChangeToIt(String opened) throws Exception {
+    Files.writeString(site.resolve("other.ae"), "# other\n");
+    channel.offerSurvey(
+        site, Map.of("data/kits/stone.aekit", KIT, "data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    preview(JobSite.DONE);
+    acceptSolve();
+
+    openTab(Path.of(opened));
+    // Typing elsewhere and the watcher each have the accept look at its files again.
+    typeInto(Path.of("other.ae"));
+    SwingUtilities.invokeAndWait(() -> view.proposals().designFileChanged(System.nanoTime()));
+    assertNotNull(ui(this::solveConfirmation), "Survey accepted");
+
+    typeInto(Path.of(opened));
+    until("take Survey accepted away", () -> ui(this::solveConfirmation) == null);
+  }
+
+  // Plant: the accept put above the typing in a tab that kept its own text is all Cmd+Z reaches
+  // there, and once the tab is reloaded it is under the reload, where Undo never gets to it.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void anAcceptOverUnsavedTextIsUndoneOnceTheTabHoldsWhatItWrote(boolean takeBackTyping)
+      throws Exception {
+    var file = Path.of("decks.ae");
+    openVersionedDesign();
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    typeKey('x');
+    preview(JobSite.DONE);
+    acceptSolve();
+    var written = JobSite.BEFORE + GUARD;
+    assertEquals("x" + JobSite.BEFORE, tabText(file));
+    until(() -> ui(() -> view.unavailableReason(ReviewTestHooks.UNDO_ACCEPT)) != null);
+
+    if (takeBackTyping) {
+      pressKey("edit.undo");
+      assertEquals(JobSite.BEFORE, tabText(file));
+    }
+    runWhenAvailable("file.reload-from-disk");
+    until("reload the written text", () -> written.equals(tabText(file)));
+    // Text typed over it since is not the accept's to replace.
+    typeKey('y');
+    until(
+        "hold Undo back",
+        () ->
+            ui(() -> view.unavailableReason(ReviewTestHooks.UNDO_ACCEPT)) instanceof String why
+                && why.contains("needs decks.ae as it was after the edit"));
+    pressKey("edit.undo");
+    assertEquals(written, tabText(file));
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+    until(() -> !Files.exists(site.resolve("data/notes/read.txt")) && settled());
+    assertEquals(JobSite.BEFORE, read("decks.ae"));
+    assertEquals(JobSite.BEFORE, tabText(file));
+
+    pressHistory(true, "Redo Accept survey");
+    until(() -> Files.exists(site.resolve("data/notes/read.txt")) && settled());
+    assertEquals(written, read("decks.ae"));
+    assertEquals(written, tabText(file));
+  }
+
+  // Plant: an accept that waits for its tab is put under the reload, which then can't be undone.
+  @Test
+  void aReloadAfterAnAcceptOverUnsavedTextIsStillUndone() throws Exception {
+    var file = Path.of("decks.ae");
+    openVersionedDesign();
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    typeKey('x');
+    preview(JobSite.DONE);
+    acceptSolve();
+    runWhenAvailable("file.reload-from-disk");
+    until("reload the written text", () -> (JobSite.BEFORE + GUARD).equals(tabText(file)));
+
+    pressKey("edit.undo");
+    until("bring the typing back", () -> ("x" + JobSite.BEFORE).equals(tabText(file)));
+  }
+
+  // Plant: the text an accept wrote goes on standing for what a later step left in the file, and
+  // that step's Undo is refused as if it would replace later text.
+  @Test
+  void anAgentsKeepAfterAnAcceptOfTheSameFileIsStillUndone() throws Exception {
+    openVersionedDesign();
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    preview(JobSite.DONE);
+    acceptSolve();
+    var accepted = JobSite.BEFORE + GUARD;
+    var review = agentTurn(() -> Files.writeString(site.resolve("decks.ae"), "# agent\n"));
+    runWhenAvailable("proposal.accept");
+    until("keep the agent's change", () -> ui(() -> !review.isOpen()) && settled());
+
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+
+    until("undo the Keep", () -> accepted.equals(read("decks.ae")) && settled());
+  }
+
+  private void openTab(Path file) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
     until(
         "open " + file,
         () ->
             ui(() ->
                 file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
+  }
+
+  private String tabText(Path file) throws Exception {
+    return ui(() -> view.editorPanel().openDesignText(file).orElse(null));
+  }
+
+  /// Types at the start of the open tab as the keyboard does.
+  private void typeKey(char key) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      area.setCaretPosition(0);
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.type(area, key);
+      }
+    });
+  }
+
+  private void pressKey(String action) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.press(area, action);
+      }
+    });
+  }
+
+  private void typeInto(Path file) throws Exception {
+    typeInto(file, "# typing\n");
+  }
+
+  private void typeInto(Path file, String text) throws Exception {
+    openTab(file);
     SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append(text));
   }
 
@@ -1000,6 +1226,9 @@ class JobResultWorkspaceTest {
         () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
     preview(JobSite.DONE);
     acceptSolve();
+    assertEquals(
+        "Undo Accept survey",
+        ui(() -> component(view.statusBar(), JButton.class, "statusUndoSolve").getText()));
     assertEquals(
         "Undo Accept survey", ui(() -> view.actionName(Actions.get(ReviewTestHooks.UNDO_ACCEPT))));
 

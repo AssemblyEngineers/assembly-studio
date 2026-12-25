@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -86,6 +87,9 @@ public final class DesignHistory {
     // A visible draft stays in its editor across replay. Its link identifies the exact native
     // cursor from which the next shared move may carry that draft without rewinding it.
     private Map<Path, Link> visibleDraftLinks = new HashMap<>();
+    // Tabs that kept their own text over what the step wrote. The step stays out of their history,
+    // where it would sit above that typing, until Undo finds them holding what it wrote.
+    private final Set<AeEditor> waiting = new HashSet<>();
     private String stoppedReplay;
     private CheckpointRetry retry;
     private String undone;
@@ -382,6 +386,10 @@ public final class DesignHistory {
     for (Path file : step.files) {
       var editor = open.apply(file);
       if (editor == null) continue;
+      if (keptItsOwnText(editor)) {
+        step.waiting.add(editor);
+        continue;
+      }
       if (admission == null) append(editor, step);
       else
         replaced.addAll(
@@ -398,6 +406,12 @@ public final class DesignHistory {
     changed.run();
   }
 
+  /// Whether the file was just written under a tab that holds other text.
+  private boolean keptItsOwnText(AeEditor editor) {
+    var text = written.get(editor.file());
+    return text != null && !text.equals(editor.area().getText());
+  }
+
   /// Takes what the step's files hold on disk now as what the step left there. A step whose edit is
   /// saved as a part of it, as Move block's is, can then be undone after that save, which would
   /// otherwise read as later saved text the undo must not replace.
@@ -406,7 +420,10 @@ public final class DesignHistory {
   }
 
   void tabClosed(Path file, String saved) {
-    for (var step : order) step.visibleDraftLinks.remove(file);
+    for (var step : order) {
+      step.visibleDraftLinks.remove(file);
+      step.waiting.removeIf(editor -> editor.file().equals(file));
+    }
     if (order.stream().anyMatch(step -> step.expectedSaved.containsKey(file)))
       closedSaved.put(file, saved);
   }
@@ -440,6 +457,7 @@ public final class DesignHistory {
 
   void attach(AeEditor editor) {
     for (var step : order) {
+      step.waiting.remove(editor);
       if (!applied.contains(step) || !step.files.contains(editor.file())) continue;
       append(editor, step);
       if (!step.textOnly) step.expectedSaved.putIfAbsent(editor.file(), editor.area().getText());
@@ -600,8 +618,7 @@ public final class DesignHistory {
       if (!step.bundledTyping.containsKey(file)) return null;
       return "Open " + file + " to " + (redo ? "redo " : "undo ") + step.name + " with its typing.";
     }
-    if (visibleDraftLink(step, editor, redo) != null) return null;
-    if (redo ? editor.linkedEdit(true) == step : editor.typingAboveHistoryStep(step) >= 0)
+    if (visibleDraftLink(step, editor, redo) != null || reaches(step, redo, file, editor))
       return null;
     return action(step, redo)
         + " needs "
@@ -609,6 +626,12 @@ public final class DesignHistory {
         + " as it was "
         + (redo ? "before" : "after")
         + " the edit. Your later changes are kept.";
+  }
+
+  private static boolean reaches(Step step, boolean redo, Path file, AeEditor editor) {
+    if (step.waiting.contains(editor))
+      return editor.area().getText().equals(step.expectedSaved.get(file));
+    return redo ? editor.linkedEdit(true) == step : editor.typingAboveHistoryStep(step) >= 0;
   }
 
   private static Link visibleDraftLink(Step step, AeEditor editor, boolean redo) {
@@ -710,6 +733,9 @@ public final class DesignHistory {
       result.complete(Optional.of(TYPING_CHANGED));
       return;
     }
+    // Every waiting tab holds the written text, or the replay was blocked.
+    for (var editor : step.waiting) append(editor, step);
+    step.waiting.clear();
     activeReplay = new ActiveReplay(step, redo);
     if (step.retry == null && !redo && !rewindTyping(tails.values())) {
       try {

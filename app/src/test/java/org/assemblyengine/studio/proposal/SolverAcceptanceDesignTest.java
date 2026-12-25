@@ -420,19 +420,22 @@ class SolverAcceptanceDesignTest {
   }
 
   // Plant: a failure part way through says only that Studio couldn't accept the result.
-  @Test
-  void aFolderStudioCannotWriteToIsNamedBeforeAnythingIsWritten() throws Exception {
-    var kits = Files.createDirectories(site.resolve("data/kits"));
-    var writable = Files.getPosixFilePermissions(kits);
-    Files.setPosixFilePermissions(kits, PosixFilePermissions.fromString("r-xr-xr-x"));
+  // The survey puts a data file in data/kits and a design file in plots.
+  @ParameterizedTest
+  @ValueSource(strings = {"data/kits", "plots"})
+  void aFolderStudioCannotWriteToIsNamedBeforeAnythingIsWritten(String name) throws Exception {
+    var folder = Files.createDirectories(site.resolve(name));
+    var writable = Files.getPosixFilePermissions(folder);
+    Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-xr-xr-x"));
     try {
-      assumeTrue(!Files.isWritable(kits), "this account writes anywhere");
+      assumeTrue(!Files.isWritable(folder), "this account writes anywhere");
       assertEquals(
-          "Studio isn’t allowed to write to data/kits. No files changed. Allow writing to it, then"
-              + " run the survey again.",
+          "Studio isn’t allowed to write to "
+              + name
+              + ". No files changed. Allow writing to it, then run the survey again.",
           refused(survey()));
     } finally {
-      Files.setPosixFilePermissions(kits, writable);
+      Files.setPosixFilePermissions(folder, writable);
     }
   }
 
@@ -716,6 +719,27 @@ class SolverAcceptanceDesignTest {
     assertEquals(expected, snapshot());
     assertFalse(pending());
     assertFalse(Files.exists(site.resolve("data/notes")), "an empty folder of the accept is gone");
+  }
+
+  // Plant: removing the outer of two new folders first finds it not yet empty and leaves it.
+  @Test
+  void recoveryRemovesBothOfTwoNestedNewFolders() throws Exception {
+    var request = survey(List.of(create("plots/north/east.ae", PROTECTION)));
+    assertThrows(
+        Crash.class,
+        () ->
+            new SolverAcceptance(site)
+                .accept(
+                    request,
+                    host,
+                    step -> {
+                      if (step.equals("synced")) throw new Crash();
+                    }));
+    assertTrue(Files.exists(site.resolve("plots/north/east.ae")));
+
+    proposal = Proposal.open(temp.resolve("checkpoints"), site);
+
+    assertFalse(Files.exists(site.resolve("plots")));
   }
 
   // Plant: restoring every entry from its backup overwrites the line added after the crash.
