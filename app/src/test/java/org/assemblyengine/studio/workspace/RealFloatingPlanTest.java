@@ -69,6 +69,12 @@ class RealFloatingPlanTest {
         });
     try {
       WorkspaceTestSupport.awaitLoaded(view);
+      // The camera frames nothing until the 3D view has a size.
+      edt(() -> {
+        view.setSize(1200, 800);
+        WorkspaceModesTest.layoutAll(view);
+        return null;
+      });
       var live =
           await(
               () ->
@@ -95,7 +101,7 @@ class RealFloatingPlanTest {
       assertTrue(shows(view, "2 added"), "the plan's counts");
       assertEquals(!warns, shows(view, PlanEvidence.FINDINGS), "findings prevent Apply");
 
-      // The camera goes to the middle of the listed cells, as for any finding that has them.
+      // Selecting the finding looks at its first cell, at y 1.5. Show in view frames both cells.
       await(
           () -> edt(() -> view.allFindings().select(live) ? view : null),
           "the finding in the list");
@@ -103,7 +109,7 @@ class RealFloatingPlanTest {
         view.run("scene.show-finding");
         return null;
       });
-      assertEquals(5.5, edt(() -> view.view3dPane().camera().x()), 0.001);
+      assertEquals(2.0, edt(() -> view.view3dPane().camera().y()), 0.001);
     } finally {
       edt(() -> {
         view.dispose();
