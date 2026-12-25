@@ -67,6 +67,9 @@ final class DrawingDraft {
     /// The draft says `message`, as when a point is placed.
     record Placed(String message) implements DraftChange {}
 
+    /// The draft holds as many points as it takes, so none was added.
+    record Full(String reason) implements DraftChange {}
+
     /// The points moved. `footprintResized` says a footprint's corners changed, so the levels it
     /// can reach are asked for again.
     record Moved(boolean footprintResized) implements DraftChange {}
@@ -241,7 +244,7 @@ final class DrawingDraft {
   DraftChange append(Point point) {
     var now = kind.get();
     if (points.size() >= now.placement().max())
-      return new DraftChange.Placed("Remove a point before adding another.");
+      return new DraftChange.Full("Remove a point before adding another.");
     if (now.box()) {
       String reason = now.footprint() ? null : limits.heightError(point.y());
       if (reason == null && !points.isEmpty())

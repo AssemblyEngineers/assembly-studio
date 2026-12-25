@@ -487,6 +487,8 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public void drawingError(String reason) {
+    // A listener that reports again what stands would be told of it again.
+    if (telling && reason.equals(drawingDraft.error())) return;
     drawingDraft.error(reason);
     if (notice != null && notice.text().equals(reason)) changed();
     else say(reason);
@@ -610,7 +612,7 @@ public final class ToolSession implements AutoCloseable {
   private void submitLevelPick(Point point, Contributions.ReachableLevels range) {
     var reason = LevelValidation.refusal(point.y(), range);
     if (reason != null) {
-      drawingError(reason);
+      refuseDrawing(reason);
       return;
     }
     drawingDraft.only(point);
@@ -647,8 +649,9 @@ public final class ToolSession implements AutoCloseable {
   private void show(DrawingDraft.DraftChange change) {
     switch (change) {
       case DrawingDraft.DraftChange.Refused refused -> {
-        if (!refused.repeated()) drawingError(refused.reason());
+        if (!refused.repeated()) refuseDrawing(refused.reason());
       }
+      case DrawingDraft.DraftChange.Full full -> refuse(full.reason());
       case DrawingDraft.DraftChange.Placed placed -> say(placed.message());
       case DrawingDraft.DraftChange.Moved moved -> {
         if (moved.footprintResized()) checkFootprintLevel();
@@ -662,7 +665,7 @@ public final class ToolSession implements AutoCloseable {
     var reason = drawingDraft.heightError(point.y());
     if (reason == null) reason = levelError(point.y());
     if (reason != null) {
-      drawingError(reason);
+      refuseDrawing(reason);
       return;
     }
     drawingDraft.pickLevel(point);
@@ -703,7 +706,7 @@ public final class ToolSession implements AutoCloseable {
     }
     String reason = drawingDraft.oppositeCornerError(point);
     if (reason != null) {
-      drawingError(reason);
+      refuseDrawing(reason);
       return;
     }
     var last = drawingDraft.band(point);
@@ -720,7 +723,7 @@ public final class ToolSession implements AutoCloseable {
     if (!available("place")) return false;
     String reason = boxDimensionsError(width, length);
     if (reason != null) {
-      drawingError(reason);
+      refuseDrawing(reason);
       return false;
     }
     var next = drawingDraft.sizedCorner(width, length);
@@ -867,6 +870,8 @@ public final class ToolSession implements AutoCloseable {
   // The editor owns the result and the drawing stays reserved until the callback claims it.
   private LocalApply localApply;
   private final List<Runnable> listeners = new ArrayList<>();
+  // Set while the listeners are being told of a change.
+  private boolean telling;
 
   public ToolSession(ServeChannel channel, Host host) {
     requireEdt();
@@ -1108,7 +1113,7 @@ public final class ToolSession implements AutoCloseable {
     if (!available("begin")) return;
     String text = host.text(target.path());
     if (text == null) {
-      say("Open the design file before starting a tool.");
+      refuse("Open the design file before starting a tool.");
       return;
     }
     long owner = start(info, target.path(), text, true);
@@ -1166,12 +1171,12 @@ public final class ToolSession implements AutoCloseable {
       ToolClient.ToolInfo info, String path, String kind, String name, String snapshot) {
     if (!available("scratch")) return;
     if (!DesignFiles.acceptsElements(Path.of(path))) {
-      say("Open a design file other than site.ae before drawing.");
+      refuse("Open a design file other than site.ae before drawing.");
       return;
     }
     String text = host.text(path);
     if (text == null) {
-      say("Open the design file before starting a tool.");
+      refuse("Open the design file before starting a tool.");
       return;
     }
     long owner = start(info, path, text, false);
@@ -1296,7 +1301,7 @@ public final class ToolSession implements AutoCloseable {
     var current = worker == null ? null : worker.point(handle, index);
     var spec = current == null ? null : spec(handle);
     if (current == null || spec == null) {
-      problem("That point is no longer available. Select another point.", null, null);
+      refuseInput("That point is no longer available. Select another point.", null);
       return;
     }
     if (!worker.queueMove(spec, current, candidate)) return;
@@ -1314,7 +1319,7 @@ public final class ToolSession implements AutoCloseable {
     if (worker.flushMoves()) return worker == live();
     // A move refused because its connection was replaced has already ended the tool.
     if (worker == live())
-      problem("The point couldn’t be sent to the engine. Wait for it to reconnect.", null, null);
+      refuseInput("The point couldn’t be sent to the engine. Wait for it to reconnect.", null);
     return false;
   }
 
@@ -1357,29 +1362,26 @@ public final class ToolSession implements AutoCloseable {
         || elements == null
         || elements.stream()
             .anyMatch(element -> element == null || !element.matches("[a-z][a-z0-9_]*"))) {
-      problem(
-          "The tool couldn’t use that selection. Select the elements again.",
-          "Invalid params",
-          null);
+      refuseInput(
+          "The tool couldn’t use that selection. Select the elements again.", "Invalid params");
       return;
     }
     var worker = live();
     var spec = picks().stream().filter(pick -> pick.name().equals(name)).findFirst();
     if (spec.isEmpty()) {
-      problem("The tool no longer offers " + name + ". Choose another selection.", null, null);
+      refuseInput("The tool no longer offers " + name + ". Choose another selection.", null);
       return;
     }
     if (elements.size() < spec.get().min() || elements.size() > spec.get().max()) {
-      problem(
+      refuseInput(
           "Choose " + spec.get().min() + " to " + spec.get().max() + " elements for " + name + ".",
-          null,
           null);
       return;
     }
     var seen = new HashSet<String>();
     for (String element : elements) {
       if (!seen.add(element)) {
-        problem(element + " is already selected. Choose a different element.", null, null);
+        refuseInput(element + " is already selected. Choose a different element.", null);
         return;
       }
     }
@@ -1422,11 +1424,11 @@ public final class ToolSession implements AutoCloseable {
     if (!available("range")) return false;
     var worker = live();
     if (name == null || !name.matches("[a-z][a-z0-9_]*") || from == null || to == null) {
-      problem("The tool couldn’t use that range. Enter both endpoints.", "Invalid params", null);
+      refuseInput("The tool couldn’t use that range. Enter both endpoints.", "Invalid params");
       return false;
     }
     if (ranges().stream().noneMatch(range -> range.name().equals(name))) {
-      problem("The tool no longer offers " + name + ". Choose another range.", null, null);
+      refuseInput("The tool no longer offers " + name + ". Choose another range.", null);
       return false;
     }
     ExactNumber first;
@@ -1434,17 +1436,17 @@ public final class ToolSession implements AutoCloseable {
     try {
       first = ExactNumber.parse(from);
     } catch (IllegalArgumentException invalid) {
-      problem("Enter a number for From in " + name + ".", null, null);
+      refuseInput("Enter a number for From in " + name + ".", null);
       return false;
     }
     try {
       last = ExactNumber.parse(to);
     } catch (IllegalArgumentException invalid) {
-      problem("Enter a number for To in " + name + ".", null, null);
+      refuseInput("Enter a number for To in " + name + ".", null);
       return false;
     }
     if (first.compareTo(last) > 0) {
-      problem("In " + name + ", enter a To value at or above From.", null, null);
+      refuseInput("In " + name + ", enter a To value at or above From.", null);
       return false;
     }
     if (!flushMoves(worker)) return false;
@@ -1525,7 +1527,7 @@ public final class ToolSession implements AutoCloseable {
     if (!available("commit")) return;
     String reason = drawingCommitError();
     if (reason != null) {
-      drawingError(reason);
+      refuseDrawing(reason);
       return;
     }
     if (hostDraft() != null) {
@@ -1826,8 +1828,23 @@ public final class ToolSession implements AutoCloseable {
   private boolean available(String operation) {
     String refusal = unavailableReason(operation);
     if (refusal == null) return true;
-    if (!closed) say(refusal);
+    if (!closed) refuse(refusal);
     return false;
+  }
+
+  // A listener that asks for something while it is being told of a change would be told that it
+  // was refused, ask again and never return. So a refused request tells the listeners only when
+  // the request came from somewhere else.
+  private void refuse(String reason) {
+    if (!telling) say(reason);
+  }
+
+  private void refuseDrawing(String reason) {
+    if (!telling) drawingError(reason);
+  }
+
+  private void refuseInput(String text, String details) {
+    if (!telling) problem(text, details, null);
   }
 
   private boolean owns(long owner) {
@@ -1885,8 +1902,15 @@ public final class ToolSession implements AutoCloseable {
     changed();
   }
 
+  // A listener can change the session, which tells the listeners again from inside this.
   private void changed() {
-    for (int i = 0; i < listeners.size(); i++) listeners.get(i).run();
+    boolean nested = telling;
+    telling = true;
+    try {
+      for (int i = 0; i < listeners.size(); i++) listeners.get(i).run();
+    } finally {
+      telling = nested;
+    }
   }
 
   private static Throwable unwrap(Throwable failure) {
