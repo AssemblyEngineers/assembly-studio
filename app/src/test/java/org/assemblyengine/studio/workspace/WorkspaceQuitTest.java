@@ -159,9 +159,13 @@ class WorkspaceQuitTest {
       var closed = new AtomicInteger();
       var cancelled = new AtomicBoolean();
       var completed = new AtomicBoolean();
+      var askedAboutKit = new AtomicInteger();
       SwingUtilities.invokeAndWait(() -> {
         area(second.view.editorPanel()).setText("second edits");
-        first.standIns.closeSite.set(() -> 1);
+        first.standIns.closeSite.set(() -> {
+          askedAboutKit.incrementAndGet();
+          return 1;
+        });
         second.standIns.closeSite.set(() -> {
           paintFirstCell(kit);
           return 1;
@@ -174,6 +178,7 @@ class WorkspaceQuitTest {
         assertTrue(cancelled.get());
         assertFalse(completed.get());
         assertEquals(0, closed.get());
+        assertEquals(unsaved ? 1 : 0, askedAboutKit.get());
         assertTrue(kit.changed());
         assertEquals("wood", kit.kit().sections().getFirst().cell(0, 0));
       });
