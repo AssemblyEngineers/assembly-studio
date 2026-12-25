@@ -98,8 +98,7 @@ class RealAddedCellsReviewTest {
       // The builder chooses the block list with the review still open.
       var registry = review.site.resolve(".ae/registry");
       try (var files = Files.list(review.terrain.resolve("registry"))) {
-        for (var file : files.toList())
-          share(registry.resolve(file.getFileName()), file);
+        for (var file : files.toList()) share(registry.resolve(file.getFileName()), file);
       }
       review
           .engine

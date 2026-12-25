@@ -282,33 +282,67 @@ class FocusReturnRealTest {
 
     void start(AreaStart start) throws Exception {
       var view = live.view();
-      var window = live.window();
-      SwingUtilities.invokeAndWait(() -> {
-        switch (start) {
-          case STRIP -> window.click(area);
-          case INSPECTOR -> {
-            var add = (AbstractButton) named(view.elementInspector(), "add-areas");
-            assertNotNull(add);
-            window.grant(add);
-            add.doClick(0);
-          }
-          case COMMAND, REDRAW, HEIGHT -> {
-            window.grant(view.editorPanel().selectedEditor().area());
-            var action =
-                switch (start) {
-                  case COMMAND -> (String) area.getClientProperty("studio.actionId");
-                  case REDRAW -> "inspector.redraw";
-                  case HEIGHT -> "inspector.changeHeight";
-                  default -> throw new AssertionError(start);
-                };
-            assertNull(view.unavailableReason(action), start.toString());
-            view.run(action);
-          }
-        }
-      });
+      var action =
+          switch (start) {
+            case STRIP, INSPECTOR, COMMAND -> (String) area.getClientProperty("studio.actionId");
+            case REDRAW -> "inspector.redraw";
+            case HEIGHT -> "inspector.changeHeight";
+          };
+      // The cancelled tool is still finishing when its button comes back, and a start asked for
+      // meanwhile does nothing. So the start goes in the same event that finds it available.
+      SwingTestSignals.awaitState(
+          () -> {
+            if (view.unavailableReason(action) != null) return false;
+            press(start, action);
+            return true;
+          },
+          start + " to be available",
+          60);
       SwingTestSignals.awaitState(
           () -> view.unavailableReason("tools.cancel") == null, start + " to start drawing", 60);
+      try {
+        SwingTestSignals.awaitState(
+            () -> {
+              var prompt = LiveSelectionTest.drawingPrompt(preview);
+              return prompt != null && find(prompt, AbstractButton.class, "Cancel") != null;
+            },
+            "the prompt's Cancel after " + start,
+            20);
+      } catch (AssertionError missing) {
+        throw new AssertionError(missing.getMessage() + ". " + edt(this::describePrompt), missing);
+      }
       live.flush();
+    }
+
+    private String describePrompt() {
+      var prompt = LiveSelectionTest.drawingPrompt(preview);
+      var said = new StringBuilder("Prompt visible: " + (prompt != null && prompt.isVisible()));
+      for (var id : List.of("tools.cancel", "tools.commit", "inspector.redraw"))
+        said.append(", ").append(id).append(": ").append(live.view().unavailableReason(id));
+      if (prompt != null)
+        said.append(", saying: ")
+            .append(prompt.getAccessibleContext().getAccessibleName())
+            .append(" / ")
+            .append(prompt.getAccessibleContext().getAccessibleDescription());
+      return said.toString();
+    }
+
+    private void press(AreaStart start, String action) {
+      var view = live.view();
+      var window = live.window();
+      switch (start) {
+        case STRIP -> window.click(area);
+        case INSPECTOR -> {
+          var add = (AbstractButton) named(view.elementInspector(), "add-areas");
+          assertNotNull(add);
+          window.grant(add);
+          add.doClick(0);
+        }
+        case COMMAND, REDRAW, HEIGHT -> {
+          window.grant(view.editorPanel().selectedEditor().area());
+          view.run(action);
+        }
+      }
     }
 
     void cancel(AreaExit exit) throws Exception {
@@ -316,7 +350,7 @@ class FocusReturnRealTest {
         layout(live.view());
         var prompt = LiveSelectionTest.drawingPrompt(preview);
         var cancel = find(prompt, AbstractButton.class, "Cancel");
-        assertNotNull(cancel, "the prompt's Cancel");
+        assertNotNull(cancel, () -> exit + " needs the prompt's Cancel. " + describePrompt());
         assertFalse(cancel.isRequestFocusEnabled(), "Cancel never takes focus on click");
         if (exit == AreaExit.BUTTON) live.window().click(cancel);
         else escapeFrom(exit, cancel);

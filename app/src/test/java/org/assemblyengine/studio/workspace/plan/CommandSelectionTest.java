@@ -138,8 +138,13 @@ class CommandSelectionTest {
     try {
       var start = onEdt(() -> button(panel, operation + "Run"));
       awaitEnabled(start);
-      replaceManifest(manifest);
-      SwingUtilities.invokeAndWait(() -> start.doClick(0));
+      // In one event, so the panel cannot notice the new file and disable the button first.
+      onEdt(() -> {
+        assertTrue(Buttons.acts(start), "Start is available for the reviewed plan");
+        replaceManifest(manifest);
+        start.doClick(0);
+        return null;
+      });
       var entry = owner.history(site, operation).getFirst();
       awaitCompletion(entry);
       assertEquals(0, adapter.calls.get(), entry.resultText());
@@ -186,8 +191,13 @@ class CommandSelectionTest {
     try {
       var render = onEdt(() -> button(panel, "renderAllRun"));
       awaitEnabled(render);
-      replaceManifest(manifest);
-      SwingUtilities.invokeAndWait(render::doClick);
+      // In one event, so the panel cannot notice the new file and disable the button first.
+      onEdt(() -> {
+        assertTrue(Buttons.acts(render), "Render is available for the reviewed plan");
+        replaceManifest(manifest);
+        render.doClick();
+        return null;
+      });
       var entry = owner.history(site, "renderAll").getFirst();
       awaitCompletion(entry);
       assertTrue(

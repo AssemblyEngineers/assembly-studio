@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.review;
 
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -133,6 +134,12 @@ final class ReviewAddresses {
   void source(Source next) {
     source = next;
     savedSourceForTest = next;
+  }
+
+  /// Lets a test on a busy machine wait for the earlier members, which a turn otherwise goes ahead
+  /// without after [#CAPTURE_MILLIS].
+  void captureLimit(Duration limit) {
+    captureDeadline.setInitialDelay(Math.toIntExact(limit.toMillis()));
   }
 
   /// Whether the engine has checked the files as they are now.

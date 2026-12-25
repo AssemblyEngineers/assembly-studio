@@ -1,8 +1,5 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import java.beans.PropertyChangeListener;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -21,6 +18,7 @@ import javax.swing.event.DocumentListener;
 import javax.swing.event.ListDataEvent;
 import javax.swing.event.ListDataListener;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.ui.Buttons;
 
 /// Waits run on the test thread. Swing state and publication listeners stay on the event thread.
 public final class SwingTestSignals {
@@ -124,22 +122,10 @@ public final class SwingTestSignals {
     }
   }
 
+  /// Waits until pressing the button would run its action. A button that is blocked with a reason
+  /// stays enabled, and pressing it then does nothing.
   public static void awaitEnabled(AbstractButton control) throws Exception {
-    var enabled = new CountDownLatch(1);
-    PropertyChangeListener listener =
-        event -> {
-          if (control.isEnabled()) enabled.countDown();
-        };
-    SwingUtilities.invokeAndWait(() -> {
-      control.addPropertyChangeListener("enabled", listener);
-      if (control.isEnabled()) enabled.countDown();
-    });
-    try {
-      assertTrue(
-          enabled.await(5, TimeUnit.SECONDS), () -> "Timed out enabling " + control.getName());
-    } finally {
-      SwingUtilities.invokeAndWait(() -> control.removePropertyChangeListener("enabled", listener));
-    }
+    awaitState(() -> Buttons.acts(control), control.getName() + " to be available");
   }
 
   // Use this for compound states that have no single model or property notification.

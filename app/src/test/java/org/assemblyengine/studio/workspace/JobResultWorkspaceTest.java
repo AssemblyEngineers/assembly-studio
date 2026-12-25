@@ -997,7 +997,7 @@ class JobResultWorkspaceTest {
       view.proposals().offerJob(JobSite.DONE);
     });
     awaitSolveReview();
-    assertNull(reason(ProposalController.ACCEPT), "the files can still be reviewed");
+    until("offer the files for review", () -> reason(ProposalController.ACCEPT) == null);
     assertComparisonCleared();
   }
 
@@ -1418,6 +1418,8 @@ class JobResultWorkspaceTest {
   @Test
   void closingWhileAnAcceptanceWaitsForTheFileThreadWritesNothing() throws Exception {
     preview(JobSite.DONE);
+    // The design check reads files, so it cannot finish once the queue is held.
+    until("offer the acceptance", () -> settled() && reason(ProposalController.ACCEPT) == null);
     var release = ui(() -> EditorTestHooks.holdFileQueue(view.editorPanel()));
     String said;
     try {

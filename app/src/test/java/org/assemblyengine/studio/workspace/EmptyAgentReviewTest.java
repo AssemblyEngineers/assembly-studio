@@ -869,9 +869,19 @@ class EmptyAgentReviewTest {
   }
 
   private void awaitPending(String file) throws Exception {
-    awaitState(
-        () -> pending().equals(List.of(file)) && view.unavailableReason(KEEP) == null,
-        file + " ready to decide");
+    try {
+      awaitState(
+          () -> pending().equals(List.of(file)) && view.unavailableReason(KEEP) == null,
+          file + " ready to decide");
+    } catch (AssertionError stuck) {
+      throw new AssertionError(
+          stuck.getMessage()
+              + ". Pending: "
+              + onEdt(this::pending)
+              + ". Keep: "
+              + onEdt(() -> view.unavailableReason(KEEP)),
+          stuck);
+    }
   }
 
   private JList<?> fileList() {

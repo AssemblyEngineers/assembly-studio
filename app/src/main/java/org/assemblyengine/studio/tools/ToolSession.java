@@ -15,6 +15,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.contracts.DesignFiles;
@@ -107,9 +108,13 @@ public final class ToolSession implements AutoCloseable {
   private HostDrawing hostDrawing;
   private Reopen reopen;
   private Runnable retryStart;
+  private EarlierStart earlierStart;
   private String fileToOpen;
   private Notice notice;
   private BiConsumer<List<Point>, Boolean> finished = (points, edited) -> {};
+
+  /// The last start sent, settled once it was answered and, if cancelled by then, closed.
+  private record EarlierStart(long connection, CompletableFuture<Void> settled) {}
 
   @FunctionalInterface
   private interface Reopen {
@@ -736,14 +741,18 @@ public final class ToolSession implements AutoCloseable {
           "tools.open-design-file");
       return;
     }
+    var settled = new CompletableFuture<Void>();
+    earlierStart = new EarlierStart(connection, settled);
     reopen
         .open(owner, client)
         .whenCompleteAsync(
             (fresh, failure) -> {
               if (!ownsWorker(owner)) {
-                cancelLateStart(connection, client, fresh);
+                cancelLateStart(connection, client, fresh)
+                    .whenComplete((unused, refused) -> settled.complete(null));
                 return;
               }
+              settled.complete(null);
               if (failure != null) {
                 phase = Phase.ACTIVE;
                 reopenFailed(
@@ -1030,7 +1039,10 @@ public final class ToolSession implements AutoCloseable {
         owner,
         link.lifetime(),
         client,
-        refresh ? reopen.open(owner, client) : client.begin(info.component(), info.name(), target),
+        () ->
+            refresh
+                ? reopen.open(owner, client)
+                : client.begin(info.component(), info.name(), target),
         restart,
         false);
   }
@@ -1092,7 +1104,7 @@ public final class ToolSession implements AutoCloseable {
         owner,
         link.lifetime(),
         client,
-        client.scratch(info.component(), info.name(), path, kind, name, snapshot),
+        () -> client.scratch(info.component(), info.name(), path, kind, name, snapshot),
         restart,
         true);
   }
@@ -1117,15 +1129,20 @@ public final class ToolSession implements AutoCloseable {
       long owner,
       long connection,
       ToolClient client,
-      CompletableFuture<ToolClient.Session> request,
+      Supplier<CompletableFuture<ToolClient.Session>> request,
       Runnable restart,
       boolean scratch) {
-    request.whenComplete((begun, failure) ->
+    var settled = new CompletableFuture<Void>();
+    var opened = afterEarlierStart(owner, connection, request);
+    earlierStart = new EarlierStart(connection, settled);
+    opened.whenComplete((begun, failure) ->
         onEdt(() -> {
           if (!ownsWorker(owner)) {
-            cancelLateStart(connection, client, begun);
+            cancelLateStart(connection, client, begun)
+                .whenComplete((unused, refused) -> settled.complete(null));
             return;
           }
+          settled.complete(null);
           if (failure != null) {
             endTool();
             var cause = unwrap(failure);
@@ -1153,8 +1170,29 @@ public final class ToolSession implements AutoCloseable {
         }));
   }
 
-  private void cancelLateStart(long connection, ToolClient client, ToolClient.Session opened) {
-    if (opened != null && connection == link.lifetime()) client.cancel(opened.session());
+  /// Sends a start once the engine has let go of one cancelled before it was answered. The engine
+  /// keeps one session open and refuses a second, and the cancelled one can only be closed by the
+  /// id in its answer. A start cancelled while it waits is never sent.
+  private CompletableFuture<ToolClient.Session> afterEarlierStart(
+      long owner, long connection, Supplier<CompletableFuture<ToolClient.Session>> request) {
+    var earlier = earlierStart;
+    if (earlier == null || earlier.connection() != connection || earlier.settled().isDone())
+      return request.get();
+    return earlier
+        .settled()
+        .thenComposeAsync(
+            unused ->
+                ownsWorker(owner)
+                    ? request.get()
+                    : CompletableFuture.failedFuture(new CancellationException()),
+            ToolSession::onEdt);
+  }
+
+  private CompletableFuture<Void> cancelLateStart(
+      long connection, ToolClient client, ToolClient.Session opened) {
+    return opened != null && connection == link.lifetime()
+        ? client.cancel(opened.session())
+        : CompletableFuture.completedFuture(null);
   }
 
   public String drawingProgress(String title) {

@@ -9,6 +9,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -2342,6 +2343,11 @@ public final class ProposalController
   /// Replaces where the design's elements and their members come from, for a test with no engine.
   void addressesForTest(ReviewAddresses.Source source) {
     addresses.source(source);
+  }
+
+  /// Changes how long a turn waits for the addresses it will be compared with.
+  void addressCaptureLimitForTest(Duration limit) {
+    addresses.captureLimit(limit);
   }
 
   /// How many answers about changes by address arrived while a decision was closing Review.
