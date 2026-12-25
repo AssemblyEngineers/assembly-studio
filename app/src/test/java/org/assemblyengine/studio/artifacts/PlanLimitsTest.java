@@ -222,6 +222,33 @@ class PlanLimitsTest {
     assertEquals(PlanCells.Status.AVAILABLE, plain.cells().status(), plain.cells().reason());
   }
 
+  /// A block without a payload is kept once however many cells hold it. The names a cell lists are
+  /// its own.
+  @Test
+  void countsASharedBlockOnceAndTheNamesOfEveryCell() throws Exception {
+    String id = BoxPlan.of(40, 1, 20).write(site);
+    // Over what 800 cells keep with one copy of each block and owner, and under four copies each.
+    var tight = bytes(60_000);
+
+    var listed = PlanInspection.inspect(site, id, tight);
+    assertEquals(PlanCells.Status.AVAILABLE, listed.cells().status(), listed.cells().reason());
+    assertFalse(PlanCellFiles.read(folder(id), CELLS, bytes(1_000)).truncated());
+    assertEquals(64, ListedSize.cell(java.util.List.of(), java.util.List.of()));
+    assertEquals(
+        64 + 60 + 61, ListedSize.cell(java.util.List.of("wall"), java.util.List.of("floor")));
+  }
+
+  /// A file past a limit is read to its end, so that a plan that is only large is not taken for a
+  /// damaged one.
+  @Test
+  void readsTheRestOfAFileItGivesUpToCompareItsFingerprint() throws Exception {
+    // One cell file of far more than the reader takes in at once.
+    String id = BoxPlan.of(16, 8, 16).write(site);
+    assertTrue(Files.size(folder(id).resolve("cells/c.0.0.json")) > 2 << 16);
+
+    refused(id, limits(ROOMY.listedCells(), 10, ROOMY.planBytes(), ROOMY.documentBytes()));
+  }
+
   @Test
   void theThreeDViewStopsAtTheMemoryOfTheBlocksItKeeps() throws Exception {
     String distinct = BoxPlan.of(40, 1, 20).properties(20).write(site);
@@ -310,6 +337,14 @@ class PlanLimitsTest {
     assertEquals(
         PlanInspection.CommandLine.APPLIES,
         refused(BoxPlan.of(40, 1, 20).inPlace().write(site), fewer).commandLine());
+    // A plan that blocks is not applied, staged or not.
+    assertEquals(
+        PlanInspection.CommandLine.BLOCKED,
+        refused(BoxPlan.of(40, 1, 20).staged().blocking().write(site), fewer).commandLine());
+    // An order that can't be read leaves nothing to say.
+    String unordered = BoxPlan.of(40, 3, 20).write(site);
+    Files.writeString(folder(unordered).resolve("order.json"), "{\"units\":");
+    assertEquals(PlanInspection.CommandLine.NOTHING, refused(unordered, fewer).commandLine());
     String heavy = BoxPlan.of(40, 2, 10).write(site);
     // As many cells as one apply takes, and no more.
     var bytes =
