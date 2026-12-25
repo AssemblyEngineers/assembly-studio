@@ -186,6 +186,11 @@ public final class SceneMarks {
     return madeFrom == null || drawnFrom == null || madeFrom.equals(drawnFrom);
   }
 
+  /// The plan whose cells the layer reads or draws, or null.
+  public String drawnPlan() {
+    return planLoad == null ? null : planLoad.id;
+  }
+
   /// The plan `id`, or something other than a plan for null, was chosen. Another plan still being
   /// read for the layer is left, which stops the read. One already drawn stays until it is
   /// replaced, and so does the read while something that is not a plan is chosen, since the preview

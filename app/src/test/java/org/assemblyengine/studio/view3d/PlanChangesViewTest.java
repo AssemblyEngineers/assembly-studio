@@ -156,6 +156,27 @@ class PlanChangesViewTest {
     assertEquals(20, visited.getLast().maxX());
   }
 
+  @Test
+  void anElementPastTheCellsDrawnSaysWhyThereIsNoGoingToIt() {
+    var unreached = new ArrayList<String>();
+    view.onDrawn(() -> {}, unreached::add);
+    var cells = List.of(of("deck", PlanChanges.add(0, 0, 0)), of("deck", PlanChanges.add(1, 0, 0)));
+    view.show(
+        new PlanLayer.State("p-1", 2, 0, 0, true, true, PlanChangeIndex.of(cells), true, null),
+        true);
+
+    String why =
+        "3D draws only the first 2 changed cells, and none of this element’s are among them.";
+    assertEquals(why, view.elementUnavailable("wall"));
+    assertNull(view.elementUnavailable("deck"));
+    view.goToElement("wall");
+    assertEquals(List.of(why), unreached);
+    assertTrue(visited.isEmpty());
+
+    view.show(threeApart("p-2"), true);
+    assertNull(view.elementUnavailable("wall"), "every changed cell is drawn");
+  }
+
   private KeyEvent key(int id, long when) {
     return new KeyEvent(view.bar(), id, when, 0, KeyEvent.VK_F9, KeyEvent.CHAR_UNDEFINED);
   }

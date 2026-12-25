@@ -921,6 +921,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         new PreviewSelection(
             selection, plans.display(), preview, view3d, dock, previewCommands, selectionReveal);
     planPane.onShowElement(inPreview::showPlanElement);
+    view3d.planChanges().onDrawn(this::blockUndrawnElements, status::message);
     var addresses =
         new AddressActions(
             selection,
@@ -2285,6 +2286,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// A pane was closed. A plan the Plan pane was still reading stops being read.
   void paneClosed(String id) {
     if (id.equals("plan") && !disposed) plans.display().paneClosed();
+  }
+
+  /// Blocks the Plan pane's rows of the elements whose cells the 3D view doesn't draw.
+  private void blockUndrawnElements() {
+    planPane.elementsUnavailable((plan, element) ->
+        Objects.equals(plan, marks.drawnPlan())
+            ? view3d.planChanges().elementUnavailable(element)
+            : null);
   }
 
   /// A pane was opened again.

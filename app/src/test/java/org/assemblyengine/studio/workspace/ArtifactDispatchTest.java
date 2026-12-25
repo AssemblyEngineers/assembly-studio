@@ -52,6 +52,8 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.view3d.PlanLayer;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
@@ -555,6 +557,28 @@ class ArtifactDispatchTest {
         view.paneOpened("plan");
       });
       assertTrue(details.isEmpty(), "nothing was stopped");
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void anElementWhoseCellsAreNotDrawnHasNoWayToThemInThreeD() throws Exception {
+    var site = createSite();
+    savePlans(site);
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> view.selectStoredPlan(BOX));
+      awaitState(() -> view.sceneLayers().plan().state() != null, "the cells in 3D");
+      var row = onEdt(() -> named(view.planPane(), "planElementChange", JButton.class));
+      assertFalse(Buttons.isBlocked(row));
+      // A reading that stopped before the element's cells.
+      SwingUtilities.invokeAndWait(() ->
+          view.sceneLayers()
+              .plan()
+              .load("p-cut", () -> new PlanLayer.Loaded(List.of(), true, true, null)));
+      awaitState(() -> Buttons.isBlocked(row), "the row of an element that isn't drawn");
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }

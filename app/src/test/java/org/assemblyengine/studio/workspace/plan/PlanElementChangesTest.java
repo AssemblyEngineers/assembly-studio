@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.plan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -16,6 +17,7 @@ import org.assemblyengine.studio.artifacts.PlanCells.Cell;
 import org.assemblyengine.studio.artifacts.PlanCells.Kind;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.command.PlanEvidence.ElementChanges;
 import org.junit.jupiter.api.Test;
@@ -88,6 +90,19 @@ class PlanElementChangesTest {
           "part_9, 2 added, 1 removed", rows.getLast().getAccessibleContext().getAccessibleName());
       rows.getLast().doClick();
       assertEquals(List.of("part_9"), chosen);
+
+      list.block(element -> element.equals("part_9") ? "Not drawn." : null);
+      assertEquals("Not drawn.", rows.getLast().getToolTipText());
+      rows.getLast().doClick();
+      rows.getFirst().doClick();
+      assertEquals(List.of("part_9", "part_0"), chosen);
+      // A list shown again, or in full, keeps what it was told.
+      list.show(List.of(new ElementChanges("part_9", 2, 0, 1)));
+      assertTrue(Buttons.isBlocked(buttons(list, "planElementChange").getFirst()));
+      list.block(element -> null);
+      assertEquals(
+          "Go to these changes in 3D",
+          buttons(list, "planElementChange").getFirst().getToolTipText());
     });
   }
 }

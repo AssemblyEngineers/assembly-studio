@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.GridLayout;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -25,6 +26,8 @@ final class PlanElementChanges extends StudioPanel {
   private final JPanel rows = new StudioPanel(new GridLayout(0, 1));
   private final JButton more = Buttons.quiet("", Buttons.Height.COMPACT);
   private List<ElementChanges> changes = List.of();
+  // Why a row's element can't be gone to, or null.
+  private Function<String, String> unavailable = element -> null;
 
   /// @param chosen takes the element of the row that was chosen, or null for the cells of none
   PlanElementChanges(Consumer<String> chosen) {
@@ -42,6 +45,14 @@ final class PlanElementChanges extends StudioPanel {
   void show(List<ElementChanges> next) {
     changes = List.copyOf(next);
     list(SHORT);
+  }
+
+  /// Blocks the rows of the elements `reason` says can't be gone to, and frees the others.
+  void block(Function<String, String> reason) {
+    unavailable = reason;
+    var listed = rows.getComponents();
+    for (int i = 0; i < listed.length; i++)
+      Buttons.block((JButton) listed[i], unavailable.apply(changes.get(i).element()));
   }
 
   private void list(int most) {
@@ -66,6 +77,7 @@ final class PlanElementChanges extends StudioPanel {
     row.add(Ui.label(name, "text-primary"), BorderLayout.CENTER);
     row.add(Ui.small(change.text(), "text-secondary"), BorderLayout.EAST);
     row.addActionListener(event -> chosen.accept(change.element()));
+    Buttons.block(row, unavailable.apply(change.element()));
     return row;
   }
 }

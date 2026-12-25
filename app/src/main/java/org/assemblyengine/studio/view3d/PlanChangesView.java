@@ -4,6 +4,7 @@ import java.awt.AWTEvent;
 import java.awt.EventQueue;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -63,6 +64,8 @@ public final class PlanChangesView {
   private double split = 0.5;
   // Where to go once the plan now being read is drawn, or null.
   private Runnable pending;
+  private Runnable drawnChanged = () -> {};
+  private Consumer<String> unreached = reason -> {};
   // The group last gone to, or -1 before the first.
   private int at = -1;
 
@@ -93,10 +96,12 @@ public final class PlanChangesView {
       at = -1;
       flipKey.stop();
     }
+    boolean redrawn = next != plan;
     plan = next;
     visible = layerShown;
     at = Math.min(at, groups().size() - 1);
     refresh();
+    if (redrawn) drawnChanged.run();
     if (plan == null) return;
     var go = pending;
     pending = null;
@@ -193,6 +198,24 @@ public final class PlanChangesView {
     return plan != null && plan.truncated();
   }
 
+  /// @param drawn run when another reading of a plan is drawn, or none is
+  /// @param unreached takes why there was no going to the element that was asked for
+  public void onDrawn(Runnable drawn, Consumer<String> unreached) {
+    this.drawnChanged = drawn;
+    this.unreached = unreached;
+  }
+
+  /// Why there is no going to what the plan changes of `element`: its cells lie past the ones that
+  /// are drawn. Null when there is, or when the plan's cells are not read yet.
+  public String elementUnavailable(String element) {
+    if (plan == null || !plan.truncated()) return null;
+    for (var group : groups()) if (Objects.equals(group.element(), element)) return null;
+    return String.format(
+        Locale.ROOT,
+        "3D draws only the first %,d changed cells, and none of this element’s are among them.",
+        plan.added() + plan.replaced() + plan.removed());
+  }
+
   List<PlanChangeIndex.Group> groups() {
     return plan == null ? List.of() : plan.changes().groups();
   }
@@ -230,7 +253,11 @@ public final class PlanChangesView {
         if (boxes.isEmpty()) at = i;
         boxes.add(groups.get(i).extent());
       }
-      if (boxes.isEmpty()) return;
+      if (boxes.isEmpty()) {
+        var why = elementUnavailable(element);
+        if (why != null) unreached.accept(why);
+        return;
+      }
       bar.refresh();
       goTo.accept(PlanChangeIndex.around(boxes));
     });
