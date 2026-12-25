@@ -30,6 +30,9 @@ record CaptureScenario(
     /// A local copy of the test extension's site, allowed and trusted, open on the pinned Engine
     /// runtime that `AE_TEST_RUNTIME` names.
     EXTENSION,
+    /// The extension site on a stand-in for `ae` that never says a job ended, so that a running job
+    /// stays on screen.
+    EXTENSION_HELD,
     /// The extension site with a `test_span` element, for the tool that points at two stations.
     SPAN,
     /// The extension site with `test_deck` elements that take its library's kit, a kit of the site,
