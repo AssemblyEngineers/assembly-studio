@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 /// The form a survey request has to take before anything is asked of the engine.
 class SurveyRequestTest {
@@ -32,7 +33,8 @@ class SurveyRequestTest {
             "a\\new.ae",
             "c:/new.ae",
             "new\n.ae",
-            "data/new.ae");
+            "data/new.ae",
+            "DATA/new.ae");
     for (var path : paths)
       assertThrows(IllegalArgumentException.class, () -> request("s", Map.of(), path), path);
     for (var job : List.of("", "Copy", "copy-style", "1st"))
@@ -45,5 +47,24 @@ class SurveyRequestTest {
     assertDoesNotThrow(() -> request("s", many, "new.ae"));
     many.put("one_more", "1");
     assertThrows(IllegalArgumentException.class, () -> request("s", many, "new.ae"));
+  }
+
+  // Plant: half a surrogate pair reaches the engine, which never answers it.
+  @Test
+  void textThatIsNotValidUnicodeIsRefusedInEveryString() {
+    var whole = "\ud83e\uddf1";
+    assertDoesNotThrow(() -> request("s", Map.of("name", whole), whole + ".ae"));
+    assertDoesNotThrow(() -> new Jobs.Request("s", Map.of("element", whole)));
+    for (var half : List.of("x\ud800", "\udc00x", "\udc00\ud800")) {
+      var refused =
+          List.<Executable>of(
+              () -> request("s", Map.of(), half + ".ae"),
+              () -> request("s", Map.of("name", half), "new.ae"),
+              () -> new Jobs.Request(half, Map.of()),
+              () -> new Jobs.Request("s", Map.of(half, "a")),
+              () -> new Jobs.Request("s", Map.of("element", half)),
+              () -> Jobs.Request.forElement("s", half));
+      for (var request : refused) assertThrows(IllegalArgumentException.class, request);
+    }
   }
 }

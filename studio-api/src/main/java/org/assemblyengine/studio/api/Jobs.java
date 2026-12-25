@@ -87,8 +87,14 @@ public interface Jobs {
     /// @param arguments the target entries described by [Request]
     /// @param stopReasonsForBuilders whether the first sentence of each stop is builder-facing
     /// @throws NullPointerException if the map, a key or a value is null
+    /// @throws IllegalArgumentException if the name, a key or a value is not valid Unicode
     public Request {
       arguments = Map.copyOf(arguments);
+      requireUnicode(jobId);
+      arguments.forEach((key, value) -> {
+        requireUnicode(key);
+        requireUnicode(value);
+      });
     }
 
     /// Creates a request whose solver wording stays in Details.
@@ -123,6 +129,13 @@ public interface Jobs {
     }
   }
 
+  /// Half of a surrogate pair cannot be written as UTF-8, and the engine answers nothing to a
+  /// request that holds one, so its job would never end.
+  private static void requireUnicode(String text) {
+    if (text.codePoints().anyMatch(c -> Character.getType(c) == Character.SURROGATE))
+      throw new IllegalArgumentException("A job takes only text that is valid Unicode.");
+  }
+
   /// Where a survey reads the world.
   enum SurveyArea {
     /// The builder draws a box with the drawing tools' box gesture, by pointer or by typing its
@@ -151,8 +164,8 @@ public interface Jobs {
     /// when it starts.
     ///
     /// @throws NullPointerException if a part, a setting's name or its value is null
-    /// @throws IllegalArgumentException if a name, a value or the path is not of the form above, or
-    ///   there are more than 32 settings
+    /// @throws IllegalArgumentException if a name, a value or the path is not of the form above or
+    ///   not valid Unicode, or there are more than 32 settings
     public SurveyRequest {
       Objects.requireNonNull(area);
       settings = Map.copyOf(settings);
@@ -163,7 +176,9 @@ public interface Jobs {
       settings.forEach((name, value) -> {
         if (!NAME.matcher(name).matches() || value.isEmpty())
           throw new IllegalArgumentException("A setting needs a name and a value: " + name + ".");
+        requireUnicode(value);
       });
+      requireUnicode(path);
       if (!designFile(path))
         throw new IllegalArgumentException(
             "path must be a site-relative design file for new elements, other than site.ae.");
