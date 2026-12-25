@@ -154,6 +154,11 @@ public final class SavedPlanDisplay {
     updates.left();
   }
 
+  /// The Plan pane was closed. A plan it was still reading is left, which stops the read.
+  public void paneClosed() {
+    if (reads.readingPlan()) leavePlan();
+  }
+
   public void openReceipt(String id) {
     if (closed) return;
     var receipt = selection.selectReceipt(id);

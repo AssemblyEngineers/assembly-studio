@@ -212,6 +212,49 @@ class PlanLimitsTest {
   }
 
   @Test
+  void theThreeDViewAddsTheBytesOfTheCellFilesAndBoundsTheirNumber() throws Exception {
+    String id = small();
+    long bytes = 0;
+    try (var chunks = Files.newDirectoryStream(folder(id).resolve("cells"))) {
+      for (var chunk : chunks) bytes += Files.size(chunk);
+    }
+    int listed = ROOMY.listedCells();
+
+    var read =
+        PlanCellFiles.read(folder(id), CELLS, limits(listed, CELLS, bytes, ROOMY.documentBytes()));
+    assertEquals(PlanCellFiles.Status.AVAILABLE, read.status(), read.reason());
+    assertEquals(CELLS, read.cells().size());
+    assertFalse(read.truncated());
+    var past =
+        PlanCellFiles.read(
+            folder(id), CELLS, limits(listed, CELLS, bytes - 1, ROOMY.documentBytes()));
+    assertEquals(PlanCellFiles.Status.UNAVAILABLE, past.status());
+    assertTrue(past.reason().contains("cells/c.2.1.json ("), past.reason());
+    assertTrue(past.reason().contains(PlanLimits.TOO_LARGE), past.reason());
+
+    assertEquals(
+        PlanCellFiles.Status.AVAILABLE, PlanCellFiles.read(folder(id), CELLS, files(6)).status());
+    assertEquals(
+        "This plan has more cell files than the 3D preview can load.",
+        PlanCellFiles.read(folder(id), CELLS, files(5)).reason());
+  }
+
+  @Test
+  void theThreeDViewDrawsACellFileOverAMegabyteAndSaysWhatIsWrongInABrokenOne() throws Exception {
+    String id = BoxPlan.of(16, 25, 16).write(site);
+    var file = folder(id).resolve("cells/c.0.0.json");
+
+    var read = PlanCellFiles.read(folder(id));
+    assertEquals(PlanCellFiles.Status.AVAILABLE, read.status(), read.reason());
+    assertEquals(6400, read.cells().size());
+
+    Files.writeString(file, "\n", java.nio.file.StandardOpenOption.APPEND);
+    var broken = PlanCellFiles.read(folder(id));
+    assertEquals(PlanCellFiles.Status.UNAVAILABLE, broken.status());
+    assertTrue(broken.reason().contains("JSON is not canonical"), broken.reason());
+  }
+
+  @Test
   void stopsReadingWhenItsThreadIsInterrupted() throws Exception {
     var stream =
         new PlanJsonStream(
@@ -226,6 +269,7 @@ class PlanLimitsTest {
       String id = small();
       var result = PlanInspection.inspect(site, id);
       assertEquals(PlanInspection.Status.UNREADABLE, result.status(), result.reason());
+      assertEquals(PlanCellFiles.Status.UNREADABLE, PlanCellFiles.read(folder(id)).status());
     } finally {
       assertTrue(Thread.interrupted());
     }

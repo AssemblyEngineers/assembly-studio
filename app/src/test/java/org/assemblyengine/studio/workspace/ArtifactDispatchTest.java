@@ -521,6 +521,30 @@ class ArtifactDispatchTest {
   }
 
   @Test
+  void closingThePlanPaneLeavesAPlanStillBeingRead() throws Exception {
+    var site = createSite();
+    savePlans(site);
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      var details = new LinkedBlockingQueue<Runnable>();
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        standIns.detail.set(details::add);
+        view.selectStoredPlan(BOX);
+        view.paneClosed("view3d");
+        assertEquals(BOX, view.selectedPlanId(), "another pane");
+        view.paneClosed("plan");
+        assertNull(view.selectedPlanId());
+      });
+      // A read that was left is never delivered.
+      assertNull(details.poll(1, TimeUnit.SECONDS));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
   void aPlanWithTooManyCellsForTopAndSideOpensAndStillShowsInThreeD() throws Exception {
     var site = createSite();
     String id = BoxPlan.of(320, 1, 320).write(site);

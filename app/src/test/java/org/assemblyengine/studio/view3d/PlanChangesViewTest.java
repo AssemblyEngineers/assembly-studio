@@ -65,6 +65,18 @@ class PlanChangesViewTest {
   }
 
   @Test
+  void theCountSaysWhenItIsOfTheCellsDrawnOnly() {
+    var cells =
+        List.of(PlanChanges.add(0, 0, 0), PlanChanges.add(10, 0, 0), PlanChanges.add(20, 0, 0));
+    view.show(
+        new PlanLayer.State("p-1", 3, 0, 0, true, true, PlanChangeIndex.of(cells), true, null),
+        true);
+    assertEquals("3 changes shown", count());
+    view.next();
+    assertEquals("1 of 3 shown", count());
+  }
+
+  @Test
   void aPlanOpensOnAfterAndAnotherPlanStartsAgain() {
     assertNotNull(view.unavailable());
     assertFalse(view.barShown());

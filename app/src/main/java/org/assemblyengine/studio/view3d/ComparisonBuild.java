@@ -69,6 +69,8 @@ final class ComparisonBuild implements AutoCloseable {
   private long generation;
   private boolean refreshing;
   private boolean closed;
+  // The builder thread while it reads for a request, to interrupt when the request is superseded.
+  private Thread reading;
 
   /// @param name the builder thread's name
   /// @param changed called, on no particular thread, when the comparison changes
@@ -88,7 +90,8 @@ final class ComparisonBuild implements AutoCloseable {
   }
 
   /// Drops the comparison now and draws what `read` gives, which runs off the calling thread and
-  /// may block. `dropped` runs with the drop.
+  /// may block. `dropped` runs with the drop. A read is interrupted when another request, a clear
+  /// or a close supersedes it.
   void show(Runnable dropped, Supplier<Work> read) {
     long mine = drop(dropped);
     if (mine < 0) return;
@@ -101,16 +104,33 @@ final class ComparisonBuild implements AutoCloseable {
     synchronized (lock) {
       if (closed) return;
       mine = ++generation;
+      stopReading();
     }
     read(mine, read);
   }
 
   private void read(long mine, Supplier<Work> read) {
     submit(() -> {
-      if (superseded(mine)) return;
-      var work = read.get();
+      synchronized (lock) {
+        if (closed || mine != generation) return;
+        reading = Thread.currentThread();
+      }
+      Work work;
+      try {
+        work = read.get();
+      } finally {
+        synchronized (lock) {
+          reading = null;
+          // An interrupt meant for this read must not reach the next one.
+          Thread.interrupted();
+        }
+      }
       publish(mine, build(work.compared(), null), work.published());
     });
+  }
+
+  private void stopReading() {
+    if (reading != null) reading.interrupt();
   }
 
   /// Draws nothing and drops any build still running.
@@ -123,6 +143,7 @@ final class ComparisonBuild implements AutoCloseable {
     synchronized (lock) {
       if (closed) return -1;
       mine = ++generation;
+      stopReading();
       built = null;
       scene = SceneComparison.NONE;
       dropped.run();

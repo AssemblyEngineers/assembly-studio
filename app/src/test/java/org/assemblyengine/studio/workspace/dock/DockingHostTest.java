@@ -23,6 +23,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
@@ -744,6 +745,32 @@ class DockingHostTest {
 
   /// Docking a closed Plan pane again queues a fit, which must not move the split back from under
   /// the pane it then opens beside.
+  @Test
+  void onlyAClosedPaneIsReportedClosed() throws Exception {
+    var closed = new ArrayList<String>();
+    openSaved(1200, .7, panesWithPlan());
+    SwingUtilities.invokeAndWait(() -> {
+      host.onPaneClosed(closed::add);
+      host.showPane("plan");
+    });
+    drain();
+    for (Runnable step :
+        List.<Runnable>of(
+            () -> host.maximizePane("view3d"),
+            () -> host.restorePane("view3d"),
+            () -> host.floatPane("plan"),
+            () -> host.dockPane("plan"),
+            host::resetLayout,
+            () -> host.showPane("plan"))) {
+      SwingUtilities.invokeAndWait(step);
+      drain();
+    }
+    SwingUtilities.invokeAndWait(() -> assertEquals(List.of(), closed));
+    SwingUtilities.invokeAndWait(() -> host.closePane("plan"));
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertEquals(List.of("plan"), closed));
+  }
+
   @Test
   void aReopenedPlanStaysBesideTheWholePreview() throws Exception {
     openSaved(1200, .7, panesWithPlan());

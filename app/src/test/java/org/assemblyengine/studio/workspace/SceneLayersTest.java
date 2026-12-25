@@ -28,6 +28,7 @@ import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.artifacts.BoxPlan;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CommandReport;
@@ -253,6 +254,75 @@ class SceneLayersTest {
         marks[0].clearPlan();
         assertNotNull(pane[0].previewProgressUnavailable("scene.loading-details"));
       });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        marks[0].close();
+        pane[0].close();
+        source[0].close();
+      });
+    }
+  }
+
+  @Test
+  void aPlanDrawnInPartSaysSoAndItsCountsAreOfWhatIsDrawn(@TempDir Path root) throws Exception {
+    String id = BoxPlan.of(500, 1, 501).write(root);
+    var pane = new View3dPane[1];
+    var source = new LayeredScene[1];
+    var marks = new SceneMarks[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      source[0] = new LayeredScene(new SwitchingScene(null));
+      pane[0] = new View3dPane(source[0], ignored -> {});
+      marks[0] = new SceneMarks(pane[0], source[0]);
+      marks[0].showPlan(root, id, null);
+    });
+    try {
+      until(() -> {
+        var labels = new ArrayList<String>();
+        SwingUtilities.invokeAndWait(() -> collect(pane[0], labels));
+        return String.join(" ", labels)
+            .contains(
+                "only the first 250,000 changed cells are drawn, and the plan has more."
+                    + " Of those drawn: 250,000 added.");
+      });
+      assertTrue(source[0].plan().state().truncated());
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        marks[0].close();
+        pane[0].close();
+        source[0].close();
+      });
+    }
+  }
+
+  @Test
+  void choosingAnotherPlanLeavesOneStillBeingRead(@TempDir Path root) throws Exception {
+    String id = BoxPlan.of(64, 4, 64).write(root);
+    var pane = new View3dPane[1];
+    var source = new LayeredScene[1];
+    var marks = new SceneMarks[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      source[0] = new LayeredScene(new SwitchingScene(null));
+      pane[0] = new View3dPane(source[0], ignored -> {});
+      marks[0] = new SceneMarks(pane[0], source[0]);
+      marks[0].showPlan(root, id, null);
+      // Before the read can be published, which takes a later turn of this thread.
+      marks[0].chosen("p-0000000000000000");
+    });
+    try {
+      // A read that was left publishes nothing, however long it is given.
+      Thread.sleep(1_000);
+      assertNull(onUiThread(() -> source[0].plan().state()));
+
+      SwingUtilities.invokeAndWait(() -> {
+        marks[0].showPlan(root, id, null);
+        marks[0].chosen(id);
+      });
+      until(() -> onUiThread(() -> source[0].plan().state() != null));
+      SwingUtilities.invokeAndWait(() -> marks[0].chosen("p-0000000000000000"));
+      assertNotNull(
+          onUiThread(() -> source[0].plan().state()), "a plan already drawn stays until replaced");
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         marks[0].close();

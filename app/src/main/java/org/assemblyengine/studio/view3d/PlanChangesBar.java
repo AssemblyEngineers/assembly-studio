@@ -108,10 +108,11 @@ final class PlanChangesBar extends StudioPanel {
     // A review can wait for its cells, and "0 changes" would then say more than is known.
     for (var part : List.of(previous, count, next)) part.setVisible(groups > 0);
     String total = String.format(Locale.ROOT, "%,d", groups);
-    count.setText(
+    var said =
         view.at() < 0
             ? total + (groups == 1 ? " change" : " changes")
-            : String.format(Locale.ROOT, "%,d of %s", view.at() + 1, total));
+            : String.format(Locale.ROOT, "%,d of %s", view.at() + 1, total);
+    count.setText(view.cutOff() ? said + " shown" : said);
     revalidate();
     repaint();
   }

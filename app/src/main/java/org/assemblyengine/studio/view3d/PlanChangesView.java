@@ -188,6 +188,11 @@ public final class PlanChangesView {
         highlighted);
   }
 
+  /// Whether the groups are of only the first of the plan's changed cells.
+  boolean cutOff() {
+    return plan != null && plan.truncated();
+  }
+
   List<PlanChangeIndex.Group> groups() {
     return plan == null ? List.of() : plan.changes().groups();
   }
