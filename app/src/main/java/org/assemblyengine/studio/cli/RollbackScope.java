@@ -25,7 +25,13 @@ public record RollbackScope(List<Stage> stages, boolean complete) {
   }
 
   /// One receipt to reverse. The stage is the engine's, counted from 0.
-  public record Stage(String receipt, OptionalLong stage, OptionalLong cells) {
+  ///
+  /// @param tooLarge whether the cells are unknown because the record is too large to read
+  public record Stage(String receipt, OptionalLong stage, OptionalLong cells, boolean tooLarge) {
+    public Stage(String receipt, OptionalLong stage, OptionalLong cells) {
+      this(receipt, stage, cells, false);
+    }
+
     /// The stage as a builder counts it, from 1.
     public String label() {
       return stage.isPresent()
@@ -96,7 +102,7 @@ public record RollbackScope(List<Stage> stages, boolean complete) {
     var active = new HashSet<Long>();
     boolean complete = !done.isEmpty();
     for (var r : done) {
-      stages.add(new Stage(r.id(), r.stage(), cells.apply(r.id())));
+      stages.add(new Stage(r.id(), r.stage(), cells.apply(r.id()), r.tooLarge() != null));
       if (!active.add(r.stage().orElseThrow())
           || !r.dimension().equals(metadata.dimension())
           || reversals.contains(r.id())) complete = false;

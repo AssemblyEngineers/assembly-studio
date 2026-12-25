@@ -103,6 +103,31 @@ class RollbackScopeTest {
   }
 
   @Test
+  void aStageWhoseRecordIsTooLargeSaysSo() {
+    var store = applied();
+    var two = store.get(1);
+    store.set(
+        1,
+        new ReceiptStoreInspection.Receipt(
+            two.id(),
+            two.kind(),
+            two.state(),
+            two.planId(),
+            two.server(),
+            two.dimension(),
+            two.stage(),
+            false,
+            true,
+            true,
+            null,
+            "Record is too large for Studio."));
+    var scope = staged("r-000000000003", store);
+    assertEquals(
+        List.of(false, true, false),
+        scope.stages().stream().map(RollbackScope.Stage::tooLarge).toList());
+  }
+
+  @Test
   void anUnrecordedCountLeavesTheTotalUnknownButTheSetKnown() {
     var scope =
         RollbackScope.staged(

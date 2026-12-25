@@ -13,6 +13,7 @@ import javax.swing.JPanel;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.cli.DryRunScope;
 import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.RollbackScope;
 import org.assemblyengine.studio.cli.StagePresentation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -222,7 +223,7 @@ final class FrozenReviewFacts extends StudioPanel {
                 + " · "
                 + (stage.cells().isPresent()
                     ? RollbackReport.cells(stage.cells().getAsLong())
-                    : "cells not recorded"));
+                    : stage.tooLarge() ? "record too large to read" : "cells not recorded"));
     exact.row(
         "World read",
         "The optional world read lets Results compare cells requested for reversal with the"
@@ -262,10 +263,10 @@ final class FrozenReviewFacts extends StudioPanel {
             + " site folder.";
       }
       case ROLLBACK ->
-          restores(review, review.receiptMetadata().orElseThrow().cells(), "this change");
+          restores(review, review.receiptMetadata().orElseThrow().cells(), "this change", NO_COUNT);
       case ROLLBACK_STAGED -> {
         var scope = review.rollbackScope().orElseThrow();
-        yield restores(review, scope.total(), "these stages")
+        yield restores(review, scope.total(), "these stages", whyNoCount(scope))
             + (scope.complete()
                 ? ""
                 : " The site’s records do not account for every completed stage, so Studio cannot"
@@ -274,7 +275,43 @@ final class FrozenReviewFacts extends StudioPanel {
     };
   }
 
-  private static String restores(MutationReview review, OptionalLong cells, String change) {
+  private static final String NO_COUNT = "The records don’t say how many cells.";
+
+  /// Why a staged rollback's cells cannot be counted, naming the stages that were too large to
+  /// read.
+  static String whyNoCount(RollbackScope scope) {
+    var large =
+        scope.stages().stream()
+            .filter(RollbackScope.Stage::tooLarge)
+            .map(stage -> StagePresentation.number(stage.stage().orElseThrow()))
+            .sorted()
+            .map(String::valueOf)
+            .toList();
+    if (large.isEmpty()) return NO_COUNT;
+    int last = large.size() - 1;
+    String named;
+    if (last == 0) named = "The record of stage " + large.getFirst() + " is";
+    else if (last < NAMED_STAGES)
+      named =
+          "The records of stages "
+              + String.join(", ", large.subList(0, last))
+              + " and "
+              + large.get(last)
+              + " are";
+    else
+      named =
+          "The records of stages "
+              + String.join(", ", large.subList(0, NAMED_STAGES))
+              + " and "
+              + (large.size() - NAMED_STAGES)
+              + " more are";
+    return named + " too large for Studio to read, so it can’t say how many cells.";
+  }
+
+  private static final int NAMED_STAGES = 10;
+
+  private static String restores(
+      MutationReview review, OptionalLong cells, String change, String noCount) {
     String record = " The engine saves a record in the " + siteName(review) + " site folder.";
     if (cells.isPresent() && cells.getAsLong() == 0)
       return "The original Apply made no cell request. This rollback is for the ownership records."
@@ -285,7 +322,7 @@ final class FrozenReviewFacts extends StudioPanel {
         + review.receiptMetadata().orElseThrow().dimension()
         + (cells.isPresent()
             ? ": up to " + RollbackReport.cells(cells.getAsLong()) + "."
-            : ". The records don’t say how many cells.")
+            : ". " + noCount)
         + record;
   }
 

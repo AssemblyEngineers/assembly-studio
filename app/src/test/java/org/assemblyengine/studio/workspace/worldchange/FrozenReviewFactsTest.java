@@ -9,11 +9,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.OptionalLong;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.RollbackScope;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
@@ -85,6 +88,36 @@ class FrozenReviewFactsTest {
       assertTrue(read.contains("original block states recorded by the rollback"));
       assertTrue(read.contains("Cells left alone have a separate count."));
     });
+  }
+
+  @Test
+  void aCountThatCannotBeGivenNamesTheStagesTooLargeToRead() {
+    assertEquals(
+        "The records don’t say how many cells.",
+        FrozenReviewFacts.whyNoCount(scope(false, false, false)));
+    assertEquals(
+        "The record of stage 2 is too large for Studio to read, so it can’t say how many cells.",
+        FrozenReviewFacts.whyNoCount(scope(false, true, false)));
+    assertEquals(
+        "The records of stages 1 and 3 are too large for Studio to read, so it can’t say how many"
+            + " cells.",
+        FrozenReviewFacts.whyNoCount(scope(true, false, true)));
+    var many = new boolean[13];
+    Arrays.fill(many, true);
+    assertEquals(
+        "The records of stages 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 3 more are too large for Studio"
+            + " to read, so it can’t say how many cells.",
+        FrozenReviewFacts.whyNoCount(scope(many)));
+  }
+
+  /// Stages in the order a rollback takes them, the last first.
+  private static RollbackScope scope(boolean... tooLarge) {
+    var stages = new ArrayList<RollbackScope.Stage>();
+    for (int i = tooLarge.length - 1; i >= 0; i--)
+      stages.add(
+          new RollbackScope.Stage(
+              "r-00000000000" + i % 10, OptionalLong.of(i), OptionalLong.empty(), tooLarge[i]));
+    return new RollbackScope(stages, true);
   }
 
   @Test

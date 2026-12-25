@@ -208,7 +208,7 @@ final class MutationRunText {
           .append(
               stage.cells().isPresent()
                   ? RollbackReport.cells(stage.cells().getAsLong())
-                  : "cell count unknown");
+                  : stage.tooLarge() ? "record too large to read" : "cell count unknown");
     return text.toString();
   }
 
