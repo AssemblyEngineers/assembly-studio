@@ -30,7 +30,6 @@ import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPopupMenu;
-import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
@@ -42,6 +41,7 @@ import org.assemblyengine.studio.capture.CaptureScenario.Steps;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
@@ -85,6 +85,7 @@ final class CaptureScenarios {
     seeThrough();
     profilePanel();
     proposedEdits();
+    surveys();
     kits();
     solves();
     refusedApplies();
@@ -439,13 +440,11 @@ final class CaptureScenarios {
         List.of(SMALL, LAPTOP),
         stage -> {
           selectDeck(stage, "yard_deck");
-          stage.await(
-              "the button that opens the kit",
-              () -> stage.named(AbstractButton.class, "open-field-kit") != null);
+          stage.await("the button that opens the kit", () -> opensKit(stage.frame()));
           stage.edt(() -> stage.named(AbstractButton.class, "open-field-kit").doClick(0));
           stage.await(
               "the title's count",
-              () -> tabTitled(stage.frame().getRootPane(), "Kit yard.aekit · 1 element"));
+              () -> CaptureStage.says(stage.frame().getRootPane(), "Kit yard.aekit · 1 element"));
         });
     typedKit(
         "kit-setting-typed-kind",
@@ -482,12 +481,11 @@ final class CaptureScenarios {
 
   private static final String BUTTON = "choose-field-kit";
 
-  /// Whether a tab in `root` has this title.
-  private static boolean tabTitled(Container root, String title) {
-    if (root instanceof JTabbedPane tabs && tabs.indexOfTab(title) >= 0) return true;
-    for (var child : root.getComponents())
-      if (child instanceof Container nested && tabTitled(nested, title)) return true;
-    return false;
+  /// Whether the `kit` setting's button would open its kit. It is there from the start, disabled,
+  /// and pressing it does nothing until the engine has said what the value names.
+  static boolean opensKit(Container root) {
+    var open = CaptureStage.named(root, AbstractButton.class, "open-field-kit");
+    return open != null && open.isEnabled();
   }
 
   /// Whether the list holds rows, and the engine has named the kit of every file among them.
@@ -782,6 +780,119 @@ final class CaptureScenarios {
     stage.run("scene.mode-3d");
     stage.edt(
         () -> pane.moveTo(new Camera(11, 5, 3.5, Math.toRadians(205), Math.toRadians(30), 34)));
+  }
+
+  /// The test extension's `copy_style` survey: its box being drawn, the job it starts and what it
+  /// proposes.
+  private void surveys() {
+    // The same extension site as the overlays, so it needs the same pinned Engine.
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    var sizes = List.of(SMALL, LAPTOP);
+    add(
+        "survey-draw",
+        "A survey's box being drawn, with two of its sides set and the third being typed",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> {
+          startSurveyBox(stage);
+          typeSide(stage, "4", false);
+        });
+    add(
+        "survey-running",
+        "A survey that has started and not yet ended",
+        SiteKind.EXTENSION_HELD,
+        sizes,
+        stage -> {
+          runSurvey(stage);
+          stage.await(
+              "the survey to run",
+              () -> CaptureStage.mentions(stage.frame().getRootPane(), "Running Copy Style."));
+        });
+    add(
+        "survey-review",
+        "What a survey proposes, in Review and as a box in 3D",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> {
+          runSurvey(stage);
+          stage.await("the proposal to review", () -> available(stage, "proposal.accept"));
+          stage.run("scene.mode-3d");
+          frameSurvey(stage);
+        });
+  }
+
+  /// Starts the survey of a drawn box, sets its first corner and two of its sides, and leaves the
+  /// drawing waiting for the third.
+  private static void startSurveyBox(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+    var survey = ModuleContext.actionId("fixture.test", "survey-box");
+    stage.await(
+        "the survey command",
+        () ->
+            stage.workspace().siteActions().actions().stream()
+                    .anyMatch(action -> action.id().equals(survey))
+                && available(stage, survey));
+    stage.run(survey);
+    stage.run("scene.mode-3d");
+    frameSurvey(stage);
+    stage.await("the box drawing", () -> available(stage, "tools.draw"));
+    stage.run("tools.draw");
+    stage.edt(() -> {
+      var point = drawingPoint(stage.frame().getRootPane());
+      point.setText("2, 4, 4");
+      point.postActionEvent();
+    });
+    typeSide(stage, "7", true);
+    typeSide(stage, "5", true);
+  }
+
+  /// Draws the whole box and starts the survey from its preview.
+  private static void runSurvey(CaptureStage stage) throws Exception {
+    startSurveyBox(stage);
+    typeSide(stage, "4", true);
+    stage.await(
+        "the survey preview",
+        () -> {
+          var start = stage.named(JButton.class, "solvePreviewStart");
+          return start != null && start.isEnabled();
+        });
+    stage.edt(() -> stage.named(JButton.class, "solvePreviewStart").doClick());
+  }
+
+  private static void frameSurvey(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.edt(
+        () -> pane.moveTo(new Camera(5.5, 5, 6, Math.toRadians(205), Math.toRadians(32), 28)));
+  }
+
+  /// Types a side of the box with the canvas's own keys, then Enter when it is `set`.
+  private static void typeSide(CaptureStage stage, String digits, boolean set) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.edt(() -> {
+      for (char digit : digits.toCharArray()) measure(pane, "measurement.type." + (int) digit);
+      if (set) measure(pane, "measurement.accept");
+    });
+  }
+
+  private static void measure(JComponent canvas, String key) {
+    canvas
+        .getActionMap()
+        .get(key)
+        .actionPerformed(new ActionEvent(canvas, ActionEvent.ACTION_PERFORMED, key));
+  }
+
+  /// The field that takes a drawing's point as numbers, or null.
+  private static JTextField drawingPoint(Container root) {
+    for (var child : root.getComponents()) {
+      if (child instanceof JTextField field) {
+        var name = field.getAccessibleContext().getAccessibleName();
+        if (name != null && name.startsWith("Drawing point")) return field;
+      }
+      var match = child instanceof Container nested ? drawingPoint(nested) : null;
+      if (match != null) return match;
+    }
+    return null;
   }
 
   /// The test extension's bridge profile: a deck over a ground band with a support in each marker

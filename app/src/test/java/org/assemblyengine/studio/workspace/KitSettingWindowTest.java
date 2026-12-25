@@ -271,8 +271,11 @@ class KitSettingWindowTest {
     return "";
   }
 
+  /// The title also says how many elements use the kit, once the engine has counted them.
   private static boolean paneOpen(WorkspaceView view, String title) {
-    return view.extensionPanes().panes().stream().anyMatch(pane -> pane.title().equals(title));
+    return view.extensionPanes().panes().stream()
+        .map(pane -> pane.title())
+        .anyMatch(found -> found.equals(title) || found.equals(title + " · 1 element"));
   }
 
   private static JDialog list() {

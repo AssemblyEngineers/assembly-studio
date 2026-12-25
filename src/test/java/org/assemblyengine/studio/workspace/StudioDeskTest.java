@@ -104,6 +104,9 @@ import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
+import org.assemblyengine.studio.workspace.dock.PaneRegistry;
+import org.assemblyengine.studio.workspace.dock.PaneSpec;
+import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.extension.ExtensionTestHooks;
@@ -909,6 +912,56 @@ class StudioDeskTest {
         closeWorkspace(owner, frame);
       }
     });
+  }
+
+  @Test
+  void aPaneThatRenamesItselfRenamesItsHeader() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var registry = new AtomicReference<PaneRegistry>();
+      var previous = WorkspaceView.hostFactory;
+      StudioDesk.install();
+      var desks = WorkspaceView.hostFactory;
+      WorkspaceView.hostFactory =
+          (panes, view) -> {
+            registry.set(panes);
+            return desks.apply(panes, view);
+          };
+      WorkspaceView owner = null;
+      try {
+        StudioTheme.install(Theme.DARK);
+        owner = new WorkspaceView(DemoSite.open(DEMO_SITE));
+        // A kit's pane, which adds how many elements use the kit once the engine has said.
+        var kit = new ToolWindow("kit:yard", "Kit", "inspect");
+        kit.putClientProperty(PaneSpec.TITLE_PROPERTY, "Kit yard.aekit");
+        registry
+            .get()
+            .register(
+                new PaneSpec(
+                    "kit:yard", "Kit", "inspect", PaneRegion.BOTTOM, 2_000, true, true, null, kit));
+        owner.dockHost().showPane("kit:yard");
+        layoutAt(owner, 1440, 900);
+        assertNotNull(label(owner, "Kit yard.aekit"));
+
+        kit.putClientProperty(PaneSpec.TITLE_PROPERTY, "Kit yard.aekit · 1 element");
+        owner.dockHost().paneTitleChanged("kit:yard");
+
+        assertNotNull(label(owner, "Kit yard.aekit · 1 element"), "the header gives the count");
+        assertNull(label(owner, "Kit yard.aekit"));
+      } finally {
+        WorkspaceView.hostFactory = previous;
+        if (owner != null) owner.dispose();
+      }
+    });
+  }
+
+  private static JLabel label(Container root, String text) {
+    for (var child : root.getComponents()) {
+      if (!child.isVisible()) continue;
+      if (child instanceof JLabel label && text.equals(label.getText())) return label;
+      if (child instanceof Container nested && label(nested, text) != null)
+        return label(nested, text);
+    }
+    return null;
   }
 
   @ParameterizedTest

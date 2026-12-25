@@ -17,6 +17,7 @@ import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -54,6 +55,35 @@ class DrawingPromptStripTest {
       assertFollows(finishing, "Cancel", "drawingCancelKey");
       assertFollows(finishing, "Add area", "drawingFinishKey");
       ready.close();
+    });
+  }
+
+  /// A drawing's own sentence once showed only when a box was redrawn, so the box of a survey never
+  /// said what it was for.
+  @Test
+  void aNewBoxSaysItsDrawingsOwnSentenceAtTheFirstCorner() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var session = new ToolSession(quietChannel(), recordedHost());
+      session.beginDrawing(
+          new ToolSession.HostDraft(
+              "Survey box",
+              "The survey reads what the box covers.",
+              false,
+              new ToolClient.Box(),
+              List.of(),
+              (points, done) -> {},
+              null,
+              "Use this box"));
+      var prompt = new DrawingPrompt();
+      prompt.commands(id -> null, id -> {});
+      prompt.update(session, false, false);
+      assertTrue(contains(prompt, "The survey reads what the box covers."));
+
+      session.addCell(new Point(1, 2, 3));
+      prompt.update(session, false, false);
+      assertFalse(contains(prompt, "The survey reads what the box covers."), "Only at the start");
+      session.close();
     });
   }
 

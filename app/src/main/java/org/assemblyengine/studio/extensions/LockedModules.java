@@ -41,8 +41,9 @@ final class LockedModules {
   private static final int MAX_CONTENT = 64 << 20;
   private static final String STUDIO_ENTRY = "META-INF/assembly/studio.jar";
   private static final String SUPPORTED_API = StudioModule.API_VERSION;
-  // The last three minor versions add default methods. A provider built against any
-  // earlier contract can keep answering the original callbacks.
+  // The versions since 1.6.0 add default methods, so a provider built against one of them keeps
+  // answering the callbacks it knows. 2.0.0 also removes the kit format. A module that registers
+  // one fails to start and says so, and any other loads.
   private static final List<String> LOADABLE_APIS =
       List.of("1.6.0", "1.7.0", "1.8.0", SUPPORTED_API);
   private static final String ID = "[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*";

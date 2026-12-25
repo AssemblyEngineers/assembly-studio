@@ -13,8 +13,12 @@ import java.util.regex.Pattern;
 /// drawing tools while a job owns the site, except while the builder draws a survey's box, and
 /// requests cancellation when the context closes.
 public interface Jobs {
-  /// Saves open, modified design files before asking the engine to start. A save failure prevents
-  /// the solver from starting and appears in the update. Files already saved stay saved.
+  /// Starts a solve. Call it on the EDT. Studio first shows what will run and waits for the builder
+  /// to start it there, unless they turned the preview off. Until then the job stays `pending`, and
+  /// no other job of the site can start, so a module should start a solve only when the builder
+  /// asks for one. Studio then saves open, modified design files and asks the engine to start. A
+  /// save failure prevents the solver from starting and appears in the update. Files already saved
+  /// stay saved.
   ///
   /// @param request the solver and its design target
   /// @return a handle for this request, including while it waits to start
