@@ -683,9 +683,10 @@ public final class KitEditor extends StudioPanel {
     return text == null ? changed : text.unsaved();
   }
 
-  /// Identifies the painting the user reviewed when Studio began preparing to quit.
+  /// Identifies the painting the user reviewed when Studio began preparing to quit. A `.aekit` kit
+  /// counts the strokes its text has taken, since one on its way is not in the text yet.
   public long editRevision() {
-    return revision;
+    return text == null ? revision : text.strokes();
   }
 
   /// The grid, which takes the keyboard for painting.
