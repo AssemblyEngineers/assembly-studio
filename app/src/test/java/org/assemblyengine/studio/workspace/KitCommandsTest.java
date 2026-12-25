@@ -738,10 +738,12 @@ class KitCommandsTest {
         return null;
       });
       // One asked for after it is written, so the first has had its answer from the engine.
-      site.ask("kit.new");
+      var second = site.ask("kit.new");
       site.type("kitName", "second");
       site.press();
-      awaitState(() -> Files.exists(site.root().resolve("data/kits/second.aekit")), "the second");
+      // The file is there a moment before its dialog closes, and New kit only raises an open one.
+      awaitState(second::dismissed, "the second kit's dialog to close");
+      assertTrue(Files.exists(site.root().resolve("data/kits/second.aekit")));
       assertFalse(Files.exists(site.root().resolve("data/kits/called_off.aekit")));
 
       var refused = site.ask("kit.new");
