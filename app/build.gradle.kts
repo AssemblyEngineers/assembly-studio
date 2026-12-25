@@ -549,7 +549,7 @@ tasks.test {
     // The tile budget's measurements take minutes; `tileBudget` runs them.
     useJUnitPlatform { excludeTags("bench") }
     displayTests.forEach { filter.excludeTestsMatching(it) }
-    // Frame times mean nothing beside other tests. `regionFrameBudget` measures them alone.
+    // Frame times mean nothing beside other tests. `regionFrames` measures them afterwards.
     filter.excludeTestsMatching("*RealRegionTest")
     // Screenshot tests paint the screens' panels with no window, so they need no display.
     systemProperty("java.awt.headless", "true")
@@ -977,24 +977,37 @@ tasks.register<Test>("tileBudget") {
     testLogging { showStandardStreams = true }
 }
 
-tasks.register<Test>("regionFrameBudget") {
+fun Test.measureRegionFrames() {
     group = "verification"
     dependsOn(prepareRealTerrainTiles)
-    description = "Runs the strict real-terrain wall clock budget on an idle GPU workstation."
     useJUnitPlatform()
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     filter.includeTestsMatching("*RealRegionTest")
-    // The budget is not kept by tests that did not run, whatever the build was told is absent.
-    refuseSkippedTests { skipped ->
-        "The region frame budget skipped $skipped tests; it needs the real terrain fixture."
-    }
     systemProperty("java.awt.headless", "true")
-    systemProperty("studio.strictRegionWallClock", "true")
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-XX:MaxDirectMemorySize=1g")
     maxHeapSize = "1536m"
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
     doNotTrackState("Frame timings depend on the saved terrain and current machine and GPU load.")
+}
+
+// Part of `check`, by the time the render thread and the graphics card work on a frame. It waits
+// for the tests that would compete with it.
+val regionFrames = tasks.register<Test>("regionFrames") {
+    description = "Checks the real-terrain frame budget once the other tests have finished."
+    measureRegionFrames()
+    mustRunAfter(tasks.test, "queuedTest", rootProject.tasks.named("test"), ":studio-testkit:test")
+}
+tasks.check { dependsOn(regionFrames) }
+
+tasks.register<Test>("regionFrameBudget") {
+    description = "Runs the strict real-terrain wall clock budget on an idle GPU workstation."
+    measureRegionFrames()
+    // The budget is not kept by tests that did not run, whatever the build was told is absent.
+    refuseSkippedTests { skipped ->
+        "The region frame budget skipped $skipped tests; it needs the real terrain fixture."
+    }
+    systemProperty("studio.strictRegionWallClock", "true")
     testLogging { showStandardStreams = true }
 }
 
