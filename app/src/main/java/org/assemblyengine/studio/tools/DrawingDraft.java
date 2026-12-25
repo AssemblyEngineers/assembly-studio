@@ -228,6 +228,11 @@ final class DrawingDraft {
     return limits.boxError(first, last);
   }
 
+  /// Whether the last height asked for was refused, though the box itself kept its own.
+  boolean refusesHeight() {
+    return refusedHeight;
+  }
+
   /// Why a finished box cannot be written: a refused height wins over the corners.
   String finishError() {
     return refusedHeight ? error : boxError();
