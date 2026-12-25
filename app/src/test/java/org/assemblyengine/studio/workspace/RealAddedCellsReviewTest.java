@@ -76,9 +76,12 @@ class RealAddedCellsReviewTest {
       await(
           () -> edt(() -> pane.reviewSaysForTest(false)).endsWith(NO_BLOCK_LIST),
           () -> "After never said why: " + review.state());
-      assertEquals(
-          "Studio couldn’t read the cells when this checkpoint was saved. " + NO_BLOCK_LIST,
-          edt(() -> pane.reviewSaysForTest(true)));
+      // Each side is read on its own, so Before can still be checking when After has its answer.
+      await(
+          () ->
+              ("Studio couldn’t read the cells when this checkpoint was saved. " + NO_BLOCK_LIST)
+                  .equals(edt(() -> pane.reviewSaysForTest(true))),
+          () -> "Before never said why: " + review.state());
       for (boolean was : List.of(true, false)) {
         var details = edt(() -> pane.reviewDetailsForTest(was));
         assertTrue(
