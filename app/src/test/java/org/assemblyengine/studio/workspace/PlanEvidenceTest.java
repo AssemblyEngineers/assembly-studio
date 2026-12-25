@@ -52,15 +52,31 @@ class PlanEvidenceTest {
   }
 
   @Test
-  void aPlanTooLargeForStudioPointsToTheCommandLineAndOffersNoNewPlan() {
-    var refused =
-        new PlanInspection.Result(
-            PlanInspection.Status.REFUSED, "Plan is too large for Studio. It has one more.", null);
-    var decision = PlanEvidence.inspect(refused).apply(null, CURRENT, false);
-    assertEquals(
-        "This plan is too large for Studio. You can apply it from the command line.",
-        decision.reason());
-    assertEquals(Recovery.NONE, decision.recovery());
+  void aPlanTooLargeForStudioNamesTheCommandLineWhereItTakesThePlanAndOffersNoNewPlan() {
+    var said =
+        Map.of(
+            PlanInspection.CommandLine.APPLIES,
+            "This plan is too large for Studio. You can apply it from the command line.",
+            PlanInspection.CommandLine.NEEDS_STAGES,
+            "This plan is too large for Studio. It writes or clears more cells than one apply"
+                + " takes, so plan it again with --stage.",
+            PlanInspection.CommandLine.BLOCKED,
+            "This plan is too large for Studio. It records findings that prevent Apply.",
+            PlanInspection.CommandLine.NOTHING,
+            "This plan is too large for Studio.");
+    for (var commandLine : PlanInspection.CommandLine.values()) {
+      var refused =
+          new PlanInspection.Result(
+              PlanInspection.Status.REFUSED,
+              "Plan is too large for Studio. It has one more.",
+              null,
+              new PlanCells.Result(PlanCells.Status.UNAVAILABLE, "Too large", List.of()),
+              null,
+              commandLine);
+      var decision = PlanEvidence.inspect(refused).apply(null, CURRENT, false);
+      assertEquals(said.get(commandLine), decision.reason());
+      assertEquals(Recovery.NONE, decision.recovery());
+    }
   }
 
   @Test

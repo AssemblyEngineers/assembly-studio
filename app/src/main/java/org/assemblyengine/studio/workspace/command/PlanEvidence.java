@@ -57,8 +57,7 @@ public record PlanEvidence(
 
   public static final String FINDINGS = "This plan records findings that prevent Apply.";
 
-  static final String TOO_LARGE =
-      "This plan is too large for Studio. You can apply it from the command line.";
+  private static final String TOO_LARGE = "This plan is too large for Studio.";
 
   /// An empty plan of a design with no element, which is not one whose cells are already placed.
   static final String NO_ELEMENTS =
@@ -136,7 +135,7 @@ public record PlanEvidence(
     }
     if (readProblem != null) {
       // A plan made again from the same design is just as large.
-      if (readProblem.equals(TOO_LARGE)) return new Decision(readProblem, Recovery.NONE);
+      if (readProblem.startsWith(TOO_LARGE)) return new Decision(readProblem, Recovery.NONE);
       return new Decision(readProblem, retryRead ? Recovery.RETRY_READ : Recovery.CREATE_PLAN);
     }
     if (blocking) {
@@ -158,7 +157,7 @@ public record PlanEvidence(
   }
 
   static String readReason(PlanInspection.Result result) {
-    if (result.tooLarge()) return TOO_LARGE;
+    if (result.tooLarge()) return tooLargeReason(result.commandLine());
     if (result.usesOlderFormat()) return "This plan uses an older format. Create a new plan.";
     return switch (result.status()) {
       case ABSENT -> "The plan file is missing.";
@@ -167,6 +166,17 @@ public record PlanEvidence(
       case REFUSED -> "Studio didn’t open this plan.";
       default -> "Studio couldn’t read this plan.";
     };
+  }
+
+  private static String tooLargeReason(PlanInspection.CommandLine commandLine) {
+    return TOO_LARGE
+        + switch (commandLine) {
+          case APPLIES -> " You can apply it from the command line.";
+          case NEEDS_STAGES ->
+              " It writes or clears more cells than one apply takes, so plan it again with --stage.";
+          case BLOCKED -> " " + FINDINGS.replace("This plan", "It");
+          case NOTHING -> "";
+        };
   }
 
   /// The cells of a saved plan by what each one does, or null when the cells were not read. The

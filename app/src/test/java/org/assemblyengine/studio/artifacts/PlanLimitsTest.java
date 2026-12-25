@@ -293,6 +293,33 @@ class PlanLimitsTest {
     }
   }
 
+  @Test
+  void saysWhatTheCommandLineCanDoWithAPlanTooLargeToRead() throws Exception {
+    // 800 cells, where Studio reads 700 and one apply takes as many.
+    var fewer = limits(ROOMY.listedCells(), 700, ROOMY.planBytes(), ROOMY.documentBytes());
+    var box = BoxPlan.of(40, 1, 20);
+    assertEquals(
+        PlanInspection.CommandLine.NEEDS_STAGES, refused(box.write(site), fewer).commandLine());
+    assertEquals(
+        PlanInspection.CommandLine.APPLIES,
+        refused(BoxPlan.of(40, 1, 20).staged().write(site), fewer).commandLine());
+    assertEquals(
+        PlanInspection.CommandLine.BLOCKED,
+        refused(BoxPlan.of(40, 1, 20).blocking().write(site), fewer).commandLine());
+    // Cells already in place are not written, so an apply takes them in any number.
+    assertEquals(
+        PlanInspection.CommandLine.APPLIES,
+        refused(BoxPlan.of(40, 1, 20).inPlace().write(site), fewer).commandLine());
+    String heavy = BoxPlan.of(40, 2, 10).write(site);
+    var bytes =
+        limits(
+            ROOMY.listedCells(),
+            ROOMY.cells(),
+            BoxPlan.bytes(site, heavy) - 1,
+            ROOMY.documentBytes());
+    assertEquals(PlanInspection.CommandLine.APPLIES, refused(heavy, bytes).commandLine());
+  }
+
   /// Bytes that no longer match their fingerprint are the better account of what is wrong in them.
   @Test
   void comparesTheFingerprintBeforeSayingWhatTheCellsHoldWrong() throws Exception {
