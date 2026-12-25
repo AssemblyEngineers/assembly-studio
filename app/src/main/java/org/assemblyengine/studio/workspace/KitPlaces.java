@@ -6,7 +6,6 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import java.util.function.ToIntFunction;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.kits.KitDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -15,7 +14,7 @@ import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.inspector.ElementKits;
 
-/// Where a window opens kit files, and what it asks the builder about them.
+/// Where a window opens kit files, and what their panes need of it.
 ///
 /// @param panes where each open kit's pane is listed
 /// @param dock shows a kit's pane
@@ -23,9 +22,6 @@ import org.assemblyengine.studio.workspace.inspector.ElementKits;
 /// @param commands the window's commands and status line
 /// @param refreshAvailability asks every surface that offers a command to say again whether it can
 ///   run
-/// @param decideConflict what to do with a kit file that changed on disk under unsaved painting
-/// @param askUnsavedKit whether to save a kit's unsaved painting before its extension turns off: 0
-///   saves
 /// @param language reads and paints the site's `.aekit` files, and hears of their saves
 /// @param tabs the window's editor tabs, which hold the text of each `.aekit` file
 /// @param world the scene of the 3D view, whose textures the previews of kits draw blocks with
@@ -38,8 +34,6 @@ record KitPlaces(
     Component window,
     ActionContext commands,
     Runnable refreshAvailability,
-    ToIntFunction<Path> decideConflict,
-    ToIntFunction<String> askUnsavedKit,
     LanguageServer language,
     Tabs tabs,
     SceneSource world,

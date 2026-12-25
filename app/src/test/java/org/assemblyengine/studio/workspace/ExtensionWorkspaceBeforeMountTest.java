@@ -129,7 +129,6 @@ class ExtensionWorkspaceBeforeMountTest {
         (id, profile) -> () -> {},
         null,
         null,
-        () -> null,
         id -> null,
         (key, title, headline, failure, retry) -> {});
   }

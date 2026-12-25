@@ -19,7 +19,6 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
-import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
@@ -229,17 +228,10 @@ class KitKeysTest {
   }
 
   @Test
-  void theSwitchIsNotOfferedOnAKitWithNoText() throws Exception {
-    var own = Path.of("own.tkit");
+  void theSwitchIsNotOfferedOnAProposedKitWhichHasNoText() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
-      Files.writeString(
-          site.root.resolve(own), "fill s text-muted Stone\nsection wall 2 1 4\ns .\n");
-      var offer =
-          edt(() ->
-              site.view
-                  .kitPanes()
-                  .offer("fixture.kits", "Kits", () -> Optional.of(new TestKitFormat())));
-      edt(() -> offer.open(own)).get(10, TimeUnit.SECONDS);
+      var staged = Path.of("proposed/wall.aekit");
+      edt(() -> site.view.kitPanes().openProposed(staged, KitSite.KIT, KitSite.TEXT));
       var editor = site.grid();
 
       edt(() -> {

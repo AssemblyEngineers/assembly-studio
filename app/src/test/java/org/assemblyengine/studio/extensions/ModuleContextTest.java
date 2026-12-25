@@ -1523,8 +1523,7 @@ class ModuleContextTest {
         List.of(
             ModuleContext.actionId("terrain.tools", "grade.flat"),
             ModuleContext.toolId("terrain.tools", "brush"),
-            ModuleContext.paneActionId("terrain.tools", "layers"),
-            ModuleContext.kitOpenId("terrain.tools"))) {
+            ModuleContext.paneActionId("terrain.tools", "layers"))) {
       assertTrue(ModuleContext.contributed(id), id);
       assertEquals(Optional.of("terrain.tools"), ModuleContext.contributor(id), id);
     }

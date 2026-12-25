@@ -79,7 +79,7 @@ class KitSeededTest {
     try (var opened = KitSite.open(temporary, START)) {
       site = opened;
       site.view.stopWatchingSiteForTest();
-      site.standIns.saveConflict.set(path -> KitEditor.OVERWRITE);
+      site.standIns.saveConflict.set(path -> StandIns.OVERWRITE);
       site.standIns.saveFailure.set(outcome -> {});
       site.openGrid();
       edt(() -> {

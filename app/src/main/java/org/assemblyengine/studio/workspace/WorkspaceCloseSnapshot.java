@@ -9,8 +9,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 record WorkspaceCloseSnapshot(
     List<EditorPanel.CloseSnapshot> designFiles,
     DesignHistory.ParkedDraftSnapshot parkedDrafts,
-    List<KitState> kits,
-    boolean savingKit) {
+    List<KitState> kits) {
   static WorkspaceCloseSnapshot capture(EditorPanel editor, KitPanes kitPanes) {
     var kits =
         kitPanes == null
@@ -18,11 +17,7 @@ record WorkspaceCloseSnapshot(
             : kitPanes.editors().stream()
                 .map(kit -> new KitState(kit, kit.editRevision(), kit.changed()))
                 .toList();
-    return new WorkspaceCloseSnapshot(
-        editor.closeSnapshot(),
-        editor.parkedDraftsForClose(),
-        kits,
-        kitPanes != null && kitPanes.saving());
+    return new WorkspaceCloseSnapshot(editor.closeSnapshot(), editor.parkedDraftsForClose(), kits);
   }
 
   // A reopened kit is a new editor even if its file and paint revision match.

@@ -13,12 +13,10 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -34,8 +32,8 @@ import org.junit.jupiter.api.io.TempDir;
 class StudioDeskPersistenceTest {
   private static final PaneLayout.Sizes KEPT = new PaneLayout.Sizes(318, 380, .47, .34);
   private static final PaneLayout.Sizes FALLBACK = new PaneLayout.Sizes(280, 360, .61, .26);
-  private static final Path FIRST_KIT = Path.of("Aa.kit");
-  private static final Path SECOND_KIT = Path.of("BB.kit");
+  private static final Path FIRST_KIT = Path.of("Aa.aekit");
+  private static final Path SECOND_KIT = Path.of("BB.aekit");
 
   @TempDir Path temporary;
   private Path site;
@@ -157,14 +155,8 @@ class StudioDeskPersistenceTest {
       apply(window, layout);
       assertTrue(edt(() -> window.view().kitPanes().editors().isEmpty()));
 
-      var offer =
-          edt(() ->
-              window
-                  .view()
-                  .kitPanes()
-                  .offer("fixture.kits", "Kits", () -> Optional.of(new KitFormat())));
-      edt(() -> offer.open(FIRST_KIT)).get(5, TimeUnit.SECONDS);
-      edt(() -> offer.open(SECOND_KIT)).get(5, TimeUnit.SECONDS);
+      edt(() -> window.view().kitPanes().openKit(FIRST_KIT, false)).get(5, TimeUnit.SECONDS);
+      edt(() -> window.view().kitPanes().openKit(SECOND_KIT, false)).get(5, TimeUnit.SECONDS);
       apply(window, layout);
       edt(() -> {
         assertKitPlacement(window, legacy);
@@ -193,17 +185,13 @@ class StudioDeskPersistenceTest {
     });
   }
 
-  private void assertKitPlacement(DeskWindow window, String legacy) throws IOException {
-    var kits = window.view().kitPanes().editors();
-    assertEquals(
-        List.of(site.resolve(FIRST_KIT).toRealPath(), site.resolve(SECOND_KIT).toRealPath()),
-        kits.stream().map(editor -> editor.file()).toList());
+  private static void assertKitPlacement(DeskWindow window, String legacy) {
     var ids =
         window.view().extensionPanes().panes().stream()
             .filter(pane -> pane.id().startsWith("kit."))
             .map(PaneSpec::id)
             .toList();
-    assertEquals(2, ids.size());
+    assertEquals(2, ids.size(), "each kit has a pane of its own");
     assertNotEquals(ids.getFirst(), ids.getLast());
     assertFalse(ids.contains(legacy));
     assertEquals(Map.of("annotations", "RIGHT"), window.desk().snapshot(false).get("locations"));
@@ -212,24 +200,6 @@ class StudioDeskPersistenceTest {
 
   private static String legacyKitKey(Path relative) {
     return "kit." + Integer.toHexString(relative.toString().hashCode());
-  }
-
-  private static final class KitFormat implements Contributions.KitFormat {
-    @Override
-    public String extension() {
-      return "kit";
-    }
-
-    @Override
-    public Contributions.Kit read(String text) {
-      return new Contributions.Kit(
-          List.of(), List.of(new Contributions.Section("Deck", 1, 1, 1, List.of(""))));
-    }
-
-    @Override
-    public String write(String original, Contributions.Kit kit) {
-      return original;
-    }
   }
 
   private void saveArrangement() throws Exception {

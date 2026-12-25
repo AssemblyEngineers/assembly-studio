@@ -18,6 +18,12 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 /// question differently as it goes sets the answer here, and the window reads it when it asks. A
 /// question nobody has answered fails the test, since no dialog can open without a display.
 final class StandIns {
+  /// The answers [#saveConflict] gives, numbered as the question's buttons are.
+  static final int OVERWRITE = 0;
+
+  static final int RELOAD = 1;
+  static final int KEEP = 2;
+
   final AtomicReference<IntSupplier> closeSite = new AtomicReference<>();
   final AtomicReference<ToIntFunction<Path>> reloadUnsaved = new AtomicReference<>();
   final AtomicReference<ToIntFunction<Path>> saveConflict = new AtomicReference<>();
