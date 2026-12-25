@@ -40,6 +40,7 @@ import org.assemblyengine.studio.artifacts.BoxPlan;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.artifacts.RecordFixtures;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -681,6 +682,32 @@ class ArtifactDispatchTest {
     var delivery = deliveries.poll(5, TimeUnit.SECONDS);
     assertNotNull(delivery, "a completed detail awaiting publication");
     return delivery;
+  }
+
+  @Test
+  void aChangeTooLargeToOpenShowsTheCommandThatRollsItBack() throws Exception {
+    var site = createSite();
+    savePlans(site);
+    copyTree(
+        Path.of("src/test/resources/contracts/receipt-store/applied/receipts"),
+        site.resolve("receipts"));
+    RecordFixtures.sparse(
+        site.resolve("receipts").resolve(APPLY).resolve("request.json"), 2L << 30);
+    var view =
+        workspace(
+            site, new StudioPreferences(directory.resolve("settings/preferences.properties")));
+    try {
+      awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> view.openReceipt(APPLY));
+      awaitState(
+          () ->
+              named(view.planPane(), "receiptCliPreview", JTextArea.class)
+                  .getText()
+                  .contains("rollback " + APPLY),
+          "the command that rolls the change back");
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
   }
 
   @Test

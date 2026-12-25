@@ -1532,10 +1532,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The command that rolls back a listed change, to the server its record names and the servers
   /// file this site last used. Nothing is read from disk here.
   private String rollbackLine(SiteArtifacts.Receipt receipt) {
-    var state = memory.state();
+    // A window built without preferences knows no servers file, and so no command.
+    if (preferences == null) return null;
+    // The demo site remembers nothing of its own.
+    var state = memory == null ? null : memory.state();
     var chosen = preferences.serverSelection().orElse(null);
     var servers =
-        state.serversFile() != null
+        state != null && state.serversFile() != null
             ? state.serversFile()
             : chosen != null
                 ? chosen.configuration()
@@ -1543,7 +1546,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var server =
         !receipt.server().isBlank()
             ? receipt.server()
-            : state.server() != null ? state.server() : "NAME";
+            : state != null && state.server() != null ? state.server() : "NAME";
     var engine = engines.current().map(found -> found.executable().toString()).orElse("ae");
     return CommandConfirmation.rollbackLine(engine, receipt.id(), servers, server);
   }
