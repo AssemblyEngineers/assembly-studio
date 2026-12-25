@@ -140,6 +140,43 @@ class ElementRenameWorkflowTest {
     assertNotes(root, note, detached.id(), "terrace");
   }
 
+  // Plant: a note judged against the design after Undo is marked lost although Redo has put its
+  // element back before the mark is written.
+  @Test
+  void aNoteStaysAttachedWhenRedoFollowsUndoBeforeTheNotesAreRead() throws Exception {
+    var root = design.getParent();
+    var note = addAddressedNote(root, "Check the finish level");
+    var detached = addAddressedNote(root, "An observation on an earlier grade");
+    Annotations.markLost(root, List.of(detached));
+    SwingUtilities.invokeAndWait(() -> view.run("view.annotations"));
+    var panel = onEdt(() -> WorkspaceTestSupport.component(view, AnnotationsPanel.class));
+    onEdt(() -> AnnotationsTestHooks.refresh(panel)).get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(submitWhileOpening());
+    awaitState(prompt::dismissed, "the rename to finish", 30);
+    awaitState(() -> lsp.retainedTarget("terrace").isPresent(), "the renamed declaration", 30);
+    onEdt(() -> AnnotationsTestHooks.refresh(panel)).get(5, TimeUnit.SECONDS);
+
+    var release = new CompletableFuture<Void>();
+    AnnotationsTestHooks.holdWorker(panel, release);
+    try {
+      assertEquals(Optional.empty(), onEdt(view::undoDesignEdit).get(10, TimeUnit.SECONDS));
+      assertNotes(root, note, detached.id(), "grade");
+      awaitState(() -> lsp.retainedTarget("grade").isPresent(), "the declaration after undo", 30);
+      // The panel still holds the note on the new name, and judges it against the old design here.
+      SwingUtilities.invokeAndWait(panel::elementsChanged);
+      assertEquals(Optional.empty(), onEdt(view::redoDesignEdit).get(10, TimeUnit.SECONDS));
+    } finally {
+      release.complete(null);
+    }
+    awaitState(() -> lsp.retainedTarget("terrace").isPresent(), "the declaration after redo", 30);
+    // A mark queued by one read is written before the next one is answered.
+    for (int read = 0; read < 2; read++) {
+      onEdt(() -> AnnotationsTestHooks.refresh(panel)).get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(panel::elementsChanged);
+    }
+    assertNotes(root, note, detached.id(), "terrace");
+  }
+
   private static Annotation addAddressedNote(Path root, String text) throws Exception {
     return Annotations.appendAt(
             root,

@@ -71,6 +71,10 @@ public final class AnnotationsTestHooks {
     return panel.refresh();
   }
 
+  public static void holdWorker(AnnotationsPanel panel, CompletableFuture<Void> release) {
+    panel.holdWorkerForTest(release);
+  }
+
   public static void select(AnnotationsPanel panel, String id) {
     panel.select(id);
   }

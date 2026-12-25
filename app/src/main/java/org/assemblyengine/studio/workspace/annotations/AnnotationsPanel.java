@@ -1083,6 +1083,12 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     return result;
   }
 
+  /// Holds the file worker until `release` completes, so a test can put a change between a note's
+  /// judgement and its mark.
+  void holdWorkerForTest(CompletableFuture<Void> release) {
+    worker.execute(release::join);
+  }
+
   /// Keeps the selected note across the new list, then tells the listeners.
   private void replaceNotes(List<Annotation> next) {
     if (notes.equals(next)) return;
