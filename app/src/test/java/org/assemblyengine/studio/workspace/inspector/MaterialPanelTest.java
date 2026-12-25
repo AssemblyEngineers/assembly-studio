@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanMaterials;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -177,6 +178,40 @@ class MaterialPanelTest {
       var blocks = (javax.swing.JTable) named(panel[0], "planMaterialBlocks");
       assertEquals("minecraft:stone", blocks.getValueAt(0, 0));
       assertEquals(102_400L, blocks.getValueAt(0, 1));
+    });
+  }
+
+  /// A plan too large to list is still counted, so there is nothing to plan again for.
+  @Test
+  void onlyUncountedCellsOfferToCreateThePlanAgain() throws Exception {
+    var actions =
+        new ActionContext() {
+          public void run(String id) {}
+
+          public String commandLine(String id) {
+            return null;
+          }
+
+          public void status(String text) {}
+
+          @Override
+          public boolean primaryCommand(String id) {
+            return true;
+          }
+        };
+    var tally = new PlanCells.Tally(1, 0, 0, 1, 0, 0, 0, Map.of(), List.of());
+    var counted =
+        new PlanCells.Result(PlanCells.Status.LIMIT_EXCEEDED, "Too many", List.of(), tally);
+    var uncounted = new PlanCells.Result(PlanCells.Status.LIMIT_EXCEEDED, "Too many", List.of());
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var panel = new MaterialPanel();
+      panel.attachActions(actions);
+      panel.showPlan(counted);
+      assertFalse(named(panel, "materialCreatePlan").isVisible());
+      panel.showPlan(uncounted);
+      assertTrue(named(panel, "materialCreatePlan").isVisible());
+      panel.clear();
     });
   }
 

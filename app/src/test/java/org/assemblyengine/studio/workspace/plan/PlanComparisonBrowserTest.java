@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -96,6 +97,46 @@ class PlanComparisonBrowserTest {
             "Choose Plan B as the destination for the comparison.", details(browser).getText());
         assertEquals(A, combo(browser, "planComparisonA").getSelectedItem());
       });
+    } finally {
+      SwingUtilities.invokeAndWait(browser::close);
+    }
+  }
+
+  @Test
+  void aPlanCountedButNotListedShowsItsWholeCellCount() throws Exception {
+    var tally = new PlanCells.Tally(102_400, 0, 0, 102_400, 0, 0, 0, Map.of(), List.of());
+    var cells =
+        new PlanCells.Result(PlanCells.Status.LIMIT_EXCEEDED, "Too many to list", List.of(), tally);
+    var backend =
+        new PlanComparisonBrowser.Backend() {
+          public PlanInspection.Discovery discover() {
+            return new PlanInspection.Discovery(
+                PlanInspection.DiscoveryStatus.AVAILABLE, "Available", List.of(A, B));
+          }
+
+          public PlanInspection.Result inspect(String id) {
+            return new PlanInspection.Result(
+                PlanInspection.Status.UNVERIFIED,
+                "Saved details only",
+                new PlanInspection.Manifest(
+                    id,
+                    false,
+                    1,
+                    new PlanInspection.Provenance("design", "snapshot", "build"),
+                    List.of("iso")),
+                cells);
+          }
+        };
+    var browser =
+        onEdt(() -> {
+          var panel = new PlanComparisonBrowser(backend);
+          panel.seed(A, B);
+          return panel;
+        });
+    try {
+      await(() -> details(browser).getText().contains("Element count"));
+      SwingUtilities.invokeAndWait(
+          () -> assertEquals(A + ", 102400 cells", rowName(combo(browser, "planComparisonA"), 1)));
     } finally {
       SwingUtilities.invokeAndWait(browser::close);
     }
