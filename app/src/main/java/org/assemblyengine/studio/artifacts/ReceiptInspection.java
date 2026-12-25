@@ -111,6 +111,11 @@ public final class ReceiptInspection {
 
   /// The version fingerprints receipt.json. Its request fingerprint binds the accompanying bytes.
   public record Result(Status status, String reason, Receipt receipt, String version) {
+    /// Whether the record was refused only for its size. The Engine reads such a record.
+    public boolean tooLarge() {
+      return status == Status.REFUSED && reason.startsWith(RecordLimits.TOO_LARGE);
+    }
+
     public Result(Status status, String reason, Receipt receipt) {
       this(status, reason, receipt, null);
     }
@@ -159,8 +164,19 @@ public final class ReceiptInspection {
     return new Discovery(status, reason, List.of());
   }
 
+  /// A result with what the receipt and its request say that [Receipt] leaves out.
+  record Read(Result result, RecordReader.Header header, RecordReader.Request request) {
+    static Read refused(Result result) {
+      return new Read(result, null, null);
+    }
+  }
+
   public static Result inspect(Path site, String receiptId) {
-    return inspect(site, receiptId, true);
+    return inspect(site, receiptId, RecordLimits.DEFAULT);
+  }
+
+  static Result inspect(Path site, String receiptId, RecordLimits limits) {
+    return read(site, receiptId, true, limits).result();
   }
 
   /// Reads the saved kind without inspecting the request.
@@ -172,66 +188,70 @@ public final class ReceiptInspection {
   /// Reads the validated header for a picker. A command targeting the receipt still inspects its
   /// request. The header has no dependency on the sequence or contents of other receipts.
   public static RecordedStatus recordedStatus(Path site, String receiptId) {
-    var header = inspect(site, receiptId, false).receipt();
+    var header = read(site, receiptId, false, RecordLimits.DEFAULT).result().receipt();
     return header == null ? null : header.recordedStatus();
   }
 
-  private static Result inspect(Path site, String receiptId, boolean withRequest) {
+  static Read read(Path site, String receiptId, boolean withRequest, RecordLimits limits) {
     if (receiptId == null || !receiptId.matches("r-[0-9]{12}"))
-      return result(Status.REFUSED, "Invalid receipt ID");
+      return Read.refused(result(Status.REFUSED, "Invalid receipt ID"));
     Path current = site.toAbsolutePath().normalize();
     try {
       for (String part : List.of("receipts", receiptId, "receipt.json")) {
         current = current.resolve(part);
         if (Files.isSymbolicLink(current))
-          return result(Status.REFUSED, "Symbolic link in receipt path");
+          return Read.refused(result(Status.REFUSED, "Symbolic link in receipt path"));
         if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS))
-          return result(Status.ABSENT, "Receipt or receipt.json is absent");
+          return Read.refused(result(Status.ABSENT, "Receipt or receipt.json is absent"));
         if (!part.equals("receipt.json") && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS))
-          return result(Status.UNREADABLE, "Receipt path is not a directory");
+          return Read.refused(result(Status.UNREADABLE, "Receipt path is not a directory"));
       }
       if (!Files.isRegularFile(current, LinkOption.NOFOLLOW_LINKS))
-        return result(Status.UNREADABLE, "Receipt is not a regular file");
-      String text = ArtifactJson.read(current);
-      return parse(text, receiptId, current.getParent(), withRequest);
-    } catch (ArtifactJson.LimitException e) {
-      return result(Status.REFUSED, e.getMessage());
-    } catch (CharacterCodingException e) {
-      return result(Status.MALFORMED, "Receipt file is not UTF-8");
-    } catch (IOException | SecurityException | java.nio.file.DirectoryIteratorException e) {
-      return result(Status.UNREADABLE, "Cannot read receipt: " + e.getMessage());
+        return Read.refused(result(Status.UNREADABLE, "Receipt is not a regular file"));
+      return parse(current, receiptId, withRequest, limits);
+    } catch (IOException | IllegalArgumentException | SecurityException e) {
+      return Read.refused(failure(e));
+    } catch (java.nio.file.DirectoryIteratorException e) {
+      return Read.refused(failure(e));
     }
   }
 
-  private static Result parse(String text, String receiptId, Path directory, boolean withRequest)
+  private static Result failure(Exception failure) {
+    return switch (failure) {
+      case ReceiptSchema.Unsupported e -> result(Status.UNSUPPORTED, e.getMessage());
+      case ReceiptRequestSchema.Unsupported e -> result(Status.UNSUPPORTED, e.getMessage());
+      case ArtifactJson.LimitException e -> result(Status.REFUSED, e.getMessage());
+      case RecordReader.Malformed e -> result(Status.MALFORMED, e.getMessage());
+      case CharacterCodingException e -> result(Status.MALFORMED, "Receipt file is not UTF-8");
+      case PlanJsonStream.Mismatch e ->
+          result(Status.MALFORMED, "Invalid receipt: JSON is not canonical");
+      case IllegalArgumentException e ->
+          result(Status.MALFORMED, "Invalid receipt: " + e.getMessage());
+      default -> result(Status.UNREADABLE, "Cannot read receipt: " + failure.getMessage());
+    };
+  }
+
+  private static Read parse(Path file, String receiptId, boolean withRequest, RecordLimits limits)
       throws IOException {
-    try {
-      Object value = ArtifactJson.parse(text);
-      if (!(value instanceof Map<?, ?> map))
-        return result(Status.MALFORMED, "Receipt must be an object");
-      if (ArtifactJson.hasNull(value)) return result(Status.MALFORMED, "Null receipt value");
-      RollbackLeft left = ReceiptSchema.validate(map);
-      String id = (String) map.get("receipt_id");
-      if (!id.equals(receiptId))
-        return result(Status.MALFORMED, "Receipt ID does not match directory");
-      if (!withRequest) return readable(map, null, left);
-      var checked = inspectFiles(directory, map, left);
-      return checked.receipt() == null
-          ? checked
-          : new Result(
-              checked.status(), checked.reason(), checked.receipt(), "sha256:" + digest(text));
-    } catch (ReceiptSchema.Unsupported | ReceiptRequestSchema.Unsupported e) {
-      return result(Status.UNSUPPORTED, e.getMessage());
-    } catch (IllegalArgumentException e) {
-      return result(Status.MALFORMED, "Invalid receipt: " + e.getMessage());
-    }
+    var header = RecordReader.header(file, limits);
+    ReceiptSchema.validate(header.members());
+    if (!header.members().get("receipt_id").equals(receiptId))
+      return Read.refused(result(Status.MALFORMED, "Receipt ID does not match directory"));
+    if (!withRequest) return new Read(readable(header, null), header, null);
+    var checked = inspectFiles(file.getParent(), header, limits);
+    var result = checked.result();
+    if (result.receipt() == null) return checked;
+    return new Read(
+        new Result(result.status(), result.reason(), result.receipt(), header.fingerprint()),
+        header,
+        checked.request());
   }
 
-  private static Result inspectFiles(Path directory, Map<?, ?> receipt, RollbackLeft left)
+  private static Read inspectFiles(Path directory, RecordReader.Header header, RecordLimits limits)
       throws IOException {
     Result layoutFailure = checkDirectory(directory);
-    if (layoutFailure != null) return layoutFailure;
-    return inspectRequest(directory.resolve("request.json"), receipt, left);
+    if (layoutFailure != null) return Read.refused(layoutFailure);
+    return inspectRequest(directory.resolve("request.json"), header, limits);
   }
 
   private static Result checkDirectory(Path directory) throws IOException {
@@ -254,64 +274,50 @@ public final class ReceiptInspection {
     return null;
   }
 
-  private static Result inspectRequest(Path requestFile, Map<?, ?> receipt, RollbackLeft left)
-      throws IOException {
+  private static Read inspectRequest(
+      Path requestFile, RecordReader.Header header, RecordLimits limits) throws IOException {
+    var receipt = header.members();
     if (Files.isSymbolicLink(requestFile))
-      return result(Status.REFUSED, "Symbolic link in receipt request");
+      return Read.refused(result(Status.REFUSED, "Symbolic link in receipt request"));
     if (!receipt.containsKey("request")) {
       if (Files.exists(requestFile, LinkOption.NOFOLLOW_LINKS))
-        return result(Status.MALFORMED, "Request file has no recorded fingerprint");
-      return readable(receipt, null, left);
+        return Read.refused(result(Status.MALFORMED, "Request file has no recorded fingerprint"));
+      return new Read(readable(header, null), header, null);
     }
     if (Files.notExists(requestFile, LinkOption.NOFOLLOW_LINKS))
-      return result(Status.PARTIAL, "Receipt request is absent");
+      return Read.refused(result(Status.PARTIAL, "Receipt request is absent"));
     if (!Files.isRegularFile(requestFile, LinkOption.NOFOLLOW_LINKS))
-      return result(Status.UNREADABLE, "Receipt request is not a regular file");
-    return inspectRequestBytes(ArtifactJson.read(requestFile), receipt, left);
+      return Read.refused(result(Status.UNREADABLE, "Receipt request is not a regular file"));
+    return checkRequest(header, RecordReader.request(requestFile, limits, RecordReader.Cells.NONE));
   }
 
-  private static Result inspectRequestBytes(String text, Map<?, ?> receipt, RollbackLeft left) {
-    Object value = ArtifactJson.parse(text);
-    if (!(value instanceof Map<?, ?> request))
-      return result(Status.MALFORMED, "Receipt request must be an object");
-    ReceiptRequestSchema.validate(request);
-    if (!receipt.get("request").equals("sha256:" + digest(text)))
-      return result(Status.MALFORMED, "Receipt request fingerprint does not match its bytes");
+  private static Read checkRequest(RecordReader.Header header, RecordReader.Request request) {
+    var receipt = header.members();
+    if (!receipt.get("request").equals(request.fingerprint()))
+      return Read.refused(
+          result(Status.MALFORMED, "Receipt request fingerprint does not match its bytes"));
     String key = receipt.get("plan_id") + ":" + receipt.get("receipt_id");
-    if (!key.equals(request.get("key")))
-      return result(Status.MALFORMED, "Receipt request key does not match receipt identity");
-    if (!ReceiptSchema.rollbackOrderMatchesUnits(receipt, ((List<?>) request.get("units")).size()))
-      return result(Status.MALFORMED, "Invalid rollback order for receipt request units");
-    if (!(receipt.get("result") instanceof Map<?, ?> answer)) return readable(receipt, null, left);
-    var counts = RequestCounts.of(request);
+    if (!key.equals(request.key()))
+      return Read.refused(
+          result(Status.MALFORMED, "Receipt request key does not match receipt identity"));
+    if (!ReceiptSchema.rollbackOrderMatchesUnits(header.rollbackOrder(), request.units()))
+      return Read.refused(
+          result(Status.MALFORMED, "Invalid rollback order for receipt request units"));
+    if (!(receipt.get("result") instanceof Map<?, ?> answer))
+      return new Read(readable(header, null), header, request);
     if (!key.equals(answer.get("key"))
         || !("tx-" + digest(key)).equals(answer.get("id"))
-        || !Long.valueOf(counts.cells()).equals(answer.get("cells"))
+        || !Long.valueOf(request.cells()).equals(answer.get("cells"))
         || (answer.containsKey("request") && !receipt.get("request").equals(answer.get("request"))))
-      return result(Status.MALFORMED, "Receipt result does not match its request");
+      return Read.refused(result(Status.MALFORMED, "Receipt result does not match its request"));
     // A partial outcome supplies a written count, but cannot establish which clears occurred.
-    return readable(receipt, counts.clearsIfFullyWritten(answer.get("written")), left);
+    Long clears =
+        Long.valueOf(request.cells()).equals(answer.get("written")) ? request.clears() : null;
+    return new Read(readable(header, clears), header, request);
   }
 
-  private record RequestCounts(long cells, long clears) {
-    static RequestCounts of(Map<?, ?> request) {
-      long cells = 0, clears = 0;
-      for (Object unit : (List<?>) request.get("units")) {
-        for (Object entry : (List<?>) unit) {
-          cells++;
-          var write = (Map<?, ?>) ((Map<?, ?>) entry).get("write");
-          if ("minecraft:air".equals(write.get("block"))) clears++;
-        }
-      }
-      return new RequestCounts(cells, clears);
-    }
-
-    Long clearsIfFullyWritten(Object written) {
-      return Long.valueOf(cells).equals(written) ? clears : null;
-    }
-  }
-
-  private static Result readable(Map<?, ?> map, Long clears, RollbackLeft left) {
+  private static Result readable(RecordReader.Header header, Long clears) {
+    var map = header.members();
     Map<?, ?> transaction = map.get("result") instanceof Map<?, ?> recorded ? recorded : null;
     var receipt =
         new Receipt(
@@ -325,7 +331,7 @@ public final class ReceiptInspection {
             transaction == null ? null : (Long) transaction.get("written"),
             transaction == null ? null : (Long) transaction.get("cells"),
             clears,
-            left);
+            header.left());
     return new Result(
         Status.UNVERIFIED,
         "Receipt and request read. They do not prove the receipt store is complete or what changed in the world.",

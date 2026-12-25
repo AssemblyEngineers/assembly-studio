@@ -113,7 +113,7 @@ class ReceiptStoreInspectionTest {
   void refusesOversizedAndLinkedReceiptFiles() throws Exception {
     copy("prepared");
     Path file = temp.resolve("receipts/r-000000000001/receipt.json");
-    Files.write(file, new byte[1_048_577]);
+    RecordFixtures.sparse(file, RecordLimits.DEFAULT.receiptBytes() + 1);
     assertEquals(
         ReceiptStoreInspection.Status.REFUSED, ReceiptStoreInspection.inspect(temp).status());
     Files.delete(file);

@@ -130,7 +130,21 @@ public final class SiteArtifacts {
       Instant modified,
       Long changedTick,
       String dimension,
-      Long stage) {
+      Long stage,
+      String request) {
+    public Receipt(
+        String id,
+        String planId,
+        String kind,
+        String state,
+        String server,
+        Instant modified,
+        Long changedTick,
+        String dimension,
+        Long stage) {
+      this(id, planId, kind, state, server, modified, changedTick, dimension, stage, null);
+    }
+
     public Receipt(
         String id, String planId, String kind, String state, String server, Instant modified) {
       this(id, planId, kind, state, server, modified, null, null, null);
@@ -403,9 +417,8 @@ public final class SiteArtifacts {
     try {
       if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
         return new Receipt(id, "", "", "unavailable", "", modified);
-      var value = ArtifactJson.parse(ArtifactJson.read(file));
-      if (!(value instanceof Map<?, ?> map) || ArtifactJson.hasNull(value))
-        return new Receipt(id, "", "", "unavailable", "", modified);
+      // The list says nothing of the cells, so only the receipt is read, an entry at a time.
+      var map = RecordReader.header(file, RecordLimits.DEFAULT).members();
       ReceiptSchema.validate(map);
       if (!id.equals(map.get("receipt_id")))
         return new Receipt(id, "", "", "unavailable", "", modified);
@@ -418,7 +431,8 @@ public final class SiteArtifacts {
           modified,
           changedTick(map),
           map.get("dimension") instanceof String dimension ? dimension : null,
-          map.get("stage") instanceof Long stage ? stage : null);
+          map.get("stage") instanceof Long stage ? stage : null,
+          map.get("request") instanceof String request ? request : null);
     } catch (IOException | IllegalArgumentException | SecurityException exception) {
       return new Receipt(id, "", "", "unavailable", "", modified);
     }

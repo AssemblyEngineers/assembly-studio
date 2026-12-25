@@ -155,8 +155,8 @@ class ReceiptDirectoryTest {
 
     site = copyFixture("prepared");
     Path request = request(site);
-    Files.write(request, new byte[1_048_577]);
-    assertRefused(site, "read size limit");
+    RecordFixtures.sparse(request, RecordLimits.DEFAULT.requestBytes() + 1);
+    assertRefused(site, "record is too large");
 
     site = copyFixture("prepared");
     request = request(site);

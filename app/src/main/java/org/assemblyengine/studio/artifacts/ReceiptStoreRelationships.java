@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.artifacts;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -29,10 +30,8 @@ final class ReceiptStoreRelationships {
     for (var entry : entries.values()) {
       Receipt receipt = entry.receipt();
       if (!receipt.kind().equals("rollback")) continue;
-      String targetId = receipt.rollsBack();
-      checkRollback(entry, entries.get(targetId));
       if (!receipt.state().equals("failed")
-          && activeRollbacks.putIfAbsent(targetId, receipt.state()) != null)
+          && activeRollbacks.putIfAbsent(receipt.rollsBack(), receipt.state()) != null)
         throw malformed("Multiple active rollbacks");
     }
     // The apply may still say done, but a claimed rolled-back state needs a completed rollback.
@@ -46,10 +45,21 @@ final class ReceiptStoreRelationships {
         List.copyOf(entries.values()), Map.copyOf(activeRollbacks));
   }
 
-  private static void checkRollback(ReceiptStoreEntry rollback, ReceiptStoreEntry target)
-      throws Failure {
+  /// Checks a rollback against the Apply it names. The cells of a record past a limit were not
+  /// read, so only the two receipts are compared then.
+  ///
+  /// @param mine the rollback's cells, or null when it sends no request or was not read
+  /// @param theirs the Apply's cells when they were kept, or null to read them again
+  static void checkRollback(
+      ReceiptStoreEntry rollback,
+      RecordedCells mine,
+      ReceiptStoreEntry target,
+      RecordedCells theirs,
+      Map<Object, Integer> contents)
+      throws IOException, Failure {
     if (target == null || !namesEarlierApply(rollback.receipt(), target.receipt()))
       throw malformed("Invalid rollback relationship");
+    if (rollback.receipt().tooLarge() != null || target.receipt().tooLarge() != null) return;
     var original = target.request();
     var reversal = rollback.request();
     if (original == null) {
@@ -57,11 +67,12 @@ final class ReceiptStoreRelationships {
         throw malformed("Invalid rollback relationship");
       return;
     }
-    var leftUnits = original.unitsLeft(rollback.left());
+    if (theirs == null) theirs = original.cells(contents);
+    var leftUnits = ReceiptStoreEntry.unitsLeft(rollback.left(), theirs);
     if (reversal == null) {
-      if (leftUnits.cardinality() != original.units().size())
+      if (leftUnits.cardinality() != original.units())
         throw malformed("Index-only rollback must leave every apply cell");
-    } else if (!reversal.reverses(original, leftUnits)) {
+    } else if (!reversal.reverses(mine, original, theirs, leftUnits)) {
       throw malformed("Invalid rollback request");
     }
   }
@@ -78,7 +89,7 @@ final class ReceiptStoreRelationships {
     return entries;
   }
 
-  AppliedLookup appliedReceipt(Path site, String element) {
+  AppliedLookup appliedReceipt(Path site, String element) throws IOException, Failure {
     var changes = new HashMap<String, Optional<Set<List<?>>>>();
     // Receipt order is publication order. The latest candidate may make the outcome unknown.
     for (var entry : entries.reversed()) {
@@ -88,7 +99,7 @@ final class ReceiptStoreRelationships {
       var positions =
           changes.computeIfAbsent(
               receipt.planId(), plan -> PlanInspection.changedPositions(site, plan, element));
-      if (positions.isEmpty()) return new AppliedLookup(null, false);
+      if (positions.isEmpty() || entry.request() == null) return new AppliedLookup(null, false);
       if (entry.request().changesElement(positions.orElseThrow())) {
         boolean known = receipt.state().equals("done") && !"prepared".equals(rollback);
         return new AppliedLookup(known ? receipt : null, known);

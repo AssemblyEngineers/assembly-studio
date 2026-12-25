@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.util.BitSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -10,6 +11,8 @@ import org.assemblyengine.studio.contracts.RollbackLeft;
 final class ReceiptSchema {
   private static final String FP = "sha256:[0-9a-f]{64}";
   private static final String RECEIPT = "r-[0-9]{12}";
+  // The schema's most of a rollback order.
+  private static final int MAX_ORDER = 2_000_000;
 
   static final class Unsupported extends IllegalArgumentException {
     Unsupported() {
@@ -17,9 +20,61 @@ final class ReceiptSchema {
     }
   }
 
+  /// The entries of a long array of a receipt, which were checked as they were read.
+  record Listed(int count) {}
+
+  /// Checks a long array's entries one at a time, and then the array as a whole.
+  interface Entries {
+    void entry(Object value);
+
+    default void end() {}
+  }
+
   private ReceiptSchema() {}
 
-  static RollbackLeft validate(Map<?, ?> receipt) {
+  static Entries chunks() {
+    var seen = new HashSet<Object>();
+    return value -> {
+      position(value, 2, true);
+      require(seen.add(value));
+    };
+  }
+
+  /// A change can rest on a support for each cell, so the positions seen are kept packed.
+  static Entries supports() {
+    var seen = new PlanPositions();
+    return new Entries() {
+      @Override
+      public void entry(Object value) {
+        position(value, 3, false);
+        var at = (List<?>) value;
+        seen.add((Long) at.get(0), (Long) at.get(1), (Long) at.get(2));
+      }
+
+      @Override
+      public void end() {
+        require(!seen.seal());
+      }
+    };
+  }
+
+  static Entries order() {
+    var seen = new BitSet();
+    return value -> {
+      integer(value, 0, MAX_ORDER - 1);
+      int index = ((Long) value).intValue();
+      require(!seen.get(index));
+      seen.set(index);
+    };
+  }
+
+  static Entries skipped() {
+    return value -> position(value, 3, false);
+  }
+
+  /// Checks the members of a receipt, whose long arrays are either whole or the [Listed] count of
+  /// entries a [RecordReader] checked.
+  static void validate(Map<?, ?> receipt) {
     object(
         receipt,
         Set.of("kind", "plan_id", "receipt_id", "server", "state"),
@@ -41,11 +96,10 @@ final class ReceiptSchema {
             "rollback_order",
             "index"));
     validateIdentity(receipt);
-    validateCoordinatesAndOrder(receipt);
+    validateCoordinates(receipt);
     validateResultAndIndex(receipt);
-    RollbackLeft left = validateKind(receipt);
+    validateKind(receipt);
     validateOutcome(receipt);
-    return left;
   }
 
   private static void validateIdentity(Map<?, ?> receipt) {
@@ -62,43 +116,51 @@ final class ReceiptSchema {
     choice(receipt.get("state"), "prepared", "done", "failed", "rolled_back");
   }
 
-  private static RollbackLeft validateKind(Map<?, ?> receipt) {
+  private static void validateKind(Map<?, ?> receipt) {
     if (receipt.get("kind").equals("rollback")) {
       present(receipt, "rolls_back");
       absent(receipt, "confirm_chunks", "release_chunks", "stage", "supports", "rollback_order");
-      try {
-        return RollbackLeft.fromJson(receipt);
-      } catch (RollbackLeft.UnsupportedMember e) {
-        throw new Unsupported();
-      }
+      if (!(receipt.get("left") instanceof Listed)) left(receipt);
+      return;
     }
     absent(receipt, "rolls_back", "left");
     if (receipt.containsKey("stage")) integer(receipt.get("stage"), 0, Integer.MAX_VALUE);
-    return RollbackLeft.NONE;
   }
 
-  private static void validateCoordinatesAndOrder(Map<?, ?> receipt) {
+  private static void left(Map<?, ?> receipt) {
+    try {
+      RollbackLeft.fromJson(receipt);
+    } catch (RollbackLeft.UnsupportedMember e) {
+      throw new Unsupported();
+    }
+  }
+
+  private static void validateCoordinates(Map<?, ?> receipt) {
     for (String key : List.of("confirm_chunks", "release_chunks")) {
-      if (receipt.containsKey(key)) uniquePositions(receipt.get(key), 2, true);
+      if (receipt.containsKey(key)) require(listed(receipt.get(key), chunks()) > 0);
     }
-    if (receipt.containsKey("supports")) uniquePositions(receipt.get("supports"), 3, false);
+    if (receipt.containsKey("supports")) require(listed(receipt.get("supports"), supports()) > 0);
     if (receipt.containsKey("rollback_order")) {
-      var order = list(receipt.get("rollback_order"));
-      require(order.size() <= 2000000);
-      var seen = new BitSet();
-      for (var value : order) {
-        integer(value, 0, 1999999);
-        int index = ((Long) value).intValue();
-        require(!seen.get(index));
-        seen.set(index);
-      }
+      require(listed(receipt.get("rollback_order"), order()) <= MAX_ORDER);
     }
+  }
+
+  private static int listed(Object value, Entries check) {
+    if (value instanceof Listed listed) return listed.count();
+    var entries = list(value);
+    entries.forEach(check::entry);
+    check.end();
+    return entries.size();
   }
 
   /// After shape validation, uniqueness, size and bounds together establish a permutation.
-  static boolean rollbackOrderMatchesUnits(Map<?, ?> receipt, int unitCount) {
-    if (!(receipt.get("rollback_order") instanceof List<?> order)) return true;
-    return order.size() == unitCount && order.stream().allMatch(index -> (Long) index < unitCount);
+  ///
+  /// @param order the recorded order, or null when there is none
+  static boolean rollbackOrderMatchesUnits(int[] order, int unitCount) {
+    if (order == null) return true;
+    if (order.length != unitCount) return false;
+    for (int index : order) if (index >= unitCount) return false;
+    return true;
   }
 
   private static void validateResultAndIndex(Map<?, ?> receipt) {
@@ -155,7 +217,7 @@ final class ReceiptSchema {
     integer(tx.get("written"), 0, 2000000);
     if (tx.containsKey("finished_tick")) integer(tx.get("finished_tick"), 0, Long.MAX_VALUE);
     if (tx.containsKey("failure")) failure(map(tx.get("failure")));
-    if (tx.containsKey("skipped")) positions(tx.get("skipped"), 3, false);
+    if (tx.containsKey("skipped")) listed(tx.get("skipped"), skipped());
     if (tx.containsKey("purpose")) choice(tx.get("purpose"), "fidelity");
     String state = string(tx.get("state"));
     choice(state, "queued", "running", "restoring", "done", "failed");
@@ -214,11 +276,6 @@ final class ReceiptSchema {
       else if (place.containsKey("parameter")) require(!string(place.get("parameter")).isEmpty());
       else throw invalid();
     }
-  }
-
-  private static void uniquePositions(Object value, int length, boolean chunk) {
-    List<?> items = positions(value, length, chunk);
-    require(!items.isEmpty() && items.stream().distinct().count() == items.size());
   }
 
   private static List<?> positions(Object value, int length, boolean chunk) {

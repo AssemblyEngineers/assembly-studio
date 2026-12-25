@@ -62,7 +62,7 @@ final class CanonicalJson {
     }
   }
 
-  private static int compareCodePoints(String left, String right) {
+  static int compareCodePoints(String left, String right) {
     int a = 0;
     int b = 0;
     while (a < left.length() && b < right.length()) {

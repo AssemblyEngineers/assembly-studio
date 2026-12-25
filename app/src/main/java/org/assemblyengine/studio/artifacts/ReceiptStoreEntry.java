@@ -6,7 +6,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -20,92 +19,100 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status;
 import org.assemblyengine.studio.contracts.RollbackLeft;
 
 /// A decoded receipt with its own request and transaction result bound to its identity. A null
-/// request denotes an index-only receipt, whose dimension is on the receipt itself.
+/// request denotes an index-only receipt, whose dimension is on the receipt itself, or a request
+/// past a limit, which `receipt` says.
+///
+/// The cells of a request are not kept: a store holds every change ever applied.
 record ReceiptStoreEntry(
     Receipt receipt, Request request, Optional<String> indexAfter, RollbackLeft left) {
-  static ReceiptStoreEntry decode(String id, EntryFiles files, ReceiptStoreFiles store)
+  /// @param cells where the cells go as they are read, for a check against another receipt
+  static ReceiptStoreEntry decode(
+      String id, EntryFiles files, RecordLimits limits, Map<Object, Integer> contents, Kept cells)
       throws IOException, Failure {
-    Map<?, ?> receipt = canonicalObject(store.read(files.receipt()));
-    if (ArtifactJson.hasNull(receipt)) throw malformed("Null receipt value");
-    RollbackLeft left = ReceiptSchema.validate(receipt);
+    var header = header(files, limits, id);
+    Map<?, ?> receipt = header.members();
     if (!id.equals(receipt.get("receipt_id"))) throw malformed("Receipt identity mismatch");
-    Request request = decodeRequest(id, receipt, files.request(), store);
+    var file = requestFile(id, receipt, files.request());
+    var kept = file == null || !needsCells(receipt) ? null : new RecordedCells(contents);
+    Request request = null;
+    String tooLarge = null;
+    if (file != null) {
+      try {
+        request = Request.read(header, file, limits, kept);
+      } catch (ArtifactJson.LimitException past) {
+        if (!past.getMessage().startsWith(RecordLimits.TOO_LARGE)) throw past;
+        tooLarge = past.getMessage();
+        kept = null;
+      }
+    }
+    String dimension = (String) receipt.get("dimension");
+    if (request != null) dimension = request.dimension();
+    else if (tooLarge != null) dimension = RecordReader.dimension(file, limits);
     Optional<String> indexAfter =
         receipt.get("index") instanceof Map<?, ?> index
             ? Optional.of((String) index.get("after"))
             : Optional.empty();
+    cells.cells = kept;
     return new ReceiptStoreEntry(
-        summary(id, receipt, request, files.reviewPresent()), request, indexAfter, left);
+        summary(id, receipt, dimension, files.reviewPresent(), tooLarge),
+        request,
+        indexAfter,
+        header.left());
   }
 
-  private static Request decodeRequest(
-      String id, Map<?, ?> receipt, Path file, ReceiptStoreFiles store)
+  /// The cells a decoded entry kept, or null.
+  static final class Kept {
+    RecordedCells cells;
+  }
+
+  /// A rollback is checked at once, and an Apply that says it was rolled back is checked by the
+  /// rollback that comes after it. Any other Apply is read again if a rollback names it.
+  private static boolean needsCells(Map<?, ?> receipt) {
+    return receipt.get("kind").equals("rollback") || receipt.get("state").equals("rolled_back");
+  }
+
+  private static RecordReader.Header header(EntryFiles files, RecordLimits limits, String id)
       throws IOException, Failure {
+    try {
+      var header = RecordReader.header(files.receipt(), limits);
+      ReceiptSchema.validate(header.members());
+      return header;
+    } catch (ArtifactJson.LimitException past) {
+      throw new Failure(Status.REFUSED, id + ": " + past.getMessage());
+    } catch (RecordReader.Malformed wrong) {
+      throw malformed(wrong.getMessage());
+    }
+  }
+
+  private static Path requestFile(String id, Map<?, ?> receipt, Path file) throws Failure {
     if (file == null) {
       if (receipt.containsKey("request"))
         throw new Failure(Status.PARTIAL, "Receipt " + id + " has no request file");
       return null;
     }
     if (!receipt.containsKey("request")) throw malformed("Unexpected receipt request");
-    byte[] bytes = store.read(file);
-    if (!ArtifactSha256.fingerprint(bytes).equals(receipt.get("request")))
-      throw malformed("Request fingerprint mismatch");
-    Map<?, ?> json = canonicalObject(bytes);
-    if (ArtifactJson.hasNull(json)) throw malformed("Null request value");
-    ReceiptRequestSchema.validate(json);
-    String key = receipt.get("plan_id") + ":" + id;
-    if (!key.equals(json.get("key"))) throw malformed("Request identity mismatch");
-    var units = (List<?>) json.get("units");
-    if (!ReceiptSchema.rollbackOrderMatchesUnits(receipt, units.size()))
-      throw malformed("Invalid rollback order");
-    Request request =
-        new Request(
-            (String) json.get("dimension"),
-            (Map<?, ?>) json.get("masks"),
-            units,
-            rollbackOrder(receipt));
-    if (receipt.get("result") instanceof Map<?, ?> answer)
-      checkResult(answer, key, request.cellCount(), (String) receipt.get("request"));
-    return request;
+    return file;
   }
 
-  private static List<Integer> rollbackOrder(Map<?, ?> receipt) {
-    if (!(receipt.get("rollback_order") instanceof List<?> order)) return List.of();
-    return order.stream().map(Long.class::cast).map(Long::intValue).toList();
-  }
-
-  private static void checkResult(Map<?, ?> result, String key, long cellCount, String fingerprint)
-      throws Failure {
-    if (!key.equals(result.get("key"))
-        || !("tx-" + ArtifactSha256.hexDigest(key.getBytes(StandardCharsets.UTF_8)))
-            .equals(result.get("id"))
-        || !Long.valueOf(cellCount).equals(result.get("cells"))
-        || (result.containsKey("request") && !fingerprint.equals(result.get("request"))))
-      throw malformed("Receipt result mismatch");
-  }
-
-  private static Receipt summary(String id, Map<?, ?> receipt, Request request, boolean hasReview) {
+  private static Receipt summary(
+      String id, Map<?, ?> receipt, String dimension, boolean hasReview, String tooLarge) {
     return new Receipt(
         id,
         (String) receipt.get("kind"),
         (String) receipt.get("state"),
         (String) receipt.get("plan_id"),
         (String) receipt.get("server"),
-        request == null ? (String) receipt.get("dimension") : request.dimension(),
+        dimension,
         receipt.get("stage") instanceof Long stage ? OptionalLong.of(stage) : OptionalLong.empty(),
         hasReview,
-        request != null,
+        receipt.containsKey("request"),
         receipt.containsKey("index"),
-        (String) receipt.get("rolls_back"));
+        (String) receipt.get("rolls_back"),
+        tooLarge);
   }
 
   IndexReceipt indexReceipt() {
     return new IndexReceipt(receipt.id(), receipt.kind(), receipt.state(), indexAfter);
-  }
-
-  private static Map<?, ?> canonicalObject(byte[] bytes) throws IOException {
-    if (ArtifactJson.parse(ArtifactJson.decode(bytes)) instanceof Map<?, ?> map) return map;
-    throw new IllegalArgumentException();
   }
 
   private static Failure malformed(String reason) {
@@ -113,103 +120,126 @@ record ReceiptStoreEntry(
   }
 
   /// Each unit is a nonempty list of cells. An Apply without a recorded order uses reverse order.
-  record Request(String dimension, Map<?, ?> masks, List<?> units, List<Integer> rollbackOrder) {
-    private long cellCount() {
-      long count = 0;
-      for (Object unit : units) count += ((List<?>) unit).size();
-      return count;
+  ///
+  /// @param rollbackOrder the recorded order of the units, or null for reverse order
+  record Request(
+      Path file,
+      RecordLimits limits,
+      String fingerprint,
+      String dimension,
+      Map<?, ?> masks,
+      int units,
+      long cellCount,
+      Set<Object> overThemselves,
+      int[] rollbackOrder) {
+    private static Request read(
+        RecordReader.Header header, Path file, RecordLimits limits, RecordedCells kept)
+        throws IOException, Failure {
+      Map<?, ?> receipt = header.members();
+      var json = readRequest(file, limits, kept, (String) receipt.get("request"));
+      String key = receipt.get("plan_id") + ":" + receipt.get("receipt_id");
+      if (!key.equals(json.key())) throw malformed("Request identity mismatch");
+      if (!ReceiptSchema.rollbackOrderMatchesUnits(header.rollbackOrder(), json.units()))
+        throw malformed("Invalid rollback order");
+      if (receipt.get("result") instanceof Map<?, ?> answer)
+        checkResult(answer, key, json.cells(), json.fingerprint());
+      return new Request(
+          file,
+          limits,
+          json.fingerprint(),
+          json.dimension(),
+          json.masks(),
+          json.units(),
+          json.cells(),
+          json.overThemselves(),
+          header.rollbackOrder());
     }
 
-    boolean changesElement(Set<List<?>> positions) {
+    /// A file that is not the one its receipt names says so, whatever else is wrong with it.
+    private static RecordReader.Request readRequest(
+        Path file, RecordLimits limits, RecordReader.Cells cells, String fingerprint)
+        throws IOException, Failure {
+      try {
+        var request =
+            RecordReader.request(file, limits, cells == null ? RecordReader.Cells.NONE : cells);
+        if (!request.fingerprint().equals(fingerprint))
+          throw malformed("Request fingerprint mismatch");
+        return request;
+      } catch (IOException | IllegalArgumentException failure) {
+        if (!RecordReader.wrongContent(failure)) throw failure;
+        if (!RecordReader.fingerprint(file).equals(fingerprint))
+          throw malformed("Request fingerprint mismatch");
+        if (failure instanceof RecordReader.Malformed wrong) throw malformed(wrong.getMessage());
+        if (failure instanceof PlanJsonStream.Mismatch)
+          throw new IllegalArgumentException("JSON is not canonical");
+        throw failure;
+      }
+    }
+
+    private static void checkResult(
+        Map<?, ?> result, String key, long cellCount, String fingerprint) throws Failure {
+      if (!key.equals(result.get("key"))
+          || !("tx-" + ArtifactSha256.hexDigest(key.getBytes(StandardCharsets.UTF_8)))
+              .equals(result.get("id"))
+          || !Long.valueOf(cellCount).equals(result.get("cells"))
+          || (result.containsKey("request") && !fingerprint.equals(result.get("request"))))
+        throw malformed("Receipt result mismatch");
+    }
+
+    /// Reads the file again, refusing one that is no longer what was checked.
+    void cells(RecordReader.Cells cells) throws IOException, Failure {
+      readRequest(file, limits, cells, fingerprint);
+    }
+
+    RecordedCells cells(Map<Object, Integer> contents) throws IOException, Failure {
+      var cells = new RecordedCells(contents);
+      cells(cells);
+      return cells;
+    }
+
+    boolean changesElement(Set<List<?>> positions) throws IOException, Failure {
       if (positions.isEmpty()) return false;
-      for (Object unit : units) {
-        for (Object entry : (List<?>) unit) {
-          var cell = (Map<?, ?>) entry;
-          if (positions.contains(cell.get("at")) && !cell.get("expect").equals(cell.get("write")))
-            return true;
-        }
-      }
-      return false;
+      boolean[] changes = {false};
+      cells(cell -> {
+        if (!changes[0]
+            && positions.contains(cell.get("at"))
+            && !cell.get("expect").equals(cell.get("write"))) changes[0] = true;
+      });
+      return changes[0];
     }
 
-    /// Every recorded left cell belongs to the Apply and every affected unit is left whole.
-    BitSet unitsLeft(RollbackLeft left) throws Failure {
-      var omitted = new BitSet();
-      if (left.isEmpty()) return omitted;
-      var matched = new HashMap<PlanCellPosition, Boolean>();
-      for (var cell : left.cells())
-        matched.put(new PlanCellPosition(cell.x(), cell.y(), cell.z()), false);
-      for (int i = 0; i < units.size(); i++) {
-        var unit = unit(i);
-        int count = matchLeftCells(unit, matched);
-        if (count == 0) continue;
-        if (count != unit.size()) throw malformed("Rollback leaves part of an apply unit");
-        omitted.set(i);
-      }
-      if (matched.containsValue(false)) throw malformed("Rollback leaves an unknown apply cell");
-      return omitted;
-    }
-
-    private static int matchLeftCells(List<?> unit, Map<PlanCellPosition, Boolean> matched)
-        throws Failure {
-      int count = 0;
-      for (Object cell : unit) {
-        var position = PlanCellPosition.fromValidatedCell((Map<?, ?>) cell);
-        Boolean seen = matched.replace(position, true);
-        // Counting repeated positions could hide a recorded left position absent from the Apply.
-        if (Boolean.TRUE.equals(seen)) throw malformed("Rollback leaves a repeated apply cell");
-        if (seen != null) count++;
-      }
-      return count;
-    }
-
-    boolean reverses(Request original, BitSet unitsLeft) {
-      if (!reversesMasks(original)
-          || units.size() != original.units().size() - unitsLeft.cardinality()) return false;
+    /// Whether this request, with the cells `mine`, puts back what `original` wrote except the
+    /// units left.
+    boolean reverses(RecordedCells mine, Request original, RecordedCells theirs, BitSet unitsLeft) {
+      if (!reversesMasks(original) || mine.units() != theirs.units() - unitsLeft.cardinality())
+        return false;
       int next = 0;
-      for (int i = 0; i < original.units().size(); i++) {
+      for (int i = 0; i < theirs.units(); i++) {
         int index = original.rollbackUnitIndex(i);
         if (unitsLeft.get(index)) continue;
-        if (!reversesUnit(original.unit(index), unit(next++))) return false;
+        if (!theirs.reversedBy(index, mine, next++)) return false;
       }
       return true;
     }
 
-    private List<?> unit(int index) {
-      return (List<?>) units.get(index);
-    }
-
     private int rollbackUnitIndex(int position) {
-      return rollbackOrder.isEmpty() ? units.size() - 1 - position : rollbackOrder.get(position);
+      return rollbackOrder == null ? units - 1 - position : rollbackOrder[position];
     }
 
     private boolean reversesMasks(Request original) {
-      var masks = original.masks();
-      if (!masks.keySet().equals(masks().keySet())) return false;
+      var theirs = original.masks();
+      if (!theirs.keySet().equals(masks().keySet())) return false;
       var appliedOver = original.overThemselves();
       var sentOver = overThemselves();
-      for (Object block : masks.keySet()) {
+      for (Object block : theirs.keySet()) {
         boolean over = appliedOver.contains(block);
         if (!reversesMask(
-            (Map<?, ?>) masks.get(block),
+            (Map<?, ?>) theirs.get(block),
             (Map<?, ?>) masks().get(block),
             over,
             over && !sentOver.contains(block))) return false;
       }
       return true;
-    }
-
-    /// The blocks that a cell writes over the same block.
-    private Set<Object> overThemselves() {
-      var blocks = new HashSet<>();
-      for (Object unit : units) {
-        for (Object entry : (List<?>) unit) {
-          var cell = (Map<?, ?>) entry;
-          Object written = ((Map<?, ?>) cell.get("write")).get("block");
-          if (written.equals(((Map<?, ?>) cell.get("expect")).get("block"))) blocks.add(written);
-        }
-      }
-      return blocks;
     }
 
     /// A rollback's mask may add the post and corner properties of the site's block pack data to
@@ -246,18 +276,14 @@ record ReceiptStoreEntry(
       int added = sent.size() - first.size();
       return added >= 0 && added <= most && sent.subList(0, first.size()).equals(first);
     }
+  }
 
-    private static boolean reversesUnit(List<?> original, List<?> rollback) {
-      if (original.size() != rollback.size()) return false;
-      List<?> reversed = rollback.reversed();
-      for (int i = 0; i < original.size(); i++) {
-        var from = (Map<?, ?>) original.get(i);
-        var to = (Map<?, ?>) reversed.get(i);
-        if (!from.get("at").equals(to.get("at"))
-            || !from.get("expect").equals(to.get("write"))
-            || !from.get("write").equals(to.get("expect"))) return false;
-      }
-      return true;
-    }
+  /// Every recorded left cell belongs to the Apply and every affected unit is left whole.
+  static BitSet unitsLeft(RollbackLeft left, RecordedCells apply) throws Failure {
+    if (left.isEmpty()) return new BitSet();
+    var matched = new HashMap<PlanCellPosition, Boolean>();
+    for (var cell : left.cells())
+      matched.put(new PlanCellPosition(cell.x(), cell.y(), cell.z()), false);
+    return apply.unitsLeft(matched);
   }
 }

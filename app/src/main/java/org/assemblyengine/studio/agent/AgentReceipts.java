@@ -18,7 +18,6 @@ public final class AgentReceipts {
   // Match ReceiptStoreInspection's store contract without parsing or hashing its contents.
   private static final Pattern RECEIPT_ID = Pattern.compile("r-[0-9]{12}");
   private static final int MAX_ENTRIES = 10_000;
-  private static final int MAX_FILE = 1_048_576;
 
   private final Path site;
   private final Set<String> seen;
@@ -85,9 +84,8 @@ public final class AgentReceipts {
     if (directory == null || !directory.isDirectory()) return false;
     // The entry can appear before the receipt is published inside it.
     var receipt = unlinkedAttributes(entry.resolve("receipt.json"), "Linked record file");
-    if (receipt == null || !receipt.isRegularFile()) return false;
-    if (receipt.size() > MAX_FILE) throw new IOException("Record file exceeds size limit");
-    return true;
+    // A record of any size is published. Its size matters to whoever reads it.
+    return receipt != null && receipt.isRegularFile();
   }
 
   private static BasicFileAttributes unlinkedAttributes(Path path, String linkError)

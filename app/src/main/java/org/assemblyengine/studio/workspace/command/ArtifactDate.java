@@ -200,23 +200,14 @@ public record ArtifactDate(Instant time, String source, String inPlaceManifest) 
         + " "
         + receipt.server()
         + " "
-        + requestDigest(site, receipt.id());
+        + requestDigest(site, receipt);
   }
 
-  private static final int MAX_REQUEST_BYTES = 1024 * 1024;
-
-  private static String requestDigest(Path site, String id) {
-    if (site == null || !id.matches("r-[0-9]{12}")) return "-";
-    var file = site.resolve("receipts").resolve(id).resolve("request.json");
-    try (var in =
-        java.nio.file.Files.newInputStream(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-      var bytes = in.readNBytes(MAX_REQUEST_BYTES + 1);
-      if (bytes.length > MAX_REQUEST_BYTES) return "-";
-      var digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
-      return java.util.HexFormat.of().formatHex(digest, 0, 8);
-    } catch (java.io.IOException | java.security.NoSuchAlgorithmException unreadable) {
-      return "-";
-    }
+  /// The receipt states its request's fingerprint, which spares hashing a file that holds every
+  /// cell of the change. A read of the record itself checks the two agree.
+  private static String requestDigest(Path site, SiteArtifacts.Receipt receipt) {
+    var digest = site == null ? null : SiteArtifacts.digest(receipt.request());
+    return digest == null ? "-" : digest.substring(0, 16);
   }
 
   /// The dates to save for the next window: the ones Studio recorded, never a file's own time.

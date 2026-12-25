@@ -101,64 +101,36 @@ public final class MutationArtifactInspection {
   }
 
   public static Result<Receipt> receipt(Path site, String id) {
-    var inspected = ReceiptInspection.inspect(site, id);
+    var read = ReceiptInspection.read(site, id, true, RecordLimits.DEFAULT);
+    var inspected = read.result();
     if (inspected.status() != ReceiptInspection.Status.UNVERIFIED)
       return refused(inspected.reason());
-    Path dir = site.toAbsolutePath().normalize().resolve("receipts").resolve(id);
-    try {
-      Map<?, ?> receipt = object(read(dir.resolve("receipt.json")));
-      ReceiptSchema.validate(receipt);
-      if (!id.equals(receipt.get("receipt_id"))) return refused("Receipt identity changed");
-      String dimension;
-      OptionalLong cells;
-      if (receipt.containsKey("request")) {
-        byte[] bytes = readBytes(dir.resolve("request.json"), 1_048_576);
-        if (!fingerprint(bytes).equals(receipt.get("request")))
-          return refused("Receipt request changed");
-        Map<?, ?> request = object(ArtifactJson.parse(ArtifactJson.decode(bytes)));
-        ReceiptRequestSchema.validate(request);
-        if (!(receipt.get("plan_id") + ":" + id).equals(request.get("key")))
-          return refused("Receipt request identity changed");
-        dimension = (String) request.get("dimension");
-        long count = 0;
-        for (Object unit : (List<?>) request.get("units")) count += ((List<?>) unit).size();
-        cells = OptionalLong.of(count);
-      } else {
-        // Full receipt inspection checked that there was no request file without a fingerprint.
-        dimension = (String) receipt.get("dimension");
-        cells = OptionalLong.of(0);
-      }
-      Path review = dir.resolve("review.json");
-      if (Files.isSymbolicLink(review)) return refused("Symbolic link in receipt review");
-      boolean present = Files.exists(review, LinkOption.NOFOLLOW_LINKS);
-      OptionalLong stage =
-          receipt.containsKey("stage")
-              ? OptionalLong.of((Long) receipt.get("stage"))
-              : OptionalLong.empty();
-      return new Result<>(
-          new Receipt(
-              (String) receipt.get("kind"),
-              (String) receipt.get("state"),
-              (String) receipt.get("server"),
-              (String) receipt.get("plan_id"),
-              dimension,
-              cells,
-              inspected.receipt().clears() == null
-                  ? OptionalLong.empty()
-                  : OptionalLong.of(inspected.receipt().clears()),
-              stage,
-              present),
-          null);
-    } catch (IOException
-        | IllegalArgumentException
-        | SecurityException
-        | java.nio.file.DirectoryIteratorException e) {
-      return refused("Cannot inspect receipt metadata");
-    }
-  }
-
-  private static Object read(Path path) throws IOException {
-    return ArtifactJson.parse(ArtifactJson.read(path));
+    var receipt = read.header().members();
+    var request = read.request();
+    // Full receipt inspection checked that there was no request file without a fingerprint.
+    String dimension = request != null ? request.dimension() : (String) receipt.get("dimension");
+    var cells = OptionalLong.of(request != null ? request.cells() : 0);
+    Path review =
+        site.toAbsolutePath().normalize().resolve("receipts").resolve(id).resolve("review.json");
+    if (Files.isSymbolicLink(review)) return refused("Symbolic link in receipt review");
+    boolean present = Files.exists(review, LinkOption.NOFOLLOW_LINKS);
+    OptionalLong stage =
+        receipt.containsKey("stage")
+            ? OptionalLong.of((Long) receipt.get("stage"))
+            : OptionalLong.empty();
+    var clears = inspected.receipt().clears();
+    return new Result<>(
+        new Receipt(
+            (String) receipt.get("kind"),
+            (String) receipt.get("state"),
+            (String) receipt.get("server"),
+            (String) receipt.get("plan_id"),
+            dimension,
+            cells,
+            clears == null ? OptionalLong.empty() : OptionalLong.of(clears),
+            stage,
+            present),
+        null);
   }
 
   private static Map<?, ?> object(Object value) {

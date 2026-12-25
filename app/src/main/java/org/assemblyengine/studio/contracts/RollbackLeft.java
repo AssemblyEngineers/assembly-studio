@@ -58,7 +58,7 @@ public record RollbackLeft(List<Cell> cells) {
       throw new IllegalArgumentException("Expected a nonempty left array");
     requireBounded(entries);
     var parsed = new ArrayList<Cell>(entries.size());
-    for (Object entry : entries) parsed.add(readCell(entry));
+    for (Object entry : entries) parsed.add(cell(entry));
     return new RollbackLeft(parsed);
   }
 
@@ -73,7 +73,8 @@ public record RollbackLeft(List<Cell> cells) {
     if (cells.size() > MAX_CELLS) throw new IllegalArgumentException("Too many left cells");
   }
 
-  private static Cell readCell(Object entry) {
+  /// Reads one entry of a `left` member.
+  public static Cell cell(Object entry) {
     if (!(entry instanceof Map<?, ?> cell) || !cell.keySet().containsAll(CELL_MEMBERS))
       throw new IllegalArgumentException("Left cell needs at and cause");
     if (cell.size() != CELL_MEMBERS.size()) throw new UnsupportedMember();

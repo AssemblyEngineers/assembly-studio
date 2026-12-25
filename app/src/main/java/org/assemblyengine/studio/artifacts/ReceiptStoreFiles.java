@@ -11,18 +11,14 @@ import java.util.TreeMap;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Failure;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status;
 
-/// Discovers the store and counts the bytes read during one inspection.
+/// Discovers the store and the files of each record.
 final class ReceiptStoreFiles {
   private static final int MAX_ENTRIES = 10_000;
-  private static final int MAX_FILE = 1_048_576;
-  private static final long MAX_TOTAL = 64L * 1024 * 1024;
   private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
   private static final Set<String> ENTRY_NAMES =
       Set.of("receipt.json", "request.json", "review.json");
 
   record EntryFiles(Path receipt, Path request, boolean reviewPresent) {}
-
-  private long bytesRead;
 
   static void checkStorePath(Path site, Path store) throws Failure {
     for (Path part = site; part != null; part = part.getParent()) {
@@ -82,15 +78,5 @@ final class ReceiptStoreFiles {
     if (Files.isSymbolicLink(child)) throw new Failure(Status.REFUSED, "Linked record file");
     if (!Files.isRegularFile(child, NOFOLLOW))
       throw new Failure(Status.UNREADABLE, "Receipt entry is not a file");
-  }
-
-  byte[] read(Path file) throws IOException {
-    try (var input = Files.newInputStream(file, NOFOLLOW)) {
-      byte[] bytes = input.readNBytes(MAX_FILE + 1);
-      bytesRead += bytes.length;
-      if (bytes.length > MAX_FILE || bytesRead > MAX_TOTAL)
-        throw new ArtifactJson.LimitException("limit");
-      return bytes;
-    }
   }
 }

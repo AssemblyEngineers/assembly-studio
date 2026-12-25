@@ -14,8 +14,12 @@ final class ReceiptRequestSchema {
     }
   }
 
+  static final int MAX_UNIT_CELLS = 4096;
+
   private ReceiptRequestSchema() {}
 
+  /// Checks the members of a request, whose units are either whole or the [ReceiptSchema.Listed]
+  /// count of those a [RecordReader] checked.
   static void validate(Map<?, ?> request) {
     require(request != null);
     object(
@@ -30,16 +34,25 @@ final class ReceiptRequestSchema {
       resource(entry.getKey());
       mask(map(entry.getValue()));
     }
-    List<?> units = list(request.get("units"));
+    units(request.get("units"));
+  }
+
+  private static void units(Object value) {
+    // The reader checked each cell and each unit's count as it read them.
+    if (value instanceof ReceiptSchema.Listed listed) {
+      require(listed.count() > 0);
+      return;
+    }
+    List<?> units = list(value);
     require(!units.isEmpty());
     for (Object unit : units) {
       List<?> cells = list(unit);
-      require(!cells.isEmpty() && cells.size() <= 4096);
+      require(!cells.isEmpty() && cells.size() <= MAX_UNIT_CELLS);
       for (Object cell : cells) cell(map(cell));
     }
   }
 
-  private static void cell(Map<?, ?> cell) {
+  static void cell(Map<?, ?> cell) {
     object(cell, Set.of("at", "expect", "write"), Set.of("at", "expect", "write"));
     List<?> position = list(cell.get("at"));
     require(position.size() == 3);

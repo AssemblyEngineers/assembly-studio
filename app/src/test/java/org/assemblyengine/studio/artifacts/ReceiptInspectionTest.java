@@ -105,7 +105,7 @@ class ReceiptInspectionTest {
   @Test
   void boundsInput() throws Exception {
     Path file = receipt();
-    Files.writeString(file, " ".repeat(1_048_577));
+    RecordFixtures.sparse(file, RecordLimits.DEFAULT.receiptBytes() + 1);
     assertEquals(ReceiptInspection.Status.REFUSED, ReceiptInspection.inspect(site, ID).status());
     Files.writeString(file, "[".repeat(33) + "]".repeat(33));
     assertEquals(ReceiptInspection.Status.REFUSED, ReceiptInspection.inspect(site, ID).status());

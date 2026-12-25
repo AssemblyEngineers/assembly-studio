@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
@@ -8,6 +9,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,7 +43,36 @@ public final class ReceiptStoreInspection {
       boolean liveReviewPresent,
       boolean hasRequest,
       boolean hasIndex,
-      String rollsBack) {
+      String rollsBack,
+      String tooLarge) {
+    /// A record that was read whole.
+    public Receipt(
+        String id,
+        String kind,
+        String state,
+        String planId,
+        String server,
+        String dimension,
+        OptionalLong stage,
+        boolean liveReviewPresent,
+        boolean hasRequest,
+        boolean hasIndex,
+        String rollsBack) {
+      this(
+          id,
+          kind,
+          state,
+          planId,
+          server,
+          dimension,
+          stage,
+          liveReviewPresent,
+          hasRequest,
+          hasIndex,
+          rollsBack,
+          null);
+    }
+
     public boolean needsReconciliation() {
       return !hasIndex && (state.equals("prepared") || state.equals("done"));
     }
@@ -144,6 +175,8 @@ public final class ReceiptStoreInspection {
               .map(Receipt::rollsBack)
               .collect(Collectors.toSet());
       return completedApplies().stream()
+          // Studio can't show what such a rollback would do.
+          .filter(receipt -> receipt.tooLarge() == null)
           .map(Receipt::id)
           .filter(id -> !claimed.contains(id))
           .collect(Collectors.toUnmodifiableSet());
@@ -181,17 +214,25 @@ public final class ReceiptStoreInspection {
   /// Background only. A plan can list an element without changing it, and a staged apply may have
   /// written only some of its cells. Join the verified request to the validated plan.
   public static AppliedLookup appliedReceipt(Path site, String element) {
-    var inspection = inspectStore(site);
+    var inspection = inspectStore(site, RecordLimits.DEFAULT);
     if (inspection.relationships() == null || inspection.result().pendingIndex())
       return new AppliedLookup(null, false);
-    return inspection.relationships().appliedReceipt(site, element);
+    try {
+      return inspection.relationships().appliedReceipt(site, element);
+    } catch (IOException | Failure | IllegalArgumentException | SecurityException changed) {
+      return new AppliedLookup(null, false);
+    }
   }
 
   public static Result inspect(Path site) {
-    return inspectStore(site).result();
+    return inspect(site, RecordLimits.DEFAULT);
   }
 
-  private static Inspection inspectStore(Path site) {
+  static Result inspect(Path site, RecordLimits limits) {
+    return inspectStore(site, limits).result();
+  }
+
+  private static Inspection inspectStore(Path site, RecordLimits limits) {
     if (site == null) return failure(Status.REFUSED, "Invalid site");
     Path root = site.toAbsolutePath().normalize();
     Path dir = root.resolve("receipts");
@@ -199,7 +240,7 @@ public final class ReceiptStoreInspection {
       ReceiptStoreFiles.checkStorePath(root, dir);
       boolean pending = ReceiptStoreFiles.pendingIndex(root);
       if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) return absent(root, pending);
-      var entries = decodeEntries(ReceiptStoreFiles.receiptDirectories(dir));
+      var entries = decodeEntries(ReceiptStoreFiles.receiptDirectories(dir), limits);
       return recorded(root, pending, ReceiptStoreRelationships.validate(entries));
     } catch (Failure e) {
       return failure(e.status, e.getMessage());
@@ -207,24 +248,39 @@ public final class ReceiptStoreInspection {
       return failure(Status.UNSUPPORTED, "Unsupported receipt data");
     } catch (ArtifactJson.LimitException e) {
       return failure(Status.REFUSED, "Receipts folder exceeds inspection limit");
-    } catch (IllegalArgumentException | CharacterCodingException e) {
+    } catch (IllegalArgumentException | CharacterCodingException | PlanJsonStream.Mismatch e) {
       return failure(Status.MALFORMED, "Malformed receipts folder");
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
       return failure(Status.UNREADABLE, "Cannot read the receipts folder");
     }
   }
 
-  private static NavigableMap<String, ReceiptStoreEntry> decodeEntries(List<Path> directories)
-      throws IOException, Failure {
-    var files = new ReceiptStoreFiles();
+  private static NavigableMap<String, ReceiptStoreEntry> decodeEntries(
+      List<Path> directories, RecordLimits limits) throws IOException, Failure {
     var entries = new TreeMap<String, ReceiptStoreEntry>();
+    // Cells of rolled back Applies, until the rollback after them has been checked against them.
+    var held = new HashMap<String, RecordedCells>();
+    var contents = RecordedCells.contents();
     int sequence = 0;
     // Check publication and identity in sequence so a later gap cannot hide an earlier fault.
     for (Path directory : directories) {
+      if (Thread.currentThread().isInterrupted())
+        throw new InterruptedIOException("Reading the receipts was stopped");
       String id = directory.getFileName().toString();
       if (!id.equals(String.format(Locale.ROOT, "r-%012d", ++sequence)))
         throw new Failure(Status.MALFORMED, "Receipt sequence has a gap");
-      entries.put(id, ReceiptStoreEntry.decode(id, ReceiptStoreFiles.entryFiles(directory), files));
+      var kept = new ReceiptStoreEntry.Kept();
+      var entry =
+          ReceiptStoreEntry.decode(
+              id, ReceiptStoreFiles.entryFiles(directory), limits, contents, kept);
+      if (entry.receipt().kind().equals("rollback")) {
+        String target = entry.receipt().rollsBack();
+        ReceiptStoreRelationships.checkRollback(
+            entry, kept.cells, entries.get(target), held.remove(target), contents);
+      } else if (kept.cells != null) held.put(id, kept.cells);
+      // Contents are only compared between cells that are held together.
+      if (held.isEmpty()) contents.clear();
+      entries.put(id, entry);
     }
     return entries;
   }

@@ -174,12 +174,15 @@ class AgentReceiptsTest {
   }
 
   @Test
-  void refusesOversizedReceiptFilesWithoutReadingTheirContents() throws Exception {
-    Path file = receipt("r-000000000001");
+  void publishesALargeReceiptWithoutReadingItsContents() throws Exception {
     var observer = AgentReceipts.begin(site);
-    Files.write(file, new byte[1_048_577]);
-    assertThrows(IOException.class, () -> AgentReceipts.begin(site));
-    assertThrows(IOException.class, observer::poll);
+    Path file = receipt("r-000000000001");
+    // Past any size Studio reads: whether a record can be read is told where it is shown.
+    try (var access = new java.io.RandomAccessFile(file.toFile(), "rw")) {
+      access.setLength(1L << 32);
+    }
+    assertEquals(List.of("r-000000000001"), observer.poll());
+    assertEquals(List.of(), AgentReceipts.begin(site).poll());
   }
 
   @Test
