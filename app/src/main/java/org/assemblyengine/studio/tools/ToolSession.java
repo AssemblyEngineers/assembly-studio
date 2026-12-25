@@ -784,7 +784,8 @@ public final class ToolSession implements AutoCloseable {
       // A refused commit has already retired the session.
       if (worker != null && unwrap(failure) instanceof ServeError.ResponseTooLarge)
         worker.forgetGesture();
-      refused(worker, "The drawing wasn’t saved. Check the draft before finishing again.", failure);
+      var general = "The drawing wasn’t saved. Check the draft before finishing again.";
+      refused(worker, RefusalReason.or(unwrap(failure), general), failure);
     }
   }
 
@@ -1414,7 +1415,8 @@ public final class ToolSession implements AutoCloseable {
         && refusal.data().get("kind") instanceof String kind)
       return "The element %s has the kind %s, and the %s pick takes %s."
           .formatted(element, kind, pick, String.join(" or ", kinds));
-    return "The selection didn’t change. Check the selected elements and preview again.";
+    return RefusalReason.or(
+        failure, "The selection didn’t change. Check the selected elements and preview again.");
   }
 
   public void range(String name, String from, String to) {
@@ -1459,7 +1461,9 @@ public final class ToolSession implements AutoCloseable {
     handled(
         worker,
         worker.range(name, from, to),
-        failure -> "The range didn’t change. Check both endpoints and preview again.",
+        failure ->
+            RefusalReason.or(
+                failure, "The range didn’t change. Check both endpoints and preview again."),
         new Effects(() -> worker.given(name), () -> worker.outdate(name)),
         answered == null ? null : () -> answered.accept(true),
         answered == null ? null : () -> answered.accept(false));

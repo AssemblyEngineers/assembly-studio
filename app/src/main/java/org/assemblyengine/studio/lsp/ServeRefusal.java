@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import org.assemblyengine.studio.json.Json;
 
 /// An error reply from `ae serve`, kept as the code, message and data the contract gives so that a
@@ -20,7 +21,11 @@ public final class ServeRefusal extends IOException {
   public ServeRefusal(long code, String message, Map<String, Object> data) {
     super(message);
     this.code = code;
-    this.data = Map.copyOf(data);
+    // A null member says nothing, and an unmodifiable map cannot hold one.
+    this.data =
+        data.entrySet().stream()
+            .filter(member -> member.getValue() != null)
+            .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
   }
 
   /// Reads the `error` member of a response, tolerating members the contract does not give.
