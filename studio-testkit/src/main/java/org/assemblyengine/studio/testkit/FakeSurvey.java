@@ -20,6 +20,9 @@ import org.assemblyengine.studio.api.Registration;
 /// The fake has no engine, so it does not know which surveys a component offers or which settings
 /// they declare, and it takes any survey. It shows no preview card and saves nothing. A survey of
 /// the selection runs at once. A survey of a drawn box is `pending` until [#draw] gives the box.
+///
+/// As in Studio, cancelling or closing a running survey only asks it to stop: it is `cancelling`,
+/// and no other job starts, until [#end] says how it ended.
 public final class FakeSurvey {
   private static final Set<String> DECISIONS = Set.of("accepted", "rejected", "discarded");
 
@@ -33,6 +36,7 @@ public final class FakeSurvey {
   private Jobs.Update state;
   private Proposal proposal;
   private Jobs.Preview preview;
+  private boolean reviewing;
   private boolean closed;
 
   FakeSurvey(FakeStudioContext context, Jobs.SurveyRequest request, Jobs.Box box) {
@@ -82,27 +86,42 @@ public final class FakeSurvey {
   /// preview from them, and [#preview()] shows it after [FakeStudioContext#runBackgroundTasks()].
   ///
   /// @param dataFiles the proposed data files by site path, in the order the module is to see them
+  /// @param report what the engine says of the survey, or empty
   /// @throws IllegalStateException unless the survey is running
-  public void propose(Map<String, byte[]> dataFiles) {
+  public void propose(Map<String, byte[]> dataFiles, Optional<Jobs.Report> report) {
     context.requireUi();
+    Objects.requireNonNull(report);
     requireRunning();
     dataFiles.forEach((path, bytes) -> files.put(path, bytes.clone()));
     proposal = new Proposal();
-    publish(new Jobs.Update("done", "Survey complete.", 1));
+    publish(new Jobs.Update("done", "Survey complete.", 1, report));
   }
 
   /// The survey ends without a proposal, as when the engine refuses it, the survey stops or the
-  /// builder closes the drawing.
+  /// builder closes the drawing. It also ends one that was cancelled or closed while it ran.
   ///
   /// @param outcome `failed`, `stopped` or `cancelled`
   /// @param message what the module is told
+  /// @param report what the engine says of the survey, or empty
   /// @throws IllegalStateException if the survey has already ended
-  public void end(String outcome, String message) {
+  public void end(String outcome, String message, Optional<Jobs.Report> report) {
     context.requireUi();
+    Objects.requireNonNull(report);
     if (!Set.of("failed", "stopped", "cancelled").contains(outcome))
       throw new IllegalArgumentException("A survey ends failed, stopped or cancelled.");
     if (over()) throw new IllegalStateException("The survey has ended.");
-    publish(new Jobs.Update(outcome, Objects.requireNonNull(message), 0));
+    publish(new Jobs.Update(outcome, Objects.requireNonNull(message), 0, report));
+  }
+
+  /// Studio opens Review on the proposal, which it does once the followers have heard of it. From
+  /// here the proposal takes no preview, so a module that supplies one late fails here as it would
+  /// in Studio.
+  ///
+  /// @throws IllegalStateException unless a proposal waits for a decision
+  public void openReview() {
+    context.requireUi();
+    requireUndecided();
+    reviewing = true;
   }
 
   /// {@return the comparison the module supplied for its proposal, once
@@ -120,15 +139,29 @@ public final class FakeSurvey {
     context.requireUi();
     if (!DECISIONS.contains(decision))
       throw new IllegalArgumentException("A decision is accepted, rejected or discarded.");
-    if (proposal == null || !proposal.undecided)
-      throw new IllegalStateException("No proposal waits for a decision.");
+    requireUndecided();
     proposal.undecided = false;
     decisions.publish(decision);
     decisions.close();
   }
 
   boolean over() {
-    return closed || Set.of("done", "failed", "stopped", "cancelled").contains(state.state());
+    return Set.of("done", "failed", "stopped", "cancelled").contains(state.state());
+  }
+
+  private void requireUndecided() {
+    if (proposal == null || !proposal.undecided)
+      throw new IllegalStateException("No proposal waits for a decision.");
+  }
+
+  /// Asks the survey to stop. One that has not started ends here, and one that runs ends when the
+  /// test says how.
+  private void stop() {
+    switch (state.state()) {
+      case "pending" -> publish(new Jobs.Update("cancelled", "Survey cancelled.", 0));
+      case "running" -> publish(new Jobs.Update("cancelling", "Stopping the survey.", -1));
+      default -> {}
+    }
   }
 
   private static Jobs.Update running() {
@@ -178,13 +211,14 @@ public final class FakeSurvey {
       @Override
       public void cancel() {
         context.requireUi();
-        if (!over()) publish(new Jobs.Update("cancelled", "Survey cancelled.", 0));
-        close();
+        if (!closed) stop();
       }
 
       @Override
       public void close() {
+        // The module hears nothing more, though the survey may still have to stop.
         followers.close();
+        stop();
         // Closing releases decision listeners without telling them, as in Studio.
         decisions.close();
         if (proposal != null) proposal.undecided = false;
@@ -249,7 +283,8 @@ public final class FakeSurvey {
     public void preparePreview(Callable<Jobs.Preview> prepare) {
       context.requireUi();
       requirePending();
-      if (prepared) throw new IllegalStateException("Supply one preview for a result.");
+      if (reviewing || prepared)
+        throw new IllegalStateException("Supply one preview while the job result is offered.");
       prepared = true;
       Objects.requireNonNull(prepare);
       context

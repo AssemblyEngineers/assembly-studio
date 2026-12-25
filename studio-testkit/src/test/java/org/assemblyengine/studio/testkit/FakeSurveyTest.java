@@ -53,7 +53,9 @@ class FakeSurveyTest {
       assertEquals(Optional.of(BOX), survey.box());
       assertEquals(Optional.of(BOX), job.surveyedBox());
       assertEquals("running", job.current().state());
-      survey.propose(Map.of("data/kits/stone.aekit", new byte[] {1, 2, 3}));
+      var proposed = new byte[] {1, 2, 3};
+      survey.propose(Map.of("data/kits/stone.aekit", proposed), Optional.empty());
+      proposed[0] = 9;
       assertEquals(Optional.empty(), survey.preview());
       return null;
     });
@@ -70,6 +72,7 @@ class FakeSurveyTest {
       survey.decide("accepted");
       assertFalse(data.pending());
       assertEquals(Optional.empty(), job.proposedData());
+      assertThrows(IllegalStateException.class, () -> survey.decide("rejected"));
       return null;
     });
     assertEquals(List.of("accepted"), decisions);
@@ -88,7 +91,10 @@ class FakeSurveyTest {
         Edt.call(() -> {
           context.selectionBounds(BOX);
           var job = context.jobs().startSurvey(request(Jobs.SurveyArea.SELECTION));
-          context.startedSurveys().getFirst().propose(Map.of("data/a.txt", new byte[8]));
+          context
+              .startedSurveys()
+              .getFirst()
+              .propose(Map.of("data/a.txt", new byte[8]), Optional.empty());
           return job.proposedData().orElseThrow();
         });
 
@@ -96,6 +102,7 @@ class FakeSurveyTest {
     assertThrows(IOException.class, () -> data.read(100));
     assertThrows(IOException.class, () -> data.read("data/a.txt", 7));
     assertThrows(IllegalArgumentException.class, () -> data.read("data/b.txt", 100));
+    assertThrows(IllegalArgumentException.class, () -> data.read("data/a.txt", -1));
     Edt.call(() -> {
       context.startedSurveys().getFirst().decide("discarded");
       return null;
@@ -117,15 +124,22 @@ class FakeSurveyTest {
       job.follow(update -> states.add(update.state()));
       assertEquals("pending", job.current().state());
       assertEquals(Optional.empty(), job.surveyedBox());
-      assertThrows(IllegalStateException.class, () -> survey.propose(Map.of()));
+      assertThrows(IllegalStateException.class, () -> survey.propose(Map.of(), Optional.empty()));
 
       survey.draw(BOX);
       assertEquals(Optional.of(BOX), job.surveyedBox());
-      survey.end("failed", "The engine refused the proposal.");
+      assertThrows(IllegalStateException.class, () -> survey.draw(BOX));
+      var report = Optional.of(new Jobs.Report("Nothing there to copy.", List.of()));
+      survey.end("failed", "The engine refused the proposal.", report);
 
       assertEquals(List.of("running", "failed"), states);
       assertEquals("The engine refused the proposal.", job.current().message());
-      assertThrows(IllegalStateException.class, () -> survey.end("stopped", "Again."));
+      assertEquals(report, job.current().report());
+      assertThrows(
+          IllegalStateException.class, () -> survey.end("stopped", "Again.", Optional.empty()));
+      // As in Studio, an ended survey is not told that it was cancelled.
+      job.cancel();
+      assertEquals(List.of("running", "failed"), states);
       context.close();
       return null;
     });
@@ -164,6 +178,88 @@ class FakeSurveyTest {
       survey.cancel();
       jobs.startSurvey(request(Jobs.SurveyArea.DRAWN_BOX)).close();
       assertEquals(2, context.startedSurveys().size());
+      context.close();
+      return null;
+    });
+  }
+
+  // Plants: a cancel that takes a proposal away, or one that frees the site's job while the survey
+  // is still stopping.
+  @Test
+  void cancelAndCloseDoAsStudios() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      context.selectionBounds(BOX);
+      var jobs = context.jobs();
+      var cancelled = jobs.startSurvey(request(Jobs.SurveyArea.SELECTION));
+      var states = new ArrayList<String>();
+      cancelled.follow(update -> states.add(update.state()));
+      cancelled.cancel();
+      cancelled.cancel();
+      assertEquals(List.of("cancelling"), states);
+      assertThrows(
+          IllegalStateException.class, () -> jobs.startSurvey(request(Jobs.SurveyArea.SELECTION)));
+      context.startedSurveys().getFirst().end("cancelled", "Survey stopped.", Optional.empty());
+      assertEquals(List.of("cancelling", "cancelled"), states);
+
+      var closed = jobs.startSurvey(request(Jobs.SurveyArea.SELECTION));
+      var unheard = new ArrayList<String>();
+      closed.follow(update -> unheard.add(update.state()));
+      closed.close();
+      assertEquals("cancelling", closed.current().state());
+      assertThrows(
+          IllegalStateException.class,
+          () -> jobs.start(new Jobs.Request("grade", Map.of("element", "road"))));
+      context.startedSurveys().get(1).end("stopped", "Survey stopped.", Optional.empty());
+      assertEquals(List.of(), unheard);
+
+      var proposing = jobs.startSurvey(request(Jobs.SurveyArea.SELECTION));
+      var report = Optional.of(new Jobs.Report("Copied a style.", List.of()));
+      context.startedSurveys().get(2).propose(Map.of("data/a.txt", new byte[1]), report);
+      proposing.cancel();
+      assertEquals("done", proposing.current().state());
+      assertEquals(report, proposing.current().report());
+      assertTrue(proposing.proposedData().orElseThrow().pending());
+      context.startedSurveys().get(2).decide("accepted");
+      context.close();
+      return null;
+    });
+  }
+
+  // Plants: a preview taken after Review opened or twice, and a closed handle that keeps its
+  // proposal or its listeners.
+  @Test
+  void aProposalTakesOnePreviewWhileItIsOffered() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      context.selectionBounds(BOX);
+      var jobs = context.jobs();
+      var none = new Viewport.Overlay(List.of(), List.of(), "Survey");
+      var supplied = new Jobs.Preview(none, none, "Adds nothing", side -> {});
+
+      var first = jobs.startSurvey(request(Jobs.SurveyArea.SELECTION));
+      var survey = context.startedSurveys().getFirst();
+      assertThrows(IllegalStateException.class, survey::openReview);
+      survey.propose(Map.of(), Optional.empty());
+      var data = first.proposedData().orElseThrow();
+      data.preparePreview(() -> supplied);
+      assertThrows(IllegalStateException.class, () -> data.preparePreview(() -> supplied));
+
+      var second = jobs.startSurvey(request(Jobs.SurveyArea.SELECTION));
+      context.startedSurveys().get(1).propose(Map.of(), Optional.empty());
+      var late = second.proposedData().orElseThrow();
+      late.onDecision(decision -> {});
+      context.startedSurveys().get(1).openReview();
+      var refused =
+          assertThrows(IllegalStateException.class, () -> late.preparePreview(() -> supplied));
+      assertEquals("Supply one preview while the job result is offered.", refused.getMessage());
+
+      second.close();
+      assertFalse(late.pending());
+      assertEquals(Optional.empty(), second.proposedData());
+      first.close();
+      var held = context.outstandingRegistrations();
+      assertTrue(held.stream().noneMatch(name -> name.startsWith("job ")), held.toString());
       context.close();
       return null;
     });
