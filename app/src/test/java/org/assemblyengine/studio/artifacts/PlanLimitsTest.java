@@ -270,6 +270,29 @@ class PlanLimitsTest {
         java.util.List.of(new PlanCells.ElementTally("floor", 0, 2, 1)), counted.elements());
   }
 
+  /// A lost quote or bracket runs one entry to the end of its file, past the most bytes of one.
+  @Test
+  void callsADamagedFileDamagedEvenPastTheMostBytesOfAnEntry() throws Exception {
+    var tight = limits(ROOMY.listedCells(), ROOMY.cells(), ROOMY.planBytes(), 4096);
+    int height = 0;
+    for (var damage : new String[][] {{"cells/c.0.0.json", "\"at\""}, {"order.json", "]]"}}) {
+      // A plan of another height each time, since the same plan has the same ID.
+      String id = BoxPlan.of(16, ++height, 16).write(site);
+      var file = folder(id).resolve(damage[0]);
+      assertTrue(Files.size(file) > 4096);
+      Files.writeString(
+          file,
+          Files.readString(file)
+              .replaceFirst(java.util.regex.Pattern.quote(damage[1]), damage[1].substring(1)));
+
+      var result = PlanInspection.inspect(site, id, tight);
+
+      assertEquals(PlanInspection.Status.MALFORMED, result.status(), result.reason());
+      assertEquals("Plan file fingerprint mismatch: " + damage[0], result.reason());
+      assertFalse(result.tooLarge());
+    }
+  }
+
   /// Bytes that no longer match their fingerprint are the better account of what is wrong in them.
   @Test
   void comparesTheFingerprintBeforeSayingWhatTheCellsHoldWrong() throws Exception {

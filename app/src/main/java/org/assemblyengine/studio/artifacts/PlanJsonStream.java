@@ -70,6 +70,12 @@ final class PlanJsonStream {
     }
   }
 
+  /// Reads the rest of the file without keeping it, so that a file given up part way still has its
+  /// fingerprint.
+  void drain() throws IOException {
+    while (fill()) from = to;
+  }
+
   /// Reads an array, with `each` reading each entry, and returns how many there were.
   int array(Entry each) throws IOException {
     expect("[");

@@ -332,14 +332,25 @@ final class PlanDirectoryInspection {
         var stream =
             new PlanJsonStream(
                 input, digest, relative, limits.planBytes() - total, limits.documentBytes());
-        entries.read(stream, problem);
-        stream.end();
+        try {
+          entries.read(stream, problem);
+          stream.end();
+        } catch (ArtifactJson.LimitException past) {
+          // Damage, such as a lost quote, can run one entry to the end of a file. A file is only
+          // too large when its bytes are the ones the plan records.
+          stream.drain();
+          if (!matches(fingerprint, digest)) return mismatch(relative);
+          throw past;
+        }
         total += stream.length();
       }
-      if (!fingerprint.equals("sha256:" + HexFormat.of().formatHex(digest.digest())))
-        return mismatch(relative);
+      if (!matches(fingerprint, digest)) return mismatch(relative);
       problem.rethrow();
       return null;
+    }
+
+    private static boolean matches(String fingerprint, MessageDigest digest) {
+      return fingerprint.equals("sha256:" + HexFormat.of().formatHex(digest.digest()));
     }
 
     private Failure document(Path file, String relative, String fingerprint, long size)
