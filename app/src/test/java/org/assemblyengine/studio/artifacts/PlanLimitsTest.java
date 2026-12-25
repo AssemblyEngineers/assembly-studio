@@ -199,6 +199,48 @@ class PlanLimitsTest {
     }
   }
 
+  /// The count alone lets long payloads fill the memory, so the listed cells are bounded by what
+  /// they keep too.
+  @Test
+  void listsNoCellsWhoseBlockDataWouldFillTheMemory() throws Exception {
+    String chests = BoxPlan.of(40, 1, 20).payload(1000).write(site);
+    String stone = BoxPlan.of(40, 1, 20).write(site);
+    // Under the payloads alone, and well over what 800 cells of stone keep.
+    var tight = bytes(800_000);
+
+    var roomy = PlanInspection.inspect(site, chests, ROOMY);
+    assertEquals(PlanCells.Status.AVAILABLE, roomy.cells().status(), roomy.cells().reason());
+    var past = PlanInspection.inspect(site, chests, tight);
+    assertEquals(PlanInspection.Status.UNVERIFIED, past.status(), past.reason());
+    assertEquals(PlanCells.Status.LIMIT_EXCEEDED, past.cells().status());
+    assertEquals(
+        "This plan’s 800 cells hold too much block data for Studio to list them one by one.",
+        past.cells().reason());
+    assertTrue(past.cells().cells().isEmpty());
+    assertEquals(800, past.cells().tally().writes());
+    var plain = PlanInspection.inspect(site, stone, tight);
+    assertEquals(PlanCells.Status.AVAILABLE, plain.cells().status(), plain.cells().reason());
+  }
+
+  @Test
+  void theThreeDViewStopsAtTheMemoryOfTheBlocksItKeeps() throws Exception {
+    String distinct = BoxPlan.of(40, 1, 20).properties(20).write(site);
+    String chests = BoxPlan.of(40, 1, 20).payload(1000).write(site);
+    var tight = bytes(100_000);
+
+    var whole = PlanCellFiles.read(folder(distinct), CELLS, ROOMY);
+    assertEquals(CELLS, whole.cells().size());
+    assertFalse(whole.truncated());
+    var cut = PlanCellFiles.read(folder(distinct), CELLS, tight);
+    assertEquals(PlanCellFiles.Status.AVAILABLE, cut.status(), cut.reason());
+    assertTrue(cut.truncated());
+    assertTrue(cut.cells().size() > 0 && cut.cells().size() < 100, "" + cut.cells().size());
+    // A payload is not drawn, so it takes none of this.
+    var drawn = PlanCellFiles.read(folder(chests), CELLS, tight);
+    assertEquals(CELLS, drawn.cells().size());
+    assertFalse(drawn.truncated());
+  }
+
   /// Bytes that no longer match their fingerprint are the better account of what is wrong in them.
   @Test
   void comparesTheFingerprintBeforeSayingWhatTheCellsHoldWrong() throws Exception {
@@ -300,12 +342,27 @@ class PlanLimitsTest {
   }
 
   private static PlanLimits limits(int listed, int cells, long plan, int document) {
-    return new PlanLimits(listed, cells, plan, document, ROOMY.files());
+    return new PlanLimits(listed, ROOMY.listedBytes(), cells, plan, document, ROOMY.files());
+  }
+
+  private static PlanLimits bytes(long listedBytes) {
+    return new PlanLimits(
+        ROOMY.listedCells(),
+        listedBytes,
+        ROOMY.cells(),
+        ROOMY.planBytes(),
+        ROOMY.documentBytes(),
+        ROOMY.files());
   }
 
   private static PlanLimits files(int files) {
     return new PlanLimits(
-        ROOMY.listedCells(), ROOMY.cells(), ROOMY.planBytes(), ROOMY.documentBytes(), files);
+        ROOMY.listedCells(),
+        ROOMY.listedBytes(),
+        ROOMY.cells(),
+        ROOMY.planBytes(),
+        ROOMY.documentBytes(),
+        files);
   }
 
   private Path folder(String id) {

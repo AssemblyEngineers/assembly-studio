@@ -22,7 +22,9 @@ import org.assemblyengine.studio.artifacts.PlanCells.Content;
 /// what drawing the change needs, the position, the block on each side and the element that owns
 /// the cell, so it can hold a plan the schematic refuses. It is still bounded: past [#MAX_CELLS]
 /// changed cells it stops reading, reports the cells it has and says it stopped, so a plan the size
-/// of a city is a partial drawing with a stated limit and not an unbounded allocation.
+/// of a city is a partial drawing with a stated limit and not an unbounded allocation. It stops the
+/// same way once the distinct blocks it keeps take the memory [PlanLimits] allows the listed cells,
+/// since a block's properties are not bounded.
 ///
 /// Each file goes through the same limits, canonical JSON check and schema as the inspection does,
 /// a cell at a time, and a file that fails any of them fails the read as a whole, since a plan with
@@ -173,7 +175,7 @@ public final class PlanCellFiles {
 
   private static Result readFiles(
       Path cells, SortedSet<String> files, int limit, PlanLimits limits) {
-    var preview = new PreviewCells(limit);
+    var preview = new PreviewCells(limit, limits.listedBytes());
     long total = 0;
     try {
       for (String name : files) {
@@ -198,6 +200,9 @@ public final class PlanCellFiles {
     }
 
     private final int limit;
+    private final long limitBytes;
+    // About the bytes the distinct blocks kept take.
+    private long held;
     private final List<Change> changes = new ArrayList<>();
     // A plan sets a few kinds of block in very many cells.
     private final Map<Object, Object> shared = new HashMap<>();
@@ -205,8 +210,9 @@ public final class PlanCellFiles {
     private int conflicts;
     private Progress progress = Progress.READING;
 
-    PreviewCells(int limit) {
+    PreviewCells(int limit, long limitBytes) {
       this.limit = limit;
+      this.limitBytes = limitBytes;
     }
 
     boolean reading() {
@@ -251,7 +257,7 @@ public final class PlanCellFiles {
 
     private void addChange(Map<?, ?> cell) {
       // Confirmations and conflicts still count after reaching the limit, up to the next change.
-      if (changes.size() >= limit) {
+      if (changes.size() >= limit || held > limitBytes) {
         progress = Progress.TRUNCATED;
         return;
       }
@@ -281,7 +287,11 @@ public final class PlanCellFiles {
       var properties = new HashMap<String, String>();
       ((Map<?, ?>) value.get("properties"))
           .forEach((name, state) -> properties.put((String) name, (String) state));
-      return share(new Content((String) value.get("block"), properties, null));
+      var content = new Content((String) value.get("block"), properties, null);
+      var known = (Content) shared.putIfAbsent(content, content);
+      if (known != null) return known;
+      held += ListedSize.of(content);
+      return content;
     }
 
     @SuppressWarnings("unchecked")
