@@ -342,7 +342,8 @@ class PlanDirectoryInspectionTest {
   void distinguishesCompanionResourceRefusalsFromInvalidUtf8() throws Exception {
     Path oversized = oneBox("oversized-companion");
     Files.write(planFile(oversized, "registry.json"), new byte[1_048_577]);
-    assertFailure(oversized, PlanInspection.Status.REFUSED, "byte limit");
+    assertFailure(
+        oversized, PlanInspection.Status.REFUSED, "Plan file is larger than 1 MB: registry.json");
 
     Path nested = oneBox("nested-companion");
     Files.writeString(planFile(nested, "registry.json"), "[".repeat(33) + "0" + "]".repeat(33));
@@ -430,6 +431,35 @@ class PlanDirectoryInspectionTest {
     assertFailure(site, PlanInspection.Status.MALFORMED, "Floating components are out of order");
     replaceCompanion(site, "floating.json", "{\"components\":[[[5,1,1],[5,2,1]],[[5,2,1]]]}");
     assertFailure(site, PlanInspection.Status.MALFORMED, "A cell floats in two components");
+  }
+
+  /// The floating file holds every floating cell of a plan, so it may be larger than the others.
+  @Test
+  void readsAFloatingFileOfSixteenMegabytesAndNoLarger() throws Exception {
+    Path site = copyFixture("door-in-air", "large-floating");
+    int limit = 16 * 1_048_576;
+    replaceCompanion(site, "floating.json", floatingOfSize(limit));
+    var largest = PlanInspection.inspect(site, planId(site));
+    assertEquals(PlanInspection.Status.UNVERIFIED, largest.status(), largest.reason());
+
+    replaceCompanion(site, "floating.json", floatingOfSize(limit + 1));
+    assertFailure(
+        site, PlanInspection.Status.REFUSED, "Plan file is larger than 16 MB: floating.json");
+  }
+
+  /// One floating component whose canonical file is exactly `size` bytes. Its last cell is as long
+  /// as it takes to reach the size, and every earlier one has a lower x.
+  private static String floatingOfSize(int size) {
+    var json = new StringBuilder("{\"components\":[[");
+    String end = ",0,0]]]}";
+    int digits = size - json.length() - 1 - end.length();
+    for (int x = -2_000_000; digits > 18; x++) {
+      json.append('[').append(x).append(",0,0],");
+      digits = size - json.length() - 1 - end.length();
+    }
+    json.append('[').append('1').append("0".repeat(digits - 1)).append(end);
+    assertEquals(size, json.length());
+    return json.toString();
   }
 
   private Map<String, Object> withoutCellFile(Path site) throws Exception {

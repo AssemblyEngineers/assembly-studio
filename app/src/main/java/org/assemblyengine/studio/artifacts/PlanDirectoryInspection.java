@@ -21,6 +21,9 @@ import java.util.function.Consumer;
 /// Checks selected directory bytes and static relationships without establishing freshness.
 final class PlanDirectoryInspection {
   private static final int MAX_FILE_BYTES = 1_048_576;
+  // `floating.json` is not split by chunk as the cell files are. It holds every cell of everything
+  // the plan leaves in the air, so a large island that a design builds on purpose needs more room.
+  private static final int MAX_FLOATING_BYTES = 16 * MAX_FILE_BYTES;
   private static final long MAX_TOTAL_BYTES = 67_108_864;
   private static final int MAX_ENTRIES = 10_000;
   static final int MAX_CELLS = 4096;
@@ -205,8 +208,9 @@ final class PlanDirectoryInspection {
     }
 
     Failure inspect(Path file, String relative, String fingerprint) throws IOException {
-      byte[] bytes = readBytes(file);
-      Object value = ArtifactJson.parse(ArtifactJson.decode(bytes));
+      int limit = relative.equals("floating.json") ? MAX_FLOATING_BYTES : MAX_FILE_BYTES;
+      byte[] bytes = readBytes(file, relative, limit);
+      Object value = ArtifactJson.parse(ArtifactJson.decode(bytes, limit));
       if (relative.startsWith("reports/") && !(value instanceof Map<?, ?>))
         return failure(PlanInspection.Status.MALFORMED, "Plan report must be an object");
       if (!fingerprint.equals("sha256:" + digest(bytes)))
@@ -216,13 +220,14 @@ final class PlanDirectoryInspection {
       return null;
     }
 
-    private byte[] readBytes(Path file) throws IOException {
+    private byte[] readBytes(Path file, String relative, int limit) throws IOException {
       byte[] bytes;
       try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-        bytes = input.readNBytes(MAX_FILE_BYTES + 1);
+        bytes = input.readNBytes(limit + 1);
       }
-      if (bytes.length > MAX_FILE_BYTES)
-        throw new ArtifactJson.LimitException("Plan file exceeds byte limit");
+      if (bytes.length > limit)
+        throw new ArtifactJson.LimitException(
+            "Plan file is larger than " + limit / MAX_FILE_BYTES + " MB: " + relative);
       total += bytes.length;
       if (total > MAX_TOTAL_BYTES)
         throw new ArtifactJson.LimitException("Plan exceeds total byte limit");

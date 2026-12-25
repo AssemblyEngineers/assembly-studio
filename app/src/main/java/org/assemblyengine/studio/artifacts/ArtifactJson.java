@@ -36,7 +36,12 @@ final class ArtifactJson {
   }
 
   static String decode(byte[] bytes) throws IOException {
-    if (bytes.length > MAX_BYTES) throw new LimitException("File exceeds the read size limit");
+    return decode(bytes, MAX_BYTES);
+  }
+
+  /// As [#decode(byte[])], for a file that has a limit of its own.
+  static String decode(byte[] bytes, int limit) throws IOException {
+    if (bytes.length > limit) throw new LimitException("File exceeds the read size limit");
     String text =
         StandardCharsets.UTF_8
             .newDecoder()
