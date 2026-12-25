@@ -361,7 +361,7 @@ public final class MutationRuns {
             execution.unexpectedFailure());
       } catch (Throwable e) {
         // Keeping it all costs memory. Not settling would keep the site.
-        LOG.log(System.Logger.Level.ERROR, "Could not shorten a world command's output", e);
+        LOG.log(System.Logger.Level.ERROR, "Could not shorten the output of a world command", e);
         outputCut = false;
         return execution;
       }
