@@ -61,6 +61,12 @@ public final class LineWorker implements ServeChannel {
   public boolean holdRanges;
   public boolean refuseMoves;
 
+  /// What comes back instead of the reply to a drawing, a commit or the start of a session.
+  public Throwable gestureFailure;
+
+  public Throwable commitFailure;
+  public Throwable openFailure;
+
   /// Gives every range a line before anything is picked.
   public boolean lineAtBegin;
 
@@ -79,7 +85,9 @@ public final class LineWorker implements ServeChannel {
   private final Map<String, List<Point>> walks;
   private final Map<String, List<Consumer<Map<String, Object>>>> listeners = new LinkedHashMap<>();
   private ToolClient.ToolInfo begun = TOOL;
+  // The element the line is drawn along, and what each pick holds.
   private List<String> picked = List.of();
+  private final Map<String, List<String>> selections = new HashMap<>();
   private final Map<String, List<String>> values = new HashMap<>();
   private CompletableFuture<Object> held;
 
@@ -111,14 +119,14 @@ public final class LineWorker implements ServeChannel {
   }
 
   /// A tool that takes a drawing and has nothing to pick.
-  public static ToolClient.ToolInfo drawn(ToolClient.Placement gesture) {
+  public static ToolClient.ToolInfo drawn(ToolClient.Placement gesture, String... ranges) {
     return new ToolClient.ToolInfo(
         "fixture.test",
         "carry",
         List.of("test_carry"),
         List.of(),
         List.of(),
-        List.of(),
+        Arrays.stream(ranges).map(ToolClient.RangeSpec::new).toList(),
         Optional.of(gesture));
   }
 
@@ -170,6 +178,13 @@ public final class LineWorker implements ServeChannel {
     }
   }
 
+  /// Sends the stop of the worker that holds the session.
+  public void stop() {
+    var stopped =
+        Map.<String, Object>of("reason", "exited", "sessions", List.of("1"), "jobs", List.of());
+    listeners.get("ae/worker/stopped").forEach(listener -> listener.accept(stopped));
+  }
+
   public long count(String method) {
     return methods.stream().filter(method::equals).count();
   }
@@ -179,18 +194,27 @@ public final class LineWorker implements ServeChannel {
     methods.add(method);
     return switch (method) {
       case "ae/tool/begin", "ae/tool/scratch" -> {
+        if (openFailure != null) yield CompletableFuture.failedFuture(openFailure);
+        // The engine begins every session with its picks and ranges empty.
+        picked = List.of();
+        selections.clear();
+        values.clear();
         var reply = state();
         reply.put("session", "1");
         yield CompletableFuture.completedFuture(reply);
       }
       case "ae/tool/gesture" -> {
         gestures.add(params.get("gesture"));
+        if (gestureFailure != null) yield CompletableFuture.failedFuture(gestureFailure);
         yield CompletableFuture.completedFuture(
             Map.of("session", "1", "handles", List.of(), "overlay", List.of(), "edit", EDIT));
       }
       case "ae/tool/pick" -> pick(params);
       case "ae/tool/range" -> range(params);
-      case "ae/tool/commit" -> CompletableFuture.completedFuture(Map.of("edit", EDIT));
+      case "ae/tool/commit" ->
+          commitFailure != null
+              ? CompletableFuture.failedFuture(commitFailure)
+              : CompletableFuture.completedFuture(Map.of("edit", EDIT));
       case "ae/tool/cancel" -> CompletableFuture.completedFuture(null);
       default -> CompletableFuture.failedFuture(new AssertionError(method));
     };
@@ -204,6 +228,7 @@ public final class LineWorker implements ServeChannel {
             ServeError.of(
                 -32602, "Wrong kind", Map.of("element", element, "kind", others.get(element))));
     picked = asked;
+    selections.put((String) params.get("pick"), asked);
     if (pickFailure != null) return CompletableFuture.failedFuture(pickFailure);
     var reply = state();
     if (omitLines) reply.remove("lines");
@@ -247,7 +272,7 @@ public final class LineWorker implements ServeChannel {
                     "max",
                     (long) spec.max(),
                     "elements",
-                    picked))
+                    selections.getOrDefault(spec.name(), List.of())))
             .toList());
     reply.put(
         "ranges",

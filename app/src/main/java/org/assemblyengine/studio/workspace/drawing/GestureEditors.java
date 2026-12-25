@@ -202,8 +202,14 @@ final class GestureEditors {
   }
 
   private String finishPickReason() {
-    if (session.picks().isEmpty()) return "This tool doesn’t ask you to select any elements.";
-    if (!session.drawing().isEmpty()) return "Finish this drawing first.";
+    // A tool of either form holds no picks while it has no engine session, which says nothing
+    // about what it asks for.
+    if (!session.takesEitherForm() && session.picks().isEmpty())
+      return "This tool doesn’t ask you to select any elements.";
+    if (!session.drawing().isEmpty() && !session.canClearHeldPicks())
+      return "Finish this drawing first.";
+    String stopped = session.lostSessionReason();
+    if (stopped != null) return stopped;
     String reason = session.unavailableReason("pick");
     return reason != null || pickEditor == null ? reason : pickEditor.finishReason();
   }
