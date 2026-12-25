@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.Consumer;
 import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -22,6 +23,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.LineWorker;
 import org.assemblyengine.studio.tools.StationGesture;
@@ -45,11 +47,30 @@ final class StationBench implements AutoCloseable {
   final StationGesture stations;
   final List<DialogScaffold> dialogs = new ArrayList<>();
   final List<Component> focused = new ArrayList<>();
+
+  /// What the design file reads, or null while it is closed.
+  volatile String text = "original";
+
+  /// Why the editor refuses the next save, or null to take it.
+  volatile String refusal;
+
   private final ViewMode mode;
 
   StationBench(ViewMode mode) throws Exception {
     this.mode = mode;
-    ui = onEdt(() -> new ToolPanelHarness(Theme.DARK, worker, path -> "original"));
+    var source =
+        new ToolPanelHarness.DesignBuffer() {
+          @Override
+          public String text(String path) {
+            return StationBench.this.text;
+          }
+
+          @Override
+          public void apply(WorkspaceEdit edit, Consumer<String> done) {
+            done.accept(refusal);
+          }
+        };
+    ui = onEdt(() -> new ToolPanelHarness(Theme.DARK, worker, source));
     stations = ui.panel.layer().stations();
     edt(() -> {
       ui.panel.presentDialogs((dialog, title, modal) -> dialogs.add(dialog));

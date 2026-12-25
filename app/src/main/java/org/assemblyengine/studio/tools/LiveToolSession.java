@@ -36,6 +36,9 @@ final class LiveToolSession {
   private List<RangeState> ranges;
   private List<ToolClient.RangeLine> lines;
   private boolean linesUnknown;
+  // The tool may hold a gesture or a selection whose answer was too large to send.
+  private boolean gestureUnknown;
+  private boolean pickUnknown;
   // Ranges whose value here may be from before the last pick, or may not be the tool's.
   private final Set<String> outdated = new HashSet<>();
 
@@ -92,12 +95,30 @@ final class LiveToolSession {
     return linesUnknown;
   }
 
+  /// Marks that the tool may hold a gesture that Studio can't see.
+  void forgetGesture() {
+    gestureUnknown = true;
+  }
+
+  boolean gestureUnknown() {
+    return gestureUnknown;
+  }
+
   boolean outdated(String range) {
     return outdated.contains(range);
   }
 
   void outdate(String range) {
     outdated.add(range);
+  }
+
+  /// Marks that the tool may hold a selection that Studio can't see, until a reply lists the picks.
+  void forgetPick() {
+    pickUnknown = true;
+  }
+
+  boolean pickUnknown() {
+    return pickUnknown;
   }
 
   /// A tool keeps a range's value through a later pick, where it was given for other elements.
@@ -181,6 +202,7 @@ final class LiveToolSession {
     handles = state.handles();
     overlay = state.overlay();
     picks = state.picks().orElse(picks);
+    if (state.picks().isPresent()) pickUnknown = false;
     ranges = state.ranges().orElse(ranges);
     lines = state.lines().orElse(lines);
     if (state.lines().isPresent()) linesUnknown = false;

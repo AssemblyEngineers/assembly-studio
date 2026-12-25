@@ -410,7 +410,7 @@ public final class DrawingPrompt extends StudioPanel {
     if (!active || offerHeight) return;
     cancel.setVisible(true);
     finish.setVisible(!pickLevel);
-    back.setVisible(!pickLevel && session.placement() != null);
+    back.setVisible(!pickLevel && session.needsDrawing());
     backWhy.setVisible(false);
     finishWhy.setVisible(false);
     if (!pickLevel) {
@@ -647,12 +647,12 @@ public final class DrawingPrompt extends StudioPanel {
 
   public void update(ToolSession session, boolean appendingPoints, boolean side) {
     var notice = session.notice() == null ? externalNotice : session.notice();
-    drawing = session.placement() != null && pickEditor == null;
+    drawing = session.needsDrawing() && pickEditor == null;
     if (!drawing) throughPointer(null);
     instruction.setVisible(false);
     standaloneLevelPick = false;
     if (tookPrompt(session, notice)) return;
-    var placement = session.placement();
+    var placement = neededPlacement(session);
     var draft = session.hostDraft();
     boolean pickLevel = draft != null && draft.pickLevel();
     boolean offerHeight = session.hasRedrawHeightOffer();
@@ -691,6 +691,12 @@ public final class DrawingPrompt extends StudioPanel {
       return;
     }
     updateSequence(session, appendingPoints, side, notice, placement, draft, pickLevel, title);
+  }
+
+  /// The drawing the prompt walks through. Without the need for one it reads as the prompt of a
+  /// tool that takes no points.
+  private static ToolClient.Placement neededPlacement(ToolSession session) {
+    return session.needsDrawing() ? session.placement() : null;
   }
 
   private static boolean noticeOnly(
@@ -852,7 +858,7 @@ public final class DrawingPrompt extends StudioPanel {
     else if (stations != null
         && stations.phase() != StationGesture.Phase.IDLE
         && session.tool() != null
-        && session.placement() == null) updateStations(session, notice);
+        && !session.needsDrawing()) updateStations(session, notice);
     else return false;
     return true;
   }

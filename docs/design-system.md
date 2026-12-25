@@ -257,6 +257,15 @@ pick. While a solve waits or runs, choosing and finishing give the same refusal 
 and the pick editor, while open, owns the clicks and keys. After an answer too large to send, the
 step says which stations to type, and then that only Finish is left.
 
+A tool that takes a drawing and also asks for elements has two forms. It needs no drawing once a
+pick holds an element, or on an existing element, unless the answer to a pick was too large to
+send: Finish is offered, the prompt drops the drawing steps and station pointing runs. Points can
+still be placed, and a drawing that was started has to be finished or removed first. The pick
+editor and the station steps take the clicks and typed points while they last. A drawing and a held
+pick are not finished together: Finish names the pick, and the way on is to remove the points or to
+clear it. When the tool's engine session ends with the drawing kept, the message says the pick went
+with it, and removing the last point opens the tool again.
+
 A recorded sample has no outlines to fit, so its home is the recorded camera. When the palette
 covers that framing, or the pane is too narrow to hold the recorded subject,
 `SceneProjection.frameRecorded` fits the subject into the clear part of the canvas, and the

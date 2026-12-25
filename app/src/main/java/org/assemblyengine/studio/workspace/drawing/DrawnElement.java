@@ -144,7 +144,8 @@ final class DrawnElement {
   /// Reports the drawn element, selects it, and returns the workspace selection after it.
   Workspace.Selected after(List<Point> points, String buffer, ToolClient.Placement placement) {
     if (drawingMembers == null) report.accept(element + " added.");
-    else if (placement instanceof ToolClient.Box)
+    // A tool finished by its pick has no drawn box to look for.
+    else if (placement instanceof ToolClient.Box && !points.isEmpty())
       finishedBox =
           new FinishedBox(
               drawingFile,

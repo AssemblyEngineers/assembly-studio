@@ -6,9 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.Target;
+import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.junit.jupiter.api.Test;
 
@@ -63,6 +67,24 @@ class DrawnElementTest {
     assertEquals(List.of("earthwork_2 added."), reports);
     assertEquals(List.of(new WorkspaceEdit.Position(3, 2)), selected);
     assertEquals("earthwork_2", after.elements().getFirst().id());
+  }
+
+  /// A box tool finished by its pick reports the element with no corners to report.
+  @Test
+  void anElementFinishedWithoutItsBoxIsReportedAsUpdated() {
+    var reports = new ArrayList<String>();
+    var drawn = new DrawnElement(language(), path -> source, null, reports::add);
+    var members =
+        new WorkspaceClient.Members(
+            new Retained(1, "a".repeat(64), Map.of(), false),
+            new WorkspaceClient.ElementRef("earthwork_2", "earthwork", "fixture"),
+            List.of(),
+            Map.of(),
+            Map.of(),
+            List.of());
+    drawn.bind(members, "piece.ae");
+    drawn.after(List.of(), source, new ToolClient.Box());
+    assertEquals(List.of("earthwork_2 updated."), reports);
   }
 
   private LanguageServer language() {

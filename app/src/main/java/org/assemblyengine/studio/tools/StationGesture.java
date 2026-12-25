@@ -121,6 +121,8 @@ public final class StationGesture {
       if (asksForElement() && session.picks().stream().allMatch(p -> p.elements().isEmpty()))
         to(Phase.ELEMENT);
     }
+    // A drawing that is needed again, as when a pick is cleared, takes the view back.
+    if (phase != Phase.IDLE && session.needsDrawing()) stop();
     // The answer to a sent range decides what comes next.
     if (phase == Phase.SENDING) return;
     if (session.linesUnknown()) typed();
@@ -142,7 +144,7 @@ public final class StationGesture {
 
   // Only a gesture that ran, or a tool whose steps were still to come, has a step to correct.
   private void typed() {
-    if (phase == Phase.NUMBERS || phase == Phase.IDLE && !asksForElement()) return;
+    if (phase == Phase.NUMBERS || phase == Phase.IDLE && !pickLeadsToStations()) return;
     stop();
     to(Phase.NUMBERS);
   }
@@ -173,7 +175,7 @@ public final class StationGesture {
   // A tool with handles keeps the arrow keys for them until a pick or the command asks for
   // stations.
   private void startOnNewLine() {
-    if (session.placement() != null || !session.tool().handles().isEmpty()) return;
+    if (session.needsDrawing() || !session.tool().handles().isEmpty()) return;
     beginFirst(range -> wanted(range) && !offered.contains(range.name()));
   }
 
@@ -213,7 +215,7 @@ public final class StationGesture {
     stop();
     // A tool sends a line only when it changes, so lines lost earlier may still be unknown.
     if (session.linesUnknown()) typed();
-    else if (session.placement() == null) beginFirst(this::wanted);
+    else if (!session.needsDrawing()) beginFirst(this::wanted);
     changed.run();
   }
 
@@ -240,7 +242,10 @@ public final class StationGesture {
   /// Why stations can't be pointed at on a line now, or null.
   public String startRefusal() {
     if (session.session() == null) return "No tool session is open.";
-    if (session.placement() != null) return "Finish this drawing first.";
+    if (session.needsDrawing())
+      return session.takesEitherForm() && session.drawing().isEmpty()
+          ? "Pick an element first."
+          : "Finish this drawing first.";
     if (session.rangeLines().isEmpty())
       return "This tool has no range line to point at. Use Edit range.";
     return session.unavailableReason("range");
@@ -338,12 +343,12 @@ public final class StationGesture {
   }
 
   /// Whether nothing is left for the builder to give: every pick has an element, every range was
-  /// given since the last pick, and the tool takes no handles and no drawing.
+  /// given since the last pick, and the tool takes no handles and needs no drawing.
   public boolean complete() {
     var tool = session.tool();
     return tool != null
         && tool.handles().isEmpty()
-        && tool.gesture().isEmpty()
+        && !session.needsDrawing()
         && session.picks().stream().noneMatch(pick -> pick.elements().isEmpty())
         && missing().isEmpty();
   }
@@ -366,14 +371,20 @@ public final class StationGesture {
     return !inView && !session.picks().isEmpty();
   }
 
-  /// Whether a click in the view can answer the tool's pick: one element, then stations.
-  private boolean asksForElement() {
+  /// Whether the tool is one element, then stations along it.
+  private boolean pickLeadsToStations() {
     var tool = session.tool();
     return tool != null
         && !tool.ranges().isEmpty()
         && tool.picks().size() == 1
         && tool.picks().getFirst().max() == 1
         && tool.handles().isEmpty()
-        && tool.gesture().isEmpty();
+        && !session.needsDrawing();
+  }
+
+  /// Whether a click in the view can answer the tool's pick. In a tool that draws, it places a
+  /// point.
+  private boolean asksForElement() {
+    return pickLeadsToStations() && session.tool().gesture().isEmpty();
   }
 }

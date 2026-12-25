@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -20,10 +21,11 @@ import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 
-/// A worker tool that asks for one road and two stations along it, answering as `ae serve` shapes
-/// its replies. The line of each range is the walk of whichever road was picked. As the Engine
-/// does, it takes a span of one station and keeps a range's value through a later pick. A test
-/// decides whether a request is taken, refused or held, and what arrives in a preview.
+/// A worker tool that asks for one road and two stations along it, or takes a drawing instead,
+/// answering as `ae serve` shapes its replies. The line of each range is the walk of whichever road
+/// was picked. As the Engine does, it takes a span of one station and keeps a range's value through
+/// a later pick. A test decides whether a request is taken, refused or held, and what arrives in a
+/// preview.
 public final class LineWorker implements ServeChannel {
   public static final ToolClient.ToolInfo TOOL = tool(List.of(), "span");
   public static final long START = 100;
@@ -46,6 +48,10 @@ public final class LineWorker implements ServeChannel {
 
   public final List<String> methods = new ArrayList<>();
   public final List<List<String>> spans = new ArrayList<>();
+
+  /// The drawings sent with `ae/tool/gesture`.
+  public final List<Object> gestures = new ArrayList<>();
+
   public final List<WorkspaceEdit> applied = new ArrayList<>();
   public Throwable rangeFailure;
 
@@ -54,6 +60,15 @@ public final class LineWorker implements ServeChannel {
 
   public boolean holdRanges;
   public boolean refuseMoves;
+
+  /// Leaves the start of a session unanswered.
+  public boolean holdOpen;
+
+  /// What comes back instead of the reply to a drawing, a commit or the start of a session.
+  public Throwable gestureFailure;
+
+  public Throwable commitFailure;
+  public Throwable openFailure;
 
   /// Gives every range a line before anything is picked.
   public boolean lineAtBegin;
@@ -73,7 +88,9 @@ public final class LineWorker implements ServeChannel {
   private final Map<String, List<Point>> walks;
   private final Map<String, List<Consumer<Map<String, Object>>>> listeners = new LinkedHashMap<>();
   private ToolClient.ToolInfo begun = TOOL;
+  // The element the line is drawn along, and what each pick holds.
   private List<String> picked = List.of();
+  private final Map<String, List<String>> selections = new HashMap<>();
   private final Map<String, List<String>> values = new HashMap<>();
   private CompletableFuture<Object> held;
 
@@ -90,6 +107,30 @@ public final class LineWorker implements ServeChannel {
         handles,
         List.of(new ToolClient.PickSpec("road", List.of("test_piece"), 1, 1)),
         Arrays.stream(ranges).map(ToolClient.RangeSpec::new).toList());
+  }
+
+  /// A tool that takes `gesture`, or else a road it may leave unpicked and stations along it.
+  public static ToolClient.ToolInfo twoForms(ToolClient.Placement gesture, String... ranges) {
+    return new ToolClient.ToolInfo(
+        "fixture.test",
+        "carry",
+        List.of("test_carry"),
+        List.of(),
+        List.of(new ToolClient.PickSpec("road", List.of("test_piece"), 0, 1)),
+        Arrays.stream(ranges).map(ToolClient.RangeSpec::new).toList(),
+        Optional.of(gesture));
+  }
+
+  /// A tool that takes a drawing and has nothing to pick.
+  public static ToolClient.ToolInfo drawn(ToolClient.Placement gesture, String... ranges) {
+    return new ToolClient.ToolInfo(
+        "fixture.test",
+        "carry",
+        List.of("test_carry"),
+        List.of(),
+        List.of(),
+        Arrays.stream(ranges).map(ToolClient.RangeSpec::new).toList(),
+        Optional.of(gesture));
   }
 
   /// A session that offers `info`, so that the fake answers with its handles and ranges.
@@ -140,6 +181,13 @@ public final class LineWorker implements ServeChannel {
     }
   }
 
+  /// Sends the stop of the worker that holds the session.
+  public void stop() {
+    var stopped =
+        Map.<String, Object>of("reason", "exited", "sessions", List.of("1"), "jobs", List.of());
+    listeners.get("ae/worker/stopped").forEach(listener -> listener.accept(stopped));
+  }
+
   public long count(String method) {
     return methods.stream().filter(method::equals).count();
   }
@@ -148,14 +196,29 @@ public final class LineWorker implements ServeChannel {
   public CompletableFuture<Object> request(String method, Map<String, Object> params) {
     methods.add(method);
     return switch (method) {
-      case "ae/tool/begin" -> {
+      case "ae/tool/begin", "ae/tool/scratch" -> {
+        if (openFailure != null) yield CompletableFuture.failedFuture(openFailure);
+        if (holdOpen) yield new CompletableFuture<>();
+        // The engine begins every session with its picks and ranges empty.
+        picked = List.of();
+        selections.clear();
+        values.clear();
         var reply = state();
         reply.put("session", "1");
         yield CompletableFuture.completedFuture(reply);
       }
+      case "ae/tool/gesture" -> {
+        gestures.add(params.get("gesture"));
+        if (gestureFailure != null) yield CompletableFuture.failedFuture(gestureFailure);
+        yield CompletableFuture.completedFuture(
+            Map.of("session", "1", "handles", List.of(), "overlay", List.of(), "edit", EDIT));
+      }
       case "ae/tool/pick" -> pick(params);
       case "ae/tool/range" -> range(params);
-      case "ae/tool/commit" -> CompletableFuture.completedFuture(Map.of("edit", EDIT));
+      case "ae/tool/commit" ->
+          commitFailure != null
+              ? CompletableFuture.failedFuture(commitFailure)
+              : CompletableFuture.completedFuture(Map.of("edit", EDIT));
       case "ae/tool/cancel" -> CompletableFuture.completedFuture(null);
       default -> CompletableFuture.failedFuture(new AssertionError(method));
     };
@@ -169,6 +232,7 @@ public final class LineWorker implements ServeChannel {
             ServeError.of(
                 -32602, "Wrong kind", Map.of("element", element, "kind", others.get(element))));
     picked = asked;
+    selections.put((String) params.get("pick"), asked);
     if (pickFailure != null) return CompletableFuture.failedFuture(pickFailure);
     var reply = state();
     if (omitLines) reply.remove("lines");
@@ -200,18 +264,20 @@ public final class LineWorker implements ServeChannel {
     reply.put("overlay", List.of());
     reply.put(
         "picks",
-        List.of(
-            Map.of(
-                "name",
-                "road",
-                "kinds",
-                List.of("test_piece"),
-                "min",
-                1L,
-                "max",
-                1L,
-                "elements",
-                picked)));
+        begun.picks().stream()
+            .map(spec ->
+                Map.<String, Object>of(
+                    "name",
+                    spec.name(),
+                    "kinds",
+                    spec.kinds(),
+                    "min",
+                    (long) spec.min(),
+                    "max",
+                    (long) spec.max(),
+                    "elements",
+                    selections.getOrDefault(spec.name(), List.of())))
+            .toList());
     reply.put(
         "ranges",
         begun.ranges().stream()

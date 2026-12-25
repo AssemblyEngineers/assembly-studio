@@ -157,7 +157,7 @@ final class DrawingKeys {
     }
     if ((key != KeyEvent.VK_ENTER && key != KeyEvent.VK_ESCAPE)
         || event.isShiftDown()
-        || session.placement() == null) return false;
+        || !session.needsDrawing()) return false;
     event.consume();
     if (key == KeyEvent.VK_ENTER) {
       confirmDrawing();
@@ -203,9 +203,8 @@ final class DrawingKeys {
             new AbstractAction() {
               @Override
               public void actionPerformed(ActionEvent event) {
-                if (session.placement() != null && layer.escapeMeasurement()) return;
-                if (session.placement() != null
-                    && commands.unavailableReason("tools.cancel") == null)
+                if (session.needsDrawing() && layer.escapeMeasurement()) return;
+                if (session.needsDrawing() && commands.unavailableReason("tools.cancel") == null)
                   MenuBars.dispatch(context, "tools.cancel");
                 else if (previous != null && previous.isEnabled()) previous.actionPerformed(event);
               }
@@ -225,7 +224,7 @@ final class DrawingKeys {
             new AbstractAction() {
               @Override
               public void actionPerformed(ActionEvent event) {
-                if (session.placement() != null) {
+                if (session.needsDrawing()) {
                   confirmDrawing();
                 } else if (previous != null && previous.isEnabled())
                   previous.actionPerformed(event);
@@ -247,7 +246,7 @@ final class DrawingKeys {
     if (view.isPickingElement()
         || event.getID() != KeyEvent.KEY_PRESSED
         || event.getModifiersEx() != 0
-        || session.placement() == null
+        || !session.needsDrawing()
         || !inWorkspaceWindow(event.getComponent(), workspace)
         || MenuSelectionManager.defaultManager().getSelectedPath().length != 0) return false;
 
@@ -305,7 +304,7 @@ final class DrawingKeys {
       if (key == KeyEvent.VK_H) return "inspector.changeHeight";
       if (key == KeyEvent.VK_ESCAPE) return "tools.dismiss-notice";
     }
-    if (session.placement() == null)
+    if (!session.needsDrawing())
       return key == KeyEvent.VK_ESCAPE && session.tool() != null ? "tools.cancel" : null;
     return switch (key) {
       case KeyEvent.VK_ESCAPE -> "tools.cancel";
