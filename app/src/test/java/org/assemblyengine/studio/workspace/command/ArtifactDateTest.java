@@ -1,14 +1,16 @@
 package org.assemblyengine.studio.workspace.command;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -33,19 +35,20 @@ class ArtifactDateTest {
 
   @Test
   void recordedDatesComeBackAfterARestartInPlaceOfFileTimes() {
+    var request = request(APPLIED, "{\"plan\":\"" + PLAN + "\"}");
     var catalog =
         List.of(
-            new SiteArtifacts.Receipt(APPLIED, PLAN, "apply", "rolled_back", "sandbox", REWRITTEN),
+            receipt("rolled_back", "sandbox", request),
             new SiteArtifacts.Receipt(ROLLED_BACK, PLAN, "rollback", "done", "sandbox", REWRITTEN));
     var before =
         Map.of(
             PLAN, new ArtifactDate(CONFIRMED, "Confirmed"),
             APPLIED, new ArtifactDate(SEEN, "Seen by Studio"));
-    request(APPLIED, "{\"plan\":\"" + PLAN + "\"}");
     var saved = ArtifactDate.remember(site, before, catalog, Map.of());
     var identity = ArtifactDate.identity(site, catalog.get(0));
     assertTrue(identity.startsWith(PLAN + " apply sandbox "), identity);
-    assertFalse(identity.endsWith(" -"), "the request's digest is part of it: " + identity);
+    // The digest of the request's bytes, as dates saved before the receipt was asked for it.
+    assertTrue(identity.endsWith(" " + request.substring(7, 23)), identity);
     assertEquals(
         Map.of(
             PLAN,
@@ -75,18 +78,19 @@ class ArtifactDateTest {
                 site, null, new LocalCommandRuns(), new MutationRuns(), replaced, saved)
             .get(APPLIED));
     // Nor does one with the same plan and kind on another server, or with another request.
+    var again = request(APPLIED, "{\"plan\":\"" + PLAN + "\",\"again\":true}");
     for (var other :
-        List.of(new SiteArtifacts.Receipt(APPLIED, PLAN, "apply", "done", "other", REWRITTEN))) {
+        List.of(receipt("done", "other", request), receipt("rolled_back", "sandbox", again))) {
       assertNull(
           ArtifactDate.recorded(
                   site, null, new LocalCommandRuns(), new MutationRuns(), List.of(other), saved)
               .get(APPLIED));
     }
-    request(APPLIED, "{\"plan\":\"" + PLAN + "\",\"again\":true}");
-    assertNull(
-        ArtifactDate.recorded(
-                site, null, new LocalCommandRuns(), new MutationRuns(), catalog, saved)
-            .get(APPLIED));
+  }
+
+  private static SiteArtifacts.Receipt receipt(String state, String server, String request) {
+    return new SiteArtifacts.Receipt(
+        APPLIED, PLAN, "apply", state, server, REWRITTEN, null, null, null, request);
   }
 
   @Test
@@ -114,12 +118,17 @@ class ArtifactDateTest {
     assertEquals(saved, ArtifactDate.remember(site, Map.of(), List.of(), saved));
   }
 
-  private void request(String id, String text) {
+  /// Writes a record's request and returns its fingerprint, which its receipt states.
+  private String request(String id, String text) {
     try {
       var folder = Files.createDirectories(site.resolve("receipts").resolve(id));
-      Files.writeString(folder.resolve("request.json"), text);
+      var file = Files.writeString(folder.resolve("request.json"), text);
+      var digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file));
+      return "sha256:" + HexFormat.of().formatHex(digest);
     } catch (java.io.IOException e) {
       throw new java.io.UncheckedIOException(e);
+    } catch (NoSuchAlgorithmException e) {
+      throw new AssertionError(e);
     }
   }
 }

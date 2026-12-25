@@ -206,7 +206,7 @@ class WorkspaceDemoPlansTest {
           SwingUtilities.invokeAndWait(() -> view.run("go.newest-receipt"));
           await(() ->
               PlanTestHooks.isReceiptShowing(pane)
-                  && !component(component(pane, ReceiptSummary.class), JButton.class)
+                  && !named(pane, "receiptRollback", JButton.class)
                       .getToolTipText()
                       .startsWith("Reading"));
           ReviewScreenshotTest.shoot("site-receipt-workspace" + suffix, theme, view, size);
