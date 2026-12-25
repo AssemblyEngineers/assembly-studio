@@ -76,7 +76,9 @@ class ReviewProvenanceTest {
       refresh();
       awaitHeldRead(earlier, compileA);
 
-      var compileB = changeOverlay(cells("extra", 4, "stone"));
+      // The stored block list has no oak leaves, which stops a plan. Stone up here floats, and not
+      // every engine holds that against a plan.
+      var compileB = changeOverlay(cells("extra", 4, "oak_leaves"));
       assertTrue(engine.diagnostics().stream().anyMatch(f -> "extra".equals(f.namedPart())));
       try (var current = replies.hold(compileB)) {
         // A refresh requested while A is held retires A before its worker can publish.

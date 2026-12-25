@@ -392,6 +392,7 @@ class PlanDirectoryInspectionTest {
     assertEquals(2, result.cells().cells().size());
     var reviewed = MutationArtifactInspection.plan(site, planId(site));
     assertTrue(reviewed.available(), reviewed.refusal());
+    assertFalse(reviewed.metadata().blocking(), "AE4091 alone leaves the plan open to Apply");
 
     // A component can hold blocks that stay as they are, which the plan writes no cell for.
     replaceCompanion(
@@ -427,8 +428,11 @@ class PlanDirectoryInspectionTest {
       assertFailure(
           site, PlanInspection.Status.MALFORMED, "Floating cells are not strictly ordered");
     }
-    replaceCompanion(site, "floating.json", "{\"components\":[[[5,2,1]],[[5,1,1]]]}");
-    assertFailure(site, PlanInspection.Status.MALFORMED, "Floating components are out of order");
+    // Each component is held to the one before it, not only to the first.
+    for (String components : List.of("[[5,2,1]],[[5,1,1]]", "[[5,1,1]],[[5,3,1]],[[5,2,1]]")) {
+      replaceCompanion(site, "floating.json", "{\"components\":[" + components + "]}");
+      assertFailure(site, PlanInspection.Status.MALFORMED, "Floating components are out of order");
+    }
     replaceCompanion(site, "floating.json", "{\"components\":[[[5,1,1],[5,2,1]],[[5,2,1]]]}");
     assertFailure(site, PlanInspection.Status.MALFORMED, "A cell floats in two components");
   }

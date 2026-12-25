@@ -21,8 +21,9 @@ import java.util.function.Consumer;
 /// Checks selected directory bytes and static relationships without establishing freshness.
 final class PlanDirectoryInspection {
   private static final int MAX_FILE_BYTES = 1_048_576;
-  // `floating.json` is not split by chunk as the cell files are. It holds every cell of everything
-  // the plan leaves in the air, so a large island that a design builds on purpose needs more room.
+  // `floating.json` is not split by chunk as the cell files are, and it lists every cell of each
+  // thing the plan leaves in the air, written by the plan or not. A small change under a large
+  // overhang can therefore make it far larger than any other plan file.
   private static final int MAX_FLOATING_BYTES = 16 * MAX_FILE_BYTES;
   private static final long MAX_TOTAL_BYTES = 67_108_864;
   private static final int MAX_ENTRIES = 10_000;

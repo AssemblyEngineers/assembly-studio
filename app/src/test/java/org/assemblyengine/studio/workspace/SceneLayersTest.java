@@ -485,6 +485,26 @@ class SceneLayersTest {
     assertEquals(1, markers(), "another plan");
   }
 
+  /// A warning such as `AE4091` is marked like a finding that stops a plan.
+  @Test
+  void aListedWarningIsMarkedAtItsCells() throws Exception {
+    var marks = ownMarks();
+    var warning =
+        new Findings.Finding(
+            "Command result",
+            "warning",
+            "AE4091",
+            "",
+            "built_in_air",
+            "Built in the air.",
+            "",
+            null,
+            reported(92).engineFinding());
+
+    SwingUtilities.invokeAndWait(() -> marks.findingsShown(List.of(warning)));
+    assertEquals(1, markers());
+  }
+
   @Test
   void aListedFindingGetsNoMarkerOfItsOwn() throws Exception {
     var marks = ownMarks();
