@@ -186,9 +186,12 @@ public final class SceneMarks {
     return madeFrom == null || drawnFrom == null || madeFrom.equals(drawnFrom);
   }
 
-  /// The plan whose cells the layer reads or draws, or null.
-  public String drawnPlan() {
-    return planLoad == null ? null : planLoad.id;
+  /// Why the 3D view has no way to what the plan `id` changes of `element`, or null when it has one
+  /// or the layer holds another plan's cells.
+  public String elementUnavailable(String id, String element) {
+    return planLoad != null && planLoad.id.equals(id)
+        ? pane.planChanges().elementUnavailable(element)
+        : null;
   }
 
   /// The plan `id`, or something other than a plan for null, was chosen. Another plan still being
