@@ -17,11 +17,11 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.documents.NewKitFile;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.kits.EngineKits;
+import org.assemblyengine.studio.kits.Kit;
 import org.assemblyengine.studio.kits.KitChanges;
 import org.assemblyengine.studio.kits.KitDocument;
 import org.assemblyengine.studio.kits.KitUses;
@@ -189,13 +189,11 @@ final class KitCommands {
 
   private record Asked(KitPanes.Target target, EngineKits.Grids grids, String section) {
     Set<String> sections() {
-      return grids.kit().sections().stream()
-          .map(Contributions.Section::name)
-          .collect(Collectors.toSet());
+      return grids.kit().sections().stream().map(Kit.Section::name).collect(Collectors.toSet());
     }
 
     /// The section the command acts on.
-    Contributions.Section chosen() {
+    Kit.Section chosen() {
       return grids.kit().sections().stream()
           .filter(each -> each.name().equals(section))
           .findFirst()
@@ -203,7 +201,7 @@ final class KitCommands {
     }
 
     Set<String> paints() {
-      return grids.kit().fills().stream().map(Contributions.Fill::id).collect(Collectors.toSet());
+      return grids.kit().fills().stream().map(Kit.Fill::id).collect(Collectors.toSet());
     }
 
     String file() {

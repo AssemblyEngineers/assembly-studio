@@ -72,7 +72,6 @@ class FakeThreadTest {
     calls.put("overlay", () -> context.overlay("o", () -> new Viewport.Overlay(List.of())));
     calls.put("profile", () -> context.profile("p", line("Deck")));
     calls.put("checkpoint store", () -> context.checkpointStore("store"));
-    calls.put("kit format", () -> context.kitFormat(null));
     calls.put("pictures", () -> context.pictures(null));
     calls.put("solve status", () -> context.publishSolveStatus(Optional.empty()));
     calls.put("cell role names", () -> context.cellRoleNames(Map.of()));

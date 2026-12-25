@@ -25,7 +25,6 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -362,8 +361,8 @@ class KitEditorTest {
     });
   }
 
-  private static Contributions.Section section(int cells, int bay) {
-    return new Contributions.Section("wall", cells, 1, bay, Collections.nCopies(cells, "stone"));
+  private static Kit.Section section(int cells, int bay) {
+    return new Kit.Section("wall", cells, 1, bay, Collections.nCopies(cells, "stone"));
   }
 
   // What the grid says of a stroke the engine gave no text for.

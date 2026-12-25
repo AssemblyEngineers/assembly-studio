@@ -14,7 +14,6 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnreadReply;
@@ -74,7 +73,7 @@ public final class KitDocument implements AutoCloseable {
     }
 
     /// `kit` with this stroke on it, or null when it no longer has what the stroke was painted on.
-    Contributions.Kit over(Contributions.Kit kit) {
+    Kit over(Kit kit) {
       var sections = new ArrayList<>(kit.sections());
       for (int at = 0; at < sections.size(); at++) {
         var each = sections.get(at);
@@ -88,8 +87,8 @@ public final class KitDocument implements AutoCloseable {
               && kit.fills().stream().noneMatch(fill -> fill.id().equals(change.to()))) return null;
           painted.set(cell.getKey(), change.to());
         }
-        sections.set(at, new Contributions.Section(section, width, height, each.bay(), painted));
-        return new Contributions.Kit(kit.fills(), sections);
+        sections.set(at, new Kit.Section(section, width, height, each.bay(), painted));
+        return new Kit(kit.fills(), sections);
       }
       return null;
     }
@@ -607,7 +606,7 @@ public final class KitDocument implements AutoCloseable {
   }
 
   /// @return whether the stroke was dealt with, which it is when the engine can't be asked at all
-  private boolean ask(String now, Contributions.Kit painted, EngineKits.Grids grids) {
+  private boolean ask(String now, Kit painted, EngineKits.Grids grids) {
     long ask = ++requests;
     CompletableFuture<KitPainting.Painted> answer;
     try {
@@ -631,7 +630,7 @@ public final class KitDocument implements AutoCloseable {
             + NOTHING);
   }
 
-  private void landed(long ask, String sent, Contributions.Kit kit, KitPainting.Painted painted) {
+  private void landed(long ask, String sent, Kit kit, KitPainting.Painted painted) {
     if (closed || asking != ask) return;
     asking = 0;
     if (!text.text().equals(sent)) {

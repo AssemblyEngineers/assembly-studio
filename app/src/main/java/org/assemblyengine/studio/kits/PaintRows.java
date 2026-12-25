@@ -18,7 +18,6 @@ import javax.swing.Icon;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.ListCellRenderer;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -35,17 +34,13 @@ final class PaintRows implements ListCellRenderer<String> {
   // Left out of the row, where it would push most blocks' own names out of sight.
   private static final String VANILLA = "minecraft:";
 
-  private final List<Contributions.Fill> fills;
+  private final List<Kit.Fill> fills;
   private final List<KitDetails.Paint> paints;
   private final KitLetters letters;
   private final boolean keys;
 
   /// @param keys whether the digit keys choose a paint, which they do not in a read-only kit
-  PaintRows(
-      List<Contributions.Fill> fills,
-      List<KitDetails.Paint> paints,
-      KitLetters letters,
-      boolean keys) {
+  PaintRows(List<Kit.Fill> fills, List<KitDetails.Paint> paints, KitLetters letters, boolean keys) {
     this.fills = fills;
     this.paints = paints;
     this.letters = letters;

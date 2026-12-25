@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Pattern;
-import org.assemblyengine.studio.api.Contributions;
 
 /// The changes a builder makes to a kit other than painting, each for [KitDocument#change], and the
 /// text of a new kit. Each says what the engine must then read, so that an edit placed wrongly is
@@ -49,7 +48,7 @@ public final class KitChanges {
     return before -> {
       if (index(before, name) >= 0) return taken(name);
       var empty = Collections.nCopies(width * height, "");
-      var added = new Contributions.Section(name, width, height, bay, empty);
+      var added = new Kit.Section(name, width, height, bay, empty);
       return rewrite(
           before,
           KitSource.newSection(before.text(), name, width, height, at.column(), at.row(), bay),
@@ -89,7 +88,7 @@ public final class KitChanges {
   /// Where the cell on the path stands in a copy of `section` of another size, or empty when that
   /// size cuts it off.
   public static Optional<KitDetails.Spot> moved(
-      Contributions.Section section, KitDetails.Spot at, int width, int height) {
+      Kit.Section section, KitDetails.Spot at, int width, int height) {
     int column = at.column() + left(section.width(), width);
     return column >= 0 && column < width && at.row() < height
         ? Optional.of(new KitDetails.Spot(column, at.row()))
@@ -110,7 +109,7 @@ public final class KitChanges {
   }
 
   /// The painted cells of `section` that a copy of this size leaves out.
-  public static long lost(Contributions.Section section, int width, int height) {
+  public static long lost(Kit.Section section, int width, int height) {
     return painted(section) - painted(resized(section, section.name(), width, height));
   }
 
@@ -176,7 +175,7 @@ public final class KitChanges {
   }
 
   private interface Sections {
-    void change(List<Contributions.Section> sections, List<KitDetails.Spot> spots);
+    void change(List<Kit.Section> sections, List<KitDetails.Spot> spots);
   }
 
   /// A change to the sections alone, whose paints and legend stay.
@@ -212,8 +211,7 @@ public final class KitChanges {
     return (to - from) / 2;
   }
 
-  private static Contributions.Section resized(
-      Contributions.Section section, String name, int width, int height) {
+  private static Kit.Section resized(Kit.Section section, String name, int width, int height) {
     int left = left(section.width(), width);
     var cells = new ArrayList<String>(width * height);
     for (int row = 0; row < height; row++)
@@ -222,16 +220,15 @@ public final class KitChanges {
         boolean had = from >= 0 && from < section.width() && row < section.height();
         cells.add(had ? section.cell(from, row) : "");
       }
-    return new Contributions.Section(name, width, height, section.bay(), cells);
+    return new Kit.Section(name, width, height, section.bay(), cells);
   }
 
-  private static long painted(Contributions.Section section) {
+  private static long painted(Kit.Section section) {
     return section.cells().stream().filter(cell -> !cell.isEmpty()).count();
   }
 
-  private static Contributions.Section renamed(Contributions.Section section, String name) {
-    return new Contributions.Section(
-        name, section.width(), section.height(), section.bay(), section.cells());
+  private static Kit.Section renamed(Kit.Section section, String name) {
+    return new Kit.Section(name, section.width(), section.height(), section.bay(), section.cells());
   }
 
   private static KitDocument.Rewrite taken(String name) {

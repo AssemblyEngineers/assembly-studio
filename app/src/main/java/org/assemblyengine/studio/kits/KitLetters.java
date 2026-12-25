@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
-import org.assemblyengine.studio.api.Contributions;
 
 /// The legend letter of each paint of a `.aekit` kit, and for a paint with none the letter painting
 /// gives it. Studio asks the engine to paint the grids and reads the legend back, so it keeps no
@@ -37,7 +36,7 @@ final class KitLetters {
   private final Runnable changed;
   private String original;
   private KitDetails details;
-  private Contributions.Kit kit;
+  private Kit kit;
   private List<String> used = List.of();
   private final Map<String, String> answers = new HashMap<>();
   // Counts the questions, so only the latest one's answers are kept.
@@ -55,7 +54,7 @@ final class KitLetters {
   }
 
   /// Follows the kit as it is now painted over `text`, which reads with `read`.
-  void follow(String text, KitDetails read, Contributions.Kit painted) {
+  void follow(String text, KitDetails read, Kit painted) {
     var now = read.unlettered(painted);
     boolean same =
         original != null
@@ -154,14 +153,13 @@ final class KitLetters {
 
   /// `kit` with `paint` in its first cell. Which cell does not matter: every other paint it uses
   /// has its letter in the text the question is about.
-  private static Contributions.Kit probe(Contributions.Kit kit, String paint) {
+  private static Kit probe(Kit kit, String paint) {
     var first = kit.sections().getFirst();
     var cells = new ArrayList<>(first.cells());
     cells.set(0, paint);
     var sections = new ArrayList<>(kit.sections());
     sections.set(
-        0,
-        new Contributions.Section(first.name(), first.width(), first.height(), first.bay(), cells));
-    return new Contributions.Kit(kit.fills(), sections);
+        0, new Kit.Section(first.name(), first.width(), first.height(), first.bay(), cells));
+    return new Kit(kit.fills(), sections);
   }
 }

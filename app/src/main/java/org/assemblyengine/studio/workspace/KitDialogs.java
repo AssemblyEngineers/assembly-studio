@@ -18,8 +18,8 @@ import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.NewKitFile;
+import org.assemblyengine.studio.kits.Kit;
 import org.assemblyengine.studio.kits.KitChanges;
 import org.assemblyengine.studio.kits.KitDetails;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -122,7 +122,7 @@ final class KitDialogs {
   /// @param at the cell of `section` on the path
   static KitForm duplicate(
       String kit,
-      Contributions.Section section,
+      Kit.Section section,
       KitDetails.Spot at,
       Set<String> names,
       Function<Copy, KitForm.Change> change,
@@ -178,8 +178,7 @@ final class KitDialogs {
 
   /// What a copy of this size leaves out, or nothing when it keeps every painted cell or can't be
   /// made.
-  private static String lostCells(
-      Contributions.Section section, KitDetails.Spot at, int width, int height) {
+  private static String lostCells(Kit.Section section, KitDetails.Spot at, int width, int height) {
     if (!aSide(width, section.width()) || !aSide(height, section.height())) return "";
     if (KitChanges.moved(section, at, width, height).isEmpty()) return "";
     long lost = KitChanges.lost(section, width, height);
