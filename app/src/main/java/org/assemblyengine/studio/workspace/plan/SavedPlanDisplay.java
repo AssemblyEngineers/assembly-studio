@@ -203,7 +203,10 @@ public final class SavedPlanDisplay {
             displayed(preferred) != null && standing.catalogUse(freshness, preferred).readWhole(),
             freshness.planVersion(selectedPlanId()),
             reads.readingPlan());
-    if (plan != null) read(plan, Opening.IN_PLACE, null);
+    if (plan == null) return;
+    // What closing the pane stopped waits for it to be opened, and so does what replaces that.
+    if (stopped != null) stopped = () -> read(plan, Opening.IN_PLACE, null);
+    else read(plan, Opening.IN_PLACE, null);
   }
 
   /// Binds the commands that choose what the Plan pane shows: the newest plan or receipt, and a

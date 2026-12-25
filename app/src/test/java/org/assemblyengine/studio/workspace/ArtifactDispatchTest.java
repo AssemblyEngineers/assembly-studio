@@ -564,6 +564,56 @@ class ArtifactDispatchTest {
   }
 
   @Test
+  void aReadStoppedForAClosedPlanPaneWaitsForItThroughLaterCatalogs() throws Exception {
+    var door = "p-0c2e89b7f47c0231";
+    var site = createSite();
+    savePlans(site);
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the plan Studio chose");
+      var details = new LinkedBlockingQueue<Runnable>();
+      var catalogs = new LinkedBlockingQueue<Runnable>();
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        standIns.detail.set(details::add);
+        standIns.catalog.set(catalogs::add);
+      });
+      // A newer plan, which Studio chooses itself.
+      copyTree(planFixture("staged", STAGED), site.resolve(".ae/plans").resolve(STAGED));
+      publish(view, catalogs);
+      var stale = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        view.paneClosed("plan");
+        stale.run();
+      });
+
+      publish(view, catalogs);
+      assertNull(details.poll(1, TimeUnit.SECONDS), "the read waits for the pane");
+      var newest = site.resolve(".ae/plans").resolve(door);
+      copyTree(planFixture("door-in-air", door), newest);
+      Files.setLastModifiedTime(
+          newest.resolve("manifest.json"),
+          FileTime.fromMillis(System.currentTimeMillis() + 60_000));
+      publish(view, catalogs);
+      assertEquals(door, onEdt(view::selectedPlanId));
+      assertNull(details.poll(1, TimeUnit.SECONDS), "so does a newer choice");
+
+      SwingUtilities.invokeAndWait(() -> view.paneOpened("plan"));
+      SwingUtilities.invokeAndWait(completedRead(details));
+      assertEquals(door, onEdt(() -> view.planPane().selectedPlanId()));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void publish(WorkspaceView view, LinkedBlockingQueue<Runnable> catalogs)
+      throws Exception {
+    SwingUtilities.invokeAndWait(view::refreshArtifacts);
+    SwingUtilities.invokeAndWait(completedRead(catalogs));
+  }
+
+  @Test
   void anElementWhoseCellsAreNotDrawnHasNoWayToThemInThreeD() throws Exception {
     var site = createSite();
     savePlans(site);
