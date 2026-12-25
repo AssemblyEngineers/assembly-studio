@@ -171,10 +171,10 @@ class PreviewHintLayoutLiveTest {
         "the open design file");
     SwingUtilities.invokeAndWait(() -> {
       view.reveal("berm");
-      var preview = view.view3dPane();
-      preview.setMode(ViewMode.PLAN);
-      preview.sliceView().setLayerY(0);
+      view.view3dPane().setMode(ViewMode.PLAN);
     });
+    awaitState(view.view3dPane()::topCutChosenForTest, "the first cut Studio picks");
+    SwingUtilities.invokeAndWait(() -> view.view3dPane().sliceView().setLayerY(0));
     awaitState(
         () ->
             "berm".equals(InspectorTestHooks.shownElement(view.elementInspector()))
