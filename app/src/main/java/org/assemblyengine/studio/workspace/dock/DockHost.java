@@ -6,6 +6,7 @@ import java.awt.KeyboardFocusManager;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.LayoutFocusTraversalPolicy;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -214,6 +215,10 @@ public interface DockHost {
   default void dockPane(String id) {
     throw new IllegalStateException(arrangeUnavailable());
   }
+
+  /// Calls `closed` on the event thread with the id of each pane that is closed, once it is gone.
+  /// Moving or maximizing a pane doesn't close it.
+  default void onPaneClosed(Consumer<String> closed) {}
 
   /// Closes the pane. It comes back with [#showPane(String)].
   default void closePane(String id) {

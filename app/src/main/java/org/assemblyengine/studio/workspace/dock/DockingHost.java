@@ -48,6 +48,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
@@ -154,6 +155,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private Timer refocusing;
   private long focusRequest;
   private Runnable arrangementChanged = () -> {};
+  private Consumer<String> paneClosed = id -> {};
   private boolean namingTabs;
 
   /// A host that has claimed the process's docking instance, or null when a live window holds it.
@@ -421,6 +423,11 @@ public final class DockingHost extends StudioPanel implements DockHost {
     if (event.getID() == DockingEvent.ID.UNDOCKED) {
       closed.remove(id);
       closed.addFirst(id);
+      SwingUtilities.invokeLater(() -> {
+        // A pane being moved is docked again by now, and a maximized one sets the others aside.
+        if (!disposed && !released && !Docking.isDocked(pane) && maximizedPane() == null)
+          paneClosed.accept(id);
+      });
     } else if (event.getID() == DockingEvent.ID.DOCKED) {
       closed.remove(id);
     }
@@ -737,6 +744,11 @@ public final class DockingHost extends StudioPanel implements DockHost {
   @Override
   public void onArrangementChanged(Runnable listener) {
     arrangementChanged = listener;
+  }
+
+  @Override
+  public void onPaneClosed(Consumer<String> listener) {
+    paneClosed = listener;
   }
 
   /// Notes the pane that holds focus, so an action chosen from a menu or the palette, which takes

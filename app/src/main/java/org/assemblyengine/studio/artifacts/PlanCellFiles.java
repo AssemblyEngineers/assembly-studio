@@ -18,24 +18,21 @@ import org.assemblyengine.studio.artifacts.PlanCells.Content;
 
 /// Reads the cells a plan changes straight from its cell files, for the 3D view.
 ///
-/// The schematic's inspection keeps every field of every cell and stops at 4,096 of them. This
-/// keeps only what drawing the change needs, the position, the block on each side and the element
-/// that owns the cell, so it can hold a plan the schematic refuses. It is still bounded: past
-/// [#MAX_CELLS] changed cells it stops reading, reports the cells it has and says it stopped, so a
-/// plan the size of a city is a partial drawing with a stated limit and not an unbounded
-/// allocation.
+/// The plan's inspection keeps every field of every cell and lists fewer of them. This keeps only
+/// what drawing the change needs, the position, the block on each side and the element that owns
+/// the cell, so it can hold a plan the schematic refuses. It is still bounded: past [#MAX_CELLS]
+/// changed cells it stops reading, reports the cells it has and says it stopped, so a plan the size
+/// of a city is a partial drawing with a stated limit and not an unbounded allocation.
 ///
-/// Each file goes through the same byte limits, canonical JSON check and schema as the inspection
-/// does, and a file that fails any of them fails the read as a whole, since a plan with a bad file
-/// is not one whose cells can be trusted. Like that inspection it does not check fingerprints or
-/// freshness, and a symbolic link is refused. Blocking I/O: a caller runs it off the event thread.
+/// Each file goes through the same limits, canonical JSON check and schema as the inspection does,
+/// a cell at a time, and a file that fails any of them fails the read as a whole, since a plan with
+/// a bad file is not one whose cells can be trusted. It does not check fingerprints or freshness,
+/// and a symbolic link is refused. Blocking I/O: a caller runs it off the event thread, and can
+/// stop it by interrupting the thread.
 public final class PlanCellFiles {
   /// The most changed cells one read keeps. Cells that hold the same block share one record of it,
   /// so this keeps the layer to a few tens of megabytes of heap and under 100 MiB of mesh.
   public static final int MAX_CELLS = 250_000;
-
-  private static final int MAX_FILE_BYTES = 1_048_576;
-  private static final int MAX_FILES = 10_000;
 
   private static final Set<String> AIR =
       Set.of("minecraft:air", "minecraft:cave_air", "minecraft:void_air");
@@ -121,6 +118,10 @@ public final class PlanCellFiles {
   }
 
   static Result read(Path directory, int limit) {
+    return read(directory, limit, PlanLimits.DEFAULT);
+  }
+
+  static Result read(Path directory, int limit, PlanLimits limits) {
     Path cells = directory.resolve("cells");
     if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(cells))
       return unavailable("The plan’s cell files are behind a symbolic link.");
@@ -131,12 +132,12 @@ public final class PlanCellFiles {
     }
     var files = new TreeSet<String>();
     try {
-      String refusal = collectCellFiles(cells, files);
+      String refusal = collectCellFiles(cells, files, limits.files());
       if (refusal != null) return unavailable(refusal);
     } catch (IOException | SecurityException | DirectoryIteratorException failure) {
       return unreadable("Listing the plan’s cell files", failure);
     }
-    return readFiles(cells, files, limit);
+    return readFiles(cells, files, limit, limits);
   }
 
   private static Result withoutCellDirectory(Path directory) {
@@ -150,10 +151,11 @@ public final class PlanCellFiles {
   }
 
   /// Returns the first layout refusal. The caller reads the collected files only on success.
-  private static String collectCellFiles(Path cells, SortedSet<String> files) throws IOException {
+  private static String collectCellFiles(Path cells, SortedSet<String> files, int maximum)
+      throws IOException {
     try (var children = Files.newDirectoryStream(cells)) {
       for (Path child : children) {
-        if (files.size() >= MAX_FILES)
+        if (files.size() >= maximum)
           return "This plan has more cell files than the 3D preview can load.";
         // A folder with no file in it is passed over, as the plan's inspection passes over it.
         if (!Files.isSymbolicLink(child)
@@ -169,11 +171,13 @@ public final class PlanCellFiles {
     return null;
   }
 
-  private static Result readFiles(Path cells, SortedSet<String> files, int limit) {
+  private static Result readFiles(
+      Path cells, SortedSet<String> files, int limit, PlanLimits limits) {
     var preview = new PreviewCells(limit);
+    long total = 0;
     try {
       for (String name : files) {
-        preview.addFile(parse(cells.resolve(name), name));
+        total += preview.addFile(cells.resolve(name), "cells/" + name, total, limits);
         if (!preview.reading()) break;
       }
     } catch (ArtifactJson.LimitException
@@ -209,16 +213,39 @@ public final class PlanCellFiles {
       return progress == Progress.READING;
     }
 
-    void addFile(List<?> cells) {
-      for (Object item : cells) {
-        var cell = (Map<?, ?>) item;
-        switch ((String) cell.get("kind")) {
-          case "confirm" -> confirmed++;
-          case "conflict" -> conflicts++;
-          case "write", "clear" -> addChange(cell);
-          default -> throw new IllegalStateException("Unvalidated cell kind");
-        }
-        if (!reading()) return;
+    /// Reads one cell file, checking all of it, and returns its length. `before` is the bytes of
+    /// the files read so far.
+    long addFile(Path file, String name, long before, PlanLimits limits) throws IOException {
+      long size = Files.size(file);
+      if (size > limits.planBytes() - before)
+        throw PlanLimits.tooLarge(
+            "%s (%,d bytes) takes it past %,d bytes, the most Studio reads of one plan.",
+            name, size, limits.planBytes());
+      try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+        var stream =
+            new PlanJsonStream(
+                input, null, name, limits.planBytes() - before, limits.documentBytes());
+        int count = stream.array(() -> add(stream.value()));
+        stream.end();
+        PlanCellsSchema.require(count > 0);
+        return stream.length();
+      } catch (PlanJsonStream.Mismatch unexpected) {
+        // Reading it whole says what is wrong with it.
+        var text = ArtifactJson.decode(limits.document(file, name), limits.documentBytes());
+        PlanCellsSchema.validate(ArtifactJson.parse(text));
+        throw new IllegalArgumentException("Invalid plan cells");
+      }
+    }
+
+    private void add(Object value) {
+      PlanCellsSchema.validateCell(value);
+      if (!reading()) return;
+      var cell = (Map<?, ?>) value;
+      switch ((String) cell.get("kind")) {
+        case "confirm" -> confirmed++;
+        case "conflict" -> conflicts++;
+        case "write", "clear" -> addChange(cell);
+        default -> throw new IllegalStateException("Unvalidated cell kind");
       }
     }
 
@@ -268,17 +295,5 @@ public final class PlanCellFiles {
       return new Result(
           Status.AVAILABLE, "", changes, progress == Progress.TRUNCATED, confirmed, conflicts);
     }
-  }
-
-  private static List<?> parse(Path file, String name) throws IOException {
-    byte[] bytes;
-    try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-      bytes = input.readNBytes(MAX_FILE_BYTES + 1);
-    }
-    if (bytes.length > MAX_FILE_BYTES)
-      throw new ArtifactJson.LimitException("Cell file " + name + " exceeds the byte limit");
-    Object value = ArtifactJson.parse(ArtifactJson.decode(bytes));
-    PlanCellsSchema.validate(value);
-    return (List<?>) value;
   }
 }

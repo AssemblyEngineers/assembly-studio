@@ -17,6 +17,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
@@ -181,6 +182,66 @@ class PlanLayerTest {
       var state = load(layer, new PlanLayer.Loaded(List.of(add(0, 0, 0)), true, true, null));
 
       assertTrue(state.truncated());
+    }
+  }
+
+  @Test
+  void aReadThatAnotherRequestSupersedesIsInterrupted() throws Exception {
+    try (var layer = layer()) {
+      var started = new CountDownLatch(1);
+      var interrupted = new CountDownLatch(1);
+      layer.load(
+          "p-slow",
+          () -> {
+            started.countDown();
+            try {
+              Thread.sleep(30_000);
+            } catch (InterruptedException stopped) {
+              interrupted.countDown();
+              // Left set, as a reader that only reports the failure leaves it.
+              Thread.currentThread().interrupt();
+            }
+            return loaded(add(9, 0, 0));
+          });
+      assertTrue(started.await(5, TimeUnit.SECONDS));
+
+      var carried = new AtomicBoolean(true);
+      layer.load(
+          "p-next",
+          () -> {
+            carried.set(Thread.currentThread().isInterrupted());
+            return loaded(add(0, 0, 0));
+          });
+
+      assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+      await(() -> layer.state() != null);
+      assertEquals("p-next", layer.state().plan());
+      assertFalse(carried.get(), "the next read starts uninterrupted");
+    }
+  }
+
+  @Test
+  void clearingInterruptsARead() throws Exception {
+    try (var layer = layer()) {
+      var started = new CountDownLatch(1);
+      var interrupted = new CountDownLatch(1);
+      layer.load(
+          "p-slow",
+          () -> {
+            started.countDown();
+            try {
+              Thread.sleep(30_000);
+            } catch (InterruptedException stopped) {
+              interrupted.countDown();
+            }
+            return loaded(add(9, 0, 0));
+          });
+      assertTrue(started.await(5, TimeUnit.SECONDS));
+
+      layer.clear();
+
+      assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+      assertNull(layer.state());
     }
   }
 

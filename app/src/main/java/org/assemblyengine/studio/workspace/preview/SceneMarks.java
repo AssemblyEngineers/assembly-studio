@@ -186,6 +186,14 @@ public final class SceneMarks {
     return madeFrom == null || drawnFrom == null || madeFrom.equals(drawnFrom);
   }
 
+  /// The plan `id`, or something other than a plan for null, was chosen. Another plan still being
+  /// read for the layer is left, which stops the read. One already drawn stays until it is
+  /// replaced.
+  public void chosen(String id) {
+    var open = planLoad;
+    if (open != null && !open.id.equals(id) && plan.state() == null) clearPlan();
+  }
+
   /// Draws no plan, as when none is selected.
   public void clearPlan() {
     if (closed) return;
@@ -408,24 +416,28 @@ public final class SceneMarks {
 
   private static String planCaption(PlanLayer.State state) {
     boolean nothing = state.extent() == null && !state.truncated();
-    var text =
-        nothing ? "This plan changes no cells." : "Plan " + state.plan() + ": " + counts(state);
-    if (!nothing && !state.worldIsBefore())
-      text += " It was made from another world snapshot, so Before shows the blocks it recorded.";
+    if (nothing) return "This plan changes no cells.";
+    var text = "Plan " + state.plan() + ": ";
+    // Counts of the cells that were read are not the plan's, so they are said to be of those.
     if (state.truncated())
-      return text
-          + " Showing the first "
-          + String.format(Locale.ROOT, "%,d", PlanCellFiles.MAX_CELLS)
-          + " changed cells; the plan has more.";
+      text +=
+          String.format(
+              Locale.ROOT,
+              "only the first %,d changed cells are drawn, and the plan has more. Of those drawn: ",
+              state.added() + state.replaced() + state.removed());
+    text += counts(state);
+    if (!state.worldIsBefore())
+      text += " It was made from another world snapshot, so Before shows the blocks it recorded.";
     return state.drawnInFull() ? text : text + " Some changed cells are not drawn.";
   }
 
   /// How many cells the plan changes in each way, leaving out the ways it changes none.
   private static String counts(PlanLayer.State state) {
     var counts = new ArrayList<String>();
-    if (state.added() > 0) counts.add(state.added() + " added");
-    if (state.replaced() > 0) counts.add(state.replaced() + " replaced");
-    if (state.removed() > 0) counts.add(state.removed() + " removed");
+    if (state.added() > 0) counts.add(String.format(Locale.ROOT, "%,d added", state.added()));
+    if (state.replaced() > 0)
+      counts.add(String.format(Locale.ROOT, "%,d replaced", state.replaced()));
+    if (state.removed() > 0) counts.add(String.format(Locale.ROOT, "%,d removed", state.removed()));
     return String.join(", ", counts) + ".";
   }
 
