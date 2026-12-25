@@ -922,16 +922,53 @@ class MutationReviewTest {
   }
 
   private static boolean beyond(Path[] fixture, int entries, long bytes) throws Exception {
+    return beyond(fixture, PLAN, new MutationReview.Limits(entries, 128, bytes));
+  }
+
+  private static boolean beyond(Path[] fixture, String plan, MutationReview.Limits limits)
+      throws Exception {
     return MutationReview.capture(
             MutationReview.Mode.APPLY,
             fixture[1],
             fixture[0],
             fixture[2],
             "sandbox",
-            PLAN,
+            plan,
             new Engine(fixture[1]),
-            new MutationReview.Limits(entries, 128, bytes))
+            limits)
         .rollbackBeyondLimits();
+  }
+
+  @Test
+  void countsARecordForEachStageOfAStagedApply() throws Exception {
+    var fixture = applySite();
+    Path site = fixture[0];
+    copyTree(
+        Path.of("src/test/resources/contracts/plan-directory/staged/.ae/plans"),
+        site.resolve(".ae/plans"));
+    String plan = "p-e97e74ba688be2ce";
+    long bytes = MutationReview.LIMITS.bytes();
+    int entries = MutationReview.LIMITS.entries();
+
+    // Three stages, so three records on a site with none.
+    assertTrue(beyond(fixture, plan, new MutationReview.Limits(entries, 128, bytes, 2)));
+    assertFalse(beyond(fixture, plan, new MutationReview.Limits(entries, 128, bytes, 3)));
+    int checked = 1;
+    while (!reviews(fixture, plan, new MutationReview.Limits(checked, 128, bytes))) checked++;
+    int fewest = checked;
+    while (beyond(fixture, plan, new MutationReview.Limits(fewest, 128, bytes))) fewest++;
+    // Each of the three is a folder of three files.
+    assertEquals(checked + 12, fewest);
+  }
+
+  private static boolean reviews(Path[] fixture, String plan, MutationReview.Limits limits)
+      throws Exception {
+    try {
+      beyond(fixture, plan, limits);
+      return true;
+    } catch (MutationReview.ReviewException past) {
+      return false;
+    }
   }
 
   @Test

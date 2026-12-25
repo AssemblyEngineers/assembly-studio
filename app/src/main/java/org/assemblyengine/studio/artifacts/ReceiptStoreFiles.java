@@ -13,7 +13,6 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status;
 
 /// Discovers the store and the files of each record.
 final class ReceiptStoreFiles {
-  private static final int MAX_ENTRIES = 10_000;
   private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
   private static final Set<String> ENTRY_NAMES =
       Set.of("receipt.json", "request.json", "review.json");
@@ -42,7 +41,7 @@ final class ReceiptStoreFiles {
     var directories = new TreeMap<String, Path>();
     try (var entries = Files.newDirectoryStream(store)) {
       for (Path entry : entries) {
-        if (directories.size() >= MAX_ENTRIES)
+        if (directories.size() >= ReceiptStoreInspection.MAX_RECORDS)
           throw new Failure(Status.REFUSED, "Receipts folder exceeds entry limit");
         String id = entry.getFileName().toString();
         if (Files.isSymbolicLink(entry))

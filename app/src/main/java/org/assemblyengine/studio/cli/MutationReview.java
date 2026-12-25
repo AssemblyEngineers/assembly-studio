@@ -39,8 +39,13 @@ public final class MutationReview {
   private static final List<String> CONTENT_NAMED =
       List.of(".ae/snapshots", ".ae/manifests", ".ae/registry", ".ae/components", ".ae/libraries");
 
-  /// How much of the site a review may check: files and folders, folder depth and bytes.
-  record Limits(int entries, int depth, long bytes) {}
+  /// How much of the site a review may check: files and folders, folder depth and bytes. And how
+  /// many records of applied changes Studio reads.
+  record Limits(int entries, int depth, long bytes, int records) {
+    Limits(int entries, int depth, long bytes) {
+      this(entries, depth, bytes, ReceiptStoreInspection.MAX_RECORDS);
+    }
+  }
 
   public enum Mode {
     APPLY,
@@ -354,22 +359,26 @@ public final class MutationReview {
         captured.snapshot,
         artifacts,
         limits,
-        plan != null && rollbackBeyondLimits(site, plan, captured, limits));
+        plan != null && rollbackBeyondLimits(site, plan, artifacts, captured, limits));
   }
 
   /// Whether the site would be past what Studio checks once this apply is recorded, so that Studio
-  /// could not offer to roll it back. A rollback's review reads no plan, and the apply adds its
-  /// record and what the ownership index gains, each about the size of the plan's files at most.
+  /// could not offer to roll it back. A rollback's review reads no plan, and the apply adds a
+  /// record for each of its stages and what the ownership index gains, each about the size of the
+  /// plan's files at most in all.
   public boolean rollbackBeyondLimits() {
     return rollbackBeyondLimits;
   }
 
   private static boolean rollbackBeyondLimits(
-      Path site, String plan, Captured captured, Limits limits) throws ReviewException {
+      Path site, String plan, Artifacts artifacts, Captured captured, Limits limits)
+      throws ReviewException {
     try {
       long planBytes = size(site.resolve(".ae/plans").resolve(plan));
+      int records = Math.max(1, artifacts.plan().stageUnits().size());
       // A record is a folder of three files.
-      return captured.snapshot.site.size() + 4 > limits.entries()
+      return artifacts.store().receipts().size() + records > limits.records()
+          || captured.snapshot.site.size() + 4L * records > limits.entries()
           || captured.bytes + planBytes > limits.bytes()
           || size(site.resolve("index")) + planBytes > RecordLimits.DEFAULT.indexBytes();
     } catch (IOException | SecurityException | DirectoryIteratorException e) {

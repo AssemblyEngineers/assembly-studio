@@ -29,6 +29,9 @@ import java.util.stream.Collectors;
 
 /// Inspects recorded store relationships, not the index, server, or world.
 public final class ReceiptStoreInspection {
+  /// The most records of a site that Studio reads.
+  public static final int MAX_RECORDS = 10_000;
+
   public enum Status {
     ABSENT,
     RECORDED,
