@@ -174,7 +174,14 @@ class ElementRenameWorkflowTest {
 
   @Test
   void aReplacementAtTheSameLocationCannotUseTheDraftConfirmation() throws Exception {
-    SwingUtilities.invokeAndWait(this::draftRename);
+    awaitState(
+        () -> {
+          if (view.unavailableReason(ACTION) != null) return false;
+          draftRename();
+          return true;
+        },
+        "Rename to be available",
+        30);
     var original = lsp.retainedTarget("grade").orElseThrow();
     // Keep the name, kind and declaration span identical to the original.
     var replacement = Files.readString(design).replace("level = -60", "level = -59");
@@ -254,14 +261,20 @@ class ElementRenameWorkflowTest {
 
   private Runnable submitWhileOpening() throws Exception {
     var delivery = new CompletableFuture<Runnable>();
-    SwingUtilities.invokeAndWait(() -> {
-      assertTrue(view.editorPanel().openDesignText(DESIGN).isEmpty());
-      EditorTestHooks.diagnosticDelivery(view.editorPanel(), delivery::complete);
-      draftRename();
-      prompt.primaryButton().doClick();
-      assertFalse(draft().isEditable());
-      assertFalse(prompt.dismissed());
-    });
+    // Rename does nothing while it is unavailable, so it runs in the event that finds it available.
+    awaitState(
+        () -> {
+          if (view.unavailableReason(ACTION) != null) return false;
+          assertTrue(view.editorPanel().openDesignText(DESIGN).isEmpty());
+          EditorTestHooks.diagnosticDelivery(view.editorPanel(), delivery::complete);
+          draftRename();
+          prompt.primaryButton().doClick();
+          assertFalse(draft().isEditable());
+          assertFalse(prompt.dismissed());
+          return true;
+        },
+        "Rename to be available",
+        30);
     return delivery.get(10, TimeUnit.SECONDS);
   }
 
