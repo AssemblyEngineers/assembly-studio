@@ -102,6 +102,8 @@ public final class ToolSession implements AutoCloseable {
   private Point pendingLevelPick;
   private Phase phase = Phase.IDLE;
   private ToolClient.ToolInfo tool;
+  // Whether the tool opened an existing element and has taken no pick since.
+  private boolean asOpened;
   private final DrawingDraft drawingDraft = new DrawingDraft(this::draftKind);
   // A drawing the host writes, or null for a worker tool or none.
   private HostDrawing hostDrawing;
@@ -536,6 +538,19 @@ public final class ToolSession implements AutoCloseable {
   public ToolClient.Placement placement() {
     if (hostDraft() != null) return hostDraft().placement();
     return tool == null ? null : tool.gesture().orElse(null);
+  }
+
+  /// Whether the tool cannot be finished without its drawing. Finish, station pointing, the drawing
+  /// prompt and the drawing keys ask this, while [#placement] says whether it takes points at all.
+  /// A tool with a pick has a second form, which needs no drawing once a pick holds an element. An
+  /// existing element needs none until a pick is taken for it: the engine starts every session with
+  /// its picks empty, so they cannot say which form the element is in. A drawing that was started
+  /// is always needed.
+  public boolean needsDrawing() {
+    requireEdt();
+    if (placement() == null) return false;
+    if (hostDraft() != null || !drawing().isEmpty() || tool.picks().isEmpty()) return true;
+    return !asOpened && picks().stream().allMatch(pick -> pick.elements().isEmpty());
   }
 
   private void submitLevelPick(Point point, Contributions.ReachableLevels range) {
@@ -983,14 +998,19 @@ public final class ToolSession implements AutoCloseable {
 
   private String commitUnavailable() {
     if (footprintLevelStep() && checkingLevelRange()) return "Wait for the level check to finish.";
-    if (placement() != null && drawing().size() < placement().min()) {
-      int minimum = placement().min();
-      return minimum == 1 ? "Place a point first." : "Place at least " + minimum + " points first.";
-    }
+    if (needsDrawing() && drawing().size() < placement().min()) return missingPoints();
     if (footprintLevelStep() && levelValue() == null) {
       return "No ground is loaded at the centre of this footprint.";
     }
     return unavailableReason("move");
+  }
+
+  private String missingPoints() {
+    int minimum = placement().min();
+    String points = minimum == 1 ? "Place a point" : "Place at least " + minimum + " points";
+    // Once a point is placed, only the drawing can finish the tool.
+    boolean eitherWay = drawing().isEmpty() && tool != null && !tool.picks().isEmpty();
+    return points + (eitherWay ? " or pick an element first." : " first.");
   }
 
   /// Checks the applied drawing. The workspace checks any unsubmitted input first.
@@ -1000,7 +1020,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private String drawingCommitError() {
-    if (placement() instanceof ToolClient.Box) {
+    if (needsDrawing() && placement() instanceof ToolClient.Box) {
       String reason = drawingDraft.finishError();
       if (reason != null) return reason;
     }
@@ -1020,7 +1040,7 @@ public final class ToolSession implements AutoCloseable {
       say("Open the design file before starting a tool.");
       return;
     }
-    long owner = start(info, target.path(), text);
+    long owner = start(info, target.path(), text, true);
     if (!ownsWorker(owner)) return;
     var client = new ToolClient(pinned(link.generation()));
     Runnable restart = () -> begin(info, target, true);
@@ -1080,7 +1100,7 @@ public final class ToolSession implements AutoCloseable {
       say("Open the design file before starting a tool.");
       return;
     }
-    long owner = start(info, path, text);
+    long owner = start(info, path, text, false);
     if (!ownsWorker(owner)) return;
     var client = new ToolClient(pinned(link.generation()));
     Runnable restart = () -> scratch(info, path, kind, name, null);
@@ -1097,11 +1117,12 @@ public final class ToolSession implements AutoCloseable {
         true);
   }
 
-  private long start(ToolClient.ToolInfo info, String file, String text) {
+  private long start(ToolClient.ToolInfo info, String file, String text, boolean existing) {
     long owner = ++ownership;
     link.rebind(channel.generation());
     hostDrawing = null;
     tool = info;
+    asOpened = existing;
     path = file;
     baseline = text;
     phase = Phase.STARTING;
@@ -1268,9 +1289,15 @@ public final class ToolSession implements AutoCloseable {
         worker,
         worker.pick(name, elements),
         failure -> pickRefusal(name, kinds, failure),
-        new Effects(worker::outdateRanges, worker::outdateRanges),
+        new Effects(() -> picked(worker), () -> picked(worker)),
         accepted,
         null);
+  }
+
+  // The tool has, or may have, the new selection, so the element is no longer as it was opened.
+  private void picked(LiveToolSession worker) {
+    worker.outdateRanges();
+    asOpened = false;
   }
 
   private static String pickRefusal(String pick, List<String> kinds, Throwable failure) {
@@ -1350,6 +1377,8 @@ public final class ToolSession implements AutoCloseable {
     if (!ownsWorker(worker)) return;
     notice = null;
     message = "";
+    // A refusal from an earlier selection must not greet the drawing when the pick is cleared.
+    if (drawing().isEmpty() && !tool.picks().isEmpty()) drawingDraft.clearError();
     changed();
     request.whenCompleteAsync(
         (state, failure) -> {
@@ -1403,7 +1432,7 @@ public final class ToolSession implements AutoCloseable {
       commitHostDraft();
       return;
     }
-    if (placement() != null) {
+    if (needsDrawing()) {
       if (flushMoves(live())) finishDrawing(false);
       return;
     }

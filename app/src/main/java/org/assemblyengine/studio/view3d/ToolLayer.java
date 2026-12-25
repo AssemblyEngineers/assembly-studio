@@ -199,7 +199,7 @@ public final class ToolLayer {
     updatePathDraft();
     stations.sync();
     if (!session.adjustableHeight()) trackingHeight = false;
-    if (session.placement() == null || session.drawing().isEmpty() && session.busy()) {
+    if (!takesPoints() || session.drawing().isEmpty() && session.busy()) {
       sampledCorner = sampledOpposite = terrainLevel = null;
       hover = null;
       measurementPointer = false;
@@ -207,7 +207,7 @@ public final class ToolLayer {
     }
     seedDrawingPointer(top);
     refreshPrompt();
-    pane.drawing(session.placement() != null);
+    pane.drawing(takesPoints());
     top.repaint();
     pane.refreshHandleTraversal();
     pane.repaint();
@@ -260,10 +260,7 @@ public final class ToolLayer {
 
   /// A newly armed tool needs a snap point even when the pointer has not moved.
   private void seedDrawingPointer(SchematicView top) {
-    if (session.placement() == null
-        || hover != null
-        || !session.drawing().isEmpty()
-        || session.busy()) return;
+    if (!takesPoints() || hover != null || !session.drawing().isEmpty() || session.busy()) return;
     boolean slice = pane.mode() == ViewMode.PLAN || pane.mode() == ViewMode.ELEVATION;
     var component = slice ? top : pane;
     var mouse = component.isShowing() ? component.getMousePosition() : null;
@@ -343,7 +340,7 @@ public final class ToolLayer {
                     switch (id) {
                       case "measurement.accept" -> measurement.active();
                       case "measurement.back", "measurement.cancel" ->
-                          measurement.state().visible() || session.placement() != null;
+                          measurement.state().visible() || session.needsDrawing();
                       default -> measurement.state().visible();
                     };
                 if (drawingAction || fallback == null) action.run();
@@ -549,6 +546,19 @@ public final class ToolLayer {
     if (pickOpen) stations.interrupt();
     prompt.picking(editor);
     drawingInputChanged();
+    showWhoTakesClicks();
+  }
+
+  /// Whether a click or a typed point adds to the drawing. An open pick editor and the station
+  /// steps take the view while they last.
+  private boolean takesPoints() {
+    return session.placement() != null && !pickOpen && !stations.running();
+  }
+
+  // The pick editor and the station steps also start and end without a change of the session.
+  private void showWhoTakesClicks() {
+    if (!takesPoints() && hover != null) clearDrawingPointer();
+    pane.drawing(takesPoints());
   }
 
   public void title(String title) {
@@ -789,10 +799,7 @@ public final class ToolLayer {
   }
 
   private boolean acceptsPlacementInput(MouseEvent event) {
-    return session.placement() != null
-        && !session.busy()
-        && !externalJobs.getAsBoolean()
-        && !event.isAltDown();
+    return takesPoints() && !session.busy() && !externalJobs.getAsBoolean() && !event.isAltDown();
   }
 
   private boolean overDrawingCanvas(MouseEvent event) {
@@ -1439,7 +1446,7 @@ public final class ToolLayer {
       showHoveredHandle(-1);
       return false;
     }
-    if (session.placement() != null) return placementMouse(event, false);
+    if (takesPoints()) return placementMouse(event, false);
     if (event.getID() == MouseEvent.MOUSE_EXITED) {
       showHoveredHandle(-1);
       if (answersClicks()) stations.pointAt(OptionalLong.empty());
@@ -1464,7 +1471,7 @@ public final class ToolLayer {
 
   // The pick editor and an element pick for a setting own the pointer while they are open.
   private boolean answersClicks() {
-    return !pickOpen && !pane.isPickingElement() && session.placement() == null;
+    return !pickOpen && !pane.isPickingElement() && !session.needsDrawing();
   }
 
   /// Takes a click in the 3D view that sets a station or picks the tool's element, before it
@@ -1534,6 +1541,7 @@ public final class ToolLayer {
   }
 
   private void stationsChanged() {
+    showWhoTakesClicks();
     drawingInputChanged();
     pane.repaint();
     pane.sliceView().repaint();
