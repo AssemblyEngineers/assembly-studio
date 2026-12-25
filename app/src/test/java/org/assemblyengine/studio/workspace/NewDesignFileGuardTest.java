@@ -153,6 +153,10 @@ class NewDesignFileGuardTest {
     assertFalse(ui(() -> view.proposals().agentOwnsDisk()), "the agent has finished writing");
 
     assertEquals(REVIEW, ui(() -> view.unavailableReason(ID)));
+    // The editor may still be taking up the agent's file, which it says first.
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+    while ("Wait for the current design edit to finish.".equals(renameUnavailableReason())
+        && System.nanoTime() < deadline) Thread.sleep(20);
     assertEquals("Finish the open review before renaming an element.", renameUnavailableReason());
     assertEquals(
         "Finish the open review before editing shapes.",
