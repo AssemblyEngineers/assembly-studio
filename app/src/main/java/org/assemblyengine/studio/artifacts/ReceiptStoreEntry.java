@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -42,11 +43,19 @@ record ReceiptStoreEntry(
         if (!past.getMessage().startsWith(RecordLimits.TOO_LARGE)) throw past;
         tooLarge = past.getMessage();
         kept = null;
+      } catch (IOException failure) {
+        throw unreadable(id, "request.json", failure);
       }
     }
     String dimension = (String) receipt.get("dimension");
     if (request != null) dimension = request.dimension();
-    else if (tooLarge != null) dimension = RecordReader.dimension(file, limits);
+    else if (tooLarge != null) {
+      try {
+        dimension = RecordReader.dimension(file, limits);
+      } catch (IOException failure) {
+        throw unreadable(id, "request.json", failure);
+      }
+    }
     Optional<String> indexAfter =
         receipt.get("index") instanceof Map<?, ?> index
             ? Optional.of((String) index.get("after"))
@@ -80,7 +89,19 @@ record ReceiptStoreEntry(
       throw new Failure(Status.REFUSED, id + ": " + past.getMessage());
     } catch (RecordReader.Malformed wrong) {
       throw malformed(wrong.getMessage());
+    } catch (IOException failure) {
+      throw unreadable(id, "receipt.json", failure);
     }
+  }
+
+  /// A file of a record that could not be read, named with the record. What the file says, a limit
+  /// and a stopped read are thrown on as they are.
+  private static Failure unreadable(String id, String file, IOException failure)
+      throws IOException {
+    if (failure instanceof InterruptedIOException
+        || failure instanceof ArtifactJson.LimitException
+        || RecordReader.wrongContent(failure)) throw failure;
+    return new Failure(Status.UNREADABLE, id + ": Studio can’t read its " + file);
   }
 
   private static Path requestFile(String id, Map<?, ?> receipt, Path file) throws Failure {
@@ -191,7 +212,11 @@ record ReceiptStoreEntry(
 
     /// Reads the file again, refusing one that is no longer what was checked.
     void cells(RecordReader.Cells cells) throws IOException, Failure {
-      readRequest(file, limits, cells, fingerprint);
+      try {
+        readRequest(file, limits, cells, fingerprint);
+      } catch (IOException failure) {
+        throw unreadable(file.getParent().getFileName().toString(), "request.json", failure);
+      }
     }
 
     RecordedCells recordedCells() throws IOException, Failure {

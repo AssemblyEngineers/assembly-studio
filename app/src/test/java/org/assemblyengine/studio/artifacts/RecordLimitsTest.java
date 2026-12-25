@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -223,6 +224,23 @@ class RecordLimitsTest {
     Path request = temp.resolve("receipts/" + RecordFixtures.id(sequence) + "/request.json");
     RecordReader.request(request, DEFAULT, cells);
     return cells;
+  }
+
+  @Test
+  void aFileThatCannotBeOpenedNamesItsRecordAndStillBlocksRollback() throws IOException {
+    for (String name : List.of("receipt.json", "request.json")) {
+      Path file = file(name);
+      var permissions = Files.getPosixFilePermissions(file);
+      try {
+        Files.setPosixFilePermissions(file, Set.of());
+        var store = ReceiptStoreInspection.inspect(temp);
+        assertEquals(ReceiptStoreInspection.Status.UNREADABLE, store.status());
+        assertEquals("r-000000000001: Studio can’t read its " + name, store.reason());
+        assertNotNull(store.rollbackStoreProblem());
+      } finally {
+        Files.setPosixFilePermissions(file, permissions);
+      }
+    }
   }
 
   @Test
