@@ -221,10 +221,6 @@ final class WorkspaceClosing implements AutoCloseable {
 
   private void finishSavedClose(CloseRequest request) {
     if (request.finished) return;
-    if (newDesignEdits()) {
-      request.finish(null);
-      return;
-    }
     // The last save can publish before its worker exits. Recheck the decision once the worker has
     // finished, since the editor stays live throughout a save.
     var savedState = capture();
