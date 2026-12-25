@@ -1017,6 +1017,9 @@ public final class DrawingPrompt extends StudioPanel {
                     ? "Click the ground or type X and Z."
                     : "Click a corner or type X, Y, and Z."
                 : "Move the pointer or type a size.";
+    var draft = session.hostDraft();
+    if (firstCorner && draft != null && !draft.instructions().isEmpty())
+      directions += " " + draft.instructions();
     return new BoxInstructions(heading, directions, "");
   }
 
