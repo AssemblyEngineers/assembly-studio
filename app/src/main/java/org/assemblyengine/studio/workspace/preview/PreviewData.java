@@ -47,6 +47,7 @@ public final class PreviewData {
   private boolean planAvailable;
   // The plan has more cells than are listed for Top and Side.
   private boolean planUnlisted;
+  private boolean planChangesBlocks;
   private String planReason = "";
   private String planProvenance = "";
   // This inspection changes with the published slice cells, independently of the plan selection.
@@ -223,19 +224,22 @@ public final class PreviewData {
             && result.cells().status() == PlanCells.Status.AVAILABLE
             && sliderRangesFit(result.cells().cells());
     planUnlisted = read && result.cells().status() == PlanCells.Status.LIMIT_EXCEEDED;
-    planReason =
-        planAvailable
-            ? result.cells().cells().isEmpty() ? "This plan contains no cells." : ""
-            : result.status() != PlanInspection.Status.UNVERIFIED
-                ? result.reason()
-                : !identity
-                    ? "The saved files belong to a different plan."
-                    : result.cells().status() != PlanCells.Status.AVAILABLE
-                        ? result.cells().reason()
-                        : "This plan spans more coordinates than Top and Side can show.";
+    var tally = result.cells().tally();
+    planChangesBlocks = tally != null && tally.writes() + tally.clears() > 0;
+    planReason = reason(result, identity, planAvailable);
     displayedPlan = inspected;
     planListener.accept(planAvailable ? result.cells().cells() : List.of());
     changed.run();
+  }
+
+  /// Why Top and Side show no cells of the plan, or what they say of one with none.
+  private static String reason(PlanInspection.Result result, boolean identity, boolean available) {
+    if (available) return result.cells().cells().isEmpty() ? "This plan contains no cells." : "";
+    if (result.status() != PlanInspection.Status.UNVERIFIED) return result.reason();
+    if (!identity) return "The saved files belong to a different plan.";
+    return result.cells().status() != PlanCells.Status.AVAILABLE
+        ? result.cells().reason()
+        : "This plan spans more coordinates than Top and Side can show.";
   }
 
   private static boolean sliderRangesFit(List<PlanCells.Cell> cells) {
@@ -317,6 +321,11 @@ public final class PreviewData {
   /// Whether the plan shown has too many cells for Top and Side, which only the 3D view then draws.
   public boolean isPlanUnlisted() {
     return isPlanShowing() && planUnlisted;
+  }
+
+  /// Whether the plan last shown writes or clears any cell.
+  public boolean changesBlocks() {
+    return planChangesBlocks;
   }
 
   public String planReason() {
