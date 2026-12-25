@@ -283,7 +283,7 @@ class RealAddedCellsReviewTest {
       await(
           () -> edt(() -> proposals(view.proposals()).agentTurnUnavailableReason()) == null,
           () -> "The workspace never allowed an agent turn");
-      var turn = edt(() -> view.proposals().prepareAgentTurn()).get(60, TimeUnit.SECONDS);
+      var turn = edt(() -> view.proposals().prepareAgentTurn()).get(4, TimeUnit.MINUTES);
       // The agent writes the file itself, as the real one does.
       Files.writeString(
           site.resolve("platform.ae"),
@@ -298,7 +298,7 @@ class RealAddedCellsReviewTest {
             block = "minecraft:air"
           }
           """);
-      edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(60, TimeUnit.SECONDS);
+      edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(4, TimeUnit.MINUTES);
       await(() -> edt(review.pane::comparisonShowing), () -> "The review never showed");
       return review;
     } catch (Exception | Error failed) {

@@ -207,8 +207,10 @@ class RealToolRollbackTest {
     // An accepted range crosses the move barrier and returns the worker's handles and overlay.
     SwingUtilities.invokeAndWait(() -> session.range("height", from, to));
     awaitState(
-        () -> session.ranges().getFirst().value().filter(range::equals).isPresent(),
-        "worker range " + range,
+        () ->
+            session.ranges().getFirst().value().filter(range::equals).isPresent()
+                && !session.overlay().isEmpty(),
+        "worker range " + range + " and its overlay",
         20);
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(before, session.handles());
