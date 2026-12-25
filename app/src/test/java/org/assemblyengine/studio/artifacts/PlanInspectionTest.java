@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -170,5 +172,17 @@ class PlanInspectionTest {
     Path plan = Files.createDirectories(site.resolve(".ae/plans").resolve(ID));
     Files.createSymbolicLink(plan.resolve("manifest.json"), outside);
     assertEquals(PlanInspection.Status.REFUSED, PlanInspection.inspect(site, ID).status());
+  }
+
+  @Test
+  void theChangedPositionsOfAnElementAreOfTheCellsAPlanWritesOrClears(
+      @org.junit.jupiter.api.io.TempDir Path site) throws Exception {
+    String placing = BoxPlan.of(4, 1, 4).write(site);
+    String clearing = BoxPlan.of(4, 1, 4).cleared().write(site);
+    String inPlace = BoxPlan.of(4, 1, 4).inPlace().write(site);
+
+    for (String id : List.of(placing, clearing))
+      assertEquals(16, PlanInspection.changedPositions(site, id, "floor").orElseThrow().size(), id);
+    assertEquals(Set.of(), PlanInspection.changedPositions(site, inPlace, "floor").orElseThrow());
   }
 }
