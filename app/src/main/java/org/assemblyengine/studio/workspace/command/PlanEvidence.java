@@ -173,7 +173,7 @@ public record PlanEvidence(
         + switch (commandLine) {
           case APPLIES -> " You can apply it from the command line.";
           case NEEDS_STAGES ->
-              " It writes or clears more cells than one apply takes, so plan it again with --stage.";
+              " It writes or clears more than one apply takes, so plan it again with --stage.";
           case BLOCKED -> " " + FINDINGS.replace("This plan", "It");
           case NOTHING -> "";
         };

@@ -10,8 +10,9 @@ import java.util.Locale;
 /// file, since one chunk of a large design holds many megabytes of cells.
 ///
 /// The Engine's contracts give no limit for a whole plan: a staged plan can have any number of
-/// stages. They do limit what one request applies, so the defaults are the largest plan that can be
-/// applied without stages.
+/// stages. They do limit what one request applies, in cells and in bytes, so the defaults count the
+/// most cells of a plan that can be applied without stages. Cells that say much reach the limit in
+/// bytes far sooner, so a plan within these limits can still need stages.
 ///
 /// @param listedCells cells kept one by one, for the Top and Side views and the plan comparison.
 ///   Every cell is counted, however many there are.
@@ -28,10 +29,17 @@ import java.util.Locale;
 ///   other files that don't grow with the cells
 /// @param files files and folders in the plan folder. There is one cell file for each chunk, and a
 ///   review stops at 50,000 files in the whole site.
+/// @param requestBytes bytes of a request body the server takes (`R-SYNC-35`)
 record PlanLimits(
-    int listedCells, long listedBytes, int cells, long planBytes, int documentBytes, int files) {
+    int listedCells,
+    long listedBytes,
+    int cells,
+    long planBytes,
+    int documentBytes,
+    int files,
+    long requestBytes) {
   static final PlanLimits DEFAULT =
-      new PlanLimits(100_000, 128L << 20, 2_000_000, 1L << 30, 16 << 20, 32_768);
+      new PlanLimits(100_000, 128L << 20, 2_000_000, 1L << 30, 16 << 20, 32_768, 64L << 20);
 
   /// Starts the reason of every plan refused only for its size.
   static final String TOO_LARGE = "Plan is too large for Studio. ";

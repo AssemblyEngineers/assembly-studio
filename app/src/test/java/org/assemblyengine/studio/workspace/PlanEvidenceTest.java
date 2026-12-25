@@ -58,8 +58,8 @@ class PlanEvidenceTest {
             PlanInspection.CommandLine.APPLIES,
             "This plan is too large for Studio. You can apply it from the command line.",
             PlanInspection.CommandLine.NEEDS_STAGES,
-            "This plan is too large for Studio. It writes or clears more cells than one apply"
-                + " takes, so plan it again with --stage.",
+            "This plan is too large for Studio. It writes or clears more than one apply takes,"
+                + " so plan it again with --stage.",
             PlanInspection.CommandLine.BLOCKED,
             "This plan is too large for Studio. It records findings that prevent Apply.",
             PlanInspection.CommandLine.NOTHING,

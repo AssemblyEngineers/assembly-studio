@@ -317,6 +317,48 @@ class PlanLimitsTest {
     assertEquals(PlanInspection.CommandLine.APPLIES, refused(heavy, bytes).commandLine());
   }
 
+  /// The bytes are those of the request's units as the engine writes them.
+  @Test
+  void namesTheCommandLineByTheBytesOfTheRequestToo() throws Exception {
+    var air = "{\"block\":\"minecraft:air\",\"properties\":{}}";
+    var stone = "{\"block\":\"minecraft:stone\",\"properties\":{}}";
+    // A clear sends air to be written, and a write sends what its cell names.
+    String[][] plans = {
+      {BoxPlan.of(40, 2, 10).unitSize(3).write(site), units(40, 2, 10, 3, air, stone)},
+      {BoxPlan.of(40, 1, 20).cleared().write(site), units(40, 1, 20, 4096, stone, air)}
+    };
+    for (var plan : plans) {
+      String id = plan[0];
+      long sent = plan[1].length();
+      long refusedAt = BoxPlan.bytes(site, id) - 1;
+      // The least body that keeps a 64th free beside these units.
+      long roomy = sent;
+      while (roomy - roomy / 64 < sent) roomy++;
+
+      assertEquals(PlanInspection.CommandLine.APPLIES, said(id, roomy, refusedAt));
+      assertEquals(PlanInspection.CommandLine.NOTHING, said(id, roomy - 1, refusedAt));
+      assertEquals(PlanInspection.CommandLine.NOTHING, said(id, sent, refusedAt));
+      assertEquals(PlanInspection.CommandLine.NEEDS_STAGES, said(id, sent - 1, refusedAt));
+    }
+  }
+
+  private PlanInspection.CommandLine said(String id, long requestBytes, long planBytes) {
+    return refused(id, request(requestBytes, planBytes)).commandLine();
+  }
+
+  /// The `units` of the request for a box, its cells in y, then z, then x order.
+  private static String units(
+      int width, int height, int depth, int unit, String expect, String write) {
+    var text = new StringBuilder("[[");
+    for (int i = 0; i < width * height * depth; i++) {
+      if (i > 0) text.append(i % unit == 0 ? "],[" : ",");
+      text.append("{\"at\":[").append(i % width).append(',').append(64 + i / width / depth);
+      text.append(',').append(i / width % depth).append("],\"expect\":").append(expect);
+      text.append(",\"write\":").append(write).append('}');
+    }
+    return text.append("]]").toString();
+  }
+
   /// Bytes that no longer match their fingerprint are the better account of what is wrong in them.
   @Test
   void comparesTheFingerprintBeforeSayingWhatTheCellsHoldWrong() throws Exception {
@@ -428,7 +470,8 @@ class PlanLimitsTest {
   }
 
   private static PlanLimits limits(int listed, int cells, long plan, int document) {
-    return new PlanLimits(listed, ROOMY.listedBytes(), cells, plan, document, ROOMY.files());
+    return new PlanLimits(
+        listed, ROOMY.listedBytes(), cells, plan, document, ROOMY.files(), ROOMY.requestBytes());
   }
 
   private static PlanLimits bytes(long listedBytes) {
@@ -438,7 +481,8 @@ class PlanLimitsTest {
         ROOMY.cells(),
         ROOMY.planBytes(),
         ROOMY.documentBytes(),
-        ROOMY.files());
+        ROOMY.files(),
+        ROOMY.requestBytes());
   }
 
   private static PlanLimits files(int files) {
@@ -448,7 +492,19 @@ class PlanLimitsTest {
         ROOMY.cells(),
         ROOMY.planBytes(),
         ROOMY.documentBytes(),
-        files);
+        files,
+        ROOMY.requestBytes());
+  }
+
+  private static PlanLimits request(long requestBytes, long planBytes) {
+    return new PlanLimits(
+        ROOMY.listedCells(),
+        ROOMY.listedBytes(),
+        ROOMY.cells(),
+        planBytes,
+        ROOMY.documentBytes(),
+        ROOMY.files(),
+        requestBytes);
   }
 
   private Path folder(String id) {
