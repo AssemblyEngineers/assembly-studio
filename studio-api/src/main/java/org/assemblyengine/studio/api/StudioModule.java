@@ -5,11 +5,11 @@ package org.assemblyengine.studio.api;
 /// site session and starts and closes it on the EDT, including cleanup after a failed start.
 public interface StudioModule extends AutoCloseable {
   /// The major version of the binary contract.
-  int API_LEVEL = 1;
+  int API_LEVEL = 2;
 
   /// The current API version to use for `studio.api` in `component.json` when building against this
   /// contract.
-  String API_VERSION = API_LEVEL + ".9.0";
+  String API_VERSION = API_LEVEL + ".0.0";
 
   /// Registers contributions and starts site-scoped work. Send blocking work through
   /// [StudioContext#background()] so startup returns promptly.

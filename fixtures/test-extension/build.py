@@ -69,7 +69,7 @@ def main():
     parser.add_argument("--site", type=Path, default=HERE / "site",
                         help="Destination site; defaults to the checked-in fixture")
     parser.add_argument("--studio-api", type=Path,
-                        default=ROOT / "studio-api/build/libs/studio-api-1.9.0.jar",
+                        default=ROOT / "studio-api/build/libs/studio-api-2.0.0.jar",
                         help="Compiled Studio API jar or class directory, never the app classpath")
     args = parser.parse_args()
     runtime = args.runtime.resolve()

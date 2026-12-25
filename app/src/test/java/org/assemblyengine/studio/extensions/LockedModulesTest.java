@@ -101,7 +101,7 @@ class LockedModulesTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"1.0.0", "1.1.0", "1.5.0", "1.10.0", "2.0.0"})
+  @ValueSource(strings = {"1.0.0", "1.1.0", "1.5.0", "1.9.0", "1.10.0", "2.1.0", "3.0.0"})
   void mismatchedApiHasNoExtractionAndReportsWhy(String version) throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Map<String, byte[]> entries = ExtensionFixtures.component(site);
@@ -124,7 +124,7 @@ class LockedModulesTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"1.6.0", "1.7.0", "1.8.0", StudioModule.API_VERSION})
-  void aModuleBuiltAgainstAnAdditiveEarlierVersionStillLoads(String version) throws Exception {
+  void aModuleBuiltAgainstASupportedEarlierVersionStillLoads(String version) throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Map<String, byte[]> entries = ExtensionFixtures.component(site);
     var descriptor =

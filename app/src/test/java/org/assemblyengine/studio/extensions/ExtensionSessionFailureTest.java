@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Container;
 import java.awt.Toolkit;
+import java.lang.classfile.ClassFile;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -36,6 +40,7 @@ class ExtensionSessionFailureTest {
   private enum FailurePoint {
     CONSTRUCTION,
     STARTUP,
+    REMOVED_API,
     MOUNT
   }
 
@@ -52,6 +57,12 @@ class ExtensionSessionFailureTest {
     if (point == FailurePoint.CONSTRUCTION) {
       var component = ExtensionFixtures.component(site);
       component.put(STUDIO_JAR, ExtensionFixtures.archive(Map.of(STUDIO_CLASS, new byte[] {0})));
+      ExtensionFixtures.pin(site, component);
+    }
+    if (point == FailurePoint.REMOVED_API) {
+      var component = ExtensionFixtures.component(site);
+      component.put(
+          STUDIO_JAR, ExtensionFixtures.archive(Map.of(STUDIO_CLASS, registersAKitFormat())));
       ExtensionFixtures.pin(site, component);
     }
     var host = new LifecycleHost(site);
@@ -75,13 +86,22 @@ class ExtensionSessionFailureTest {
         assertEquals(
             switch (point) {
               case CONSTRUCTION -> List.of();
-              case STARTUP -> List.of("unmount");
+              case STARTUP, REMOVED_API -> List.of("unmount");
               case MOUNT -> List.of("mount", "unmount", "selection removed");
             },
             host.events);
         assertEquals(1, host.notices.size());
-        String operation = point == FailurePoint.STARTUP ? "startup" : "construction";
-        assertTrue(host.notices.getFirst().details().startsWith("Studio module " + operation));
+        String operation =
+            switch (point) {
+              case STARTUP, REMOVED_API -> "startup";
+              case CONSTRUCTION, MOUNT -> "construction";
+            };
+        var details = host.notices.getFirst().details();
+        assertTrue(details.startsWith("Studio module " + operation));
+        assertEquals(
+            point == FailurePoint.REMOVED_API,
+            details.contains("NoSuchMethodError") && details.contains("kitFormat"),
+            details);
         if (point == FailurePoint.MOUNT) {
           assertEquals("Studio module started", host.statusAtUnmount);
           assertEquals("Studio module closed", host.status.getText());
@@ -91,6 +111,50 @@ class ExtensionSessionFailureTest {
     } finally {
       SwingUtilities.invokeAndWait(session::close);
     }
+  }
+
+  /// A module compiled against 1.8.0 that registers a kit format, which 2.0.0 removed.
+  private static byte[] registersAKitFormat() {
+    var context = ClassDesc.of("org.assemblyengine.studio.api.StudioContext");
+    return ClassFile.of()
+        .build(
+            ClassDesc.of("fixture.test.studio.Studio"),
+            type ->
+                type.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_SUPER)
+                    .withInterfaceSymbols(
+                        ClassDesc.of("org.assemblyengine.studio.api.StudioModule"))
+                    .withMethodBody(
+                        ConstantDescs.INIT_NAME,
+                        ConstantDescs.MTD_void,
+                        ClassFile.ACC_PUBLIC,
+                        code ->
+                            code.aload(0)
+                                .invokespecial(
+                                    ConstantDescs.CD_Object,
+                                    ConstantDescs.INIT_NAME,
+                                    ConstantDescs.MTD_void)
+                                .return_())
+                    .withMethodBody(
+                        "close",
+                        ConstantDescs.MTD_void,
+                        ClassFile.ACC_PUBLIC,
+                        code -> code.return_())
+                    .withMethodBody(
+                        "start",
+                        MethodTypeDesc.of(ConstantDescs.CD_void, context),
+                        ClassFile.ACC_PUBLIC,
+                        code ->
+                            code.aload(1)
+                                .aconst_null()
+                                .invokeinterface(
+                                    context,
+                                    "kitFormat",
+                                    MethodTypeDesc.of(
+                                        ClassDesc.of("org.assemblyengine.studio.api.Registration"),
+                                        ClassDesc.of(
+                                            "org.assemblyengine.studio.api.Contributions$KitFormat")))
+                                .pop()
+                                .return_()));
   }
 
   @ParameterizedTest
