@@ -91,8 +91,7 @@ class RealSurveyTest {
         assertEquals("Cancel survey", view.actionName(Actions.get("solve.cancel")));
         assertEquals(ToolLayer.SURVEY_WAITS, view.unavailableReason("tools.draw"));
         assertEquals(
-            ToolLayer.SURVEY_WAITS,
-            view.toolsForTest().layer().unavailableReason("handles.next"));
+            ToolLayer.SURVEY_WAITS, view.toolsForTest().layer().unavailableReason("handles.next"));
         assertEquals(
             "The survey hasn’t started. Cancel survey stops it while it waits.",
             view.unavailableReason("tools.cancel-job"));

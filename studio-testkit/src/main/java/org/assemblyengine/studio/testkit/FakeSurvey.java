@@ -21,8 +21,9 @@ import org.assemblyengine.studio.api.Registration;
 /// they declare, and it takes any survey. It shows no preview card and saves nothing. A survey of
 /// the selection runs at once. A survey of a drawn box is `pending` until [#draw] gives the box.
 ///
-/// As in Studio, cancelling or closing a running survey only asks it to stop: it is `cancelling`,
-/// and no other job starts, until [#end] says how it ended.
+/// As in Studio, cancelling or closing a running survey only asks it to stop, and no other job
+/// starts until [#end] says how it ended. A cancelled one reads `cancelling` until then, and a
+/// closed one goes on reading `running`.
 public final class FakeSurvey {
   private static final Set<String> DECISIONS = Set.of("accepted", "rejected", "discarded");
 
@@ -216,9 +217,10 @@ public final class FakeSurvey {
 
       @Override
       public void close() {
-        // The module hears nothing more, though the survey may still have to stop.
+        // The module hears nothing more. One that had not started ends here, as in Studio, where
+        // closing a running one publishes nothing until the engine says how it ended.
         followers.close();
-        stop();
+        if (state.state().equals("pending")) stop();
         // Closing releases decision listeners without telling them, as in Studio.
         decisions.close();
         if (proposal != null) proposal.undecided = false;

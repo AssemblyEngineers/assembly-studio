@@ -178,6 +178,8 @@ class FakeSurveyTest {
       survey.cancel();
       jobs.startSurvey(request(Jobs.SurveyArea.DRAWN_BOX)).close();
       assertEquals(2, context.startedSurveys().size());
+      var unstarted = context.startedSurveys().getLast();
+      assertEquals("cancelled", unstarted.current().state());
       context.close();
       return null;
     });
@@ -206,7 +208,8 @@ class FakeSurveyTest {
       var unheard = new ArrayList<String>();
       closed.follow(update -> unheard.add(update.state()));
       closed.close();
-      assertEquals("cancelling", closed.current().state());
+      // As in Studio, which publishes nothing on closing.
+      assertEquals("running", closed.current().state());
       assertThrows(
           IllegalStateException.class,
           () -> jobs.start(new Jobs.Request("grade", Map.of("element", "road"))));
