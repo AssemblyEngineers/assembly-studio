@@ -215,7 +215,7 @@ final class PlanDirectoryInspection {
       relationships = new PlanRelationships(manifest);
       this.changes = changes;
       this.limits = limits;
-      schematic = changes == null ? new SchematicCells(limits.listedCells()) : null;
+      schematic = changes == null ? new SchematicCells(limits) : null;
     }
 
     Failure inspect(Path file, String relative, String fingerprint) throws IOException {
@@ -428,47 +428,64 @@ final class PlanDirectoryInspection {
   /// Lists the cells of a plan while there are few enough, and counts all of them.
   private static final class SchematicCells {
     private final int listed;
+    private final long listedBytes;
+    private long held;
+    // Whether the list was given up for the memory it would take and not for its length.
+    private boolean heavy;
     private final PlanTally tally = new PlanTally();
     private final List<PlanCells.Cell> cells = new ArrayList<>();
     // A plan sets a few kinds of block in very many cells.
     private final Map<Object, Object> shared = new HashMap<>();
     private PlanCells.Status status = PlanCells.Status.AVAILABLE;
 
-    SchematicCells(int listed) {
-      this.listed = listed;
+    SchematicCells(PlanLimits limits) {
+      listed = limits.listedCells();
+      listedBytes = limits.listedBytes();
     }
 
     void add(Map<?, ?> cell) {
       var kind = PlanCells.Kind.valueOf(((String) cell.get("kind")).toUpperCase(Locale.ROOT));
-      var owner = share(owner(cell.get("owner")));
-      var from = share(content(cell.get("from")));
-      var to = share(content(cell.get("to")));
+      var owner = keep(owner(cell.get("owner")));
+      var from = keep(content(cell.get("from")));
+      var to = keep(content(cell.get("to")));
       tally.add(kind, owner == null ? null : owner.element(), from, to);
       if (status != PlanCells.Status.AVAILABLE) return;
       var at = PlanCellPosition.fromValidatedCell(cell);
       if (cells.size() == listed) discard(PlanCells.Status.LIMIT_EXCEEDED);
       else if (!at.fitsPreview()) discard(PlanCells.Status.UNSUPPORTED_COORDINATE);
-      else
-        cells.add(
-            new PlanCells.Cell(
-                (int) at.x(),
-                (int) at.y(),
-                (int) at.z(),
-                kind,
-                owner,
-                names(cell.get("co_owners")),
-                names(cell.get("elements")),
-                from,
-                to));
+      else {
+        var coOwners = names(cell.get("co_owners"));
+        var elements = names(cell.get("elements"));
+        held += ListedSize.cell(coOwners, elements);
+        if (held > listedBytes) {
+          heavy = true;
+          discard(PlanCells.Status.LIMIT_EXCEEDED);
+        } else
+          cells.add(
+              new PlanCells.Cell(
+                  (int) at.x(),
+                  (int) at.y(),
+                  (int) at.z(),
+                  kind,
+                  owner,
+                  coOwners,
+                  elements,
+                  from,
+                  to));
+      }
     }
 
+    /// The instance a listed cell keeps, counting what it adds to the memory the list takes.
     @SuppressWarnings("unchecked")
-    private <T> T share(T value) {
+    private <T> T keep(T value) {
+      if (value == null || status != PlanCells.Status.AVAILABLE) return value;
       // A payload is mostly its cell's own, so there is nothing to share and much to hold.
-      if (value == null
-          || status != PlanCells.Status.AVAILABLE
-          || value instanceof PlanCells.Content content && content.payload() != null) return value;
-      return (T) shared.computeIfAbsent(value, same -> same);
+      if (!(value instanceof PlanCells.Content content && content.payload() != null)) {
+        var known = (T) shared.putIfAbsent(value, value);
+        if (known != null) return known;
+      }
+      held += ListedSize.of(value);
+      return value;
     }
 
     private void discard(PlanCells.Status failure) {
@@ -484,11 +501,16 @@ final class PlanDirectoryInspection {
             case AVAILABLE ->
                 "Plan cells read. They may no longer match your design or the world. Create a new plan to review current saved files.";
             case LIMIT_EXCEEDED ->
-                String.format(
-                    Locale.ROOT,
-                    "This plan has %,d cells. Studio lists them one by one only for plans of up to %,d.",
-                    counted.cells(),
-                    listed);
+                heavy
+                    ? String.format(
+                        Locale.ROOT,
+                        "This plan’s %,d cells hold too much block data for Studio to list them one by one.",
+                        counted.cells())
+                    : String.format(
+                        Locale.ROOT,
+                        "This plan has %,d cells. Studio lists them one by one only for plans of up to %,d.",
+                        counted.cells(),
+                        listed);
             case UNSUPPORTED_COORDINATE ->
                 "Some cells in this plan are outside the range Studio can show.";
             case UNAVAILABLE -> throw new IllegalStateException();

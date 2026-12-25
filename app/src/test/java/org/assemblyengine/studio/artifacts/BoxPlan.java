@@ -29,6 +29,8 @@ public final class BoxPlan {
   private final Map<String, String> files = new TreeMap<>();
   private int unitSize = 4096;
   private int floating = -1;
+  private int payload;
+  private int properties;
 
   private BoxPlan(int width, int height, int depth) {
     this.width = width;
@@ -49,6 +51,18 @@ public final class BoxPlan {
   /// Adds a `floating.json` of one component, holding the first `cells` positions in a row.
   public BoxPlan floating(int cells) {
     floating = cells;
+    return this;
+  }
+
+  /// Makes each cell a chest holding this many characters, a multiple of four.
+  public BoxPlan payload(int characters) {
+    payload = characters;
+    return this;
+  }
+
+  /// Gives each cell's block this many properties that no other cell's has.
+  public BoxPlan properties(int count) {
+    properties = count;
     return this;
   }
 
@@ -90,12 +104,25 @@ public final class BoxPlan {
                 if (!first) out.write(",");
                 first = false;
                 out.write("{\"at\":[" + x + "," + (Y + y) + "," + z + "],\"from\":" + AIR);
-                out.write(",\"kind\":\"write\",\"owner\":" + OWNER + ",\"to\":" + STONE + "}");
+                out.write(",\"kind\":\"write\",\"owner\":" + OWNER);
+                out.write(",\"to\":" + written(x + "_" + y + "_" + z) + "}");
               }
             }
           }
           out.write("]");
         });
+  }
+
+  private String written(String cell) {
+    if (payload > 0)
+      return "{\"block\":\"minecraft:chest\",\"payload\":\""
+          + "A".repeat(payload)
+          + "\",\"properties\":{}}";
+    if (properties == 0) return STONE;
+    var named = new StringBuilder("{\"block\":\"minecraft:stone\",\"properties\":{");
+    for (int i = 0; i < properties; i++)
+      named.append(i == 0 ? "" : ",").append(String.format("\"p%03d\":\"%s\"", i, cell));
+    return named.append("}}").toString();
   }
 
   private void order(Path folder) throws IOException {
