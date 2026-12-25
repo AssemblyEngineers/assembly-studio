@@ -575,6 +575,13 @@ class WorkspaceReloadTest {
     var view = workspace();
     var panel = find(view, EditorPanel.class);
     try {
+      // The file must be loaded before the test changes it on disk.
+      SwingTestSignals.awaitState(
+          () ->
+              Path.of("site.ae").equals(panel.currentFile())
+                  && !panel.isBusy()
+                  && "original".equals(area(panel).getText()),
+          "site.ae to load");
       var opened = new CountDownLatch(1);
       SwingUtilities.invokeAndWait(() -> {
         panel.onStateChanged(() -> {
