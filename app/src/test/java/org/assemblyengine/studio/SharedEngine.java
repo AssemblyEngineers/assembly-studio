@@ -60,6 +60,11 @@ public final class SharedEngine implements BeforeAllCallback, AfterAllCallback {
     Files.deleteIfExists(LINKS.resolve(Long.toString(PID)));
   }
 
+  /// Whether this run sends sessions to engines that tests share.
+  static boolean inUse() {
+    return !sockets().isEmpty();
+  }
+
   private static List<String> sockets() {
     var given = System.getProperty("studio.engineHosts", "");
     return given.isBlank() ? List.of() : List.of(given.split(","));
