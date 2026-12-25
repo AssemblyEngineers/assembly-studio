@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -15,6 +16,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
+import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -241,6 +244,103 @@ class RecordLimitsTest {
         Files.setPosixFilePermissions(file, permissions);
       }
     }
+  }
+
+  @Test
+  void aUnitHoldsOneToTheMostCellsOfAUnit() throws IOException {
+    int most = ReceiptRequestSchema.MAX_UNIT_CELLS;
+    RecordFixtures.apply(temp, 3, most + 1);
+    Path record = temp.resolve("receipts/r-000000000003");
+
+    oneUnit(record, most + 1);
+    assertMalformed("Invalid receipt request");
+    RecordFixtures.apply(temp, 3, most);
+    oneUnit(record, most);
+    var store = ReceiptStoreInspection.inspect(temp);
+    assertEquals(ReceiptStoreInspection.Status.RECORDED, store.status(), store.reason());
+    rewrite(record, request -> request.replace("\"units\":[[", "\"units\":[[],["));
+    assertMalformed("Invalid receipt request");
+  }
+
+  @Test
+  void aNullValueInEitherFileIsRefused() throws IOException {
+    Path record = temp.resolve("receipts/r-000000000002");
+    rewrite(record, request -> request.replace("\"masks\":{}", "\"masks\":{\"a\":null}"));
+    assertMalformed("Null request value");
+
+    RecordFixtures.apply(temp, 2, 2);
+    change(record.resolve("receipt.json"), "\"server\":\"sandbox\"", "\"server\":null");
+    assertMalformed("Null receipt value");
+  }
+
+  @Test
+  void aRollbackOfAnApplyTooLargeToReadIsNotCheckedAgainstItsCells() throws IOException {
+    // The rollback is within the most cells and its Apply is not.
+    RecordFixtures.rollback(temp, 3, 1, CELLS - 1);
+    var limits = limits(CELLS - 1, DEFAULT.requestBytes(), DEFAULT.entryBytes());
+
+    var store = ReceiptStoreInspection.inspect(temp, limits);
+
+    assertEquals(ReceiptStoreInspection.Status.RECORDED, store.status(), store.reason());
+  }
+
+  @Test
+  void aStoppedCheckOfTheReceiptsStaysInterrupted() {
+    Thread.currentThread().interrupt();
+    try {
+      var store = ReceiptStoreInspection.inspect(temp);
+      assertEquals(ReceiptStoreInspection.Status.UNREADABLE, store.status(), store.reason());
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void theReadersOfAStoreCheckEndWithIt() throws Exception {
+    var before = readers();
+
+    ReceiptStoreInspection.inspect(temp);
+
+    for (Thread reader : readers())
+      if (!before.contains(reader)) {
+        reader.join(5_000);
+        assertFalse(reader.isAlive(), reader.getName());
+      }
+  }
+
+  private static Set<Thread> readers() {
+    return Thread.getAllStackTraces().keySet().stream()
+        .filter(thread -> thread.getName().startsWith(ReceiptStoreInspection.READER))
+        .collect(Collectors.toSet());
+  }
+
+  private void assertMalformed(String reason) {
+    var store = ReceiptStoreInspection.inspect(temp);
+    assertEquals(ReceiptStoreInspection.Status.MALFORMED, store.status(), store.reason());
+    assertEquals(reason, store.reason());
+  }
+
+  /// Makes the record's cells one unit, and its rollback order that of one unit.
+  private static void oneUnit(Path record, int cells) throws IOException {
+    rewrite(record, request -> request.replace("}],[{", "},{"));
+    Path receipt = record.resolve("receipt.json");
+    Files.writeString(
+        receipt,
+        Files.readString(receipt)
+            .replaceFirst("\"rollback_order\":\\[[0-9,]+]", "\"rollback_order\":[0]"));
+  }
+
+  /// Changes a record's request, and the fingerprint its receipt states of it.
+  private static void rewrite(Path record, UnaryOperator<String> change) throws IOException {
+    Path request = record.resolve("request.json");
+    String before = fingerprint(request);
+    String text = Files.readString(request);
+    String changed = change.apply(text);
+    assertFalse(changed.equals(text));
+    Files.writeString(request, changed);
+    Path receipt = record.resolve("receipt.json");
+    Files.writeString(receipt, Files.readString(receipt).replace(before, fingerprint(request)));
   }
 
   @Test

@@ -166,6 +166,19 @@ class OwnershipIndexInspectionTest {
     assertEquals(OwnershipIndexInspection.Status.REFUSED, inspect(site).status());
   }
 
+  /// The records are checked as they are read, and the refusal of one still stands at the end.
+  @Test
+  void oneWrongRecordOfAnAcceptanceRefusesTheIndex() throws Exception {
+    Path site = copy("drift-accepted");
+    Path acceptance = site.resolve("index/accepted/a-000000000001.json");
+    String original = Files.readString(acceptance);
+    assertTrue(original.contains("\"role\":\"core:base\""));
+    Files.writeString(
+        acceptance, original.replace("\"role\":\"core:base\"", "\"role\":\"Not a role\""));
+    var result = inspect(site);
+    assertEquals(OwnershipIndexInspection.Status.REFUSED, result.status(), result.reason());
+  }
+
   @Test
   void nestedAcceptanceSchemaAndJsonLimitFailClosed() throws Exception {
     Path site = copy("drift-accepted");

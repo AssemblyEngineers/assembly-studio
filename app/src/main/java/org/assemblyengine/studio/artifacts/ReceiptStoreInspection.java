@@ -318,6 +318,9 @@ public final class ReceiptStoreInspection {
 
   private record Decoded(ReceiptStoreEntry entry, RecordedCells cells) {}
 
+  /// Starts the name of each thread that reads records.
+  static final String READER = "studio-receipt-reader-";
+
   /// Decodes a few records at once, since each holds every cell of its change and a store holds
   /// every change. It reads no further ahead than that, so few records' cells are held.
   private static final class ReadAhead implements AutoCloseable {
@@ -328,7 +331,8 @@ public final class ReceiptStoreInspection {
     private final RecordLimits limits;
     private final Deque<Future<Decoded>> reading = new ArrayDeque<>();
     private final ExecutorService readers =
-        Executors.newFixedThreadPool(THREADS, Thread.ofPlatform().daemon().factory());
+        Executors.newFixedThreadPool(
+            THREADS, Thread.ofPlatform().name(READER, 0).daemon().factory());
 
     ReadAhead(List<Path> directories, RecordLimits limits) {
       remaining = directories.iterator();
