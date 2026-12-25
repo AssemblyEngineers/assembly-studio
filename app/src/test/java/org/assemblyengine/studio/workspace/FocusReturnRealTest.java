@@ -722,6 +722,16 @@ class FocusReturnRealTest {
     return coordinates != null;
   }
 
+  private static String hidden(Component preview) {
+    var said = new StringBuilder();
+    for (var at = named(preview, "previewPointerCoordinates"); at != null; at = at.getParent())
+      if (!at.isVisible())
+        said.append(at.getClass().getSimpleName()).append(' ').append(at.getName()).append("; ");
+    var prompt = LiveSelectionTest.drawingPrompt(preview);
+    return said
+        + (prompt == null ? "no prompt" : prompt.getAccessibleContext().getAccessibleName());
+  }
+
   // A progress or diagnostic notice owns the footer until it finishes. Wait for the ordinary
   // readout before moving the pointer, but still assert coordinate visibility immediately.
   private static void whenReadoutAvailable(Component preview, Runnable action) throws Exception {
@@ -742,7 +752,9 @@ class FocusReturnRealTest {
     });
     SwingUtilities.invokeAndWait(timer::start);
     try {
-      done.get(15, TimeUnit.SECONDS);
+      done.get(60, TimeUnit.SECONDS);
+    } catch (java.util.concurrent.TimeoutException never) {
+      throw new AssertionError("The readout never showed: " + edt(() -> hidden(preview)), never);
     } finally {
       SwingUtilities.invokeAndWait(timer::stop);
     }

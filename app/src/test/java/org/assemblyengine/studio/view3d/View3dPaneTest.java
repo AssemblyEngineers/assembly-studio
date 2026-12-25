@@ -71,6 +71,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Tabs;
+import org.assemblyengine.studio.workspace.SwingTestSignals;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -1497,6 +1498,8 @@ public class View3dPaneTest {
     });
     try {
       awaitFrame(pane[0]);
+      // The empty state goes in an event posted after the frame is there.
+      SwingTestSignals.awaitState(() -> !pane[0].showsEmptyState(), "the empty state to go");
       var image = paint(pane[0]);
       write(image, "view3d-" + theme.name().toLowerCase(Locale.ROOT));
       assertTrue(distinctColors(image) > 40, "the scene has more than a flat color in it");
@@ -1525,6 +1528,8 @@ public class View3dPaneTest {
     });
     try {
       awaitFrame(pane[0]);
+      // The empty state goes in an event posted after the frame is there.
+      SwingTestSignals.awaitState(() -> !pane[0].showsEmptyState(), "the empty state to go");
       var image = paint(pane[0]);
       write(image, "view3d-demo-" + theme.name().toLowerCase(Locale.ROOT));
       assertTrue(distinctColors(image) > 40, "the terrain has more than a flat color in it");
