@@ -112,6 +112,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @param actionId `kit.open` or `kit.new-section`
   /// @param kit the kit as the module named it
   public record KitAction(String actionId, String kit) {
+    /// Checks that both are given.
     public KitAction {
       Objects.requireNonNull(actionId);
       Objects.requireNonNull(kit);
