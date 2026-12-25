@@ -1235,9 +1235,9 @@ public final class FakeStudioContext implements StudioContext {
   /// Provides jobs that start in `running` and can report `cancelled` to their followers. Starting
   /// a solve here does not run a solver or produce job output or a preview. A survey can be given a
   /// proposal through [#startedSurveys()]. As in Studio, a survey does not start while another job
-  /// runs, and no job starts while a survey does. Asking to solve everything out of date only
-  /// counts in [#outOfDateSolves()], or is refused as [#refuseOutOfDateSolve(String)] says. Ask on
-  /// the EDT.
+  /// runs, and no job starts while a survey does, which a cancelled or closed one does until
+  /// [FakeSurvey#end] ends it. Asking to solve everything out of date only counts in
+  /// [#outOfDateSolves()], or is refused as [#refuseOutOfDateSolve(String)] says. Ask on the EDT.
   ///
   /// @return the service for creating simulated jobs owned by this context
   @Override
