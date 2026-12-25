@@ -2345,6 +2345,11 @@ public final class ProposalController
     addresses.source(source);
   }
 
+  /// Changes how long a checkpoint waits for the design's cells.
+  void cellsWaitForTest(Duration limit) {
+    checkpoints.cellsWaitForTest(limit);
+  }
+
   /// Changes how long a turn waits for the addresses it will be compared with.
   void addressCaptureLimitForTest(Duration limit) {
     addresses.captureLimit(limit);

@@ -322,6 +322,10 @@ public final class ReviewTestHooks {
       return controller.acceptedChangesForTest(step);
     }
 
+    public void cellsWaitForTest(Duration limit) {
+      controller.cellsWaitForTest(limit);
+    }
+
     public void addressCaptureLimitForTest(Duration limit) {
       controller.addressCaptureLimitForTest(limit);
     }

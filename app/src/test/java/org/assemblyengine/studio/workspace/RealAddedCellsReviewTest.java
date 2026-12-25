@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -271,6 +272,11 @@ class RealAddedCellsReviewTest {
     var review = new Review(site, terrain, engine, view);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
+      // A checkpoint is otherwise saved without its cells after 30 seconds.
+      edt(() -> {
+        proposals(view.proposals()).cellsWaitForTest(Duration.ofMinutes(3));
+        return null;
+      });
       await(
           () -> engine.elementsSnapshot().isPresent() && !engine.checkingDesign(),
           () -> "The engine did not settle: " + engine.state() + engine.diagnostics());
