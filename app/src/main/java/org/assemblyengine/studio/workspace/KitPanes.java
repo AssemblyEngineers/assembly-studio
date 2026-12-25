@@ -104,7 +104,7 @@ final class KitPanes implements AutoCloseable {
   private JDialog kitPicker;
   private boolean closed;
   private AwaitedFocus awaited;
-  // The `.aekit` kits whose tab is on its way, by canonical path.
+  // The kits whose tab is on its way, by canonical path.
   private final Map<Path, Opening> opening = new HashMap<>();
   private final KitUseTitles uses;
 
@@ -511,7 +511,7 @@ final class KitPanes implements AutoCloseable {
     }
   }
 
-  /// Saves the text of a `.aekit` kit, and says how it went in the status bar.
+  /// Saves the text of a kit, and says how it went in the status bar.
   CompletableFuture<Optional<String>> saveDocument(Path document) {
     return places
         .tabs()
@@ -536,8 +536,8 @@ final class KitPanes implements AutoCloseable {
         .findFirst();
   }
 
-  /// The `.aekit` kit with no section whose pane holds the keys, which has no grid for Save to
-  /// find, or null.
+  /// The kit with no section whose pane holds the keys, which has no grid for Save to find, or
+  /// null.
   Target keysOnEmptyKit() {
     var kit = gridSideOf(keys());
     return kit != null && kit.view().showsNoSections() ? kit.target() : null;
@@ -641,7 +641,7 @@ final class KitPanes implements AutoCloseable {
     return true;
   }
 
-  /// Opens the text of the `.aekit` kit whose grid side has the keyboard.
+  /// Opens the text of the kit whose grid side has the keyboard.
   ///
   /// @return false when none has
   boolean showTextFromKeys() {
@@ -659,8 +659,8 @@ final class KitPanes implements AutoCloseable {
     return side != null && !side.view().hasText();
   }
 
-  /// The view of a `.aekit` kit on screen, that of the grid last used first, or null. A pane that
-  /// shows findings in place of a grid counts.
+  /// The view of a kit on screen, that of the grid last used first, or null. A pane that shows
+  /// findings in place of a grid counts.
   KitView shownView() {
     KitView shown = null;
     for (var kit : open.values()) {
@@ -671,14 +671,14 @@ final class KitPanes implements AutoCloseable {
     return shown;
   }
 
-  /// The canonical path of the `.aekit` kit whose pane holds `component`, or null.
+  /// The canonical path of the kit whose pane holds `component`, or null.
   Path documentAt(Component component) {
     var kit = gridSideOf(component);
     return kit == null ? null : kit.file();
   }
 
-  /// The `.aekit` kit whose pane holds `component`. The pane itself counts, which is where the dock
-  /// leaves the keys when it maximizes or restores it.
+  /// The kit whose pane holds `component`. The pane itself counts, which is where the dock leaves
+  /// the keys when it maximizes or restores it.
   private OpenKit gridSideOf(Component component) {
     var pane = component == null ? null : places.dock().paneContaining(component);
     if (pane == null) return null;
@@ -889,7 +889,7 @@ final class KitPanes implements AutoCloseable {
     if (editor != null) editor.orbit(action);
   }
 
-  /// Closes a grid already taken out of the open kits.
+  /// Stops counting a grid that closed: Save kit and the orbit actions no longer reach it.
   private void retire(KitEditor editor) {
     if (last == editor) last = editors().isEmpty() ? null : editors().getLast();
     if (editors().isEmpty()) places.commands().siteActions().remove(SAVE);
