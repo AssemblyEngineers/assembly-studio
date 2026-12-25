@@ -458,7 +458,7 @@ class KitGuardsTest {
       Files.writeString(site.root.resolve(KitSite.KIT), theirs);
       edt(
               () -> {
-                site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
+                site.standIns.saveConflict.set(path -> StandIns.RELOAD);
                 return site.view.kitPanes().save(editor);
               })
           .get(10, TimeUnit.SECONDS);

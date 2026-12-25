@@ -347,7 +347,7 @@ class KitPreviewTest {
     assertEquals(1, scene.listening());
     assertFalse(builds.tasks.isEmpty());
     onEdt(() -> {
-      editor.releaseFormat();
+      editor.release();
       return null;
     });
     builds.run();
@@ -905,49 +905,6 @@ class KitPreviewTest {
     flush();
     assertEquals("post", engine.sections().getLast().get("section"));
     assertEquals(1, bay(editor).width());
-  }
-
-  @Test
-  void aKitWithNoBlocksKeepsTheFlatDrawingAndSaysSo() throws Exception {
-    var file = temporary.resolve("kit.testkit");
-    Files.writeString(file, "any");
-    var format =
-        new Contributions.KitFormat() {
-          @Override
-          public String extension() {
-            return "testkit";
-          }
-
-          @Override
-          public Contributions.Kit read(String text) {
-            return new Contributions.Kit(
-                List.of(new Contributions.Fill("deck", "Deck", "cad-role-1")),
-                List.of(new Contributions.Section("span", 1, 1, 2, List.of("deck"))));
-          }
-
-          @Override
-          public String write(String original, Contributions.Kit kit) {
-            return original;
-          }
-        };
-    var document = StudioDocument.openInSite(temporary, Path.of("kit.testkit"));
-    var engine = new FakeKitEngine();
-    var editor =
-        onEdt(() -> {
-          StudioTheme.install(Theme.DARK);
-          var opened = new KitEditor(document, "kit.testkit", format);
-          opened.previewWith(new KitPreviewFixtures.Scene(null), () -> null, engine.server());
-          return opened;
-        });
-    onEdt(() -> {
-      assertFalse(editor.orbits());
-      assertNotNull(named(editor, "kitPreview"));
-      return null;
-    });
-    assertEquals(
-        "This kit’s format gives no blocks, so this is a flat drawing in its fill colors.",
-        note(editor));
-    assertTrue(engine.sections().isEmpty());
   }
 
   // ---- helpers ----

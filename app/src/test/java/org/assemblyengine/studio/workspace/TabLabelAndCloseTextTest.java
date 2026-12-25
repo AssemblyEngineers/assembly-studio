@@ -37,7 +37,7 @@ class TabLabelAndCloseTextTest {
   }
 
   @Test
-  void theCloseQuestionShowsRelativePathsAndKeepsTheKitOnlyCase() throws Exception {
+  void theCloseQuestionShowsRelativePaths() throws Exception {
     var root = Path.of("/work/rail-yard");
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -52,17 +52,7 @@ class TabLabelAndCloseTextTest {
       assertEquals(
           2,
           dialogs.askCloseSite(
-              "Close site",
-              root,
-              List.of(root.resolve("plots/post.ae"), Path.of("platform.ae")),
-              false));
-      standIns.fileDialog.set((_, dialog) -> {
-        assertEquals("/work/rail-yard", text(dialog, "documentSitePath"));
-        assertEquals("A kit has unsaved painting.", text(dialog, "unsavedKitPainting"));
-        assertNull(ExtensionUiFixture.named(dialog, "unsavedPaths"));
-        dialog.closeButton().doClick(0);
-      });
-      dialogs.askCloseSite("Close site", root, List.of(), true);
+              "Close site", root, List.of(root.resolve("plots/post.ae"), Path.of("platform.ae"))));
     });
   }
 

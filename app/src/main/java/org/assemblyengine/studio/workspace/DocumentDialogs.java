@@ -90,19 +90,14 @@ final class DocumentDialogs {
   }
 
   /// Whether to save before the site closes, from a test's answer where it gives one.
-  int decideCloseSite(String title, Path root, List<Path> dirty, boolean kits) {
-    return closeSite != null ? closeSite.getAsInt() : askCloseSite(title, root, dirty, kits);
+  int decideCloseSite(String title, Path root, List<Path> dirty) {
+    return closeSite != null ? closeSite.getAsInt() : askCloseSite(title, root, dirty);
   }
 
-  int askCloseSite(String title, Path root, List<Path> dirty, boolean kits) {
+  int askCloseSite(String title, Path root, List<Path> dirty) {
     // The path distinguishes open sites that share the same folder name.
     var details =
         Ui.stack(DialogScaffold.gap(), pathText("Site path", "documentSitePath", root.toString()));
-    if (kits) {
-      var note = Prose.of("A kit has unsaved painting.", "text-secondary");
-      note.setName("unsavedKitPainting");
-      details.add(note);
-    }
     var count = dirty.size();
     appendFiles(
         details,
@@ -186,45 +181,6 @@ final class DocumentDialogs {
                 choice == 0 ? VerificationClose.CLOSE_WITHOUT_PROGRESS : VerificationClose.RETRY));
   }
 
-  /// Asks about a kit's unsaved painting before its extension turns off: 0 saves and 1 doesn't.
-  int askUnsavedKit(String message) {
-    var answer = new int[] {-1};
-    unsavedKitChoice(message, choice -> answer[0] = choice).showModal(parent, "Close kit");
-    return answer[0];
-  }
-
-  /// The kit closes whatever the answer, so there is nothing to cancel: the question offers only
-  /// Save and Don't save, and Escape or the close box leave it open until one is pressed. Save
-  /// loses nothing, so it stays the default and Return saves.
-  static DialogScaffold unsavedKitChoice(String message, IntConsumer choose) {
-    var answered = new boolean[1];
-    var dialog =
-        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.LOCAL_DESTRUCTIVE) {
-          @Override
-          protected boolean canDismiss() {
-            return answered[0];
-          }
-        };
-    dialog.heading(message);
-    dialog.closeButton().setVisible(false);
-    var dontSave = Buttons.secondary("Don’t save");
-    dontSave.setName("messageOption0");
-    dontSave.addActionListener(event -> {
-      answered[0] = true;
-      choose.accept(1);
-      dialog.dismiss();
-    });
-    dialog.secondary(dontSave);
-    var save = dialog.safePrimary("Save");
-    save.setName("messageOption1");
-    save.addActionListener(event -> {
-      answered[0] = true;
-      choose.accept(0);
-      dialog.dismiss();
-    });
-    return dialog;
-  }
-
   /// Save loses nothing, so it stays the default and Return saves; Discard changes is outlined.
   static DialogScaffold unsavedChoice(String message, String saveLabel, IntConsumer choose) {
     return Messages.safeChoicePanel(message, List.of("Discard changes"), saveLabel, choose);
@@ -264,29 +220,11 @@ final class DocumentDialogs {
     return file.startsWith(root) ? SitePath.slashed(root.relativize(file)) : file.toString();
   }
 
-  int askConflictDecision(Path path, boolean canCompareText) {
+  int askConflictDecision(Path path) {
     var answer = new int[] {-1};
     IntConsumer choose = choice -> answer[0] = choice;
-    var dialog = canCompareText ? saveConflictChoice(path, choose) : conflictChoices(path, choose);
-    dialog.showModal(parent, "Save file");
+    saveConflictChoice(path, choose).showModal(parent, "Save file");
     return answer[0] < 0 ? 2 : answer[0];
-  }
-
-  /// Asks what to do with painting whose file is gone, which leaves nothing to reload.
-  ///
-  /// @return 0 to write the file again, or 2 to keep the painting open
-  int askGoneDecision(Path path) {
-    var answer = new int[] {2};
-    goneChoice(path, choice -> answer[0] = choice).showModal(parent, "Save file");
-    return answer[0];
-  }
-
-  static DialogScaffold goneChoice(Path path, IntConsumer choose) {
-    return Messages.choicePanel(
-        path + " is gone from disk. Your painting is still open.",
-        List.of("Write the file again"),
-        DialogScaffold.Risk.ORDINARY,
-        choose);
   }
 
   static DialogScaffold saveConflictChoice(Path path, IntConsumer choose) {

@@ -61,12 +61,11 @@ public final class ModuleContext implements StudioContext {
   private static final Pattern CONTRIBUTION_ID =
       Pattern.compile("[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)*");
   // Every id a component contributes is the prefix, the component id with dashes for
-  // underscores, a kind, and the contribution's own id. The kit action has no id of its own.
+  // underscores, a kind, and the contribution's own id.
   private static final String PREFIX = "extension.";
   private static final String ACTION = ".action.";
   private static final String TOOL = ".tool.";
   private static final String PANE = ".pane.";
-  private static final String KIT_OPEN = ".kit-open";
   // Each opens a dialog of Studio's that asks before it changes a local file. None changes a world.
   private static final Set<String> HOST_ACTIONS =
       Set.of(
@@ -748,8 +747,6 @@ public final class ModuleContext implements StudioContext {
   private final ProviderSlot<Contributions.LevelRanges> levelRanges = new ProviderSlot<>(() -> {});
   private final ProviderSlot<Contributions.ElementPictures> pictures =
       new ProviderSlot<>(this::contributionsChanged);
-  private final ProviderSlot<Contributions.KitFormat> kitFormat =
-      new ProviderSlot<>(this::contributionsChanged);
 
   @Override
   public Registration levelRanges(Contributions.LevelRanges ranges) {
@@ -875,22 +872,6 @@ public final class ModuleContext implements StudioContext {
       report(failure);
       return Optional.empty();
     }
-  }
-
-  @Override
-  public Registration kitFormat(Contributions.KitFormat format) {
-    return kitFormat.publish(format);
-  }
-
-  /// The module's kit format, if it registered one.
-  public Optional<Contributions.KitFormat> kitFormat() {
-    return kitFormatPublication().flatMap(Publication::value);
-  }
-
-  /// The exact publication from which to mount the kit open action.
-  public Optional<Publication<Contributions.KitFormat>> kitFormatPublication() {
-    requireEdt();
-    return closed ? Optional.empty() : Optional.ofNullable(kitFormat.current);
   }
 
   private Map<Viewport.CellRole, String> cellRoleNames = Map.of();
@@ -1094,11 +1075,6 @@ public final class ModuleContext implements StudioContext {
     return qualified(componentId, PANE) + localId;
   }
 
-  /// The id of the action that opens a kit in the format a component publishes.
-  public static String kitOpenId(String componentId) {
-    return PREFIX + componentId.replace('_', '-') + KIT_OPEN;
-  }
-
   /// Whether `id` is in the namespace of what components contribute.
   public static boolean contributed(String id) {
     return id.startsWith(PREFIX);
@@ -1109,8 +1085,6 @@ public final class ModuleContext implements StudioContext {
   public static Optional<String> contributor(String id) {
     if (!contributed(id)) return Optional.empty();
     var rest = id.substring(PREFIX.length());
-    if (rest.endsWith(KIT_OPEN))
-      return Optional.of(rest.substring(0, rest.length() - KIT_OPEN.length()));
     int cut = -1;
     for (var kind : List.of(ACTION, TOOL, PANE)) {
       int at = rest.indexOf(kind);

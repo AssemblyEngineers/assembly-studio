@@ -431,7 +431,7 @@ class KitPaletteTest {
     engine.hold();
     onEdt(() -> {
       paint(editor, "lamp", 1, 0);
-      editor.releaseFormat();
+      editor.release();
       return null;
     });
     int asked = engine.paints().size();

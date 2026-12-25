@@ -8,9 +8,8 @@ import java.util.Optional;
 import java.util.Set;
 import org.assemblyengine.studio.api.Contributions;
 
-/// What the engine says of a `.aekit` kit beyond its grids: the blocks of its paints, its legend
-/// and where each section stands on its path. The records of [Contributions.Kit] hold none of
-/// these, and a kit of an extension's format has none of them.
+/// What the engine says of a kit beyond its grids: the blocks of its paints, its legend and where
+/// each section stands on its path. The records of [Contributions.Kit] hold none of these.
 ///
 /// @param paints one for each fill of the kit, in the same order
 /// @param legend the letters in file order

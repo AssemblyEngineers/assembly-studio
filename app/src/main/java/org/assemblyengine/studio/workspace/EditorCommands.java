@@ -2,7 +2,6 @@ package org.assemblyengine.studio.workspace;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Supplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
@@ -13,9 +12,8 @@ import org.assemblyengine.studio.workspace.site.CommandBindings;
 /// are resolved separately because they follow the workspace's keyboard focus.
 record EditorCommands(
     EditorPanel editor, EditorTextCommands text, LanguageServer lsp, boolean demo) {
-  /// @param kits the window's kit panes, or null from it while there are none
-  void bind(CommandBindings commands, DocumentActions documents, Supplier<KitPanes> kits) {
-    commands.bind("file.save-all", () -> saveAll(documents, kits), () -> saveAllReason(kits));
+  void bind(CommandBindings commands, DocumentActions documents) {
+    commands.bind("file.save-all", () -> documents.saveAll(() -> {}), this::fileReason);
     commands.bind("file.reload", documents::reloadCurrent, this::fileReason);
     commands.bind("file.close-tab", documents::closeTab, this::fileReason);
     commands.bind(
@@ -84,22 +82,6 @@ record EditorCommands(
     service(commands, "go.definition", editor::definition);
     service(commands, "go.references", editor::references);
     service(commands, "go.hover", editor::hover);
-  }
-
-  /// Saves the design files and then the kits, in the order closing a site does.
-  private static void saveAll(DocumentActions documents, Supplier<KitPanes> kits) {
-    documents.saveAll(() -> {
-      var panes = kits.get();
-      if (panes != null) panes.saveAll(saved -> {});
-    });
-  }
-
-  private String saveAllReason(Supplier<KitPanes> kits) {
-    var panes = kits.get();
-    if (panes != null && panes.savingAll()) return "Wait for the kits to finish saving.";
-    // A painted kit can be saved with no design file open.
-    if (editor.busyReason() == null && panes != null && panes.unsaved()) return null;
-    return fileReason();
   }
 
   private void service(CommandBindings commands, String id, Runnable action) {

@@ -118,7 +118,7 @@ public final class KitView extends StudioPanel {
   public void close() {
     closed = true;
     unsubscribe.run();
-    if (editor != null) editor.releaseFormat();
+    if (editor != null) editor.release();
   }
 
   public String shownPath() {
@@ -250,7 +250,7 @@ public final class KitView extends StudioPanel {
     boolean first = editor == null;
     if (first) {
       editor =
-          KitEditor.of(
+          new KitEditor(
               text,
               grids,
               file,

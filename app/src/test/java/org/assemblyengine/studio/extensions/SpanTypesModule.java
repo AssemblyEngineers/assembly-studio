@@ -47,7 +47,6 @@ public final class SpanTypesModule implements StudioModule {
             return SpanTypesModule.this.picture(element);
           }
         });
-    context.kitFormat(new TestKitFormat());
     context.siteFiles().listenDesignChanges(this::reload);
     context
         .selection()

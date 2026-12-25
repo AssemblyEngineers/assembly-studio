@@ -17,7 +17,7 @@ import org.assemblyengine.studio.api.Workspace;
 /// thread; the module itself runs on the event thread.
 public final class SpanTypesFixture implements AutoCloseable {
   private static final String SITE = "/org/assemblyengine/studio/extensions/span-site/";
-  private static final List<String> FILES = List.of("types.ae", "kits/stone.testkit");
+  private static final List<String> FILES = List.of("types.ae");
 
   public final Path site;
   public final ModuleContext context;

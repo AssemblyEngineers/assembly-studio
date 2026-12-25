@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -28,7 +29,6 @@ import javax.swing.JOptionPane;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.extensions.ExtensionRecovery;
-import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
@@ -131,7 +131,7 @@ class KitDiskTest {
       var asked = new AtomicInteger();
       site.standIns.saveConflict.set(path -> {
         asked.incrementAndGet();
-        return KitEditor.KEEP;
+        return StandIns.KEEP;
       });
 
       write(site, OTHER);
@@ -274,7 +274,7 @@ class KitDiskTest {
       write(site, OTHER);
       follow(site);
       awaitHeader(site, CHANGED);
-      site.standIns.saveConflict.set(path -> KitEditor.OVERWRITE);
+      site.standIns.saveConflict.set(path -> StandIns.OVERWRITE);
 
       assertEquals(
           Optional.empty(), edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
@@ -474,17 +474,16 @@ class KitDiskTest {
     try (var site = quiet(TEXT)) {
       openOtherThenWall(site);
       var wall = edt(() -> editors(site).getLast());
-      var own = Path.of("data/kits/own.testkit");
-      Files.writeString(
-          site.root.resolve(own), "fill s text-muted Stone\nsection wall 2 1 4\ns .\n");
-      var format = new TestKitFormat();
-      var offer =
-          edt(() -> site.view.kitPanes().offer("fixture.kits", "Kits", () -> Optional.of(format)));
-      edt(() -> offer.open(own)).get(10, TimeUnit.SECONDS);
-      awaitState(() -> editors(site).size() == 3, "the extension's grid");
-      // Its extension goes off, so Save kit means the wall again.
+      var third = Path.of("data/kits/b.aekit");
+      Files.writeString(site.root.resolve(third), TEXT);
+      edt(() -> site.view.kitPanes().openKit(third, true)).get(10, TimeUnit.SECONDS);
+      awaitState(() -> editors(site).size() == 3, "the third grid");
+      // Its tab closes, so Save kit means the wall again.
       edt(() -> {
-        offer.close();
+        site.view.editorPanel().openTabs().stream()
+            .filter(tab -> tab.editor.file().equals(third))
+            .toList()
+            .forEach(site.view.editorPanel()::removeTab);
         return null;
       });
 
@@ -508,7 +507,7 @@ class KitDiskTest {
       follow(site);
       awaitHeader(site, GONE_PAINTED);
       write(site, OTHER);
-      site.standIns.saveConflict.set(path -> KitEditor.KEEP);
+      site.standIns.saveConflict.set(path -> StandIns.KEEP);
 
       edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
       follow(site);
@@ -710,7 +709,7 @@ class KitDiskTest {
     var asked = new AtomicInteger();
     site.standIns.saveConflict.set(path -> {
       asked.incrementAndGet();
-      return KitEditor.OVERWRITE;
+      return StandIns.OVERWRITE;
     });
     edt(() -> {
       site.view.run("file.save-all");
@@ -858,12 +857,40 @@ class KitDiskTest {
   }
 
   @Test
+  void overwritingDoesNotReplaceAWriteMadeWhileTheQuestionWasOpen() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      site.painted();
+      write(site, OTHER);
+      var asked = new AtomicInteger();
+      site.standIns.saveConflict.set(path -> {
+        asked.incrementAndGet();
+        assertDoesNotThrow(() -> write(site, THIRD));
+        return StandIns.OVERWRITE;
+      });
+
+      var saved = edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
+
+      assertTrue(saved.isPresent());
+      assertEquals(THIRD, site.text());
+      assertEquals(1, asked.get());
+      assertEquals(
+          "data/kits/wall.aekit changed again on disk. Your edits are still open.", site.status());
+      edt(() -> {
+        assertTrue(editor.changed());
+        return null;
+      });
+    }
+  }
+
+  @Test
   void theNoticeGivesWayToSaving() throws Exception {
     try (var site = quiet(TEXT)) {
       var editor = site.openGrid();
       KitSite.paint(editor);
       site.painted();
-      site.standIns.saveConflict.set(path -> KitEditor.OVERWRITE);
+      site.standIns.saveConflict.set(path -> StandIns.OVERWRITE);
       write(site, OTHER);
       follow(site);
       awaitHeader(site, CHANGED);

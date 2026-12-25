@@ -7,15 +7,13 @@ record ClosePolicy(
     boolean worldOperation,
     boolean receivingWorldResult,
     boolean acceptingSolve,
-    boolean editingFiles,
-    boolean savingKit) {
+    boolean editingFiles) {
   enum Block {
     FORMAT,
     WORLD,
     WORLD_RESULT,
     SOLVE,
     DOCUMENT,
-    KIT,
     CHANGED
   }
 
@@ -25,7 +23,6 @@ record ClosePolicy(
     if (receivingWorldResult) return Block.WORLD_RESULT;
     if (acceptingSolve) return Block.SOLVE;
     if (editingFiles) return Block.DOCUMENT;
-    if (savingKit) return Block.KIT;
     return null;
   }
 

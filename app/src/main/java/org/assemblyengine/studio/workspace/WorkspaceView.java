@@ -1222,7 +1222,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void bindCommands() {
     var text = new EditorCommands(editor, editor.textCommands(), lsp, site.isDemo());
-    text.bind(commands, documents, () -> kitPanes);
+    text.bind(commands, documents);
     bindFiles(text);
     bindEditing();
     bindNavigation();
@@ -1246,15 +1246,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private DocumentActions createDocumentActions(
       WorkspacePrompts prompts, Consumer<Runnable> reloadAfterSave) {
     return new DocumentActions(
-        site.root(),
-        editor,
-        dialogs,
-        problems,
-        status,
-        this::run,
-        prompts,
-        reloadAfterSave,
-        () -> kitPanes);
+        site.root(), editor, dialogs, problems, status, this::run, prompts, reloadAfterSave);
   }
 
   private WorkspaceClosing createClosing() {
@@ -4207,8 +4199,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         mutationRuns.active(site.root()),
         mutationRuns.awaitingHandoff(site.root()),
         proposals.solveAcceptanceDeferred(),
-        editor.isBusy() || editor.writes().pending() || proposals.changingFiles(),
-        kitPanes != null && kitPanes.saving());
+        editor.isBusy() || editor.writes().pending() || proposals.changingFiles());
   }
 
   /// What holds the site when it can't close. It keeps nothing, so each use reads the runs afresh.
@@ -4226,10 +4217,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Opens the local command that owns the site when quit is unavailable.
   public boolean showBlockingLocalRun() {
     return worldCloseBlock().showLocalRun();
-  }
-
-  static DialogScaffold unsavedKitChoice(String message, IntConsumer choose) {
-    return DocumentDialogs.unsavedKitChoice(message, choose);
   }
 
   static DialogScaffold unsavedChoice(String message, String saveLabel, IntConsumer choose) {
@@ -4506,7 +4493,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return kitPanes == null ? null : kitPanes.keysOnEmptyKit();
   }
 
-  /// The open kit panes, made on first use so a site whose extensions offer no kit has none.
+  /// The open kit panes, made on first use so a site where no kit is opened has none.
   KitPanes kitPanes() {
     if (kitPanes == null) kitPanes = new KitPanes(kitPlaces(), site.root());
     return kitPanes;
@@ -4521,7 +4508,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         view3d::extensionProfile,
         panes,
         dock,
-        this::kitPanes,
         this::toolCommand,
         problems::report);
   }
@@ -4533,8 +4519,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this,
         this,
         this::refreshExtensionAvailability,
-        documents::decideConflict,
-        dialogs::askUnsavedKit,
         lsp,
         new KitTabs(editor, documents, dock),
         worldScene,

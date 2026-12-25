@@ -14,15 +14,14 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -42,13 +41,16 @@ import org.junit.jupiter.api.io.TempDir;
 @Timeout(45)
 class ExtensionSiteIsolationTest {
   private static final String COMPONENT = "fixture.test";
-  private static final String OPEN_KIT = "extension.fixture.test.kit-open";
   private static final String PANE = "extension.fixture.test.status";
   private static final String SHOW_PANE = ExtensionPresentation.paneActionId(COMPONENT, "status");
   private static final String GREET = ExtensionPresentation.actionId(COMPONENT, "greet");
   private static final Path DESIGN = Path.of("site.ae");
-  private static final String KIT = "stone.testkit";
-  private static final String PAINTED_ROW = "leg . . . . . barrier";
+  // Both sites keep a kit at this path, so their panes have the same id and only the window can
+  // tell them apart.
+  private static final Path KIT = Path.of("data/kits/wall.aekit");
+  private static final String KIT_TEXT = "stone=s wood=w glass=g\n[wall]\nleft |ss| right\n";
+  private static final String FIRST_PAINTED = KIT_TEXT.replace("|ss|", "|ws|");
+  private static final String SECOND_PAINTED = KIT_TEXT.replace("|ss|", "|sg|");
 
   @TempDir Path temporary;
   private final List<WorkspaceView> workspaces = new ArrayList<>();
@@ -75,22 +77,14 @@ class ExtensionSiteIsolationTest {
     var second = open(other, preferences);
     var firstJob = startJob(first);
     var secondJob = startJob(second);
-    var firstKit = openKit(first.view());
-    var secondKit = openKit(second.view());
+    var firstKit = paintKit(first.view(), "wood", 0);
+    var secondKit = paintKit(second.view(), "glass", 1);
     var firstEdit = editDesign(first, "First site draft");
     var secondEdit = editDesign(second, "Second site draft");
     var firstStatus = onEdt(() -> paneStatus(first.view()));
-    var prompt = new AtomicReference<String>();
     onEdt(() -> {
       assertEquals("running", firstJob.current().state());
       assertEquals("running", secondJob.current().state());
-      first
-          .view()
-          .kitPanes()
-          .unsavedDecisionForTest(message -> {
-            prompt.set(message);
-            return 0;
-          });
       return null;
     });
     hideAndReopenKit(first.view(), firstKit);
@@ -98,13 +92,17 @@ class ExtensionSiteIsolationTest {
     Files.writeString(changed.resolve("ae.lock"), "\n", StandardOpenOption.APPEND);
     awaitState(() -> loadNotice(first.view()) != null, "the changed lock notice");
     assertEquals(1L, request(first, "test/awaitCancellation"));
-    awaitState(() -> !first.view().kitPanes().saving(), "the kit save on unload");
-    assertNotNull(prompt.get(), "Studio must ask before closing the dirty kit");
-    assertTrue(prompt.get().contains(KIT));
-    assertTrue(Files.readString(changed.resolve(KIT)).contains(PAINTED_ROW));
-    assertFalse(Files.readString(other.resolve(KIT)).contains(PAINTED_ROW));
     assertEquals("Studio module closed", onEdt(firstStatus::getText));
-    assertIsolated(first, second, secondKit, secondJob);
+    assertIsolated(first, second, secondJob);
+    assertKit(first.view(), firstKit, FIRST_PAINTED);
+    assertKit(second.view(), secondKit, SECOND_PAINTED);
+    saveKit(first.view(), firstKit);
+    assertEquals(FIRST_PAINTED, Files.readString(changed.resolve(KIT)));
+    assertEquals(KIT_TEXT, Files.readString(other.resolve(KIT)));
+    assertKit(second.view(), secondKit, SECOND_PAINTED);
+    saveKit(second.view(), secondKit);
+    assertEquals(SECOND_PAINTED, Files.readString(other.resolve(KIT)));
+    assertEquals(FIRST_PAINTED, Files.readString(changed.resolve(KIT)));
     saveDesign(first, firstEdit);
     saveDesign(second, secondEdit);
 
@@ -122,12 +120,8 @@ class ExtensionSiteIsolationTest {
 
   private Path copySite(String name) throws Exception {
     var root = ExtensionUiFixture.copySite(temporary.resolve(name)).toRealPath();
-    try (var kit =
-        getClass()
-            .getResourceAsStream(
-                "/org/assemblyengine/studio/extensions/span-site/kits/stone.testkit")) {
-      Files.copy(kit, root.resolve(KIT));
-    }
+    Files.createDirectories(root.resolve(KIT).getParent());
+    Files.writeString(root.resolve(KIT), KIT_TEXT);
     return root;
   }
 
@@ -170,9 +164,6 @@ class ExtensionSiteIsolationTest {
                       .orElse(List.of())
                       .toString());
           var context = site.view().extensionSession().loadedModules().getFirst().context();
-          // The packaged module has no kit codec. Publish the test codec on its actual context so
-          // the kit and the job share the module lifetime managed by the workspace.
-          context.kitFormat(new TestKitFormat());
           return context
               .jobs()
               .start(
@@ -184,17 +175,41 @@ class ExtensionSiteIsolationTest {
     return job;
   }
 
-  private static KitEditor openKit(WorkspaceView view) throws Exception {
-    SwingUtilities.invokeAndWait(() -> view.run(OPEN_KIT));
+  /// Opens the site's kit and paints one cell of it, leaving it unsaved.
+  private static KitEditor paintKit(WorkspaceView view, String paint, int column) throws Exception {
+    // The fixture site also locks a library with a kit, so Open kit would ask which one.
+    SwingUtilities.invokeAndWait(() -> view.kitPanes().openKit(KIT, true));
     awaitState(() -> !view.kitPanes().editors().isEmpty(), "the kit editor");
-    return onEdt(() -> {
-      var kit = view.kitPanes().editors().getFirst();
-      kit.chooseFill("leg");
-      kit.moveTo(0, 0);
-      kit.paintCell();
-      assertTrue(kit.changed());
-      return kit;
+    var editor =
+        onEdt(() -> {
+          var kit = view.kitPanes().editors().getFirst();
+          kit.chooseFill(paint);
+          kit.moveTo(column, 0);
+          kit.paintCell();
+          return kit;
+        });
+    awaitState(
+        () -> view.editorPanel().openTabs().stream().anyMatch(tab -> tab.buffer.dirty()),
+        "the painted cell to reach the text");
+    return editor;
+  }
+
+  /// The window has this one grid, over its own text and with its own painting.
+  private static void assertKit(WorkspaceView view, KitEditor kit, String text) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(List.of(kit), view.kitPanes().editors());
+      var held =
+          view.editorPanel().openTabs().stream()
+              .filter(tab -> tab.editor.file().equals(KIT))
+              .map(tab -> tab.editor.area().getText())
+              .toList();
+      assertEquals(List.of(text), held);
     });
+  }
+
+  private static void saveKit(WorkspaceView view, KitEditor kit) throws Exception {
+    var saved = onEdt(() -> view.kitPanes().save(kit));
+    assertEquals(Optional.empty(), saved.get(10, TimeUnit.SECONDS));
   }
 
   private static void hideAndReopenKit(WorkspaceView view, KitEditor kit) throws Exception {
@@ -205,7 +220,7 @@ class ExtensionSiteIsolationTest {
           assertNotNull(id, "The open kit is in the drawer");
           assertTrue(dock.railPressed(view.extensionPanes().find(id)));
           assertNull(dock.selectedDrawerPane());
-          view.run(OPEN_KIT);
+          view.kitPanes().openKit(KIT, true);
           return id;
         });
     awaitState(() -> pane.equals(view.dockHost().selectedDrawerPane()), "the reopened kit pane");
@@ -215,22 +230,17 @@ class ExtensionSiteIsolationTest {
     });
   }
 
-  private static void assertIsolated(
-      OpenSite first, OpenSite second, KitEditor otherKit, Jobs.OwnedJob otherJob)
+  private static void assertIsolated(OpenSite first, OpenSite second, Jobs.OwnedJob otherJob)
       throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var view = first.view();
       assertTrue(loadNotice(view).getText().contains("Close and reopen the site"));
       assertFalse(view.siteActions().has(SHOW_PANE));
       assertFalse(view.siteActions().has(GREET));
-      assertFalse(view.siteActions().has(OPEN_KIT));
       assertNull(view.extensionPanes().find(PANE));
-      assertTrue(view.kitPanes().editors().isEmpty());
 
       var other = second.view();
       assertNull(loadNotice(other));
-      assertEquals(List.of(otherKit), other.kitPanes().editors());
-      assertTrue(otherKit.changed());
       other.run(SHOW_PANE);
       other.run(GREET);
       assertEquals("Action invoked 1", paneStatus(other).getText());
@@ -298,6 +308,36 @@ class ExtensionSiteIsolationTest {
       with open(sys.argv[1]) as recording:
           replies = {entry['method']: entry['result'] for entry in map(json.loads, recording)
                      if entry.get('method') in ('ae/job/list', 'ae/workspace/members', 'ae/tool/list')}
+      # A kit of one section: a line naming the paints, then rows with their letters between bars.
+      def kit(text):
+          lines = text.split('\\n')
+          letters = dict(word.split('=') for word in lines[0].split())
+          named = {letter: name for name, letter in letters.items()}
+          rows = [line.split('|')[1] for line in lines if '|' in line]
+          section = dict(name='wall', width=len(rows[0]), height=len(rows), bay=1, at=[0, 0],
+                         cells=[[named.get(letter) for letter in row] for row in rows])
+          roles = [dict(name=name, block=dict(id='fake:' + name, properties={}))
+                   for name in letters]
+          legend = [dict(letter=letter, paint=name) for name, letter in letters.items()]
+          return dict(kit=dict(roles=roles, braces=[], legend=legend, sections=[section]),
+                      findings=[])
+
+      def paint(text, sections):
+          lines = text.split('\\n')
+          letters = dict(word.split('=') for word in lines[0].split())
+          wanted = iter(sections[0]['cells'])
+          edits = []
+          for number, line in enumerate(lines):
+              if '|' not in line:
+                  continue
+              start = line.index('|') + 1
+              row = ''.join('.' if name is None else letters[name] for name in next(wanted))
+              if row != line[start:start + len(row)]:
+                  span = dict(start=dict(line=number, character=start),
+                              end=dict(line=number, character=start + len(row)))
+                  edits.append(dict(range=span, newText=row))
+          return dict(edits=edits)
+
       job = 'a' * 64
       outcome = None
       result_id = cancellation_id = None
@@ -313,6 +353,10 @@ class ExtensionSiteIsolationTest {
               serve = dict(namespaces=['job', 'tool', 'workspace'], protocol=1)
               result = dict(capabilities=dict(positionEncoding='utf-16',
                             experimental=dict(ae=dict(protocol=1, serve=serve))))
+          elif method == 'ae/workspace/kit':
+              result = kit(message['params']['text'])
+          elif method == 'ae/workspace/paint':
+              result = paint(message['params']['text'], message['params']['sections'])
           elif method == 'ae/setContext':
               result = dict(generation=1, snapshot=None, registry=None)
           elif method == 'ae/elements':
