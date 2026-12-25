@@ -32,6 +32,8 @@ final class SelectedDataFiles {
   private final MemberReads reads;
   private Asked asked;
   private ElementFormState.Read pending;
+  // The last read failed, so the next request for a data file reads again.
+  private boolean unanswered;
   private boolean wanted;
   private boolean scheduled;
   private boolean closed;
@@ -57,7 +59,7 @@ final class SelectedDataFiles {
 
   /// An extension has asked for a data file of the selected element.
   void wanted() {
-    if (wanted) return;
+    if (wanted && !unanswered) return;
     wanted = true;
     publish.run();
   }
@@ -66,6 +68,7 @@ final class SelectedDataFiles {
   void selectionChanged() {
     asked = null;
     pending = null;
+    unanswered = false;
   }
 
   /// The Inspector shows the selected element. `members` is its reply, or null while it has none.
@@ -113,6 +116,7 @@ final class SelectedDataFiles {
     if (!sameInput) selection.dataFiles(name, Map.of());
     if (state.checking()) return;
     asked = next;
+    unanswered = false;
     pending = new ElementFormState.Read(next.declaration(), source);
     reads.invalidate(state, false);
     reads.load(pending, client);
@@ -132,8 +136,10 @@ final class SelectedDataFiles {
 
       @Override
       public void failed(ElementFormState.Read read, DesignMessage problem) {
-        // A value from other input was dropped when the read was asked for, and a change of the
-        // engine's state asks again.
+        // Forgotten, so that it is read again when a module next asks. Nothing is published, so no
+        // listener is told and an engine that keeps failing is not asked in a loop.
+        asked = null;
+        unanswered = true;
       }
 
       @Override

@@ -6,7 +6,6 @@ import java.awt.KeyboardFocusManager;
 import java.awt.event.HierarchyEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -303,6 +302,15 @@ public final class KitView extends StudioPanel {
     return button;
   }
 
+  /// Asks the window again why each button is blocked. A reason such as an open review passes
+  /// without the kit's text or the engine changing.
+  public void availabilityChanged() {
+    if (closed) return;
+    if (editor() != null) followActions();
+    else if (shown instanceof NoSections && text.reading() instanceof EngineKits.Grids grids)
+      showEmpty(grids);
+  }
+
   private void followActions() {
     for (var button : gridActions)
       Buttons.block(
@@ -318,6 +326,10 @@ public final class KitView extends StudioPanel {
     return button;
   }
 
+  /// What the page of a kit with no section was built from.
+  private record NoSections(
+      String held, boolean savable, String sectionReason, String roleReason, String copyReason) {}
+
   /// A kit with no section, and the way to give it one.
   private void showEmpty(EngineKits.Grids grids) {
     int paints = grids.kit().fills().size();
@@ -331,7 +343,7 @@ public final class KitView extends StudioPanel {
     var roleReason = host.unavailableReason("kit.add-role");
     boolean savable = readOnly == null && text.unsaved();
     var copyReason = offersCopy() ? host.unavailableReason("kit.new") : null;
-    var state = Arrays.asList("empty", held, savable, sectionReason, roleReason, copyReason);
+    var state = new NoSections(held, savable, sectionReason, roleReason, copyReason);
     if (state.equals(shown)) return;
     var add = emptyAction("kit.new-section", Buttons.secondary("New section…"), sectionReason);
     var actions = new ArrayList<JButton>();

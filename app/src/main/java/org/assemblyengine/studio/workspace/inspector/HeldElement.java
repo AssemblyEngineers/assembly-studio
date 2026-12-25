@@ -112,10 +112,15 @@ final class HeldElement {
     return held == null ? selection.file() : held.file();
   }
 
-  /// Whether the selected element is the one shown, so the selection's solve facts describe it.
+  /// Whether the selected element is the one shown, so the selection's solve facts describe it. An
+  /// element of the held one's name in another file is read apart: it moved there, or it is another
+  /// element. A side that names no file is matched by name alone.
   boolean selectedIsShown() {
     var held = held();
-    return held == null || held.element().equals(selection.current());
+    if (held == null) return true;
+    var file = selection.file();
+    return held.element().equals(selection.current())
+        && (held.file() == null || file == null || held.file().equals(file));
   }
 
   /// Runs when a pick replaces the held element or the pane returns to the selection. A selection

@@ -492,6 +492,25 @@ class ModuleContextTest {
   }
 
   @Test
+  void aDataFileIsReadOnTheEventThreadAndNotOnceTheModuleIsClosed() throws Exception {
+    var context = edt(this::context);
+    var selection = edt(context::selection);
+    try {
+      edt(() -> selection.dataFile("yard_deck", "kit"));
+      assertThrows(IllegalStateException.class, () -> selection.dataFile("yard_deck", "kit"));
+    } finally {
+      edt(() -> {
+        context.close();
+        return null;
+      });
+    }
+    edt(() -> {
+      assertThrows(IllegalStateException.class, () -> selection.dataFile("yard_deck", "kit"));
+      return null;
+    });
+  }
+
+  @Test
   void aSeeThroughRequestCarriesTheModulesIdAndEndsWithTheModule() throws Exception {
     var host = new Host();
     var requests = new ArrayList<String>();

@@ -107,6 +107,7 @@ final class KitPanes implements AutoCloseable {
   // The kits whose tab is on its way, by canonical path.
   private final Map<Path, Opening> opening = new HashMap<>();
   private final KitUseTitles uses;
+  private final Runnable stopFollowing;
 
   /// An open of a kit that has no tab yet, which later requests for the file join.
   private static final class Opening {
@@ -127,6 +128,11 @@ final class KitPanes implements AutoCloseable {
     this.places = places;
     this.root = root.toAbsolutePath().normalize();
     uses = new KitUseTitles(places.language(), places.users(), this::retitle);
+    stopFollowing =
+        places
+            .commands()
+            .onAvailabilityChanged(
+                () -> List.copyOf(open.values()).forEach(kit -> kit.view().availabilityChanged()));
   }
 
   /// Counts again which elements use the open kits, for their panes' titles.
@@ -949,6 +955,7 @@ final class KitPanes implements AutoCloseable {
   @Override
   public void close() {
     closed = true;
+    stopFollowing.run();
     cancelFocus();
     if (kitPicker != null) kitPicker.dispose();
     for (var kit : List.copyOf(open.values())) discard(kit);

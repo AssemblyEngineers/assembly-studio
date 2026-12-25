@@ -33,6 +33,8 @@ class SelectedDataFilesTest {
       new Element("yard_deck", "test_deck", "fixture.test", "yard.ae", 0, 0, null);
   private static final Element PLAIN =
       new Element("plain_deck", "test_deck", "fixture.test", "plain.ae", 0, 0, null);
+  private static final Element MOVED_YARD =
+      new Element("yard_deck", "test_deck", "fixture.test", "plain.ae", 0, 0, null);
   private static final String DEFAULT_KIT = "fixture.test:kits/plain.aekit";
 
   private final Map<String, String> written = new HashMap<>(Map.of("yard.ae", "kits/yard.aekit"));
@@ -43,6 +45,12 @@ class SelectedDataFilesTest {
   private int version = 1;
   // Whether a members request is left without its reply.
   private boolean slow;
+  // The replies that were left out, each to be given later.
+  private final List<Runnable> late = new ArrayList<>();
+  // The file whose members request fails, or null.
+  private String failing;
+  // Whether `yard_deck` is now declared in the other file.
+  private boolean moved;
   private ElementInspector inspector;
   private Workspace.Selection extension;
 
@@ -163,6 +171,57 @@ class SelectedDataFilesTest {
     assertEquals(List.of("yard.ae", "plain.ae"), requests);
   }
 
+  @Test
+  void aHeldElementThatMovedToAnotherFileIsReadWhereItIsSelected() throws Exception {
+    select(YARD);
+    assertEquals(Optional.of("kits/yard.aekit"), dataFile(YARD));
+    onEdt(inspector::hold);
+
+    moved = true;
+    written.put("plain.ae", "kits/moved.aekit");
+    changeDesign();
+    select(MOVED_YARD);
+    dataFile(MOVED_YARD);
+
+    assertEquals(Optional.of("kits/moved.aekit"), dataFile(MOVED_YARD));
+  }
+
+  @Test
+  void aFailedReadIsTriedAgainWhenAModuleAsksAndNotBefore() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    onEdt(() -> extension.listen(value -> heard.add(extension.dataFile(PLAIN.name(), "kit"))));
+    failing = "plain.ae";
+
+    select(PLAIN);
+    settle();
+    assertEquals(List.of("yard.ae", "plain.ae"), requests, "a failure asks for nothing more");
+
+    assertEquals(Optional.empty(), dataFile(PLAIN));
+    assertEquals(List.of("yard.ae", "plain.ae", "plain.ae"), requests, "one request for one ask");
+
+    failing = null;
+    dataFile(PLAIN);
+    assertEquals(Optional.of(DEFAULT_KIT), dataFile(PLAIN));
+    assertEquals(Optional.of(DEFAULT_KIT), heard.getLast());
+    assertEquals(List.of("yard.ae", "plain.ae", "plain.ae", "plain.ae"), requests);
+  }
+
+  @Test
+  void aReadStillOutWhenTheInspectorIsDisposedIsNotPublished() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    slow = true;
+    select(PLAIN);
+    dataFile(PLAIN);
+
+    onEdt(inspector::dispose);
+    onEdt(() -> List.copyOf(late).forEach(Runnable::run));
+    settle();
+
+    assertEquals(Optional.empty(), dataFile(PLAIN));
+  }
+
   private void select(Element element) throws Exception {
     onEdt(() -> selection.select(element.name(), Path.of(element.path())));
     settle();
@@ -216,7 +275,7 @@ class SelectedDataFilesTest {
                   case "elementsRevision", "designCheckRevision" -> (long) version;
                   case "fileVersions" -> Map.of("yard.ae", version, "plain.ae", version);
                   case "checkingDesign" -> false;
-                  case "elements" -> List.of(YARD, PLAIN);
+                  case "elements" -> moved ? List.of(MOVED_YARD) : List.of(YARD, PLAIN);
                   case "components" ->
                       List.of(new LanguageServer.Component("fixture.test", "1.0", "kernel"));
                   case "elementCells" -> Optional.empty();
@@ -239,7 +298,9 @@ class SelectedDataFilesTest {
         else if (method.equals("ae/workspace/members")) {
           var file = (String) params.get("path");
           requests.add(file);
-          var element = file.equals(YARD.path()) ? YARD : PLAIN;
+          if (file.equals(failing))
+            return CompletableFuture.failedFuture(new IllegalStateException("No reply."));
+          var element = file.equals(YARD.path()) ? YARD : moved ? MOVED_YARD : PLAIN;
           reply.put(
               "element",
               Map.of(
@@ -251,7 +312,10 @@ class SelectedDataFilesTest {
                   element.component()));
           reply.put("members", List.of(kit(written.get(file))));
         } else throw new AssertionError("Unexpected request: " + method);
-        return slow ? new CompletableFuture<>() : CompletableFuture.completedFuture(reply);
+        if (!slow) return CompletableFuture.completedFuture(reply);
+        var held = new CompletableFuture<Object>();
+        late.add(() -> held.complete(reply));
+        return held;
       }
 
       @Override

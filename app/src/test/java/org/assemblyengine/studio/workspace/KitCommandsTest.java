@@ -23,7 +23,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import javax.swing.JButton;
@@ -552,6 +554,70 @@ class KitCommandsTest {
         assertEquals("fixture.halls:kits/bare.aekit", from.getSelectedItem());
         return null;
       });
+    }
+  }
+
+  @Test
+  void theWayToCopyALibraryKitFollowsWhyNewKitCantRun() throws Exception {
+    var digest = "a".repeat(64);
+    var library = Path.of(".ae/libraries/" + digest + "/data/kits");
+    var grid = library.resolve("deck.aekit");
+    var bare = library.resolve("bare.aekit");
+    try (var site = open(grid, TEXT.replace("kit wall", "kit deck"))) {
+      Files.writeString(
+          site.root().resolve(bare),
+          TEXT.substring(0, TEXT.indexOf("section low")).replace("kit wall", "kit bare"));
+      Files.writeString(
+          site.root().resolve("ae.lock"),
+          "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}");
+      // A review that is open, as far as New kit asks.
+      var reviewing = new AtomicBoolean(true);
+      var workflow = WorkspaceView.class.getDeclaredField("designFileWorkflow");
+      workflow.setAccessible(true);
+      var asked = DesignFileWorkflow.class.getDeclaredField("reviewOpen");
+      asked.setAccessible(true);
+      asked.set(workflow.get(site.view), (BooleanSupplier) reviewing::get);
+      edt(() -> site.view.kitPanes().openKit(grid, true));
+      awaitState(() -> site.pane(grid, "kitCopy") != null, "the library kit's grid", 30);
+      edt(() -> site.view.kitPanes().openKit(bare, true));
+      awaitState(() -> site.pane(bare, "kitCopy") != null, "the empty library kit", 30);
+
+      var reason = "Finish the open review before creating a kit.";
+      for (var open : List.of(true, false, true)) {
+        edt(() -> {
+          reviewing.set(open);
+          // The window says that what it can do has changed, as when a review opens or closes.
+          site.view.refreshExtensionAvailability();
+          for (var kit : List.of(grid, bare)) {
+            var copy = (JButton) site.pane(kit, "kitCopy");
+            assertEquals(!open, Buttons.acts(copy), kit + " " + open);
+            if (open) assertTrue(copy.getToolTipText().contains(reason), copy.getToolTipText());
+          }
+          return null;
+        });
+      }
+    }
+  }
+
+  @Test
+  void aSectionAskedOfAKitThatCantBeReadSaysWhyItCantBeRead() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      site.engine.unreadable("ae/workspace/kit", new OutOfMemoryError("Java heap space"));
+      var field = WorkspaceView.class.getDeclaredField("namedKits");
+      field.setAccessible(true);
+      var kits = (NamedKits) field.get(site.view);
+      var dialog = new AtomicReference<DialogScaffold>();
+      site.standIns.fileDialog.set((title, shown) -> dialog.set(shown));
+
+      edt(() -> {
+        kits.run("kit.new-section", "kits/wall.aekit");
+        return null;
+      });
+      awaitState(() -> site.inPane("kitRetry") != null, "the kit that can't be read", 30);
+
+      var said = site.status();
+      assertTrue(edt(() -> says(site.inPane("kitState"), said)), said);
+      assertNull(dialog.get(), "no section is asked for");
     }
   }
 
