@@ -10,6 +10,7 @@ import java.awt.Dimension;
 import java.awt.Rectangle;
 import java.util.Locale;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -21,6 +22,7 @@ import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
+import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.InspectorGroup;
 import org.assemblyengine.studio.ui.PaneContent;
@@ -63,6 +65,10 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   private final InspectorGroup factsCard;
   private final Prose note = named("receiptNote", Prose.of("", "text-secondary"));
   private final JPanel diagnostic = new StudioPanel(new BorderLayout());
+  // How to roll back a change Studio can't open.
+  private final CommandBlock commandBlock =
+      new CommandBlock("receiptCli").foldNames("the rollback command").open();
+  private final Function<SiteArtifacts.Receipt, String> rollbackLine;
   private final JButton retry =
       named("receiptRetry", Buttons.secondary("Retry", Buttons.Height.COMPACT));
   // The state is said on show, above the facts: under the collapsed Details nobody read it.
@@ -93,7 +99,17 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
       Consumer<String> rollbackRequested,
       Consumer<String> checkRequested,
       Consumer<String> retryRequested) {
+    this(rollbackRequested, checkRequested, retryRequested, receipt -> null);
+  }
+
+  /// @param rollbackLine the command that rolls a listed change back, or null to show none
+  public ReceiptSummary(
+      Consumer<String> rollbackRequested,
+      Consumer<String> checkRequested,
+      Consumer<String> retryRequested,
+      Function<SiteArtifacts.Receipt, String> rollbackLine) {
     super(new BorderLayout());
+    this.rollbackLine = rollbackLine;
     setName("receiptSummary");
     StudioTheme.bg(this, "surface-panel");
     state.setOpaque(false);
@@ -108,7 +124,16 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     add(
         PaneContent.top(
             Ui.column(
-                gap, stateRow, factsCard, changes, note, actions, retry, diagnostic, details)));
+                gap,
+                stateRow,
+                factsCard,
+                changes,
+                note,
+                commandBlock,
+                actions,
+                retry,
+                diagnostic,
+                details)));
 
     rollback.addActionListener(event -> {
       if (receiptActions != null) rollbackRequested.accept(receiptActions.receiptId());
@@ -153,6 +178,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     viewportWidth = width;
     note.setWidthHint(Math.max(1, width - 2 * PaneContent.inset()));
     actionReason.setWidthHint(Math.max(1, width - 2 * PaneContent.inset()));
+    commandBlock.setWidthHint(Math.max(1, width - 2 * PaneContent.inset()));
     rollbackDetails.setWidthHint(
         Math.max(1, InspectorGroup.contentWidth(width - 2 * PaneContent.inset())));
     revalidate();
@@ -216,8 +242,9 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     retry.setVisible(retryAvailable);
     diagnostic.removeAll();
     diagnostic.setVisible(false);
+    commandBlock.setVisible(false);
     showIdentity(metadata, receipt);
-    if (receipt == null) showUnavailable(result);
+    if (receipt == null) showUnavailable(metadata, result);
     else showRecorded(result);
     updateActions();
     note.getAccessibleContext().setAccessibleName(note.getText());
@@ -250,14 +277,31 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
             : checkRefusal);
   }
 
-  private void showUnavailable(ReceiptInspection.Result result) {
+  private void showUnavailable(SiteArtifacts.Receipt metadata, ReceiptInspection.Result result) {
     state.removeAll();
     changes.setVisible(false);
     note.setText(receiptReason);
+    showCommandLine(metadata, result);
     if (result != null && !result.reason().isBlank()) {
       diagnostic.add(ProblemDetails.disclosure("receiptProblemDetails", result.reason()));
       diagnostic.setVisible(true);
     }
+  }
+
+  /// A change that is only too large, or a file that could not be read, is still the engine's to
+  /// roll back. One whose record is wrong gets no command.
+  private void showCommandLine(SiteArtifacts.Receipt metadata, ReceiptInspection.Result result) {
+    if (result == null
+        || !result.tooLarge() && result.status() != ReceiptInspection.Status.UNREADABLE
+        || metadata.kind().equals("rollback")
+        || metadata.state().equals("rolled_back")
+        || metadata.state().equals("failed")) return;
+    var line = rollbackLine.apply(metadata);
+    if (line == null) return;
+    note.setText(
+        receiptReason + " You can roll it back from the command line, in the site’s folder.");
+    commandBlock.show(line);
+    commandBlock.setVisible(true);
   }
 
   private void showFacts(String planId, ReceiptInspection.Receipt receipt) {

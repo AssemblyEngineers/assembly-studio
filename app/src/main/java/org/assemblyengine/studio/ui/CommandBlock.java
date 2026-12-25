@@ -438,6 +438,7 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
     return name.replace("planGeneration", "Create plan ")
             .replace("renderAll", "Render ")
             .replace("fetchWorld", "Fetch world ")
+            .replace("receiptCli", "Roll back ")
             .replace("applyDryRun", "Dry run apply ")
             .replace("checkEvidence", "Check applied change ")
             .replace("receiptNote", "Record inspected renders ")

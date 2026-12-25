@@ -52,6 +52,7 @@ public final class ReceiptEligibility {
   }
 
   public static String readReason(ReceiptInspection.Result result) {
+    if (result.tooLarge()) return "This change is too large for Studio to open.";
     return switch (result.status()) {
       case UNVERIFIED -> null;
       case ABSENT -> "The file recording this change is missing.";

@@ -52,6 +52,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.ElementSolve;
 import org.assemblyengine.studio.cli.FetchSnapshot;
 import org.assemblyengine.studio.cli.MutationReview;
@@ -111,6 +112,7 @@ import org.assemblyengine.studio.workspace.annotations.AnnotationLinks;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 import org.assemblyengine.studio.workspace.command.ArchiveSelection.Checked;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandForm;
@@ -1523,7 +1525,27 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         id -> receiptCommand(id, "server.check"),
         id -> {
           if (id.equals(selectedReceiptId())) run("receipt.retry-read");
-        });
+        },
+        this::rollbackLine);
+  }
+
+  /// The command that rolls back a listed change, to the server its record names and the servers
+  /// file this site last used. Nothing is read from disk here.
+  private String rollbackLine(SiteArtifacts.Receipt receipt) {
+    var state = memory.state();
+    var chosen = preferences.serverSelection().orElse(null);
+    var servers =
+        state.serversFile() != null
+            ? state.serversFile()
+            : chosen != null
+                ? chosen.configuration()
+                : preferences.directory().resolve("servers.json");
+    var server =
+        !receipt.server().isBlank()
+            ? receipt.server()
+            : state.server() != null ? state.server() : "NAME";
+    var engine = engines.current().map(found -> found.executable().toString()).orElse("ae");
+    return CommandConfirmation.rollbackLine(engine, receipt.id(), servers, server);
   }
 
   private void connectRenderActions() {

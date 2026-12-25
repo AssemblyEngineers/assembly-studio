@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.workspace.command;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import javax.swing.JTextArea;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -45,6 +47,16 @@ public final class CommandConfirmation {
                     .map(CommandConfirmation::quote)
                     .collect(Collectors.joining(" ")))
         .collect(Collectors.joining("\n\n"));
+  }
+
+  /// The command that rolls a recorded change back from a shell, run in the site's folder.
+  ///
+  /// @param engine the engine's executable, or its name where Studio has none
+  public static String rollbackLine(String engine, String receipt, Path servers, String server) {
+    return Stream.of(
+            engine, "rollback", receipt, "--servers", servers.toString(), "--server", server)
+        .map(CommandConfirmation::quote)
+        .collect(Collectors.joining(" "));
   }
 
   private static String quote(String argument) {

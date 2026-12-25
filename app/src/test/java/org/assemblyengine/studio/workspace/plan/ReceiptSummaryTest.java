@@ -22,14 +22,18 @@ import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.RecordFixtures;
+import org.assemblyengine.studio.artifacts.RecordLimits;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.workspace.ReviewScreenshotTest;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -98,6 +102,67 @@ class ReceiptSummaryTest {
     });
     ReviewScreenshotTest.shoot(
         "receipt-summary-rollback-left", theme, pane.get(), new Dimension(320, 395));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aChangeTooLargeToOpenSaysWhyAndHowToRollItBack(Theme theme, @TempDir Path temporary)
+      throws Exception {
+    var site = temporary.toRealPath();
+    var record = Files.createDirectories(site.resolve("receipts").resolve(APPLIED));
+    for (String name : List.of("receipt.json", "request.json"))
+      Files.copy(
+          FIXTURES.resolve("applied/receipts").resolve(APPLIED).resolve(name),
+          record.resolve(name));
+    RecordFixtures.sparse(record.resolve("request.json"), RecordLimits.DEFAULT.requestBytes() + 1);
+    var selected = read(site, APPLIED);
+    assertTrue(selected.result().tooLarge(), selected.result().reason());
+    var pane = new AtomicReference<ReceiptSummary>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      var summary =
+          new ReceiptSummary(
+              id -> {},
+              id -> {},
+              id -> {},
+              receipt ->
+                  CommandConfirmation.rollbackLine(
+                      "/opt/engine/bin/ae",
+                      receipt.id(),
+                      Path.of("/Users/builder/Library/servers.json"),
+                      receipt.server()));
+      summary.viewportChanged(320);
+      summary.showReceipt(selected.metadata(), selected.result());
+      var note = named(summary, "receiptNote", JTextArea.class);
+      assertEquals(
+          "This change is too large for Studio to open. You can roll it back from the command"
+              + " line, in the site’s folder.",
+          note.getText());
+      var command = named(summary, "receiptCliPreview", JTextArea.class);
+      assertEquals(
+          "/opt/engine/bin/ae rollback r-000000000001 --servers"
+              + " /Users/builder/Library/servers.json --server sandbox",
+          command.getText());
+      assertTrue(command.isVisible());
+      var rollback = named(summary, "receiptRollback", JButton.class);
+      BlockedButtons.assertInert(rollback);
+      assertEquals("This change is too large for Studio to open.", rollback.getToolTipText());
+      pane.set(summary);
+    });
+    ReviewScreenshotTest.shoot(
+        "receipt-summary-too-large", theme, pane.get(), new Dimension(320, 380));
+
+    // A record that is wrong, and not only large, gets no command.
+    SwingUtilities.invokeAndWait(() -> {
+      pane.get()
+          .showReceipt(
+              selected.metadata(),
+              new ReceiptInspection.Result(ReceiptInspection.Status.MALFORMED, "wrong", null));
+      var block = named(pane.get(), "receiptCliPreview", JTextArea.class);
+      var parent = block.getParent();
+      while (!(parent instanceof CommandBlock)) parent = parent.getParent();
+      assertFalse(parent.isVisible());
+    });
   }
 
   private static SelectedReceipt allLeftReceipt(Path site) throws Exception {
