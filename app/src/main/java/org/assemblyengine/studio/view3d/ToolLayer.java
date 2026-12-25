@@ -75,6 +75,8 @@ public final class ToolLayer {
   private final StationMarks sliceMarks = new StationMarks();
   // The pick editor takes the view's clicks and keys while it is open.
   private boolean pickOpen;
+  // Whether the last click that reached the drawing or the line set a station.
+  private boolean clickedStation;
   private Runnable changeHeight;
   private ToolSession.HostDraft appendDraft;
   private boolean appendClosed;
@@ -776,6 +778,10 @@ public final class ToolLayer {
       return false;
     }
     if (!overDrawingCanvas(e)) return false;
+    // The second click of a double click whose first set the last station is not a point. The
+    // steps have ended by then, so [#repeated] no longer holds it back.
+    if (type == MouseEvent.MOUSE_PRESSED && e.getClickCount() == 1) clickedStation = false;
+    else if (clickedStation && e.getClickCount() > 1) return true;
     boolean redraw = session.redrawingBox();
     if (type == MouseEvent.MOUSE_RELEASED || type == MouseEvent.MOUSE_CLICKED && !redraw)
       return SwingUtilities.isLeftMouseButton(e);
@@ -1516,6 +1522,7 @@ public final class ToolLayer {
 
   private boolean setStation(OptionalLong station) {
     if (station.isEmpty()) return false;
+    clickedStation = true;
     stations.pointAt(station);
     stations.set();
     return true;

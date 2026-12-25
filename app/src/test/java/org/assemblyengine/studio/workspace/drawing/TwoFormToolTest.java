@@ -493,6 +493,28 @@ class TwoFormToolTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = ViewMode.class,
+      names = {"SCENE", "PLAN"})
+  void theSecondClickOfADoubleClickOnTheLastStationPlacesNoPoint(ViewMode mode) throws Exception {
+    try (var bench = new StationBench(mode)) {
+      bench.worker.lineAtBegin = true;
+      bench.begin(ROUTE);
+      bench.clickStation(101);
+      var last = bench.pixel(StationBench.ROAD_A.get(4));
+      bench.click(last, 1);
+      bench.click(last, 2);
+      assertEquals(List.of(List.of("101", "104")), bench.worker.spans);
+      assertEquals(List.of(), onEdt(() -> bench.ui.panel.session().drawing()));
+      assertNull(refusal(bench, "tools.commit"));
+      // A later click is a point again, and so is the second click of a later double click.
+      bench.click(FIRST);
+      bench.click(bench.pixel(SECOND), 2);
+      assertEquals(2, onEdt(() -> bench.ui.panel.session().drawing()).size());
+    }
+  }
+
   private static boolean offersBack(StationBench bench) throws Exception {
     return onEdt(() ->
         StationBench.all(bench.ui.view, AbstractButton.class).stream()
