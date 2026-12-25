@@ -32,6 +32,8 @@ public final class BoxPlan {
   private int payload;
   private int properties;
   private boolean inPlace;
+  private boolean blocking;
+  private boolean staged;
 
   private BoxPlan(int width, int height, int depth) {
     this.width = width;
@@ -73,6 +75,17 @@ public final class BoxPlan {
     return this;
   }
 
+  public BoxPlan blocking() {
+    blocking = true;
+    return this;
+  }
+
+  /// Adds a `stages.json` of one stage.
+  public BoxPlan staged() {
+    staged = true;
+    return this;
+  }
+
   public int cells() {
     return width * height * depth;
   }
@@ -95,6 +108,11 @@ public final class BoxPlan {
                 "{\"blocks\":{\"minecraft:stone\":{\"mod\":\"minecraft\",\"states\":{\"default\":{},"
                     + "\"properties\":{}},\"traits\":{\"block_entity\":false}}},\"game\":\"test\","
                     + "\"mods\":{\"minecraft\":\"1\"}}"));
+    if (staged)
+      file(
+          folder,
+          "stages.json",
+          out -> out.write("{\"max_cells\":2000000,\"stages\":[" + cells() + "]}"));
     return manifest(folder);
   }
 
@@ -184,7 +202,9 @@ public final class BoxPlan {
             .append('"'));
     var zero = "sha256:" + "0".repeat(64);
     var identity =
-        "{\"blocking\":false,\"dimension\":\"minecraft:overworld\",\"elements\":[\"floor\"],"
+        "{\"blocking\":"
+            + blocking
+            + ",\"dimension\":\"minecraft:overworld\",\"elements\":[\"floor\"],"
             + "\"files\":{"
             + listed
             + "},\"info\":{\"engine\":{\"build\":\""

@@ -111,7 +111,17 @@ public final class PlanInspection {
   /// The version fingerprints the inspected manifest, which in turn fingerprints the plan files. A
   /// new compile can reuse a plan ID while changing its recorded inputs.
   public record Result(
-      Status status, String reason, Manifest manifest, PlanCells.Result cells, String version) {
+      Status status,
+      String reason,
+      Manifest manifest,
+      PlanCells.Result cells,
+      String version,
+      CommandLine commandLine) {
+    public Result(
+        Status status, String reason, Manifest manifest, PlanCells.Result cells, String version) {
+      this(status, reason, manifest, cells, version, CommandLine.NOTHING);
+    }
+
     public Result(Status status, String reason, Manifest manifest) {
       this(
           status,
@@ -131,6 +141,7 @@ public final class PlanInspection {
       Objects.requireNonNull(status);
       Objects.requireNonNull(reason);
       Objects.requireNonNull(cells);
+      Objects.requireNonNull(commandLine);
       if (status != Status.UNVERIFIED && cells.status() != PlanCells.Status.UNAVAILABLE)
         throw new IllegalArgumentException("Only an inspected plan can expose cells");
       if ((status == Status.UNVERIFIED) != (manifest != null)) {
@@ -143,7 +154,7 @@ public final class PlanInspection {
       return status == Status.UNREADABLE && reason.startsWith(READ_FAILURE);
     }
 
-    /// The plan was refused only for its size, so the command line can still work with it.
+    /// The plan was refused only for its size. [#commandLine] says what there is to do with it.
     public boolean tooLarge() {
       return status == Status.REFUSED && reason.startsWith(PlanLimits.TOO_LARGE);
     }
@@ -151,6 +162,18 @@ public final class PlanInspection {
     public boolean usesOlderFormat() {
       return status == Status.MALFORMED && PlanManifestSchema.isRetiredLayout(reason);
     }
+  }
+
+  /// What the command line can do with a plan that Studio refused for its size.
+  public enum CommandLine {
+    /// The engine takes the plan as it is.
+    APPLIES,
+    /// The plan has no stages and writes or clears more than one apply takes.
+    NEEDS_STAGES,
+    /// Findings block the plan.
+    BLOCKED,
+    /// The plan isn't known well enough to say.
+    NOTHING
   }
 
   private PlanInspection() {}
@@ -343,7 +366,18 @@ public final class PlanInspection {
       if (files.size() > limits.files())
         throw PlanLimits.tooLarge(
             "manifest.json lists more than %,d files, the most Studio reads.", limits.files());
-      var contents = PlanDirectoryInspection.inspectContents(directory, map, changes, limits);
+      PlanDirectoryInspection.Result contents;
+      try {
+        contents = PlanDirectoryInspection.inspectContents(directory, map, changes, limits);
+      } catch (ArtifactJson.LimitException past) {
+        return new Result(
+            Status.REFUSED,
+            past.getMessage(),
+            null,
+            new PlanCells.Result(PlanCells.Status.UNAVAILABLE, past.getMessage(), List.of()),
+            null,
+            PlanOversize.commandLine(directory, map, limits));
+      }
       if (contents instanceof PlanDirectoryInspection.Failure refusal)
         return result(refusal.status(), refusal.reason());
       var accepted = (PlanDirectoryInspection.Accepted) contents;
