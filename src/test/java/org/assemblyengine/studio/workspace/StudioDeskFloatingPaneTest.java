@@ -46,6 +46,7 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.dock.DockActions;
+import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
@@ -393,6 +394,20 @@ class StudioDeskFloatingPaneTest {
   private JTextField findingsQuery() {
     return StudioDeskTest.find(
         FindingsTestHooks.surface(view.allFindings()), JTextField.class, "findingsQuery");
+  }
+
+  @Test
+  void aFloatingPaneThatRenamesItselfRenamesItsWindow() throws Exception {
+    openWorkspace();
+    SwingUtilities.invokeAndWait(() -> {
+      var window = floatPane("findings");
+      var pane = view.extensionPanes().find("findings").component();
+
+      pane.putClientProperty(PaneSpec.TITLE_PROPERTY, "Findings in the yard");
+      desk.paneTitleChanged("findings");
+
+      assertEquals("Findings in the yard", window.getTitle());
+    });
   }
 
   private void openWorkspace() throws Exception {

@@ -468,7 +468,7 @@ public final class StudioDesk extends StudioPanel
     var content = pane.component();
     if (pane.id().equals("view3d")) {
       preview.add(content);
-      pages.put(pane.id(), new PanePage(preview, List.of(), null));
+      pages.put(pane.id(), new PanePage(preview, null, List.of(), null));
       sceneDeck.add(preview, pane.id());
       return;
     }
@@ -476,9 +476,11 @@ public final class StudioDesk extends StudioPanel
     var page = surface(new BorderLayout(), "surface-panel");
     var dockedControls = new ArrayList<Command>();
     DrawerControls drawerControls = null;
+    JLabel name = null;
     if (pane.region() != PaneRegion.CENTER) {
       // The rail already says which pane this is with the same icon, so the header is the name.
-      var head = head(Ui.title(Html.literal(pane.title())), Box.createHorizontalGlue());
+      name = Ui.title(Html.literal(pane.title()));
+      var head = head(name, Box.createHorizontalGlue());
       page.add(head, BorderLayout.NORTH);
       var actions = (JPanel) head.getComponent(0);
       switch (pane.id()) {
@@ -505,7 +507,7 @@ public final class StudioDesk extends StudioPanel
     }
     if (pane.id().equals("agent")) page.add(handoff, BorderLayout.SOUTH);
     if (pane.region() == PaneRegion.RIGHT && pinned == null) pinned = pane.id();
-    pages.put(pane.id(), new PanePage(page, List.copyOf(dockedControls), drawerControls));
+    pages.put(pane.id(), new PanePage(page, name, List.copyOf(dockedControls), drawerControls));
     deck(pane).add(page, pane.id());
   }
 
@@ -566,7 +568,10 @@ public final class StudioDesk extends StudioPanel
   /// Reparent the same page to retain its controls, listeners and selection. The drawer and
   /// Inspector placement controls only apply while the page is part of the desk.
   private record PanePage(
-      JComponent component, List<Command> dockedControls, DrawerControls drawerControls) {
+      JComponent component,
+      JLabel name,
+      List<Command> dockedControls,
+      DrawerControls drawerControls) {
     void attach(JPanel deck, String id) {
       if (component.getParent() != deck) deck.add(component, id);
       dockedControls.forEach(control -> control.setVisible(true));
@@ -904,6 +909,18 @@ public final class StudioDesk extends StudioPanel
       restore.getAccessibleContext().setAccessibleName(title);
       restore.describe(title);
     }
+  }
+
+  /// A kit's pane adds to its title once the engine has said how many elements use the kit, so the
+  /// header and a floating window's title bar are written again.
+  @Override
+  public void paneTitleChanged(String id) {
+    var pane = registry.find(id);
+    var page = pages.get(id);
+    if (pane == null || page == null) return;
+    if (page.name() != null) page.name().setText(Html.literal(pane.title()));
+    var detached = floating.get(id);
+    if (detached != null) detached.window.setTitle(pane.title());
   }
 
   @Override
