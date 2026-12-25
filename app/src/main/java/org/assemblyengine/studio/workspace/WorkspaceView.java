@@ -2003,6 +2003,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::arrangementChanged);
     dock.onArrangementChanged(this::arrangementChanged);
     dock.onPaneClosed(this::paneClosed);
+    dock.onPaneOpened(this::paneOpened);
     view3d.sliceView().bindActions(this);
   }
 
@@ -2281,9 +2282,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return () -> availabilityListeners.remove(listener);
   }
 
-  /// A pane was closed. A plan the Plan pane was still reading is left.
+  /// A pane was closed. A plan the Plan pane was still reading stops being read.
   void paneClosed(String id) {
     if (id.equals("plan") && !disposed) plans.display().paneClosed();
+  }
+
+  /// A pane was opened again.
+  void paneOpened(String id) {
+    if (id.equals("plan") && !disposed) plans.display().paneOpened();
   }
 
   /// Native docking changes also update the window menu.

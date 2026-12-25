@@ -220,6 +220,10 @@ public interface DockHost {
   /// Moving or maximizing a pane doesn't close it.
   default void onPaneClosed(Consumer<String> closed) {}
 
+  /// Calls `opened` on the event thread with the id of each pane that comes back into a window. A
+  /// pane that was only moved is reported too.
+  default void onPaneOpened(Consumer<String> opened) {}
+
   /// Closes the pane. It comes back with [#showPane(String)].
   default void closePane(String id) {
     throw new IllegalStateException(arrangeUnavailable());
