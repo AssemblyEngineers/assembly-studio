@@ -68,6 +68,28 @@ final class PlanRelationships {
     stages = (Map<?, ?>) value;
   }
 
+  /// The Engine refuses a floating file out of this order (`R-PLAN-127`). A component can hold
+  /// blocks the plan leaves as they are, so its cells are not held to the written ones.
+  void floating(Object value) {
+    var listed = new HashSet<Position>();
+    Position lowest = null;
+    for (Object component : (List<?>) ((Map<?, ?>) value).get("components")) {
+      Position previous = null;
+      for (Object item : (List<?>) component) {
+        Position at = Position.of(item);
+        require(
+            previous == null || previous.compareTo(at) < 0,
+            "Floating cells are not strictly ordered");
+        require(listed.add(at), "A cell floats in two components");
+        previous = at;
+      }
+      Position first = Position.of(((List<?>) component).getFirst());
+      require(
+          lowest == null || lowest.compareTo(first) < 0, "Floating components are out of order");
+      lowest = first;
+    }
+  }
+
   Optional<PlanInspection.Staging> finish() {
     require(observedRoles.equals(roles), "Manifest roles do not match cell owners");
     require(units != null, "Plan order is absent");

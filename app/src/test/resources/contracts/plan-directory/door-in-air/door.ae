@@ -1,0 +1,11 @@
+cells door {
+  box = {
+    min = [5, 1, 1]
+    max = [5, 2, 1]
+  }
+  block = "minecraft:oak_door"
+  properties = {
+    facing = east
+    hinge = right
+  }
+}

@@ -142,7 +142,13 @@ final class PlanManifestSchema {
   }
 
   private static boolean filePath(String path) {
-    if (Set.of("registry.json", "order.json", "stages.json", "downgrades.json", "views.json")
+    if (Set.of(
+            "registry.json",
+            "order.json",
+            "stages.json",
+            "downgrades.json",
+            "floating.json",
+            "views.json")
         .contains(path)) return true;
     if (path.startsWith("cells/c.") && path.endsWith(".json")) {
       String coordinates = path.substring(8, path.length() - 5);

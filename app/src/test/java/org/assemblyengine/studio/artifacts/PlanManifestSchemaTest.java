@@ -44,6 +44,8 @@ class PlanManifestSchemaTest {
             FP,
             "cells/c.-1.0.json",
             FP,
+            "floating.json",
+            FP,
             "reports/foo.bar.json",
             FP));
     assertDoesNotThrow(() -> PlanManifestSchema.validate(value));

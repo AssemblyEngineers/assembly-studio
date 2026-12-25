@@ -31,6 +31,18 @@ final class PlanCompanionSchema {
     for (Object count : list(object.get("stages"))) integer(count, 1, Long.MAX_VALUE);
   }
 
+  static void floating(Object value) {
+    Map<?, ?> object = map(value);
+    object(object, Set.of("components"));
+    List<?> components = list(object.get("components"));
+    require(!components.isEmpty());
+    for (Object component : components) {
+      List<?> cells = list(component);
+      require(!cells.isEmpty());
+      for (Object cell : cells) position(cell);
+    }
+  }
+
   static void views(Object value) {
     Map<?, ?> object = map(value);
     object(object, Set.of("views"));

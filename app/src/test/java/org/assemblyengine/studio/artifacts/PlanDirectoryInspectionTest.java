@@ -25,7 +25,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 class PlanDirectoryInspectionTest {
   private static final List<String> CASES =
-      List.of("one-box", "adopt-all-in-place", "staged", "views");
+      List.of("one-box", "adopt-all-in-place", "staged", "views", "door-in-air");
 
   /// The ten header bytes of the retired layout, which is all a refused file needs to be.
   private static final byte[] GZIP_MEMBER = {0x1f, (byte) 0x8b, 8, 0, 0, 0, 0, 0, 0, (byte) 0xff};
@@ -380,6 +380,56 @@ class PlanDirectoryInspectionTest {
         "views.json",
         "{\"views\":[{\"box\":{\"max\":[1,1,1],\"min\":[0,0,0]},\"look\":null,\"name\":\"example\"}]}");
     assertFailure(nullLook, PlanInspection.Status.MALFORMED, "Invalid plan companion");
+  }
+
+  @Test
+  void opensAPlanThatLeavesBlocksFloating() throws Exception {
+    Path site = copyFixture("door-in-air", "floating");
+    var result = PlanInspection.inspect(site, planId(site));
+    assertEquals(PlanInspection.Status.UNVERIFIED, result.status(), result.reason());
+    assertFalse(result.manifest().blocking());
+    assertEquals(2, result.cells().cells().size());
+    var reviewed = MutationArtifactInspection.plan(site, planId(site));
+    assertTrue(reviewed.available(), reviewed.refusal());
+
+    // A component can hold blocks that stay as they are, which the plan writes no cell for.
+    replaceCompanion(
+        site, "floating.json", "{\"components\":[[[5,1,1],[6,1,1],[4,1,2]],[[0,2,0],[5,2,1]]]}");
+    var unwritten = PlanInspection.inspect(site, planId(site));
+    assertEquals(PlanInspection.Status.UNVERIFIED, unwritten.status(), unwritten.reason());
+  }
+
+  @Test
+  void holdsTheFloatingFileToTheContract() throws Exception {
+    Path site = copyFixture("door-in-air", "bad-floating");
+    for (String shape :
+        List.of(
+            "[]",
+            "{}",
+            "{\"components\":{}}",
+            "{\"components\":[]}",
+            "{\"components\":[[]]}",
+            "{\"components\":[[5,1,1]]}",
+            "{\"components\":[[[5,1]]]}",
+            "{\"components\":[[[5,1,1,1]]]}",
+            "{\"components\":[[[5,\"1\",1]]]}")) {
+      replaceCompanion(site, "floating.json", shape);
+      assertFailure(site, PlanInspection.Status.MALFORMED, "Invalid plan companion");
+    }
+    replaceCompanion(site, "floating.json", "{\"components\":[[[5,1,1]]],\"extra\":true}");
+    assertFailure(site, PlanInspection.Status.UNSUPPORTED, "Unknown plan companion property");
+
+    // Height orders first, then z, then x.
+    for (String cells :
+        List.of("[5,2,1],[5,1,1]", "[5,1,2],[5,1,1]", "[6,1,1],[5,1,1]", "[5,1,1],[5,1,1]")) {
+      replaceCompanion(site, "floating.json", "{\"components\":[[" + cells + "]]}");
+      assertFailure(
+          site, PlanInspection.Status.MALFORMED, "Floating cells are not strictly ordered");
+    }
+    replaceCompanion(site, "floating.json", "{\"components\":[[[5,2,1]],[[5,1,1]]]}");
+    assertFailure(site, PlanInspection.Status.MALFORMED, "Floating components are out of order");
+    replaceCompanion(site, "floating.json", "{\"components\":[[[5,1,1],[5,2,1]],[[5,2,1]]]}");
+    assertFailure(site, PlanInspection.Status.MALFORMED, "A cell floats in two components");
   }
 
   private Map<String, Object> withoutCellFile(Path site) throws Exception {

@@ -240,6 +240,10 @@ final class PlanDirectoryInspection {
           PlanCompanionSchema.stages(value);
           relationships.stages(value);
         }
+        case "floating.json" -> {
+          PlanCompanionSchema.floating(value);
+          relationships.floating(value);
+        }
         case "views.json" -> {
           PlanCompanionSchema.views(value);
           for (Object view : (List<?>) ((Map<?, ?>) value).get("views"))
