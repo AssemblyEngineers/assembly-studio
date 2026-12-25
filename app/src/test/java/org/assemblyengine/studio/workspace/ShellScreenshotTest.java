@@ -29,10 +29,12 @@ import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.Screens;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.artifacts.BoxPlan;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -265,6 +267,43 @@ class ShellScreenshotTest {
         if (screenMenu == null) System.clearProperty("apple.laf.useScreenMenuBar");
         else System.setProperty("apple.laf.useScreenMenuBar", screenMenu);
       }
+    }
+  }
+
+  /// Only a window has a docking host, which is what says that a pane was closed.
+  @org.junit.jupiter.api.Test
+  void closingThePlanPaneInAWindowLeavesAPlanStillBeingRead(@TempDir Path temporary)
+      throws Exception {
+    assumeFalse(GraphicsEnvironment.isHeadless());
+    var site = temporary.toRealPath();
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    var plans = List.of(BoxPlan.of(8, 1, 8).write(site), BoxPlan.of(8, 2, 8).write(site));
+    var view = new WorkspaceView[1];
+    var frame = new JFrame[1];
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        view[0] = new WorkspaceView(DemoSite.openLocal(site));
+        frame[0] = new JFrame("Plan pane");
+        frame[0].setContentPane(view[0]);
+        view[0].setPreferredSize(SIZE);
+        frame[0].pack();
+      });
+      WorkspaceTestSupport.awaitLoaded(view[0]);
+      edt(() -> {
+        view[0].stopWatchingSiteForTest();
+        // The plan that is not on show, so choosing it starts a read.
+        var next = plans.get(plans.getFirst().equals(view[0].selectedPlanId()) ? 1 : 0);
+        view[0].selectStoredPlan(next);
+        assertEquals(next, view[0].selectedPlanId());
+        view[0].dockHost().closePane("plan");
+      });
+      edt(() -> assertNull(view[0].selectedPlanId()));
+    } finally {
+      edt(() -> {
+        if (view[0] != null) view[0].dispose();
+        if (frame[0] != null) frame[0].dispose();
+      });
     }
   }
 
