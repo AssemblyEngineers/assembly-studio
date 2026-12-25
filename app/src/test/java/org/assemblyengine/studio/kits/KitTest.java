@@ -15,7 +15,7 @@ class KitTest {
 
   @Test
   void aFillNeedsAnIdAndALabel() {
-    refused("The empty fill is Studio's.", () -> new Kit.Fill("", "Empty", "kit-paint-1"));
+    refused("The empty fill is Studio’s.", () -> new Kit.Fill("", "Empty", "kit-paint-1"));
     refused("A fill needs a label.", () -> new Kit.Fill("stone", " ", "kit-paint-1"));
   }
 

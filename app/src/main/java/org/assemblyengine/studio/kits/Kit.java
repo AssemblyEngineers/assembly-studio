@@ -32,7 +32,7 @@ public record Kit(List<Fill> fills, List<Section> sections) {
     public Fill {
       Objects.requireNonNull(id);
       Objects.requireNonNull(colorToken);
-      if (id.isEmpty()) throw new IllegalArgumentException("The empty fill is Studio's.");
+      if (id.isEmpty()) throw new IllegalArgumentException("The empty fill is Studio’s.");
       if (label == null || label.isBlank())
         throw new IllegalArgumentException("A fill needs a label.");
     }
