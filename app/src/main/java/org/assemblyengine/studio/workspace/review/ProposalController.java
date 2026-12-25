@@ -2345,6 +2345,11 @@ public final class ProposalController
     addresses.source(source);
   }
 
+  /// Whether a checkpoint keeps no cells only because the engine was checking the design then.
+  boolean savedDuringACheckForTest(long checkpoint) {
+    return checkpoints.savedDuringACheckForTest(checkpoint);
+  }
+
   /// Changes how long a checkpoint waits for the design's cells.
   void cellsWaitForTest(Duration limit) {
     checkpoints.cellsWaitForTest(limit);

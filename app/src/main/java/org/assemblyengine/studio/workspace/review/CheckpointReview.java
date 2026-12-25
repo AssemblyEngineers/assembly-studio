@@ -677,6 +677,12 @@ final class CheckpointReview {
     return System.nanoTime() + TimeUnit.SECONDS.toNanos(cellsWaitSeconds);
   }
 
+  /// Whether this checkpoint keeps no cells only because the engine was checking the design then.
+  boolean savedDuringACheckForTest(long checkpoint) {
+    var unread = unreadCheckpoints.get(checkpoint);
+    return unread != null && unread.reason().equals(CHECKING);
+  }
+
   /// Lets a test on a busy machine wait for cells that a review otherwise goes ahead without.
   void cellsWaitForTest(Duration limit) {
     cellsWaitSeconds = limit.toSeconds();

@@ -27,6 +27,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.junit.jupiter.api.io.TempDir;
 
 /// A review of cells an agent added to a site with real terrain. Its tests are in several classes
@@ -146,17 +147,13 @@ abstract class RealAddedCellsReviewSupport {
         proposals(view.proposals()).cellsWaitForTest(Duration.ofMinutes(3));
         return null;
       });
-      await(
-          () ->
-              engine.elementsSnapshot().isPresent()
-                  && !engine.checkingDesign()
-                  && !engine.selectingSavedInputs()
-                  && engine.checkedWithChosenInputs(),
-          () -> "The engine did not settle: " + engine.state() + engine.diagnostics());
-      await(
-          () -> edt(() -> proposals(view.proposals()).agentTurnUnavailableReason()) == null,
-          () -> "The workspace never allowed an agent turn");
-      var turn = edt(() -> view.proposals().prepareAgentTurn()).get(4, TimeUnit.MINUTES);
+      var turn = beginTurn(engine, view);
+      // A late report of the site's own files can start another check just as the checkpoint is
+      // saved, which then keeps no cells. Ending the unchanged turn discards that checkpoint.
+      while (savedDuringACheck(view, turn)) {
+        endTurn(view, turn);
+        turn = beginTurn(engine, view);
+      }
       // The agent writes the file itself, as the real one does.
       Files.writeString(
           site.resolve("platform.ae"),
@@ -171,13 +168,38 @@ abstract class RealAddedCellsReviewSupport {
             block = "minecraft:air"
           }
           """);
-      edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(4, TimeUnit.MINUTES);
+      endTurn(view, turn);
       await(() -> edt(review.pane::comparisonShowing), () -> "The review never showed");
       return review;
     } catch (Exception | Error failed) {
       review.close();
       throw failed;
     }
+  }
+
+  private static ProposalController.AgentTurn beginTurn(
+      LanguageServerSession engine, WorkspaceView view) throws Exception {
+    await(
+        () ->
+            engine.elementsSnapshot().isPresent()
+                && !engine.checkingDesign()
+                && !engine.selectingSavedInputs()
+                && engine.checkedWithChosenInputs(),
+        () -> "The engine did not settle: " + engine.state() + engine.diagnostics());
+    await(
+        () -> edt(() -> proposals(view.proposals()).agentTurnUnavailableReason()) == null,
+        () -> "The workspace never allowed an agent turn");
+    return edt(() -> view.proposals().prepareAgentTurn()).get(4, TimeUnit.MINUTES);
+  }
+
+  private static boolean savedDuringACheck(WorkspaceView view, ProposalController.AgentTurn turn)
+      throws Exception {
+    return edt(() -> proposals(view.proposals()).savedDuringACheckForTest(turn.checkpoint()));
+  }
+
+  private static void endTurn(WorkspaceView view, ProposalController.AgentTurn turn)
+      throws Exception {
+    edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(4, TimeUnit.MINUTES);
   }
 
   record Review(

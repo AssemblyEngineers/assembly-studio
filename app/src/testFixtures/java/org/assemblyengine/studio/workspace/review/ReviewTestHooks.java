@@ -322,6 +322,10 @@ public final class ReviewTestHooks {
       return controller.acceptedChangesForTest(step);
     }
 
+    public boolean savedDuringACheckForTest(long checkpoint) {
+      return controller.savedDuringACheckForTest(checkpoint);
+    }
+
     public void cellsWaitForTest(Duration limit) {
       controller.cellsWaitForTest(limit);
     }
