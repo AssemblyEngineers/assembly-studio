@@ -143,6 +143,20 @@ The `:app:test` task still schedules terrain asset preparation, which can downlo
 client on a cold cache. See [the test extension fixture](fixtures/test-extension/README.md) for its
 independently pinned runtime.
 
+`:app:queuedTest` runs the same tests as `:app:test`, about four times as fast on a computer with
+many cores:
+
+```sh
+./gradlew check -x :app:test :app:queuedTest -PtestForks=20
+```
+
+Its processes each take the next test class when they are free, and share three running engines and,
+on macOS, a disk in memory for temporary files. The engines can take 40 GB of memory between them.
+A class that fails runs once more with engines of its own. The task fails if the class fails again,
+and otherwise names it as unreliable. `:app:test` starts an engine for each test and stays the one
+to believe when the two disagree. An installed Engine without a `test-host` folder has no engine to
+share, and its tests start their own.
+
 Run the opt-in workspace responsiveness benchmark separately from `check` in the Studio checkout.
 
 ```sh
