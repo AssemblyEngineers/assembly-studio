@@ -301,7 +301,7 @@ class SolveAndCheckpointReviewLiveTest {
     assertEquals(0, pane.tabs().getSelectedIndex());
     assertEquals("grade.ae", pane.checkpointFile().path());
     var shown = (DiffView) ExtensionUiFixture.named(view.editorPanel(), "reviewDiff");
-    assertNotNull(shown);
+    assertNotNull(shown, () -> "The editor shows no comparison. On screen: " + shownText(view));
     assertEquals(1, shown.currentChange());
   }
 

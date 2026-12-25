@@ -591,6 +591,8 @@ class WorkspaceReloadTest {
         panel.open(Path.of("other.ae"));
       });
       assertTrue(opened.await(5, TimeUnit.SECONDS));
+      // The window would otherwise notice the change and reload the unedited file by itself.
+      SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
       Files.writeString(file, "external");
       var delivery = new AtomicReference<Runnable>();
       var staged = new CountDownLatch(1);
