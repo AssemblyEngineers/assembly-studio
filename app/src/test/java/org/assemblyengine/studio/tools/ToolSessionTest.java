@@ -2145,6 +2145,7 @@ class ToolSessionTest {
         List.of("Too far."),
         Map.of("text", "Too far."),
         "",
+        "   ",
         "a".repeat(201),
         "\ud83d\ude00".repeat(201),
         "Too\nfar.",

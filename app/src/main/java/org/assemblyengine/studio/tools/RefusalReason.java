@@ -25,7 +25,7 @@ final class RefusalReason {
   }
 
   private static boolean keepsContract(String text) {
-    return !text.isEmpty()
+    return !text.isBlank()
         && text.codePointCount(0, text.length()) <= MAX_LENGTH
         && text.codePoints().noneMatch(RefusalReason::notPlainText);
   }
