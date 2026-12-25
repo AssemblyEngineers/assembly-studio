@@ -36,6 +36,9 @@ import org.assemblyengine.studio.workspace.WorkspaceView;
 /// and each wait names what it waits for, so a scenario that never gets ready fails with a reason.
 final class CaptureStage {
   private static final long WAIT_MILLIS = 20_000;
+  // The hidden test machine draws without graphics hardware. One frame there can take over six
+  // seconds, and a view needs several before its tiles and water are all drawn.
+  private static final long SCENE_WAIT_MILLIS = 60_000;
   private static final long POLL_MILLIS = 15;
   // Commands queue follow-up work that queues more. The chains in the workspace are shorter than
   // this, and a longer one only delays a condition that is polled anyway.
@@ -155,7 +158,11 @@ final class CaptureStage {
   }
 
   void await(String what, Callable<Boolean> ready) throws Exception {
-    long deadline = System.nanoTime() + WAIT_MILLIS * 1_000_000;
+    await(what, ready, WAIT_MILLIS);
+  }
+
+  private void await(String what, Callable<Boolean> ready, long millis) throws Exception {
+    long deadline = System.nanoTime() + millis * 1_000_000;
     while (!ask(ready)) {
       if (System.nanoTime() > deadline)
         throw new IllegalStateException("Timed out waiting for " + what + ".");
@@ -231,9 +238,10 @@ final class CaptureStage {
   /// that paints it, so a camera or size change cannot slip in between the two.
   BufferedImage capture(double scale) throws Exception {
     settle();
-    await("the 3D view to draw this state", () -> preview() == null || ready(preview()));
+    Callable<Boolean> drawn = () -> preview() == null || ready(preview());
+    await("the 3D view to draw this state", drawn, SCENE_WAIT_MILLIS);
     settle();
-    await("the 3D view to stay drawn", () -> preview() == null || ready(preview()));
+    await("the 3D view to stay drawn", drawn, SCENE_WAIT_MILLIS);
     // A kit's preview has a renderer of its own.
     await("the kit's preview to draw this state", this::kitPreviewDrawn);
     settle();
