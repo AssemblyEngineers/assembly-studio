@@ -208,8 +208,7 @@ public final class PlanChangesView {
   /// Why there is no going to what the plan changes of `element`: its cells lie past the ones that
   /// are drawn. Null when there is, or when the plan's cells are not read yet.
   public String elementUnavailable(String element) {
-    if (plan == null || !plan.truncated()) return null;
-    for (var group : groups()) if (Objects.equals(group.element(), element)) return null;
+    if (plan == null || !plan.truncated() || plan.changes().has(element)) return null;
     return String.format(
         Locale.ROOT,
         "3D draws only the first %,d changed cells, and none of this element’s are among them.",

@@ -5,8 +5,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
 
@@ -30,11 +32,14 @@ public final class PlanChangeIndex {
 
   private final List<Change> cells;
   private final List<Group> groups;
+  // The pane asks about each of its rows, and there can be a group for every cell.
+  private final Set<String> elements = new HashSet<>();
   private final SliceSource.Extent extent;
 
   private PlanChangeIndex(List<Change> cells) {
     this.cells = cells;
     this.groups = grouped();
+    for (var group : groups) elements.add(group.element());
     this.extent = cells.isEmpty() ? null : around(groups.stream().map(Group::extent).toList());
   }
 
@@ -46,6 +51,11 @@ public final class PlanChangeIndex {
 
   public List<Group> groups() {
     return groups;
+  }
+
+  /// Whether a group is of this element, or of none for null.
+  boolean has(String element) {
+    return elements.contains(element);
   }
 
   /// The box the changed cells fill, or null when there are none.
