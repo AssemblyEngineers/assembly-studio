@@ -17,11 +17,14 @@ final class PlanCompanionSchema {
   static void order(Object value) {
     Map<?, ?> object = map(value);
     object(object, Set.of("units"));
-    for (Object unit : list(object.get("units"))) {
-      List<?> cells = list(unit);
-      require(!cells.isEmpty() && cells.size() <= 4096);
-      for (Object cell : cells) position(cell);
-    }
+    for (Object unit : list(object.get("units"))) unit(unit);
+  }
+
+  /// One entry of `order.json`.
+  static void unit(Object value) {
+    List<?> cells = list(value);
+    require(!cells.isEmpty() && cells.size() <= 4096);
+    for (Object cell : cells) position(cell);
   }
 
   static void stages(Object value) {
@@ -89,7 +92,7 @@ final class PlanCompanionSchema {
     }
   }
 
-  private static void position(Object value) {
+  static void position(Object value) {
     List<?> position = list(value);
     require(position.size() == 3);
     for (Object coordinate : position) require(coordinate instanceof Long);
@@ -123,7 +126,7 @@ final class PlanCompanionSchema {
     if (!required.containsAll(value.keySet())) throw new Unsupported();
   }
 
-  private static void require(boolean condition) {
+  static void require(boolean condition) {
     if (!condition) throw invalid();
   }
 

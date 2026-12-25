@@ -1,0 +1,284 @@
+package org.assemblyengine.studio.artifacts;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/// Each limit is of a whole plan, so each is tried at the plan's own size and one short of it.
+class PlanLimitsTest {
+  private static final PlanLimits ROOMY = PlanLimits.DEFAULT;
+  // 800 cells in six cell files.
+  private static final int CELLS = 800;
+
+  @TempDir Path site;
+
+  private String small() throws IOException {
+    return BoxPlan.of(40, 1, 20).unitSize(1).write(site);
+  }
+
+  @Test
+  void countsCellsAcrossFiles() throws Exception {
+    String id = small();
+
+    assertRead(id, limits(ROOMY.listedCells(), CELLS, ROOMY.planBytes(), ROOMY.documentBytes()));
+    var past = limits(ROOMY.listedCells(), CELLS - 1, ROOMY.planBytes(), ROOMY.documentBytes());
+    var refused = refused(id, past);
+    Path last = folder(id).resolve("cells/c.2.1.json");
+    assertEquals(
+        "Plan is too large for Studio. cells/c.2.1.json ("
+            + String.format(java.util.Locale.ROOT, "%,d", Files.size(last))
+            + " bytes) takes it past 799 cells, the most Studio reads.",
+        refused.reason());
+  }
+
+  @Test
+  void addsTheBytesOfEveryFile() throws Exception {
+    String id = small();
+    long bytes = BoxPlan.bytes(site, id);
+
+    assertRead(id, limits(ROOMY.listedCells(), ROOMY.cells(), bytes, ROOMY.documentBytes()));
+    var past = limits(ROOMY.listedCells(), ROOMY.cells(), bytes - 1, ROOMY.documentBytes());
+    var refused = refused(id, past);
+    // The block list is the last file read.
+    assertTrue(refused.reason().contains("registry.json ("), refused.reason());
+    assertTrue(refused.reason().contains("of one plan."), refused.reason());
+  }
+
+  @Test
+  void boundsTheFilesThatAreParsedWhole() throws Exception {
+    String id = small();
+    int manifest = (int) Files.size(folder(id).resolve("manifest.json"));
+
+    assertRead(id, limits(ROOMY.listedCells(), ROOMY.cells(), ROOMY.planBytes(), manifest));
+    var past = limits(ROOMY.listedCells(), ROOMY.cells(), ROOMY.planBytes(), manifest - 1);
+    var refused = refused(id, past);
+    assertEquals(
+        String.format(
+            java.util.Locale.ROOT,
+            "Plan is too large for Studio. manifest.json is %,d bytes, and Studio reads this file"
+                + " up to %,d.",
+            manifest,
+            manifest - 1),
+        refused.reason());
+  }
+
+  /// One unit of 800 positions is one entry of `order.json`, and longer than the manifest.
+  @Test
+  void boundsOneEntryOfAFileReadByEntry() throws Exception {
+    String id = BoxPlan.of(40, 1, 20).write(site);
+    int unit = (int) Files.size(folder(id).resolve("order.json")) - "{\"units\":[]}".length();
+
+    assertRead(id, limits(ROOMY.listedCells(), ROOMY.cells(), ROOMY.planBytes(), unit));
+    var past = limits(ROOMY.listedCells(), ROOMY.cells(), ROOMY.planBytes(), unit - 1);
+    var refused = refused(id, past);
+    assertTrue(
+        refused.reason().contains("order.json holds an entry of more than"), refused.reason());
+  }
+
+  @Test
+  void boundsTheFilesInTheFolderAndInTheManifest() throws Exception {
+    String id = small();
+    // The manifest, the block list, the order, the cells folder and its six files.
+    int entries = 10;
+
+    assertRead(id, files(entries));
+    assertTrue(
+        refused(id, files(entries - 1)).reason().contains("Its folder holds more than 9 files"));
+    // The manifest lists the block list, the order and the six cell files.
+    assertTrue(refused(id, files(7)).reason().contains("manifest.json lists more than 7 files"));
+  }
+
+  @Test
+  void countsFloatingCellsOnTheirOwn() throws Exception {
+    String id = BoxPlan.of(40, 1, 20).unitSize(1).floating(CELLS + 1).write(site);
+
+    assertRead(
+        id, limits(ROOMY.listedCells(), CELLS + 1, ROOMY.planBytes(), ROOMY.documentBytes()));
+    var past = limits(ROOMY.listedCells(), CELLS, ROOMY.planBytes(), ROOMY.documentBytes());
+    var refused = refused(id, past);
+    assertTrue(
+        refused.reason().contains("floating.json") && refused.reason().contains("800 floating"),
+        refused.reason());
+  }
+
+  @Test
+  void listsCellsUpToALimitAndCountsEveryOne() throws Exception {
+    String id = small();
+
+    var listed =
+        PlanInspection.inspect(
+                site, id, limits(CELLS, ROOMY.cells(), ROOMY.planBytes(), ROOMY.documentBytes()))
+            .cells();
+    assertEquals(PlanCells.Status.AVAILABLE, listed.status());
+    assertEquals(CELLS, listed.cells().size());
+    assertEquals(CELLS, listed.tally().writes());
+
+    var counted =
+        PlanInspection.inspect(
+                site,
+                id,
+                limits(CELLS - 1, ROOMY.cells(), ROOMY.planBytes(), ROOMY.documentBytes()))
+            .cells();
+    assertEquals(PlanCells.Status.LIMIT_EXCEEDED, counted.status());
+    assertTrue(counted.cells().isEmpty());
+    assertEquals(
+        "This plan has 800 cells. Studio lists them one by one only for plans of up to 799.",
+        counted.reason());
+    assertEquals(listed.tally(), counted.tally());
+    assertEquals(CELLS, counted.tally().added());
+    assertEquals(java.util.Map.of("minecraft:stone", 800L), counted.tally().blocks());
+    assertEquals(
+        java.util.List.of(new PlanCells.ElementTally("floor", CELLS, 0, 0)),
+        counted.tally().elements());
+  }
+
+  /// An island of 320 by 320 has every cell file far under a megabyte, and an `order.json` and a
+  /// `floating.json` over one.
+  @Test
+  void opensAndReviewsAnIslandWhoseOrderIsOverAMegabyte() throws Exception {
+    int cells = 102_400;
+    String id = BoxPlan.of(320, 1, 320).floating(cells).write(site);
+    assertTrue(Files.size(folder(id).resolve("order.json")) > 1_048_576);
+    try (var chunks = Files.newDirectoryStream(folder(id).resolve("cells"))) {
+      for (var chunk : chunks) assertTrue(Files.size(chunk) < 190_000, chunk.toString());
+    }
+
+    var inspected = PlanInspection.inspect(site, id);
+    assertEquals(PlanInspection.Status.UNVERIFIED, inspected.status(), inspected.reason());
+    assertEquals(cells, inspected.cells().tally().writes());
+    assertEquals(PlanCells.Status.LIMIT_EXCEEDED, inspected.cells().status());
+
+    var reviewed = MutationArtifactInspection.plan(site, id);
+    assertTrue(reviewed.available(), reviewed.refusal());
+    assertEquals(cells, reviewed.metadata().cells());
+    assertEquals(cells, reviewed.metadata().writes());
+    assertEquals(0, reviewed.metadata().clears());
+  }
+
+  @Test
+  void opensACellFileOverAMegabyte() throws Exception {
+    String id = BoxPlan.of(16, 25, 16).write(site);
+    assertTrue(Files.size(folder(id).resolve("cells/c.0.0.json")) > 1_048_576);
+
+    var inspected = PlanInspection.inspect(site, id);
+    assertEquals(PlanInspection.Status.UNVERIFIED, inspected.status(), inspected.reason());
+    assertEquals(6400, inspected.cells().cells().size());
+  }
+
+  @Test
+  void saysWhatIsWrongWithAFileReadByEntry() throws Exception {
+    for (var broken :
+        java.util.List.of(
+            java.util.Map.entry("]\n", "JSON is not canonical"),
+            java.util.Map.entry(", ]", "JSON"),
+            java.util.Map.entry("]]", "JSON"),
+            java.util.Map.entry("", "JSON"))) {
+      var fresh = Files.createTempDirectory(site, "broken");
+      String id = BoxPlan.of(2, 1, 1).write(fresh);
+      var file = fresh.resolve(".ae/plans").resolve(id).resolve("cells/c.0.0.json");
+      var text = Files.readString(file);
+      Files.writeString(file, text.substring(0, text.length() - 1) + broken.getKey());
+
+      var result = PlanInspection.inspect(fresh, id);
+
+      assertEquals(PlanInspection.Status.MALFORMED, result.status(), broken.getKey());
+      assertTrue(result.reason().contains(broken.getValue()), result.reason());
+      assertNull(result.manifest());
+    }
+  }
+
+  /// Bytes that no longer match their fingerprint are the better account of what is wrong in them.
+  @Test
+  void comparesTheFingerprintBeforeSayingWhatTheCellsHoldWrong() throws Exception {
+    String id = BoxPlan.of(2, 1, 1).write(site);
+    var file = folder(id).resolve("cells/c.0.0.json");
+    Files.writeString(file, Files.readString(file).replace("core:base", "core:other"));
+
+    var result = PlanInspection.inspect(site, id);
+
+    assertEquals("Plan file fingerprint mismatch: cells/c.0.0.json", result.reason());
+  }
+
+  @Test
+  void stopsReadingWhenItsThreadIsInterrupted() throws Exception {
+    var stream =
+        new PlanJsonStream(
+            new ByteArrayInputStream("[1]".getBytes(StandardCharsets.UTF_8)),
+            MessageDigest.getInstance("SHA-256"),
+            "cells",
+            100,
+            100);
+    Thread.currentThread().interrupt();
+    try {
+      assertThrows(InterruptedIOException.class, () -> stream.expect("["));
+      String id = small();
+      var result = PlanInspection.inspect(site, id);
+      assertEquals(PlanInspection.Status.UNREADABLE, result.status(), result.reason());
+    } finally {
+      assertTrue(Thread.interrupted());
+    }
+  }
+
+  @Test
+  void keepsPositionsOutsideThePackedRange() {
+    var positions = new PlanPositions();
+    positions.add(1L << 25, 0, 0);
+    positions.add(-(1L << 25), -2048, -(1L << 25));
+    positions.add(0, 2048, 0);
+    positions.add(0, 0, 0);
+    assertFalse(positions.seal());
+
+    assertTrue(positions.take(1L << 25, 0, 0));
+    assertFalse(positions.take(1L << 25, 0, 0));
+    assertFalse(positions.take(-(1L << 25) - 1, -2048, 0));
+    assertTrue(positions.take(-(1L << 25), -2048, -(1L << 25)));
+    assertTrue(positions.take(0, 2048, 0));
+    assertFalse(positions.allTaken());
+    assertTrue(positions.take(0, 0, 0));
+    assertTrue(positions.allTaken());
+
+    var repeated = new PlanPositions();
+    repeated.add(1L << 40, 0, 0);
+    repeated.add(1L << 40, 0, 0);
+    assertTrue(repeated.seal());
+  }
+
+  private static PlanLimits limits(int listed, int cells, long plan, int document) {
+    return new PlanLimits(listed, cells, plan, document, ROOMY.files());
+  }
+
+  private static PlanLimits files(int files) {
+    return new PlanLimits(
+        ROOMY.listedCells(), ROOMY.cells(), ROOMY.planBytes(), ROOMY.documentBytes(), files);
+  }
+
+  private Path folder(String id) {
+    return site.resolve(".ae/plans").resolve(id);
+  }
+
+  private void assertRead(String id, PlanLimits limits) {
+    var result = PlanInspection.inspect(site, id, limits);
+    assertEquals(PlanInspection.Status.UNVERIFIED, result.status(), result.reason());
+  }
+
+  private PlanInspection.Result refused(String id, PlanLimits limits) {
+    var result = PlanInspection.inspect(site, id, limits);
+    assertEquals(PlanInspection.Status.REFUSED, result.status(), result.reason());
+    assertTrue(result.tooLarge(), result.reason());
+    assertNull(result.manifest());
+    assertNull(result.cells().tally());
+    return result;
+  }
+}

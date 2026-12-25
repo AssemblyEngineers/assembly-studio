@@ -57,7 +57,7 @@ final class PreviewSelection {
 
   private void showPlan() {
     show(() -> {
-      if (!drawsPlans()) view.setMode(ViewMode.SCENE);
+      if (!drawsPlans() || preview.isPlanUnlisted()) view.setMode(ViewMode.SCENE);
       if (view.mode() == ViewMode.SCENE) view.planChanges().goToAll();
     });
   }
@@ -84,7 +84,8 @@ final class PreviewSelection {
   private String planUnavailableReason() {
     var plan = plans.selectedPlanId();
     if (plan == null) return "Open a plan to show in the preview.";
-    if (!preview.isPlan(plan)) return null;
+    // Only the 3D view draws a plan this large, and the command goes there.
+    if (!preview.isPlan(plan) || preview.isPlanUnlisted()) return null;
     if (!preview.isPlanAvailable()) return "Studio couldn’t show this plan’s cells.";
     if (!preview.planReason().isEmpty()) return "This plan contains no cells.";
     // In 3D the command goes back to the plan's changes from wherever the camera is.

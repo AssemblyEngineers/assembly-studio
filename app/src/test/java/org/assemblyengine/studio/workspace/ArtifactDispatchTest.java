@@ -36,6 +36,7 @@ import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.BoxPlan;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
@@ -51,6 +52,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandForm;
@@ -516,6 +518,49 @@ class ArtifactDispatchTest {
       assertTrue(PlanTestHooks.isReceiptShowing(view.planPane()));
       assertEquals(previewMode, view.view3dPane().mode());
     });
+  }
+
+  @Test
+  void aPlanWithTooManyCellsForTopAndSideOpensAndStillShowsInThreeD() throws Exception {
+    var site = createSite();
+    String id = BoxPlan.of(320, 1, 320).write(site);
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> view.selectStoredPlan(id));
+      awaitState(
+          () -> PlanTestHooks.readWhole(view.planPane(), id), "the large plan, counted whole");
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(
+            "102,400 added",
+            named(view.planPane(), "selectedPlanFigures", JComponent.class)
+                .getAccessibleContext()
+                .getAccessibleName());
+        view.run("plan.show-in-preview");
+      });
+      // The command reads the plan into the preview, which its summary alone does not.
+      awaitState(
+          () -> shows(view.view3dPane(), "· Too many cells"), "the large plan in the preview");
+      SwingUtilities.invokeAndWait(() -> {
+        view.view3dPane().setMode(ViewMode.PLAN);
+        assertTrue(
+            shows(view.view3dPane(), "too many cells for Top and Side. Show it in 3D."),
+            "Top says why it is empty");
+        assertNull(view.unavailableReason("plan.show-in-preview"), "with no cells for Top");
+        view.run("plan.show-in-preview");
+        assertEquals(ViewMode.SCENE, view.view3dPane().mode());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static boolean shows(Component part, String text) {
+    if (part instanceof JLabel label && label.getText() != null && label.getText().contains(text))
+      return true;
+    if (part instanceof Container container)
+      for (var child : container.getComponents()) if (shows(child, text)) return true;
+    return false;
   }
 
   private static Runnable completedRead(LinkedBlockingQueue<Runnable> deliveries)

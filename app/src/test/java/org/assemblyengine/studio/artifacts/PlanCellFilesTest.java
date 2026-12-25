@@ -49,8 +49,8 @@ class PlanCellFilesTest {
   }
 
   @Test
-  void readsMoreCellsThanTheSchematicsCapOf4096() throws IOException {
-    // Three files of 2,000 cells each, 6,000 together, which the schematic refuses.
+  void readsThousandsOfCellsAcrossFiles() throws IOException {
+    // Three files of 2,000 cells each, 6,000 together.
     for (int f = 0; f < 3; f++) {
       var cells = new ArrayList<String>();
       for (int i = 0; i < 2000; i++) cells.add(f == 2 ? clear(i, 64, f) : write(i, 64, f));
@@ -64,7 +64,8 @@ class PlanCellFilesTest {
     assertEquals(4000, result.count(Kind.ADDED));
     assertEquals(2000, result.count(Kind.REMOVED));
     assertFalse(result.truncated());
-    assertTrue(result.cells().size() > PlanDirectoryInspection.MAX_CELLS);
+    // The 3D view draws more cells than the other views list.
+    assertTrue(PlanCellFiles.MAX_CELLS > PlanLimits.DEFAULT.listedCells());
   }
 
   @Test

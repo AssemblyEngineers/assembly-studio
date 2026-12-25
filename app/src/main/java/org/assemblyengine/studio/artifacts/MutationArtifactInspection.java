@@ -60,37 +60,27 @@ public final class MutationArtifactInspection {
       return refused("Plan inspection failed");
     Path dir = site.toAbsolutePath().normalize().resolve(".ae/plans").resolve(id);
     try {
-      Map<?, ?> manifest = object(read(dir.resolve("manifest.json")));
+      var limits = PlanLimits.DEFAULT;
+      var text = ArtifactJson.read(dir.resolve("manifest.json"), limits.documentBytes());
+      Map<?, ?> manifest = object(ArtifactJson.parse(text));
       PlanManifestSchema.validate(manifest);
       if (!id.equals(manifest.get("plan_id"))) return refused("Plan identity changed");
       if (PlanDirectoryInspection.inspect(dir, manifest) != null)
         return refused("Plan inspection changed");
       Map<?, ?> files = (Map<?, ?>) manifest.get("files");
-      byte[] orderBytes = readBytes(dir.resolve("order.json"), 1_048_576);
-      if (!fingerprint(orderBytes).equals(files.get("order.json")))
-        return refused("Plan order changed");
-      Object order = ArtifactJson.parse(ArtifactJson.decode(orderBytes));
-      PlanCompanionSchema.order(order);
-      long cells = 0;
-      for (Object unit : (List<?>) object(order).get("units")) cells += ((List<?>) unit).size();
       List<Long> stages = List.of();
       if (files.containsKey("stages.json")) {
-        byte[] bytes = readBytes(dir.resolve("stages.json"), 1_048_576);
+        byte[] bytes = readBytes(dir.resolve("stages.json"), limits.documentBytes());
         if (!fingerprint(bytes).equals(files.get("stages.json")))
           return refused("Plan stages changed");
-        Object value = ArtifactJson.parse(ArtifactJson.decode(bytes));
+        Object value = ArtifactJson.parse(ArtifactJson.decode(bytes, limits.documentBytes()));
         PlanCompanionSchema.stages(value);
         stages = ((List<?>) object(value).get("stages")).stream().map(Long.class::cast).toList();
       }
-      long writes = -1, clears = -1;
-      if (inspected.cells().status() == PlanCells.Status.AVAILABLE) {
-        writes = 0;
-        clears = 0;
-        for (var cell : inspected.cells().cells()) {
-          if (cell.kind() == PlanCells.Kind.WRITE) writes++;
-          else if (cell.kind() == PlanCells.Kind.CLEAR) clears++;
-        }
-      }
+      // The order lists each written and cleared cell once, which the inspection checked.
+      var tally = inspected.cells().tally();
+      long writes = tally.writes(), clears = tally.clears();
+      long cells = writes + clears;
       return new Result<>(
           new Plan(
               (String) manifest.get("dimension"),

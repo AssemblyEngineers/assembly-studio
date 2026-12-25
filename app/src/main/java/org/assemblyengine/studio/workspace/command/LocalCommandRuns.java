@@ -20,7 +20,6 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
@@ -809,8 +808,8 @@ public final class LocalCommandRuns {
       var recorded = inspected.manifest().provenance();
       return !inspected.manifest().blocking()
           && !inspected.manifest().releases()
-          && inspected.cells().status() == PlanCells.Status.AVAILABLE
-          && inspected.cells().cells().isEmpty()
+          && inspected.cells().tally() != null
+          && inspected.cells().tally().cells() == 0
           && confirmation.snapshot().equals(SiteArtifacts.digest(recorded.snapshot()))
           && confirmation.registry().equals(SiteArtifacts.digest(recorded.registry()));
     }

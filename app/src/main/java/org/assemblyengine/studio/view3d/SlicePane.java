@@ -966,6 +966,21 @@ final class SlicePane extends StudioPanel {
 
   /// Shows a historical plan's cells in place of the design's, as the schematic does.
   void showPlan(List<PlanCells.Cell> cells) {
+    showPlan(
+        cells,
+        cells.isEmpty()
+            ? "No cells to show for the selected plan."
+            : "Showing the selected plan’s cells. Use the left and right arrow keys to select a"
+                + " cell.");
+  }
+
+  /// Shows a plan with more cells than are listed for this view. It draws none, since part of a
+  /// layer would read as the whole of it.
+  void showUnlistedPlan() {
+    showPlan(List.of(), "This plan has too many cells for Top and Side. Show it in 3D.");
+  }
+
+  private void showPlan(List<PlanCells.Cell> cells, String said) {
     planShowing = true;
     legendText.setText(PLAN_LEGEND);
     throttle.stop();
@@ -992,11 +1007,7 @@ final class SlicePane extends StudioPanel {
     show(VIEW);
     nearestDesignLayer = null;
     updateCellNotice();
-    note.accept(
-        cells.isEmpty()
-            ? "No cells to show for the selected plan."
-            : "Showing the selected plan’s cells. Use the left and right arrow keys to select a"
-                + " cell.");
+    note.accept(said);
   }
 
   /// Goes back to the design's cells.

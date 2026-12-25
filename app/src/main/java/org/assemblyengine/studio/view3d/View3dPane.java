@@ -3192,6 +3192,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     refreshNoticeSlot();
   }
 
+  /// Takes Top and Side to a plan that has too many cells to be listed for them.
+  public void showUnlistedPlanCells() {
+    pointer.sliceSourceChanged();
+    slices.showUnlistedPlan();
+    syncBadge();
+    refreshNoticeSlot();
+  }
+
   /// Goes back to the design's cells in Top and Side.
   public void clearPlanCells() {
     if (slices.isPlanShowing()) pointer.sliceSourceChanged();

@@ -28,7 +28,6 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanComparison;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
@@ -249,8 +248,7 @@ public final class PlanComparisonBrowser extends DialogScaffold {
       if (!plan.matches()) return new PlanChoice(label, version, readProblem(plan));
       var elements = count(plan.result().manifest().elementCount(), "element");
       var cells = plan.result().cells();
-      var cellCount =
-          cells.status() == PlanCells.Status.AVAILABLE ? count(cells.cells().size(), "cell") : null;
+      var cellCount = cells.tally() == null ? null : count(cells.tally().cells(), "cell");
       var inspectedVersion = plan.result().version();
       // A same-ID replacement must not inherit the catalog date of the earlier publication.
       var date = version != null && version.equals(inspectedVersion) ? label.date() : "";
@@ -290,7 +288,7 @@ public final class PlanComparisonBrowser extends DialogScaffold {
       return label.description().stripTrailing();
     }
 
-    private static String count(int count, String noun) {
+    private static String count(long count, String noun) {
       return count + " " + noun + (count == 1 ? "" : "s");
     }
   }

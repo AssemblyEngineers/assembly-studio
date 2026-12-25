@@ -35,6 +35,17 @@ final class ArtifactJson {
     return decode(input.readNBytes(MAX_BYTES + 1));
   }
 
+  /// As [#read(Path)], for a file that has a limit of its own.
+  static String read(Path path, int limit) throws IOException {
+    try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+      return read(input, limit);
+    }
+  }
+
+  static String read(InputStream input, int limit) throws IOException {
+    return decode(input.readNBytes(limit + 1), limit);
+  }
+
   static String decode(byte[] bytes) throws IOException {
     return decode(bytes, MAX_BYTES);
   }

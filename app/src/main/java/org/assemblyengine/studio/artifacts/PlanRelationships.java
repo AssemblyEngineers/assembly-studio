@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.stream.IntStream;
 
 /// Checks relationships only after each companion passes its schema.
 final class PlanRelationships {
@@ -25,8 +27,11 @@ final class PlanRelationships {
   private final Set<?> elements;
   private final Set<?> roles;
   private final Set<Object> observedRoles = new HashSet<>();
-  private final Set<Position> written = new HashSet<>();
-  private List<?> units;
+  private final PlanPositions written = new PlanPositions();
+  // The size of each unit of the order, which is all the stages need of it.
+  private IntStream.Builder unitSizes;
+  private boolean ordered;
+  private boolean strays;
   private Map<?, ?> stages;
 
   PlanRelationships(Map<?, ?> manifest) {
@@ -34,19 +39,26 @@ final class PlanRelationships {
     roles = ((Map<?, ?>) manifest.get("roles")).keySet();
   }
 
+  /// Checks one whole cell file.
   void cells(String relative, Object value) {
+    var each = cells(relative);
+    for (Object item : (List<?>) value) each.accept((Map<?, ?>) item);
+  }
+
+  /// Checks the cells of one cell file, given one at a time in the file's order.
+  Consumer<Map<?, ?>> cells(String relative) {
     String[] chunk =
         relative.substring("cells/c.".length(), relative.length() - ".json".length()).split("\\.");
-    Position previous = null;
-    for (Object item : (List<?>) value) {
-      Map<?, ?> cell = (Map<?, ?>) item;
+    var previous = new Position[1];
+    return cell -> {
       Position at = Position.of(cell.get("at"));
       require(
           Long.toString(Math.floorDiv(at.x(), 16)).equals(chunk[0])
               && Long.toString(Math.floorDiv(at.z(), 16)).equals(chunk[1]),
           "Cell is in the wrong chunk");
-      require(previous == null || previous.compareTo(at) < 0, "Cells are not strictly ordered");
-      previous = at;
+      require(
+          previous[0] == null || previous[0].compareTo(at) < 0, "Cells are not strictly ordered");
+      previous[0] = at;
       if (cell.get("owner") instanceof Map<?, ?> owner) {
         element(owner.get("element"));
         Object role = owner.get("role");
@@ -56,66 +68,106 @@ final class PlanRelationships {
       for (String field : List.of("co_owners", "elements")) {
         if (cell.get(field) instanceof List<?> names) names.forEach(this::element);
       }
-      if (Set.of("write", "clear").contains(cell.get("kind"))) written.add(at);
-    }
+      if (Set.of("write", "clear").contains(cell.get("kind"))) written.add(at.x(), at.y(), at.z());
+    };
   }
 
+  /// Checks the whole of `order.json`.
   void order(Object value) {
-    units = (List<?>) ((Map<?, ?>) value).get("units");
+    order();
+    for (Object unit : (List<?>) ((Map<?, ?>) value).get("units")) unit(unit);
+  }
+
+  /// Begins `order.json`, which follows every cell file.
+  void order() {
+    ordered = true;
+    strays = false;
+    unitSizes = IntStream.builder();
+    written.seal();
+  }
+
+  /// One unit of the order. [#finish] says what is wrong with it.
+  void unit(Object value) {
+    var unit = (List<?>) value;
+    for (Object item : unit) {
+      Position at = Position.of(item);
+      strays |= !written.take(at.x(), at.y(), at.z());
+    }
+    unitSizes.add(unit.size());
   }
 
   void stages(Object value) {
     stages = (Map<?, ?>) value;
   }
 
+  /// Checks the whole of `floating.json`.
+  void floating(Object value) {
+    var floating = new Floating();
+    for (Object component : (List<?>) ((Map<?, ?>) value).get("components")) {
+      floating.component();
+      for (Object at : (List<?>) component) floating.cell(at);
+      floating.endComponent();
+    }
+    floating.finish();
+  }
+
   /// The Engine refuses a floating file out of this order (`R-PLAN-127`). A component can hold
   /// blocks the plan leaves as they are, so its cells are not held to the written ones.
-  void floating(Object value) {
-    var listed = new HashSet<Position>();
-    Position lowest = null;
-    for (Object component : (List<?>) ((Map<?, ?>) value).get("components")) {
-      Position previous = null;
-      for (Object item : (List<?>) component) {
-        Position at = Position.of(item);
-        require(
-            previous == null || previous.compareTo(at) < 0,
-            "Floating cells are not strictly ordered");
-        require(listed.add(at), "A cell floats in two components");
-        previous = at;
-      }
-      Position first = Position.of(((List<?>) component).getFirst());
+  static final class Floating {
+    private final PlanPositions listed = new PlanPositions();
+    private Position lowest;
+    private Position first;
+    private Position previous;
+
+    /// Begins a component.
+    void component() {
+      first = null;
+      previous = null;
+    }
+
+    void cell(Object value) {
+      Position at = Position.of(value);
+      require(
+          previous == null || previous.compareTo(at) < 0,
+          "Floating cells are not strictly ordered");
+      listed.add(at.x(), at.y(), at.z());
+      if (first == null) first = at;
+      previous = at;
+    }
+
+    void endComponent() {
       require(
           lowest == null || lowest.compareTo(first) < 0, "Floating components are out of order");
       lowest = first;
+    }
+
+    void finish() {
+      require(!listed.seal(), "A cell floats in two components");
     }
   }
 
   Optional<PlanInspection.Staging> finish() {
     require(observedRoles.equals(roles), "Manifest roles do not match cell owners");
-    require(units != null, "Plan order is absent");
-    // Removing positions detects repeats without keeping a second full position set.
-    for (Object unit : units) {
-      for (Object at : (List<?>) unit) {
-        require(written.remove(Position.of(at)), "Order repeats or names a non-written cell");
-      }
-    }
-    require(written.isEmpty(), "Order omits a written cell");
+    require(ordered, "Plan order is absent");
+    require(!strays, "Order repeats or names a non-written cell");
+    require(written.allTaken(), "Order omits a written cell");
     if (stages == null) return Optional.empty();
     var stageSizes = (List<?>) stages.get("stages");
     long maxCells = (Long) stages.get("max_cells");
+    int[] units = unitSizes.build().toArray();
     int offset = 0;
     // Stage sizes count units. The cell limit applies to the sum of their sizes.
     for (Object item : stageSizes) {
       long count = (Long) item;
-      require(count <= units.size() - offset, "Stages exceed the available units");
+      require(count <= units.length - offset, "Stages exceed the available units");
       long cells = 0;
       int end = offset + (int) count;
       while (offset < end) {
-        cells += ((List<?>) units.get(offset++)).size();
+        cells += units[offset++];
         require(cells <= maxCells, "Stage exceeds max_cells");
       }
     }
-    require(offset == units.size(), "Stages omit units");
+    require(offset == units.length, "Stages omit units");
     return Optional.of(new PlanInspection.Staging(stageSizes.size(), (int) maxCells));
   }
 

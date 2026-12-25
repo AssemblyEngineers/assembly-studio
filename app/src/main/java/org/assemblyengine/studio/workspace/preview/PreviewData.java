@@ -45,6 +45,8 @@ public final class PreviewData {
   private Consumer<List<PlanCells.Cell>> planListener = cells -> {};
   private Runnable changed = () -> {};
   private boolean planAvailable;
+  // The plan has more cells than are listed for Top and Side.
+  private boolean planUnlisted;
   private String planReason = "";
   private String planProvenance = "";
   // This inspection changes with the published slice cells, independently of the plan selection.
@@ -215,11 +217,12 @@ public final class PreviewData {
               + "\nEngine build: "
               + source.engineBuild();
     }
+    boolean read = result.status() == PlanInspection.Status.UNVERIFIED && identity;
     planAvailable =
-        result.status() == PlanInspection.Status.UNVERIFIED
-            && identity
+        read
             && result.cells().status() == PlanCells.Status.AVAILABLE
             && sliderRangesFit(result.cells().cells());
+    planUnlisted = read && result.cells().status() == PlanCells.Status.LIMIT_EXCEEDED;
     planReason =
         planAvailable
             ? result.cells().cells().isEmpty() ? "This plan contains no cells." : ""
@@ -251,6 +254,7 @@ public final class PreviewData {
   public void showLanguage() {
     displayedPlan = null;
     planAvailable = false;
+    planUnlisted = false;
     planReason = "";
     planProvenance = "";
     planListener.accept(null);
@@ -310,6 +314,11 @@ public final class PreviewData {
     return isPlanShowing() && planAvailable;
   }
 
+  /// Whether the plan shown has too many cells for Top and Side, which only the 3D view then draws.
+  public boolean isPlanUnlisted() {
+    return isPlanShowing() && planUnlisted;
+  }
+
   public String planReason() {
     return planReason;
   }
@@ -335,10 +344,7 @@ public final class PreviewData {
   }
 
   public String summary() {
-    if (isPlanShowing())
-      return "Plan "
-          + CommandDefaults.shortId(displayedPlan.id())
-          + (!planAvailable ? " · Cells unavailable" : !planReason.isEmpty() ? " · No cells" : "");
+    if (isPlanShowing()) return "Plan " + CommandDefaults.shortId(displayedPlan.id()) + planState();
     return switch (lsp.state()) {
       case UNAVAILABLE -> "No engine connected";
       case STOPPED -> "Engine stopped";
@@ -348,6 +354,12 @@ public final class PreviewData {
               ? "Design changed"
               : reason().isBlank() ? sourceLabel() : "Design preview limited";
     };
+  }
+
+  private String planState() {
+    if (planUnlisted) return " · Too many cells";
+    if (!planAvailable) return " · Cells unavailable";
+    return planReason.isEmpty() ? "" : " · No cells";
   }
 
   public String details() {

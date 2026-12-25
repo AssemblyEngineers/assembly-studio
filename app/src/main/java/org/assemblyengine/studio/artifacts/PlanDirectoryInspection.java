@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,15 +21,6 @@ import java.util.function.Consumer;
 
 /// Checks selected directory bytes and static relationships without establishing freshness.
 final class PlanDirectoryInspection {
-  private static final int MAX_FILE_BYTES = 1_048_576;
-  // `floating.json` is not split by chunk as the cell files are, and it lists every cell of each
-  // thing the plan leaves in the air, written by the plan or not. A small change under a large
-  // overhang can therefore make it far larger than any other plan file.
-  private static final int MAX_FLOATING_BYTES = 16 * MAX_FILE_BYTES;
-  private static final long MAX_TOTAL_BYTES = 67_108_864;
-  private static final int MAX_ENTRIES = 10_000;
-  static final int MAX_CELLS = 4096;
-
   sealed interface Result permits Accepted, Failure {}
 
   record Accepted(
@@ -46,7 +38,7 @@ final class PlanDirectoryInspection {
   /// An unlisted folder leaves the plan intact only when all its descendants are folders.
   static boolean holdsNoFile(Path folder) throws IOException {
     try {
-      return unlistedFile(folder, "", new EntryBudget()) == null;
+      return unlistedFile(folder, "", new EntryBudget(PlanLimits.DEFAULT.files())) == null;
     } catch (ArtifactJson.LimitException tooMany) {
       return false;
     }
@@ -80,14 +72,20 @@ final class PlanDirectoryInspection {
   /// Callers validate the manifest schema first, which restricts every companion path.
   static Result inspectContents(Path directory, Map<?, ?> manifest, Consumer<Map<?, ?>> changes)
       throws IOException {
+    return inspectContents(directory, manifest, changes, PlanLimits.DEFAULT);
+  }
+
+  static Result inspectContents(
+      Path directory, Map<?, ?> manifest, Consumer<Map<?, ?>> changes, PlanLimits limits)
+      throws IOException {
     if (!matchesIdentity(manifest))
       return failure(PlanInspection.Status.MALFORMED, "Plan ID does not match manifest identity");
 
-    var files = new PlanFiles((Map<?, ?>) manifest.get("files"));
+    var files = new PlanFiles((Map<?, ?>) manifest.get("files"), limits.files());
     Failure layoutFailure = files.checkLayout(directory);
     if (layoutFailure != null) return layoutFailure;
 
-    var companions = new Companions(manifest, changes);
+    var companions = new Companions(manifest, changes, limits);
     // Check in lexical order so the first diagnostic and the order of projected cells stay stable.
     for (String relative : files.actual) {
       Failure invalid =
@@ -112,20 +110,28 @@ final class PlanDirectoryInspection {
 
   /// Counts every enumerated entry, including folders inspected only to prove they are empty.
   private static final class EntryBudget {
+    private final int maximum;
     private int count;
 
+    EntryBudget(int maximum) {
+      this.maximum = maximum;
+    }
+
     void visit() throws ArtifactJson.LimitException {
-      if (++count > MAX_ENTRIES) throw new ArtifactJson.LimitException("Plan exceeds entry limit");
+      if (++count > maximum)
+        throw PlanLimits.tooLarge(
+            "Its folder holds more than %,d files and folders, the most Studio reads.", maximum);
     }
   }
 
   private static final class PlanFiles {
     private final Map<?, ?> declared;
     private final TreeSet<String> actual = new TreeSet<>();
-    private final EntryBudget entries = new EntryBudget();
+    private final EntryBudget entries;
 
-    PlanFiles(Map<?, ?> declared) {
+    PlanFiles(Map<?, ?> declared, int maximum) {
       this.declared = declared;
+      entries = new EntryBudget(maximum);
     }
 
     String fingerprint(String relative) {
@@ -197,59 +203,182 @@ final class PlanDirectoryInspection {
   private static final class Companions {
     private final PlanRelationships relationships;
     private final Consumer<Map<?, ?>> changes;
+    private final PlanLimits limits;
     private final SchematicCells schematic;
     // RenderInputs.views at the pinned contract adds these even without views.json.
     private final TreeSet<String> views = new TreeSet<>(List.of("iso", "top"));
     private long total;
+    private int cells;
+    private int floatingCells;
 
-    Companions(Map<?, ?> manifest, Consumer<Map<?, ?>> changes) {
+    Companions(Map<?, ?> manifest, Consumer<Map<?, ?>> changes, PlanLimits limits) {
       relationships = new PlanRelationships(manifest);
       this.changes = changes;
-      schematic = changes == null ? new SchematicCells() : null;
+      this.limits = limits;
+      schematic = changes == null ? new SchematicCells(limits.listedCells()) : null;
     }
 
     Failure inspect(Path file, String relative, String fingerprint) throws IOException {
-      int limit = relative.equals("floating.json") ? MAX_FLOATING_BYTES : MAX_FILE_BYTES;
-      byte[] bytes = readBytes(file, relative, limit);
-      Object value = ArtifactJson.parse(ArtifactJson.decode(bytes, limit));
-      if (relative.startsWith("reports/") && !(value instanceof Map<?, ?>))
-        return failure(PlanInspection.Status.MALFORMED, "Plan report must be an object");
-      if (!fingerprint.equals("sha256:" + digest(bytes)))
-        return failure(
-            PlanInspection.Status.MALFORMED, "Plan file fingerprint mismatch: " + relative);
-      validate(relative, value);
+      long size = Files.size(file);
+      if (size > limits.planBytes() - total)
+        throw PlanLimits.tooLarge(
+            "%s (%,d bytes) takes it past %,d bytes, the most Studio reads of one plan.",
+            relative, size, limits.planBytes());
+      // The files that grow with the cells are read an entry at a time, and the others whole.
+      try {
+        if (relative.startsWith("cells/")) return cells(file, relative, fingerprint, size);
+        if (relative.equals("order.json")) return order(file, relative, fingerprint);
+        if (relative.equals("floating.json")) return floating(file, relative, fingerprint, size);
+      } catch (PlanJsonStream.Mismatch unexpected) {
+        // Reading it whole says what is wrong with it.
+      }
+      return document(file, relative, fingerprint, size);
+    }
+
+    private Failure cells(Path file, String relative, String fingerprint, long size)
+        throws IOException {
+      var related = relationships.cells(relative);
+      return stream(
+          file,
+          relative,
+          fingerprint,
+          (stream, problem) -> {
+            int count =
+                stream.array(() -> {
+                  if (++cells > limits.cells())
+                    throw PlanLimits.tooLarge(
+                        "%s (%,d bytes) takes it past %,d cells, the most Studio reads.",
+                        relative, size, limits.cells());
+                  Object value = stream.value();
+                  problem.check(() -> {
+                    PlanCellsSchema.validateCell(value);
+                    var cell = (Map<?, ?>) value;
+                    related.accept(cell);
+                    project(cell);
+                  });
+                });
+            problem.check(() -> PlanCellsSchema.require(count > 0));
+          });
+    }
+
+    private Failure order(Path file, String relative, String fingerprint) throws IOException {
+      relationships.order();
+      return stream(
+          file,
+          relative,
+          fingerprint,
+          (stream, problem) -> {
+            stream.expect("{\"units\":");
+            stream.array(() -> {
+              Object unit = stream.value();
+              problem.check(() -> {
+                PlanCompanionSchema.unit(unit);
+                relationships.unit(unit);
+              });
+            });
+            stream.expect("}");
+          });
+    }
+
+    // `floating.json` is not split by chunk as the cell files are, and it lists every cell of each
+    // thing the plan leaves in the air, written by the plan or not. A small change under a large
+    // overhang can therefore make it far larger than any other plan file, so it is read by cell.
+    private Failure floating(Path file, String relative, String fingerprint, long size)
+        throws IOException {
+      var floating = new PlanRelationships.Floating();
+      return stream(
+          file,
+          relative,
+          fingerprint,
+          (stream, problem) -> {
+            stream.expect("{\"components\":");
+            int components =
+                stream.array(() -> {
+                  floating.component();
+                  int held =
+                      stream.array(() -> {
+                        if (++floatingCells > limits.cells())
+                          throw PlanLimits.tooLarge(
+                              "%s (%,d bytes) lists more than %,d floating cells, the most Studio reads.",
+                              relative, size, limits.cells());
+                        Object at = stream.value();
+                        problem.check(() -> {
+                          PlanCompanionSchema.position(at);
+                          floating.cell(at);
+                        });
+                      });
+                  problem.check(() -> {
+                    PlanCompanionSchema.require(held > 0);
+                    floating.endComponent();
+                  });
+                });
+            stream.expect("}");
+            problem.check(() -> {
+              PlanCompanionSchema.require(components > 0);
+              floating.finish();
+            });
+          });
+    }
+
+    private interface Entries {
+      void read(PlanJsonStream stream, Problem problem) throws IOException;
+    }
+
+    private Failure stream(Path file, String relative, String fingerprint, Entries entries)
+        throws IOException {
+      var digest = sha256();
+      var problem = new Problem();
+      try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+        var stream =
+            new PlanJsonStream(
+                input, digest, relative, limits.planBytes() - total, limits.documentBytes());
+        entries.read(stream, problem);
+        stream.end();
+        total += stream.length();
+      }
+      if (!fingerprint.equals("sha256:" + HexFormat.of().formatHex(digest.digest())))
+        return mismatch(relative);
+      problem.rethrow();
       return null;
     }
 
-    private byte[] readBytes(Path file, String relative, int limit) throws IOException {
-      byte[] bytes;
-      try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-        bytes = input.readNBytes(limit + 1);
-      }
-      if (bytes.length > limit)
-        throw new ArtifactJson.LimitException(
-            "Plan file is larger than " + limit / MAX_FILE_BYTES + " MB: " + relative);
+    private Failure document(Path file, String relative, String fingerprint, long size)
+        throws IOException {
+      boolean streamed =
+          relative.startsWith("cells/") || Set.of("order.json", "floating.json").contains(relative);
+      // A file read by entry gets here only when it is broken, so one too large to say why is
+      // simply not valid.
+      if (streamed && size > limits.documentBytes()) throw invalid(relative);
+      byte[] bytes = limits.document(file, relative);
       total += bytes.length;
-      if (total > MAX_TOTAL_BYTES)
-        throw new ArtifactJson.LimitException("Plan exceeds total byte limit");
-      return bytes;
+      Object value = ArtifactJson.parse(ArtifactJson.decode(bytes, limits.documentBytes()));
+      if (relative.startsWith("reports/") && !(value instanceof Map<?, ?>))
+        return failure(PlanInspection.Status.MALFORMED, "Plan report must be an object");
+      if (!fingerprint.equals("sha256:" + digest(bytes))) return mismatch(relative);
+      validate(relative, value);
+      if (streamed) throw invalid(relative);
+      return null;
+    }
+
+    private static Failure mismatch(String relative) {
+      return failure(
+          PlanInspection.Status.MALFORMED, "Plan file fingerprint mismatch: " + relative);
+    }
+
+    private static IllegalArgumentException invalid(String relative) {
+      return new IllegalArgumentException(
+          relative.startsWith("cells/") ? "Invalid plan cells" : "Invalid plan companion metadata");
     }
 
     private void validate(String relative, Object value) {
       switch (relative) {
         case "registry.json" -> RegistrySchema.validate(value);
-        case "order.json" -> {
-          PlanCompanionSchema.order(value);
-          relationships.order(value);
-        }
+        case "order.json" -> PlanCompanionSchema.order(value);
         case "stages.json" -> {
           PlanCompanionSchema.stages(value);
           relationships.stages(value);
         }
-        case "floating.json" -> {
-          PlanCompanionSchema.floating(value);
-          relationships.floating(value);
-        }
+        case "floating.json" -> PlanCompanionSchema.floating(value);
         case "views.json" -> {
           PlanCompanionSchema.views(value);
           for (Object view : (List<?>) ((Map<?, ?>) value).get("views"))
@@ -257,24 +386,15 @@ final class PlanDirectoryInspection {
         }
         case "downgrades.json" -> PlanCompanionSchema.downgrades(value);
         default -> {
-          if (relative.startsWith("cells/")) validateCells(relative, value);
+          if (relative.startsWith("cells/")) PlanCellsSchema.validate(value);
         }
       }
     }
 
-    private void validateCells(String relative, Object value) {
-      PlanCellsSchema.validate(value);
-      relationships.cells(relative, value);
-      var group = (List<?>) value;
-      if (schematic != null) {
-        schematic.add(group);
-      } else {
-        for (Object item : group) {
-          var cell = (Map<?, ?>) item;
-          if ("write".equals(cell.get("kind")) || "clear".equals(cell.get("kind")))
-            changes.accept(cell);
-        }
-      }
+    private void project(Map<?, ?> cell) {
+      if (schematic != null) schematic.add(cell);
+      else if ("write".equals(cell.get("kind")) || "clear".equals(cell.get("kind")))
+        changes.accept(cell);
     }
 
     Accepted finish() {
@@ -286,62 +406,101 @@ final class PlanDirectoryInspection {
     }
   }
 
-  /// An incomplete schematic has no cells. Companion validation continues after projection stops.
+  /// The first thing wrong with what a file read by entry holds. It waits for the fingerprint,
+  /// since bytes that have changed are the better account of both.
+  private static final class Problem {
+    private IllegalArgumentException first;
+
+    void check(Runnable check) {
+      if (first != null) return;
+      try {
+        check.run();
+      } catch (IllegalArgumentException invalid) {
+        first = invalid;
+      }
+    }
+
+    void rethrow() {
+      if (first != null) throw first;
+    }
+  }
+
+  /// Lists the cells of a plan while there are few enough, and counts all of them.
   private static final class SchematicCells {
+    private final int listed;
+    private final PlanTally tally = new PlanTally();
     private final List<PlanCells.Cell> cells = new ArrayList<>();
+    // A plan sets a few kinds of block in very many cells.
+    private final Map<Object, Object> shared = new HashMap<>();
     private PlanCells.Status status = PlanCells.Status.AVAILABLE;
 
-    void add(List<?> group) {
+    SchematicCells(int listed) {
+      this.listed = listed;
+    }
+
+    void add(Map<?, ?> cell) {
+      var kind = PlanCells.Kind.valueOf(((String) cell.get("kind")).toUpperCase(Locale.ROOT));
+      var owner = share(owner(cell.get("owner")));
+      var from = share(content(cell.get("from")));
+      var to = share(content(cell.get("to")));
+      tally.add(kind, owner == null ? null : owner.element(), from, to);
       if (status != PlanCells.Status.AVAILABLE) return;
-      for (Object item : group) {
-        if (cells.size() == MAX_CELLS) {
-          discard(PlanCells.Status.LIMIT_EXCEEDED);
-          return;
-        }
-        var cell = (Map<?, ?>) item;
-        var position = PlanCellPosition.fromValidatedCell(cell);
-        if (!position.fitsPreview()) {
-          discard(PlanCells.Status.UNSUPPORTED_COORDINATE);
-          return;
-        }
-        cells.add(toSchematicCell(cell, position));
-      }
+      var at = PlanCellPosition.fromValidatedCell(cell);
+      if (cells.size() == listed) discard(PlanCells.Status.LIMIT_EXCEEDED);
+      else if (!at.fitsPreview()) discard(PlanCells.Status.UNSUPPORTED_COORDINATE);
+      else
+        cells.add(
+            new PlanCells.Cell(
+                (int) at.x(),
+                (int) at.y(),
+                (int) at.z(),
+                kind,
+                owner,
+                names(cell.get("co_owners")),
+                names(cell.get("elements")),
+                from,
+                to));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T share(T value) {
+      // A payload is mostly its cell's own, so there is nothing to share and much to hold.
+      if (value == null
+          || status != PlanCells.Status.AVAILABLE
+          || value instanceof PlanCells.Content content && content.payload() != null) return value;
+      return (T) shared.computeIfAbsent(value, same -> same);
     }
 
     private void discard(PlanCells.Status failure) {
       status = failure;
       cells.clear();
+      shared.clear();
     }
 
     PlanCells.Result result() {
+      var counted = tally.result();
       String reason =
           switch (status) {
             case AVAILABLE ->
                 "Plan cells read. They may no longer match your design or the world. Create a new plan to review current saved files.";
-            case LIMIT_EXCEEDED -> "This plan has more cells than Studio can count here.";
+            case LIMIT_EXCEEDED ->
+                String.format(
+                    Locale.ROOT,
+                    "This plan has %,d cells. Studio lists them one by one only for plans of up to %,d.",
+                    counted.cells(),
+                    listed);
             case UNSUPPORTED_COORDINATE ->
                 "Some cells in this plan are outside the range Studio can show.";
             case UNAVAILABLE -> throw new IllegalStateException();
           };
-      return new PlanCells.Result(status, reason, cells);
+      return new PlanCells.Result(status, reason, cells, counted);
     }
   }
 
-  private static PlanCells.Cell toSchematicCell(Map<?, ?> cell, PlanCellPosition at) {
-    var owner =
-        cell.get("owner") instanceof Map<?, ?> value
-            ? new PlanCells.Owner((String) value.get("element"), (String) value.get("role"))
-            : null;
-    return new PlanCells.Cell(
-        (int) at.x(),
-        (int) at.y(),
-        (int) at.z(),
-        PlanCells.Kind.valueOf(((String) cell.get("kind")).toUpperCase(Locale.ROOT)),
-        owner,
-        names(cell.get("co_owners")),
-        names(cell.get("elements")),
-        content(cell.get("from")),
-        content(cell.get("to")));
+  private static PlanCells.Owner owner(Object value) {
+    return value instanceof Map<?, ?> map
+        ? new PlanCells.Owner((String) map.get("element"), (String) map.get("role"))
+        : null;
   }
 
   private static List<String> names(Object value) {
@@ -359,8 +518,12 @@ final class PlanDirectoryInspection {
   }
 
   private static String digest(byte[] bytes) {
+    return HexFormat.of().formatHex(sha256().digest(bytes));
+  }
+
+  private static MessageDigest sha256() {
     try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+      return MessageDigest.getInstance("SHA-256");
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-256 is unavailable", e);
     }

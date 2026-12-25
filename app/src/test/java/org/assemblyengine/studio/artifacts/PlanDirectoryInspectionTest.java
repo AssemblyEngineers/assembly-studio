@@ -157,11 +157,11 @@ class PlanDirectoryInspectionTest {
   }
 
   @Test
-  void oversizedSnapshotIsRefusedWithoutPartialCells() throws Exception {
+  void aPlanPastTheListedCellsIsCountedWholeWithoutAPartialList() throws Exception {
     Path site = oneBox("cell-limit");
     replaceCompanion(site, "order.json", "{\"units\":[]}");
     var json = new StringBuilder("[");
-    for (int i = 0; i <= PlanDirectoryInspection.MAX_CELLS; i++) {
+    for (int i = 0; i <= PlanLimits.DEFAULT.listedCells(); i++) {
       if (i != 0) json.append(',');
       json.append("{\"at\":[")
           .append(i % 16)
@@ -178,8 +178,11 @@ class PlanDirectoryInspectionTest {
     var result = PlanInspection.inspect(site, planId(site));
     assertEquals(PlanInspection.Status.UNVERIFIED, result.status(), result.reason());
     assertEquals(PlanCells.Status.LIMIT_EXCEEDED, result.cells().status());
-    assertEquals("This plan has more cells than Studio can count here.", result.cells().reason());
+    assertEquals(
+        "This plan has 100,001 cells. Studio lists them one by one only for plans of up to 100,000.",
+        result.cells().reason());
     assertTrue(result.cells().cells().isEmpty());
+    assertEquals(100_001, result.cells().tally().conflicts());
   }
 
   @Test
@@ -341,9 +344,11 @@ class PlanDirectoryInspectionTest {
   @Test
   void distinguishesCompanionResourceRefusalsFromInvalidUtf8() throws Exception {
     Path oversized = oneBox("oversized-companion");
-    Files.write(planFile(oversized, "registry.json"), new byte[1_048_577]);
+    Files.write(planFile(oversized, "registry.json"), new byte[16 * 1_048_576 + 1]);
     assertFailure(
-        oversized, PlanInspection.Status.REFUSED, "Plan file is larger than 1 MB: registry.json");
+        oversized,
+        PlanInspection.Status.REFUSED,
+        "registry.json is 16,777,217 bytes, and Studio reads this file up to 16,777,216.");
 
     Path nested = oneBox("nested-companion");
     Files.writeString(planFile(nested, "registry.json"), "[".repeat(33) + "0" + "]".repeat(33));
@@ -437,18 +442,13 @@ class PlanDirectoryInspectionTest {
     assertFailure(site, PlanInspection.Status.MALFORMED, "A cell floats in two components");
   }
 
-  /// The floating file holds every floating cell of a plan, so it may be larger than the others.
+  /// The floating file is read a cell at a time, so its size is bounded only by the plan's.
   @Test
-  void readsAFloatingFileOfSixteenMegabytesAndNoLarger() throws Exception {
+  void readsAFloatingFileLargerThanTheFilesParsedWhole() throws Exception {
     Path site = copyFixture("door-in-air", "large-floating");
-    int limit = 16 * 1_048_576;
-    replaceCompanion(site, "floating.json", floatingOfSize(limit));
-    var largest = PlanInspection.inspect(site, planId(site));
-    assertEquals(PlanInspection.Status.UNVERIFIED, largest.status(), largest.reason());
-
-    replaceCompanion(site, "floating.json", floatingOfSize(limit + 1));
-    assertFailure(
-        site, PlanInspection.Status.REFUSED, "Plan file is larger than 16 MB: floating.json");
+    replaceCompanion(site, "floating.json", floatingOfSize(16 * 1_048_576 + 1));
+    var larger = PlanInspection.inspect(site, planId(site));
+    assertEquals(PlanInspection.Status.UNVERIFIED, larger.status(), larger.reason());
   }
 
   /// One floating component whose canonical file is exactly `size` bytes. Its last cell is as long

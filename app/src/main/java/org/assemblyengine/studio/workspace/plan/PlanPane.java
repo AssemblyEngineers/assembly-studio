@@ -31,7 +31,6 @@ import javax.swing.Scrollable;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.PlanEvents;
@@ -756,7 +755,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
         exactText(fields.get(i), value, value);
       }
     }
-    boolean cellsAvailable = result.cells().status() == PlanCells.Status.AVAILABLE;
+    boolean cellsAvailable = result.cells().tally() != null;
     details.setText(cellsAvailable ? describe(PlanEvidence.counts(result.cells())) : "");
     details.setVisible(cellsAvailable);
     disclosure.setVisible(manifest != null);

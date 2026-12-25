@@ -28,7 +28,6 @@ import org.assemblyengine.studio.serve.Point;
 /// Describes two saved plans using bounded local reads. Call off the event thread.
 final class PlanCellComparison {
   private static final int MAX_ROWS = 32;
-  private static final int MAX_MANIFEST_BYTES = 1_048_576;
   private static final Comparator<Point> CELL_ORDER =
       Comparator.comparingLong(Point::y).thenComparingLong(Point::z).thenComparingLong(Point::x);
 
@@ -166,9 +165,9 @@ final class PlanCellComparison {
       if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
       byte[] bytes;
       try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-        bytes = input.readNBytes(MAX_MANIFEST_BYTES + 1);
+        bytes = input.readNBytes(PlanInspection.MAX_MANIFEST_BYTES + 1);
       }
-      if (bytes.length > MAX_MANIFEST_BYTES) return null;
+      if (bytes.length > PlanInspection.MAX_MANIFEST_BYTES) return null;
       var utf8 = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes));
       var parsed = Json.parse(utf8.toString());
       if (!(parsed instanceof Map<?, ?>)) return null;

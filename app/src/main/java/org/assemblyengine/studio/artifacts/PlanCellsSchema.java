@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Validation against the pinned engine plan cells schema. */
 final class PlanCellsSchema {
@@ -13,12 +14,22 @@ final class PlanCellsSchema {
     }
   }
 
+  // Compiled once, since a plan has millions of names.
+  private static final Pattern ELEMENT = Pattern.compile("[a-z][a-z0-9_]*");
+  private static final Pattern RESOURCE = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
+  private static final Pattern NAME = Pattern.compile("[a-z0-9_]+");
+
   private PlanCellsSchema() {}
 
   static void validate(Object value) {
     List<?> cells = list(value);
     require(!cells.isEmpty());
-    for (Object cell : cells) cell(map(cell));
+    for (Object cell : cells) validateCell(cell);
+  }
+
+  /// One entry of a cell file.
+  static void validateCell(Object value) {
+    cell(map(value));
   }
 
   private static void cell(Map<?, ?> cell) {
@@ -109,17 +120,17 @@ final class PlanCellsSchema {
   }
 
   private static void element(Object value) {
-    require(string(value).matches("[a-z][a-z0-9_]*"));
+    require(ELEMENT.matcher(string(value)).matches());
   }
 
   private static void resource(Object value) {
     String s = string(value);
-    require(s.length() <= 256 && s.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"));
+    require(s.length() <= 256 && RESOURCE.matcher(s).matches());
   }
 
   private static void name(Object value) {
     String s = string(value);
-    require(s.length() <= 64 && s.matches("[a-z0-9_]+"));
+    require(s.length() <= 64 && NAME.matcher(s).matches());
   }
 
   private static void object(Map<?, ?> value, Set<String> required, Set<String> allowed) {
@@ -142,7 +153,7 @@ final class PlanCellsSchema {
     throw invalid();
   }
 
-  private static void require(boolean condition) {
+  static void require(boolean condition) {
     if (!condition) throw invalid();
   }
 

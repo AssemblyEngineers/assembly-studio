@@ -2,10 +2,8 @@ package org.assemblyengine.studio.workspace.command;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import org.assemblyengine.studio.artifacts.PlanCellFiles;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 
@@ -58,6 +56,9 @@ public record PlanEvidence(
   static final String NO_CELLS = "This plan has no cells to apply.";
 
   public static final String FINDINGS = "This plan records findings that prevent Apply.";
+
+  static final String TOO_LARGE =
+      "This plan is too large for Studio. You can apply it from the command line.";
 
   /// An empty plan of a design with no element, which is not one whose cells are already placed.
   static final String NO_ELEMENTS =
@@ -134,6 +135,8 @@ public record PlanEvidence(
       return new Decision(applied(receipt), Recovery.ROLL_BACK);
     }
     if (readProblem != null) {
+      // A plan made again from the same design is just as large.
+      if (readProblem.equals(TOO_LARGE)) return new Decision(readProblem, Recovery.NONE);
       return new Decision(readProblem, retryRead ? Recovery.RETRY_READ : Recovery.CREATE_PLAN);
     }
     if (blocking) {
@@ -155,6 +158,7 @@ public record PlanEvidence(
   }
 
   static String readReason(PlanInspection.Result result) {
+    if (result.tooLarge()) return TOO_LARGE;
     if (result.usesOlderFormat()) return "This plan uses an older format. Create a new plan.";
     return switch (result.status()) {
       case ABSENT -> "The plan file is missing.";
@@ -195,19 +199,10 @@ public record PlanEvidence(
 
   /// What each element changes, the most changed first, as the 3D view steps through them.
   public static List<ElementChanges> elements(PlanCells.Result cells) {
-    if (cells.status() != PlanCells.Status.AVAILABLE) return List.of();
-    var counts = new HashMap<String, long[]>();
-    for (var cell : cells.cells()) {
-      if (cell.kind() != PlanCells.Kind.WRITE && cell.kind() != PlanCells.Kind.CLEAR) continue;
-      var element = cell.owner() == null ? null : cell.owner().element();
-      counts
-          .computeIfAbsent(element, name -> new long[PlanCellFiles.Kind.values().length])[
-          PlanCellFiles.kindOf(cell.from(), cell.to()).ordinal()]++;
-    }
-    return counts.entrySet().stream()
-        .map(entry ->
-            new ElementChanges(
-                entry.getKey(), entry.getValue()[0], entry.getValue()[1], entry.getValue()[2]))
+    if (cells.tally() == null) return List.of();
+    return cells.tally().elements().stream()
+        .map(each ->
+            new ElementChanges(each.element(), each.added(), each.replaced(), each.removed()))
         .sorted(
             Comparator.comparingLong(ElementChanges::total)
                 .reversed()
@@ -218,18 +213,10 @@ public record PlanEvidence(
   /// How many cells of a plan change in each way, are already as the design has them, or conflict.
   public record CellCounts(long added, long replaced, long removed, long inPlace, long conflicts) {
     static CellCounts of(PlanCells.Result cells) {
-      if (cells.status() != PlanCells.Status.AVAILABLE) return null;
-      var changes = new long[PlanCellFiles.Kind.values().length];
-      long inPlace = 0;
-      long conflicts = 0;
-      for (var cell : cells.cells()) {
-        switch (cell.kind()) {
-          case WRITE, CLEAR -> changes[PlanCellFiles.kindOf(cell.from(), cell.to()).ordinal()]++;
-          case CONFIRM -> inPlace++;
-          case CONFLICT -> conflicts++;
-        }
-      }
-      return new CellCounts(changes[0], changes[1], changes[2], inPlace, conflicts);
+      var tally = cells.tally();
+      if (tally == null) return null;
+      return new CellCounts(
+          tally.added(), tally.replaced(), tally.removed(), tally.confirms(), tally.conflicts());
     }
 
     /// The cells whose block changes.

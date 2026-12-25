@@ -65,7 +65,7 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
       throws IOException {
     if (file == null) throw new IOException("The plan manifest is missing.");
     return file.read(input -> {
-      var text = ArtifactJson.read(input);
+      var text = ArtifactJson.read(input, PlanInspection.MAX_MANIFEST_BYTES);
       if (!(ArtifactJson.parse(text) instanceof Map<?, ?> map)
           || !planId.equals(map.get("plan_id")))
         throw new IOException("The plan manifest does not identify the saved plan.");

@@ -18,7 +18,9 @@ import java.util.function.Consumer;
 
 /// Inspects selected plan bytes without verifying cell semantics or freshness.
 public final class PlanInspection {
-  private static final int MAX_FILES = 10_000;
+  /// The most bytes of a plan manifest Studio reads.
+  public static final int MAX_MANIFEST_BYTES = PlanLimits.DEFAULT.documentBytes();
+
   private static final int MAX_PLAN_ENTRIES = 10_000;
   private static final String READ_FAILURE = "Cannot read plan: ";
 
@@ -141,6 +143,11 @@ public final class PlanInspection {
       return status == Status.UNREADABLE && reason.startsWith(READ_FAILURE);
     }
 
+    /// The plan was refused only for its size, so the command line can still work with it.
+    public boolean tooLarge() {
+      return status == Status.REFUSED && reason.startsWith(PlanLimits.TOO_LARGE);
+    }
+
     public boolean usesOlderFormat() {
       return status == Status.MALFORMED && PlanManifestSchema.isRetiredLayout(reason);
     }
@@ -158,7 +165,7 @@ public final class PlanInspection {
     var file = site.resolve(".ae/plans").resolve(manifest.planId()).resolve("registry.json");
     try {
       if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
-      var text = ArtifactJson.read(file);
+      var text = ArtifactJson.read(file, PlanLimits.DEFAULT.documentBytes());
       if (!provenance
           .registry()
           .equals(ArtifactSha256.fingerprint(text.getBytes(StandardCharsets.UTF_8))))
@@ -221,7 +228,8 @@ public final class PlanInspection {
               if ((owner instanceof Map<?, ?> named && element.equals(named.get("element")))
                   || (cell.get("co_owners") instanceof List<?> coOwners
                       && coOwners.contains(element))) positions.add((List<?>) cell.get("at"));
-            });
+            },
+            PlanLimits.DEFAULT);
     return result.manifest() == null ? Optional.empty() : Optional.of(positions);
   }
 
@@ -236,19 +244,25 @@ public final class PlanInspection {
         if (Files.isSymbolicLink(current) || Files.notExists(current, LinkOption.NOFOLLOW_LINKS))
           return null;
       }
-      return ArtifactJson.parse(ArtifactJson.read(current)) instanceof Map<?, ?> map
-          ? map.containsKey("releases")
-          : null;
+      var text = ArtifactJson.read(current, MAX_MANIFEST_BYTES);
+      return ArtifactJson.parse(text) instanceof Map<?, ?> map ? map.containsKey("releases") : null;
     } catch (IOException | RuntimeException unreadable) {
       return null;
     }
   }
 
+  /// Reads and checks a whole plan. Blocking I/O: call off the event thread. Interrupting the
+  /// thread stops the read, and the result then says the plan could not be read.
   public static Result inspect(Path site, String planId) {
-    return inspect(site, planId, null);
+    return inspect(site, planId, null, PlanLimits.DEFAULT);
   }
 
-  private static Result inspect(Path site, String planId, Consumer<Map<?, ?>> changes) {
+  static Result inspect(Path site, String planId, PlanLimits limits) {
+    return inspect(site, planId, null, limits);
+  }
+
+  private static Result inspect(
+      Path site, String planId, Consumer<Map<?, ?>> changes, PlanLimits limits) {
     if (planId == null || !planId.matches("p-[0-9a-f]{16}")) {
       return result(Status.REFUSED, "Invalid plan ID");
     }
@@ -262,7 +276,7 @@ public final class PlanInspection {
         if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS))
           return result(Status.ABSENT, "Plan or manifest is absent");
       }
-      return inspectManifest(current, planId, changes);
+      return inspectManifest(current, planId, changes, limits);
     } catch (ArtifactJson.LimitException e) {
       return result(Status.REFUSED, e.getMessage());
     } catch (CharacterCodingException e) {
@@ -294,7 +308,7 @@ public final class PlanInspection {
         return result(Status.REFUSED, "Symbolic link in plan path");
       if (Files.notExists(manifest, LinkOption.NOFOLLOW_LINKS))
         return result(Status.ABSENT, "Plan or manifest is absent");
-      return inspectManifest(manifest, name.toString(), null);
+      return inspectManifest(manifest, name.toString(), null, PlanLimits.DEFAULT);
     } catch (ArtifactJson.LimitException e) {
       return result(Status.REFUSED, e.getMessage());
     } catch (CharacterCodingException e) {
@@ -304,15 +318,19 @@ public final class PlanInspection {
     }
   }
 
-  private static Result inspectManifest(Path manifest, String planId, Consumer<Map<?, ?>> changes)
+  private static Result inspectManifest(
+      Path manifest, String planId, Consumer<Map<?, ?>> changes, PlanLimits limits)
       throws IOException {
     if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS))
       return result(Status.UNREADABLE, "Manifest is not a regular file");
-    return parse(ArtifactJson.read(manifest), planId, manifest.getParent(), changes);
+    var bytes = limits.document(manifest, "manifest.json");
+    var text = ArtifactJson.decode(bytes, limits.documentBytes());
+    return parse(text, planId, manifest.getParent(), changes, limits);
   }
 
   private static Result parse(
-      String text, String planId, Path directory, Consumer<Map<?, ?>> changes) throws IOException {
+      String text, String planId, Path directory, Consumer<Map<?, ?>> changes, PlanLimits limits)
+      throws IOException {
     try {
       Object value = ArtifactJson.parse(text);
       if (!(value instanceof Map<?, ?> map))
@@ -322,9 +340,10 @@ public final class PlanInspection {
       String id = (String) map.get("plan_id");
       if (!id.equals(planId)) return result(Status.MALFORMED, "Plan ID does not match directory");
       Map<?, ?> files = (Map<?, ?>) map.get("files");
-      if (files.size() > MAX_FILES)
-        return result(Status.REFUSED, "Manifest exceeds file count limit");
-      var contents = PlanDirectoryInspection.inspectContents(directory, map, changes);
+      if (files.size() > limits.files())
+        throw PlanLimits.tooLarge(
+            "manifest.json lists more than %,d files, the most Studio reads.", limits.files());
+      var contents = PlanDirectoryInspection.inspectContents(directory, map, changes, limits);
       if (contents instanceof PlanDirectoryInspection.Failure refusal)
         return result(refusal.status(), refusal.reason());
       var accepted = (PlanDirectoryInspection.Accepted) contents;
