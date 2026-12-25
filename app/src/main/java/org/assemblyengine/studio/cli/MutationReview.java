@@ -105,6 +105,7 @@ public final class MutationReview {
   private final Artifacts artifacts;
   private final Limits limits;
   private final RollbackScope scope;
+  private final boolean rollbackBeyondLimits;
   private boolean consumed;
 
   private MutationReview(
@@ -118,7 +119,9 @@ public final class MutationReview {
       ServerConfiguration.Server metadata,
       Snapshot snapshot,
       Artifacts artifacts,
-      Limits limits) {
+      Limits limits,
+      boolean rollbackBeyondLimits) {
+    this.rollbackBeyondLimits = rollbackBeyondLimits;
     this.engine = engine;
     this.mode = mode;
     this.executable = executable;
@@ -350,7 +353,38 @@ public final class MutationReview {
         selected,
         captured.snapshot,
         artifacts,
-        limits);
+        limits,
+        plan != null && rollbackBeyondLimits(site, plan, captured, limits));
+  }
+
+  /// Whether the site would be past what Studio checks once this apply is recorded, so that Studio
+  /// could not offer to roll it back. A rollback's review reads no plan, and the apply adds its
+  /// record and what the ownership index gains, each about the size of the plan's files at most.
+  public boolean rollbackBeyondLimits() {
+    return rollbackBeyondLimits;
+  }
+
+  private static boolean rollbackBeyondLimits(
+      Path site, String plan, Captured captured, Limits limits) throws ReviewException {
+    try {
+      long planBytes = size(site.resolve(".ae/plans").resolve(plan));
+      // A record is a folder of three files.
+      return captured.snapshot.site.size() + 4 > limits.entries()
+          || captured.bytes + planBytes > limits.bytes()
+          || size(site.resolve("index")) + planBytes > RecordLimits.DEFAULT.indexBytes();
+    } catch (IOException | SecurityException | DirectoryIteratorException e) {
+      throw new ReviewException(Failure.UNAVAILABLE);
+    }
+  }
+
+  private static long size(Path folder) throws IOException {
+    if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) return 0;
+    long bytes = 0;
+    try (var files = Files.walk(folder)) {
+      for (Path file : (Iterable<Path>) files::iterator)
+        if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) bytes += Files.size(file);
+    }
+    return bytes;
   }
 
   private static void validateCaptureInputs(
@@ -529,7 +563,8 @@ public final class MutationReview {
     return true;
   }
 
-  private record Captured(Snapshot snapshot, byte[] configBytes) {}
+  /// @param bytes the bytes of the site's files that were checked
+  private record Captured(Snapshot snapshot, byte[] configBytes, long bytes) {}
 
   private static Captured captureFiles(
       Path executable, Path site, Path config, String plan, Limits limits) throws ReviewException {
@@ -545,7 +580,7 @@ public final class MutationReview {
       var entries = new TreeMap<String, byte[]>();
       long[] total = {0};
       inventory(site, site, plan, limits, entries, total, 0);
-      return new Captured(new Snapshot(engine, hash(cfg), entries), cfg);
+      return new Captured(new Snapshot(engine, hash(cfg), entries), cfg, total[0]);
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
       throw new ReviewException(Failure.UNAVAILABLE);
     }

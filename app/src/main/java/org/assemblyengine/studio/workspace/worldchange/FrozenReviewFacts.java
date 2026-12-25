@@ -104,11 +104,17 @@ final class FrozenReviewFacts extends StudioPanel {
           "Earlier apply",
           "Applied change " + CommandDefaults.shortId(said.previousApply()) + " holds this plan.");
     else if (!said.rolledBackApply().isEmpty()) facts.row("Earlier apply", said.rolledBackApply());
-    facts.row(
-        "Roll back",
-        review.server().sandbox()
-            ? "Available afterwards."
-            : "Studio can’t undo this. Take a server backup first if you need a way back.");
+    facts.row("Roll back", rollback(review.server().sandbox(), review.rollbackBeyondLimits()));
+  }
+
+  /// What the confirmation says of undoing the apply, which promises only what Studio can offer.
+  static String rollback(boolean sandbox, boolean beyondLimits) {
+    if (!sandbox)
+      return "Studio can’t undo this. Take a server backup first if you need a way back.";
+    if (beyondLimits)
+      return "Studio can’t offer it afterwards: this site’s records would be past what it checks."
+          + " You can roll the change back with ae rollback from the command line.";
+    return "Available afterwards.";
   }
 
   private void addSnapshotFacts(Rows facts, Said said, JButton fetch) {

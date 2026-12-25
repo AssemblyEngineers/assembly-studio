@@ -894,6 +894,47 @@ class MutationReviewTest {
   }
 
   @Test
+  void saysWhenARollbackWouldBePastWhatAReviewChecks() throws Exception {
+    var fixture = applySite();
+    Path site = fixture[0];
+    int entries = 0;
+    long checked = 0;
+    try (var walk = Files.walk(site)) {
+      for (Path path : walk.filter(path -> !path.equals(site)).toList()) {
+        boolean unread = false;
+        for (Path part = site.relativize(path); part != null; part = part.getParent())
+          unread |= MutationReview.unread(part.toString(), PLAN);
+        if (unread) continue;
+        entries++;
+        if (Files.isRegularFile(path)) checked += Files.size(path);
+      }
+    }
+    long plan = 0;
+    try (var walk = Files.walk(site.resolve(".ae/plans/" + PLAN))) {
+      for (Path path : walk.filter(Files::isRegularFile).toList()) plan += Files.size(path);
+    }
+    assertTrue(plan > 0);
+    // The record adds a folder of three files, and its bytes and the index's are about the plan's.
+    assertFalse(beyond(fixture, entries + 4, checked + plan));
+    assertTrue(beyond(fixture, entries + 3, checked + plan));
+    assertTrue(beyond(fixture, entries + 4, checked + plan - 1));
+    assertFalse(apply(fixture).rollbackBeyondLimits());
+  }
+
+  private static boolean beyond(Path[] fixture, int entries, long bytes) throws Exception {
+    return MutationReview.capture(
+            MutationReview.Mode.APPLY,
+            fixture[1],
+            fixture[0],
+            fixture[2],
+            "sandbox",
+            PLAN,
+            new Engine(fixture[1]),
+            new MutationReview.Limits(entries, 128, bytes))
+        .rollbackBeyondLimits();
+  }
+
+  @Test
   void reviewsASiteWhoseCachesAndStoresAreLarge() throws Exception {
     var fixture = applySite();
     Path site = fixture[0], ae = site.resolve(".ae");

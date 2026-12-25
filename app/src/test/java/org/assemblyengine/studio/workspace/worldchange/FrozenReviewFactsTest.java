@@ -24,6 +24,14 @@ class FrozenReviewFactsTest {
   private static final Path FIXTURE = Path.of("src/test/resources/mutation-evidence");
 
   @Test
+  void promisesARollbackOnlyWhereStudioCanOfferOne() {
+    assertEquals("Available afterwards.", FrozenReviewFacts.rollback(true, false));
+    assertTrue(FrozenReviewFacts.rollback(true, true).startsWith("Studio can’t offer it"));
+    assertTrue(FrozenReviewFacts.rollback(true, true).contains("ae rollback"));
+    assertTrue(FrozenReviewFacts.rollback(false, true).startsWith("Studio can’t undo this."));
+  }
+
+  @Test
   void stagedRollbackShowsTheTotalAndReceiptsInExecutionOrder(@TempDir Path temporary)
       throws Exception {
     Path root = temporary.toRealPath();
