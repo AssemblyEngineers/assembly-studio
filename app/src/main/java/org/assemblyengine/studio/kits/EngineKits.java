@@ -13,7 +13,6 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
@@ -33,7 +32,7 @@ public final class EngineKits implements KitPainting {
   public sealed interface Reading {}
 
   /// A text with no finding. The palette holds the roles, then the braces, in file order.
-  public record Grids(Contributions.Kit kit, KitDetails details) implements Reading {}
+  public record Grids(Kit kit, KitDetails details) implements Reading {}
 
   public record Findings(List<Finding> findings) implements Reading {}
 
@@ -114,7 +113,7 @@ public final class EngineKits implements KitPainting {
     var sections = grids.kit().sections();
     return rows(text, grids, sections, (section, at) -> true)
         .thenApply(rows -> {
-          if (rows.size() != sections.stream().mapToInt(Contributions.Section::height).sum())
+          if (rows.size() != sections.stream().mapToInt(Kit.Section::height).sum())
             return Optional.empty();
           var lines = lines(text);
           int line = lineOf(lines, offset);
@@ -135,27 +134,26 @@ public final class EngineKits implements KitPainting {
   private CompletableFuture<List<KitPainting.Edit>> rows(
       String text,
       Grids grids,
-      List<Contributions.Section> sections,
-      BiPredicate<Contributions.Section, Integer> changes) {
+      List<Kit.Section> sections,
+      BiPredicate<Kit.Section, Integer> changes) {
     var fills = grids.kit().fills();
     // Emptying a cell needs no letter. An empty one takes a paint, best one that has its letter.
     var paint =
         fills.stream()
-            .map(Contributions.Fill::id)
+            .map(Kit.Fill::id)
             .filter(id -> grids.details().letter(id).isPresent())
             .findFirst()
-            .or(() -> fills.stream().map(Contributions.Fill::id).findFirst())
+            .or(() -> fills.stream().map(Kit.Fill::id).findFirst())
             .orElse("");
-    var tried = new ArrayList<Contributions.Section>();
+    var tried = new ArrayList<Kit.Section>();
     for (var section : sections) {
       var cells = new ArrayList<>(section.cells());
       for (int at = 0; at < cells.size(); at++)
         if (changes.test(section, at)) cells.set(at, cells.get(at).isEmpty() ? paint : "");
       tried.add(
-          new Contributions.Section(
-              section.name(), section.width(), section.height(), section.bay(), cells));
+          new Kit.Section(section.name(), section.width(), section.height(), section.bay(), cells));
     }
-    var params = Map.of("text", text, "sections", sections(new Contributions.Kit(fills, tried)));
+    var params = Map.of("text", text, "sections", sections(new Kit(fills, tried)));
     return ask(
         PAINT,
         params,
@@ -271,18 +269,17 @@ public final class EngineKits implements KitPainting {
     var kit = Json.object(result.get("kit"));
     var tooLong = tooLong(Json.array(kit.get("sections")));
     if (tooLong != null) return tooLong;
-    var fills = new ArrayList<Contributions.Fill>();
+    var fills = new ArrayList<Kit.Fill>();
     var paints = new ArrayList<KitDetails.Paint>();
     for (var group : List.of("roles", "braces"))
       for (var value : Json.array(kit.get(group))) {
         var paint = paint(Json.object(value), group.equals("braces"));
         paints.add(paint);
-        fills.add(
-            new Contributions.Fill(paint.name(), paint.name(), KitColors.token(fills.size())));
+        fills.add(new Kit.Fill(paint.name(), paint.name(), KitColors.token(fills.size())));
       }
     var sections = Json.array(kit.get("sections"));
     return new Grids(
-        new Contributions.Kit(fills, sections.stream().map(EngineKits::section).toList()),
+        new Kit(fills, sections.stream().map(EngineKits::section).toList()),
         new KitDetails(
             paints,
             Json.array(kit.get("legend")).stream().map(EngineKits::letter).toList(),
@@ -341,12 +338,12 @@ public final class EngineKits implements KitPainting {
         number(start.get("character")) + 1);
   }
 
-  private static Contributions.Section section(Object value) {
+  private static Kit.Section section(Object value) {
     var section = Json.object(value);
     var cells = new ArrayList<String>();
     for (var row : Json.array(section.get("cells")))
       for (var cell : Json.array(row)) cells.add(cell == null ? "" : (String) cell);
-    return new Contributions.Section(
+    return new Kit.Section(
         (String) section.get("name"),
         number(section.get("width")),
         number(section.get("height")),
@@ -360,7 +357,7 @@ public final class EngineKits implements KitPainting {
 
   /// Every section's whole grid. A cell that keeps its paint keeps its letter, so naming a section
   /// that was not painted changes nothing in it.
-  private static List<Object> sections(Contributions.Kit kit) {
+  private static List<Object> sections(Kit kit) {
     var sections = new ArrayList<>();
     for (var section : kit.sections()) {
       var rows = new ArrayList<>();

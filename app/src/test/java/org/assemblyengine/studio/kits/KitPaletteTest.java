@@ -28,7 +28,6 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -129,8 +128,8 @@ class KitPaletteTest {
       StudioTheme.install(Theme.DARK);
       var fills =
           List.of(
-              new Contributions.Fill("stone", "stone", "kit-paint-1"),
-              new Contributions.Fill("beam", "beam", "kit-paint-2"));
+              new Kit.Fill("stone", "stone", "kit-paint-1"),
+              new Kit.Fill("beam", "beam", "kit-paint-2"));
       var rows =
           new PaintRows(fills, details.paints(), new KitLetters(null, details, () -> {}), true);
       var list = new JList<>(new String[] {"stone", "beam", "Empty"});
@@ -377,8 +376,7 @@ class KitPaletteTest {
     var details = new KitDetails(paints, List.of(), List.of(new KitDetails.Spot(0, 0)));
     var fills =
         List.of(
-            new Contributions.Fill("lamp", "lamp", "kit-paint-1"),
-            new Contributions.Fill("web", "web", "kit-paint-2"));
+            new Kit.Fill("lamp", "lamp", "kit-paint-1"), new Kit.Fill("web", "web", "kit-paint-2"));
     var letters =
         new KitLetters(
             (original, grids) -> {
@@ -397,9 +395,8 @@ class KitPaletteTest {
     assertEquals(Optional.of("b"), letters.letter("lamp"), "the newer painting's letter");
   }
 
-  private static Contributions.Kit wall(List<Contributions.Fill> fills, String... cells) {
-    return new Contributions.Kit(
-        fills, List.of(new Contributions.Section("wall", cells.length, 1, 1, List.of(cells))));
+  private static Kit wall(List<Kit.Fill> fills, String... cells) {
+    return new Kit(fills, List.of(new Kit.Section("wall", cells.length, 1, 1, List.of(cells))));
   }
 
   /// The engine's answer that adds these paint and letter pairs to the legend.
@@ -465,9 +462,9 @@ class KitPaletteTest {
     var spots = List.of(new KitDetails.Spot(0, 0));
     var before = new KitDetails(paints, List.of(had), spots);
     var painted =
-        new Contributions.Kit(
-            List.of(new Contributions.Fill("lamp", "lamp", "kit-paint-2")),
-            List.of(new Contributions.Section("wall", 1, 1, 1, List.of("lamp"))));
+        new Kit(
+            List.of(new Kit.Fill("lamp", "lamp", "kit-paint-2")),
+            List.of(new Kit.Section("wall", 1, 1, 1, List.of("lamp"))));
     var added = new KitDetails.Letter("l", "lamp");
     assertTrue(new KitDetails(paints, List.of(had, added), spots).follows(before, painted));
     for (var wrong :

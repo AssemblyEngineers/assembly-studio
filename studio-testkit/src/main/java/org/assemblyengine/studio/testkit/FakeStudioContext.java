@@ -983,7 +983,6 @@ public final class FakeStudioContext implements StudioContext {
   }
 
   private final ProviderSlot<Contributions.ElementPictures> pictures = new ProviderSlot<>();
-  private final ProviderSlot<Contributions.KitFormat> kitFormat = new ProviderSlot<>();
 
   /// Installs the source used by [#pictures(String, String)] and [#picture(String)].
   ///
@@ -1013,21 +1012,6 @@ public final class FakeStudioContext implements StudioContext {
   public Optional<Contributions.Picture> picture(String element) {
     mounted();
     return pictures.value == null ? Optional.empty() : pictures.value.picture(element);
-  }
-
-  /// Installs the declaration returned by [#kitFormat()] without opening a kit editor.
-  ///
-  /// @param format module's format for reading and writing kit files
-  /// @return the handle that clears this publication if it is still current when closed
-  @Override
-  public Registration kitFormat(Contributions.KitFormat format) {
-    return kitFormat.publish("kit format", format);
-  }
-
-  /// {@return the current kit format declaration, or empty if none is registered}
-  public Optional<Contributions.KitFormat> kitFormat() {
-    mounted();
-    return Optional.ofNullable(kitFormat.value);
   }
 
   /// Tracks ownership of a checkpoint directory declaration without taking checkpoints.

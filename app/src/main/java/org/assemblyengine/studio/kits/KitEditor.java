@@ -42,7 +42,6 @@ import javax.swing.JList;
 import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -79,9 +78,9 @@ public final class KitEditor extends StudioPanel {
   private final String readOnly;
   // Set once the host has closed the editor, after which it takes no painting and starts no save.
   private boolean released;
-  private List<Contributions.Fill> fills;
+  private List<Kit.Fill> fills;
   private final List<String[]> cells = new ArrayList<>();
-  private List<Contributions.Section> sections;
+  private List<Kit.Section> sections;
   // What the engine says beyond the grids.
   private KitDetails details;
   private final KitLetters letters;
@@ -167,9 +166,9 @@ public final class KitEditor extends StudioPanel {
     var paint = chosenPaint();
     boolean renamed =
         !next.sections().stream()
-            .map(Contributions.Section::name)
+            .map(Kit.Section::name)
             .toList()
-            .equals(sections.stream().map(Contributions.Section::name).toList());
+            .equals(sections.stream().map(Kit.Section::name).toList());
     boolean repainted =
         !next.fills().equals(fills) || !grids.details().paints().equals(details.paints());
     details = grids.details();
@@ -185,7 +184,7 @@ public final class KitEditor extends StudioPanel {
     } finally {
       refilling = false;
     }
-    var names = sections.stream().map(Contributions.Section::name).toList();
+    var names = sections.stream().map(Kit.Section::name).toList();
     int at = names.indexOf(sectionName);
     section = at >= 0 ? at : Math.min(section, sections.size() - 1);
     applyGesture();
@@ -623,15 +622,15 @@ public final class KitEditor extends StudioPanel {
   }
 
   /// The kit as painted so far.
-  public Contributions.Kit kit() {
-    var current = new ArrayList<Contributions.Section>();
+  public Kit kit() {
+    var current = new ArrayList<Kit.Section>();
     for (int i = 0; i < sections.size(); i++) {
       var each = sections.get(i);
       current.add(
-          new Contributions.Section(
+          new Kit.Section(
               each.name(), each.width(), each.height(), each.bay(), Arrays.asList(cells.get(i))));
     }
-    return new Contributions.Kit(fills, current);
+    return new Kit(fills, current);
   }
 
   /// Whether the host has closed the editor.
@@ -752,7 +751,7 @@ public final class KitEditor extends StudioPanel {
       else cells.put(at, new KitDocument.Change(first, to));
     }
 
-    boolean fits(Contributions.Section each) {
+    boolean fits(Kit.Section each) {
       return each.name().equals(section) && each.width() == width && each.height() == height;
     }
 
@@ -836,7 +835,7 @@ public final class KitEditor extends StudioPanel {
   private String label(String id) {
     return fills.stream()
         .filter(fill -> fill.id().equals(id))
-        .map(Contributions.Fill::label)
+        .map(Kit.Fill::label)
         .findFirst()
         .orElse(id);
   }
@@ -1074,7 +1073,7 @@ public final class KitEditor extends StudioPanel {
   }
 
   /// How many cells of the section's bay the preview draws.
-  static int repeatsDrawn(Contributions.Section section) {
+  static int repeatsDrawn(Kit.Section section) {
     int affordable = Math.max(1, PREVIEW_BLOCKS / (section.width() * section.height()));
     return Math.min(section.bay(), Math.min(PREVIEW_REPEATS, affordable));
   }
