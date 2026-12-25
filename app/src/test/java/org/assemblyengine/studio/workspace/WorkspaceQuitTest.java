@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -21,7 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -38,15 +39,13 @@ import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
-import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.documents.StudioDocument;
-import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
+import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -141,152 +140,192 @@ class WorkspaceQuitTest {
     }
   }
 
-  @Test
-  void lateKitPaintCancelsQuitAndUnchangedDiscardCanRetry() throws Exception {
-    var firstSite = Files.createDirectory(directory.resolve("first"));
-    var secondSite = Files.createDirectory(directory.resolve("second"));
-    Files.writeString(firstSite.resolve("site.ae"), "first original");
-    Files.writeString(secondSite.resolve("site.ae"), "second original");
-    var firstStandIns = new StandIns();
-    var first = workspace(firstSite, firstStandIns);
-    var secondStandIns = new StandIns();
-    var second = workspace(secondSite, secondStandIns);
-    try {
-      var kit = openKit(first, firstSite, new TestKitFormat()).editor();
-      var before = Files.readString(kit.file());
-      for (var window : List.of(first, second)) {
-        WorkspaceTestSupport.awaitLoaded(window);
-        SwingTestSignals.awaitState(
-            () -> !find(window, EditorPanel.class).isBusy(), "the editor to finish opening");
+  /// A stroke made after a window approved closing is not in the kit's text when the quit commits,
+  /// whether or not the kit already had unsaved painting that the builder chose to discard.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void lateKitPaintCancelsQuitAndUnchangedDiscardCanRetry(boolean unsaved) throws Exception {
+    try (var first = KitSite.open(directory.resolve("first"), KitSite.TEXT);
+        var second = KitSite.open(directory.resolve("second"), KitSite.TEXT)) {
+      var kit = first.openGrid();
+      if (unsaved) {
+        KitSite.paint(kit);
+        first.painted();
       }
+      var coordinator = coordinator();
+      var closed = new AtomicInteger();
+      var cancelled = new AtomicBoolean();
+      var completed = new AtomicBoolean();
+      var askedAboutKit = new AtomicInteger();
       SwingUtilities.invokeAndWait(() -> {
-        kit.chooseFill("leg");
-        kit.paintCell();
-        assertTrue(kit.changed());
-        firstStandIns.closeSite.set(() -> 1);
-        area(find(second, EditorPanel.class)).setText("second edits");
-        secondStandIns.closeSite.set(() -> {
-          kit.moveTo(1, 0);
-          kit.paintCell();
+        area(second.view.editorPanel()).setText("second edits");
+        first.standIns.closeSite.set(() -> {
+          askedAboutKit.incrementAndGet();
           return 1;
         });
-        var coordinator =
-            new QuitCoordinator(
-                new ChildProcesses(ChildProcesses.Waits.DEFAULT),
-                Runnable::run,
-                Runnable::run,
-                expired -> () -> {});
-        var closed = new AtomicInteger();
-        var cancelled = new AtomicBoolean();
-        var completed = new AtomicBoolean();
-        coordinator.register(done -> first.prepareQuit(done, closed::incrementAndGet));
-        coordinator.register(done -> second.prepareQuit(done, closed::incrementAndGet));
+        second.standIns.closeSite.set(() -> {
+          paintFirstCell(kit);
+          return 1;
+        });
+        coordinator.register(done -> first.view.prepareQuit(done, closed::incrementAndGet));
+        coordinator.register(done -> second.view.prepareQuit(done, closed::incrementAndGet));
 
         coordinator.requestQuit(() -> completed.set(true), () -> cancelled.set(true));
 
         assertTrue(cancelled.get());
         assertFalse(completed.get());
         assertEquals(0, closed.get());
+        assertEquals(unsaved ? 1 : 0, askedAboutKit.get());
         assertTrue(kit.changed());
-        assertEquals("leg", kit.kit().sections().getFirst().cells().get(1));
-
-        cancelled.set(false);
-        secondStandIns.closeSite.set(() -> 1);
-        coordinator.requestQuit(() -> completed.set(true), () -> cancelled.set(true));
-
-        assertFalse(cancelled.get());
-        assertTrue(completed.get());
-        assertEquals(2, closed.get());
+        assertEquals("wood", kit.kit().sections().getFirst().cell(0, 0));
       });
-      assertEquals(before, Files.readString(kit.file()));
-    } finally {
+      first.painted();
+
       SwingUtilities.invokeAndWait(() -> {
-        first.dispose();
-        second.dispose();
+        cancelled.set(false);
+        second.standIns.closeSite.set(() -> 1);
+        coordinator.requestQuit(() -> completed.set(true), () -> cancelled.set(true));
       });
+
+      awaitState(completed::get, "the second try to quit", 10);
+      assertFalse(cancelled.get());
+      assertEquals(2, closed.get());
+      assertEquals(KitSite.TEXT, first.text());
     }
+  }
+
+  @Test
+  void aStrokeMadeWhileTheCloseQuestionIsUpKeepsTheSiteOpen() throws Exception {
+    try (var site = KitSite.open(directory, KitSite.TEXT)) {
+      var kit = site.openGrid();
+      KitSite.paint(kit);
+      site.painted();
+      var closed = new CompletableFuture<Boolean>();
+      SwingUtilities.invokeAndWait(() -> {
+        site.standIns.closeSite.set(() -> {
+          paintFirstCell(kit);
+          return 1;
+        });
+        requestClose(site.view, false, closed);
+        assertEquals(Boolean.FALSE, closed.getNow(null));
+      });
+      site.painted();
+
+      var retried = new CompletableFuture<Boolean>();
+      SwingUtilities.invokeAndWait(() -> {
+        site.standIns.closeSite.set(() -> 1);
+        requestClose(site.view, false, retried);
+      });
+      assertTrue(retried.get(5, TimeUnit.SECONDS));
+      assertEquals(KitSite.TEXT, site.text());
+    }
+  }
+
+  /// A stroke the engine refuses, or one painted back, leaves the kit as it was approved. It still
+  /// cancels the close that was under way, and only that one.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aStrokeThatComesToNothingCancelsOneCloseAndNotTheNext(boolean refused) throws Exception {
+    try (var site = KitSite.open(directory, KitSite.TEXT)) {
+      var kit = site.openGrid();
+      KitSite.paint(kit);
+      site.painted();
+      var approved = site.tabText();
+      var closed = new CompletableFuture<Boolean>();
+      SwingUtilities.invokeAndWait(() -> {
+        if (refused) site.engine.refusePaints(new ServeRefusal(-32803, "Unreadable kit", Map.of()));
+        site.standIns.closeSite.set(() -> {
+          paintFirstCell(kit);
+          if (!refused) {
+            kit.chooseFill("stone");
+            kit.paintCell();
+          }
+          return 1;
+        });
+        requestClose(site.view, false, closed);
+        assertEquals(Boolean.FALSE, closed.getNow(null));
+      });
+      site.painted();
+      assertEquals(approved, site.tabText());
+
+      var retried = new CompletableFuture<Boolean>();
+      SwingUtilities.invokeAndWait(() -> {
+        site.standIns.closeSite.set(() -> 1);
+        requestClose(site.view, false, retried);
+      });
+      assertTrue(retried.get(5, TimeUnit.SECONDS));
+    }
+  }
+
+  private static void paintFirstCell(KitEditor kit) {
+    kit.chooseFill("wood");
+    kit.moveTo(0, 0);
+    kit.paintCell();
+  }
+
+  private static QuitCoordinator coordinator() {
+    return new QuitCoordinator(
+        new ChildProcesses(ChildProcesses.Waits.DEFAULT),
+        Runnable::run,
+        Runnable::run,
+        expired -> () -> {});
   }
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void editingADesignDuringKitSaveCancelsTheClose(boolean quit) throws Exception {
-    var design = Files.writeString(directory.resolve("site.ae"), "original");
-    var standIns = new StandIns();
-    var view = workspace(standIns);
-    var closed = new CompletableFuture<Boolean>();
-    try {
-      var kit = openKit(view, directory, new TestKitFormat());
-      var before = Files.readString(kit.editor().file());
+    try (var site = KitSite.open(directory, KitSite.TEXT)) {
+      var kit = site.openGrid();
+      KitSite.paint(kit);
+      site.painted();
+      var design = site.root.resolve("site.ae");
+      var original = Files.readString(design);
+      var closed = new CompletableFuture<Boolean>();
       SwingUtilities.invokeAndWait(() -> {
-        paint(kit.editor());
-        standIns.closeSite.set(() -> 0);
-        synchronized (kit.document()) {
-          requestClose(view, quit, closed);
-          assertTrue(kit.editor().saving(), "Save all has reached the kit write");
-          area(find(view, EditorPanel.class)).setText("newer design edits");
-        }
+        site.standIns.closeSite.set(() -> 0);
+        requestClose(site.view, quit, closed);
+        assertTrue(kit.saving(), "Save all has reached the kit's write");
+        area(site.view.editorPanel()).setText("newer design edits");
       });
 
       assertFalse(closed.get(5, TimeUnit.SECONDS));
-      assertEquals("original", Files.readString(design));
-      assertNotEquals(before, Files.readString(kit.editor().file()));
+      assertEquals(original, Files.readString(design));
+      assertNotEquals(KitSite.TEXT, site.text());
       SwingUtilities.invokeAndWait(() -> {
-        var editor = find(view, EditorPanel.class);
+        var editor = site.view.editorPanel();
         assertTrue(editor.dirty());
         assertEquals("newer design edits", area(editor).getText());
-        assertFalse(kit.editor().changed());
+        assertFalse(kit.changed());
       });
-    } finally {
-      SwingUtilities.invokeAndWait(view::dispose);
     }
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"kitSave", "kit.save", "file.save", "unload", "kitSaveThenUnloadSave"})
-  void kitSaveBlocksCloseAndInvalidatesPreparedQuitThroughUnload(String savePath) throws Exception {
-    Files.writeString(directory.resolve("site.ae"), "original");
-    var view = workspace();
-    try {
-      var prepared = prepare(view);
-      var format = new TestKitFormat();
-      var kit = openKit(view, directory, format);
-      var before = Files.readString(kit.editor().file());
+  @ValueSource(strings = {"kitSave", "kit.save", "file.save"})
+  void kitSaveBlocksCloseAndInvalidatesPreparedQuit(String savePath) throws Exception {
+    try (var site = KitSite.open(directory, KitSite.TEXT)) {
+      var kit = site.openGrid();
+      var prepared = prepare(site.view);
+      KitSite.paint(kit);
+      site.painted();
       var close = new CompletableFuture<Boolean>();
       var quit = new CompletableFuture<Boolean>();
-      boolean saveAgain = savePath.equals("kitSaveThenUnloadSave");
       SwingUtilities.invokeAndWait(() -> {
-        paint(kit.editor());
-        view.kitPanes()
-            .unsavedDecisionForTest(message -> savePath.equals("unload") || saveAgain ? 0 : 1);
-        synchronized (kit.document()) {
-          if (!savePath.equals("unload")) {
-            saveKit(view, kit.editor(), saveAgain ? "kitSave" : savePath);
-            assertTrue(view.kitPanes().saving(), "the workspace tracks " + savePath);
-          }
-          if (saveAgain) {
-            kit.editor().moveTo(1, 0);
-            kit.editor().paintCell();
-          }
-          kit.offer().close();
-          assertTrue(view.kitPanes().editors().isEmpty());
-          assertTrue(kit.editor().saving());
-          assertFalse(prepared.valid().getAsBoolean());
-          requestClose(view, false, close);
-          requestClose(view, true, quit);
-          assertEquals(Boolean.FALSE, close.getNow(null));
-          assertEquals(Boolean.FALSE, quit.getNow(null));
-        }
+        saveKit(site.view, kit, savePath);
+        assertTrue(kit.saving(), "the workspace tracks " + savePath);
+        assertFalse(prepared.valid().getAsBoolean());
+        requestClose(site.view, false, close);
+        requestClose(site.view, true, quit);
+        assertEquals(Boolean.FALSE, close.getNow(null));
+        assertEquals(Boolean.FALSE, quit.getNow(null));
       });
 
-      awaitKitSave(view);
-      var saved = Files.readString(kit.editor().file());
-      assertNotEquals(before, saved);
-      if (saveAgain) assertEquals("leg", format.read(saved).sections().getFirst().cells().get(1));
-      var retry = prepare(view);
+      awaitState(
+          () -> !kit.saving() && !site.view.editorPanel().writes().pending(), "the save to end", 5);
+      assertNotEquals(KitSite.TEXT, site.text());
+      var retry = prepare(site.view);
       assertNotNull(retry);
       assertTrue(ExtensionUiFixture.edt(() -> retry.valid().getAsBoolean()));
-    } finally {
-      SwingUtilities.invokeAndWait(view::dispose);
     }
   }
 
@@ -319,20 +358,6 @@ class WorkspaceQuitTest {
     var result = new CompletableFuture<QuitCoordinator.PreparedClose>();
     SwingUtilities.invokeAndWait(() -> view.prepareQuit(result::complete, () -> {}));
     return result.get(5, TimeUnit.SECONDS);
-  }
-
-  private static void awaitKitSave(WorkspaceView view) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (ExtensionUiFixture.edt(() -> view.kitPanes().saving())) {
-      assertTrue(System.nanoTime() < deadline, "the detached kit save finishes");
-      Thread.sleep(10);
-    }
-  }
-
-  private static void paint(KitEditor kit) {
-    kit.chooseFill("leg");
-    kit.paintCell();
-    assertTrue(kit.changed());
   }
 
   private enum FirstSave {
@@ -757,28 +782,6 @@ class WorkspaceQuitTest {
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
-  }
-
-  private record OpenKit(KitEditor editor, StudioDocument document, KitPanes.Offer offer) {}
-
-  private static OpenKit openKit(WorkspaceView view, Path site, TestKitFormat format)
-      throws Exception {
-    var relative = Path.of("stone.testkit");
-    try (var source =
-        WorkspaceQuitTest.class.getResourceAsStream(
-            "/org/assemblyengine/studio/extensions/span-site/kits/stone.testkit")) {
-      assertNotNull(source);
-      Files.copy(source, site.resolve(relative));
-    }
-    var document = StudioDocument.openInSite(site, relative);
-    return ExtensionUiFixture.edt(() -> {
-      var dock = view.dockHost();
-      var sizes = dock.sizes();
-      dock.hideTaskSlot();
-      dock.sizes(sizes);
-      var offer = view.kitPanes().offer("fixture", "Fixture", () -> Optional.of(format));
-      return new OpenKit(offer.show(relative, document), document, offer);
-    });
   }
 
   private WorkspaceView workspace() throws Exception {

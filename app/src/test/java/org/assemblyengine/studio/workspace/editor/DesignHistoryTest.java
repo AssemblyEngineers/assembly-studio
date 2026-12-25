@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.editor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -189,6 +190,54 @@ class DesignHistoryTest {
       assertEquals("second.ae changed after Studio asked. Nothing was undone.", told);
       assertEquals(0, replays);
     });
+  }
+
+  // Plant: the step takes the text its tab still holds, and then takes the write for a later save.
+  @Test
+  void aStepRecordedForAWriteExpectsTheWrittenTextWhateverItsTabHoldsThen() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var accept =
+          new DesignHistory.Step(
+              "Accept solve",
+              List.of(first.file()),
+              (redo, discard, done) -> done.accept(null),
+              () -> {},
+              false,
+              null);
+      history.recordingWritten(Map.of(first.file(), "written"), () -> history.remember(accept));
+
+      // The tab takes the write after the step is recorded.
+      first.withoutHistory(() -> first.area().setText("written"));
+      firstSaved = "written";
+
+      assertNull(history.blocked(accept, false));
+    });
+  }
+
+  // Plant: a tab closed while the files were written left the text from before them, and the new
+  // step takes Studio's own write for a later save.
+  @Test
+  void aTabClosedWhileTheFilesWereWrittenDoesNotStopTheUndo() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var file = Path.of("third.ae");
+      history.remember(acceptance(file));
+      history.tabClosed(file, "base");
+      var later = acceptance(file);
+
+      history.recordingWritten(Map.of(file, "written"), () -> history.remember(later));
+
+      assertNull(history.blocked(later, false));
+    });
+  }
+
+  private static DesignHistory.Step acceptance(Path file) {
+    return new DesignHistory.Step(
+        "Accept solve",
+        List.of(file),
+        (redo, discard, done) -> done.accept(null),
+        () -> {},
+        false,
+        null);
   }
 
   private static void leaveThirdGroupOnRedo(AeEditor editor) {

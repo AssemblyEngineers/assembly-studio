@@ -7,7 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -157,9 +156,6 @@ final class ExtensionPresentation implements AutoCloseable {
 
   private record Mounted<T>(T value, Registration release) {}
 
-  private record MountedKit(
-      ModuleContext.Publication<Contributions.KitFormat> publication, KitPanes.Offer offer) {}
-
   private final class Mount implements AutoCloseable {
     private final String componentId;
     private final int order;
@@ -171,13 +167,11 @@ final class ExtensionPresentation implements AutoCloseable {
         new LinkedHashMap<>();
     private final Map<String, Mounted<Supplier<Viewport.Overlay>>> overlays = new LinkedHashMap<>();
     private final Map<String, Mounted<ProfileSource>> profiles = new LinkedHashMap<>();
-    private MountedKit kit;
     private final Registration changes;
     private final Registration availability;
     private final Registration profileRequests;
     private JLabel fallbackSolve;
     private Registration fallbackRegistration;
-    private boolean refreshingKit;
     private boolean closed;
 
     Mount(String componentId, int place, ModuleContext context) {
@@ -197,12 +191,7 @@ final class ExtensionPresentation implements AutoCloseable {
         close();
         return;
       }
-      try {
-        refreshControls();
-      } finally {
-        // A failing pane or profile must not strand a retired kit action or editor.
-        refreshKit();
-      }
+      refreshControls();
       refreshToolbar();
     }
 
@@ -233,46 +222,6 @@ final class ExtensionPresentation implements AutoCloseable {
                               componentId, "viewport overlay " + id, supplier::get, () -> null),
                       picked -> ExtensionCalls.run(componentId, "action overlay pick", picked)));
       sync(profiles, context.profiles(), this::profile);
-    }
-
-    private void refreshKit() {
-      if (refreshingKit) return;
-      refreshingKit = true;
-      try {
-        while (!closed) {
-          var requested = context.kitFormatPublication().orElse(null);
-          if (kit != null) {
-            if (kit.publication() == requested) return;
-            // Unloading edits can enter a modal loop. Re-read the request after releasing the kit.
-            releaseKit();
-          } else if (requested != null) {
-            var offer =
-                places
-                    .kits()
-                    .get()
-                    .offer(
-                        componentId,
-                        extensionLabel,
-                        () -> closed || context.isClosed() ? Optional.empty() : requested.value());
-            kit = new MountedKit(requested, offer);
-            if (closed) releaseKit();
-          } else {
-            return;
-          }
-        }
-      } finally {
-        refreshingKit = false;
-      }
-    }
-
-    private void releaseKit() {
-      var mounted = kit;
-      if (mounted == null) return;
-      try {
-        release(mounted.offer(), componentId);
-      } finally {
-        kit = null;
-      }
     }
 
     private Registration profile(String id, ProfileSource source) {
@@ -416,17 +365,13 @@ final class ExtensionPresentation implements AutoCloseable {
 
     @Override
     public void close() {
-      boolean alreadyClosed = closed;
+      if (closed) return;
       closed = true;
-      // A nested unmount can finish module shutdown before an unload prompt returns.
-      if (kit != null) kit.offer().discardRetiringEditors();
-      if (alreadyClosed) return;
       changes.close();
       availability.close();
       profileRequests.close();
       if (fallbackRegistration != null) fallbackRegistration.close();
       release(profiles, componentId);
-      releaseKit();
       release(overlays, componentId);
       release(sections, componentId);
       release(panes, componentId);

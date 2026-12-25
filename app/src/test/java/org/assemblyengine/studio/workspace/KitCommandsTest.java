@@ -36,10 +36,10 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.actions.Actions;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.NewKitFile;
+import org.assemblyengine.studio.kits.Kit;
 import org.assemblyengine.studio.kits.KitChanges;
 import org.assemblyengine.studio.kits.KitDetails;
 import org.assemblyengine.studio.kits.KitUses;
@@ -802,7 +802,7 @@ class KitCommandsTest {
 
   @Test
   void aCopyMayKeepASizeOverTheLimitAndTakeNoOtherOverIt() throws Exception {
-    var wide = new Contributions.Section("low", 70, 1, 1, Collections.nCopies(70, ""));
+    var wide = new Kit.Section("low", 70, 1, 1, Collections.nCopies(70, ""));
     var asked = new ArrayList<Integer>();
     edt(() -> {
       StudioTheme.install(Theme.DARK);

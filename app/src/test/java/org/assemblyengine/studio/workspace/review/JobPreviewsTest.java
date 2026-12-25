@@ -3,7 +3,9 @@ package org.assemblyengine.studio.workspace.review;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -86,6 +88,32 @@ class JobPreviewsTest {
     assertEquals(List.of("rejected"), decisions);
     assertFalse(ui(data::pending));
     assertThrows(IllegalStateException.class, () -> data.read(3));
+  }
+
+  // Plant: asking every offer for a solved file leaves a survey's result with nothing to review.
+  @Test
+  void aSurveysResultIsOfferedWithNoSolvedFileAndASolvesIsNot() throws Exception {
+    var note =
+        new WorkspaceEdit.DataFile(
+            source.toUri().toString(),
+            site.resolve("data/notes/read.txt").toUri().toString(),
+            "sha256:" + "a".repeat(64));
+    var result =
+        new JobClient.Result(
+            JOB,
+            JobClient.Outcome.DONE,
+            List.of(site.relativize(source).toString()),
+            new JobClient.Report("Surveyed.", List.of()),
+            Optional.of(new WorkspaceEdit(List.of(note))),
+            Optional.empty());
+    ui(() -> {
+      assertNull(previews.offer("test.module", result, 0), "a solve with no solved file");
+      previews.surveyStarted(JOB, "test.module", 0, "copy_style");
+      var data = previews.offer("test.module", result, 0);
+      assertNotNull(data);
+      assertTrue(data.pending());
+      return null;
+    });
   }
 
   @Test

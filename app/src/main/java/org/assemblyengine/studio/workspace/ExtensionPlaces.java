@@ -20,7 +20,6 @@ import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 /// @param profiles where a module's profiles are listed
 /// @param panes where a module's panes are listed
 /// @param dock shows a module's pane
-/// @param kits opens the kit files a module's format reads, made when first asked for
 /// @param toolCommands the drawing tool with an id as the toolbar shows it, or null
 /// @param problems reports a failure the person can retry, as the window reports its own
 record ExtensionPlaces(
@@ -30,7 +29,6 @@ record ExtensionPlaces(
     Profiles profiles,
     PaneRegistry panes,
     DockHost dock,
-    Supplier<KitPanes> kits,
     Function<String, ExtensionCommand> toolCommands,
     Problems problems) {
 

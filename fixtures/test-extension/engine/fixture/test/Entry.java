@@ -118,13 +118,15 @@ public final class Entry implements Component {
   }
 
   /// Digest dependencies make `ae solve --stale` follow a chain in order and stop at a cycle. The
-  /// optional hold time in seconds gives clients a chance to observe and cancel the solve.
+  /// optional hold time in seconds gives clients a chance to observe and cancel the solve. The
+  /// optional guard box has the solve propose a protection, a design edit to review.
   private static ElementKind link() {
     return new ElementKind(
         new Name("test_link"),
         List.of(
             Member.optional(new Name("from"), Member.Type.ELEMENT),
             Member.optional(new Name("hold"), Member.Type.INTEGER),
+            Member.optional(new Name("guard"), Member.Type.BOX),
             Member.solvedDataFile(new Name("solution"))),
         List.of(),
         List.of(new Read.OfDigest(new Name("from"))),

@@ -17,9 +17,9 @@ import org.assemblyengine.studio.ui.kit.PopupText;
 import org.assemblyengine.studio.view3d.KitPreviewCanvas;
 import org.assemblyengine.studio.view3d.SceneSource;
 
-/// The preview of one bay: a `.aekit` kit's blocks in 3D, or a flat drawing in fill colors where
-/// there are no blocks to draw or no way to draw them, with a note of what is shown that isn't the
-/// kit's blocks as the engine connects them.
+/// The preview of one bay: a kit's blocks in 3D, or a flat drawing in fill colors until they are
+/// drawn or where they can't be, with a note of what is shown that isn't the kit's blocks as the
+/// engine connects them.
 ///
 /// Used on the event thread.
 final class KitBlocks extends StudioPanel {
@@ -39,11 +39,9 @@ final class KitBlocks extends StudioPanel {
   private KitStates.Question painted;
 
   /// @param flat the flat drawing, which shows until [#draw3d]
-  /// @param whyFlat what to say under it, or null
-  KitBlocks(JComponent flat, String whyFlat) {
+  KitBlocks(JComponent flat) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
     this.flat = flat;
-    this.whyFlat = whyFlat;
     setOpaque(false);
     note.setName("kitPreviewNote");
     note.setFocusable(false);

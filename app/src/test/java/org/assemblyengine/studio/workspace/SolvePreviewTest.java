@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Container;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
@@ -23,12 +24,15 @@ import java.util.Optional;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
@@ -37,6 +41,7 @@ import org.assemblyengine.studio.serve.JobClient.PendingSolve;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.CommandBlock;
+import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -481,6 +486,47 @@ class SolvePreviewTest {
       assertTrue(wrapped > one + 60, one + " then " + wrapped);
       assertTrue(card.heightAt(360) > wrapped, "a narrower card is taller");
     });
+  }
+
+  // Plants: a survey's card with a solve's button or an empty command block, and a long value that
+  // takes its label off the card or loses the name of its file.
+  @Test
+  void aSurveysCardKeepsItsLabelsAndTheFileNameOfALongPath() throws Exception {
+    var path =
+        "structures/north_shore/retaining_walls/generated_from_surveys/"
+            + "copied_style_of_the_old_harbour_wall_north.ae";
+    var box = new Jobs.Box(new Jobs.Cell(0, 0, 0), new Jobs.Cell(1, 1, 1));
+    var survey = new ExtensionJobs.Survey("Copy Style", box, Map.of(), path, null);
+    SwingUtilities.invokeAndWait(() -> {
+      var card = new SolvePreviewCard(() -> {}, () -> {});
+      card.ask(SolveContent.survey(survey));
+      card.setSize(640, card.heightAt(640));
+      layOut(card);
+
+      assertEquals("Run survey", ((JButton) find(card, "solvePreviewStart")).getText());
+      var command =
+          SwingUtilities.getAncestorOfClass(CommandBlock.class, find(card, "solveCommandPreview"));
+      assertFalse(command.isVisible(), "a survey has no command to show");
+      var listed = (JComponent) find(card, "solvePreviewElements");
+      var lines = Stream.of(listed.getComponents()).filter(line -> line instanceof JPanel).toList();
+      var last = (JPanel) lines.getLast();
+      var label = (JLabel) find(last, "solvePreviewElement");
+      var value = (JLabel) find(last, "solvePreviewElementReason");
+      assertEquals("New elements", label.getText());
+      assertTrue(label.getWidth() >= label.getPreferredSize().width, "the label is whole");
+      assertTrue(value.getX() + value.getWidth() <= last.getWidth(), "the value is on the card");
+      var shown = value.getText();
+      assertTrue(shown.contains("…") && shown.length() < path.length(), shown);
+      assertTrue(shown.endsWith("/copied_style_of_the_old_harbour_wall_north.ae"), shown);
+      assertEquals(path, value.getToolTipText());
+      assertEquals(path, value.getAccessibleContext().getAccessibleName());
+    });
+  }
+
+  private static void layOut(Container parent) {
+    parent.doLayout();
+    for (var child : parent.getComponents())
+      if (child instanceof Container container) layOut(container);
   }
 
   // Plant: a refusal of the run, or an error of the design, hides why Studio itself can't start it,

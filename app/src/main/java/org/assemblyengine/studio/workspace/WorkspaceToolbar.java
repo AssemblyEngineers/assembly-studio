@@ -560,7 +560,7 @@ final class WorkspaceToolbar extends StudioPanel {
   }
 
   private String solveLabel(SolveStatus current) {
-    if (solveWaiting) return Actions.get(CANCEL_SOLVE).name();
+    if (solveWaiting) return context.actionName(Actions.get(CANCEL_SOLVE));
     if (current != null) return "Solve " + current.element();
     return solveTarget == null ? "Solve" : "Solve " + solveTarget;
   }

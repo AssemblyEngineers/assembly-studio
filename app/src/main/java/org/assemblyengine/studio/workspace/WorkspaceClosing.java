@@ -108,7 +108,7 @@ final class WorkspaceClosing implements AutoCloseable {
   }
 
   private int decideUnsaved(String title) {
-    return dialogs.decideCloseSite(title, siteRoot, editor.dirtyFiles(), unsavedKit());
+    return dialogs.decideCloseSite(title, siteRoot, editor.dirtyFiles());
   }
 
   private Function<State, VerificationClose> progress(String title, String withoutSaving) {
@@ -163,7 +163,7 @@ final class WorkspaceClosing implements AutoCloseable {
     var request = new CloseRequest(decideProgress, accept, cancel, prompted.parkedDrafts());
     pendingCloseRequests.add(request);
     if (!approveParkedDrafts(request, title, prompted)) return;
-    if (!editor.dirty() && !unsavedKit()) {
+    if (!editor.dirty()) {
       resolveCheckpoint(request, prompted);
       return;
     }
@@ -197,11 +197,6 @@ final class WorkspaceClosing implements AutoCloseable {
     return false;
   }
 
-  boolean unsavedKit() {
-    var panes = kits.get();
-    return panes != null && panes.unsaved();
-  }
-
   private boolean blocked() {
     if (disposed) return true;
     var block = activity.get().closeBlock();
@@ -213,44 +208,27 @@ final class WorkspaceClosing implements AutoCloseable {
       case WORLD_RESULT -> status.message("Wait for Studio to record the world command result.");
       case SOLVE ->
           status.message("Finish accepting the solve before closing, or cancel in Review.");
-      case DOCUMENT, KIT -> status.message("Wait for the current file operation before closing.");
+      case DOCUMENT -> status.message("Wait for the current file operation before closing.");
       case CHANGED -> status.message("The open files changed. Review them before closing.");
     }
     return true;
   }
 
   private void saveForClose(CloseRequest request, TabRevisions approval) {
-    if (editor.dirty()) {
-      documents.saveAllForClose(approval, () -> saveKits(request), () -> request.finish(null));
-    } else saveKits(request);
+    documents.saveAllForClose(
+        approval, () -> finishSavedClose(request), () -> request.finish(null));
   }
 
-  private void saveKits(CloseRequest request) {
+  private void finishSavedClose(CloseRequest request) {
     if (request.finished) return;
-    if (newDesignEdits()) {
-      request.finish(null);
-      return;
-    }
-    var panes = kits.get();
-    if (panes == null) finishSavedClose(request, true);
-    else panes.saveAll(saved -> finishSavedClose(request, saved));
-  }
-
-  private void finishSavedClose(CloseRequest request, boolean saved) {
-    if (request.finished) return;
-    if (!saved) {
-      request.finish(null);
-      return;
-    }
-    // The last save can publish before its worker exits. Recheck the decision once both
-    // halves have finished, since the editor stays live throughout a kit or document save.
+    // The last save can publish before its worker exits. Recheck the decision once the worker has
+    // finished, since the editor stays live throughout a save.
     var savedState = capture();
     editor
         .writes()
         .whenIdle(() -> {
           if (request.finished) return;
-          if (blocked() || newDesignEdits() || unsavedKit() || !savedState.equals(capture()))
-            request.finish(null);
+          if (blocked() || newDesignEdits() || !savedState.equals(capture())) request.finish(null);
           else resolveCheckpoint(request, savedState);
         });
   }
@@ -367,7 +345,6 @@ final class WorkspaceClosing implements AutoCloseable {
               "Wait for Studio to record the world command result before quitting.";
           case FORMAT, SOLVE, DOCUMENT ->
               "Studio couldn’t quit because a design file operation is in progress.";
-          case KIT -> "Studio couldn’t quit because a kit is still saving.";
           case CHANGED -> "Studio couldn’t quit because the open files changed.";
         };
     status.problem("quit", reason, "status.retry", "Retry", retryQuit);

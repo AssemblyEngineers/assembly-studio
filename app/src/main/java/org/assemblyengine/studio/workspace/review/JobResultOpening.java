@@ -174,8 +174,13 @@ final class JobResultOpening {
       return query.data() != null && !query.data().pending();
     }
     previews.revokeData(query.id(), query.origin(), "discarded");
-    if (!review.closed() && previews.waiting(lsp.connectionGeneration()) == null)
-      status.message("This solve was replaced or disconnected. Solve again.");
+    if (!review.closed() && previews.waiting(lsp.connectionGeneration()) == null) {
+      var origin = query.origin();
+      status.message(
+          origin == null
+              ? "This solve was replaced or disconnected. Solve again."
+              : "This " + origin.kind() + " was replaced or disconnected. " + origin.again());
+    }
     return true;
   }
 
@@ -194,8 +199,9 @@ final class JobResultOpening {
           ProposalController.PREVIEW_JOB,
           this::choose);
     } else if (query.origin() != null) {
+      var origin = query.origin();
       steps.problem(
-          "Studio couldn’t open this solve result. Solve again.",
+          "Studio couldn’t open this " + origin.kind() + " result. " + origin.again(),
           problem.toString(),
           null,
           null,
@@ -316,7 +322,8 @@ final class JobResultOpening {
     solves.clear();
     review.end();
     steps.clearProblem();
-    status.message("This solve was replaced or disconnected. No files changed.");
+    status.message(
+        "This " + open.origin().kind() + " was replaced or disconnected. No files changed.");
     return true;
   }
 

@@ -1,0 +1,12 @@
+{
+  "id": "fixture.kits",
+  "api": "0.5.24",
+  "requires": [],
+  "exports": [],
+  "entry": "fixture.kits.Entry",
+  "authoring": {
+    "api": "0.2.5",
+    "entry": "fixture.kits.authoring.Tools",
+    "exports": []
+  }
+}

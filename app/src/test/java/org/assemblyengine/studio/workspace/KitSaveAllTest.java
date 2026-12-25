@@ -11,30 +11,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 import javax.swing.JLabel;
-import org.assemblyengine.studio.api.Contributions;
-import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /// Save all writes the kits with unsaved painting along with the design files, and closing a site
-/// saves them the same way. A `.aekit` file is one of the editor's files. A kit of an extension's
-/// format is saved by its pane.
+/// saves them the same way, since a `.aekit` file is one of the editor's files.
 class KitSaveAllTest {
   private static final List<Path> KITS =
       List.of(Path.of("data/kits/a.aekit"), Path.of("data/kits/b.aekit"), KitSite.KIT);
   private static final String PAINTED = KitSite.TEXT.replace("|s.|", "|sw|");
   private static final String ELSEWHERE = KitSite.TEXT.replace("|s.|", "|ww|");
-  private static final List<Path> OWN =
-      List.of(
-          Path.of("data/kits/a.testkit"),
-          Path.of("data/kits/b.testkit"),
-          Path.of("data/kits/c.testkit"));
 
   @TempDir Path temporary;
 
@@ -113,58 +103,6 @@ class KitSaveAllTest {
         assertTrue(site.status().contains(kit.toString()), kit + " in " + site.status());
       assertEquals(ELSEWHERE, Files.readString(site.root.resolve(KITS.getFirst())));
       assertEquals(ELSEWHERE, Files.readString(site.root.resolve(KITS.getLast())));
-      edt(() -> {
-        assertTrue(editors.stream().allMatch(KitEditor::changed));
-        return null;
-      });
-    }
-  }
-
-  @Test
-  void anExtensionsRefusedKitDoesNotStopTheOthersAndIsNamed() throws Exception {
-    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
-      var editors = paintExtensionKits(site, new TestKitFormat());
-      refuse(site, OWN.getFirst(), OWN.getLast());
-
-      edt(() -> {
-        site.view.run("file.save-all");
-        return null;
-      });
-
-      awaitState(() -> !editors.get(1).changed(), "the kit between them to save");
-      awaitState(() -> !site.view.kitPanes().saving(), "every save to end");
-      assertEquals(ELSEWHERE, Files.readString(site.root.resolve(OWN.getFirst())));
-      assertEquals(
-          "Studio didn’t save data/kits/a.testkit, data/kits/c.testkit. "
-              + "data/kits/a.testkit changed on disk. Nothing saved; your painting is still open. "
-              + "data/kits/c.testkit changed on disk. Nothing saved; your painting is still open.",
-          site.status());
-      edt(() -> {
-        assertTrue(editors.getFirst().changed());
-        assertTrue(editors.getLast().changed());
-        return null;
-      });
-    }
-  }
-
-  @Test
-  void aReasonThatEveryRefusedExtensionKitSharesIsSaidOnceAfterTheirNames() throws Exception {
-    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
-      var editors = paintExtensionKits(site, new Unwritable());
-
-      edt(() -> {
-        site.view.run("file.save-all");
-        return null;
-      });
-
-      awaitState(() -> !site.view.kitPanes().saving(), "every save to end");
-      var status = site.status();
-      assertTrue(
-          status.startsWith(
-              "Studio didn’t save data/kits/a.testkit, data/kits/b.testkit, data/kits/c.testkit. "),
-          status);
-      var reason = status.substring(status.indexOf("c.testkit. ") + "c.testkit. ".length());
-      assertEquals(1, status.split(Pattern.quote(reason), -1).length - 1, status);
       edt(() -> {
         assertTrue(editors.stream().allMatch(KitEditor::changed));
         return null;
@@ -312,36 +250,11 @@ class KitSaveAllTest {
     return editors;
   }
 
-  /// Opens three kits of an extension's format and paints a cell of each.
-  private static List<KitEditor> paintExtensionKits(KitSite site, Contributions.KitFormat format)
-      throws Exception {
-    var offer =
-        edt(() -> site.view.kitPanes().offer("fixture.kits", "Kits", () -> Optional.of(format)));
-    var editors = new ArrayList<KitEditor>();
-    for (var kit : OWN) {
-      Files.writeString(
-          site.root.resolve(kit), "fill s text-muted Stone\nsection wall 2 1 4\ns .\n");
-      edt(() -> offer.open(kit)).get(10, TimeUnit.SECONDS);
-      int open = editors.size() + 1;
-      awaitState(() -> site.view.kitPanes().editors().size() == open, "the grid of " + kit);
-      var editor = edt(() -> site.view.kitPanes().editors().getLast());
-      edt(() -> {
-        editor.moveTo(1, 0);
-        editor.chooseFill("s");
-        editor.paintCell();
-        assertTrue(editor.changed());
-        return null;
-      });
-      editors.add(editor);
-    }
-    return editors;
-  }
-
   /// Has another program write `kits`, and the builder keep their painting when a save asks.
   private static void refuse(KitSite site, Path... kits) throws Exception {
     edt(() -> {
       site.view.stopWatchingSiteForTest();
-      site.standIns.saveConflict.set(path -> KitEditor.KEEP);
+      site.standIns.saveConflict.set(path -> StandIns.KEEP);
       return null;
     });
     for (var kit : kits) Files.writeString(site.root.resolve(kit), ELSEWHERE);
@@ -351,25 +264,5 @@ class KitSaveAllTest {
     awaitState(
         () -> editors.stream().noneMatch(editor -> editor.changed() || editor.saving()),
         "every kit to save");
-  }
-
-  /// Reads kits as the test format does and writes none.
-  private static final class Unwritable implements Contributions.KitFormat {
-    private final TestKitFormat format = new TestKitFormat();
-
-    @Override
-    public String extension() {
-      return format.extension();
-    }
-
-    @Override
-    public Contributions.Kit read(String text) {
-      return format.read(text);
-    }
-
-    @Override
-    public String write(String original, Contributions.Kit kit) {
-      throw new IllegalStateException("This format writes nothing.");
-    }
   }
 }

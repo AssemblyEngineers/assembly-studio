@@ -88,6 +88,21 @@ final class ProposalHistory {
     return "Changes kept." + leftAsTheyWere(decision, decision.files().after());
   }
 
+  /// What undoing a solve or a survey says, which names each file it wrote that the undo could not
+  /// put back.
+  static String undone(Proposal.Acceptance decision) {
+    var stayed = stayed(decision, decision.files().before());
+    var done = accepted(decision) + " undone.";
+    return stayed.isEmpty()
+        ? done + " The earlier files are back in place."
+        : done + " Not put back: " + LeftAlone.list(stayed, 3, ", ") + ".";
+  }
+
+  /// "Solve" or "Survey", as the sentences about an accepted one begin.
+  static String accepted(Proposal.Acceptance decision) {
+    return decision.kind() == Proposal.AcceptanceKind.SURVEY ? "Survey" : "Solve";
+  }
+
   /// A kit that counts as put back under another spelling of its name is one no design finds, so a
   /// review that closes on it names the file and the spelling. Says nothing when there is none.
   static String respelledNote(Map<String, String> respelled) {

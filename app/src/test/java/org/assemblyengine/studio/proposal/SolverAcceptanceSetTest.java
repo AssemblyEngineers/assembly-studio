@@ -143,12 +143,11 @@ class SolverAcceptanceSetTest {
     assertEquals(0, checkpoints);
   }
 
-  // A solve that answers for several solved members offers a solved file for each, with its store,
-  // if any, after them. Plant: a rule that only counts the changes takes the second solved file for
-  // the store.
+  // Plant: taking the declared-member check out of the several-file path saves a member the kind
+  // does not have.
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void anOfferWithSeveralSolvedFilesRefusesTheSetAndWritesNothing(boolean stored) throws Exception {
+  void aSolvedFileForAMemberTheKindDoesNotSolveRefusesTheSet(boolean stored) throws Exception {
     var before = snapshot();
     var requests = new ArrayList<>(requests());
     var result = requests.get(1).result();
@@ -171,8 +170,8 @@ class SolverAcceptanceSetTest {
             SolverAcceptance.Refusal.class,
             () -> new SolverAcceptance(site).acceptSet(requests, host));
     assertEquals(
-        "Studio can’t save these changes together. Studio can’t save this result as one change."
-            + " Solve again.",
+        "A file or folder is not where the solve expected it. The result names a different element,"
+            + " member or design file. Solve again.",
         refusal.getMessage());
     assertEquals(before, snapshot());
     assertEquals(0, checkpoints);

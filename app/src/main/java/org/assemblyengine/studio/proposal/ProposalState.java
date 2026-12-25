@@ -186,9 +186,16 @@ record ProposalState(
   private static List<String> readAcceptedSolve(Object value) {
     if (!(value instanceof List<?> paths)) return List.of();
     var accepted = paths.stream().map(String.class::cast).toList();
-    if (!accepted.isEmpty() && !SolverOffer.DATA.matcher(accepted.getFirst()).matches())
+    if (!accepted.isEmpty() && !acceptedFirst(accepted.getFirst()))
       throw new IllegalArgumentException("Invalid accepted solve result path");
     return accepted;
+  }
+
+  /// The first file of an accepted result: a solved file, a survey's data file or a design file.
+  private static boolean acceptedFirst(String path) {
+    return SolverOffer.DATA.matcher(path).matches()
+        || ProposedFiles.dataPath(path)
+        || !path.isEmpty() && SolverOffer.designPath(Path.of(path));
   }
 
   private static Closing readClosing(Object value) {

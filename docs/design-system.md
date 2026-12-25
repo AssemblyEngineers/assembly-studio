@@ -72,9 +72,8 @@ only while the preview has focus, ringed in `focus-ring`. The actions are off wh
 screen. It stands as a path running east would
 have it, the section across and the bay running away, with the renderer's ground grid and fog. The
 textures are the 3D view's, so a site with no world snapshot shows its cells as cubes in their paint
-colors. A block with no model is such a cube too. A kit of an extension's format, which names no
-blocks, and a computer that can't draw 3D keep a flat drawing in the fill colors, seen from above and
-to one side, with the grid's cursor outlined on it.
+colors. A block with no model is such a cube too. A computer that can't draw 3D keeps a flat drawing
+in the fill colors, seen from above and to one side, with the grid's cursor outlined on it.
 
 The note under the preview, in `ui-small` and `text-muted`, says only what differs from the blocks as
 the engine would place them: no textures, a block with no model, a block the block list doesn't have,

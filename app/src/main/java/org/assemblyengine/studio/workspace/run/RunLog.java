@@ -327,10 +327,20 @@ public final class RunLog {
 
   /// Solver reports are engine results, not a replay or a new CLI invocation.
   public void solverReport(long startedAt, JobReport report, JobClient.Outcome outcome) {
+    jobReport("Solver job ", startedAt, report, outcome);
+  }
+
+  /// A survey's report, listed as a solve's is.
+  public void surveyReport(long startedAt, JobReport report, JobClient.Outcome outcome) {
+    jobReport("Survey job ", startedAt, report, outcome);
+  }
+
+  private void jobReport(
+      String title, long startedAt, JobReport report, JobClient.Outcome outcome) {
     if (disposed) return;
     Run run;
     synchronized (this) {
-      run = new Run(nextId++, "Solver job " + report.shortId(), "", null, false, startedAt, null);
+      run = new Run(nextId++, title + report.shortId(), "", null, false, startedAt, null);
     }
     for (var line : report.lines()) run.add(new Line(null, line));
     if (!report.reason().isEmpty()) run.add(new Line(null, report.reason()));

@@ -29,7 +29,6 @@ import java.util.stream.Collectors;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
@@ -347,7 +346,7 @@ class KitPreviewTest {
     assertEquals(1, scene.listening());
     assertFalse(builds.tasks.isEmpty());
     onEdt(() -> {
-      editor.releaseFormat();
+      editor.release();
       return null;
     });
     builds.run();
@@ -907,49 +906,6 @@ class KitPreviewTest {
     assertEquals(1, bay(editor).width());
   }
 
-  @Test
-  void aKitWithNoBlocksKeepsTheFlatDrawingAndSaysSo() throws Exception {
-    var file = temporary.resolve("kit.testkit");
-    Files.writeString(file, "any");
-    var format =
-        new Contributions.KitFormat() {
-          @Override
-          public String extension() {
-            return "testkit";
-          }
-
-          @Override
-          public Contributions.Kit read(String text) {
-            return new Contributions.Kit(
-                List.of(new Contributions.Fill("deck", "Deck", "cad-role-1")),
-                List.of(new Contributions.Section("span", 1, 1, 2, List.of("deck"))));
-          }
-
-          @Override
-          public String write(String original, Contributions.Kit kit) {
-            return original;
-          }
-        };
-    var document = StudioDocument.openInSite(temporary, Path.of("kit.testkit"));
-    var engine = new FakeKitEngine();
-    var editor =
-        onEdt(() -> {
-          StudioTheme.install(Theme.DARK);
-          var opened = new KitEditor(document, "kit.testkit", format);
-          opened.previewWith(new KitPreviewFixtures.Scene(null), () -> null, engine.server());
-          return opened;
-        });
-    onEdt(() -> {
-      assertFalse(editor.orbits());
-      assertNotNull(named(editor, "kitPreview"));
-      return null;
-    });
-    assertEquals(
-        "This kit’s format gives no blocks, so this is a flat drawing in its fill colors.",
-        note(editor));
-    assertTrue(engine.sections().isEmpty());
-  }
-
   // ---- helpers ----
 
   /// Keeps the builds until [#run].
@@ -1200,10 +1156,8 @@ class KitPreviewTest {
     var cells = new ArrayList<>(shown.cells());
     cells.set(cell, paint);
     sections.set(
-        section,
-        new Contributions.Section(shown.name(), shown.width(), shown.height(), shown.bay(), cells));
-    return new EngineKits.Grids(
-        new Contributions.Kit(grids.kit().fills(), sections), grids.details());
+        section, new Kit.Section(shown.name(), shown.width(), shown.height(), shown.bay(), cells));
+    return new EngineKits.Grids(new Kit(grids.kit().fills(), sections), grids.details());
   }
 
   private static void follow(KitStates states, KitStates.Question question) throws Exception {

@@ -194,6 +194,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               host.review()::offerJob,
               refreshAvailability);
       job.window(host.solveWindow());
+      job.selection(
+          () -> selected.current().elements().stream().map(Workspace.Element::id).toList());
       var edit =
           new ExtensionEdits(
               componentId,
@@ -257,17 +259,14 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return new Jobs() {
       @Override
       public OwnedJob start(Request request) {
-        if (busy()) {
-          // The solve in progress may be one that waits, asked for a second time.
-          var window = host.solveWindow();
-          if (window.waiting()) window.takeKeys(window.typing());
-          var sentence = "An extension already has a solve in progress for this site.";
-          // This extension's own solve keeps its notice, which holds its Stop.
-          if (job.busy()) host.commands().status(sentence);
-          else jobNotice(componentId, new Notice(sentence, null));
-          throw new ExtensionCalls.Refusal(sentence);
-        }
+        requireNoJob(componentId, job);
         return host.startJob(job, request);
+      }
+
+      @Override
+      public OwnedJob startSurvey(SurveyRequest request) {
+        requireNoJob(componentId, job);
+        return host.startSurvey(job, request);
       }
 
       @Override
@@ -280,6 +279,23 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
         return job.latestStop(element);
       }
     };
+  }
+
+  /// Studio runs one module job at a time for a site, whichever extension asks.
+  private void requireNoJob(String componentId, ExtensionJobs asking) {
+    var running = jobs.values().stream().filter(ExtensionJobs::busy).findFirst().orElse(null);
+    if (running == null) return;
+    // The job in progress may be one that waits, asked for a second time.
+    var window = host.solveWindow();
+    if (window.waiting()) window.takeKeys(window.typing());
+    var sentence =
+        "An extension already has a "
+            + (running.surveying() ? "survey" : "solve")
+            + " in progress for this site.";
+    // This extension's own job keeps its notice, which holds its Stop.
+    if (asking.busy()) host.commands().status(sentence);
+    else jobNotice(componentId, new Notice(sentence, null));
+    throw new ExtensionCalls.Refusal(sentence);
   }
 
   private Registration pickElement(Controls.PickRequest request) {
@@ -416,6 +432,15 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
         });
   }
 
+  private static String recoveryLabel(Notice problem) {
+    if (problem.actionLabel() != null) return problem.actionLabel();
+    return switch (problem.actionId()) {
+      case "tools.cancel-job" -> "Stop";
+      case "view.runs" -> "Open solve report";
+      default -> Actions.get(problem.actionId()).name();
+    };
+  }
+
   static JComponent noticeRow(String name, Notice problem, Runnable recovery) {
     int gap = StudioTheme.px("space-4");
     var headline =
@@ -426,14 +451,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     row.setBorder(Ui.pad(gap, StudioTheme.px("space-12"), gap, StudioTheme.px("space-12")));
     String id = problem.actionId();
     if (recovery != null) {
-      var button =
-          Buttons.secondary(
-              switch (id) {
-                case "tools.cancel-job" -> "Stop";
-                case "view.runs" -> "Open solve report";
-                default -> Actions.get(id).name();
-              },
-              Buttons.Height.COMPACT);
+      var button = Buttons.secondary(recoveryLabel(problem), Buttons.Height.COMPACT);
       button.setName(name + "Action");
       button.putClientProperty("studio.actionId", id);
       button.setActionCommand(id);
@@ -508,9 +526,10 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return presentation;
   }
 
+  /// Whether a module job keeps the drawing tools closed.
   @Override
   public boolean busy() {
-    return jobs.values().stream().anyMatch(ExtensionJobs::busy);
+    return jobs.values().stream().anyMatch(ExtensionJobs::blocksTools);
   }
 
   /// What the first active module job is doing, such as "Solving grade", or null when none runs.
@@ -523,9 +542,19 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return null;
   }
 
+  @Override
+  public boolean surveying() {
+    return jobs.values().stream().anyMatch(ExtensionJobs::surveying);
+  }
+
   /// Whether a module's solve is held until the design check in flight settles.
   boolean solveWaitingForCheck() {
     return jobs.values().stream().anyMatch(ExtensionJobs::waitingForCheck);
+  }
+
+  /// Whether a module's survey is what that check holds.
+  boolean surveyWaitingForCheck() {
+    return jobs.values().stream().anyMatch(ExtensionJobs::surveyWaitingForCheck);
   }
 
   /// Cancels the solve that waits for the design check, before it reaches the engine.

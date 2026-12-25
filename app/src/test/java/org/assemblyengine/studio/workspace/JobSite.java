@@ -183,8 +183,14 @@ public final class JobSite {
       return DATA;
     }
 
-    /// Adds a design file edit to the finished job's offer, which Studio cannot accept yet.
-    void offerDesignEdit(Path site) throws Exception {
+    /// Adds an edit of the solved element's design file to the finished job's offer, as a solve
+    /// that proposes a design edit does.
+    public void offerDesignEdit(Path site) throws Exception {
+      offerDesignEdit(site, "\n");
+    }
+
+    /// The same, with `text` as what the edit puts at the start of the file.
+    public void offerDesignEdit(Path site, String text) throws Exception {
       var reply =
           org.assemblyengine.studio.json.Json.object(
               here(recorded.request("ae/job/result", Map.of("job", DONE)).join()));
@@ -192,19 +198,75 @@ public final class JobSite {
           org.assemblyengine.studio.json.Json.array(
               org.assemblyengine.studio.json.Json.object(reply.get("edit")).get("documentChanges"));
       var design = site.resolve("decks.ae");
+      var version = org.assemblyengine.studio.json.Json.object(changes.getFirst()).get("version");
       var start = Map.of("line", 0L, "character", 0L);
-      changes.add(
-          Map.of(
-              "kind",
-              "designFile",
-              "uri",
-              design.toUri().toString(),
-              "version",
-              1L,
-              "fingerprint",
-              hash(Files.readAllBytes(design)),
-              "edits",
-              List.of(Map.of("range", Map.of("start", start, "end", start), "newText", "\n"))));
+      var edit = new java.util.LinkedHashMap<String, Object>();
+      edit.put("kind", "designFile");
+      edit.put("uri", design.toUri().toString());
+      edit.put("version", version);
+      edit.put("fingerprint", hash(Files.readAllBytes(design)));
+      edit.put(
+          "edits", List.of(Map.of("range", Map.of("start", start, "end", start), "newText", text)));
+      changes.add(edit);
+      storeResult = reply;
+    }
+
+    /// Says that the offer made by [#offerDesignEdit] was made from its design open in a tab, which
+    /// a fresh tab holds at version 1.
+    public void madeFromOpenText() {
+      var changes =
+          org.assemblyengine.studio.json.Json.array(
+              org.assemblyengine.studio.json.Json.object(
+                      org.assemblyengine.studio.json.Json.object(storeResult).get("edit"))
+                  .get("documentChanges"));
+      for (var change : changes) {
+        var values = org.assemblyengine.studio.json.Json.object(change);
+        if (values.containsKey("version")) values.put("version", 1L);
+      }
+    }
+
+    /// Makes the finished job's offer a survey's: two new data files and an edit that appends
+    /// `block` to the element's design file.
+    public void offerSurvey(Path site, Map<String, byte[]> proposed, String block)
+        throws Exception {
+      var reply =
+          org.assemblyengine.studio.json.Json.object(
+              here(recorded.request("ae/job/result", Map.of("job", DONE)).join()));
+      var changes =
+          org.assemblyengine.studio.json.Json.array(
+              org.assemblyengine.studio.json.Json.object(reply.get("edit")).get("documentChanges"));
+      changes.clear();
+      var sources = new ArrayList<String>();
+      int index = 0;
+      for (var entry : new java.util.TreeMap<>(proposed).entrySet()) {
+        var target = site.resolve(entry.getKey());
+        var staged = site.resolve(SOLUTION).resolveSibling(index++ + "-" + target.getFileName());
+        Files.write(staged, entry.getValue());
+        sources.add(site.relativize(staged).toString());
+        changes.add(
+            Map.of(
+                "kind",
+                "dataFile",
+                "oldUri",
+                staged.toUri().toString(),
+                "newUri",
+                target.toUri().toString(),
+                "fingerprint",
+                hash(entry.getValue())));
+      }
+      var design = site.resolve("decks.ae");
+      var text = Files.readString(design);
+      var end = Map.of("line", text.chars().filter(c -> c == '\n').count(), "character", 0L);
+      var edit = new java.util.LinkedHashMap<String, Object>();
+      edit.put("kind", "designFile");
+      edit.put("uri", design.toUri().toString());
+      edit.put("version", null);
+      edit.put("fingerprint", hash(Files.readAllBytes(design)));
+      edit.put(
+          "edits", List.of(Map.of("range", Map.of("start", end, "end", end), "newText", block)));
+      changes.add(edit);
+      java.util.Collections.sort(sources);
+      reply.put("files", sources);
       storeResult = reply;
     }
 

@@ -17,7 +17,6 @@ import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import org.assemblyengine.studio.TestEngine;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.junit.jupiter.api.AfterEach;
@@ -83,11 +82,8 @@ class KitChangeEngineTest {
     change(tab, "Add role", KitChanges.addRole("lamp", "minecraft:lantern[hanging=true]"));
     var kit = read(tab).kit();
     assertEquals(
-        List.of("low", "deck", "high"),
-        kit.sections().stream().map(Contributions.Section::name).toList());
-    assertEquals(
-        List.of("stone", "lamp", "rail"),
-        kit.fills().stream().map(Contributions.Fill::id).toList());
+        List.of("low", "deck", "high"), kit.sections().stream().map(Kit.Section::name).toList());
+    assertEquals(List.of("stone", "lamp", "rail"), kit.fills().stream().map(Kit.Fill::id).toList());
     change(tab, "Delete section", KitChanges.deleteSection("low"));
     change(tab, "Delete section", KitChanges.deleteSection("deck"));
     change(tab, "Delete section", KitChanges.deleteSection("high"));

@@ -1,9 +1,15 @@
 package org.assemblyengine.studio.workspace.review;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
@@ -81,24 +87,25 @@ final class SolveAcceptPress {
 
   /// Why Accept on the open solve cannot run now, or null when it can.
   String reason(SolveReviews.Single review) {
-    return singleAcceptReason(solves.admission(review, facts(review)));
+    return singleAcceptReason(review, solves.admission(review, facts(review)));
   }
 
   private SolveReviews.AcceptanceFacts facts(SolveReviews.Single review) {
     return new SolveReviews.AcceptanceFacts(
         editor.designEditGeneration(),
-        editor.openVersion(review.offer().design()),
+        review.survey() ? null : editor.openVersion(review.offer().design()),
         results.owns(review),
         editor.solveAdmission());
   }
 
-  private static String singleAcceptReason(SolveReviews.Admission admission) {
+  private static String singleAcceptReason(
+      SolveReviews.Single review, SolveReviews.Admission admission) {
     return switch (admission) {
       case READY -> null;
       case WAIT_FOR_EDITOR, ALREADY_QUEUED -> SolveAdmission.BUSY.reason();
       case EDITOR_CLOSED -> SolveAdmission.CLOSED.reason();
-      case STALE_DESIGN -> ProposalController.DESIGN_CHANGED;
-      case STALE_REVIEW, REPLACED_PRESS, REPLACED_REVIEW -> ProposalController.SOLVE_UNAVAILABLE;
+      case STALE_DESIGN -> ProposalController.designChanged(review);
+      case STALE_REVIEW, REPLACED_PRESS, REPLACED_REVIEW -> ProposalController.unavailable(review);
     };
   }
 
@@ -113,7 +120,7 @@ final class SolveAcceptPress {
       }
       case ALREADY_QUEUED -> {}
       case WAIT_FOR_EDITOR -> queue(review, facts.designGeneration());
-      default -> status.message(singleAcceptReason(admission));
+      default -> status.message(singleAcceptReason(review, admission));
     }
   }
 
@@ -146,10 +153,17 @@ final class SolveAcceptPress {
       case WAIT_FOR_EDITOR, ALREADY_QUEUED, REPLACED_PRESS -> {}
       case EDITOR_CLOSED -> showAdmissionRefusal(review, SolveAdmission.CLOSED);
       case REPLACED_REVIEW ->
-          refuseDeferred(review, "This solve was replaced or disconnected. Solve again.");
+          refuseDeferred(
+              review,
+              "This "
+                  + review.origin().kind()
+                  + " was replaced or disconnected. "
+                  + review.origin().again());
       case STALE_DESIGN ->
-          refuseDeferred(review, "This proposal is out of date: the design changed. Solve again.");
-      case STALE_REVIEW -> refuseDeferred(review, ProposalController.SOLVE_UNAVAILABLE);
+          refuseDeferred(
+              review,
+              "This proposal is out of date: the design changed. " + review.origin().again());
+      case STALE_REVIEW -> refuseDeferred(review, ProposalController.unavailable(review));
     }
   }
 
@@ -231,7 +245,13 @@ final class SolveAcceptPress {
     history.remember(
         proposal,
         proposal.keepAcceptedSolve(),
-        accepted.stream().map(SolverOffer::design).distinct().toList());
+        accepted.stream()
+            .flatMap(offer ->
+                Stream.concat(
+                    Stream.ofNullable(offer.design()),
+                    offer.edits().stream().map(SolverOffer.DesignEdit::file)))
+            .distinct()
+            .toList());
     var decision = history.last();
     var single = review instanceof SolveReviews.Single solve ? solve : null;
     // Dispatch while the binding still belongs to this solve. Observe failure after publication
@@ -246,10 +266,61 @@ final class SolveAcceptPress {
     // Closing the review clears the solve view's notice, so it runs before Solve accepted is said.
     open.end();
     if (open.closed()) return;
-    solveView.accepted(decision, editor.designEditGeneration());
+    solveView.accepted(
+        decision,
+        editor.designEditGeneration(),
+        single != null && single.survey(),
+        unchangedSince(accepted));
     open.refreshActions();
     open.changed();
     if (single != null) reportDiscardFailure(single.offer().job(), decision, discard);
+  }
+
+  /// Whether the design and kit files the accept wrote are still as it left them, on disk and in
+  /// their tabs. An open tab reloading one, one opened since, and the watcher seeing the write,
+  /// come after the accept is said and aren't changes since it. Text another tab holds unsaved says
+  /// nothing of them, and neither does text one of theirs already held. Never true when it wrote no
+  /// such file.
+  private BooleanSupplier unchangedSince(List<SolverOffer> accepted) {
+    var written = new LinkedHashMap<Path, Written>();
+    for (var offer : accepted) {
+      for (var file : offer.destinations()) {
+        var name = file.toString();
+        if (name.endsWith(".ae") || name.endsWith(".aekit"))
+          written.put(file, new Written(bytes(results.site().resolve(file)), openText(file)));
+      }
+    }
+    return () ->
+        !written.isEmpty()
+            && written.entrySet().stream()
+                .allMatch(file ->
+                    file.getValue()
+                        .stands(
+                            bytes(results.site().resolve(file.getKey())), openText(file.getKey())));
+  }
+
+  private record Written(byte[] onDisk, String inTab) {
+    /// Whether the file holds what it did, and its tab, if it has one now, holds that or what it
+    /// held then.
+    boolean stands(byte[] disk, String tab) {
+      return Arrays.equals(onDisk, disk)
+          && (tab == null
+              || tab.equals(inTab)
+              || disk != null && tab.equals(new String(disk, StandardCharsets.UTF_8)));
+    }
+  }
+
+  private String openText(Path file) {
+    return editor.openDesignText(file).orElse(null);
+  }
+
+  // Null for a file that can't be read, which then counts as changed once it can.
+  private static byte[] bytes(Path file) {
+    try {
+      return Files.readAllBytes(file);
+    } catch (IOException unreadable) {
+      return null;
+    }
   }
 
   private void reportDiscardFailure(

@@ -1,5 +1,9 @@
 package org.assemblyengine.studio.workspace.review;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -8,6 +12,7 @@ import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
+import org.assemblyengine.studio.proposal.SolverAcceptance.DesignText;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.StatusBar;
@@ -28,6 +33,11 @@ final class SolvePresentation {
     Registration showProposalOverlay(Viewport.Overlay overlay, Consumer<Runnable> guard);
 
     void revealProposalOverlay(ProposalSlices slices);
+
+    Registration showProposedBoxes(Viewport.Overlay overlay);
+
+    /// Opens a proposed kit, read-only, from its text.
+    Registration showProposedKit(Path staged, Path destination, String text);
   }
 
   private static final class Comparison {
@@ -49,8 +59,13 @@ final class SolvePresentation {
 
   private record Progress(SolveReviews.Offer owner) implements Notice {}
 
+  /// @param unchanged whether what was accepted is still what the files hold
   private record Accepted(
-      DesignHistory.Step step, long designGeneration, long publishedAt, JButton undo)
+      DesignHistory.Step step,
+      long designGeneration,
+      long publishedAt,
+      JButton undo,
+      BooleanSupplier unchanged)
       implements Notice {}
 
   private final SolveReviews reviews;
@@ -59,6 +74,9 @@ final class SolvePresentation {
   private final Surface surface;
   private Comparison comparison;
   private Notice notice;
+  private Viewport.Overlay boxes;
+  private Registration boxesShown;
+  private final List<Registration> kits = new ArrayList<>();
 
   SolvePresentation(SolveReviews reviews, ReviewPane pane, StatusBar status, Surface surface) {
     this.reviews = reviews;
@@ -118,8 +136,11 @@ final class SolvePresentation {
         surface.showProposalOverlay(
             overlay, picked -> ExtensionCalls.run(component, "action overlay pick", picked));
     target.side = side;
+    // Before is the site as it is, without what the edits add.
+    showBoxes(side == Jobs.PreviewSide.PROPOSED);
     pane.previewSide(side);
-    ExtensionCalls.run(component, "show solve preview", () -> target.preview.shown().accept(side));
+    var shown = "show " + target.owner.origin().kind() + " preview";
+    ExtensionCalls.run(component, shown, () -> target.preview.shown().accept(side));
   }
 
   private void endPreview(Comparison ended) {
@@ -137,6 +158,26 @@ final class SolvePresentation {
     if (old.overlay != null) old.overlay.close();
   }
 
+  /// Outlines what the review's design edits add, until the review ends.
+  void showProposed(List<DesignText> designs) {
+    showBoxes(false);
+    boxes = ProposedBoxes.overlay(ProposedBoxes.added(designs)).orElse(null);
+    showBoxes(true);
+  }
+
+  /// Opens a kit the review proposes, until the review ends.
+  void showKit(Path staged, Path destination, String text) {
+    kits.add(surface.showProposedKit(staged, destination, text));
+  }
+
+  private void showBoxes(boolean on) {
+    if (on && boxes != null && boxesShown == null) boxesShown = surface.showProposedBoxes(boxes);
+    if (!on && boxesShown != null) {
+      boxesShown.close();
+      boxesShown = null;
+    }
+  }
+
   void waiting(SolveReviews.Deferred waiting) {
     pane.solveAcceptanceButton(ProposalController.CANCEL_ACCEPT, "Cancel accept");
     showProgress(waiting.review(), EditorPanel.SOLVE_ADMISSION_WAIT);
@@ -144,7 +185,8 @@ final class SolvePresentation {
 
   void saving(SolveReviews.Offer owner) {
     pane.solveAcceptanceButton(ProposalController.ACCEPT, "Saving");
-    showProgress(owner, "Saving solve files.");
+    boolean survey = owner instanceof SolveReviews.Single single && single.survey();
+    showProgress(owner, survey ? "Saving survey files." : "Saving solve files.");
   }
 
   private void showProgress(SolveReviews.Offer owner, String message) {
@@ -166,15 +208,17 @@ final class SolvePresentation {
     if (waiting != null) endProgress(waiting.review());
   }
 
-  void accepted(DesignHistory.Step step, long designGeneration) {
-    var saved = Ui.small("Solve accepted.", "text-secondary");
+  void accepted(
+      DesignHistory.Step step, long designGeneration, boolean survey, BooleanSupplier unchanged) {
+    var saved = Ui.small(survey ? "Survey accepted." : "Solve accepted.", "text-secondary");
     saved.setName("solveAcceptanceComplete");
-    var undo = Buttons.link("Undo Accept solve", Buttons.Height.COMPACT);
+    var undo =
+        Buttons.link(survey ? "Undo Accept survey" : "Undo Accept solve", Buttons.Height.COMPACT);
     undo.setName("statusUndoSolve");
     undo.putClientProperty("studio.actionId", ProposalController.UNDO_ACCEPT);
-    var accepted = new Accepted(step, designGeneration, System.nanoTime(), undo);
+    var accepted = new Accepted(step, designGeneration, System.nanoTime(), undo, unchanged);
     undo.addActionListener(event -> {
-      if (notice == accepted && undo.isVisible())
+      if (notice instanceof Accepted now && now.undo() == undo && undo.isVisible())
         surface.actions().run(ProposalController.UNDO_ACCEPT);
     });
     notice = accepted;
@@ -197,13 +241,22 @@ final class SolvePresentation {
   }
 
   void designEdited(long generation) {
-    if (notice instanceof Accepted accepted && accepted.designGeneration() != generation)
-      clearNotice();
+    if (!(notice instanceof Accepted accepted) || accepted.designGeneration() == generation) return;
+    if (accepted.unchanged().getAsBoolean())
+      notice =
+          new Accepted(
+              accepted.step(),
+              generation,
+              accepted.publishedAt(),
+              accepted.undo(),
+              accepted.unchanged());
+    else clearNotice();
   }
 
   void designFileChanged(long observedAt) {
-    if (notice instanceof Accepted accepted && observedAt - accepted.publishedAt() >= 0)
-      clearNotice();
+    if (notice instanceof Accepted accepted
+        && observedAt - accepted.publishedAt() >= 0
+        && !accepted.unchanged().getAsBoolean()) clearNotice();
   }
 
   void clearAccepted() {
@@ -212,6 +265,9 @@ final class SolvePresentation {
 
   void clear() {
     clearPreview();
+    showProposed(List.of());
+    kits.forEach(Registration::close);
+    kits.clear();
     if (notice instanceof Progress progress) endProgress(progress.owner());
     else clearAccepted();
   }

@@ -522,10 +522,16 @@ public final class CheckpointStore {
   /// @throws IllegalStateException if there is no checkpoint
   /// @throws IOException as for [#create]
   public synchronized Checkpoint accept(Optional<String> designCells) throws IOException {
+    return accept(designCells, List.of());
+  }
+
+  /// [#accept], holding the data files at `scoped` too, which no design may name yet.
+  public synchronized Checkpoint accept(Optional<String> designCells, List<String> scoped)
+      throws IOException {
     var current = state.current();
     if (current == null) throw new IllegalStateException("There is no checkpoint to accept from.");
     requireNoUnfinishedRestore();
-    var taken = snapshot(designCells);
+    var taken = snapshot(designCells, scoped);
     commit(taken, current);
     return taken;
   }
@@ -879,7 +885,8 @@ public final class CheckpointStore {
     return scope;
   }
 
-  /// Undo just the accepted solve. Later design edits and files from other solves stay in place.
+  /// Undo just the accepted result, whose files are at `paths`. A file the result did not write
+  /// stays in place, and nothing is restored if one it wrote has changed since.
   public synchronized void restorePreviousSolve(List<String> paths) throws IOException {
     var current = state.current();
     var previous = state.previous();
@@ -889,7 +896,9 @@ public final class CheckpointStore {
     var write = new ArrayList<String>();
     var delete = new ArrayList<String>();
     for (var path : paths) {
-      if (!SiteFiles.solveData(path) || !current.contains(path))
+      boolean resultFile =
+          SiteFiles.solveData(path) || SiteFiles.designPath(path) || SiteFiles.namedDataPath(path);
+      if (!resultFile || !current.contains(path))
         throw new IOException("Not a saved solve result: " + path);
       var file = SiteFiles.inside(site, path);
       if (!SiteFiles.regularFile(site, file)
@@ -932,6 +941,7 @@ public final class CheckpointStore {
       selected.addAll(current.digests().keySet());
     } else selected.addAll(paths);
     var replay = replayBetween(previous, current, selected);
+    if (!paths.isEmpty()) replay = withUnheld(replay, paths);
     retention.pin(replay);
     return replay;
   }
@@ -942,6 +952,32 @@ public final class CheckpointStore {
     if (!replay.equals(state.held()))
       throw new IllegalStateException("This review is no longer held.");
     retention.pin(replay);
+  }
+
+  /// A solve names every file it wrote. One that a replay finds no change for, while neither side
+  /// holds it as it was written, can't be put back, so it is left alone by name and not passed
+  /// over.
+  private static Replay withUnheld(Replay replay, List<String> named) {
+    var before = replay.before();
+    var after = replay.after();
+    var covered =
+        Stream.concat(
+                replay.changes().stream().map(FileChange::path),
+                replay.leftAlone().stream().map(LeftAlone::path))
+            .collect(Collectors.toSet());
+    var left = new ArrayList<>(replay.leftAlone());
+    for (var path : named) {
+      if (covered.contains(path)) continue;
+      var held = before.digests().get(path);
+      if (held != null && held.equals(after.digests().get(path))) continue;
+      var alike = Normalizer.normalize(path, Normalizer.Form.NFC);
+      boolean respelled =
+          Stream.concat(before.digests().keySet().stream(), after.digests().keySet().stream())
+              .anyMatch(other ->
+                  Normalizer.normalize(other, Normalizer.Form.NFC).equalsIgnoreCase(alike));
+      left.add(new LeftAlone(path, respelled ? LeftAlone.RESPELLED : LeftAlone.NOT_COVERED));
+    }
+    return new Replay(before, after, replay.changes(), left);
   }
 
   private static Replay replayBetween(Checkpoint before, Checkpoint after, Iterable<String> paths) {
@@ -1583,12 +1619,17 @@ public final class CheckpointStore {
 
   /// Takes a checkpoint of the site under the next number, with the active store declarations.
   private Checkpoint snapshot(Optional<String> designCells) throws IOException {
+    return snapshot(designCells, List.of());
+  }
+
+  private Checkpoint snapshot(Optional<String> designCells, List<String> scoped)
+      throws IOException {
     var current = state.current();
     return snapshots.take(
         state.next(),
         designCells,
         storePaths,
-        List.of(),
+        scoped,
         current == null ? List.of() : current.dataFiles(),
         Optional.empty());
   }

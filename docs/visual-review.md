@@ -122,6 +122,7 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `agent-asking` | An agent waiting for permission to run a command |
 | `notes` | Notes placed in the world |
 | `review` | Review with no proposal waiting |
+| `review-proposed-protection` | A solve's proposed protection in Review, as text in the pane and as a box in 3D |
 | `plans` | The plan and what it would change |
 | `plan-changes` | The first change of the open plan, in the 3D view |
 | `plan-history` | What was applied to the world |
@@ -178,6 +179,7 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `kit-setting-typed-kind` | A kit setting with a typed file that is no kit, which is not written |
 | `kit-setting-typed-missing` | A kit setting with a typed path where there is no file, which is not written |
 | `kit-setting-list` | The list of kits a kit setting can name, the site's and a locked library's |
+| `kit-setting-used` | A kit opened from the setting that names it, its title saying how many elements use it |
 | `palette` | The command palette |
 | `settings` | Settings |
 | `site-menu` | The context menu of a design file |
@@ -200,7 +202,7 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `trust` | The question a new site asks before its engine runs |
 | `welcome` | The window shown with no site open |
 
-The `overlay-`, `profile-`, `station-` and `kit-setting` scenarios open a copy of the test extension's site on the pinned
+The `overlay-`, `profile-`, `station-`, `kit-setting` and `review-proposed-` scenarios open a copy of the test extension's site on the pinned
 Engine runtime, so they are listed only when `AE_TEST_RUNTIME` names that runtime's directory, as `AGENTS.md`
 describes. Without it a run leaves them out and still exits with 0, so set it when a change touches
 what extensions draw.

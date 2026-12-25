@@ -50,6 +50,9 @@ interface ExtensionHost {
   /// Starts an extension's solve, which supersedes the window's own pending solves.
   Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request);
 
+  /// Starts an extension's survey, which supersedes them as a solve does.
+  Jobs.OwnedJob startSurvey(ExtensionJobs jobs, Jobs.SurveyRequest request);
+
   /// What shows an extension's solve before it starts, and starts the window's own.
   ExtensionJobs.Window solveWindow();
 

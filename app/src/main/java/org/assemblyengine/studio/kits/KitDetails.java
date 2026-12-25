@@ -6,11 +6,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import org.assemblyengine.studio.api.Contributions;
 
-/// What the engine says of a `.aekit` kit beyond its grids: the blocks of its paints, its legend
-/// and where each section stands on its path. The records of [Contributions.Kit] hold none of
-/// these, and a kit of an extension's format has none of them.
+/// What the engine says of a kit beyond its grids: the blocks of its paints, its legend and where
+/// each section stands on its path. The records of [Kit] hold none of these.
 ///
 /// @param paints one for each fill of the kit, in the same order
 /// @param legend the letters in file order
@@ -55,7 +53,7 @@ public record KitDetails(List<Paint> paints, List<Letter> legend, List<Spot> spo
 
   /// The paints of `kit`'s cells that the legend has no letter for, in the order their cells are
   /// met, which is the order the engine serves them in.
-  List<String> unlettered(Contributions.Kit kit) {
+  List<String> unlettered(Kit kit) {
     var used = new LinkedHashSet<String>();
     for (var section : kit.sections())
       for (var cell : section.cells())
@@ -75,7 +73,7 @@ public record KitDetails(List<Paint> paints, List<Letter> legend, List<Spot> spo
 
   /// Whether `this` is what painting `painted` over a kit of `before` leaves: the same paints and
   /// spots, the letters it had, and one more for each paint that needed one.
-  boolean follows(KitDetails before, Contributions.Kit painted) {
+  boolean follows(KitDetails before, Kit painted) {
     int had = before.legend().size();
     if (!paints.equals(before.paints()) || !spots.equals(before.spots())) return false;
     if (legend.size() < had || !legend.subList(0, had).equals(before.legend())) return false;

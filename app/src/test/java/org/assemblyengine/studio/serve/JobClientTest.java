@@ -146,10 +146,10 @@ class JobClientTest {
         MalformedReply.class, failure(client.result(JOB)), "A refused result cannot offer changes");
   }
 
-  // Plants: rejecting the two kinds while reading makes the result malformed, so the report is
-  // lost and nothing names the kind.
+  // Plants: reading either kind as unsupported refuses every survey; skipping an unknown kind
+  // would let the rest of the offer be applied without it.
   @Test
-  void anOfferWithDesignAndDataFilesIsReadAndNamesWhatStudioCannotAccept() throws Exception {
+  void anOfferWithDesignAndDataFilesIsReadAndAnUnknownKindIsRefused() throws Exception {
     var reply =
         new java.util.LinkedHashMap<>(
             Json.object(StubChannel.recorded("job.jsonl", "ae/job/result", Map.of("job", JOB))));
@@ -179,14 +179,23 @@ class JobClientTest {
 
     var edit = get(new JobClient(StubChannel.answering(reply)).result(JOB)).edit().orElseThrow();
 
-    assertEquals(5, edit.changes().size());
+    assertEquals(Optional.empty(), edit.unsupported());
     assertEquals(
-        Optional.of(
-            "Studio can’t accept new data files (dataFile: p1.solution, p2.solution, p3.solution"
-                + " and 1 more) or design file changes (designFile: new road.ae) yet, so it refused"
-                + " the whole result. No files changed."),
-        edit.unsupported());
-    assertEquals(Optional.empty(), get(client.result(JOB)).edit().orElseThrow().unsupported());
+        new WorkspaceEdit.DataFile(
+            "file:///site/.ae/jobs/x/p1",
+            "file:///site/data/p1.solution",
+            "sha256:" + "1".repeat(64)),
+        edit.changes().getFirst());
+    var design = assertInstanceOf(WorkspaceEdit.DesignFile.class, edit.changes().getLast());
+    assertEquals("file:///site/new%20road.ae", design.uri());
+    assertNull(design.version());
+    assertNull(design.fingerprint());
+    assertEquals("road r {}", design.edits().getFirst().newText());
+
+    changes.add(Map.of("kind", "folder", "uri", "file:///site/plots"));
+    reply.put("edit", Map.of("documentChanges", changes));
+    assertInstanceOf(
+        MalformedReply.class, failure(new JobClient(StubChannel.answering(reply)).result(JOB)));
   }
 
   @Test
@@ -198,9 +207,29 @@ class JobClientTest {
     var client = new JobClient(StubChannel.answering(listed));
 
     assertEquals(
-        List.of(new JobClient.Survey("fixture.gate", "ridge")), get(client.offered()).surveys());
+        List.of(new JobClient.Survey("fixture.gate", "ridge", List.of())),
+        get(client.offered()).surveys());
     assertEquals(1, get(client.list()).size());
     assertEquals(List.of(), get(this.client.offered()).surveys());
+  }
+
+  @Test
+  void aSurveysSettingsAreReadWithTheFactsAGivenValueIsHeldTo() throws Exception {
+    var listed =
+        Json.parse(
+            "{\"jobs\":[],\"surveys\":[{\"component\":\"fixture.gate\",\"name\":\"ridge\","
+                + "\"settings\":[{\"name\":\"width\",\"type\":\"INTEGER\",\"presence\":\"required\","
+                + "\"words\":null,\"label\":\"Ridge width\",\"minimum\":1,\"maximum\":9},"
+                + "{\"name\":\"edge\",\"type\":\"CHOICE\",\"presence\":\"optional\","
+                + "\"words\":[\"open\",\"closed\"]}]}]}");
+    var client = new JobClient(StubChannel.answering(listed));
+
+    assertEquals(
+        List.of(
+            new JobClient.Setting("width", "INTEGER", true, List.of(), "Ridge width", 1L, 9L),
+            new JobClient.Setting(
+                "edge", "CHOICE", false, List.of("open", "closed"), "edge", null, null)),
+        get(client.offered()).surveys().getFirst().settings());
   }
 
   @Test

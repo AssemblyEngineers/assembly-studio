@@ -589,6 +589,7 @@ public final class Actions {
     // key; reject puts the checkpoint's files back, discarding work, so it has none.
     addLocal("proposal.review", "Review changes");
     addLocal("proposal.review-files", "Review changed files");
+    addLocal("proposal.open-kit", "Open proposed kits");
     addLocal("proposal.open-conflicting-file", "Open your edits");
     addLocal("proposal.togglePreview", "Switch between Before and Proposed");
     addLocal("proposal.refresh", "Refresh review");

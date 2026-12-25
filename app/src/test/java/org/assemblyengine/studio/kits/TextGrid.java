@@ -48,7 +48,7 @@ final class TextGrid {
     awaitState(() -> opened.kit.reading() != null, "the kit to be read");
     onEdt(() -> {
       opened.editor =
-          KitEditor.of(
+          new KitEditor(
               opened.kit,
               (EngineKits.Grids) opened.kit.reading(),
               file,

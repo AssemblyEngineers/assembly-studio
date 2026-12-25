@@ -3746,6 +3746,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     };
   }
 
+  /// Outlines what a review's design edits add. Studio draws this itself, so it has no module to
+  /// guard and no switch.
+  public Registration showProposedBoxes(Viewport.Overlay snapshot) {
+    return extensionOverlays.register("proposal-boxes", snapshot);
+  }
+
+  /// The boxes a review has up, or null, for tests.
+  public Viewport.Overlay proposedBoxesForTest() {
+    return extensionOverlays.snapshot("proposal-boxes");
+  }
+
   public static final class ProposalSlices {
     private final SliceSource.Extent extent;
     private final SolveSliceChanges changes;

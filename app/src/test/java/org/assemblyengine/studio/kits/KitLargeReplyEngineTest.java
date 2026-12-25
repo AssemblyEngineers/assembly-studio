@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.TestEngine;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
@@ -74,10 +73,8 @@ class KitLargeReplyEngineTest {
     var cells = new ArrayList<>(section.cells());
     cells.set(0, "");
     var painted =
-        new Contributions.Section(
-            section.name(), section.width(), section.height(), section.bay(), cells);
-    return new EngineKits.Grids(
-        new Contributions.Kit(grids.kit().fills(), List.of(painted)), grids.details());
+        new Kit.Section(section.name(), section.width(), section.height(), section.bay(), cells);
+    return new EngineKits.Grids(new Kit(grids.kit().fills(), List.of(painted)), grids.details());
   }
 
   private static String kit(int rows) {

@@ -4,12 +4,16 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
+import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.MouseWheelEvent;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -31,6 +35,7 @@ import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.editor.OffscreenTextArea;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Chip;
+import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.fife.ui.rsyntaxtextarea.AbstractTokenMakerFactory;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -60,6 +65,7 @@ public final class DiffView extends StudioPanel {
   private static final String AE_EXTENSION = ".ae";
   // The lines above and below a change that scrolling to it keeps in view.
   private static final int SCROLL_MARGIN_LINES = 2;
+  private static final int EMBEDDED_ROWS = 12;
 
   static {
     // RSyntaxTextArea finds a token maker by its style name, so the diff's makers are registered
@@ -96,8 +102,14 @@ public final class DiffView extends StudioPanel {
       this.chipKind = chipKind;
     }
 
-    String label(boolean designFile) {
+    /// A proposal has written nothing, so it can't say the file changed.
+    String shortLabel(boolean proposed) {
+      return proposed && this != UNCHANGED ? "Proposed" : compactLabel;
+    }
+
+    String label(boolean designFile, boolean proposed) {
       if (this == UNCHANGED) return compactLabel;
+      if (proposed) return this == ADDED ? "Proposed new file" : shortLabel(true);
       return (designFile ? "Design file " : "File ") + compactLabel.toLowerCase(Locale.ROOT);
     }
   }
@@ -119,6 +131,8 @@ public final class DiffView extends StudioPanel {
   private int currentChange = -1;
   private boolean touched;
   private boolean rebuilding;
+  private boolean within;
+  private boolean proposed;
 
   /// Shows how a file changed.
   ///
@@ -154,6 +168,55 @@ public final class DiffView extends StudioPanel {
     installInput();
 
     setTexts(before, after);
+  }
+
+  /// Says that the text after is only proposed: nothing has written it.
+  public void proposed() {
+    proposed = true;
+    area.getAccessibleContext().setAccessibleName("Proposed changes to " + fileName);
+    showSummary();
+  }
+
+  /// For a view inside a page that scrolls. The view is as tall as its text up to a dozen rows, the
+  /// wheel goes on to the page once the view can go no further, Tab leaves the text, and focus
+  /// brings the view into the page's sight.
+  public void scrollWithin() {
+    within = true;
+    scroll.addMouseWheelListener(this::passToPage);
+    area.setFocusTraversalKeys(
+        KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, Set.of(KeyStroke.getKeyStroke("TAB")));
+    area.setFocusTraversalKeys(
+        KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, Set.of(KeyStroke.getKeyStroke("shift TAB")));
+    area.addFocusListener(
+        new FocusAdapter() {
+          @Override
+          public void focusGained(FocusEvent event) {
+            scrollRectToVisible(new Rectangle(getSize()));
+          }
+        });
+  }
+
+  private void passToPage(MouseWheelEvent event) {
+    var bar = scroll.getVerticalScrollBar();
+    boolean done =
+        !bar.isVisible()
+            || (event.getPreciseWheelRotation() < 0
+                ? bar.getValue() <= bar.getMinimum()
+                : bar.getValue() + bar.getVisibleAmount() >= bar.getMaximum());
+    var page = SwingUtilities.getAncestorOfClass(JScrollPane.class, this);
+    if (done && !event.isShiftDown() && page != null)
+      page.dispatchEvent(SwingUtilities.convertMouseEvent(scroll, event, page));
+  }
+
+  @Override
+  public Dimension getPreferredSize() {
+    var size = super.getPreferredSize();
+    if (!within) return size;
+    int text =
+        header.getPreferredSize().height
+            + area.getPreferredSize().height
+            + scroll.getHorizontalScrollBar().getPreferredSize().height;
+    return new Dimension(0, Math.min(text, EMBEDDED_ROWS * ListRows.height()));
   }
 
   /// Shows a different pair of texts for the same file, with every fold closed again.
@@ -487,17 +550,21 @@ public final class DiffView extends StudioPanel {
     }
     gutter.setDigits(Integer.toString(widest).length());
     restyle();
-    header.setSummary(
-        new Chip(state.label(designFile), state.chipKind),
-        state.compactLabel,
-        diff.added(),
-        diff.removed());
+    showSummary();
     updatePosition();
     if (anchorRow < 0) {
       viewport.reset();
     } else if (oldItem instanceof FoldItem fold) {
       viewport.foldExpanded(oldLine, fold.fold().size());
     }
+  }
+
+  private void showSummary() {
+    header.setSummary(
+        new Chip(state.label(designFile, proposed), state.chipKind),
+        state.shortLabel(proposed),
+        diff.added(),
+        diff.removed());
   }
 
   private void append(StringBuilder text, Item item, String line) {

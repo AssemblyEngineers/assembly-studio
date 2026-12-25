@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
@@ -30,7 +29,7 @@ final class KitStates {
   /// @param painted whether cells have been painted since, so no text holds `grids` yet
   /// @param section which section of `grids` to ask about
   record Question(String original, boolean painted, EngineKits.Grids grids, int section) {
-    private Contributions.Section shown() {
+    private Kit.Section shown() {
       return grids.kit().sections().get(section);
     }
 

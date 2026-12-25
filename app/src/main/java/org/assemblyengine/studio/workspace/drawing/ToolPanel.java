@@ -69,9 +69,13 @@ public final class ToolPanel {
   private Consumer<Runnable> afterPreviewChanges = Runnable::run;
   private BooleanSupplier externalJobs = () -> false;
   private BooleanSupplier externalJobWaits = () -> false;
+  private BooleanSupplier externalSurveyWaits = () -> false;
   private Supplier<String> externalJobName = () -> null;
+  private BooleanSupplier externalSurvey = () -> false;
+  private final SurveyBoxDrawing surveyBox;
   private static final String TOOL_JOB_RUNNING = "A tool job is running.";
   private static final String CANCEL_SOLVE = "Cancel solve";
+  public static final String CANCEL_SURVEY = "Cancel survey";
   private final DrawingKeys keys;
   private Runnable cancelExternalJobs = () -> {};
   private final GestureEditors gestures;
@@ -193,6 +197,12 @@ public final class ToolPanel {
               }
             });
     catalog.refresh();
+    surveyBox = new SurveyBoxDrawing(this);
+  }
+
+  /// Where a module's survey has its box drawn.
+  public SurveyBoxDrawing surveyBox() {
+    return surveyBox;
   }
 
   private void toolConnectionChanged() {
@@ -571,10 +581,16 @@ public final class ToolPanel {
     layer.drawingInputChanged();
   }
 
+  /// Says whether the module job is a survey, which the control that stops it names.
+  public void externalSurvey(BooleanSupplier survey) {
+    externalSurvey = survey;
+  }
+
   /// A queued solve blocks tools while the toolbar's run widget reports its pending status.
-  public void externalJobWaits(BooleanSupplier waiting) {
+  public void externalJobWaits(BooleanSupplier waiting, BooleanSupplier survey) {
     externalJobWaits = waiting;
-    layer.externalJobWaits(waiting);
+    externalSurveyWaits = survey;
+    layer.externalJobWaits(waiting, survey);
   }
 
   /// Only a started module job can be stopped from the drawing controls.
@@ -583,9 +599,9 @@ public final class ToolPanel {
   }
 
   private String externalJobReason() {
-    return externalJobWaits.getAsBoolean()
-        ? ToolLayer.SOLVE_WAITS
-        : ToolLayer.externalJobRunning(externalJobName.get());
+    if (!externalJobWaits.getAsBoolean())
+      return ToolLayer.externalJobRunning(externalJobName.get());
+    return externalSurveyWaits.getAsBoolean() ? ToolLayer.SURVEY_WAITS : ToolLayer.SOLVE_WAITS;
   }
 
   /// The strip names the running solve, as the Inspector does, and stops it with Cancel solve.
@@ -596,7 +612,7 @@ public final class ToolPanel {
         ToolLayer.externalJobRunning(externalJobName.get()),
         null,
         "tools.cancel-job",
-        CANCEL_SOLVE);
+        externalSurvey.getAsBoolean() ? CANCEL_SURVEY : CANCEL_SOLVE);
   }
 
   private void registerRecoveryActions() {
@@ -1134,7 +1150,9 @@ public final class ToolPanel {
     if (externalJobRunning()) return null;
     // The run widget owns cancellation while a solve is waiting to start.
     if (externalJobWaits.getAsBoolean())
-      return "The solve hasn’t started. Cancel solve stops it while it waits.";
+      return externalSurveyWaits.getAsBoolean()
+          ? "The survey hasn’t started. Cancel survey stops it while it waits."
+          : "The solve hasn’t started. Cancel solve stops it while it waits.";
     return session.unavailableReason("cancel-job");
   }
 

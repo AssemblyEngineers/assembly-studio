@@ -171,6 +171,7 @@ import org.assemblyengine.studio.workspace.findings.FindingNavigation;
 import org.assemblyengine.studio.workspace.findings.InlineFindings;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.ElementKits;
 import org.assemblyengine.studio.workspace.inspector.SiteDataFiles;
 import org.assemblyengine.studio.workspace.plan.ArtifactBrowser;
 import org.assemblyengine.studio.workspace.plan.CommandTargetCapture;
@@ -301,6 +302,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final WorkspaceExtensions extensions;
   private Consumer<List<Path>> siteFilesHeard = paths -> {};
   private KitPanes kitPanes;
+  private ElementKits elementKits;
+  private KitSaveNotice kitSaves;
   // Counts the findings asked for, so a kit finding still being read gives way to a later one.
   private long findingsAsked;
   private final ExtensionHost extensionHost = new HostedExtensions();
@@ -1192,6 +1195,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // An initial caret follows the same path as later source navigation.
     linkSelection();
     openAndObserveEditorFiles();
+    observeKitSaves();
     var stopServerUpdates = lsp.onChange(this::serverChanged);
     var stopEngineUpdates = engines.onChange(this::engineChanged);
     return () -> {
@@ -1200,9 +1204,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     };
   }
 
+  private void observeKitSaves() {
+    kitSaves =
+        new KitSaveNotice(
+            lsp,
+            elementKits(),
+            status,
+            editor::unsavedKit,
+            () -> MenuBars.dispatch(this, KitSaveNotice.SOLVE));
+    editor.onKitSaved(kitSaves::saved);
+  }
+
+  private ElementKits elementKits() {
+    if (elementKits == null) elementKits = new ElementKits(lsp, site.root());
+    return elementKits;
+  }
+
   private void bindCommands() {
     var text = new EditorCommands(editor, editor.textCommands(), lsp, site.isDemo());
-    text.bind(commands, documents, () -> kitPanes);
+    text.bind(commands, documents);
     bindFiles(text);
     bindEditing();
     bindNavigation();
@@ -1226,15 +1246,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private DocumentActions createDocumentActions(
       WorkspacePrompts prompts, Consumer<Runnable> reloadAfterSave) {
     return new DocumentActions(
-        site.root(),
-        editor,
-        dialogs,
-        problems,
-        status,
-        this::run,
-        prompts,
-        reloadAfterSave,
-        () -> kitPanes);
+        site.root(), editor, dialogs, problems, status, this::run, prompts, reloadAfterSave);
   }
 
   private WorkspaceClosing createClosing() {
@@ -1809,7 +1821,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           .terrain(() -> localScene.streamer().map(TileStreamer::meshes).orElseGet(List::of));
     }
     tools.externalJobs(extensions::busy, extensions::activeJob, extensions::cancelRunning);
-    tools.externalJobWaits(() -> siteCommands.solveAvailability().waitingForCheck());
+    tools.externalSurvey(extensions::surveying);
+    tools.externalJobWaits(
+        () -> siteCommands.solveAvailability().waitingForCheck(),
+        () -> siteCommands.solveAvailability().surveyWaitingForCheck());
     tools.activeFile(() -> drawingFile.enginePath(editor.currentFile()));
   }
 
@@ -2430,6 +2445,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     syncNeedsSolve();
     messages.refresh();
     fillStatus();
+    kitSaves.languageChanged();
+    if (kitPanes != null) kitPanes.elementsChanged();
     // A fetch's status line says whether the site uses the snapshot it saved.
     forms.local().refreshFetchSummary();
     proposals.languageChanged();
@@ -2600,6 +2617,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       dock.showPane("camera");
       returnToDesign();
       view3d.revealProposalOverlay(slices);
+    }
+
+    @Override
+    public Registration showProposedBoxes(Viewport.Overlay overlay) {
+      return view3d.showProposedBoxes(overlay);
+    }
+
+    @Override
+    public Registration showProposedKit(Path staged, Path destination, String text) {
+      return disposed ? () -> {} : kitPanes().openProposed(staged, destination, text);
     }
 
     @Override
@@ -3619,6 +3646,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "proposal.undo-accept" -> {
         return proposals == null ? action.name() : proposals.acceptUndoName();
       }
+      case "solve.cancel" -> {
+        return siteCommands.solveAvailability().surveyWaitingForCheck()
+            ? ToolPanel.CANCEL_SURVEY
+            : action.name();
+      }
       case "view.show-new-elements" -> {
         return view3d == null ? action.name() : view3d.showNewElementsName();
       }
@@ -3881,7 +3913,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private String switchKitViewReason() {
-    if (kitPanes != null && kitPanes.keysOnExtensionKit()) return "This kit has no text to show.";
+    if (kitPanes != null && kitPanes.keysWithoutText()) return "This kit has no text to show.";
     var shown = kitPanes != null && (kitPanes.keysOnGridSide() || kitPanes.shownView() != null);
     return shown || isSiteKit(editor.currentFile()) ? null : "Open a kit first.";
   }
@@ -4167,8 +4199,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         mutationRuns.active(site.root()),
         mutationRuns.awaitingHandoff(site.root()),
         proposals.solveAcceptanceDeferred(),
-        editor.isBusy() || editor.writes().pending() || proposals.changingFiles(),
-        kitPanes != null && kitPanes.saving());
+        editor.isBusy() || editor.writes().pending() || proposals.changingFiles());
   }
 
   /// What holds the site when it can't close. It keeps nothing, so each use reads the runs afresh.
@@ -4186,10 +4217,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Opens the local command that owns the site when quit is unavailable.
   public boolean showBlockingLocalRun() {
     return worldCloseBlock().showLocalRun();
-  }
-
-  static DialogScaffold unsavedKitChoice(String message, IntConsumer choose) {
-    return DocumentDialogs.unsavedKitChoice(message, choose);
   }
 
   static DialogScaffold unsavedChoice(String message, String saveLabel, IntConsumer choose) {
@@ -4466,7 +4493,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return kitPanes == null ? null : kitPanes.keysOnEmptyKit();
   }
 
-  /// The open kit panes, made on first use so a site whose extensions offer no kit has none.
+  /// The open kit panes, made on first use so a site where no kit is opened has none.
   KitPanes kitPanes() {
     if (kitPanes == null) kitPanes = new KitPanes(kitPlaces(), site.root());
     return kitPanes;
@@ -4481,7 +4508,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         view3d::extensionProfile,
         panes,
         dock,
-        this::kitPanes,
         this::toolCommand,
         problems::report);
   }
@@ -4493,13 +4519,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this,
         this,
         this::refreshExtensionAvailability,
-        documents::decideConflict,
-        dialogs::askUnsavedKit,
         lsp,
         new KitTabs(editor, documents, dock),
         worldScene,
         () -> inputs == null ? null : inputs.blockListFile(),
-        kitCommands);
+        kitCommands,
+        elementKits());
   }
 
   private record KitTabs(EditorPanel editor, DocumentActions documents, DockHost dock)
@@ -4673,6 +4698,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
+    public Jobs.OwnedJob startSurvey(ExtensionJobs jobs, Jobs.SurveyRequest request) {
+      var started = jobs.startSurvey(request);
+      solves.cancelPending();
+      return started;
+    }
+
+    @Override
     public ExtensionJobs.Window solveWindow() {
       return new ExtensionJobs.Window() {
         @Override
@@ -4692,6 +4724,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             Runnable cancel,
             BooleanSupplier typed) {
           return solvePreview.ask(() -> solveContent(solve.get()), start, cancel, typed);
+        }
+
+        @Override
+        public Runnable askSurvey(
+            Supplier<ExtensionJobs.Survey> survey,
+            Runnable start,
+            Runnable cancel,
+            BooleanSupplier typed) {
+          return solvePreview.ask(() -> SolveContent.survey(survey.get()), start, cancel, typed);
+        }
+
+        @Override
+        public Runnable drawBox(String title, Consumer<Jobs.Box> drawn, Runnable abandoned) {
+          return tools.surveyBox().draw(title, drawn, abandoned);
         }
 
         @Override

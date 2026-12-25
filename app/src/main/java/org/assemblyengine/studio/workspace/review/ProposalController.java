@@ -10,6 +10,7 @@ import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -50,6 +51,8 @@ import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Proposal.RedoKeep;
 import org.assemblyengine.studio.proposal.ProposalView;
 import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.proposal.SolverAcceptance;
+import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
@@ -103,6 +106,7 @@ public final class ProposalController
   public static final String REVIEW = "proposal.review";
   static final String REFRESH = "proposal.refresh";
   static final String REVIEW_FILES = "proposal.review-files";
+  static final String OPEN_KIT = "proposal.open-kit";
   static final String RESUME_COMPARISON = "Resume comparison";
   public static final String ACCEPT = "proposal.accept";
 
@@ -171,6 +175,18 @@ public final class ProposalController
   static final String SET_CHANGED = "The design changed after these solves. Solve again.";
   static final String DESIGN_CHANGED = "The design changed after this solve. Solve again.";
   static final String SOLVE_UNAVAILABLE = "This solve is no longer available. Solve again.";
+
+  static String unavailable(SolveReviews.Single review) {
+    return review.survey()
+        ? "This survey is no longer available. Run the survey again."
+        : SOLVE_UNAVAILABLE;
+  }
+
+  static String designChanged(SolveReviews.Single review) {
+    return review.survey()
+        ? "The design changed after this survey. Run the survey again."
+        : DESIGN_CHANGED;
+  }
 
   private final SolveReviews solves = new SolveReviews();
   private final SolveResults results;
@@ -448,6 +464,12 @@ public final class ProposalController
     previews.started(id, component, lsp.connectionGeneration(), binding);
   }
 
+  /// Records a survey's job, so that its result can be reviewed.
+  public void surveyStarted(String id, String component, String survey) {
+    solveStarted();
+    previews.surveyStarted(id, component, lsp.connectionGeneration(), survey);
+  }
+
   public void solveStarted() {
     solveView.clearAccepted();
   }
@@ -583,6 +605,8 @@ public final class ProposalController
       return solveAcceptanceDeferred() ? null : "No solve is waiting to be accepted.";
     var general = generalReason(id);
     if (general != null) return general;
+    if (id.equals(OPEN_KIT))
+      return proposedKits().isEmpty() ? "No review on screen proposes a kit." : null;
     if (solves.batch() != null)
       return switch (id) {
         case REJECT, REVIEW -> null;
@@ -593,6 +617,38 @@ public final class ProposalController
         default -> "Accept or reject the open solves first.";
       };
     return proposalReason(id);
+  }
+
+  /// The kit files the review on screen would add. Only a survey's result has data files.
+  private List<SolverOffer.Artifact> proposedKits() {
+    var review = solves.single();
+    if (review == null) return List.of();
+    return review.offer().data().stream()
+        .filter(file -> file.to().toString().endsWith(".aekit"))
+        .toList();
+  }
+
+  /// Opens the proposed kit that accepting would write at `destination`, or all of them when null.
+  private void openProposedKits(Path destination) {
+    var review = solves.single();
+    var chosen =
+        proposedKits().stream()
+            .filter(file -> destination == null || file.to().equals(destination))
+            .toList();
+    steps.background(
+        () -> {
+          var acceptance = new SolverAcceptance(results.site());
+          var texts = new ArrayList<String>();
+          for (var file : chosen) texts.add(acceptance.proposedText(file));
+          return texts;
+        },
+        texts -> {
+          if (solves.single() != review) return;
+          for (int i = 0; i < chosen.size(); i++)
+            solveView.showKit(chosen.get(i).from(), chosen.get(i).to(), texts.get(i));
+        },
+        failure ->
+            status.message("Studio couldn’t open the proposed kit. " + failure.getMessage()));
   }
 
   /// The pane offers a way to close a file only when that is what blocks acceptance.
@@ -1066,6 +1122,11 @@ public final class ProposalController
       restores.recover(this::recoveryRestored);
       return;
     }
+    // Opening a kit decides nothing, whichever review it is from.
+    if (id.equals(OPEN_KIT)) {
+      openProposedKits(null);
+      return;
+    }
     if (id.equals(ACCEPT)
         || id.equals(REJECT)
         || id.equals("proposal.accept-file")
@@ -1302,7 +1363,12 @@ public final class ProposalController
     var fetched = prepared.fetched();
     var review = fetched.store();
     solveView.clearAccepted();
-    solves.show(review);
+    solves.show(review, () -> putOnScreen(prepared, data), this::takeDownUnshown);
+  }
+
+  private void putOnScreen(SolveResults.PreviewResult prepared, JobPreviews.Data data) {
+    var fetched = prepared.fetched();
+    var review = fetched.store();
     scene.clear();
     steps.retireRefresh();
     var preview = solveView.attachPreview(review, data, prepared.preview());
@@ -1311,12 +1377,20 @@ public final class ProposalController
         fetched.report(),
         review.offer(),
         review.files(),
+        review.designs(),
         preview,
         prepared.previewFailed());
     noteDesignChangedAfterSolve();
     if (open.closed() || solves.single() != review) return;
     reviewReturn.showReview(true);
+    solveView.showProposed(review.designs());
     reviewNavigation.reveal(() -> solveView.reveal(review));
+    open.changed();
+  }
+
+  private void takeDownUnshown() {
+    open.end();
+    status.message(SolveReviews.UNSHOWN);
     open.changed();
   }
 
@@ -1410,6 +1484,7 @@ public final class ProposalController
     if (review == null
         || steps.changingFiles()
         || solveAcceptanceDeferred()
+        || review.survey()
         || !review.designChanged(editor.openVersion(review.offer().design()))) return;
     pane.solveOutOfDate(DESIGN_CHANGED);
     if (solves.needsRerun()) return;
@@ -2012,7 +2087,9 @@ public final class ProposalController
         staleRun.noteChanged();
         noteDesignChangedAfterSolve();
         status.message(
-            redo ? "Solve accepted again." : "Solve undone. The earlier files are back in place.");
+            redo
+                ? ProposalHistory.accepted(decision) + " accepted again."
+                : ProposalHistory.undone(decision));
       } else if (redo) {
         closeReview();
         sayKept(decision);
@@ -2094,8 +2171,10 @@ public final class ProposalController
 
   /// Makes the review again from the files and design cells as they are now, off the event thread.
   /// A read of the agent's saved files that failed is asked again, possibly of a different engine.
+  /// A solve under review, one or a set, is not compared: it has no checkpoint proposal to compare.
+
   void refresh() {
-    if (open.closed() || solves.single() != null) return;
+    if (open.closed() || solves.open()) return;
     if (!isOpen()) {
       if (review() != null) closeReview();
       return;
@@ -2163,6 +2242,16 @@ public final class ProposalController
   // ---- what the pane's rows do ----
 
   private final class PaneHost implements ReviewPane.Host {
+    @Override
+    public String openText(Path file) {
+      return editor.openDesignText(file).orElse(null);
+    }
+
+    @Override
+    public void openProposedKit(Path file) {
+      openProposedKits(file);
+    }
+
     @Override
     public String setAcceptNotice() {
       var block = acceptBlock();

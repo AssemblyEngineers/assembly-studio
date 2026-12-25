@@ -35,6 +35,8 @@ record CaptureScenario(
     /// The extension site with `test_deck` elements that take its library's kit, a kit of the site,
     /// a kit with findings and a kit that isn't there.
     KIT_SETTINGS,
+    /// The extension site with a `test_link` element whose solve asks for a protection.
+    LINK,
     /// A local site on flat ground with a run of cells 200 blocks long buried under it, open on the
     /// pinned Engine runtime that `AE_TEST_RUNTIME` names.
     TUNNEL,

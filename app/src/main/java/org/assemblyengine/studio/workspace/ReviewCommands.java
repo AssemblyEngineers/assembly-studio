@@ -43,6 +43,7 @@ final class ReviewCommands {
         "job.preview-result",
         "proposal.review",
         "proposal.review-files",
+        "proposal.open-kit",
         "proposal.open-conflicting-file",
         "proposal.refresh",
         "proposal.accept",

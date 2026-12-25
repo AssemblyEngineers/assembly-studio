@@ -5,25 +5,37 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.Target;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -81,6 +93,95 @@ class RealProposalTest {
       assertEquals(original, Files.readString(piece, StandardCharsets.UTF_8));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  // Plants: a protection the solver asks for is left out of the review, or of what accepting
+  // writes, or Undo Accept puts back only the solved file.
+  @Test
+  void aSolvesProtectionIsShownAndAcceptedWithItsSolvedFile() throws Exception {
+    var fixture = copyPieceSite();
+    var links = fixture.root().resolve("links.ae");
+    var solved = fixture.root().resolve("data/solved/a.solution");
+    var original = "test_link a {\n  guard = { min = [10, 4, 2] max = [14, 6, 5] }\n}\n";
+    Files.writeString(links, original);
+    var local = DemoSite.openLocal(fixture.root());
+    var session = (LanguageServerSession) local.lsp();
+    var view = openWorkspace(local);
+    try {
+      connectAndLower(session, fixture);
+      awaitState(() -> proposals(view.proposals()).proposal() != null, "the proposal", 90);
+      var job = link(view, session);
+      awaitState(() -> view.unavailableReason("job.preview-result") == null, "the preview", 90);
+      SwingUtilities.invokeAndWait(() -> {
+        proposals(view.proposals()).jobChoiceForTest(suggested -> Optional.of(job));
+        view.run("job.preview-result");
+      });
+      awaitState(() -> view.unavailableReason("proposal.accept") == null, "the solve review", 90);
+
+      var shown = onEdt(() -> designTexts(proposals(view.proposals()).pane().component()));
+      assertTrue(shown.contains("protection a_guard {"), shown);
+      assertTrue(shown.contains("allows = [a]"), shown);
+      var boxes = onEdt(() -> view.view3dPane().proposedBoxesForTest());
+      var outline = (Viewport.Outline) boxes.primitives().getFirst();
+      assertEquals(new Workspace.Point(10, 4, 2), outline.minimum());
+      assertEquals(new Workspace.Point(15, 7, 6), outline.maximum());
+      assertEquals(original, Files.readString(links), "a review writes nothing");
+      assertFalse(Files.exists(solved));
+
+      SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
+      awaitState(
+          () -> Files.exists(solved) && view.unavailableReason("proposal.undo-accept") == null,
+          "the accept",
+          90);
+      var accepted = Files.readString(links);
+      assertTrue(accepted.startsWith(original), "the protection is added after the link");
+      assertTrue(accepted.contains("protection a_guard {"), accepted);
+      assertNull(onEdt(() -> view.view3dPane().proposedBoxesForTest()), "the review ended");
+
+      SwingUtilities.invokeAndWait(() -> view.run("proposal.undo-accept"));
+      awaitState(() -> !Files.exists(solved) && read(links).equals(original), "the undo", 90);
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  /// Solves link `a` with a job on `ae serve`, and waits for it to end.
+  private static String link(WorkspaceView view, LanguageServerSession session) throws Exception {
+    var jobs = new JobClient(ServeChannel.over(session));
+    var target = new Target("links.ae", new WorkspaceEdit.Position(0, 0), Optional.empty());
+    var started = jobs.startForReview("fixture.test", "link", target).get(120, TimeUnit.SECONDS);
+    var job = started.started().job();
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().jobStarted(job, "fixture.test", started.binding()));
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+    while (true) {
+      try {
+        jobs.result(job).get(30, TimeUnit.SECONDS);
+        return job;
+      } catch (ExecutionException running) {
+        if (System.nanoTime() > deadline) throw running;
+        Thread.sleep(50);
+      }
+    }
+  }
+
+  /// The text each design comparison of the review shows as the proposed file.
+  private static String designTexts(Component root) {
+    var text = new StringBuilder();
+    if (root instanceof DiffView diff)
+      for (var row : diff.diff().rows())
+        if (row.afterNumber() > 0) text.append(row.text()).append('\n');
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) text.append(designTexts(child));
+    return text.toString();
+  }
+
+  private static String read(Path file) {
+    try {
+      return Files.readString(file);
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
     }
   }
 

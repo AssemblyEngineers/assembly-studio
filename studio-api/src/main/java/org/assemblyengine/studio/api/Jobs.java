@@ -7,9 +7,11 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
-/// Runs published solvers of this module's component through Studio. Studio disables drawing tools
-/// while a job owns the site and requests cancellation when the context closes.
+/// Runs published solvers and surveys of this module's component through Studio. Studio disables
+/// drawing tools while a job owns the site, except while the builder draws a survey's box, and
+/// requests cancellation when the context closes.
 public interface Jobs {
   /// Saves open, modified design files before asking the engine to start. A save failure prevents
   /// the solver from starting and appears in the update. Files already saved stay saved.
@@ -20,6 +22,23 @@ public interface Jobs {
   /// @throws IllegalStateException if this service is closed, a solve is already in progress, or
   ///   the request is refused locally, for example when the engine is unavailable
   OwnedJob start(Request request);
+
+  /// Starts a survey, which reads a box of the world and proposes new data files and elements. Call
+  /// it on the EDT. Studio checks that the component offers the survey and that the settings are
+  /// ones it declares, then has the builder draw the box or takes the selection's bounds. From
+  /// there it goes on as a solve does: it shows what will run and waits for the builder, unless
+  /// they turned the preview off, saves changed design files and starts. A proposal opens in
+  /// Studio's review, and nothing in the site changes until the builder accepts it. A survey that
+  /// Studio can't run ends `failed` with the reason as its message.
+  ///
+  /// @param request the survey, its box, its settings and the file for its elements
+  /// @return a handle for this request, including while it waits for the box or to start
+  /// @throws IllegalStateException if this service is closed, a job is already in progress, the
+  ///   selection has no place in the world, or the engine is unavailable
+  /// @throws UnsupportedOperationException if the host can't run surveys
+  default OwnedJob startSurvey(SurveyRequest request) {
+    throw new UnsupportedOperationException("This host can’t run surveys.");
+  }
 
   /// Asks Studio to solve everything out of date, as its own command does. Studio chooses the
   /// elements and their order and opens the results in its review, so the module gets no handle to
@@ -68,8 +87,14 @@ public interface Jobs {
     /// @param arguments the target entries described by [Request]
     /// @param stopReasonsForBuilders whether the first sentence of each stop is builder-facing
     /// @throws NullPointerException if the map, a key or a value is null
+    /// @throws IllegalArgumentException if the name, a key or a value is not valid Unicode
     public Request {
       arguments = Map.copyOf(arguments);
+      requireUnicode(jobId);
+      arguments.forEach((key, value) -> {
+        requireUnicode(key);
+        requireUnicode(value);
+      });
     }
 
     /// Creates a request whose solver wording stays in Details.
@@ -101,6 +126,77 @@ public interface Jobs {
     public static Request forElement(String jobId, String element, boolean stopReasonsForBuilders) {
       if (element.isBlank()) throw new IllegalArgumentException("An element name is required.");
       return new Request(jobId, Map.of("element", element), stopReasonsForBuilders);
+    }
+  }
+
+  /// Half of a surrogate pair cannot be written as UTF-8, and the engine answers nothing to a
+  /// request that holds one, so its job would never end.
+  private static void requireUnicode(String text) {
+    if (text.codePoints().anyMatch(c -> Character.getType(c) == Character.SURROGATE))
+      throw new IllegalArgumentException("A job takes only text that is valid Unicode.");
+  }
+
+  /// Where a survey reads the world.
+  enum SurveyArea {
+    /// The builder draws a box with the drawing tools' box gesture, by pointer or by typing its
+    /// corners. Closing the drawing cancels the survey.
+    DRAWN_BOX,
+    /// One box around everything selected, as it stands when the survey is asked for.
+    SELECTION
+  }
+
+  /// Identifies a survey of this module's component and what to run it with.
+  ///
+  /// @param jobId the published survey name in this component, matching `[a-z][a-z0-9_]*`
+  /// @param area where the box comes from
+  /// @param settings immutable copy of the value of each setting that is given, by its name: an
+  ///   integer in decimal, an exact number as a whole number or a fraction in lowest terms such as
+  ///   `3/2`, and a choice's word, a resource id or a name as it is written
+  /// @param path the design file for new elements, relative to the site and ending in `.ae`: one
+  ///   the site has, or a new one. `site.ae`, files under `data/` and hidden folders are refused.
+  record SurveyRequest(String jobId, SurveyArea area, Map<String, String> settings, String path) {
+    private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]*");
+
+    /// The most settings a survey declares.
+    private static final int MAX_SETTINGS = 32;
+
+    /// Checks the request's form. Whether the survey exists and declares these settings is checked
+    /// when it starts.
+    ///
+    /// @throws NullPointerException if a part, a setting's name or its value is null
+    /// @throws IllegalArgumentException if a name, a value or the path is not of the form above or
+    ///   not valid Unicode, or there are more than 32 settings
+    public SurveyRequest {
+      Objects.requireNonNull(area);
+      settings = Map.copyOf(settings);
+      if (!NAME.matcher(jobId).matches())
+        throw new IllegalArgumentException("jobId must name a published survey.");
+      if (settings.size() > MAX_SETTINGS)
+        throw new IllegalArgumentException("A survey takes at most 32 settings.");
+      settings.forEach((name, value) -> {
+        if (!NAME.matcher(name).matches() || value.isEmpty())
+          throw new IllegalArgumentException("A setting needs a name and a value: " + name + ".");
+        requireUnicode(value);
+      });
+      requireUnicode(path);
+      if (!designFile(path))
+        throw new IllegalArgumentException(
+            "path must be a site-relative design file for new elements, other than site.ae.");
+    }
+
+    private static boolean designFile(String path) {
+      if (!path.endsWith(".ae")
+          || path.equals("site.ae")
+          || path.indexOf('\\') >= 0
+          || path.indexOf(':') >= 0
+          || path.chars().anyMatch(Character::isISOControl)) return false;
+      var segments = path.split("/", -1);
+      for (int i = 0; i < segments.length; i++) {
+        var segment = segments[i];
+        if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) return false;
+        if (i < segments.length - 1 && segment.startsWith(".")) return false;
+      }
+      return segments.length == 1 || !segments[0].equalsIgnoreCase("data");
     }
   }
 
@@ -230,7 +326,7 @@ public interface Jobs {
     }
   }
 
-  /// Read access to the proposed solved file in this job's undecided result.
+  /// Read access to the files this job's undecided result proposes.
   interface ProposedData {
     /// Reads the whole proposed file, including the solved envelope, on a background thread. Studio
     /// checks that the file still matches the engine's offer.
@@ -239,8 +335,33 @@ public interface Jobs {
     /// @return the complete file as a new byte array
     /// @throws IllegalArgumentException if the limit is negative
     /// @throws IllegalStateException if called on the EDT or the proposal is no longer pending
-    /// @throws Exception if the file is too large, changed or unavailable
+    /// @throws Exception if the file is too large, changed or unavailable, or the result is a
+    ///   survey's, which has no solved file
     byte[] read(int maxBytes) throws Exception;
+
+    /// The data files a survey proposes. Read it on a background thread. The design files a survey
+    /// changes are shown by the review alone.
+    ///
+    /// @return their site paths in the engine's order, or an empty list for a solve
+    /// @throws IllegalStateException if called on the EDT or the proposal is no longer pending
+    /// @throws Exception if the offer can't be read
+    default List<String> files() throws Exception {
+      return List.of();
+    }
+
+    /// Reads the whole of one proposed data file on a background thread. Studio checks that the
+    /// file still matches the engine's offer.
+    ///
+    /// @param file one of [#files()]
+    /// @param maxBytes the inclusive byte limit
+    /// @return the complete file as a new byte array
+    /// @throws IllegalArgumentException if the limit is negative or the result proposes no such
+    ///   file
+    /// @throws IllegalStateException if called on the EDT or the proposal is no longer pending
+    /// @throws Exception if the file is too large, changed or unavailable
+    default byte[] read(String file, int maxBytes) throws Exception {
+      throw new IllegalArgumentException("This result proposes no file at " + file + ".");
+    }
 
     /// Recheck on the EDT after a background read, before displaying the result.
     ///
@@ -275,9 +396,18 @@ public interface Jobs {
     /// after the handle closes.
     Update current();
 
+    /// The box a survey reads, for a preview to draw on. It is known once the builder has drawn it,
+    /// or from the start for the selection's bounds, and stays known after the job ends. Call on
+    /// the EDT.
+    ///
+    /// @return the inclusive cell bounds, or empty for a solve and while the box is not known
+    default Optional<Box> surveyedBox() {
+      return Optional.empty();
+    }
+
     /// Read this from the terminal update to supply a preview before Studio opens Review.
     ///
-    /// @return read access to the proposed solved file while its result is undecided, or empty
+    /// @return read access to the proposed files while the result is undecided, or empty
     default Optional<ProposedData> proposedData() {
       return Optional.empty();
     }

@@ -23,12 +23,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import javax.swing.AbstractButton;
+import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPopupMenu;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
@@ -82,6 +84,7 @@ final class CaptureScenarios {
     kitSettings();
     seeThrough();
     profilePanel();
+    proposedEdits();
     kits();
     solves();
     refusedApplies();
@@ -429,6 +432,21 @@ final class CaptureScenarios {
           Files.delete(stage.folder().resolve("sites/test-extension/data/kits/gone.aekit"));
           awaitSaid(stage, "gone_deck", "No file");
         });
+    add(
+        "kit-setting-used",
+        "A kit opened from the setting that names it, its title saying how many elements use it",
+        SiteKind.KIT_SETTINGS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          selectDeck(stage, "yard_deck");
+          stage.await(
+              "the button that opens the kit",
+              () -> stage.named(AbstractButton.class, "open-field-kit") != null);
+          stage.edt(() -> stage.named(AbstractButton.class, "open-field-kit").doClick(0));
+          stage.await(
+              "the title's count",
+              () -> tabTitled(stage.frame().getRootPane(), "Kit yard.aekit · 1 element"));
+        });
     typedKit(
         "kit-setting-typed-kind",
         "A kit setting with a typed file that is no kit, which is not written",
@@ -463,6 +481,14 @@ final class CaptureScenarios {
   }
 
   private static final String BUTTON = "choose-field-kit";
+
+  /// Whether a tab in `root` has this title.
+  private static boolean tabTitled(Container root, String title) {
+    if (root instanceof JTabbedPane tabs && tabs.indexOfTab(title) >= 0) return true;
+    for (var child : root.getComponents())
+      if (child instanceof Container nested && tabTitled(nested, title)) return true;
+    return false;
+  }
 
   /// Whether the list holds rows, and the engine has named the kit of every file among them.
   private static boolean named(JList<?> list) {
@@ -726,6 +752,36 @@ final class CaptureScenarios {
     stage.run("scene.see-through-selection");
     stage.await("the world to load", () -> !available(stage, "scene.cancel-loading"));
     stage.await("the element's cells", () -> PreviewReadiness.seesElement(pane));
+  }
+
+  /// The review of a solve that edits the design.
+  private void proposedEdits() {
+    // The same extension site as the overlays, so it needs the same pinned Engine.
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    add(
+        "review-proposed-protection",
+        "A solve's proposed protection in Review: its text in the pane and its box in 3D",
+        SiteKind.LINK,
+        List.of(SMALL, LAPTOP),
+        CaptureScenarios::showProposedProtection);
+  }
+
+  private static void showProposedProtection(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+    stage.await("the link to be out of date", () -> available(stage, "solve.out-of-date"));
+    stage.run("solve.out-of-date");
+    stage.await(
+        "the solve preview to take a solve",
+        () -> {
+          var start = stage.named(JButton.class, "solvePreviewStart");
+          return start != null && start.isEnabled();
+        });
+    stage.edt(() -> stage.named(JButton.class, "solvePreviewStart").doClick());
+    stage.await("the proposal to review", () -> available(stage, "proposal.accept"));
+    stage.run("scene.mode-3d");
+    stage.edt(
+        () -> pane.moveTo(new Camera(11, 5, 3.5, Math.toRadians(205), Math.toRadians(30), 34)));
   }
 
   /// The test extension's bridge profile: a deck over a ground band with a support in each marker

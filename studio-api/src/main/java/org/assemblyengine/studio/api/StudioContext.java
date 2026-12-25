@@ -91,15 +91,6 @@ public interface StudioContext extends AutoCloseable {
     return () -> {};
   }
 
-  /// Installs or replaces the format Studio's grid editor uses to read and edit this module's kit
-  /// files.
-  ///
-  /// @param format the module's kit reader and writer
-  /// @return a registration that removes this format if it is still installed
-  default Registration kitFormat(Contributions.KitFormat format) {
-    return () -> {};
-  }
-
   /// Registers an action that opens Studio's Inspector drawing flow for a particular member when an
   /// element of an eligible kind is selected.
   ///

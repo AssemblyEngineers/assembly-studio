@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,7 +14,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -120,34 +123,195 @@ class SolveSetWorkspaceTest {
     assertTrue(statusText().contains("Nothing is out of date. No files changed."), statusText());
   }
 
-  // Plant: keeping the run's own headline says only that Studio couldn't open these solves.
+  // Plant: a checkpoint of the solved files alone leaves the design edit in place after the undo.
   @Test
-  void aSetThatEditsADesignFileIsRefusedByNameAndWritesNothing() throws Exception {
+  void aSetThatEditsADesignFileIsAcceptedAndUndoneWhole() throws Exception {
     var before = files();
     solve(StaleSolveEvents.parse(editingTheDesign(set.stdout()), 0));
+    assertTrue(ui(() -> view.proposals().isOpen()), statusText());
+    assertEquals(before, files(), "a review writes nothing");
+
+    runWhenAvailable("proposal.accept");
+    until("show Solve accepted", () -> statusText().contains("Solve accepted."));
+    until("settle", this::settled);
+    assertEquals("\n" + StaleSetSite.DESIGN, Files.readString(site.resolve("design.ae")));
+
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+    until("say the solve is undone", () -> statusText().contains("Solve undone."));
+    until("settle", this::settled);
+    assertEquals(before, files());
+  }
+
+  // Plants: a headline for the whole set leaves the builder to guess which solve no longer fits.
+  @Test
+  void aSetThatNoLongerFitsNamesTheElementAndChangesNothing() throws Exception {
+    solve(StaleSolveEvents.parse(editingTheDesign(set.stdout()), 0));
+    assertTrue(ui(() -> view.proposals().isOpen()), statusText());
+    var mine = StaleSetSite.DESIGN + "# mine\n";
+    Files.writeString(site.resolve("design.ae"), mine);
+    var before = files();
+
+    runWhenAvailable("proposal.accept");
+    until(
+        "name the element",
+        () ->
+            statusText()
+                .contains(
+                    "Studio couldn’t accept these solves because of the one for trunk. No files"
+                        + " changed."));
+    until("settle", this::settled);
+    assertEquals(before, files());
+  }
+
+  // Plants: a refresh that reads a set as a checkpoint proposal says Studio couldn’t refresh Review
+  // over it, and a set kept off the refresh must still refuse a file changed under it.
+  @Test
+  void aRefreshUnderASetSaysNothingAndAChangedFileStillRefusesAccept() throws Exception {
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    SwingUtilities.invokeAndWait(() -> view.proposals().languageChanged());
+    // Longer than Review waits before it reads again.
+    Thread.sleep(1_000);
+    until("settle", this::settled);
+    assertFalse(statusText().contains("couldn’t refresh Review"), statusText());
+    assertEquals(List.of("1. trunk", "2. bridge", "3. cut"), paneLabels("reviewSetElement"));
+
+    Files.writeString(site.resolve(StaleSetSite.GROUND), "ground changed by hand");
+    var before = files();
+    runWhenAvailable("proposal.accept");
+    until("refuse the set", () -> statusText().contains("No files changed."));
+    until("settle", this::settled);
+    assertEquals(before, files());
+  }
+
+  // Plants: accepting without having the tabs follow the disk leaves the old text on screen, and
+  // taking Studio's own reload or write for a later change drops the confirmation and its Undo.
+  @Test
+  void anOpenDesignFileTheSetEditsShowsTheNewText() throws Exception {
+    var file = Path.of("extra.ae");
+    Files.writeString(site.resolve(file), "# extra\n");
+    var stdout = editing(set.stdout(), "extra.ae", "# extra\n");
+    // The site watcher polls, so the acceptance has the tabs follow the disk itself.
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    solve(StaleSolveEvents.parse(stdout, 0));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    until(
+        "open the file",
+        () ->
+            ui(() ->
+                file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
+
+    runWhenAvailable("proposal.accept");
+    until(
+        "reload the tab",
+        () -> ui(() -> view.editorPanel().selectedEditor().area().getText().equals("\n# extra\n")));
+    until("settle", this::settled);
+    assertTrue(statusText().contains("Solve accepted."), statusText());
+
+    // The watcher sees the accept's own write after the accept is said.
+    SwingUtilities.invokeAndWait(() -> view.proposals().designFileChanged(System.nanoTime()));
+    assertTrue(statusText().contains("Solve accepted."), statusText());
+
+    Files.writeString(site.resolve(file), "# somebody else's\n");
+    SwingUtilities.invokeAndWait(() -> view.proposals().designFileChanged(System.nanoTime()));
+    assertFalse(statusText().contains("Solve accepted."), statusText());
+  }
+
+  // Plant: the step of a set takes the open file's saved text before the tab has read the write.
+  @Test
+  void aSetThatEditsADesignOpenInATabIsUndoneAndRedone() throws Exception {
+    var file = Path.of("extra.ae");
+    Files.writeString(site.resolve(file), "# extra\n");
+    var before = files();
+    var stdout = editing(set.stdout(), "extra.ae", "# extra\n");
+    // The site watcher polls, so the acceptance has the tabs take the written text itself.
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    solve(StaleSolveEvents.parse(stdout, 0));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    until(
+        "open the file",
+        () ->
+            ui(() ->
+                file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
+
+    runWhenAvailable("proposal.accept");
+    until("show Solve accepted", () -> statusText().contains("Solve accepted."));
+    until("settle", this::settled);
+    var accepted = files();
+    var written = "\n# extra\n";
+    assertEquals(written, ui(() -> view.editorPanel().currentText()));
+
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+    until("say the solve is undone", () -> statusText().contains("Solve undone."));
+    until("settle", this::settled);
+    assertEquals(before, files());
+    assertEquals("# extra\n", ui(() -> view.editorPanel().currentText()));
+
+    until("offer redo", () -> ui(() -> view.editorPanel().designHistoryReason(true)) == null);
+    SwingUtilities.invokeAndWait(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.press(area, "edit.redo");
+      }
+    });
+    until("redo the set", () -> settled() && files().equals(accepted));
+    assertEquals(written, ui(() -> view.editorPanel().currentText()));
+  }
+
+  // Plant: the set counts as open before its rows are on screen.
+  @Test
+  void aSetThatFailsToShowCannotBeAccepted() throws Exception {
+    var before = files();
+    var pane = ui(() -> proposals(view.proposals()).pane().component());
+    SwingUtilities.invokeAndWait(() -> FailingReview.in(pane));
+
+    runs.add(StaleSolveEvents.parse(editingTheDesign(set.stdout()), 0));
+    startSolve();
+    until(
+        "say the set couldn't be shown",
+        () -> statusText().contains("so it can’t be accepted. No files changed."));
+    until("settle", this::settled);
 
     assertFalse(ui(() -> view.proposals().isOpen()));
-    assertTrue(
-        statusText()
-            .contains(
-                "Studio can’t accept design file changes (designFile: design.ae) yet, so it"
-                    + " refused the whole result. No files changed."),
-        statusText());
+    assertNotNull(reason("proposal.accept"));
     assertEquals(before, files());
+  }
+
+  // Plant: the headline and the reason each end with "No files changed."
+  @Test
+  void aRefusedSetSaysOnceThatNothingChanged() throws Exception {
+    var latin = new byte[] {'#', ' ', (byte) 0xff, '\n'};
+    Files.write(site.resolve("extra.ae"), latin);
+    var digest = MessageDigest.getInstance("SHA-256").digest(latin);
+    var stdout =
+        editing(set.stdout(), "extra.ae", "")
+            .replace(StaleSetSite.sha(""), "sha256:" + HexFormat.of().formatHex(digest));
+    solve(StaleSolveEvents.parse(stdout, 0));
+
+    runWhenAvailable("proposal.accept");
+    until("refuse the set", () -> statusText().contains("Studio couldn’t accept these solves"));
+
+    var said = statusText();
+    assertEquals(said.indexOf("changed"), said.lastIndexOf("changed"), said);
   }
 
   /// The run's output with a design file edit added to the last job's offer.
   private String editingTheDesign(String stdout) {
+    return editing(stdout, "design.ae", StaleSetSite.DESIGN);
+  }
+
+  /// The run's output with a line added at the start of `name`, which holds `text`, by the last
+  /// job's offer.
+  private String editing(String stdout, String name, String text) {
     var lines = new ArrayList<>(stdout.lines().toList());
     var finished = Json.object(Json.parse(lines.removeLast()));
     var last = Json.object(Json.array(finished.get("review")).getLast());
     var start = Map.of("line", 0L, "character", 0L);
     var design = new LinkedHashMap<String, Object>();
     design.put("kind", "designFile");
-    design.put("uri", site.resolve("design.ae").toUri().toString());
+    design.put("uri", site.resolve(name).toUri().toString());
     // The command has no open document to give a version of.
     design.put("version", null);
-    design.put("fingerprint", StaleSetSite.sha(StaleSetSite.DESIGN));
+    design.put("fingerprint", StaleSetSite.sha(text));
     design.put(
         "edits", List.of(Map.of("range", Map.of("start", start, "end", start), "newText", "\n")));
     Json.array(Json.object(last.get("edit")).get("documentChanges")).add(design);
@@ -479,7 +643,8 @@ class SolveSetWorkspaceTest {
     String closeFirst = "Close design.ae to accept. These solves were made from the saved file.";
     until("block Accept", () -> closeFirst.equals(reason("proposal.accept")));
     until("say why in Review", () -> closeFirst.equals(blockedText()));
-    SwingUtilities.invokeAndWait(() -> view.run("file.close-tab"));
+    // The tab shows before the editor is done opening it, and a press until then is refused.
+    runWhenAvailable("file.close-tab");
     until("allow Accept again", () -> reason("proposal.accept") == null);
     until("clear the reason", () -> blockedText().isEmpty());
   }

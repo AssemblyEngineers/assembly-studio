@@ -140,7 +140,7 @@ class SolveReviewsTest {
   }
 
   private static SolveReviews.Single single() {
-    return new SolveReviews.Single(request("bridge"), offer("bridge"), null, List.of());
+    return new SolveReviews.Single(request("bridge"), offer("bridge"), null, List.of(), List.of());
   }
 
   private static SolveReviews.Member member(String name) {
@@ -148,6 +148,7 @@ class SolveReviewsTest {
         new StaleSolveEvents.Job(name, "component", "solver", name, Optional.empty()),
         request(name),
         offer(name),
+        List.of(),
         List.of(),
         null);
   }
@@ -158,6 +159,17 @@ class SolveReviewsTest {
 
   private static SolverOffer offer(String name) {
     return new SolverOffer(
-        name, null, null, null, List.of(), Path.of(name + ".ae"), null, null, null, null, null);
+        name,
+        null,
+        null,
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        Path.of(name + ".ae"),
+        null,
+        null,
+        null,
+        null);
   }
 }

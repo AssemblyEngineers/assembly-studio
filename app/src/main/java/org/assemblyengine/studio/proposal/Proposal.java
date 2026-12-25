@@ -42,6 +42,7 @@ import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.checkpoint.SavedKits;
 import org.assemblyengine.studio.checkpoint.SiteFiles;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.proposal.ProposalState.Decision;
 import org.assemblyengine.studio.proposal.ProposalState.Prior;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
@@ -123,7 +124,10 @@ public final class Proposal {
     }
 
     public AcceptanceKind kind() {
-      return solve() ? AcceptanceKind.SOLVE : AcceptanceKind.review(agent, source);
+      if (!solve()) return AcceptanceKind.review(agent, source);
+      return SolverOffer.DATA.matcher(solveFiles.getFirst()).matches()
+          ? AcceptanceKind.SOLVE
+          : AcceptanceKind.SURVEY;
     }
   }
 
@@ -132,7 +136,8 @@ public final class Proposal {
     CHECKPOINT,
     AGENT,
     EXTENSION,
-    SOLVE;
+    SOLVE,
+    SURVEY;
 
     private static AcceptanceKind review(boolean agent, NamedSource source) {
       if (agent) return AGENT;
@@ -204,14 +209,15 @@ public final class Proposal {
   }
 
   /// Records the checkpoint after one acceptance, of one solve or of a whole review set, so one
-  /// undo restores every file it replaced. The first path is the first solved file.
+  /// undo restores every file it replaced. The first path is the first file of the first offer.
   public synchronized void checkpointAcceptedSolve(List<SolverOffer> offers) throws IOException {
-    store.accept(Optional.empty());
     var paths = new LinkedHashSet<String>();
+    var data = new ArrayList<String>();
     for (var offer : offers) {
-      paths.add(offer.solved().to().toString());
-      offer.companions().forEach(file -> paths.add(file.to().toString()));
+      offer.destinations().forEach(file -> paths.add(SitePath.slashed(file)));
+      offer.data().forEach(file -> data.add(SitePath.slashed(file.to())));
     }
+    store.accept(Optional.empty(), data);
     acceptedSolve = List.copyOf(paths);
     manualCheckpoint = true;
     undoable = true;
@@ -223,9 +229,16 @@ public final class Proposal {
   }
 
   public record AcceptedSolve(Path file, boolean replaced, Instant time) {
+    /// The solved element, or the file's name when the result solved none.
     public String element() {
       String name = file.getFileName().toString();
-      return name.substring(0, name.indexOf('.'));
+      var solved = SolverOffer.DATA.matcher(SitePath.slashed(file));
+      return solved.matches() ? solved.group(1) : name;
+    }
+
+    /// Whether a survey wrote it. A solve's first file is its solved file, and a survey has none.
+    public boolean survey() {
+      return !SolverOffer.DATA.matcher(SitePath.slashed(file)).matches();
     }
   }
 
@@ -1616,7 +1629,8 @@ public final class Proposal {
 
   private Optional<AcceptanceKind> undoableAcceptanceKind(Optional<AcceptedSolve> solve) {
     if (open || !undoable) return Optional.empty();
-    if (solve.isPresent()) return Optional.of(AcceptanceKind.SOLVE);
+    if (solve.isPresent())
+      return Optional.of(solve.get().survey() ? AcceptanceKind.SURVEY : AcceptanceKind.SOLVE);
     return store.acceptedFilesChanged()
         ? Optional.of(AcceptanceKind.review(acceptedAgent, namedSource))
         : Optional.empty();

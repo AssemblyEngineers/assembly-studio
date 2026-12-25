@@ -16,6 +16,7 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
@@ -167,6 +168,15 @@ final class StoreDisk {
     }
   }
 
+  /// Gives a staged copy the permissions of the file it is to replace, so that accepting a result
+  /// does not widen or narrow who may read it.
+  void keepPermissions(Path of, Path copy) throws IOException {
+    var view = Files.getFileAttributeView(site.resolve(of), PosixFileAttributeView.class);
+    if (view == null) return;
+    var permissions = view.readAttributes().permissions();
+    Files.setPosixFilePermissions(site.resolve(copy), permissions);
+  }
+
   void sync(Path dir) throws IOException {
     try (var d = directory(dir);
         var channel = d.newByteChannel(Path.of("."), Set.of(READ, NOFOLLOW_LINKS))) {
@@ -180,13 +190,26 @@ final class StoreDisk {
     return Files.createTempDirectory(site, ".solver-accept-").getFileName();
   }
 
+  /// The nearest folder above `file` that is there, when this account can't write to it, or null.
+  Path unwritableFolder(Path file) {
+    var folder = file.getParent();
+    while (folder != null && !Files.exists(site.resolve(folder), NOFOLLOW_LINKS))
+      folder = folder.getParent();
+    if (folder == null) return Files.isWritable(site) ? null : ROOT;
+    return Files.isWritable(site.resolve(folder)) ? null : folder;
+  }
+
   void mkdir(Path path) throws IOException {
-    // SecureDirectoryStream has no mkdirat. Create a private directory at the trusted root
-    // and install it using the already-open destination directory descriptor.
+    // SecureDirectoryStream has no mkdirat. Create the folder inside a private directory at the
+    // trusted root, where it gets the mode any new folder gets, and install it using the
+    // already-open destination directory descriptor.
     var temp = temporaryDirectory();
+    var made = temp.resolve("folder");
     try {
-      move(temp, path);
+      Files.createDirectory(site.resolve(made));
+      move(made, path);
     } finally {
+      delete(made, true);
       delete(temp, true);
     }
   }

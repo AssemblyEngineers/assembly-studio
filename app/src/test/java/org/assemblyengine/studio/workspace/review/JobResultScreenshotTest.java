@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.review;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -13,6 +14,7 @@ import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
+import org.assemblyengine.studio.proposal.SolverAcceptance.DesignText;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -123,6 +125,101 @@ class JobResultScreenshotTest {
     });
   }
 
+  /// A solve whose result adds a protection to the design, and one whose edit no longer fits.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aResultThatEditsTheDesign(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(theme));
+    var site = JobSite.create(temporary);
+    var channel = JobSite.channel(site, false);
+    channel.offerDesignEdit(site);
+    var result = new JobClient(channel).result(JobSite.DONE).get();
+    var shown = shoot(theme, site, result, "review-design-edit");
+    // Plant: the review says the design file changed before Accept has written it.
+    var chips = new ArrayList<JLabel>();
+    collectLabels(shown, chips);
+    Assertions.assertTrue(chips.stream().anyMatch(each -> "Proposed".equals(each.getText())));
+    Assertions.assertTrue(
+        chips.stream().noneMatch(each -> "Design file changed".equals(each.getText())));
+    var design = site.resolve("decks.ae");
+    Files.writeString(design, Files.readString(design) + "# changed since\n");
+    shoot(theme, site, result, "review-design-misfit");
+  }
+
+  /// A survey's result: a new kit, a new note and a protection added to the design.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aSurveyUnderReview(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(theme));
+    var site = JobSite.create(temporary);
+    var channel = JobSite.channel(site, false);
+    channel.offerSurvey(
+        site,
+        Map.of(
+            "data/kits/stone.aekit", "stone=s\n".repeat(40).getBytes(StandardCharsets.UTF_8),
+            "data/notes/read.txt", "what was read\n".getBytes(StandardCharsets.UTF_8)),
+        """
+
+        protection copied {
+          box = { min = [10, 4, 2] max = [14, 6, 5] }
+        }
+        """);
+    var result = new JobClient(channel).result(JobSite.DONE).get();
+    var offer =
+        SolverOffer.decode(
+            site,
+            new SolverOffer.Request(
+                JobSite.DONE, "org.example.solver", null, result, "copy_style"));
+    var files = new SolverAcceptance(site).preview(offer);
+    var designs = new SolverAcceptance(site).designTexts(List.of(offer)).getFirst();
+    var accepted = ReviewPaneScreenshotTest.pane();
+    SwingUtilities.invokeAndWait(() ->
+        accepted.showAcceptedSolve(
+            new Proposal.AcceptedSolve(Path.of("data/kits/stone.aekit"), false, RECEIVED)));
+    ReviewScreenshotTest.shoot("review-accepted-survey", theme, accepted, new Dimension(460, 620));
+    SwingUtilities.invokeAndWait(() -> {
+      // Plant: the card offers to undo a solve after a survey.
+      var undo = (javax.swing.JButton) named(accepted, "undoAcceptedSolve");
+      Assertions.assertEquals("Undo Accept survey", undo.getText());
+    });
+    var pane = ReviewPaneScreenshotTest.pane();
+    var source = new ReviewPane.Source("Survey Copy Style", "Example solver");
+    SwingUtilities.invokeAndWait(() ->
+        pane.showStore(source, JobReport.of(result, RECEIVED), offer, files, designs, null, false));
+    ReviewScreenshotTest.shoot("review-survey", theme, pane, new Dimension(460, 620));
+  }
+
+  /// A review set whose solves edit the design, each comparison under its element, with an element
+  /// the 3D view can't outline.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aReviewSetThatEditsTheDesign(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(theme));
+    var first = "protection trunk_clearance {\n  box = { min = [0, 4, 0] max = [8, 7, 4] }\n}\n";
+    var second = first + "\nculvert drain {\n  along = trunk\n}\n";
+    var edits =
+        List.of(
+            new DesignText(Path.of("design.ae"), "# the design\n", "# the design\n\n" + first),
+            new DesignText(
+                Path.of("design.ae"), "# the design\n\n" + first, "# the design\n\n" + second));
+    var entries = new ArrayList<ReviewPane.SetEntry>();
+    int index = 0;
+    for (var entry : setEntries()) {
+      entries.add(
+          new ReviewPane.SetEntry(
+              entry.element(),
+              entry.source(),
+              entry.report(),
+              entry.store(),
+              entry.files(),
+              index < edits.size() ? List.of(edits.get(index)) : List.of()));
+      index++;
+    }
+    var pane = ReviewPaneScreenshotTest.pane();
+    SwingUtilities.invokeAndWait(() -> pane.showStoreSet(entries));
+    ReviewScreenshotTest.shoot("review-solve-set-design", theme, pane, new Dimension(460, 1500));
+  }
+
   private static Component named(Component root, String name) {
     if (name.equals(root.getName())) return root;
     if (root instanceof Container container)
@@ -156,7 +253,8 @@ class JobResultScreenshotTest {
               new ReviewPane.Source(job.element(), job.component()),
               JobReport.of(result, RECEIVED),
               offer.store(),
-              new SolverAcceptance(site).preview(offer)));
+              new SolverAcceptance(site).preview(offer),
+              new SolverAcceptance(site).designTexts(List.of(offer)).getFirst()));
     }
     return entries;
   }
@@ -169,14 +267,15 @@ class JobResultScreenshotTest {
       for (var child : parent.getComponents()) collectButtons(child, found);
   }
 
-  private void shoot(Theme theme, Path site, JobClient.Result result, String name)
+  private java.awt.Container shoot(Theme theme, Path site, JobClient.Result result, String name)
       throws Exception {
     var offer =
         SolverOffer.decode(site, JobSite.DONE, "org.example.solver", JobSite.BINDING, result);
     var files = new SolverAcceptance(site).preview(offer);
+    var designs = new SolverAcceptance(site).designTexts(List.of(offer)).getFirst();
     var pane = ReviewPaneScreenshotTest.pane();
-    SwingUtilities.invokeAndWait(
-        () -> pane.showStore(SOURCE, JobReport.of(result, RECEIVED), offer, files, null, false));
+    SwingUtilities.invokeAndWait(() ->
+        pane.showStore(SOURCE, JobReport.of(result, RECEIVED), offer, files, designs, null, false));
     ReviewScreenshotTest.shoot(name, theme, pane, new Dimension(460, 620));
     if (name.equals("review-solver-store"))
       SwingUtilities.invokeAndWait(() -> {
@@ -213,6 +312,7 @@ class JobResultScreenshotTest {
             "ground_profile_samples_for_the_northern_approach.bin",
             longName.getText().replace("crossing/", "").replace("\n", ""));
       });
+    return pane;
   }
 
   private static void collectPaths(Component c, List<javax.swing.text.JTextComponent> found) {

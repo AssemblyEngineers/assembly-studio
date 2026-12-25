@@ -14,9 +14,16 @@ public interface SolveEditing {
   /// Counts the edits made to design files, so a solve can tell whether they changed since.
   long designEditGeneration();
 
+  /// Whether an open design file has text that isn't saved.
+  boolean hasUnsavedDesignFiles();
+
   /// The service version of an open document, or null when the file is not open or the engine has
   /// no version of it.
   Long openVersion(Path file);
+
+  /// An open file's text, or empty when it is not open. Unlike [#editBuffer] it needs no engine, so
+  /// a document listener and the watcher can ask after one has stopped.
+  Optional<String> openDesignText(Path file);
 
   /// Whether the editor can take a solve now, with the reason when it cannot.
   EditorPanel.SolveAdmission solveAdmission();

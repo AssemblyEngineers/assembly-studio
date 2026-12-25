@@ -328,6 +328,7 @@ public final class MenuBars {
             SEPARATOR,
             "proposal.review",
             "proposal.open-conflicting-file",
+            "proposal.open-kit",
             "proposal.refresh",
             SEPARATOR,
             "review.reveal-change",

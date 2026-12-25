@@ -1035,7 +1035,7 @@ class KitReviewTest {
         site.view.stopWatchingSiteForTest();
         site.standIns.saveConflict.set(path -> {
           asked.incrementAndGet();
-          return KitEditor.OVERWRITE;
+          return StandIns.OVERWRITE;
         });
         return null;
       });
@@ -1082,7 +1082,7 @@ class KitReviewTest {
       var design = site.root.resolve("site.ae");
       edt(() -> {
         site.view.stopWatchingSiteForTest();
-        site.standIns.saveConflict.set(path -> KitEditor.KEEP);
+        site.standIns.saveConflict.set(path -> StandIns.KEEP);
         site.view.editorPanel().current().editor.area().setText("# edited\n");
         return null;
       });
@@ -1107,7 +1107,7 @@ class KitReviewTest {
         site.view.stopWatchingSiteForTest();
         site.standIns.saveConflict.set(path -> {
           asked.incrementAndGet();
-          return KitEditor.KEEP;
+          return StandIns.KEEP;
         });
         site.standIns.reloadFailure.set(outcome -> {});
         return null;
@@ -1123,7 +1123,7 @@ class KitReviewTest {
       assertFalse(Files.exists(file.getParent()), "keeping the painting makes no folder");
 
       edt(() -> {
-        site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
+        site.standIns.saveConflict.set(path -> StandIns.RELOAD);
         return null;
       });
       assertEquals(
@@ -1136,7 +1136,7 @@ class KitReviewTest {
       });
 
       edt(() -> {
-        site.standIns.saveConflict.set(path -> KitEditor.OVERWRITE);
+        site.standIns.saveConflict.set(path -> StandIns.OVERWRITE);
         return null;
       });
       assertEquals(
@@ -1152,7 +1152,7 @@ class KitReviewTest {
       KitSite.paint(editor);
       edt(() -> {
         site.view.stopWatchingSiteForTest();
-        site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
+        site.standIns.saveConflict.set(path -> StandIns.RELOAD);
         site.standIns.reloadFailure.set(outcome -> {});
         return null;
       });
@@ -1200,7 +1200,7 @@ class KitReviewTest {
       KitSite.paint(editor);
 
       edt(() -> {
-        site.standIns.saveConflict.set(path -> KitEditor.OVERWRITE);
+        site.standIns.saveConflict.set(path -> StandIns.OVERWRITE);
         return null;
       });
       assertEquals(

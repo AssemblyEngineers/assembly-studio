@@ -6,8 +6,9 @@ import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
-import java.util.TreeSet;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.serve.JobClient;
@@ -15,19 +16,54 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 
 /// A complete offer bound to the component that actually started this job, not the id claimed in
 /// its document change. All filesystem operations use these checked, site-relative paths.
+///
+/// @param solved the solved files, the first member's first, none for a survey
+/// @param companions the store files of a solve
+/// @param data the new data files of a survey
+/// @param edits the design files the offer edits or creates
+/// @param design the design file of the solved element, or null for a survey
 public record SolverOffer(
     String job,
     Path store,
     String capture,
-    Artifact solved,
+    List<Solved> solved,
     List<Artifact> companions,
+    List<Artifact> data,
+    List<DesignEdit> edits,
     Path design,
     String designFingerprint,
     Long version,
-    String previousFingerprint,
     String storeDesignFingerprint,
     String storeSolutionFingerprint) {
   public record Artifact(Path from, Path to, String fingerprint) {}
+
+  /// One solved file and the digest of the file it replaces, or null when there is none.
+  public record Solved(Artifact file, String previousFingerprint) {}
+
+  /// The text edits of one design file.
+  ///
+  /// @param version the version of the open buffer, or null when the file was not open
+  /// @param fingerprint the digest of the text the edits apply to, or null for a file to create
+  public record DesignEdit(
+      Path file, Long version, String fingerprint, List<WorkspaceEdit.TextEdit> edits) {
+    public DesignEdit {
+      edits = List.copyOf(edits);
+    }
+
+    public boolean creates() {
+      return fingerprint == null;
+    }
+  }
+
+  /// Every file accepting this offer writes, in the order the offer lists them.
+  public List<Path> destinations() {
+    var paths = new ArrayList<Path>();
+    solved.forEach(file -> paths.add(file.file().to()));
+    companions.forEach(file -> paths.add(file.to()));
+    data.forEach(file -> paths.add(file.to()));
+    edits.forEach(edit -> paths.add(edit.file()));
+    return paths;
+  }
 
   static final Pattern ELEMENT = Pattern.compile("[a-z][a-z0-9_]*");
   static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)?");
@@ -41,8 +77,8 @@ public record SolverOffer(
     }
   }
 
-  /// The offer has a change Studio cannot accept yet. The message names it and is for the builder
-  /// as it stands, since solving again would offer the same.
+  /// The offer has a change Studio cannot accept, or breaks the engine's contract. The message is
+  /// for the builder as it stands, since another run would offer the same.
   static final class Unsupported extends IOException {
     Unsupported(String reason) {
       super(reason);
@@ -66,23 +102,33 @@ public record SolverOffer(
 
   /// Keep the wire offer until acceptance: recovering the journal and checking its shape must
   /// precede looking up the retained declaration or resolving any of its URIs.
+  ///
+  /// @param binding the element the solve answers for, or null for a survey
+  /// @param survey the survey's name, or null for a solve
   public record Request(
-      String job, String component, JobClient.Binding binding, JobClient.Result result) {
+      String job,
+      String component,
+      JobClient.Binding binding,
+      JobClient.Result result,
+      String survey) {
+    public Request(
+        String job, String component, JobClient.Binding binding, JobClient.Result result) {
+      this(job, component, binding, result, null);
+    }
+
     void supported() throws IOException {
       require(result != null, "Studio can’t read the whole job result. No files were changed.");
       require(
           result.outcome() == JobClient.Outcome.DONE
               && result.refused().isEmpty()
               && result.edit().isPresent(),
-          "This result is not for the requested solve.");
+          "This result is not for the requested " + (survey == null ? "solve." : "survey."));
       var refused = result.edit().get().unsupported();
       if (refused.isPresent()) throw new Unsupported(refused.get());
-      var changes = result.edit().get().changes();
-      require(
-          (changes.size() == 1
-                  || changes.size() == 2 && changes.get(1) instanceof WorkspaceEdit.SolverStore)
-              && changes.getFirst() instanceof WorkspaceEdit.SolvedFile,
-          "Studio can’t save this result as one change.");
+      if (!ordered(result.edit().get().changes(), survey != null))
+        throw new Unsupported(
+            "The result lists its changes in an order the engine doesn’t allow, so Studio refused"
+                + " all of it. No files changed.");
     }
 
     SolverOffer bind(Path site) throws IOException {
@@ -90,64 +136,158 @@ public record SolverOffer(
     }
   }
 
+  /// A solve offers its solved files, then its store if it has one, then design files. A survey
+  /// offers its data files and then design files.
+  private static boolean ordered(List<WorkspaceEdit.Change> changes, boolean survey) {
+    int last = 0, stores = 0;
+    for (var change : changes) {
+      int rank =
+          switch (change) {
+            case WorkspaceEdit.SolvedFile ignored -> survey ? -1 : 0;
+            case WorkspaceEdit.SolverStore ignored -> survey || stores++ > 0 ? -1 : 1;
+            case WorkspaceEdit.DataFile ignored -> survey ? 0 : -1;
+            case WorkspaceEdit.DesignFile ignored -> 2;
+            default -> -1;
+          };
+      if (rank < last) return false;
+      last = rank;
+    }
+    return !changes.isEmpty() && (survey || changes.getFirst() instanceof WorkspaceEdit.SolvedFile);
+  }
+
   public static SolverOffer decode(
       Path site, String job, String component, JobClient.Binding binding, JobClient.Result result)
       throws IOException {
-    var request = new Request(job, component, binding, result);
+    return decode(site, new Request(job, component, binding, result));
+  }
+
+  public static SolverOffer decode(Path site, Request request) throws IOException {
     request.supported();
     return request.bind(site);
   }
 
   private static SolverOffer bound(Path site, Request request) throws IOException {
-    var binding = request.binding();
-    var component = request.component();
-    var job = request.job();
     var result = request.result();
+    var job = request.job();
+    var kind = request.survey() == null ? "solve" : "survey";
     require(
         job.equals(result.job()) && job.matches("[0-9a-f]{64}"),
-        "The files belong to a different solve. Solve again.");
+        "The files belong to a different " + kind + ". Solve again.");
+    var changes = result.edit().orElseThrow().changes();
+    var paths = JobPaths.at(site, job);
+    var edits = ProposedFiles.designEdits(paths, of(changes, WorkspaceEdit.DesignFile.class));
+    var offer =
+        request.survey() == null
+            ? boundSolve(paths, request, changes, edits)
+            : boundSurvey(paths, job, of(changes, WorkspaceEdit.DataFile.class), edits);
+    ProposedFiles.requireStaged(result, offer);
+    return offer;
+  }
+
+  private static <T> List<T> of(List<WorkspaceEdit.Change> changes, Class<T> kind) {
+    return changes.stream().filter(kind::isInstance).map(kind::cast).toList();
+  }
+
+  private static SolverOffer boundSurvey(
+      JobPaths paths, String job, List<WorkspaceEdit.DataFile> data, List<DesignEdit> edits)
+      throws IOException {
+    return new SolverOffer(
+        job,
+        null,
+        null,
+        List.of(),
+        List.of(),
+        ProposedFiles.data(paths, data),
+        edits,
+        null,
+        null,
+        null,
+        null,
+        null);
+  }
+
+  private static SolverOffer boundSolve(
+      JobPaths paths, Request request, List<WorkspaceEdit.Change> changes, List<DesignEdit> edits)
+      throws IOException {
+    var binding = request.binding();
+    var component = request.component();
     require(
         binding != null && component != null,
         "Studio no longer has the element for this solve. Solve again.");
-    var changes = result.edit().orElseThrow().changes();
-    var op = (WorkspaceEdit.SolvedFile) changes.getFirst();
-    var paths = JobPaths.at(site, job);
-    var solved =
-        new Artifact(
-            paths.relative(op.oldUri()), paths.relative(op.newUri()), op.solutionFingerprint());
+    var files = of(changes, WorkspaceEdit.SolvedFile.class);
+    var op = files.getFirst();
     var design = paths.relative(op.designUri());
-    validateSolution(paths, binding, op, solved, design);
-
-    var store = changes.size() == 2 ? (WorkspaceEdit.SolverStore) changes.get(1) : null;
-    var files = store == null ? List.<Artifact>of() : bindStore(paths, binding, component, store);
-    validateStagedFiles(result, solved, files);
+    var solved = solvedFiles(paths, binding, design, files);
+    var store = of(changes, WorkspaceEdit.SolverStore.class).stream().findFirst().orElse(null);
+    var companions =
+        store == null ? List.<Artifact>of() : bindStore(paths, binding, component, store);
+    for (var edit : edits)
+      if (edit.file().equals(design)
+          && !(Objects.equals(edit.fingerprint(), op.designFingerprint())
+              && Objects.equals(edit.version(), op.version())))
+        throw new Unsupported(
+            "The result edits a different design than it solved. No files changed.");
     return new SolverOffer(
-        job,
+        request.job(),
         store == null ? null : Path.of(store.directory()),
         store == null ? null : store.fingerprint(),
         solved,
-        files,
+        companions,
+        List.of(),
+        edits,
         design,
         op.designFingerprint(),
         op.version(),
-        op.previousFingerprint(),
         store == null ? null : store.designFingerprint(),
         store == null ? null : store.solutionFingerprint());
   }
 
-  private static void validateSolution(
+  /// The first member keeps the staged name `solution`, the others add theirs, in name order. All
+  /// share the element, the design and its guard.
+  private static List<Solved> solvedFiles(
+      JobPaths paths, JobClient.Binding binding, Path design, List<WorkspaceEdit.SolvedFile> files)
+      throws IOException {
+    var solved = new ArrayList<Solved>();
+    var members = new HashSet<String>();
+    var first = files.getFirst();
+    String last = "";
+    for (var file : files) {
+      var artifact =
+          new Artifact(
+              paths.relative(file.oldUri()),
+              paths.relative(file.newUri()),
+              file.solutionFingerprint());
+      var member = validateSolution(paths, binding, file, artifact, design, solved.isEmpty());
+      require(
+          members.add(member)
+              && (solved.isEmpty() || member.compareTo(last) > 0)
+              && file.designUri().equals(first.designUri())
+              && Objects.equals(file.version(), first.version())
+              && file.designFingerprint().equals(first.designFingerprint()),
+          "The result names a different element, member or design file. Solve again.");
+      if (!solved.isEmpty()) last = member;
+      solved.add(new Solved(artifact, file.previousFingerprint()));
+    }
+    return solved;
+  }
+
+  /// @return the solved member
+  private static String validateSolution(
       JobPaths paths,
       JobClient.Binding binding,
       WorkspaceEdit.SolvedFile op,
       Artifact solved,
-      Path design)
+      Path design,
+      boolean first)
       throws IOException {
     var slot = DATA.matcher(solved.to().toString());
     require(
-        solved.from().equals(paths.directory().resolve("solution"))
-            && slot.matches()
+        slot.matches()
             && binding.element().equals(slot.group(1))
             && binding.solvedMembers().contains(slot.group(2))
+            && solved
+                .from()
+                .equals(paths.directory().resolve(first ? "solution" : "solution." + slot.group(2)))
             && designPath(design)
             && design.equals(Path.of(binding.path())),
         "The result names a different element, member or design file. Solve again.");
@@ -157,6 +297,7 @@ public record SolverOffer(
             && (op.previousFingerprint() == null
                 || HASH.matcher(op.previousFingerprint()).matches()),
         "The result has an invalid file fingerprint.");
+    return slot.group(2);
   }
 
   private static List<Artifact> bindStore(
@@ -190,18 +331,8 @@ public record SolverOffer(
     return List.copyOf(files);
   }
 
-  private static void validateStagedFiles(
-      JobClient.Result result, Artifact solved, List<Artifact> files) throws IOException {
-    var sources = new TreeSet<String>();
-    sources.add(solved.from().toString());
-    for (var file : files) sources.add(file.from().toString());
-    require(
-        files.size() <= 1024 && result.files().equals(List.copyOf(sources)),
-        "The staged files do not match the solve result.");
-  }
-
   // The engine resolves the site root while Studio may still hold the alias it opened.
-  private record JobPaths(Path alias, Path real, Path directory) {
+  record JobPaths(Path alias, Path real, Path directory) {
     static JobPaths at(Path site, String job) throws IOException {
       var alias = site.toAbsolutePath().normalize();
       try {

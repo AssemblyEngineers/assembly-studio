@@ -51,12 +51,14 @@ import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.proposal.SolverAcceptance.DesignText;
 import org.assemblyengine.studio.proposal.SolverAcceptance.FileSummary;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.review.AddressList;
@@ -94,6 +96,9 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 final class ReviewPane extends ToolWindow {
   /// What the owner of the pane does with what the reviewer picks.
   interface Host {
+    /// Open was pressed on a kit the review proposes, which accepting would write at `file`.
+    void openProposedKit(Path file);
+
     /// A row of the change list was selected, by click or key.
     void changeSelected(ChangeTree.Target target);
 
@@ -105,6 +110,11 @@ final class ReviewPane extends ToolWindow {
 
     /// The reviewer asked to compare the selected checkpoint file.
     default void checkpointFileSelected() {}
+
+    /// The text of `file` in an open tab, or null when it has none.
+    default String openText(Path file) {
+      return null;
+    }
 
     /// A finding was activated: the editor opens its place.
     void findingActivated(Finding finding);
@@ -725,6 +735,7 @@ final class ReviewPane extends ToolWindow {
   void showAcceptedSolve(Proposal.AcceptedSolve solve) {
     showNone(false);
     acceptedAt.setText(solve.element() + " · Accepted " + Dates.format(solve.time()));
+    undoSolve.setText(solve.survey() ? "Undo Accept survey" : "Undo Accept solve");
     cards.show(content, "acceptedSolve");
   }
 
@@ -741,6 +752,7 @@ final class ReviewPane extends ToolWindow {
       JobReport report,
       SolverOffer offer,
       List<FileSummary> summaries,
+      List<DesignText> designs,
       Jobs.Preview preview,
       boolean previewFailed) {
     forgetCheckpointSource();
@@ -751,6 +763,10 @@ final class ReviewPane extends ToolWindow {
     storeReview.removeAll();
     clearSolvePreview();
     if (preview != null) {
+      // A survey proposes what was not there, so there is no earlier solve to set it beside.
+      boolean survey = offer.design() == null;
+      previewBefore.setText(survey ? "Before: the site now" : "Before: last accepted solve");
+      previewProposed.setText(survey ? "Proposed: this survey" : "Proposed: this solve");
       previewChoice.setVisible(true);
       String result = preview.summary();
       solveSummary.setText(result);
@@ -759,6 +775,7 @@ final class ReviewPane extends ToolWindow {
       solveSummary.setVisible(!result.isBlank());
     }
     var title = sourceTitle(source.title());
+    title.setName("reviewResultTitle");
     if (solveSummary.isVisible()) {
       title.setFont(StudioTheme.font("ui-small"));
       StudioTheme.fg(title, "text-secondary");
@@ -783,7 +800,8 @@ final class ReviewPane extends ToolWindow {
             previewChoice,
             previewNotice == null ? Box.createVerticalStrut(0) : previewNotice,
             new JobReportPanel(report),
-            solveFiles(source, offer.store(), summaries));
+            solveFiles(source, offer.store(), summaries),
+            designChanges(designs, offer.design() == null));
     var scroll = new JScrollPane(new SolvePage(sections));
     scroll.setBorder(null);
     scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
@@ -798,7 +816,12 @@ final class ReviewPane extends ToolWindow {
 
   /// One proposal of a review set, as Review lists it.
   record SetEntry(
-      String element, Source source, JobReport report, Path store, List<FileSummary> files) {}
+      String element,
+      Source source,
+      JobReport report,
+      Path store,
+      List<FileSummary> files,
+      List<DesignText> designs) {}
 
   /// Shows the proposals of one `ae solve --stale` run as one Review, in the order they were
   /// solved. Each was solved against the proposals before it, so Accept and Reject decide them all
@@ -828,13 +851,16 @@ final class ReviewPane extends ToolWindow {
       var entry = entries.get(i);
       var heading = sourceTitle((i + 1) + ". " + entry.element());
       heading.setName("reviewSetElement");
-      rows.add(
-          Ui.column(
-              StudioTheme.px("space-6"),
-              heading,
-              Ui.small(entry.source().extension(), "text-secondary"),
-              new JobReportPanel(entry.report()),
-              solveFiles(entry.source(), entry.store(), entry.files())));
+      var parts =
+          new ArrayList<java.awt.Component>(
+              List.of(
+                  heading,
+                  Ui.small(entry.source().extension(), "text-secondary"),
+                  new JobReportPanel(entry.report()),
+                  solveFiles(entry.source(), entry.store(), entry.files())));
+      // An empty part would still take its gap, so a solve that edits nothing has none.
+      if (!entry.designs().isEmpty()) parts.add(designChanges(entry.designs(), false));
+      rows.add(Ui.column(StudioTheme.px("space-6"), parts.toArray(java.awt.Component[]::new)));
     }
     var sections = Ui.column(PaneContent.inset(), rows.toArray(java.awt.Component[]::new));
     var scroll = new JScrollPane(new SolvePage(sections));
@@ -886,7 +912,7 @@ final class ReviewPane extends ToolWindow {
         Ui.column(StudioTheme.px("space-6"), solveDecisionNotice, acceptBlocked, buttons));
   }
 
-  private static JPanel solveFiles(Source source, Path store, List<FileSummary> files) {
+  private JPanel solveFiles(Source source, Path store, List<FileSummary> files) {
     var grid = new StudioPanel(new GridBagLayout());
     grid.setOpaque(false);
     var c = new GridBagConstraints();
@@ -926,17 +952,12 @@ final class ReviewPane extends ToolWindow {
       name.setToolTipText(file.path().toString());
       name.getAccessibleContext().setAccessibleName(file.path().toString());
       grid.add(name, c);
-      var change =
-          file.size() == null
-              ? "Missing"
-              : file.previousSize() == null
-                  ? "New"
-                  : file.change().equals("Unchanged") ? "Unchanged" : "Replaces existing file";
-      var status = Ui.small(change, "text-secondary");
+      var status = Ui.small(fileStatus(file), "text-secondary");
       status.setName("solveFileStatus");
       status.setHorizontalAlignment(JLabel.TRAILING);
       status.setBorder(Ui.pad(0, gap, 0, 0));
-      if (file.size() == null) status.setToolTipText("The proposed file is missing. Solve again.");
+      if (file.size() == null && !file.design())
+        status.setToolTipText("The proposed file is missing. Solve again.");
       c.gridx++;
       c.weightx = 0;
       grid.add(status, c);
@@ -955,8 +976,75 @@ final class ReviewPane extends ToolWindow {
         grid.add(sizes, c);
         c.gridy++;
       }
+      if (file.path().toString().endsWith(".aekit") && file.change().equals("New")) {
+        c.gridx = 0;
+        c.gridwidth = GridBagConstraints.REMAINDER;
+        c.weightx = 1;
+        c.fill = GridBagConstraints.NONE;
+        grid.add(openKitButton(file.path()), c);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.gridy++;
+      }
     }
     return grid;
+  }
+
+  private JButton openKitButton(Path file) {
+    var open = Buttons.link("Open kit", Buttons.Height.COMPACT);
+    open.setName("reviewOpenKit");
+    open.getAccessibleContext().setAccessibleName("Open proposed kit " + SitePath.slashed(file));
+    open.putClientProperty("studio.actionId", ProposalController.OPEN_KIT);
+    open.addActionListener(event -> host.openProposedKit(file));
+    return open;
+  }
+
+  /// What accepting would do to each design file's text, one comparison a file.
+  private JComponent designChanges(List<DesignText> designs, boolean survey) {
+    var rows = new ArrayList<Component>();
+    if (!designs.isEmpty()) rows.add(Ui.title("Design changes"));
+    for (var design : designs) {
+      var name = SitePath.slashed(design.file());
+      if (design.shown()) {
+        var diff = new DiffView(name, design.before(), design.after());
+        diff.setName("reviewDesignDiff");
+        diff.proposed();
+        diff.scrollWithin();
+        rows.add(diff);
+        for (var block : ProposedBoxes.added(List.of(design)))
+          if (!block.placed()) rows.add(unplaced(block));
+        continue;
+      }
+      var note = Prose.small(misfit(design, name, survey), "warning-text");
+      note.setName("reviewDesignMisfit");
+      rows.add(note);
+    }
+    return Ui.column(StudioTheme.px("space-8"), rows.toArray(Component[]::new));
+  }
+
+  // Saying to solve again where only a save helps would bring the same result back.
+  private String misfit(DesignText design, String name, boolean survey) {
+    var again = survey ? "run the survey again" : "solve again";
+    if (design.madeFrom(host.openText(design.file())))
+      return name + " has unsaved text that the result was made from. Save it, then " + again + ".";
+    return name
+        + " is not the text this edit was made for, so Studio can’t show the edit. "
+        + (survey ? "Run the survey again." : "Solve again.");
+  }
+
+  private static JComponent unplaced(ProposedBoxes.Added block) {
+    var note =
+        Prose.small(
+            block.kind() + " " + block.name() + " has no box, so the 3D view can’t outline it.",
+            "text-secondary");
+    note.setName("reviewUnplaced");
+    return note;
+  }
+
+  private static String fileStatus(FileSummary file) {
+    if (file.design()) return file.change();
+    if (file.size() == null) return "Missing";
+    if (file.previousSize() == null) return "New";
+    return file.change().equals("Unchanged") ? "Unchanged" : "Replaces existing file";
   }
 
   private static String fileSize(long bytes) {
