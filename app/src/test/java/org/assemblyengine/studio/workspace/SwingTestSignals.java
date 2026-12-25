@@ -144,7 +144,8 @@ public final class SwingTestSignals {
 
   // Use this for compound states that have no single model or property notification.
   public static void awaitState(BooleanSupplier matches, String expected) throws Exception {
-    awaitState(matches, expected, 5);
+    // Only ends a test that hangs. A busy machine can take many seconds over a working one.
+    awaitState(matches, expected, 30);
   }
 
   public static void awaitState(BooleanSupplier matches, String expected, int timeoutSeconds)

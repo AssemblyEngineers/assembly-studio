@@ -430,7 +430,8 @@ class SolveSetWorkspaceTest {
   void aDesignEditMakesTheSetOutOfDate() throws Exception {
     var before = files();
     solve(StaleSolveEvents.parse(set.stdout(), 0));
-    assertNull(reason("proposal.accept"));
+    // The design check that follows the solve ends on its own thread.
+    until("offer the acceptance", () -> reason("proposal.accept") == null);
     var file = Path.of("design.ae");
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
     until(
@@ -469,7 +470,8 @@ class SolveSetWorkspaceTest {
   @Test
   void anOpenDesignFileIsNamedInReviewAndBlocksAccept() throws Exception {
     solve(StaleSolveEvents.parse(set.stdout(), 0));
-    assertNull(reason("proposal.accept"));
+    // The design check that follows the solve ends on its own thread.
+    until("offer the acceptance", () -> reason("proposal.accept") == null);
     assertEquals("", blockedText());
     var file = Path.of("design.ae");
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));

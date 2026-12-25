@@ -10,6 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -97,7 +99,7 @@ class RealAddedCellsReviewTest {
       var registry = review.site.resolve(".ae/registry");
       try (var files = Files.list(review.terrain.resolve("registry"))) {
         for (var file : files.toList())
-          Files.createLink(registry.resolve(file.getFileName()), file);
+          share(registry.resolve(file.getFileName()), file);
       }
       review
           .engine
@@ -214,6 +216,16 @@ class RealAddedCellsReviewTest {
     return open(blockList, java.util.Map.of());
   }
 
+  /// Puts a cached terrain file in a site. A link is instant and takes no room, but cannot reach
+  /// the cache from a temporary folder on another disk.
+  private static void share(Path target, Path cached) throws IOException {
+    try {
+      Files.createLink(target, cached);
+    } catch (FileSystemException otherDisk) {
+      Files.copy(cached, target);
+    }
+  }
+
   /// @param others design files the site has before the turn, which the agent does not change
   private Review open(boolean blockList, java.util.Map<String, String> others) throws Exception {
     var ae = runtime().resolve("ae").toAbsolutePath().normalize();
@@ -238,7 +250,7 @@ class RealAddedCellsReviewTest {
       if (store.equals("registry") && !blockList) continue;
       try (var files = Files.list(terrain.resolve(store))) {
         for (var file : files.toList())
-          if (Files.isRegularFile(file)) Files.createLink(target.resolve(file.getFileName()), file);
+          if (Files.isRegularFile(file)) share(target.resolve(file.getFileName()), file);
       }
     }
     site = site.toRealPath();
