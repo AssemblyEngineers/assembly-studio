@@ -42,6 +42,10 @@ public final class ToolLayer {
   /// Why drawing waits while a module's solve is held for the design check: nothing runs yet.
   public static final String SOLVE_WAITS = "Waiting for the design check before the solve starts.";
 
+  /// The same while what is held is a survey.
+  public static final String SURVEY_WAITS =
+      "Waiting for the design check before the survey starts.";
+
   /// The active tool's own worker job, which Cancel tool job stops.
   private static final String TOOL_JOB_RUNNING = "A tool job is running.";
 
@@ -58,6 +62,7 @@ public final class ToolLayer {
   private boolean moved;
   private BooleanSupplier externalJobs = () -> false;
   private BooleanSupplier externalJobWaits = () -> false;
+  private BooleanSupplier externalSurveyWaits = () -> false;
   private Supplier<String> externalJobName = () -> null;
   private final Path2D.Double overlayPath = new Path2D.Double();
   private final double[] segment = new double[8];
@@ -594,14 +599,16 @@ public final class ToolLayer {
   }
 
   private String externalJobReason() {
-    return externalJobWaits.getAsBoolean()
-        ? SOLVE_WAITS
-        : externalJobRunning(externalJobName.get());
+    if (!externalJobWaits.getAsBoolean()) return externalJobRunning(externalJobName.get());
+    return externalSurveyWaits.getAsBoolean() ? SURVEY_WAITS : SOLVE_WAITS;
   }
 
   /// A module job held before it starts. Drawing still waits for it, and says why.
-  public void externalJobWaits(BooleanSupplier waiting) {
+  ///
+  /// @param survey whether what is held is a survey
+  public void externalJobWaits(BooleanSupplier waiting, BooleanSupplier survey) {
     externalJobWaits = waiting;
+    externalSurveyWaits = survey;
   }
 
   boolean active() {

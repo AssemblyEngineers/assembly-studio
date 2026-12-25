@@ -31,6 +31,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JTextArea;
@@ -64,6 +66,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -81,6 +84,13 @@ class ExtensionJobsTest {
   private final AtomicLong generation = new AtomicLong();
   private final List<LanguageServer.Element> elements = new ArrayList<>();
   private final AtomicBoolean outdated = new AtomicBoolean();
+  private final AtomicBoolean checking = new AtomicBoolean();
+  private final AtomicReference<LanguageServer.State> nowIn = new AtomicReference<>();
+  private final AtomicReference<Runnable> checkListener = new AtomicReference<>();
+  private final AtomicReference<Map<String, Integer>> versions =
+      new AtomicReference<>(Map.of("site.ae", 1));
+  private final AtomicLong sourceRevision = new AtomicLong();
+  private final List<LanguageServer.Diagnostic> findings = new ArrayList<>();
   private final RunLog runs = new RunLog();
   private final JobPreviews previews = ReviewTestHooks.jobPreviews(Path.of("/site"));
   private final List<String> completed = new ArrayList<>();
@@ -445,9 +455,15 @@ class ExtensionJobsTest {
             new Class<?>[] {LanguageServer.class},
             (owner, method, args) ->
                 switch (method.getName()) {
-                  case "state" -> state;
+                  case "state" -> nowIn.get() != null ? nowIn.get() : state;
                   case "connectionGeneration" -> generation.get();
-                  case "designSourceRevision" -> 0L;
+                  case "designSourceRevision" -> sourceRevision.get();
+                  case "diagnostics" -> List.copyOf(findings);
+                  case "fileVersions" -> versions.get();
+                  case "onChange" -> {
+                    checkListener.set((Runnable) args[0]);
+                    yield (Runnable) () -> checkListener.set(null);
+                  }
                   case "checkingDesign" -> checking.get();
                   case "designCurrent" -> !checking.get() && !outdated.get();
                   case "retainedTarget" -> java.util.Optional.ofNullable(target);
@@ -939,14 +955,19 @@ class ExtensionJobsTest {
     ui(() -> {
       handle = jobs.startSurvey(request);
       assertEquals("pending", handle.current().state());
+      assertEquals("Checking the survey.", handle.current().message());
       handle.follow(updates::add);
       return null;
     });
   }
 
   private void answerSurveyList() throws Exception {
+    answerSurveyList(DECLARED);
+  }
+
+  private void answerSurveyList(List<Map<String, Object>> settings) throws Exception {
     var declared =
-        DECLARED.stream()
+        settings.stream()
             .map(setting -> {
               var copy = new HashMap<>(setting);
               copy.put("words", null);
@@ -969,7 +990,7 @@ class ExtensionJobsTest {
   }
 
   private void openOnSelection(List<String> selected) throws Exception {
-    open(language(LanguageServer.State.READY, null, false));
+    open(language(LanguageServer.State.READY, null, checking));
     ui(() -> {
       jobs.selection(() -> selected);
       return null;
@@ -1043,11 +1064,25 @@ class ExtensionJobsTest {
           unplaced.getMessage());
       assertEquals(unplaced.getMessage(), currentProblem.message());
       selected.remove("nowhere");
+      // The reason to wait, only while there is a check to wait for.
       outdated.set(true);
+      checking.set(true);
       var unchecked = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.startSurvey(request));
       assertEquals(
           "Studio can’t tell where the selection is until the design is checked.",
           unchecked.getMessage());
+      checking.set(false);
+      var stale = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.startSurvey(request));
+      assertEquals(
+          "Studio can’t tell where the selection is until the design is checked again.",
+          stale.getMessage());
+      findings.add(designError());
+      var broken = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.startSurvey(request));
+      assertEquals(
+          "Studio can’t tell where the selection is while the design has errors. Fix them, then run"
+              + " the survey again.",
+          broken.getMessage());
+      assertEquals("view.findings", currentProblem.actionId());
       assertFalse(jobs.busy());
       return null;
     });
@@ -1067,6 +1102,7 @@ class ExtensionJobsTest {
     assertEquals("Ridge width must be from 1 to 9.", failed.message());
     ui(() -> {
       assertEquals(failed.message(), currentProblem.message());
+      assertEquals("Survey: ridge\nExtension: " + COMPONENT, currentProblem.details());
       assertNull(window.drawn);
       assertFalse(jobs.busy());
       return null;
@@ -1097,7 +1133,7 @@ class ExtensionJobsTest {
       assertEquals(
           new ExtensionJobs.Survey("Ridge", box, Map.of("Ridge width", "3"), "surveyed.ae", null),
           window.survey);
-      var given = new SolveContent.Row("Ridge width", "3", null, false, null);
+      var given = SolveContent.Row.field("Ridge width", "3");
       assertTrue(SolveContent.survey(window.survey).rows().contains(given), "the card says it");
       return null;
     });
@@ -1140,9 +1176,10 @@ class ExtensionJobsTest {
     assertTrue(channel.calls.isEmpty());
   }
 
-  // Plant: a survey its module cancels leaves the drawing open over the workspace.
-  @Test
-  void cancellingASurveyThatWaitsForItsBoxTakesTheDrawingDown() throws Exception {
+  // Plant: a survey its module cancels or closes leaves the drawing open over the workspace.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aSurveyGivenUpWhileItWaitsForItsBoxTakesTheDrawingDown(boolean closed) throws Exception {
     open(new JobClient(channel));
     var window = askedBy();
     startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "3")));
@@ -1150,11 +1187,12 @@ class ExtensionJobsTest {
     await(update -> update.message().startsWith("Draw the box"));
 
     ui(() -> {
-      handle.cancel();
+      if (closed) handle.close();
+      else handle.cancel();
+      assertEquals("cancelled", handle.current().state());
       return null;
     });
 
-    await(update -> update.state().equals("cancelled"));
     ui(() -> {
       assertEquals(1, window.takenDown);
       assertFalse(jobs.busy());
@@ -1164,6 +1202,238 @@ class ExtensionJobsTest {
       return null;
     });
     assertTrue(channel.calls.isEmpty());
+  }
+
+  private static final Jobs.Box DRAWN =
+      new Jobs.Box(new Jobs.Cell(1, 2, 3), new Jobs.Cell(4, 5, 6));
+
+  private static LanguageServer.Diagnostic designError() {
+    return new LanguageServer.Diagnostic("site.ae", 0, 0, 1, 1, "AE0001", "", "", "A finding.");
+  }
+
+  /// A drawn survey whose box has been given, at the question of whether to run it.
+  private Asked drawnSurvey() throws Exception {
+    var window = askedBy();
+    startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "3")));
+    answerSurveyList();
+    await(update -> update.message().startsWith("Draw the box"));
+    ui(() -> {
+      window.drawn.accept(DRAWN);
+      return null;
+    });
+    await(update -> update.message().equals("Waiting for you to start the survey."));
+    return window;
+  }
+
+  private void run(Asked window) throws Exception {
+    ui(() -> {
+      window.start.run();
+      return null;
+    });
+  }
+
+  private void settleCheck() throws Exception {
+    ui(() -> {
+      checking.set(false);
+      checkListener.get().run();
+      return null;
+    });
+  }
+
+  // Plants: a survey sent over unsaved text, or while a check of what it reads is running.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aSurveyIsSentOnceItsTextIsSavedAndChecked(boolean unsaved) throws Exception {
+    if (unsaved) editDesign("site.ae", "saved before the survey\n");
+    open(language(LanguageServer.State.READY, null, checking));
+    var window = drawnSurvey();
+
+    checking.set(true);
+    run(window);
+
+    await(update -> update.message().equals(EditorPanel.SOLVE_ADMISSION_WAIT));
+    if (unsaved)
+      assertEquals("saved before the survey\n", Files.readString(directory.resolve("site.ae")));
+    ui(() -> {
+      assertTrue(jobs.waitingForCheck());
+      assertTrue(jobs.surveyWaitingForCheck());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty(), "no start until the check settles");
+    settleCheck();
+    channel.next("ae/job/start");
+  }
+
+  // Plant: files that change between the save and the end of its check are surveyed all the same.
+  @Test
+  void aDesignFileThatChangesBeforeTheCheckEndsStopsTheSurvey() throws Exception {
+    editDesign("site.ae", "saved before the survey\n");
+    open(language(LanguageServer.State.READY, null, checking));
+    var window = drawnSurvey();
+    checking.set(true);
+    run(window);
+    await(update -> update.message().equals(EditorPanel.SOLVE_ADMISSION_WAIT));
+
+    versions.set(Map.of("site.ae", 2));
+    settleCheck();
+
+    var failed = await(update -> update.state().equals("failed"));
+    assertEquals("The design files changed before the survey could start.", failed.message());
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plant: a module that cancels as it hears the survey start is not heard.
+  @Test
+  void aCancelHeardAsTheSurveyStartsKeepsItFromTheEngine() throws Exception {
+    open(language(LanguageServer.State.READY, null, checking));
+    var window = drawnSurvey();
+    ui(() -> {
+      handle.follow(update -> {
+        if (update.message().equals("Starting the survey.")) handle.cancel();
+      });
+      window.start.run();
+      assertEquals("cancelled", handle.current().state());
+      assertFalse(jobs.busy());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plant: a box drawn on an engine that has since been replaced is asked about.
+  @Test
+  void aBoxDrawnAfterTheEngineRestartedStartsNothing() throws Exception {
+    open(language(LanguageServer.State.READY, null, checking));
+    var window = askedBy();
+    startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "3")));
+    answerSurveyList();
+    await(update -> update.message().startsWith("Draw the box"));
+
+    ui(() -> {
+      generation.incrementAndGet();
+      window.drawn.accept(DRAWN);
+      assertNull(window.survey);
+      assertEquals("failed", handle.current().state());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plants: the keys that drew the box counted as typing, so that the card does not take them, or a
+  // card that offers to run a survey on a stopped engine without saying so.
+  @Test
+  void theCardReadsTheKeysAndTheEngineAsTheyAreWhenItAsks() throws Exception {
+    open(language(LanguageServer.State.READY, null, checking));
+    var window = askedBy();
+    startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "3")));
+    answerSurveyList();
+    await(update -> update.message().startsWith("Draw the box"));
+
+    ui(() -> {
+      window.keys++;
+      window.drawn.accept(DRAWN);
+      assertFalse(window.typedSinceAsked.getAsBoolean());
+      assertNull(SolveContent.survey(window.read.get()).unavailable());
+      nowIn.set(LanguageServer.State.STOPPED);
+      assertEquals(
+          EngineReadiness.NOT_RUNNING, SolveContent.survey(window.read.get()).unavailable());
+      return null;
+    });
+  }
+
+  // Plant: the settings kept by their label, so that one of two with the same label is run unseen.
+  @Test
+  void settingsThatShareALabelAreToldApartByTheirNames() throws Exception {
+    var shared =
+        Stream.of("inner_width", "outer_width")
+            .map(name ->
+                Map.<String, Object>of(
+                    "name", name, "type", "INTEGER", "presence", "optional", "label", "Width"))
+            .toList();
+    open(new JobClient(channel));
+    var window = askedBy();
+    startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("inner_width", "3", "outer_width", "7")));
+    answerSurveyList(shared);
+    await(update -> update.message().startsWith("Draw the box"));
+
+    ui(() -> {
+      window.drawn.accept(DRAWN);
+      var rows = SolveContent.survey(window.survey).rows();
+      assertTrue(rows.contains(SolveContent.Row.field("Width (inner_width)", "3")), "" + rows);
+      assertTrue(rows.contains(SolveContent.Row.field("Width (outer_width)", "7")), "" + rows);
+      return null;
+    });
+  }
+
+  // Plants: the engine's one answer for an edit and for a design that never bound read as an edit
+  // alone, so that the builder is sent round with nothing to change, or read as errors after an
+  // edit.
+  @ParameterizedTest
+  @CsvSource({
+    "true, true, false",
+    "false, true, false",
+    "true, false, false",
+    "false, false, false",
+    "true, true, true",
+    "false, true, true"
+  })
+  void aContentModifiedAnswerIsAboutErrorsOnlyWithNoEditSinceTheJobWasAskedFor(
+      boolean survey, boolean errors, boolean edited) throws Exception {
+    if (errors) findings.add(designError());
+    open(language(LanguageServer.State.READY, null, checking));
+    if (survey) startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "3")));
+    else
+      start(new Jobs.Request("profile", Map.of("path", "pad.ae", "line", "0", "character", "0")));
+    var list = channel.next("ae/job/list");
+    if (edited) sourceRevision.incrementAndGet();
+    list.future()
+        .completeExceptionally(
+            new org.assemblyengine.studio.lsp.ServeRefusal(-32801, "Content modified", Map.of()));
+
+    var failed = await(update -> update.state().equals("failed"));
+    var noun = survey ? "survey" : "solve";
+    boolean aboutErrors = errors && !edited;
+    assertEquals(
+        aboutErrors
+            ? "The design has errors. Fix them, then run the " + noun + " again."
+            : "The design changed before the " + noun + " could start.",
+        failed.message());
+    ui(() -> {
+      assertEquals(aboutErrors ? "view.findings" : null, currentProblem.actionId());
+      return null;
+    });
+  }
+
+  // Plant: a survey that ends without a proposal is offered and recorded as a solve's report.
+  @ParameterizedTest
+  @ValueSource(strings = {"stopped", "failed", "done"})
+  void whatASurveyEndsWithIsCalledASurveys(String outcome) throws Exception {
+    elements.add(placed("east", new LanguageServer.Box(0, 0, 0, 1, 1, 1)));
+    openOnSelection(List.of("east"));
+    startSurvey(survey(Jobs.SurveyArea.SELECTION, Map.of("width", "3")));
+    answerSurveyList();
+    channel.next("ae/job/start").answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    var reply = result(outcome, null);
+    if (outcome.equals("done")) reply.put("refused", Map.of("reason", "content_modified"));
+
+    channel.next("ae/job/result").answer(reply);
+
+    await(update -> update.state().equals(outcome));
+    ui(() -> {
+      var run = runs.selected();
+      assertEquals("Survey job " + JOB.substring(0, 12), run.title());
+      assertEquals(
+          switch (outcome) {
+            case "stopped" -> "The survey stopped before producing a result.";
+            case "failed" -> "The survey failed before producing a result.";
+            default ->
+                "The element’s file has changed since the job started. Run the survey again.";
+          },
+          run.lines().getLast().text());
+      var row = ExtensionWorkspace.noticeRow("notice", currentProblem, () -> {});
+      var button = (AbstractButton) ExtensionUiFixture.named(row, "noticeAction");
+      assertEquals("Open survey report", button.getText());
+      return null;
+    });
   }
 
   @Test
@@ -1662,6 +1932,9 @@ class ExtensionJobsTest {
     Consumer<Jobs.Box> drawn;
     Runnable abandoned;
     ExtensionJobs.Survey survey;
+    Supplier<ExtensionJobs.Survey> read;
+    BooleanSupplier typedSinceAsked;
+    int keys;
     int takenDown;
 
     @Override
@@ -1670,7 +1943,9 @@ class ExtensionJobsTest {
         Runnable start,
         Runnable cancel,
         BooleanSupplier typed) {
+      this.read = read;
       survey = read.get();
+      typedSinceAsked = typed;
       this.start = start;
       this.cancel = cancel;
       return () -> dismissed++;
@@ -1691,7 +1966,8 @@ class ExtensionJobsTest {
 
     @Override
     public BooleanSupplier typing() {
-      return () -> false;
+      int since = keys;
+      return () -> keys != since;
     }
 
     @Override

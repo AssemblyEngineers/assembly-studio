@@ -23,15 +23,19 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.AbstractButton;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.LinkSite;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.ToolLayer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -79,13 +83,26 @@ class RealSurveyTest {
       measure(view, "7");
       measure(view, "5");
       measure(view, "4");
+      var release = holdChecks(open.site().lsp());
       start(view, "Run Copy Style", "7 × 4 × 5 blocks");
+      // Held for a design check, every control that speaks of the job calls it a survey.
+      awaitState(() -> solveButton(view).getText().equals("Cancel survey"), "the held survey", 90);
+      onEdt(() -> {
+        assertEquals("Cancel survey", view.actionName(Actions.get("solve.cancel")));
+        assertEquals(ToolLayer.SURVEY_WAITS, view.unavailableReason("tools.draw"));
+        assertEquals(
+            "The survey hasn’t started. Cancel survey stops it while it waits.",
+            view.unavailableReason("tools.cancel-job"));
+        return null;
+      });
+      release.run();
       awaitState(() -> view.unavailableReason("proposal.accept") == null, "the review", 90);
       assertEquals(before, files(open), "a review writes nothing");
       var shown = onEdt(() -> text(view));
       assertTrue(shown.contains(KIT), shown);
       assertTrue(shown.contains("surveyed.ae"), shown);
       assertTrue(shown.contains("Proposed: this survey"), shown);
+      assertTrue(shown.contains("Before: the site now"), shown);
       assertTrue(shown.contains("Adds " + KIT), shown);
 
       SwingUtilities.invokeAndWait(() -> view.run("proposal.reject"));
@@ -119,6 +136,27 @@ class RealSurveyTest {
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  /// Keeps a design check running, by reporting a file as changed whenever one settles, until the
+  /// returned task is run.
+  private static Runnable holdChecks(LanguageServer engine) {
+    var holding = new AtomicBoolean(true);
+    Runnable report =
+        () -> engine.watchedFileChanged(Path.of("piece.ae"), LanguageServer.FileEvent.CHANGED);
+    var stop =
+        engine.onChange(() -> {
+          if (holding.get() && !engine.checkingDesign()) report.run();
+        });
+    report.run();
+    return () -> {
+      holding.set(false);
+      stop.run();
+    };
+  }
+
+  private static AbstractButton solveButton(WorkspaceView view) {
+    return (AbstractButton) named(view, "workspaceSolve");
   }
 
   private static void run(WorkspaceView view, String action) throws Exception {
@@ -184,6 +222,7 @@ class RealSurveyTest {
     assertTrue(onEdt(() -> text(view)).contains("Cancel survey"), "the drawing strip's notice");
     var button = onEdt(() -> named(view, "solvePreviewStart"));
     assertNotNull(button);
+    assertEquals("Run survey", onEdt(() -> ((AbstractButton) button).getText()));
     SwingUtilities.invokeAndWait(() -> ((AbstractButton) button).doClick(0));
   }
 

@@ -1830,7 +1830,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
     tools.externalJobs(extensions::busy, extensions::activeJob, extensions::cancelRunning);
     tools.externalSurvey(extensions::surveying);
-    tools.externalJobWaits(() -> siteCommands.solveAvailability().waitingForCheck());
+    tools.externalJobWaits(
+        () -> siteCommands.solveAvailability().waitingForCheck(),
+        () -> siteCommands.solveAvailability().surveyWaitingForCheck());
     tools.activeFile(() -> drawingFile.enginePath(editor.currentFile()));
   }
 
@@ -3652,6 +3654,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "proposal.undo-accept" -> {
         return proposals == null ? action.name() : proposals.acceptUndoName();
       }
+      case "solve.cancel" -> {
+        return siteCommands.solveAvailability().surveyWaitingForCheck()
+            ? ToolPanel.CANCEL_SURVEY
+            : action.name();
+      }
       case "view.show-new-elements" -> {
         return view3d == null ? action.name() : view3d.showNewElementsName();
       }
@@ -4702,6 +4709,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request) {
       var started = jobs.start(request);
+      solves.cancelPending();
+      return started;
+    }
+
+    @Override
+    public Jobs.OwnedJob startSurvey(ExtensionJobs jobs, Jobs.SurveyRequest request) {
+      var started = jobs.startSurvey(request);
       solves.cancelPending();
       return started;
     }

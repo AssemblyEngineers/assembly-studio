@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.extension;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,6 +23,7 @@ import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
@@ -418,10 +420,18 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   }
 
   private Survey surveyAsItStands(JobClient.Survey survey, SurveyRequest request, Box box) {
+    var labelled = new HashMap<String, Integer>();
+    for (var setting : survey.settings()) labelled.merge(setting.label(), 1, Integer::sum);
     var settings = new LinkedHashMap<String, String>();
     for (var setting : survey.settings()) {
       var value = request.settings().get(setting.name());
-      if (value != null) settings.put(setting.label(), value);
+      if (value == null) continue;
+      // The engine lets two settings share a label, and the card has to show what each was given.
+      var shown =
+          labelled.get(setting.label()) > 1
+              ? setting.label() + " (" + setting.name() + ")"
+              : setting.label();
+      settings.put(shown, value);
     }
     var unavailable = lsp == null ? null : EngineReadiness.refusal(lsp.state()).orElse(null);
     return new Survey(
@@ -437,8 +447,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     var names = selection.get();
     if (names.isEmpty())
       throw refuse("Select what the survey should cover, then run it again.", null);
-    if (lsp == null || !lsp.designCurrent())
-      throw refuse("Studio can’t tell where the selection is until the design is checked.", null);
+    if (lsp == null || !lsp.designCurrent()) throw selectionUnplaced();
     Box bounds = null;
     for (var name : names) {
       var box =
@@ -456,6 +465,22 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       bounds = around(bounds, box);
     }
     return bounds;
+  }
+
+  /// Why the selection has no place yet, which is only worth waiting for while a check runs.
+  private ExtensionCalls.Refusal selectionUnplaced() {
+    var unplaced = "Studio can’t tell where the selection is until the design is checked";
+    if (lsp == null || lsp.checkingDesign()) return refuse(unplaced + ".", null);
+    if (designHasErrors())
+      return refuse(
+          "Studio can’t tell where the selection is while the design has errors. Fix them, then"
+              + " run the survey again.",
+          "view.findings");
+    return refuse(unplaced + " again.", null);
+  }
+
+  private boolean designHasErrors() {
+    return lsp != null && lsp.diagnostics().stream().anyMatch(SolveStanding::designError);
   }
 
   private static Box around(Box bounds, LanguageServer.Box box) {
@@ -913,6 +938,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return active != null && active.waitingForDesign && !active.terminal;
   }
 
+  /// Whether what is held for that check is a survey, which the controls that stop it name.
+  public boolean surveyWaitingForCheck() {
+    return waitingForCheck() && surveying();
+  }
+
   public void connectionChanged() {
     requireEdt();
     if (active != null && !active.currentConnection()) active.connectionChanged();
@@ -1066,7 +1096,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   private final class Handle implements OwnedJob {
     private final Set<Consumer<Update>> listeners = new LinkedHashSet<>();
     private final long startedAt = runs.now();
-    private Update update = new Update("pending", "Checking the solver.", -1);
+    private Update update;
     private String id;
     private Runnable unsubscribe = () -> {};
     private boolean waitingForDesign;
@@ -1085,6 +1115,10 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private volatile boolean startSent;
     private JobPreviews.Data data;
     private final long generation = lsp == null ? 0 : lsp.connectionGeneration();
+
+    /// The design's text as it was when the job was asked for.
+    private final long askedRevision = lsp == null ? 0 : lsp.designSourceRevision();
+
     private final JobClient ownedClient =
         lsp == null
             ? client
@@ -1123,6 +1157,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       this.builderReason = builderReason;
       this.element = element;
       this.survey = survey;
+      update =
+          new Update("pending", "Checking the " + (survey == null ? "solver." : "survey."), -1);
     }
 
     private String noun() {
@@ -1402,10 +1438,13 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                 update.progress()));
         return;
       }
-      var report = JobReport.of(result, Instant.now());
+      var report =
+          survey == null
+              ? JobReport.of(result, Instant.now())
+              : JobReport.ofSurvey(result, Instant.now());
       boolean preview = retainResultForReview(result);
       String message = resultMessage(result, preview);
-      if (!released) runs.solverReport(startedAt, report, result.outcome());
+      if (!released) recordRun(report, result.outcome());
       boolean reportAvailable = showResultReport(result, report, message, preview);
       finish(
           new Update(report.outcome(), message, 1, Optional.of(asReport(result.report()))),
@@ -1469,6 +1508,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       };
     }
 
+    private void recordRun(JobReport report, JobClient.Outcome outcome) {
+      if (survey == null) runs.solverReport(startedAt, report, outcome);
+      else runs.surveyReport(startedAt, report, outcome);
+    }
+
     private boolean showResultReport(
         JobClient.Result result, JobReport report, String message, boolean preview) {
       boolean addressedStop =
@@ -1492,7 +1536,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                     + report.summary()
                     + (report.stops().isEmpty() ? "" : "\n" + String.join("\n", report.stops())),
                 "view.runs",
-                () -> runs.select(run)));
+                () -> runs.select(run),
+                true,
+                survey == null ? null : "Open survey report"));
       }
       return reportAvailable;
     }
@@ -1589,9 +1635,24 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                 "The files from the earlier solve no longer match an element in this site.";
             default -> whyNotStarted(failure);
           };
+      // The engine answers this way both after an edit and for as long as no design has bound.
+      if (failure instanceof ServeError.ContentModified && uneditedWithErrors()) {
+        problem(
+            "failed",
+            new Notice(
+                "The design has errors. Fix them, then run the " + noun() + " again.",
+                describe(failure),
+                "view.findings",
+                null));
+        return;
+      }
       problem(
           "AE8027".equals(code) ? "legacy-store" : "failed",
           new Notice(message, describe(failure)));
+    }
+
+    private boolean uneditedWithErrors() {
+      return lsp != null && lsp.designSourceRevision() == askedRevision && designHasErrors();
     }
 
     private String whyNotStarted(Throwable failure) {

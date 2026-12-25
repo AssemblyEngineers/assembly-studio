@@ -32,6 +32,8 @@ class SurveySettingsTest {
         "width | 10 | Ridge width must be from 1 to 9.",
         "depth | -1 | depth must be at least 0.",
         "depth | 9223372036854775808 | depth must be a whole number.",
+        "rise | 9223372036854775808 | Rise must be a whole number or a fraction in lowest terms, such as 3/2.",
+        "rise | 1/9223372036854775808 | Rise must be a whole number or a fraction in lowest terms, such as 3/2.",
         "grade | 0.5 | Grade must be a whole number or a fraction in lowest terms, such as 3/2.",
         "grade | 2/4 | Grade must be a whole number or a fraction in lowest terms, such as 3/2.",
         "grade | 2/1 | Grade must be a whole number or a fraction in lowest terms, such as 3/2.",
@@ -66,6 +68,18 @@ class SurveySettingsTest {
     given.put(name, value);
 
     assertEquals(Optional.empty(), SurveySettings.refused("Ridge", DECLARED, given));
+  }
+
+  // Plant: a resource id longer than the engine takes passes.
+  @Test
+  void aResourceIdIsAtMostAsLongAsTheEngineTakes() {
+    var longest = "minecraft:" + "a".repeat(246);
+    var given = Map.of("width", "3", "surface", longest);
+    assertEquals(Optional.empty(), SurveySettings.refused("Ridge", DECLARED, given));
+    var longer = Map.of("width", "3", "surface", longest + "a");
+    assertEquals(
+        Optional.of("Surface must be a resource id, such as minecraft:stone."),
+        SurveySettings.refused("Ridge", DECLARED, longer));
   }
 
   // Plant: the engine names the first wrong setting by name, and Studio another.

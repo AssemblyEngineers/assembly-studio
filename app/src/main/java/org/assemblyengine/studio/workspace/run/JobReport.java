@@ -59,6 +59,16 @@ public record JobReport(
   }
 
   public static JobReport of(JobClient.Result result, Instant received) {
+    return of(result, received, "solve", "solve again");
+  }
+
+  /// What a survey's result is said to be, where a solve's would say solve.
+  public static JobReport ofSurvey(JobClient.Result result, Instant received) {
+    return of(result, received, "survey", "run the survey again");
+  }
+
+  private static JobReport of(
+      JobClient.Result result, Instant received, String noun, String again) {
     var stops = result.report().stops().stream().map(JobReport::stopDetail).toList();
     return new JobReport(
         result.job(),
@@ -66,7 +76,7 @@ public record JobReport(
         result.outcome().name().toLowerCase(Locale.ROOT),
         result.report().summary(),
         stops,
-        reason(result));
+        reason(result, noun, again));
   }
 
   public static String stopDetail(JobClient.Stop stop) {
@@ -99,27 +109,37 @@ public record JobReport(
         + span.max().z();
   }
 
+  private static String capitalized(String sentence) {
+    return Character.toUpperCase(sentence.charAt(0)) + sentence.substring(1);
+  }
+
   /// Why a result cannot be previewed, in words for the reviewer, using the engine's reply. Returns
   /// an empty string when the result can be previewed.
-  private static String reason(JobClient.Result result) {
+  private static String reason(JobClient.Result result, String noun, String again) {
     if (result.edit().isPresent()) return "";
     return switch (result.outcome()) {
-      case STOPPED -> "The solve stopped before producing a result.";
-      case FAILED -> "The solve failed before producing a result.";
+      case STOPPED -> "The " + noun + " stopped before producing a result.";
+      case FAILED -> "The " + noun + " failed before producing a result.";
       case CANCELLED -> "The job was cancelled. There is nothing to review.";
       case DONE ->
           result
               .refused()
               .map(refusal ->
                   switch (refusal) {
-                    case SYNTAX -> "Fix the syntax finding in the element’s file and solve again.";
+                    case SYNTAX ->
+                        "Fix the syntax finding in the element’s file and " + again + ".";
                     case LOCKED_LIBRARY ->
                         "The element is in a locked library and cannot be changed here.";
                     case UNKNOWN_ELEMENT ->
-                        "The design no longer has this element. Select an element and solve again.";
+                        "The design no longer has this element. Select an element and "
+                            + again
+                            + ".";
                     case CONTENT_MODIFIED ->
-                        "The element’s file has changed since the job started. Solve again.";
-                    case STORE_MODIFIED -> "The solver’s saved files changed. Solve again.";
+                        "The element’s file has changed since the job started. "
+                            + capitalized(again)
+                            + ".";
+                    case STORE_MODIFIED ->
+                        "The solver’s saved files changed. " + capitalized(again) + ".";
                   })
               .orElse("The job is done, but the engine offered no result to save.");
     };

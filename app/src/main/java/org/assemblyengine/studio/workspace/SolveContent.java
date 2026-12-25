@@ -49,7 +49,23 @@ record SolveContent(
   /// @param detail the engine's own message, or null
   /// @param waiting whether it waits only because another element does
   /// @param problem what keeps a run from solving it, or null
-  record Row(String element, String reason, String detail, boolean waiting, String problem) {}
+  record Row(
+      String element,
+      String reason,
+      String detail,
+      boolean waiting,
+      String problem,
+      boolean field) {
+    Row(String element, String reason, String detail, boolean waiting, String problem) {
+      this(element, reason, detail, waiting, problem, false);
+    }
+
+    /// A label and what was given for it, as a survey's lines are. In a field the label stays and
+    /// the value gives way, where in any other line the element's name does.
+    static Row field(String label, String value) {
+      return new Row(label, value, null, false, null, true);
+    }
+  }
 
   private static final String EVERYTHING = "Solve everything out of date";
   private static final String REVIEW =
@@ -83,23 +99,18 @@ record SolveContent(
     var min = survey.box().min();
     var max = survey.box().max();
     rows.add(
-        new Row(
+        Row.field(
             "Box",
             size(min.x(), max.x())
                 + " × "
                 + size(min.y(), max.y())
                 + " × "
                 + size(min.z(), max.z())
-                + " blocks",
-            null,
-            false,
-            null));
-    rows.add(new Row("From", at(min), null, false, null));
-    rows.add(new Row("To", at(max), null, false, null));
-    survey
-        .settings()
-        .forEach((setting, value) -> rows.add(new Row(setting, value, null, false, null)));
-    rows.add(new Row("New elements", survey.path(), null, false, null));
+                + " blocks"));
+    rows.add(Row.field("From", at(min)));
+    rows.add(Row.field("To", at(max)));
+    survey.settings().forEach((setting, value) -> rows.add(Row.field(setting, value)));
+    rows.add(Row.field("New elements", survey.path()));
     return new SolveContent(
         "Run " + survey.name(),
         "Studio saves changed design files first. Nothing else changes until you accept what the"
