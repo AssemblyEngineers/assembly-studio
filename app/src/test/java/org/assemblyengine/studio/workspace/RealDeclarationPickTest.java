@@ -29,6 +29,8 @@ import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
+import javax.swing.tree.TreeModel;
+import javax.swing.tree.TreePath;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -136,11 +138,28 @@ class RealDeclarationPickTest {
                       .equals(view.view3dPane().outlinesExtent()),
           "the yard and both posts are pickable",
           30);
+      awaitState(() -> treeLists(view, PREFIX + "ne"), "the Site tree lists the platform", 30);
       return view;
     } catch (Exception | Error failure) {
       SwingUtilities.invokeAndWait(view::dispose);
       throw failure;
     }
+  }
+
+  /// The tree fills in after the preview does, and only then can a pick select a row in it.
+  private static boolean treeLists(WorkspaceView view, String name) {
+    var model = WorkspaceTestSupport.component(view, JTree.class).getModel();
+    return lists(model, new TreePath(model.getRoot()), name);
+  }
+
+  private static boolean lists(TreeModel model, TreePath path, String name) {
+    var node = path.getLastPathComponent();
+    var item = SiteTreeTest.item(path);
+    if (item != null && item.declaration() != null && name.equals(item.declaration().name()))
+      return true;
+    for (int i = 0; i < model.getChildCount(node); i++)
+      if (lists(model, path.pathByAddingChild(model.getChild(node, i)), name)) return true;
+    return false;
   }
 
   private static void pickEastPostFromClosedTab(WorkspaceView view) {

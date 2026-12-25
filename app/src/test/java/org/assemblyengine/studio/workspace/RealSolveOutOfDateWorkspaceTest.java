@@ -398,7 +398,9 @@ class RealSolveOutOfDateWorkspaceTest {
     else
       until(
           "publish " + element,
-          () -> engine.elements().stream().anyMatch(e -> e.name().equals(element)));
+          () ->
+              engine.elements().stream().anyMatch(e -> e.name().equals(element))
+                  && engine.retainedTarget(element).isPresent());
   }
 
   /// The solve jobs the engine has written for the site. `ae serve` keeps a directory of its own

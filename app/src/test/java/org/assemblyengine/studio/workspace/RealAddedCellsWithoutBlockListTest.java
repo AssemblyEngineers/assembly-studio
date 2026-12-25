@@ -27,6 +27,10 @@ class RealAddedCellsWithoutBlockListTest extends RealAddedCellsReviewSupport {
                   .equals(edt(() -> pane.reviewSaysForTest(true))),
           () -> "Before never said why: " + review.state());
       for (boolean was : List.of(true, false)) {
+        // The reason shows before its details do.
+        await(
+            () -> !edt(() -> pane.reviewDetailsForTest(was)).isEmpty(),
+            () -> "The refusal never showed its details: " + review.state());
         var details = edt(() -> pane.reviewDetailsForTest(was));
         assertTrue(
             details.startsWith("ae/scene/designCells: Invalid params (code -32602)")

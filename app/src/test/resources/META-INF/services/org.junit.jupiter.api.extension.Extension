@@ -1,3 +1,4 @@
 org.assemblyengine.studio.ThreadErrorGuard
 org.assemblyengine.studio.EngineExitGuard
 org.assemblyengine.studio.SharedEngine
+org.assemblyengine.studio.CleanFocus
