@@ -952,6 +952,21 @@ class MutationRunsTest {
   }
 
   @Test
+  void aReportThatCannotBeReadSaysWhetherTheCommandMayStillRun() {
+    var stopped = new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.exited());
+    var running = new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.unknown());
+
+    assertEquals(MutationOutcome.Status.UNKNOWN, unread(stopped, false));
+    assertEquals(MutationOutcome.Status.TERMINATION_UNCONFIRMED, unread(running, false));
+    assertEquals(MutationOutcome.Status.TERMINATION_UNCONFIRMED, unread(null, true));
+  }
+
+  private static MutationOutcome.Status unread(ProcessRunner.Result process, boolean unexpected) {
+    var observation = new MutationRuns.Observation(process, null, false, false, unexpected);
+    return MutationOutcome.unread(observation).status();
+  }
+
+  @Test
   void aSettledRunKeepsCountsAndAFewOfTheCellsARollbackLeft() throws Exception {
     var review = review();
     var cells = new StringBuilder(",\"left\":[");

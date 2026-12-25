@@ -8,6 +8,7 @@ import java.awt.Container;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -103,6 +104,43 @@ class MutationDetailsTextTest {
           + " belongs to. The server may change before this runs. The engine checks again. Refusal,"
           + " failure or cancellation can happen after some changes; a staged command may change"
           + " only part of the world.";
+
+  @Test
+  void aSavedRunSaysWhatItDidNotKeep() throws Exception {
+    var output =
+        "{\"event\":\"started\",\"command\":\"apply\",\"server\":\"sandbox\",\"plan_id\":\""
+            + plan.id()
+            + "\"}\n{\"event\":\"refused\",\"findings\":["
+            + String.join(
+                ",",
+                Collections.nCopies(
+                    1_500, "{\"code\":\"AE6007\",\"cause\":\"test\",\"message\":\"Refused.\"}"))
+            + "]}\n";
+    var review = capture(MutationReview.Mode.APPLY);
+    var runs =
+        MutationTestRuns.create(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    return new ProcessRunner.Nonzero(
+                        1, output, "", ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofSeconds(20));
+
+    var run = runs.submit(review);
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+    var said = MutationRunText.reported(run.outcome(), review).text();
+    assertTrue(said.contains("\nMore findings not shown: 1300."), said);
+    var details = MutationRunText.savedRunDetails(run, "");
+    assertTrue(
+        details.contains(
+            "\nStudio read the command’s output and kept only the start of it with this result."),
+        details);
+  }
 
   /// A saved run leads with its result, which other tests pin, and ends with the command it ran.
   private static void assertSavedRun(String command, String details) {

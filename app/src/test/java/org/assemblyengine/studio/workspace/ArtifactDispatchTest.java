@@ -793,6 +793,40 @@ class ArtifactDispatchTest {
     }
   }
 
+  /// A later record that can't be read may be of a later stage, so neither command is certain.
+  @Test
+  void aStageWhoseLaterStagesAreUnknownGetsNoRollbackCommand() throws Exception {
+    var site = createSite();
+    savePlans(site);
+    copyTree(
+        Path.of("src/test/resources/mutation-evidence/receipt/applied-staged/receipts"),
+        site.resolve("receipts"));
+    var first = "r-000000000001";
+    RecordFixtures.sparse(
+        site.resolve("receipts").resolve(first).resolve("request.json"), 2L << 30);
+    Files.writeString(site.resolve("receipts/r-000000000002/receipt.json"), "invalid");
+    var view =
+        workspace(
+            site, new StudioPreferences(directory.resolve("settings/preferences.properties")));
+    try {
+      awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> view.openReceipt(first));
+      awaitState(
+          () ->
+              named(view.planPane(), "receiptNote", JTextArea.class)
+                  .getText()
+                  .contains("too large"),
+          "the record that is too large to open");
+      SwingUtilities.invokeAndWait(() -> {
+        var note = named(view.planPane(), "receiptNote", JTextArea.class).getText();
+        assertFalse(note.contains("command line"), note);
+        assertEquals("", named(view.planPane(), "receiptCliPreview", JTextArea.class).getText());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
   @Test
   void aReadableApplyCanBeCheckedWhenItsStoreCannotSupportRollback() throws Exception {
     var site = createSite();

@@ -15,8 +15,10 @@ import java.util.OptionalLong;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.artifacts.ApplyRequestSize;
 import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationTestRuns;
 import org.assemblyengine.studio.cli.RollbackScope;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -89,6 +91,41 @@ class FrozenReviewFactsTest {
       assertTrue(read.contains("original block states recorded by the rollback"));
       assertTrue(read.contains("Cells left alone have a separate count."));
     });
+  }
+
+  @Test
+  void theConfirmationShowsTheSizeOfAnApplyNearTheMostTheServerTakes(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(256, 100, 100);
+    var review =
+        MutationTestRuns.reviewAtTheMostBytes(
+            fixture.engines.current().orElseThrow(),
+            fixture.site,
+            fixture.config,
+            StagedOperationFixture.SERVER,
+            plan.id());
+    var said = new FrozenReviewFacts.Said(null, "", "", "", "", "", "", null);
+    var words = new ArrayList<String>();
+
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var facts = new FrozenReviewFacts();
+      facts.showReview(review, said, new JButton());
+      collect(facts, words);
+    });
+
+    assertTrue(words.contains("Size"), words.toString());
+    assertTrue(
+        words.contains(FrozenReviewFacts.closeToTooLarge(review.requestSize())), words.toString());
+  }
+
+  private static void collect(Container root, List<String> words) {
+    for (var child : root.getComponents()) {
+      if (child instanceof JLabel label) words.add(label.getText());
+      if (child instanceof JTextComponent text) words.add(text.getText());
+      if (child instanceof Container container) collect(container, words);
+    }
   }
 
   @Test
