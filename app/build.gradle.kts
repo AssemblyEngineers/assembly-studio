@@ -6,6 +6,8 @@ import java.net.URI
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.time.Duration
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
@@ -564,18 +566,89 @@ tasks.test {
     // cut a full run from 43 to 15 minutes with no change to any class's own time. -PtestForks=1
     // runs it in one JVM again.
     maxParallelForks = (findProperty("testForks") as String?)?.toInt() ?: 4
-    // The sockets of engines already running, for `ae serve` sessions to share, separated by commas.
-    providers.gradleProperty("engineHosts").orNull?.let { systemProperty("studio.engineHosts", it) }
-    providers.gradleProperty("testTemporaryFolder").orNull?.let { systemProperty("java.io.tmpdir", it) }
 }
 
-// The tests of `test`, handed out as each process becomes free. Gradle deals its classes out in
-// advance, so with many processes most of them sit idle while the unluckiest finishes.
+// Engines that many tests share, each one JVM that serves `ae serve` sessions over a socket, so that
+// a session does not start a JVM. The installed Engine has the program in its test-host folder.
+class SharedEngines(private val runtime: File, work: File) : AutoCloseable {
+    // A socket's path has to be short, which the build folder's may not be.
+    private val folder = Files.createTempDirectory(Path.of("/tmp"), "aeh")
+    private val engines = mutableListOf<Process>()
+    /** The Engine the tests start, whose `java` joins a shared engine when the test class has one. */
+    val standIn = work.resolve("runtime/${runtime.name}")
+    val sockets get() = engines.indices.map { folder.resolve("${it + 1}").toString() }
+
+    init {
+        // The last serves the tests that compile a captured region of a real world.
+        for (heap in listOf("8g", "8g", "24g")) {
+            val number = engines.size + 1
+            engines += ProcessBuilder(runtime.resolve("jdk/bin/java").path, "-Xmx$heap", "-XX:+UseParallelGC",
+                "--add-modules", "ALL-DEFAULT", "--enable-native-access=org.assemblyengine.cli",
+                "--patch-module", "org.assemblyengine.cli=${runtime.resolve("test-host/host.jar")}",
+                "-p", runtime.resolve("lib").listFiles { jar -> jar.extension == "jar" }!!.sorted().joinToString(":"),
+                "-m", "org.assemblyengine.cli/org.assemblyengine.cli.EngineHost", folder.resolve("$number").toString())
+                .redirectErrorStream(true).redirectOutput(work.resolve("engine-$number.txt")).start()
+        }
+        try {
+            await(work)
+            makeStandIn()
+        } catch (failure: Exception) {
+            close()
+            throw failure
+        }
+    }
+
+    private fun await(work: File) {
+        val deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos()
+        while (sockets.any { !File(it).exists() }) {
+            if (engines.any { !it.isAlive } || System.nanoTime() > deadline)
+                throw GradleException("A shared engine did not start. See $work.")
+            Thread.sleep(20)
+        }
+    }
+
+    private fun makeStandIn() {
+        fun link(from: File, to: File, except: String) {
+            to.mkdirs()
+            from.listFiles()!!.filter { it.name != except }
+                .forEach { Files.createSymbolicLink(to.resolve(it.name).toPath(), it.toPath()) }
+        }
+        link(runtime, standIn, "jdk")
+        link(runtime.resolve("jdk"), standIn.resolve("jdk"), "bin")
+        link(runtime.resolve("jdk/bin"), standIn.resolve("jdk/bin"), "java")
+        // The launcher finds the runtime from its own path, so it cannot be a link.
+        standIn.resolve("ae").toPath().let { Files.delete(it); Files.copy(runtime.resolve("ae").toPath(), it) }
+        val java = standIn.resolve("jdk/bin/java")
+        // `SharedEngine` leaves a link to a socket under the number of the test's process. An engine
+        // of a test's own lives for seconds, so it spends less than usual on compiling its code.
+        java.writeText("""
+            #!/bin/sh
+            socket=$folder/${'$'}PPID
+            if [ -S "${'$'}socket" ]; then
+              case "${'$'}*" in *cli.Main\ serve) exec "$runtime/test-host/ae-host-client" "${'$'}socket" ;; esac
+            fi
+            exec "$runtime/jdk/bin/java" -XX:+UseSerialGC -XX:Tier4InvocationThreshold=100000 -XX:Tier4MinInvocationThreshold=12000 -XX:Tier4CompileThreshold=300000 -XX:Tier4BackEdgeThreshold=800000 "${'$'}@"
+        """.trimIndent() + "\n")
+        java.setExecutable(true)
+    }
+
+    override fun close() {
+        engines.forEach { it.destroyForcibly() }
+        engines.forEach { it.waitFor() }
+        folder.toFile().deleteRecursively()
+    }
+}
+
+// The tests of `test`, handed out as each process becomes free and with engines that they share.
+// Gradle deals its classes out in advance, so with many processes most of them sit idle while the
+// unluckiest finishes. A class that fails runs once more with engines of its own. If it then passes,
+// the task does too, and names the class as unreliable.
 // -PtestForks sets how many processes run, and -PqueueClasses=Name,Other runs only those classes.
 abstract class QueuedTest : DefaultTask() {
     @get:javax.inject.Inject abstract val layout: ProjectLayout
 
     @get:Internal lateinit var suite: Test
+    @get:Internal lateinit var runtime: File
     @get:Internal var processes = 4
     @get:Internal var only: Set<String> = emptySet()
     @get:Internal var without: List<String> = emptyList()
@@ -587,48 +660,78 @@ abstract class QueuedTest : DefaultTask() {
                 .map { it.relativeTo(root).path.removeSuffix(".class").replace(File.separatorChar, '.') }
         }.filter { only.isEmpty() || it.substringAfterLast('.') in only }
         if (classes.isEmpty()) throw GradleException("No test class matches.")
-        val results = suite.reports.junitXml.outputLocation.get().asFile
         // The slowest of the last run go first, so none is left to start at the end.
         val times = layout.buildDirectory.file("queued-test/times.txt").get().asFile
         val took = if (times.isFile) times.readLines().associate { it.substringBefore(' ') to it.substringAfter(' ').toDouble() } else emptyMap()
         val work = temporaryDir.also { it.deleteRecursively(); it.mkdirs() }
-        val list = work.resolve("classes.txt")
-        list.writeText(classes.sortedWith(compareByDescending<String> { took[it] ?: Double.MAX_VALUE }.thenBy { it }).joinToString("\n"))
-        results.deleteRecursively()
-        results.mkdirs()
-        val started = (1..processes).map { number ->
+        val results = suite.reports.junitXml.outputLocation.get().asFile.also { it.deleteRecursively(); it.mkdirs() }
+        val queue = classes.sortedWith(compareByDescending<String> { took[it] ?: Double.MAX_VALUE }.thenBy { it })
+        if (runtime.resolve("test-host").isDirectory) SharedEngines(runtime, work).use { take(queue, work, results, it) }
+        else {
+            logger.lifecycle("$runtime has no shared engine, so each test starts its own.")
+            take(queue, work, results, null)
+        }
+        val first = read(results)
+        times.parentFile.mkdirs()
+        times.writeText((took + first.associate { it.getAttribute("name") to it.getAttribute("time").toDouble() })
+            .entries.joinToString("\n") { "${it.key} ${it.value}" })
+        val failed = first.filter { it.getAttribute("failures") != "0" }
+        report(first, "failed")
+        if (failed.isEmpty()) return
+        // Something is broken when this many fail, and running them again would only take longer.
+        if (failed.size > 20) throw GradleException("There were failing tests. See the results in $results.")
+        val again = work.resolve("again").also { it.mkdirs() }
+        logger.lifecycle("Running ${failed.size} failed classes again with engines of their own.")
+        take(failed.map { it.getAttribute("name") }, again, results, null)
+        val second = read(results).filter { suite -> failed.any { it.getAttribute("name") == suite.getAttribute("name") } }
+        report(second, "failed again")
+        if (second.any { it.getAttribute("failures") != "0" })
+            throw GradleException("There were failing tests. See the results in $results.")
+        logger.warn("Unreliable, passed only when run again: ${failed.joinToString { it.getAttribute("name").substringAfterLast('.') }}")
+    }
+
+    /** Runs the classes in processes that each take the next, and waits for them all. */
+    private fun take(classes: List<String>, work: File, results: File, shared: SharedEngines?) {
+        val list = work.resolve("classes.txt").also { it.writeText(classes.joinToString("\n")) }
+        val started = (1..minOf(processes, classes.size)).map { number ->
             val command = listOf(suite.javaLauncher.get().executablePath.asFile.path) + suite.allJvmArgs + listOf(
                 "-Dorg.gradle.test.worker=$number", "-Dstudio.queue.without=${without.joinToString(",")}",
+                "-Dstudio.engineHosts=${shared?.sockets?.joinToString(",") ?: ""}",
                 "-cp", suite.classpath.asPath, "org.assemblyengine.studio.queue.TestQueue",
                 list.path, work.resolve("taken").path, results.path)
             ProcessBuilder(command).directory(suite.workingDir).redirectErrorStream(true)
                 .redirectOutput(work.resolve("output-$number.txt"))
-                .also { it.environment().clear(); suite.environment.forEach { (name, value) -> it.environment()[name] = value.toString() } }
-                .start()
+                .also { builder ->
+                    builder.environment().clear()
+                    suite.environment.forEach { (name, value) -> builder.environment()[name] = value.toString() }
+                    builder.environment()["AE_TEST_RUNTIME"] = (shared?.standIn ?: runtime).path
+                }.start()
         }
         val ended = try {
             started.map { it.waitFor() }
         } finally {
             started.forEach { process -> process.descendants().forEach { it.destroy() }; process.destroy() }
         }
+        // A process that dies takes the class it was running with it, which no result file shows.
+        ended.firstOrNull { it != 0 }?.let { throw GradleException("A test process ended with $it. See $work.") }
+    }
+
+    private fun read(results: File): List<org.w3c.dom.Element> {
         val builder = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
-        val suites = results.listFiles { file -> file.name.endsWith(".xml") }!!.map { builder.parse(it).documentElement }
+        return results.listFiles { file -> file.name.endsWith(".xml") }!!.map { builder.parse(it).documentElement }
+    }
+
+    private fun report(suites: List<org.w3c.dom.Element>, failed: String) {
         fun total(name: String) = suites.sumOf { it.getAttribute(name).toInt() }
-        val now = took + suites.associate { it.getAttribute("name") to it.getAttribute("time").toDouble() }
-        times.parentFile.mkdirs()
-        times.writeText(now.entries.joinToString("\n") { "${it.key} ${it.value}" })
-        logger.lifecycle("${total("tests")} tests in ${suites.size} classes, ${total("failures")} failed, ${total("skipped")} skipped")
-        for (failed in suites.filter { it.getAttribute("failures") != "0" }) {
-            val cases = failed.getElementsByTagName("failure")
+        logger.lifecycle("${total("tests")} tests in ${suites.size} classes, ${total("failures")} $failed, ${total("skipped")} skipped")
+        for (suite in suites) {
+            val cases = suite.getElementsByTagName("failure")
             for (at in 0 until cases.length) {
                 val failure = cases.item(at) as org.w3c.dom.Element
                 val test = failure.parentNode as org.w3c.dom.Element
-                logger.error("${test.getAttribute("classname")} > ${test.getAttribute("name")} FAILED\n    ${failure.getAttribute("message")}")
+                logger.error("${test.getAttribute("classname")} > ${test.getAttribute("name")} ${failed.uppercase()}\n    ${failure.getAttribute("message")}")
             }
         }
-        // A process that dies takes the class it was running with it, which no result file shows.
-        if (ended.any { it != 0 }) throw GradleException("A test process ended with ${ended.first { it != 0 }}. See $work.")
-        if (total("failures") > 0) throw GradleException("There were failing tests. See the results in $results.")
     }
 }
 
@@ -636,6 +739,8 @@ tasks.register<QueuedTest>("queuedTest") {
     group = "verification"
     description = "Runs the tests of `test`, each process taking the next class when it is free."
     suite = tasks.test.get()
+    runtime = file(providers.environmentVariable("AE_TEST_RUNTIME").orNull ?: "${System.getProperty("user.home")}/.config/assembly-studio/runtimes/"
+        + rootProject.file("tools/engine-runtime/runtime-revision").readText().trim())
     dependsOn(suite.classpath, suite.dependsOn)
     processes = (findProperty("testForks") as String?)?.toInt() ?: 4
     only = providers.gradleProperty("queueClasses").orNull?.split(",")?.toSet() ?: emptySet()

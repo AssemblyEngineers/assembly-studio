@@ -33,14 +33,13 @@ public final class SharedEngine implements BeforeAllCallback, AfterAllCallback {
   @Retention(RetentionPolicy.RUNTIME)
   public @interface LargeTerrain {}
 
-  private static final Path LINKS = Path.of("/tmp/aeh-hosts");
   private static final long PID = ProcessHandle.current().pid();
 
   @Override
   public void beforeAll(ExtensionContext context) throws Exception {
     var sockets = sockets();
     if (sockets.isEmpty() || nested(context)) return;
-    var link = Files.createDirectories(LINKS).resolve(Long.toString(PID));
+    var link = link(sockets);
     // A process with the same number can have left its link behind.
     Files.deleteIfExists(link);
     var test = context.getRequiredTestClass();
@@ -56,8 +55,8 @@ public final class SharedEngine implements BeforeAllCallback, AfterAllCallback {
 
   @Override
   public void afterAll(ExtensionContext context) throws Exception {
-    if (sockets().isEmpty() || nested(context)) return;
-    Files.deleteIfExists(LINKS.resolve(Long.toString(PID)));
+    var sockets = sockets();
+    if (!sockets.isEmpty() && !nested(context)) Files.deleteIfExists(link(sockets));
   }
 
   /// Whether this run sends sessions to engines that tests share.
@@ -68,6 +67,11 @@ public final class SharedEngine implements BeforeAllCallback, AfterAllCallback {
   private static List<String> sockets() {
     var given = System.getProperty("studio.engineHosts", "");
     return given.isBlank() ? List.of() : List.of(given.split(","));
+  }
+
+  /// Where the runtime's `java` looks, beside the sockets.
+  private static Path link(List<String> sockets) {
+    return Path.of(sockets.getFirst()).resolveSibling(Long.toString(PID));
   }
 
   private static long worker() {

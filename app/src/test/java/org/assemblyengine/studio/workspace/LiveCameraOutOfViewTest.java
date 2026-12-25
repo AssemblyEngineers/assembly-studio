@@ -393,7 +393,7 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
         var panned = frame(view);
         await(
             () -> "Area 1 is out of view".equals(outOfView(view)),
-            () -> "No notice in " + mode + ": " + outOfView(view));
+            () -> "No notice in " + mode + ": " + edt(() -> previewState(view)));
         // Another shape is named for what it is.
         pickMember(live, new ShapeId("pads", 0, "box"));
         await(

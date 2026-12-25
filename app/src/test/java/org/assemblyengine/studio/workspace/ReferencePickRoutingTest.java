@@ -35,6 +35,7 @@ import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.EngineWaits;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.theme.Theme;
@@ -70,9 +71,14 @@ class ReferencePickRoutingTest {
         view.editorPanel().open(Path.of("piece.ae"));
         return null;
       });
+      // A pick reads the engine's elements as they are, and a running check can withdraw them.
       EngineWaits.await(
           language,
-          () -> ExtensionWorkspace.referenceByName(SAMPLE, language).isPresent(),
+          () ->
+              ExtensionWorkspace.referenceByName(SAMPLE, language).isPresent()
+                  && language instanceof LanguageServerSession session
+                  && session.completedDesignCheck().isPresent()
+                  && !session.checkingDesign(),
           Duration.ofSeconds(20),
           () -> "The Engine did not publish sample");
       ExtensionUiFixture.edt(() -> {

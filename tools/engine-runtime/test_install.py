@@ -42,6 +42,9 @@ def fake_build(source, java, modules, log):
     extra = source / "engine/cli/build/library-jars"
     extra.mkdir(parents=True)
     (extra / "picocli.jar").write_bytes(b"picocli")
+    host = source / "engine/cli/build/test-host"
+    host.mkdir()
+    (host / "host.jar").write_bytes(b"host")
     return True
 
 
@@ -91,7 +94,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(target, self.runtimes / self.revision)
         self.assertEqual(self.folders(), [self.revision])
         self.assertEqual(sorted(p.name for p in target.iterdir()),
-                         [install.MARKER, "ae", "jdk", "lib"])
+                         [install.MARKER, "ae", "jdk", "lib", "test-host"])
+        self.assertEqual((target / "test-host/host.jar").read_bytes(), b"host")
         self.assertEqual(json.loads((target / install.MARKER).read_text()),
                          {"revision": self.revision,
                           "jars": ["cli.jar", "engine.jar", "picocli.jar"],
@@ -456,7 +460,8 @@ class BuildEngineTest(unittest.TestCase):
             env = dict(line.split("=", 1) for line in (source / "env.txt").read_text().split("\n")
                        if "=" in line)
             command, _ = build.engine_build(source, Path("/jdk"), MODULES)
-            self.assertEqual((source / "argv.txt").read_text().split("\n")[:-1], command[1:])
+            self.assertEqual((source / "argv.txt").read_text().split("\n")[:-1],
+                             command[1:] + [":cli:testHost"])
             self.assertEqual(env["HTTPS_PROXY"], "http://proxy:3128")
             self.assertEqual(env["NO_PROXY"], "localhost")
             self.assertEqual(env["GRADLE_USER_HOME"], temp + "/gradle")
