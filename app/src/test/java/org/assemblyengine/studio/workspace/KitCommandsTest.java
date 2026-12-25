@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -437,7 +438,7 @@ class KitCommandsTest {
   @Test
   void aModulesRequestRunsTheCommandAsItsMenuDoes() throws Exception {
     try (var site = open(KIT, TEXT)) {
-      var host = edt(() -> ExtensionWorkspace.hostActions(site.view.extensionHost().commands()));
+      var host = edt(() -> ExtensionWorkspace.hostActions(site.view.extensionHost()));
       edt(() -> {
         assertEquals(Optional.of("Open a kit first."), host.unavailableReason("kit.add-role"));
         host.run("kit.add-role");
@@ -454,6 +455,103 @@ class KitCommandsTest {
         return null;
       });
       awaitState(() -> dialog.get() != null, "the dialog the module asked for");
+    }
+  }
+
+  @Test
+  void aModuleOpensKitsByNameAsStudiosOwnCommandsAllow() throws Exception {
+    try (var site = open(KIT, TEXT)) {
+      var host = edt(() -> ExtensionWorkspace.hostActions(site.view.extensionHost()));
+      edt(() -> {
+        assertEquals(Optional.empty(), host.unavailableReason("kit.open"));
+        // With one kit in the site, Studio's chooser opens it.
+        host.run("kit.open");
+        return null;
+      });
+      awaitState(() -> !site.view.kitPanes().editors().isEmpty(), "the chooser's kit", 30);
+
+      var other = site.root().resolve(KIT).resolveSibling("other.aekit");
+      Files.writeString(other, TEXT.replace("kit wall", "kit other"));
+      site.ask("kit.new-section");
+      edt(() -> {
+        // A kit command's dialog is up, so it is answered first. Nothing else is looked at, not
+        // even a kit that isn't there.
+        host.run("kit.open", "kits/other.aekit");
+        host.run("kit.open", "kits/nowhere.aekit");
+        assertFalse(site.status().contains("nowhere"), site.status());
+        return null;
+      });
+      edt(() -> {
+        site.dialog().get().closeButton().doClick(0);
+        return null;
+      });
+      edt(() -> site.view.kitPanes().openKit(KIT, true));
+      assertEquals(1, edt(() -> site.view.kitPanes().editors().size()));
+
+      edt(() -> {
+        site.view.run("language.disconnect");
+        return null;
+      });
+      awaitState(
+          () -> site.demo().lsp().state() != LanguageServer.State.READY, "the engine to stop", 30);
+      edt(() -> {
+        assertEquals(Optional.empty(), host.unavailableReason("kit.open", "kits/other.aekit"));
+        assertTrue(host.unavailableReason("kit.new-section", "kits/other.aekit").isPresent());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void theRecordedDemoRefusesAModulesKitCommandsAsItRefusesItsOwn() throws Exception {
+    var demo = DemoSite.open(TestEngine.projectRoot().resolve("demo/sites/neotrains-east"));
+    var view =
+        edt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return new WorkspaceView(demo);
+        });
+    try {
+      var refused = "Open a site of your own to paint kits.";
+      edt(() -> {
+        var host = ExtensionWorkspace.hostActions(view.extensionHost());
+        assertEquals(Optional.of(refused), host.unavailableReason("kit.open"));
+        for (var id : List.of("kit.open", "kit.new-section"))
+          assertEquals(Optional.of(refused), host.unavailableReason(id, "kits/a.aekit"), id);
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aLibrarysKitWithNoSectionSaysItIsReadOnlyAndOffersTheCopy() throws Exception {
+    var digest = "a".repeat(64);
+    var held = Path.of(".ae/libraries/" + digest + "/data/kits/bare.aekit");
+    var bare = TEXT.substring(0, TEXT.indexOf("section low")).replace("kit wall", "kit bare");
+    try (var site = open(held, bare)) {
+      Files.writeString(
+          site.root().resolve("ae.lock"),
+          "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}");
+      edt(() -> site.view.kitPanes().openKit(held, true));
+      awaitState(() -> site.inPane("kitCopy") != null, "the empty library kit", 30);
+
+      var dialog =
+          edt(() -> {
+            var reason =
+                "This kit is in the locked library fixture.halls, so Studio opens it read-only.";
+            assertTrue(says(site.inPane("kitState"), reason));
+            var opened = new AtomicReference<DialogScaffold>();
+            site.standIns.fileDialog.set((title, shown) -> opened.set(shown));
+            ((JButton) site.inPane("kitCopy")).doClick(0);
+            return opened;
+          });
+      awaitState(() -> dialog.get() != null, "New kit");
+      edt(() -> {
+        var from = (JComboBox<?>) named(dialog.get(), "kitCopyFrom");
+        assertEquals("fixture.halls:kits/bare.aekit", from.getSelectedItem());
+        return null;
+      });
     }
   }
 
@@ -863,6 +961,13 @@ class KitCommandsTest {
     } catch (IOException failure) {
       return null;
     }
+  }
+
+  /// Whether a label in the component reads exactly this.
+  private static boolean says(Component component, String text) {
+    if (component instanceof JLabel label && text.equals(label.getText())) return true;
+    return component instanceof Container container
+        && Stream.of(container.getComponents()).anyMatch(child -> says(child, text));
   }
 
   private static List<String> texts(Component component) {

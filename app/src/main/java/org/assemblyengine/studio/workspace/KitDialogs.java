@@ -279,9 +279,11 @@ final class KitDialogs {
 
   /// @param kits how Studio names each kit that can be copied
   /// @param taken the names of the kit files already in the default folder
+  /// @param from the index of the kit chosen to copy, or -1 for an empty one
   static KitForm newKit(
       List<String> kits,
       Set<String> taken,
+      int from,
       Function<NewKit, KitForm.Change> change,
       Runnable made) {
     var name = field(NAME, unused("new_kit", taken));
@@ -290,6 +292,7 @@ final class KitDialogs {
     sources.setName("kitCopyFrom");
     sources.addItem("An empty kit");
     kits.forEach(sources::addItem);
+    sources.setSelectedIndex(from + 1);
     var target = Prose.small("", "text-muted");
     target.setName("kitTarget");
     Runnable say =

@@ -60,6 +60,14 @@ public final class KitView extends StudioPanel {
     default boolean hasText() {
       return true;
     }
+
+    /// Whether a new kit can start as a copy of this one, which a kit that is read-only offers.
+    default boolean offersCopy() {
+      return false;
+    }
+
+    /// Opens New kit with this kit chosen to copy.
+    default void copy() {}
   }
 
   private final KitDocument text;
@@ -258,6 +266,11 @@ public final class KitView extends StudioPanel {
               readOnly,
               readOnly == null ? new EngineKits(engine) : null);
       if (host.hasText()) editor.addHeaderAction(textButton(this::showText));
+      if (offersCopy()) {
+        var copy = copyButton(Buttons.link("Copy kit…", Buttons.Height.COMPACT));
+        gridActions.add(copy);
+        editor.addReadOnlyAction(copy);
+      }
       editor.addSectionsAction(gridAction("kit.new-section", "New section…"));
       editor.addPaintsAction(gridAction("kit.add-role", "Add role…"));
     } else {
@@ -274,6 +287,20 @@ public final class KitView extends StudioPanel {
     }
     goToWanted();
     followActions();
+  }
+
+  private boolean offersCopy() {
+    return readOnly != null && host.offersCopy();
+  }
+
+  /// The way from a kit Studio won't change to one it will. It is New kit, so it says why when New
+  /// kit can't run.
+  private JButton copyButton(JButton button) {
+    button.setName("kitCopy");
+    button.putClientProperty("studio.actionId", "kit.new");
+    button.addActionListener(event -> host.copy());
+    Buttons.block(button, host.unavailableReason("kit.new"));
+    return button;
   }
 
   private void followActions() {
@@ -303,7 +330,8 @@ public final class KitView extends StudioPanel {
     var sectionReason = host.unavailableReason("kit.new-section");
     var roleReason = host.unavailableReason("kit.add-role");
     boolean savable = readOnly == null && text.unsaved();
-    var state = Arrays.asList("empty", held, savable, sectionReason, roleReason);
+    var copyReason = offersCopy() ? host.unavailableReason("kit.new") : null;
+    var state = Arrays.asList("empty", held, savable, sectionReason, roleReason, copyReason);
     if (state.equals(shown)) return;
     var add = emptyAction("kit.new-section", Buttons.secondary("New section…"), sectionReason);
     var actions = new ArrayList<JButton>();
@@ -314,10 +342,12 @@ public final class KitView extends StudioPanel {
       save.addActionListener(event -> host.save());
       actions.add(save);
     }
+    if (offersCopy()) actions.add(copyButton(Buttons.secondary("Copy kit…")));
     showState(
         state,
         "No sections yet",
-        "A section is a grid of cells across the path. " + held,
+        // The line wraps nowhere, so a locked kit's reason takes the place of the hint.
+        readOnly != null ? readOnly : "A section is a grid of cells across the path. " + held,
         add,
         actions);
   }

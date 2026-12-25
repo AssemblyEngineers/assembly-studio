@@ -52,6 +52,12 @@ something to save. Delete section is the one destructive dialog, so Cancel is it
 and Rename section list the elements whose design files name the section before their button works,
 and say that Studio doesn't look in locked libraries and what it can't see from the text.
 
+A kit of a locked library opens read-only, and a line under its file says why. Copy kit ends that
+line as a link of the line's height, so it takes no row from the grid and no width from the header,
+and it opens New kit with this kit chosen to copy. A locked kit with no section says why in the
+empty state and has Copy kit among its secondary actions. Either gives New kit's reason when that
+can't run.
+
 The grid of a `.aekit` kit paints with `kit-paint-1` to `kit-paint-26`, one for each letter a legend
 can give. A paint takes the color of its place in the file, roles first and then braces, so a file
 looks the same in every session with nothing stored, and a role added in the middle moves the colors

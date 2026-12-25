@@ -872,13 +872,18 @@ public final class CommandPaletteTest {
   }
 
   public static void chooseWithoutShortcut(ActionContext context, String id) {
+    assertTrue(Actions.shortcuts(choose(context, id)).isEmpty(), id);
+  }
+
+  /// Chooses the command `id` in the palette, and gives what was chosen.
+  public static StudioAction choose(ActionContext context, String id) {
     var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5));
     picker.search().setText(id);
     var item = picker.results().getSelectedValue();
     assertNotNull(item, id);
     assertEquals(id, item.id());
-    assertTrue(Actions.shortcuts(item).isEmpty(), id);
     invoke(picker.search(), "choose");
+    return item;
   }
 
   @Test

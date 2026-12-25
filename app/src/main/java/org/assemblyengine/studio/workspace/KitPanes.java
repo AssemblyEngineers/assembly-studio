@@ -210,22 +210,37 @@ final class KitPanes implements AutoCloseable {
   ///
   /// @param focus whether the pane takes the keyboard
   CompletableFuture<Void> openKit(Path relative, boolean focus) {
+    return openTarget(relative, focus).thenAccept(kit -> {});
+  }
+
+  /// As [#openKit], and completes with the kit that then has the pane, or empty when none came up.
+  CompletableFuture<Optional<Target>> openTarget(Path relative, boolean focus) {
     if (closed || !root.resolve(relative).normalize().startsWith(root))
-      return CompletableFuture.completedFuture(null);
+      return CompletableFuture.completedFuture(Optional.empty());
     // The wait starts with the request: what the builder does during the read counts too.
     if (focus) expectFocus();
-    var opened = new CompletableFuture<Void>();
+    var opened = new CompletableFuture<Optional<Target>>();
     CompletableFuture.supplyAsync(() -> readKit(relative), FILE_IO)
         .whenComplete((read, failure) ->
             SwingUtilities.invokeLater(() -> {
-              if (closed) opened.complete(null);
-              else if (failure == null) show(read, focus, () -> opened.complete(null));
+              if (closed) opened.complete(Optional.empty());
+              else if (failure == null)
+                show(read, focus, () -> opened.complete(own(read.document().path())));
               else {
                 places.commands().status("Studio couldn’t read " + display(relative) + ".");
-                opened.complete(null);
+                opened.complete(Optional.empty());
               }
             }));
     return opened;
+  }
+
+  /// The kit with a pane whose file is the one at `relative`, under whatever name it was opened.
+  Optional<Target> at(Path relative) {
+    try {
+      return own(root.resolve(relative).toRealPath());
+    } catch (IOException gone) {
+      return Optional.empty();
+    }
   }
 
   private Read readKit(Path relative) {
@@ -479,6 +494,16 @@ final class KitPanes implements AutoCloseable {
       @Override
       public void save() {
         saveDocument(document);
+      }
+
+      @Override
+      public boolean offersCopy() {
+        return true;
+      }
+
+      @Override
+      public void copy() {
+        places.kits().copy(relative);
       }
     };
   }

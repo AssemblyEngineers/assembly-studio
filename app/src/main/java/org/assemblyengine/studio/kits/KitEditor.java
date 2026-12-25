@@ -100,6 +100,10 @@ public final class KitEditor extends StudioPanel {
   private final StudioPanel sectionsHeading = new HeadingRow();
   private final StudioPanel paintsHeading = new HeadingRow();
   private final JButton save = Buttons.primary("Save kit");
+  // Why the kit is read-only, and what a host offers beside that.
+  private Prose readOnlyNote;
+  private final StudioPanel readOnlyCommands =
+      new StudioPanel(new FlowLayout(FlowLayout.TRAILING, 0, 0));
   private final StudioPanel commands =
       new StudioPanel(new FlowLayout(FlowLayout.TRAILING, StudioTheme.px("space-8"), 0));
   private String original;
@@ -301,8 +305,14 @@ public final class KitEditor extends StudioPanel {
     reason.setFocusable(false);
     var stack = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
     stack.setOpaque(false);
+    readOnlyCommands.setOpaque(false);
+    var line = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+    line.setOpaque(false);
+    line.add(reason, BorderLayout.CENTER);
+    readOnlyNote = reason;
+    line.add(readOnlyCommands, BorderLayout.EAST);
     stack.add(header, BorderLayout.NORTH);
-    stack.add(reason, BorderLayout.SOUTH);
+    stack.add(line, BorderLayout.SOUTH);
     return stack;
   }
 
@@ -323,6 +333,18 @@ public final class KitEditor extends StudioPanel {
   /// Places a button of the host's ahead of Save kit.
   public void addHeaderAction(JButton button) {
     commands.add(button, 0);
+  }
+
+  /// Places a link of the host's after the line that says why the kit is read-only. A kit that
+  /// takes painting has no such line, so there the link doesn't show.
+  public void addReadOnlyAction(JButton link) {
+    if (readOnlyNote == null) return;
+    // It is a part of that line. A control's height or side margins would take a row from the grid
+    // of a short pane.
+    link.setMargin(new Insets(0, 0, 0, 0));
+    var line = readOnlyNote.getFontMetrics(readOnlyNote.getFont()).getHeight();
+    link.setPreferredSize(new Dimension(link.getPreferredSize().width, line));
+    readOnlyCommands.add(link);
   }
 
   private void configureSectionAndPalette() {

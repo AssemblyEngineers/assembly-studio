@@ -19,7 +19,6 @@ import java.util.function.Predicate;
 import javax.swing.Box;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.api.Contributions;
@@ -220,7 +219,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               host::openReceipt,
               ExtensionWorkspace.this::pickElement,
               shapeServices(host, componentId, selected, language),
-              hostActions(host.commands()),
+              hostActions(host),
               () -> closeServices(componentId, job, edit));
       return new ModuleContext(site, selected, camera, services, ExtensionWorkspace.this::report);
     }
@@ -241,18 +240,34 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     }
   }
 
-  static ModuleContext.HostActions hostActions(ActionContext commands) {
+  static ModuleContext.HostActions hostActions(ExtensionHost host) {
+    var commands = host.commands();
     return new ModuleContext.HostActions() {
       @Override
       public Optional<String> unavailableReason(String actionId) {
-        return Optional.ofNullable(commands.unavailableReason(actionId));
+        return Optional.ofNullable(commands.unavailableReason(menuAction(actionId)));
       }
 
       @Override
       public void run(String actionId) {
-        MenuBars.dispatch(commands, actionId);
+        MenuBars.dispatch(commands, menuAction(actionId));
+      }
+
+      @Override
+      public Optional<String> unavailableReason(String actionId, String kit) {
+        return Optional.ofNullable(host.namedKits().reason(actionId, kit));
+      }
+
+      @Override
+      public void run(String actionId, String kit) {
+        host.namedKits().run(actionId, kit);
       }
     };
+  }
+
+  /// Studio's own action for a command a module names. Its menu opens a kit under File.
+  private static String menuAction(String actionId) {
+    return actionId.equals(NamedKits.OPEN) ? "file.open-kit" : actionId;
   }
 
   private Jobs moduleJobs(String componentId, ExtensionJobs job) {

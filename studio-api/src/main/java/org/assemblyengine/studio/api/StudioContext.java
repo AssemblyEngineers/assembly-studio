@@ -40,23 +40,59 @@ public interface StudioContext extends AutoCloseable {
   void refreshActionAvailability();
 
   /// Runs one of Studio's own kit commands, for a module's toolbar item to call from its invoke
-  /// callback. The ids are `kit.new`, `kit.new-section`, `kit.duplicate-section`,
+  /// callback. The ids are `kit.open`, `kit.new`, `kit.new-section`, `kit.duplicate-section`,
   /// `kit.rename-section`, `kit.delete-section` and `kit.add-role`. Studio runs the command as its
   /// menu does, after this call returns, so the command's dialog never opens inside the module's
-  /// callback. The section and role commands act on the kit on screen. A command that can't run
-  /// then says why in the status line. Call on the EDT.
+  /// callback. `kit.open` asks which kit to open, as Studio's Open kit does. The section and role
+  /// commands act on the kit on screen. A command that can't run then says why in the status line.
+  /// Call on the EDT.
   ///
   /// @param actionId one of the ids above
   /// @throws IllegalArgumentException if the id is not one of them
   default void runHostAction(String actionId) {}
 
-  /// Why one of the commands [#runHostAction] takes can't run now, for a module's action to report
-  /// as its own reason. Call on the EDT, such as from an availability callback.
+  /// Why one of the commands [#runHostAction(String)] takes can't run now, for a module's action to
+  /// report as its own reason. Call on the EDT, such as from an availability callback.
   ///
-  /// @param actionId one of the ids [#runHostAction] takes
+  /// @param actionId one of the ids [#runHostAction(String)] takes
   /// @return the sentence Studio's own menu gives, or empty while the command can run
   /// @throws IllegalArgumentException if the id is not one of them
   default java.util.Optional<String> hostActionUnavailableReason(String actionId) {
+    return java.util.Optional.of("This version of Studio has no such command.");
+  }
+
+  /// Runs `kit.open` or `kit.new-section` on the kit the module names, such as the selected
+  /// structure's, whatever else is on screen. Studio runs it after this call returns. A command
+  /// that can't run then says why in the status line. Call on the EDT.
+  ///
+  /// `kit` is the text an element's kit member holds, as [Workspace.Selection#dataFile(String,
+  /// String)] gives it: `kits/stone.aekit` for a file under the site's `data`, or
+  /// `library:kits/stone.aekit` for a file of a locked library. Studio opens only a file that its
+  /// Open kit command lists.
+  ///
+  /// `kit.open` opens the kit's pane and gives it the keyboard. A kit that is open already is shown
+  /// as it is, and unsaved changes to it stay in its text. A kit of a locked library opens
+  /// read-only, says why, and offers a copy as a new kit of the site.
+  ///
+  /// `kit.new-section` opens the kit that way and then asks for the section in Studio's usual
+  /// dialog, for that kit. Canceling the dialog leaves the kit open and changes nothing.
+  ///
+  /// @param actionId `kit.open` or `kit.new-section`
+  /// @param kit the kit as a design names it
+  /// @throws IllegalArgumentException if the id is neither of those
+  default void runHostAction(String actionId, String kit) {}
+
+  /// Why [#runHostAction(String, String)] can't run `actionId` on `kit` now, for a module's action
+  /// to report as its own reason. Call on the EDT, such as from an availability callback. It is
+  /// answered without searching the site, so a file that is there but that Studio doesn't open, and
+  /// a kit that doesn't read, are only refused when the command runs, in the status line.
+  ///
+  /// @param actionId `kit.open` or `kit.new-section`
+  /// @param kit the kit as a design names it
+  /// @return the reason, or empty while Studio knows of none. A locked library's kit can be opened
+  ///   and can't be given a section.
+  /// @throws IllegalArgumentException if the id is neither of those
+  default java.util.Optional<String> hostActionUnavailableReason(String actionId, String kit) {
     return java.util.Optional.of("This version of Studio has no such command.");
   }
 

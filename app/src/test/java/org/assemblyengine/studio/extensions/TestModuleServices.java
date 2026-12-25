@@ -60,6 +60,16 @@ final class TestModuleServices implements Jobs, ProposedEdits, Registration {
           public void run(String actionId) {
             hostRuns.add(actionId);
           }
+
+          @Override
+          public Optional<String> unavailableReason(String actionId, String kit) {
+            return Optional.ofNullable(hostReason);
+          }
+
+          @Override
+          public void run(String actionId, String kit) {
+            hostRuns.add(actionId + " " + kit);
+          }
         },
         this);
   }

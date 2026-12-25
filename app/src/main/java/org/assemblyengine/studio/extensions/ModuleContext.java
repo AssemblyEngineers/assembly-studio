@@ -66,15 +66,19 @@ public final class ModuleContext implements StudioContext {
   private static final String ACTION = ".action.";
   private static final String TOOL = ".tool.";
   private static final String PANE = ".pane.";
-  // Each opens a dialog of Studio's that asks before it changes a local file. None changes a world.
+  // Each opens a kit or a dialog of Studio's that asks before it changes a local file. None
+  // changes a world.
   private static final Set<String> HOST_ACTIONS =
       Set.of(
+          "kit.open",
           "kit.new",
           "kit.new-section",
           "kit.duplicate-section",
           "kit.rename-section",
           "kit.delete-section",
           "kit.add-role");
+  // The commands a module can also name a kit for.
+  private static final Set<String> KIT_ACTIONS = Set.of("kit.open", "kit.new-section");
 
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
   private final Map<String, Contributions.Action> actions = new LinkedHashMap<>();
@@ -464,6 +468,12 @@ public final class ModuleContext implements StudioContext {
 
     /// Runs the command as its menu item does.
     void run(String actionId);
+
+    /// As [#unavailableReason(String)], for a command on the kit that a design names `kit`.
+    Optional<String> unavailableReason(String actionId, String kit);
+
+    /// Runs the command on that kit, whatever else is on screen.
+    void run(String actionId, String kit);
   }
 
   /// Application services owned by this context, never shared between module identities.
@@ -634,6 +644,29 @@ public final class ModuleContext implements StudioContext {
   private static void requireHostAction(String actionId) {
     if (!HOST_ACTIONS.contains(Objects.requireNonNull(actionId)))
       throw new IllegalArgumentException("A module can’t run the command " + actionId);
+  }
+
+  @Override
+  public void runHostAction(String actionId, String kit) {
+    requireActiveEdt();
+    requireKitAction(actionId);
+    Objects.requireNonNull(kit);
+    SwingUtilities.invokeLater(() -> {
+      if (!closed) services.hostActions().run(actionId, kit);
+    });
+  }
+
+  @Override
+  public Optional<String> hostActionUnavailableReason(String actionId, String kit) {
+    requireActiveEdt();
+    requireKitAction(actionId);
+    Objects.requireNonNull(kit);
+    return services.hostActions().unavailableReason(actionId, kit);
+  }
+
+  private static void requireKitAction(String actionId) {
+    if (!KIT_ACTIONS.contains(Objects.requireNonNull(actionId)))
+      throw new IllegalArgumentException("A module can’t run the command on a kit: " + actionId);
   }
 
   @Override

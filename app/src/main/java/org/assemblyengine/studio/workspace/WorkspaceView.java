@@ -335,7 +335,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final TasksPopover tasks;
   private final EditorPanel editor;
   private final DesignFileWorkflow designFileWorkflow;
-  private final KitCommands kitCommands = new KitCommands(new KitWindow());
+  private final KitWindow kitWindow = new KitWindow();
+  private final KitCommands kitCommands = new KitCommands(kitWindow);
+  private final NamedKits namedKits = new NamedKits(kitWindow, kitCommands);
   private final Editing editing;
   private final ServerBanners banners;
   private final SiteTree tree;
@@ -1160,8 +1162,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public void open(Path file) {
-      kitPanes().openKit(file, true);
+    public CompletableFuture<Optional<KitPanes.Target>> openKit(Path file) {
+      return kitPanes().openTarget(file, true);
     }
   }
 
@@ -4669,6 +4671,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public ElementInspector inspector() {
       return inspector;
+    }
+
+    @Override
+    public NamedKits namedKits() {
+      return namedKits;
     }
 
     @Override

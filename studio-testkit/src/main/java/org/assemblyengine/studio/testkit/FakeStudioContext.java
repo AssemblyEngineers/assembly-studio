@@ -65,12 +65,14 @@ import org.assemblyengine.studio.api.Workspace;
 public final class FakeStudioContext implements StudioContext {
   private static final Set<String> HOST_ACTIONS =
       Set.of(
+          "kit.open",
           "kit.new",
           "kit.new-section",
           "kit.duplicate-section",
           "kit.rename-section",
           "kit.delete-section",
           "kit.add-role");
+  private static final Set<String> KIT_ACTIONS = Set.of("kit.open", "kit.new-section");
   private static final Pattern CONTRIBUTION_ID =
       Pattern.compile("[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)*");
 
@@ -101,9 +103,23 @@ public final class FakeStudioContext implements StudioContext {
   private final List<String> openedReceipts = new ArrayList<>();
   private final List<String> hostActionRuns = new ArrayList<>();
   private final java.util.Map<String, String> hostActionReasons = new java.util.HashMap<>();
+  private final List<KitAction> kitActionRuns = new ArrayList<>();
+  private final java.util.Map<KitAction, String> kitActionReasons = new java.util.HashMap<>();
   private final java.util.Map<DataMember, String> dataFiles = new java.util.HashMap<>();
 
+  /// A command a module asked for on a kit it named.
+  ///
+  /// @param actionId `kit.open` or `kit.new-section`
+  /// @param kit the kit as the module named it
+  public record KitAction(String actionId, String kit) {
+    public KitAction {
+      Objects.requireNonNull(actionId);
+      Objects.requireNonNull(kit);
+    }
+  }
+
   private record DataMember(String element, String member) {}
+
   private final Listeners<Void> designListeners = new Listeners<>();
   private final Listeners<Void> findingListeners = new Listeners<>();
   private List<Workspace.Finding> findings = List.of();
@@ -589,10 +605,50 @@ public final class FakeStudioContext implements StudioContext {
       throw new IllegalArgumentException("A module can’t run the command " + actionId);
   }
 
-  /// {@return the ids of the commands the module has asked for, in call order}
+  /// {@return the ids of the commands the module has asked for without naming a kit, in call order}
   public List<String> hostActionRuns() {
     requireOpen();
     return List.copyOf(hostActionRuns);
+  }
+
+  /// Records a request for a command on a named kit, for [#kitActionRuns()]. The fake opens nothing
+  /// and checks no file. It takes the ids Studio takes. Call on the EDT.
+  @Override
+  public void runHostAction(String actionId, String kit) {
+    requireUi();
+    kitActionRuns.add(requireKitAction(actionId, kit));
+  }
+
+  /// {@return the reason set by [#kitActionReason] for the command on that kit, or empty}
+  @Override
+  public java.util.Optional<String> hostActionUnavailableReason(String actionId, String kit) {
+    requireUi();
+    return java.util.Optional.ofNullable(kitActionReasons.get(requireKitAction(actionId, kit)));
+  }
+
+  /// Sets why a command can't run on a kit, or null once it can. Call on the EDT.
+  ///
+  /// @param actionId `kit.open` or `kit.new-section`
+  /// @param kit the kit a module asks about
+  /// @param reason the sentence to give, or null
+  /// @throws IllegalArgumentException if the id is neither of those
+  public void kitActionReason(String actionId, String kit, String reason) {
+    requireUi();
+    var asked = requireKitAction(actionId, kit);
+    if (reason == null) kitActionReasons.remove(asked);
+    else kitActionReasons.put(asked, reason);
+  }
+
+  private static KitAction requireKitAction(String actionId, String kit) {
+    if (!KIT_ACTIONS.contains(Objects.requireNonNull(actionId)))
+      throw new IllegalArgumentException("A module can’t run the command on a kit: " + actionId);
+    return new KitAction(actionId, kit);
+  }
+
+  /// {@return the commands the module has asked for on a kit it named, in call order}
+  public List<KitAction> kitActionRuns() {
+    requireOpen();
+    return List.copyOf(kitActionRuns);
   }
 
   /// Sets the data file a member of an element names, for [Workspace.Selection#dataFile] to give

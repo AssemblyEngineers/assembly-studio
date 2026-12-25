@@ -182,6 +182,7 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `kit-setting-typed-kind` | A kit setting with a typed file that is no kit, which is not written |
 | `kit-setting-typed-missing` | A kit setting with a typed path where there is no file, which is not written |
 | `kit-setting-list` | The list of kits a kit setting can name, the site's and a locked library's |
+| `kit-library` | A locked library's kit, which opens read-only and says why |
 | `kit-setting-used` | A kit opened from the setting that names it, its title saying how many elements use it |
 | `palette` | The command palette |
 | `settings` | Settings |

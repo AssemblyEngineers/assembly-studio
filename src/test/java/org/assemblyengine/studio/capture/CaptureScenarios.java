@@ -446,6 +446,12 @@ final class CaptureScenarios {
               "the title's count",
               () -> CaptureStage.says(stage.frame().getRootPane(), "Kit yard.aekit · 1 element"));
         });
+    add(
+        "kit-library",
+        "A locked library's kit, which opens read-only and says why",
+        SiteKind.KIT_SETTINGS,
+        List.of(SMALL, LAPTOP),
+        CaptureScenarios::openLibraryKit);
     typedKit(
         "kit-setting-typed-kind",
         "A kit setting with a typed file that is no kit, which is not written",
@@ -480,6 +486,16 @@ final class CaptureScenarios {
   }
 
   private static final String BUTTON = "choose-field-kit";
+
+  /// Opens the default kit of the unset setting, which the component's locked library holds.
+  private static void openLibraryKit(CaptureStage stage) throws Exception {
+    selectDeck(stage, "plain_deck");
+    stage.await("the button that opens the kit", () -> opensKit(stage.frame()));
+    stage.edt(() -> stage.named(AbstractButton.class, "open-field-kit").doClick(0));
+    stage.await(
+        "why the kit is read-only",
+        () -> CaptureStage.named(stage.frame(), JComponent.class, "kitReadOnly") != null);
+  }
 
   /// Whether the `kit` setting's button would open its kit. It is there from the start, disabled,
   /// and pressing it does nothing until the engine has said what the value names.

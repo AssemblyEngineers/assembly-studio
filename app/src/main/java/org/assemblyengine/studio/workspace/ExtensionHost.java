@@ -35,6 +35,9 @@ interface ExtensionHost {
   /// Where an extension's Inspector sections appear.
   ElementInspector inspector();
 
+  /// The window's kit commands for a kit an extension names.
+  NamedKits namedKits();
+
   /// The design an extension's edits and solves change.
   ExtensionEditing editor();
 

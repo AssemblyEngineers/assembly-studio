@@ -447,6 +447,51 @@ class ModuleContextTest {
   }
 
   @Test
+  void aCommandOnANamedKitRunsAfterTheCallReturnsAndNotOnceTheModuleIsClosed() throws Exception {
+    var services = new TestModuleServices();
+    var host = new Host();
+    var context =
+        edt(() ->
+            new ModuleContext(
+                root, host.selection, host.camera, services.bindings(), message -> {}));
+    var kit = "kits/stone.aekit";
+    edt(() -> {
+      context.runHostAction("kit.open", kit);
+      context.runHostAction("kit.new-section", kit);
+      assertEquals(List.of(), services.hostRuns, "not inside the module's own callback");
+      services.hostReason = "There’s no kit.";
+      assertEquals(
+          Optional.of("There’s no kit."), context.hostActionUnavailableReason("kit.open", kit));
+      for (var id : List.of("kit.new", "kit.add-role", "file.open-kit")) {
+        assertThrows(IllegalArgumentException.class, () -> context.runHostAction(id, kit), id);
+        assertThrows(
+            IllegalArgumentException.class, () -> context.hostActionUnavailableReason(id, kit), id);
+      }
+      assertThrows(NullPointerException.class, () -> context.runHostAction("kit.open", null));
+      return null;
+    });
+    edt(() -> null);
+    var ran = List.of("kit.open " + kit, "kit.new-section " + kit);
+    assertEquals(ran, services.hostRuns);
+    assertThrows(IllegalStateException.class, () -> context.runHostAction("kit.open", kit));
+    var failures = new ArrayList<Throwable>();
+    var handler = Thread.getDefaultUncaughtExceptionHandler();
+    Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> failures.add(failure));
+    try {
+      edt(() -> {
+        context.runHostAction("kit.open", kit);
+        context.close();
+        return null;
+      });
+      edt(() -> null);
+    } finally {
+      Thread.setDefaultUncaughtExceptionHandler(handler);
+    }
+    assertEquals(List.of(), failures, "a module gone by then asks for nothing, quietly");
+    assertEquals(ran, services.hostRuns);
+  }
+
+  @Test
   void aSeeThroughRequestCarriesTheModulesIdAndEndsWithTheModule() throws Exception {
     var host = new Host();
     var requests = new ArrayList<String>();

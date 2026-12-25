@@ -54,6 +54,44 @@ class FakeStudioContextTest {
   }
 
   @Test
+  void aCommandOnANamedKitIsRecordedWithTheKitAndTheReasonTheTestSetsForIt() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      context.runHostAction("kit.open", "kits/stone.aekit");
+      context.runHostAction("kit.new-section", "library:kits/plain.aekit");
+      context.runHostAction("kit.open");
+      assertEquals(
+          List.of(
+              new FakeStudioContext.KitAction("kit.open", "kits/stone.aekit"),
+              new FakeStudioContext.KitAction("kit.new-section", "library:kits/plain.aekit")),
+          context.kitActionRuns());
+      assertEquals(List.of("kit.open"), context.hostActionRuns());
+
+      context.kitActionReason("kit.new-section", "library:kits/plain.aekit", "It is locked.");
+      assertEquals(
+          "It is locked.",
+          context
+              .hostActionUnavailableReason("kit.new-section", "library:kits/plain.aekit")
+              .orElseThrow());
+      assertTrue(
+          context.hostActionUnavailableReason("kit.new-section", "kits/stone.aekit").isEmpty());
+      context.kitActionReason("kit.new-section", "library:kits/plain.aekit", null);
+      assertTrue(
+          context
+              .hostActionUnavailableReason("kit.new-section", "library:kits/plain.aekit")
+              .isEmpty());
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> context.runHostAction("kit.new", "kits/stone.aekit"));
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> context.hostActionUnavailableReason("kit.add-role", "kits/stone.aekit"));
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
   void theDataFileOfTheOneSelectedElementIsGivenAndItsListenersHearItChange() {
     Edt.call(() -> {
       var context = new FakeStudioContext();

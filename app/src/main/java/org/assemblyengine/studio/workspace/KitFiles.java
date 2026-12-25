@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.LibraryStore;
 
@@ -38,6 +39,31 @@ final class KitFiles {
         for (var file : walk(root, data)) entries.add(describe(root, file));
     }
     return entries;
+  }
+
+  /// The listed kit that a design names `kit`: `library:path` under a locked library's `data`, and
+  /// otherwise a path under the site's own.
+  static Optional<Entry> named(Path root, String kit) throws IOException {
+    return list(root).stream().filter(entry -> kit.equals(written(entry))).findFirst();
+  }
+
+  /// The text a design writes for a listed kit, or null when no design can name it.
+  private static String written(Entry entry) {
+    var file = entry.file();
+    // The site's own list leaves out every dot folder, so only a library's file starts with one.
+    if (file.startsWith(".ae")) return entry.shownPath();
+    return file.startsWith("data") && file.getNameCount() > 1
+        ? shown(file.subpath(1, file.getNameCount()))
+        : null;
+  }
+
+  /// Where the file a design names `kit` would be, relative to the site, or empty when it names a
+  /// library the site doesn't lock. It says nothing of whether the file is there, or listed.
+  static Optional<Path> at(Path root, String kit) {
+    int colon = kit.indexOf(':');
+    if (colon < 0) return Optional.of(Path.of("data").resolve(kit));
+    return Optional.ofNullable(LibraryStore.folders(root).get(kit.substring(0, colon)))
+        .map(folder -> root.relativize(folder).resolve("data").resolve(kit.substring(colon + 1)));
   }
 
   /// One of the site's own names for a kit. A link may lead into a library, so the file it leads to

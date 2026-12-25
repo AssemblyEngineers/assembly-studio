@@ -91,8 +91,9 @@ final class KitCommands {
     /// Tells every reader of the site's files that Studio wrote `file`, and lists it.
     void created(Path file);
 
-    /// Opens the kit at `file` in its pane, with the keys on it.
-    void open(Path file);
+    /// Opens the kit at `file` in its pane, with the keys on it. Completes with the kit once its
+    /// pane is up, or with empty when none comes up, which the status line then says.
+    CompletableFuture<Optional<KitPanes.Target>> openKit(Path file);
   }
 
   private final Window window;
@@ -128,15 +129,47 @@ final class KitCommands {
     }
   }
 
+  /// Asks for a section of the kit of `target`, whatever else is on screen, once the engine has
+  /// read it. A kit that was just opened has not been read yet.
+  void newSection(KitPanes.Target target) {
+    var text = target.text();
+    var done = new boolean[1];
+    var listening = new Runnable[] {() -> {}};
+    Runnable ask =
+        () -> {
+          // A kit the engine can't be asked about is refused with that reason.
+          var waiting = text.reading() == null && text.failure() == null && text.unready() == null;
+          if (done[0] || waiting) return;
+          done[0] = true;
+          listening[0].run();
+          if (text.failure() != null) window.say(text.failure());
+          else run(NEW_SECTION, Optional.of(target));
+        };
+    listening[0] = text.onChange(ask);
+    ask.run();
+    if (done[0]) listening[0].run();
+  }
+
+  /// Opens New kit with the kit at `source`, relative to the site, chosen to copy.
+  void copy(Path source) {
+    newKit(source);
+  }
+
   void close() {
     closed = true;
     if (open != null) open.dismiss();
     open = null;
   }
 
-  String newKitReason() {
+  /// Why no kit can be opened by name now, or null when one can, as Studio's Open kit says.
+  String openReason() {
     if (closed) return "This site is closed.";
-    if (window.demo()) return DEMO;
+    return window.demo() ? DEMO : null;
+  }
+
+  String newKitReason() {
+    var stopped = openReason();
+    if (stopped != null) return stopped;
     var busy = window.creationUnavailableReason();
     // The engine reads a new kit before Studio writes it.
     return busy != null ? busy : EngineKits.unready(window.language().state());
@@ -144,8 +177,8 @@ final class KitCommands {
 
   /// Why `command` can't change the sections or roles of `chosen` now, or null when it can.
   String reason(String command, Optional<KitPanes.Target> chosen) {
-    if (closed) return "This site is closed.";
-    if (window.demo()) return DEMO;
+    var stopped = openReason();
+    if (stopped != null) return stopped;
     var target = chosen.orElse(null);
     if (target == null) return NO_KIT;
     if (target.readOnly() != null) return target.readOnly();
@@ -390,6 +423,10 @@ final class KitCommands {
   private record Listing(List<KitFiles.Entry> kits, Set<String> taken, boolean failed) {}
 
   private void newKit() {
+    newKit(null);
+  }
+
+  private void newKit(Path source) {
     if (raiseOpenDialog()) return;
     var reason = newKitReason();
     if (reason != null) {
@@ -397,7 +434,7 @@ final class KitCommands {
       return;
     }
     var root = window.root();
-    window.read(() -> listing(root), this::askNewKit);
+    window.read(() -> listing(root), listing -> askNewKit(listing, source));
   }
 
   private static Listing listing(Path root) {
@@ -413,14 +450,21 @@ final class KitCommands {
     }
   }
 
-  private void askNewKit(Listing listing) {
+  private void askNewKit(Listing listing, Path source) {
     if (closed || raiseOpenDialog()) return;
     if (listing.failed()) window.say("Studio couldn’t list this site’s kit files.");
+    var files = listing.kits().stream().map(KitFiles.Entry::file).toList();
+    int from = source == null ? -1 : files.indexOf(source);
+    if (source != null && from < 0) {
+      window.say("Studio can’t find " + source.toString().replace('\\', '/') + " to copy.");
+      return;
+    }
     var made = new Path[1];
     var form =
         KitDialogs.newKit(
             listing.kits().stream().map(KitFiles.Entry::shownPath).toList(),
             listing.taken(),
+            from,
             asked ->
                 wanted ->
                     create(
@@ -430,7 +474,7 @@ final class KitCommands {
                         file -> made[0] = file),
             () -> {
               window.say("Created " + made[0].toString().replace('\\', '/') + ".");
-              window.open(made[0]);
+              window.openKit(made[0]);
             });
     show("New kit", form);
   }
@@ -570,7 +614,7 @@ final class KitCommands {
     }
   }
 
-  private boolean raiseOpenDialog() {
+  boolean raiseOpenDialog() {
     if (open == null || open.dismissed()) return false;
     var shown = open.dialog();
     if (shown == null) return true;
