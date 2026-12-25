@@ -28,6 +28,9 @@ checked result. Use the normal app workflow when checking a change.
 
 - Run everything from the repository root. Use the Gradle daemon; never add `clean`.
 - `./gradlew spotlessApply` before committing, then the tests the change touches.
+- On a computer with 16 cores or more, run the full check as
+  `./gradlew check -x :app:test :app:queuedTest -PtestForks=8`. It runs the same tests in less
+  time. When it and `:app:test` disagree on a class, believe `:app:test`.
 - `./gradlew check` leaves out the display tests, which open windows and take the keyboard focus.
   Run them with `tools/window-tests/run.py`, which uses a hidden virtual machine and writes to
   `build/window-tests/`. Give it other tasks that open windows as arguments, such as
