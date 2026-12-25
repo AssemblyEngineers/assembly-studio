@@ -273,7 +273,7 @@ public final class SiteArtifacts {
     var modified = modified(manifest);
     try {
       if (Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)) {
-        String text = ArtifactJson.read(manifest);
+        String text = ArtifactJson.read(manifest, PlanInspection.MAX_MANIFEST_BYTES);
         if (ArtifactJson.parse(text) instanceof Map<?, ?> map && id.equals(map.get("plan_id")))
           return catalogPlan(manifest, id, applied, modified, text, map);
       }
@@ -313,7 +313,8 @@ public final class SiteArtifacts {
   private static Integer stages(Path file) {
     try {
       if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-          && ArtifactJson.parse(ArtifactJson.read(file)) instanceof Map<?, ?> map
+          && ArtifactJson.parse(ArtifactJson.read(file, PlanLimits.DEFAULT.documentBytes()))
+              instanceof Map<?, ?> map
           && map.get("stages") instanceof List<?> stages) return stages.size();
     } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
       // A plan whose stages can't be read is judged as one with none.

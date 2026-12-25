@@ -266,9 +266,7 @@ public final class MaterialPanel extends StudioPanel {
     needsSelection = false;
     cards.show(content, "counts");
     plan.setVisible(
-        actions != null
-            && actions.primaryCommand("plan.again")
-            && cells.status() != PlanCells.Status.AVAILABLE);
+        actions != null && actions.primaryCommand("plan.again") && cells.tally() == null);
     return count();
   }
 

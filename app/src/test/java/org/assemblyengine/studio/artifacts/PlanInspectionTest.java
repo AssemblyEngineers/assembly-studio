@@ -65,7 +65,7 @@ class PlanInspectionTest {
     assertEquals(PlanInspection.Status.MALFORMED, PlanInspection.inspect(site, ID).status());
     Files.writeString(file, "{\"plan_id\":null,\"plan_id\":null}");
     assertEquals(PlanInspection.Status.MALFORMED, PlanInspection.inspect(site, ID).status());
-    Files.writeString(file, " ".repeat(1_048_577));
+    Files.writeString(file, " ".repeat(16 * 1_048_576 + 1));
     assertEquals(PlanInspection.Status.REFUSED, PlanInspection.inspect(site, ID).status());
     Files.writeString(file, original.replace("\"blocking\":false", "\"blocking\":null"));
     assertEquals(PlanInspection.Status.MALFORMED, PlanInspection.inspect(site, ID).status());

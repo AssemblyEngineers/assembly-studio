@@ -2,7 +2,6 @@ package org.assemblyengine.studio.artifacts;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 
@@ -54,34 +53,15 @@ public final class PlanMaterials {
     }
   }
 
-  /** Summarizes only complete, available cell data; refused results never expose partial counts. */
+  /** Summarizes the plan's tally, which counts every cell; unread cells expose no counts. */
   public static Summary summarize(PlanCells.Result cells) {
     Objects.requireNonNull(cells);
-    if (cells.status() != PlanCells.Status.AVAILABLE) {
+    var tally = cells.tally();
+    if (tally == null) {
       return new Summary(cells.status(), cells.reason(), List.of(), 0, 0, 0, 0, 0);
     }
 
-    Map<String, Long> byBlock = new TreeMap<>();
-    long writes = 0;
-    long clears = 0;
-    long confirms = 0;
-    long conflicts = 0;
-    for (PlanCells.Cell cell : cells.cells()) {
-      if (Thread.currentThread().isInterrupted())
-        throw new java.util.concurrent.CancellationException();
-      switch (cell.kind()) {
-        case WRITE -> {
-          writes++;
-          String block =
-              Objects.requireNonNull(cell.to(), "Write cell must have destination content").block();
-          byBlock.merge(block, 1L, Long::sum);
-        }
-        case CLEAR -> clears++;
-        case CONFIRM -> confirms++;
-        case CONFLICT -> conflicts++;
-      }
-    }
-
+    var byBlock = new TreeMap<>(tally.blocks());
     var rows = new ArrayList<Count>(Math.min(MAX_ROWS, byBlock.size()));
     long omittedBlockIds = Math.max(0, byBlock.size() - MAX_ROWS);
     byBlock.entrySet().stream()
@@ -91,10 +71,10 @@ public final class PlanMaterials {
         PlanCells.Status.AVAILABLE,
         cells.reason(),
         rows,
-        writes,
-        clears,
-        confirms,
-        conflicts,
+        tally.writes(),
+        tally.clears(),
+        tally.confirms(),
+        tally.conflicts(),
         omittedBlockIds);
   }
 }

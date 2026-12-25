@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
@@ -35,6 +36,31 @@ class PlanEvidenceTest {
         new PlanInspection.Manifest(PLAN, blocking, 1, null, List.of(), releases, staging);
     var cells = new PlanCells.Result(PlanCells.Status.AVAILABLE, "", List.of());
     return new PlanInspection.Result(PlanInspection.Status.UNVERIFIED, "", manifest, cells);
+  }
+
+  @Test
+  void aPlanCountedButNotListedIsAppliedByItsCounts() {
+    var plan = noCells(false, false);
+    var tally = new PlanCells.Tally(102_400, 0, 0, 102_400, 0, 0, 0, Map.of(), List.of());
+    var cells =
+        new PlanCells.Result(PlanCells.Status.LIMIT_EXCEEDED, "Too many to list", List.of(), tally);
+    var evidence =
+        PlanEvidence.inspect(
+            new PlanInspection.Result(plan.status(), plan.reason(), plan.manifest(), cells));
+    assertEquals("102,400 added", evidence.summary());
+    assertNull(evidence.apply(null, CURRENT, false).reason());
+  }
+
+  @Test
+  void aPlanTooLargeForStudioPointsToTheCommandLineAndOffersNoNewPlan() {
+    var refused =
+        new PlanInspection.Result(
+            PlanInspection.Status.REFUSED, "Plan is too large for Studio. It has one more.", null);
+    var decision = PlanEvidence.inspect(refused).apply(null, CURRENT, false);
+    assertEquals(
+        "This plan is too large for Studio. You can apply it from the command line.",
+        decision.reason());
+    assertEquals(Recovery.NONE, decision.recovery());
   }
 
   @Test

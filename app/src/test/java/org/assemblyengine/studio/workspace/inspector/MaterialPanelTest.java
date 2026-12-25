@@ -156,6 +156,30 @@ class MaterialPanelTest {
     });
   }
 
+  @Test
+  void aPlanCountedButNotListedShowsItsMaterials() throws Exception {
+    var tally =
+        new PlanCells.Tally(
+            102_400, 0, 0, 102_400, 0, 0, 0, Map.of("minecraft:stone", 102_400L), List.of());
+    var panel = new MaterialPanel[1];
+    var completed = new CompletableFuture<?>[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      panel[0] = new MaterialPanel();
+      completed[0] =
+          panel[0].showPlan(
+              new PlanCells.Result(
+                  PlanCells.Status.LIMIT_EXCEEDED, "Too many to list", List.of(), tally));
+    });
+    completed[0].get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(panel[0].text().contains("Cells to write: 102400"), panel[0].text());
+      var blocks = (javax.swing.JTable) named(panel[0], "planMaterialBlocks");
+      assertEquals("minecraft:stone", blocks.getValueAt(0, 0));
+      assertEquals(102_400L, blocks.getValueAt(0, 1));
+    });
+  }
+
   private static java.awt.Component named(Container root, String name) {
     for (var child : root.getComponents()) {
       if (name.equals(child.getName())) return child;

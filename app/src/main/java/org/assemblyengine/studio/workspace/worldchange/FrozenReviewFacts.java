@@ -319,9 +319,7 @@ final class FrozenReviewFacts extends StudioPanel {
 
   static String changes(MutationReview review) {
     var p = review.planMetadata().orElseThrow();
-    return p.writes() < 0
-        ? p.cells() + " cells"
-        : p.writes() + " writes and " + p.clears() + " clears";
+    return p.writes() + " writes and " + p.clears() + " clears";
   }
 
   private static final class Rows extends StudioPanel {
