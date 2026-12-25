@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.drawing;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -11,11 +12,14 @@ import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
@@ -25,25 +29,100 @@ import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.StationGesture;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// The test extension's span tool against the Engine: its walk gives the stations, and the two that
-/// are clicked are written with the road.
+/// The test extension's span tool against the Engine: its walk gives the stations, the two that are
+/// clicked are written with the road, and the reason the tool gives for refusing others is shown.
 class RealToolStationsTest {
   private static final String SPAN = "span.ae";
 
   @Test
   void theRoadAndTwoClicksWriteCarriesFromAndTo(@TempDir Path temporary) throws Exception {
+    var written = new AtomicReference<WorkspaceEdit>();
+    onTheWalk(
+        temporary,
+        written,
+        ui -> {
+          var stations = ui.panel.layer().stations();
+          var line = onEdt(() -> stations.line().orElseThrow());
+          var cells = line.cells();
+          assertEquals(100, line.start());
+          assertEquals(new Point(2, 4, 6), cells.getFirst());
+          assertEquals(new Point(14, 4, 14), cells.getLast());
+          assertTrue(!cells.contains(new Point(14, 4, 6)), "the Engine's walk rounds the corner");
+          for (int i = 1; i < cells.size(); i++) {
+            long dx = Math.abs(cells.get(i).x() - cells.get(i - 1).x());
+            long dz = Math.abs(cells.get(i).z() - cells.get(i - 1).z());
+            assertTrue(Math.max(dx, dz) == 1, "cell " + i + " touches the one before it");
+          }
+
+          click(ui.view, cells.get(3));
+          assertEquals(OptionalLong.of(103), onEdt(stations::from));
+          click(ui.view, cells.get(14));
+          awaitState(() -> written.get() != null, "the commit", 20);
+        });
+    var text = new StringBuilder();
+    for (var change : written.get().changes())
+      if (change instanceof WorkspaceEdit.FileEdit file)
+        file.edits().forEach(edit -> text.append(edit.newText()));
+    for (var member : List.of("carries = sample", "from = 103", "to = 114"))
+      assertTrue(text.toString().contains(member), () -> member + " in " + text);
+  }
+
+  @Test
+  void aStationOffTheWalkShowsTheToolsReason(@TempDir Path temporary) throws Exception {
+    var written = new AtomicReference<WorkspaceEdit>();
+    onTheWalk(
+        temporary,
+        written,
+        ui -> {
+          var stations = ui.panel.layer().stations();
+          var line = onEdt(() -> stations.line().orElseThrow());
+          long last = line.start() + line.cells().size() - 1;
+          var reason = "The walk runs from station 100 to " + last + ".";
+          var dialogs = new ArrayList<DialogScaffold>();
+          SwingUtilities.invokeAndWait(() -> {
+            ui.panel.presentDialogs((dialog, title, modal) -> dialogs.add(dialog));
+            ui.run("tools.range");
+            var fields = all(dialogs.getLast(), JTextField.class);
+            fields.get(0).setText("99");
+            fields.get(1).setText("103");
+            ui.run("tools.range");
+          });
+
+          awaitState(() -> !ui.panel.session().busy(), "the tool's answer", 20);
+          assertEquals(reason, onEdt(() -> ui.panel.session().notice().text()));
+          assertEquals(
+              reason,
+              onEdt(() ->
+                  all(dialogs.getLast(), JTextArea.class).stream()
+                      .filter(area -> "toolRangeMessage".equals(area.getName()) && area.isVisible())
+                      .findFirst()
+                      .orElseThrow()
+                      .getText()));
+          assertTrue(onEdt(() -> ui.panel.session().ranges().getFirst().value().isEmpty()));
+          SwingUtilities.invokeAndWait(() -> dialogs.getLast().dismiss());
+        });
+    assertNull(written.get(), "a refused range writes nothing");
+  }
+
+  private interface OnWalk {
+    void run(ToolPanelHarness ui) throws Exception;
+  }
+
+  /// Starts the span tool on a new span, picks the road and hands over once the walk has arrived.
+  private static void onTheWalk(Path temporary, AtomicReference<WorkspaceEdit> written, OnWalk then)
+      throws Exception {
     var runtime = TestEngine.runtime().resolve("ae");
     assertTrue(Files.isExecutable(runtime), "The pinned Engine runtime is required");
     var site = copySite(temporary.resolve("site"));
     Files.writeString(site.resolve(SPAN), "test_span crossing {}\n");
     var files = List.of("site.ae", "piece.ae", "settings.ae", SPAN);
-    var written = new AtomicReference<WorkspaceEdit>();
     try (var server = new LiveLanguageServer(List.of(runtime.toString(), "serve"), site)) {
       for (var file : files)
         server.openDocument(Path.of(file), Files.readString(site.resolve(file)));
@@ -95,30 +174,18 @@ class RealToolStationsTest {
         SwingUtilities.invokeAndWait(() -> stations.choose("sample"));
         awaitState(() -> stations.phase() == StationGesture.Phase.FROM, "the walk", 20);
 
-        var line = onEdt(() -> stations.line().orElseThrow());
-        var cells = line.cells();
-        assertEquals(100, line.start());
-        assertEquals(new Point(2, 4, 6), cells.getFirst());
-        assertEquals(new Point(14, 4, 14), cells.getLast());
-        assertTrue(!cells.contains(new Point(14, 4, 6)), "the Engine's walk rounds the corner");
-        for (int i = 1; i < cells.size(); i++) {
-          long dx = Math.abs(cells.get(i).x() - cells.get(i - 1).x());
-          long dz = Math.abs(cells.get(i).z() - cells.get(i - 1).z());
-          assertTrue(Math.max(dx, dz) == 1, "cell " + i + " touches the one before it");
-        }
-
-        click(ui.view, cells.get(3));
-        assertEquals(OptionalLong.of(103), onEdt(stations::from));
-        click(ui.view, cells.get(14));
-        awaitState(() -> written.get() != null, "the commit", 20);
+        then.run(ui);
       }
     }
-    var text = new StringBuilder();
-    for (var change : written.get().changes())
-      if (change instanceof WorkspaceEdit.FileEdit file)
-        file.edits().forEach(edit -> text.append(edit.newText()));
-    for (var member : List.of("carries = sample", "from = 103", "to = 114"))
-      assertTrue(text.toString().contains(member), () -> member + " in " + text);
+  }
+
+  private static <T extends Component> List<T> all(Container root, Class<T> type) {
+    var found = new ArrayList<T>();
+    for (var child : root.getComponents()) {
+      if (type.isInstance(child)) found.add(type.cast(child));
+      if (child instanceof Container inner) found.addAll(all(inner, type));
+    }
+    return found;
   }
 
   private static void layout(Component component) {

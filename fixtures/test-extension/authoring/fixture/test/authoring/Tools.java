@@ -348,8 +348,11 @@ public final class Tools implements Authoring {
 
     @Override
     public State range(Name range, Rational from, Rational to) {
-      if (!DECK.equals(range) || road.isEmpty() || !station(from) || !station(to))
-        throw new ToolInputRefused();
+      if (!DECK.equals(range) || road.isEmpty()) throw new ToolInputRefused();
+      // The one refusal here that says why: a station off the walk is something a person can fix.
+      if (!station(from) || !station(to))
+        throw new ToolInputRefused(
+            "The walk runs from station %d to %d.".formatted(START, START + ROAD_CELLS.size() - 1));
       stations = Optional.of(new Stations(from, to));
       return state();
     }
