@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
@@ -640,6 +641,38 @@ class KitWorkspaceTest {
         assertNotNull(site.tab(), "the tab stays");
         return null;
       });
+    }
+  }
+
+  @Test
+  void closingAPaintedKitsTabAsksFirstAndSaveWritesIt() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      KitSite.paint(editor);
+      site.painted();
+      var asked = new ArrayList<String>();
+      var save = new AtomicBoolean();
+      site.standIns.fileDialog.set((title, dialog) -> {
+        asked.add(title);
+        if (save.get()) ((JButton) ExtensionUiFixture.named(dialog, "messageOption1")).doClick();
+      });
+      edt(() -> {
+        site.view.run("file.close-tab");
+        assertNotNull(site.tab(), "an unanswered question keeps the tab");
+        save.set(true);
+        site.view.run("file.close-tab");
+        return null;
+      });
+
+      awaitState(() -> site.tab() == null, "the saved tab to close");
+      assertEquals(List.of("Close tab", "Close tab"), asked);
+      assertEquals(KitSite.TEXT.replace("|s.|", "|sw|"), site.text());
+      assertEquals(List.of(), site.panes());
     }
   }
 
