@@ -217,6 +217,12 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     elementShown = Objects.requireNonNull(show);
   }
 
+  /// Says which elements of the plan on show can't be gone to in the 3D view, and why. `reason`
+  /// takes a plan's ID and an element, and gives null for one that can.
+  public void elementsUnavailable(BiFunction<String, String, String> reason) {
+    elementChanges.block(element -> reason.apply(selectedPlan, element));
+  }
+
   private void showElement(String element) {
     elementShown.accept(element);
   }
