@@ -47,6 +47,13 @@ final class StationBench implements AutoCloseable {
   final StationGesture stations;
   final List<DialogScaffold> dialogs = new ArrayList<>();
   final List<Component> focused = new ArrayList<>();
+
+  /// What the design file reads, or null while it is closed.
+  volatile String text = "original";
+
+  /// Why the editor refuses the next save, or null to take it.
+  volatile String refusal;
+
   private final ViewMode mode;
 
   StationBench(ViewMode mode) throws Exception {
@@ -55,12 +62,12 @@ final class StationBench implements AutoCloseable {
         new ToolPanelHarness.DesignBuffer() {
           @Override
           public String text(String path) {
-            return "original";
+            return StationBench.this.text;
           }
 
           @Override
           public void apply(WorkspaceEdit edit, Consumer<String> done) {
-            done.accept(null);
+            done.accept(refusal);
           }
         };
     ui = onEdt(() -> new ToolPanelHarness(Theme.DARK, worker, source));

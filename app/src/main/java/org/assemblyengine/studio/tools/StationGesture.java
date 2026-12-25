@@ -242,7 +242,10 @@ public final class StationGesture {
   /// Why stations can't be pointed at on a line now, or null.
   public String startRefusal() {
     if (session.session() == null) return "No tool session is open.";
-    if (session.needsDrawing()) return "Finish this drawing first.";
+    if (session.needsDrawing())
+      return session.takesEitherForm() && session.drawing().isEmpty()
+          ? "Pick an element first."
+          : "Finish this drawing first.";
     if (session.rangeLines().isEmpty())
       return "This tool has no range line to point at. Use Edit range.";
     return session.unavailableReason("range");

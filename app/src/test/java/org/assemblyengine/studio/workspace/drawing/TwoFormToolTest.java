@@ -12,6 +12,7 @@ import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import javax.swing.AbstractButton;
 import javax.swing.DefaultListModel;
@@ -35,6 +36,9 @@ class TwoFormToolTest {
   private static final ToolClient.ToolInfo ROUTE = LineWorker.twoForms(PATH, "span");
   private static final String EITHER = "Place at least 2 points or pick an element first.";
   private static final String POINTS = "Place at least 2 points first.";
+  private static final String HELD =
+      "The road pick holds road_a. Remove the points, or clear the pick.";
+  private static final String ENDED = "The tool session ended. ";
   private static final String STARTED = "Finish this drawing first.";
   private static final Point FIRST = new Point(1, 4, 6);
   private static final Point SECOND = new Point(3, 4, 6);
@@ -67,6 +71,7 @@ class TwoFormToolTest {
   void aDrawnPathIsFinished(Finish how) throws Exception {
     try (var bench = added(ROUTE)) {
       assertEquals(EITHER, refusal(bench, "tools.commit"));
+      assertEquals("Pick an element first.", refusal(bench, "tools.stations"));
       assertTrue(bench.said().contains(EITHER), bench.said());
       assertTrue(offersBack(bench));
       bench.click(FIRST);
@@ -227,36 +232,313 @@ class TwoFormToolTest {
 
   /// The command refuses a pick over a started drawing, so only a caller of the session gets here.
   @Test
-  void aPickTakenOverAStartedDrawingLeavesTheDrawingToFinish() throws Exception {
+  void aPickTakenOverAStartedDrawingIsNotFinishedWithIt() throws Exception {
     try (var bench = added(ROUTE)) {
       bench.click(FIRST);
       bench.edt(() -> bench.ui.panel.session().pick("road", List.of("road_a")));
       assertEquals(Phase.IDLE, bench.phase());
-      assertEquals(POINTS, refusal(bench, "tools.commit"));
+      assertEquals(HELD, refusal(bench, "tools.commit"));
       bench.click(SECOND);
+      bench.press(KeyEvent.VK_ENTER);
+      assertEquals(List.of(), bench.worker.gestures);
+      assertEquals(0, bench.commits());
+    }
+  }
+
+  @Test
+  void aDrawingOverAHeldPickIsFinishedOnceThePointsAreRemoved() throws Exception {
+    try (var bench = added(ROUTE)) {
+      bench.worker.unlined.add("span");
+      pick(bench, "road_a", Finish.BUTTON);
+      bench.click(FIRST);
+      assertEquals(HELD, refusal(bench, "tools.commit"));
+      bench.click(SECOND);
+      assertEquals(HELD, refusal(bench, "tools.commit"));
+      bench.press(KeyEvent.VK_ENTER);
+      assertEquals(0, bench.commits());
+      bench.press(KeyEvent.VK_BACK_SPACE, KeyEvent.VK_BACK_SPACE);
+      assertNull(refusal(bench, "tools.commit"));
+      bench.press(KeyEvent.VK_ENTER);
+      assertEquals(List.of(), bench.worker.gestures);
+      assertEquals(1, bench.commits());
+      assertEquals(1, bench.worker.count("ae/tool/scratch"));
+    }
+  }
+
+  @Test
+  void aDrawingOverAHeldPickIsFinishedOnceThePickIsCleared() throws Exception {
+    try (var bench = added(ROUTE)) {
+      bench.worker.unlined.add("span");
+      pick(bench, "road_a", Finish.BUTTON);
+      bench.click(FIRST);
+      bench.click(SECOND);
+      assertNull(refusal(bench, "tools.pick"));
+      clearPick(bench);
+      assertEquals(List.of(FIRST, SECOND), onEdt(() -> bench.ui.panel.session().drawing()));
+      assertEquals(STARTED, refusal(bench, "tools.pick"));
+      assertNull(refusal(bench, "tools.commit"));
       bench.press(KeyEvent.VK_ENTER);
       assertEquals(1, bench.worker.gestures.size());
       assertEquals(1, bench.commits());
     }
   }
 
+  /// A pick that needs an element can't be cleared, so only the points can go.
   @Test
-  void aDrawingStartedAfterAPickHasToBeFinishedOrRemoved() throws Exception {
-    try (var bench = added(ROUTE)) {
-      bench.worker.unlined.add("span");
-      pick(bench, "road_a", Finish.BUTTON);
+  void aDrawingOverAPickThatNeedsAnElementHasOneWayOut() throws Exception {
+    try (var bench = added(picking(new ToolClient.PickSpec("road", List.of("test_piece"), 1, 1)))) {
+      bench.edt(() -> bench.ui.panel.session().pick("road", List.of("road_a")));
       bench.click(FIRST);
-      assertEquals(POINTS, refusal(bench, "tools.commit"));
+      assertEquals(
+          "The road pick holds road_a. Remove the points to finish with it.",
+          refusal(bench, "tools.commit"));
       assertEquals(STARTED, refusal(bench, "tools.pick"));
-      bench.press(KeyEvent.VK_ENTER);
-      assertEquals(0, bench.commits());
-      bench.press(KeyEvent.VK_BACK_SPACE);
+    }
+  }
+
+  @Test
+  void oneFilledPickOfTwoIsEnough() throws Exception {
+    var road = new ToolClient.PickSpec("road", List.of("test_piece"), 0, 1);
+    var host = new ToolClient.PickSpec("host", List.of("test_piece"), 0, 1);
+    try (var bench = added(picking(road, host))) {
+      bench.edt(() -> bench.ui.panel.session().pick("host", List.of("road_b")));
       assertNull(refusal(bench, "tools.commit"));
+      bench.click(FIRST);
+      assertEquals(
+          "The host pick holds road_b. Remove the points, or clear the pick.",
+          refusal(bench, "tools.commit"));
+    }
+  }
+
+  private static ToolClient.ToolInfo picking(ToolClient.PickSpec... picks) {
+    return new ToolClient.ToolInfo(
+        "fixture.test",
+        "carry",
+        List.of("test_carry"),
+        List.of(),
+        List.of(picks),
+        List.of(),
+        Optional.of(PATH));
+  }
+
+  /// What ends the engine session under a drawing and leaves its points.
+  private enum Lost {
+    SAVE_REFUSED,
+    COMMIT_REFUSED,
+    CONNECTION_CHANGED,
+    WORKER_STOPPED
+  }
+
+  private static void lose(StationBench bench, Lost how) throws Exception {
+    switch (how) {
+      case SAVE_REFUSED -> {
+        bench.refusal = "ends.ae is read-only.";
+        bench.press(KeyEvent.VK_ENTER);
+        bench.refusal = null;
+      }
+      case COMMIT_REFUSED -> {
+        bench.worker.commitFailure = ServeError.of(-32603, "Internal error", Map.of());
+        bench.press(KeyEvent.VK_ENTER);
+        bench.worker.commitFailure = null;
+      }
+      case CONNECTION_CHANGED ->
+          bench.edt(() -> bench.ui.panel.session().connectionChanged("The engine restarted."));
+      case WORKER_STOPPED -> bench.edt(bench.worker::stop);
+    }
+  }
+
+  private static long opened(StationBench bench) {
+    return bench.worker.count("ae/tool/begin") + bench.worker.count("ae/tool/scratch");
+  }
+
+  @ParameterizedTest
+  @EnumSource(Lost.class)
+  void removingADrawingThatOutlivedItsSessionOpensTheToolAgain(Lost how) throws Exception {
+    for (boolean existing : new boolean[] {false, true}) {
+      try (var bench = bench()) {
+        if (existing) bench.begin(ROUTE);
+        else add(bench, ROUTE);
+        bench.click(FIRST);
+        bench.click(SECOND);
+        lose(bench, how);
+        assertEquals(List.of(FIRST, SECOND), onEdt(() -> bench.ui.panel.session().drawing()));
+        int sent = bench.worker.gestures.size();
+        long commits = bench.commits();
+
+        bench.press(KeyEvent.VK_BACK_SPACE, KeyEvent.VK_BACK_SPACE);
+        assertEquals(2, opened(bench));
+        assertNull(refusal(bench, "tools.pick"));
+        assertEquals(existing ? null : EITHER, refusal(bench, "tools.commit"));
+        if (!existing) pick(bench, "road_a", Finish.BUTTON);
+        finish(bench, Finish.BUTTON);
+        assertEquals(sent, bench.worker.gestures.size());
+        assertEquals(commits + 1, bench.commits());
+        assertNull(onEdt(() -> bench.ui.panel.session().tool()));
+      }
+    }
+  }
+
+  @Test
+  void aToolThatCantBeOpenedAgainSaysSoAndWaitsForARetry() throws Exception {
+    try (var bench = bench()) {
+      bench.begin(ROUTE);
+      bench.click(FIRST);
+      lose(bench, Lost.CONNECTION_CHANGED);
+      bench.worker.openFailure = ServeError.of(-32603, "Internal error", Map.of());
+      bench.press(KeyEvent.VK_BACK_SPACE);
+      assertEquals(ENDED + "Retry the drawing tool first.", refusal(bench, "tools.commit"));
+      assertEquals(ENDED + "Retry the drawing tool first.", refusal(bench, "tools.pick"));
+      assertTrue(bench.said().contains("Studio couldn’t reopen the tool."), bench.said());
+      bench.press(KeyEvent.VK_ENTER);
+      assertEquals(Phase.IDLE, bench.phase());
+      assertNull(refusal(bench, "tools.cancel"));
+      assertEquals(0, bench.commits());
+
+      bench.worker.openFailure = null;
+      bench.edt(() -> bench.ui.run("tools.retry-drawing"));
+      assertNull(refusal(bench, "tools.commit"));
+      finish(bench, Finish.BUTTON);
+      assertEquals(1, bench.commits());
+    }
+  }
+
+  @Test
+  void aToolOverAClosedFileSaysHowToGoOn() throws Exception {
+    try (var bench = added(ROUTE)) {
+      bench.click(FIRST);
+      lose(bench, Lost.CONNECTION_CHANGED);
+      bench.text = null;
+      bench.press(KeyEvent.VK_BACK_SPACE);
+      assertEquals(ENDED + "Cancel and start the tool again.", refusal(bench, "tools.commit"));
+      assertEquals(ENDED + "Cancel and start the tool again.", refusal(bench, "tools.pick"));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Lost.class,
+      names = {"CONNECTION_CHANGED", "WORKER_STOPPED"})
+  void aPickLostWithItsSessionIsSaidToBeGone(Lost how) throws Exception {
+    var gone = "The road pick wasn’t kept.";
+    for (boolean retried : new boolean[] {false, true}) {
+      try (var bench = added(ROUTE)) {
+        bench.worker.unlined.add("span");
+        pick(bench, "road_a", Finish.BUTTON);
+        bench.click(FIRST);
+        bench.click(SECOND);
+        lose(bench, how);
+        assertTrue(message(bench).endsWith(" " + gone), message(bench));
+        if (retried) bench.edt(() -> bench.ui.run("tools.retry-drawing"));
+        else bench.press(KeyEvent.VK_BACK_SPACE, KeyEvent.VK_BACK_SPACE);
+        assertEquals(gone, message(bench));
+        if (retried) assertNull(refusal(bench, "tools.commit"));
+        else assertEquals(EITHER, refusal(bench, "tools.commit"));
+      }
+    }
+  }
+
+  /// The new session has had no pick, so the element is as it was opened again.
+  @Test
+  void anExistingElementIsAsItWasOnceItsDrawingIsRetriedAndRemoved() throws Exception {
+    try (var bench = bench()) {
+      bench.worker.unlined.add("span");
+      bench.begin(ROUTE);
+      bench.worker.pickFailure = ServeError.of(-32803, "Response too large", Map.of());
+      bench.edt(() -> bench.ui.panel.session().pick("road", List.of("road_a")));
+      bench.worker.pickFailure = null;
+      bench.click(FIRST);
+      lose(bench, Lost.CONNECTION_CHANGED);
+      bench.edt(() -> bench.ui.run("tools.retry-drawing"));
+      bench.press(KeyEvent.VK_BACK_SPACE);
+      assertEquals(1, bench.worker.count("ae/tool/begin") - 1);
+      assertNull(refusal(bench, "tools.commit"));
+    }
+  }
+
+  /// The tool may hold a drawing whose answer was too large to send.
+  @Test
+  void aRemovedDrawingWithNoAnswerIsNotFinished() throws Exception {
+    for (boolean existing : new boolean[] {false, true}) {
+      try (var bench = bench()) {
+        if (existing) bench.begin(ROUTE);
+        else add(bench, ROUTE);
+        bench.worker.gestureFailure = ServeError.of(-32803, "Response too large", Map.of());
+        bench.click(FIRST);
+        bench.click(SECOND);
+        bench.press(KeyEvent.VK_ENTER);
+        assertEquals(1, opened(bench));
+        bench.press(KeyEvent.VK_BACK_SPACE, KeyEvent.VK_BACK_SPACE);
+        assertEquals(2, opened(bench));
+        assertEquals(1, bench.worker.count("ae/tool/cancel"));
+        assertEquals(existing ? null : EITHER, refusal(bench, "tools.commit"));
+      }
+    }
+  }
+
+  @Test
+  void aToolWithNothingToPickIsNotOpenedAgain() throws Exception {
+    try (var bench = bench()) {
+      bench.begin(LineWorker.drawn(PATH));
+      bench.click(FIRST);
+      bench.click(SECOND);
+      lose(bench, Lost.SAVE_REFUSED);
+      bench.press(KeyEvent.VK_BACK_SPACE, KeyEvent.VK_BACK_SPACE);
+      assertEquals(1, opened(bench));
+      assertEquals(POINTS, refusal(bench, "tools.commit"));
+    }
+  }
+
+  @Test
+  void anErrorOnADrawingOutlastsALaterRequest() throws Exception {
+    var unsaved = "The drawing wasn’t saved. Check the draft before finishing again.";
+    try (var bench = added(ROUTE)) {
+      bench.worker.gestureFailure = ServeError.of(-32603, "Internal error", Map.of());
       bench.click(FIRST);
       bench.click(SECOND);
       bench.press(KeyEvent.VK_ENTER);
-      assertEquals(1, bench.worker.gestures.size());
-      assertEquals(1, bench.commits());
+      assertEquals(unsaved, error(bench));
+      bench.type("span", "1", "2");
+      assertEquals(unsaved, error(bench));
+    }
+    // With nothing to pick, an error stays with nothing drawn as well.
+    try (var bench = added(LineWorker.drawn(PATH, "span"))) {
+      bench.worker.rangeFailure = ServeError.of(-32603, "Internal error", Map.of());
+      bench.type("span", "1", "2");
+      var refused = error(bench);
+      assertNotNull(refused);
+      bench.worker.rangeFailure = null;
+      bench.type("span", "1", "2");
+      assertEquals(refused, error(bench));
+    }
+  }
+
+  private static String error(StationBench bench) throws Exception {
+    return onEdt(() -> bench.ui.panel.session().drawingError());
+  }
+
+  private static String message(StationBench bench) throws Exception {
+    return onEdt(() -> bench.ui.panel.session().message());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ViewMode.class,
+      names = {"SCENE", "PLAN"})
+  void theSecondClickOfADoubleClickOnTheLastStationPlacesNoPoint(ViewMode mode) throws Exception {
+    try (var bench = new StationBench(mode)) {
+      bench.worker.lineAtBegin = true;
+      bench.begin(ROUTE);
+      bench.clickStation(101);
+      var last = bench.pixel(StationBench.ROAD_A.get(4));
+      bench.click(last, 1);
+      bench.click(last, 2);
+      assertEquals(List.of(List.of("101", "104")), bench.worker.spans);
+      assertEquals(List.of(), onEdt(() -> bench.ui.panel.session().drawing()));
+      assertNull(refusal(bench, "tools.commit"));
+      // A later click is a point again, and so is the second click of a later double click.
+      bench.click(FIRST);
+      bench.click(bench.pixel(SECOND), 2);
+      assertEquals(2, onEdt(() -> bench.ui.panel.session().drawing()).size());
     }
   }
 
@@ -387,16 +669,15 @@ class TwoFormToolTest {
     }
   }
 
-  /// Once a pick is taken, the element is no longer as it was opened.
   @Test
-  void clearingThePickOfAnExistingElementAsksForPoints() throws Exception {
+  void clearingThePickOfAnExistingElementLeavesItToFinish() throws Exception {
     try (var bench = bench()) {
       bench.worker.unlined.add("span");
       bench.begin(ROUTE);
       pick(bench, "road_a", Finish.BUTTON);
       assertNull(refusal(bench, "tools.commit"));
       clearPick(bench);
-      assertEquals(EITHER, refusal(bench, "tools.commit"));
+      assertNull(refusal(bench, "tools.commit"));
     }
   }
 
@@ -423,6 +704,11 @@ class TwoFormToolTest {
       assertEquals(Phase.IDLE, bench.phase());
       bench.click(FIRST);
       assertEquals(List.of(FIRST), onEdt(() -> bench.ui.panel.session().drawing()));
+      // The next answer lists the picks, so what the tool holds is known again.
+      bench.press(KeyEvent.VK_BACK_SPACE);
+      bench.worker.pickFailure = null;
+      bench.edt(() -> bench.ui.panel.session().pick("road", List.of()));
+      assertNull(refusal(bench, "tools.commit"));
     }
   }
 
@@ -490,28 +776,6 @@ class TwoFormToolTest {
       bench.press(KeyEvent.VK_ENTER);
       assertEquals(1, bench.commits());
       assertEquals(List.of(), bench.worker.gestures);
-    }
-  }
-
-  @ParameterizedTest
-  @EnumSource(
-      value = ViewMode.class,
-      names = {"SCENE", "PLAN"})
-  void theSecondClickOfADoubleClickOnTheLastStationPlacesNoPoint(ViewMode mode) throws Exception {
-    try (var bench = new StationBench(mode)) {
-      bench.worker.lineAtBegin = true;
-      bench.begin(ROUTE);
-      bench.clickStation(101);
-      var last = bench.pixel(StationBench.ROAD_A.get(4));
-      bench.click(last, 1);
-      bench.click(last, 2);
-      assertEquals(List.of(List.of("101", "104")), bench.worker.spans);
-      assertEquals(List.of(), onEdt(() -> bench.ui.panel.session().drawing()));
-      assertNull(refusal(bench, "tools.commit"));
-      // A later click is a point again, and so is the second click of a later double click.
-      bench.click(FIRST);
-      bench.click(bench.pixel(SECOND), 2);
-      assertEquals(2, onEdt(() -> bench.ui.panel.session().drawing()).size());
     }
   }
 

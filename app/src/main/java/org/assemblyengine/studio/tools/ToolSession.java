@@ -102,8 +102,10 @@ public final class ToolSession implements AutoCloseable {
   private Point pendingLevelPick;
   private Phase phase = Phase.IDLE;
   private ToolClient.ToolInfo tool;
-  // Whether the tool opened an existing element and has taken no pick since.
-  private boolean asOpened;
+  // Whether the tool was opened on an existing element, which the design has a shape for already.
+  private boolean bound;
+  // Says that a pick ended with its engine session, until a new session is there to say it again.
+  private String lostPick;
   private final DrawingDraft drawingDraft = new DrawingDraft(this::draftKind);
   // A drawing the host writes, or null for a worker tool or none.
   private HostDrawing hostDrawing;
@@ -550,7 +552,54 @@ public final class ToolSession implements AutoCloseable {
     requireEdt();
     if (placement() == null) return false;
     if (hostDraft() != null || !drawing().isEmpty() || tool.picks().isEmpty()) return true;
-    return !asOpened && picks().stream().allMatch(pick -> pick.elements().isEmpty());
+    boolean kept = bound && (live() == null || !live().pickUnknown());
+    return !kept && picks().stream().allMatch(pick -> pick.elements().isEmpty());
+  }
+
+  /// Whether the tool takes a drawn gesture or picked elements.
+  public boolean takesEitherForm() {
+    return tool != null && tool.gesture().isPresent() && !tool.picks().isEmpty();
+  }
+
+  /// Why a tool of either form can't be picked for or finished: its engine session has ended and
+  /// nothing is drawn that Finish could begin a new one for. Null otherwise.
+  public String lostSessionReason() {
+    requireEdt();
+    if (!takesEitherForm() || live() != null || !drawing().isEmpty() || phase != Phase.ACTIVE)
+      return null;
+    return canRetry()
+        ? "The tool session ended. Retry the drawing tool first."
+        : "The tool session ended. Cancel and start the tool again.";
+  }
+
+  private List<ToolClient.PickState> heldPicks() {
+    return picks().stream().filter(pick -> !pick.elements().isEmpty()).toList();
+  }
+
+  /// Whether clearing what is picked is a way to finish the drawing. A pick that needs an element
+  /// can't be emptied.
+  public boolean canClearHeldPicks() {
+    return !heldPicks().isEmpty() && heldPicks().stream().allMatch(pick -> pick.min() == 0);
+  }
+
+  // A tool takes its gesture or its elements, not both, and it sees the gesture only at Finish. So
+  // points over a held pick stop here, whatever the tool would have made of them.
+  private String heldPickReason() {
+    if (drawing().isEmpty() || heldPicks().isEmpty()) return null;
+    var needed = heldPicks().stream().filter(pick -> pick.min() > 0).findFirst();
+    var pick = needed.orElseGet(() -> heldPicks().getFirst());
+    return "The %s pick holds %s. Remove the points%s."
+        .formatted(
+            pick.name(),
+            String.join(" and ", pick.elements()),
+            needed.isPresent() ? " to finish with it" : ", or clear the pick");
+  }
+
+  // A removed gesture must not be finished by a session that may still hold it, and without a
+  // session there is nothing to pick for or to finish.
+  private boolean needsNewSession() {
+    var worker = live();
+    return takesEitherForm() && drawing().isEmpty() && (worker == null || worker.gestureUnknown());
   }
 
   private void submitLevelPick(Point point, Contributions.ReachableLevels range) {
@@ -686,6 +735,7 @@ public final class ToolSession implements AutoCloseable {
     }
     levelCheck.clear();
     show(drawingDraft.removeLast());
+    if (needsNewSession()) rebase(false);
   }
 
   private void finishDrawing(boolean retried) {
@@ -717,6 +767,7 @@ public final class ToolSession implements AutoCloseable {
       rebase(true);
     } else {
       phase = Phase.ACTIVE;
+      if (unwrap(failure) instanceof ServeError.ResponseTooLarge) live().forgetGesture();
       refused(live(), "The drawing wasn’t saved. Check the draft before finishing again.", failure);
     }
   }
@@ -762,14 +813,19 @@ public final class ToolSession implements AutoCloseable {
               if (failure != null) {
                 phase = Phase.ACTIVE;
                 reopenFailed(
-                    "Studio couldn’t reopen the drawing. Your draft is still here.", failure);
+                    takesEitherForm() && drawing().isEmpty()
+                        ? "Studio couldn’t reopen the tool."
+                        : "Studio couldn’t reopen the drawing. Your draft is still here.",
+                    failure);
                 return;
               }
               link.adopt(new LiveToolSession(client, fresh, connection, this::flushMoves));
+              String lost = lostPick;
+              lostPick = null;
               if (finish) finishDrawing(true);
               else {
                 phase = Phase.ACTIVE;
-                say("");
+                say(lost == null ? "" : lost);
               }
             },
             ToolSession::onEdt);
@@ -998,6 +1054,9 @@ public final class ToolSession implements AutoCloseable {
 
   private String commitUnavailable() {
     if (footprintLevelStep() && checkingLevelRange()) return "Wait for the level check to finish.";
+    String stopped = lostSessionReason();
+    if (stopped == null) stopped = heldPickReason();
+    if (stopped != null) return stopped;
     if (needsDrawing() && drawing().size() < placement().min()) return missingPoints();
     if (footprintLevelStep() && levelValue() == null) {
       return "No ground is loaded at the centre of this footprint.";
@@ -1122,7 +1181,8 @@ public final class ToolSession implements AutoCloseable {
     link.rebind(channel.generation());
     hostDrawing = null;
     tool = info;
-    asOpened = existing;
+    bound = existing;
+    lostPick = null;
     path = file;
     baseline = text;
     phase = Phase.STARTING;
@@ -1289,15 +1349,14 @@ public final class ToolSession implements AutoCloseable {
         worker,
         worker.pick(name, elements),
         failure -> pickRefusal(name, kinds, failure),
-        new Effects(() -> picked(worker), () -> picked(worker)),
+        new Effects(
+            worker::outdateRanges,
+            () -> {
+              worker.outdateRanges();
+              worker.forgetPick();
+            }),
         accepted,
         null);
-  }
-
-  // The tool has, or may have, the new selection, so the element is no longer as it was opened.
-  private void picked(LiveToolSession worker) {
-    worker.outdateRanges();
-    asOpened = false;
   }
 
   private static String pickRefusal(String pick, List<String> kinds, Throwable failure) {
@@ -1886,10 +1945,13 @@ public final class ToolSession implements AutoCloseable {
 
   /// Ends the engine session of a drawing but keeps its points, and offers to reopen it.
   private void keepDraft(String text, String details) {
+    // The points stay here, but what was picked is the engine session's.
+    if (!heldPicks().isEmpty())
+      lostPick = "The %s pick wasn’t kept.".formatted(heldPicks().getFirst().name());
     ownership++;
     retireWorker();
     phase = Phase.ACTIVE;
-    problem(text, details, "tools.retry-drawing");
+    problem(lostPick == null ? text : text + " " + lostPick, details, "tools.retry-drawing");
   }
 
   private static void requireEdt() {
