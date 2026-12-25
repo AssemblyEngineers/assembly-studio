@@ -20,6 +20,18 @@ public final class TestEngine {
     return runtime(System.getenv("AE_EARTHWORKS_RUNTIME"));
   }
 
+  /// The code the Engine under test gives blocks a design builds in the air: `AE4091`, a warning,
+  /// or `AE4090`, which blocks, from an Engine that does not list `AE4091`. Tests run against the
+  /// pinned Engine and against newer ones.
+  public static String floatingBuildCode() throws IOException, InterruptedException {
+    var explain =
+        new ProcessBuilder(runtime().resolve("ae").toString(), "explain", "AE4091")
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start();
+    return explain.waitFor() == 0 ? "AE4091" : "AE4090";
+  }
+
   public static Path projectRoot() {
     var configured = System.getProperty("studio.root");
     if (configured != null) return Path.of(configured).toAbsolutePath().normalize();
