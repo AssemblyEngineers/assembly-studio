@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -10,6 +11,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -18,6 +21,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.artifacts.BoxPlan;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.LateProcess;
@@ -118,6 +122,60 @@ class LocalCommandRunsTest {
     var log = new RunLog();
     RunTestHooks.selectLocal(log, run);
     assertEquals(RunLog.State.NEEDS_SOLVE, log.runs().getFirst().state());
+  }
+
+  /// A plan too large to list has no cells in its list, and that must not read as none to change.
+  @Test
+  void onlyAPlanThatCountsNoCellsIsAlreadyInPlace(@TempDir Path temporary) throws Exception {
+    Path site = temporary.toRealPath();
+    java.nio.file.Files.writeString(site.resolve("site.ae"), "site example {}\n");
+    var nothing = BoxPlan.of(0, 0, 0).write(site);
+    var unlisted = BoxPlan.of(320, 1, 320).write(site);
+
+    assertNotNull(finishedPlanRun(site, nothing).inPlaceManifest());
+    var large = finishedPlanRun(site, unlisted);
+    assertNotNull(large.planConfirmation());
+    assertNull(large.inPlaceManifest());
+  }
+
+  /// A plan command that wrote `id` and reported its one element as already in the world.
+  private static LocalCommandRuns.Entry finishedPlanRun(Path site, String id) throws Exception {
+    var inPlace =
+        new EngineFinding(
+            "AE5007", "nothing_written", "Already in the world", "grade.ae", 1L, 1L, "floor");
+    var finished = new PlanEvents.Finished(id, ".ae/plans/" + id, List.of(inPlace));
+    // The inputs the built plan records.
+    var snapshot = "sha256:" + "0".repeat(64);
+    var registry =
+        HexFormat.of()
+            .formatHex(
+                MessageDigest.getInstance("SHA-256")
+                    .digest(
+                        java.nio.file.Files.readAllBytes(
+                            site.resolve(".ae/plans/" + id + "/registry.json"))));
+    var run =
+        new LocalCommandRuns()
+            .submit(
+                "planGeneration",
+                new Invocation(
+                    site.resolve("ae"),
+                    site,
+                    List.of("--json", "plan", "--snapshot", snapshot, "--registry", registry)),
+                new LocalCommandPanel.Run() {
+                  public CommandReport run(Invocation ignored) {
+                    return new CommandReport(
+                        "Planned",
+                        "",
+                        "",
+                        ProcessRunner.Lifecycle.notLaunched(),
+                        new CommandReport.Plan(finished));
+                  }
+
+                  public void cancel() {}
+                },
+                30_000);
+    awaitDone(run);
+    return run;
   }
 
   @Test
