@@ -239,6 +239,22 @@ class MutationRunsTest {
     assertFalse(runs.active());
   }
 
+  /// A rollback lists each cell it left, so its report grows with the change.
+  @Test
+  void aWorldCommandPrintingPastOneMegabyteIsReadToItsEnd() throws Exception {
+    var site = reviewedSite();
+    copyTree(Path.of("src/test/resources/ownership-index/merged-claim"), site);
+    Files.writeString(site.resolveSibling("executable"), "#!/bin/sh\nhead -c 3000000 /dev/zero\n");
+    var review = capture(site, MutationReview.Mode.ROLLBACK, "r-000000000001");
+    var runs = new MutationRuns(new SiteCommandOwnership(), temp.resolve("settings"));
+    var submitted = new AtomicReference<MutationRuns.Run>();
+    SwingUtilities.invokeAndWait(() -> submitted.set(runs.submit(review)));
+
+    var result = submitted.get().completion().toCompletableFuture().get(30, TimeUnit.SECONDS);
+    var process = assertInstanceOf(ProcessRunner.Completed.class, result.process());
+    assertEquals(3_000_000, process.stdout().length());
+  }
+
   @Test
   void retainsEventualObservationAndPreventsConcurrentSiteRuns() throws Exception {
     var review = review();

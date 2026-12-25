@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.TreeMap;
+import org.assemblyengine.studio.artifacts.RecordFixtures;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 import org.junit.jupiter.api.Test;
@@ -126,6 +127,9 @@ class MutationEvidenceTest {
         site.resolve(".ae"));
     var review = stagedReview(site, MutationReview.Mode.APPLY, PLAN);
     stagedFiles(site, "applied-staged", "merged-staged");
+    // Records of large changes put far more than this in a site. A review marker is never opened as
+    // part of a record, so this one only counts toward the bytes that are checked.
+    RecordFixtures.sparse(site.resolve("receipts/r-000000000001/review.json"), 129L << 20);
     var result =
         MutationEvidence.inspect(review, reported(APPLY_EVENTS, MutationReview.Mode.APPLY, PLAN));
     assertEquals(MutationEvidence.Status.CONSISTENT, result.status(), result.reason());

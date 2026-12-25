@@ -32,6 +32,31 @@ class FrozenReviewFactsTest {
   }
 
   @Test
+  void anApplyPastWhatAReviewChecksPromisesNoRollback(@TempDir Path temporary) throws Exception {
+    Path root = temporary.toRealPath();
+    Path site = root.resolve("site");
+    copyTree(
+        Path.of("src/test/resources/contracts/plan-directory/one-box/.ae"), site.resolve(".ae"));
+    Files.writeString(site.resolve("site.ae"), "site one_box {}\n");
+    // A review checks 50,000 entries, so the record this apply adds would be past them. It reads
+    // neither of the two stores that are named by their contents.
+    long read;
+    try (var walk = Files.walk(site)) {
+      read =
+          walk.filter(path -> !path.equals(site))
+              .filter(path -> !path.startsWith(site.resolve(".ae/snapshots")))
+              .filter(path -> !path.startsWith(site.resolve(".ae/registry")))
+              .count();
+    }
+    while (read++ < 49_998) Files.createDirectory(site.resolve("held-" + read));
+    var review = review(root, site, MutationReview.Mode.APPLY, "p-49bcd844612d72ac");
+    SwingUtilities.invokeAndWait(() -> {
+      var rows = rowText(factsFor(review));
+      assertTrue(rows.get(rows.indexOf("Roll back") + 1).startsWith("Studio can’t offer it"));
+    });
+  }
+
+  @Test
   void stagedRollbackShowsTheTotalAndReceiptsInExecutionOrder(@TempDir Path temporary)
       throws Exception {
     Path root = temporary.toRealPath();

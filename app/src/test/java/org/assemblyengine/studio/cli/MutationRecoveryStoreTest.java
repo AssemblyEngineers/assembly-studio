@@ -70,6 +70,7 @@ class MutationRecoveryStoreTest {
       store.remember(command);
     }
     var before = store.readForSite(busySite).get(10, TimeUnit.SECONDS);
+    assertTrue(before.size() >= 3, "A command of the most stages should not fill the journal");
     var latest = operation(quietSite, submitted.size(), stages);
     store.remember(latest);
 

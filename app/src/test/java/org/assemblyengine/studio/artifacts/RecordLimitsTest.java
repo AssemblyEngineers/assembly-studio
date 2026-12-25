@@ -8,6 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,8 +32,9 @@ class RecordLimitsTest {
   @Test
   void aRecordPastOneMegabyteIsReadWhole() throws IOException {
     assertTrue(Files.size(file("request.json")) > 1 << 19);
-    RecordFixtures.apply(temp, 3, 20_000);
+    RecordFixtures.apply(temp, 3, 200_000);
     assertTrue(Files.size(temp.resolve("receipts/r-000000000003/request.json")) > 2 << 20);
+    assertTrue(Files.size(temp.resolve("receipts/r-000000000003/receipt.json")) > 1 << 20);
     var store = ReceiptStoreInspection.inspect(temp);
     assertEquals(ReceiptStoreInspection.Status.RECORDED, store.status(), store.reason());
     assertEquals(
@@ -38,7 +42,7 @@ class RecordLimitsTest {
         Set.copyOf(store.rollbackCandidates()));
     var large = ReceiptInspection.inspect(temp, "r-000000000003");
     assertEquals(ReceiptInspection.Status.UNVERIFIED, large.status(), large.reason());
-    assertEquals(20_000L, large.receipt().cells());
+    assertEquals(200_000L, large.receipt().cells());
     var listed = SiteArtifacts.read(temp, null).receipts();
     assertEquals("done", listed.get(0).state());
   }
@@ -125,6 +129,56 @@ class RecordLimitsTest {
     var store = ReceiptStoreInspection.inspect(temp);
     assertEquals(ReceiptStoreInspection.Status.MALFORMED, store.status());
     assertEquals("Invalid rollback request", store.reason());
+  }
+
+  @Test
+  void aRollbackThatPutsBackAnotherBlockThanItsApplyReplacedIsRefused() throws IOException {
+    Path rollback = RecordFixtures.rollback(temp, 3, 1, CELLS);
+    Path request = rollback.resolve("request.json");
+    String before = fingerprint(request);
+    String text = Files.readString(request);
+    int at = text.lastIndexOf("minecraft:air");
+    Files.writeString(request, text.substring(0, at) + "minecraft:ice" + text.substring(at + 13));
+    Path receipt = rollback.resolve("receipt.json");
+    Files.writeString(receipt, Files.readString(receipt).replace(before, fingerprint(request)));
+    var store = ReceiptStoreInspection.inspect(temp);
+    assertEquals(ReceiptStoreInspection.Status.MALFORMED, store.status());
+    assertEquals("Invalid rollback request", store.reason());
+  }
+
+  @Test
+  void aNumberWrittenWithALeadingZeroIsRefused() throws IOException {
+    change(file("receipt.json"), "_order\":[5999,", "_order\":[05999,");
+    assertEquals(
+        ReceiptInspection.Status.MALFORMED,
+        ReceiptInspection.inspect(temp, "r-000000000001").status());
+  }
+
+  @Test
+  void aChunkListedTwiceIsRefused() throws IOException {
+    change(file("receipt.json"), "{\"kind\"", "{\"confirm_chunks\":[[0,0]],\"kind\"");
+    assertEquals(
+        ReceiptInspection.Status.UNVERIFIED,
+        ReceiptInspection.inspect(temp, "r-000000000001").status());
+    change(file("receipt.json"), "[[0,0]]", "[[0,0],[0,0]]");
+    assertEquals(
+        ReceiptInspection.Status.MALFORMED,
+        ReceiptInspection.inspect(temp, "r-000000000001").status());
+  }
+
+  private static void change(Path file, String from, String to) throws IOException {
+    String text = Files.readString(file);
+    assertTrue(text.contains(from), from);
+    Files.writeString(file, text.replace(from, to));
+  }
+
+  private static String fingerprint(Path file) throws IOException {
+    try {
+      var digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file));
+      return "sha256:" + HexFormat.of().formatHex(digest);
+    } catch (NoSuchAlgorithmException impossible) {
+      throw new AssertionError(impossible);
+    }
   }
 
   private void atAndPast(RecordLimits limits, boolean within) {
