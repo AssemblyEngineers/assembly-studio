@@ -31,6 +31,7 @@ import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.SharedEngine;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineLocator;
 import org.assemblyengine.studio.json.Json;
@@ -55,6 +56,7 @@ import org.junit.jupiter.api.io.TempDir;
 /// Opening a site with nothing to set up: the engine is found, the site's trust is asked once and
 /// remembered, and the stored files are chosen, all against a stand-in `ae serve` that a stand-in
 /// engine launches.
+@SharedEngine.OwnProcess
 class LanguageStartupTest {
   private static final String OLD_SNAPSHOT = "1".repeat(64);
   private static final String NEW_SNAPSHOT = "2".repeat(64);

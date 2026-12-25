@@ -547,6 +547,8 @@ tasks.test {
     // The tile budget's measurements take minutes; `tileBudget` runs them.
     useJUnitPlatform { excludeTags("bench") }
     displayTests.forEach { filter.excludeTestsMatching(it) }
+    // Frame times mean nothing beside other tests. `regionFrameBudget` measures them alone.
+    filter.excludeTestsMatching("*RealRegionTest")
     // Screenshot tests paint the screens' panels with no window, so they need no display.
     systemProperty("java.awt.headless", "true")
     jvmArgs(
@@ -562,6 +564,9 @@ tasks.test {
     // cut a full run from 43 to 15 minutes with no change to any class's own time. -PtestForks=1
     // runs it in one JVM again.
     maxParallelForks = (findProperty("testForks") as String?)?.toInt() ?: 4
+    // The sockets of engines already running, for `ae serve` sessions to share, separated by commas.
+    providers.gradleProperty("engineHosts").orNull?.let { systemProperty("studio.engineHosts", it) }
+    providers.gradleProperty("testTemporaryFolder").orNull?.let { systemProperty("java.io.tmpdir", it) }
 }
 
 fun offlineTestEnvironment(home: File, os: String): Map<String, String> {

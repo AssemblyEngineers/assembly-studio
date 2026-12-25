@@ -28,6 +28,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.ManualEngineTimer;
+import org.assemblyengine.studio.SharedEngine;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -42,6 +43,7 @@ import org.junit.jupiter.api.io.TempDir;
 /// reply until the test drops `release-initialize` in the site. The engine client's deadlines run
 /// on a [ManualEngineTimer], so the test reaches ninety seconds without waiting for them. The proxy
 /// writes its own PID followed by the engine PID to `slow-engine-pids` in the site.
+@SharedEngine.OwnProcess
 class SlowEngineWorkspaceTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final Dimension COMPACT = new Dimension(960, 640);

@@ -1,0 +1,59 @@
+package org.assemblyengine.studio;
+
+import java.lang.annotation.Documented;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.extension.AfterAllCallback;
+import org.junit.jupiter.api.extension.BeforeAllCallback;
+import org.junit.jupiter.api.extension.ExtensionContext;
+
+/// Sends the `ae serve` sessions of a test class to a warm engine that many tests share, when the
+/// run names some in `studio.engineHosts`. A session then starts without starting a JVM.
+///
+/// The test runtime's `java` looks for a link named after the process that started it. The link
+/// leads to the socket of one shared engine. Without a link the runtime starts a process as usual.
+public final class SharedEngine implements BeforeAllCallback, AfterAllCallback {
+  /// The class watches, stops or replaces the engine's own process, so it needs a real one.
+  @Documented
+  @Target(ElementType.TYPE)
+  @Retention(RetentionPolicy.RUNTIME)
+  public @interface OwnProcess {}
+
+  private static final Path LINKS = Path.of("/tmp/aeh-hosts");
+  private static final long PID = ProcessHandle.current().pid();
+
+  @Override
+  public void beforeAll(ExtensionContext context) throws Exception {
+    var sockets = sockets();
+    if (sockets.isEmpty() || nested(context)) return;
+    var link = Files.createDirectories(LINKS).resolve(Long.toString(PID));
+    // A process with the same number can have left its link behind.
+    Files.deleteIfExists(link);
+    if (!context.getRequiredTestClass().isAnnotationPresent(OwnProcess.class))
+      Files.createSymbolicLink(link, Path.of(sockets.get((int) (worker() % sockets.size()))));
+  }
+
+  @Override
+  public void afterAll(ExtensionContext context) throws Exception {
+    if (sockets().isEmpty() || nested(context)) return;
+    Files.deleteIfExists(LINKS.resolve(Long.toString(PID)));
+  }
+
+  private static List<String> sockets() {
+    var given = System.getProperty("studio.engineHosts", "");
+    return given.isBlank() ? List.of() : List.of(given.split(","));
+  }
+
+  private static long worker() {
+    return Long.getLong("org.gradle.test.worker", PID);
+  }
+
+  private static boolean nested(ExtensionContext context) {
+    return context.getRequiredTestClass().isMemberClass();
+  }
+}

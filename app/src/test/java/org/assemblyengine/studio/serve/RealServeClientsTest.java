@@ -17,12 +17,14 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.SharedEngine;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.lsp.ServeProcessTree;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /// Runs the Engine clients against an installed Engine in a copy of the demo site.
+@SharedEngine.OwnProcess
 class RealServeClientsTest {
   private static final Path AE = TestEngine.runtime().resolve("ae");
   @TempDir Path temp;
