@@ -241,6 +241,35 @@ class PlanLimitsTest {
     assertFalse(drawn.truncated());
   }
 
+  @Test
+  void stopsAFileThatGrowsPastTheMostBytesWhileItIsRead() throws Exception {
+    var input =
+        new ByteArrayInputStream(("[" + "1,".repeat(99) + "1]").getBytes(StandardCharsets.UTF_8));
+    var stream = new PlanJsonStream(input, null, "cells", 100, 100);
+
+    var refused =
+        assertThrows(ArtifactJson.LimitException.class, () -> stream.array(stream::value));
+    assertEquals(
+        PlanLimits.TOO_LARGE + "cells grew while Studio was reading it.", refused.getMessage());
+  }
+
+  @Test
+  void countsWhatAnElementReplacesApartFromWhatItRemoves() {
+    var stone = new PlanCells.Content("minecraft:stone", java.util.Map.of(), null);
+    var dirt = new PlanCells.Content("minecraft:dirt", java.util.Map.of(), null);
+    var tally = new PlanTally();
+    tally.add(PlanCells.Kind.WRITE, "floor", stone, dirt);
+    tally.add(PlanCells.Kind.WRITE, "floor", stone, dirt);
+    tally.add(PlanCells.Kind.CLEAR, "floor", stone, null);
+
+    var counted = tally.result();
+
+    assertEquals(2, counted.replaced());
+    assertEquals(1, counted.removed());
+    assertEquals(
+        java.util.List.of(new PlanCells.ElementTally("floor", 0, 2, 1)), counted.elements());
+  }
+
   /// Bytes that no longer match their fingerprint are the better account of what is wrong in them.
   @Test
   void comparesTheFingerprintBeforeSayingWhatTheCellsHoldWrong() throws Exception {
@@ -334,6 +363,16 @@ class PlanLimitsTest {
     assertFalse(positions.allTaken());
     assertTrue(positions.take(0, 0, 0));
     assertTrue(positions.allTaken());
+
+    // A cell left out of an order is missed wherever it lies.
+    var left = new PlanPositions();
+    left.add(0, 0, 0);
+    left.add(1L << 40, 0, 0);
+    assertFalse(left.seal());
+    assertTrue(left.take(0, 0, 0));
+    assertFalse(left.allTaken());
+    assertTrue(left.take(1L << 40, 0, 0));
+    assertTrue(left.allTaken());
 
     var repeated = new PlanPositions();
     repeated.add(1L << 40, 0, 0);
