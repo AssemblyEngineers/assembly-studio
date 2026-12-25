@@ -276,9 +276,8 @@ public final class SceneMarks {
     shown = List.copyOf(all);
     var list = new ArrayList<FindingLayer.Marker>();
     for (int i = 0; i < shown.size(); i++) {
+      if (!isMarked(shown.get(i))) continue;
       var cells = shown.get(i).cells().cells();
-      // A pending solve is not a finding, so it leaves no finding marker.
-      if (cells.isEmpty() || Findings.NEEDS_SOLVE.equals(shown.get(i).severity())) continue;
       list.add(
           new FindingLayer.Marker(
               i,
@@ -287,6 +286,11 @@ public final class SceneMarks {
     }
     markers.show(list);
     note();
+  }
+
+  // A pending solve is not a finding, so it leaves no finding marker.
+  private static boolean isMarked(Finding finding) {
+    return !finding.cells().isEmpty() && !Findings.NEEDS_SOLVE.equals(finding.severity());
   }
 
   /// Shows or hides the markers.
@@ -317,7 +321,9 @@ public final class SceneMarks {
 
   static String describe(Finding finding) {
     var cell = finding.cells().cells().getFirst();
-    return "Finding at X " + cell.x() + ", Y " + cell.y() + ", Z " + cell.z() + ".";
+    var at = "Finding at X " + cell.x() + ", Y " + cell.y() + ", Z " + cell.z() + ".";
+    var unlisted = finding.cells().unlisted();
+    return unlisted.isEmpty() ? at : at + " " + unlisted;
   }
 
   private static String findingDetails(Finding finding) {
@@ -374,6 +380,11 @@ public final class SceneMarks {
       high[2] = Math.max(high[2], cell.z());
     }
     pane.frameFinding(new SliceSource.Extent(low[0], low[1], low[2], high[0], high[1], high[2]));
+    // What is framed and marked is only what the engine listed.
+    var unlisted = finding.cells().unlisted();
+    if (!unlisted.isEmpty())
+      status.accept(
+          "Showing " + cells.size() + (cells.size() == 1 ? " cell. " : " cells. ") + unlisted);
     note();
     return true;
   }
@@ -446,8 +457,18 @@ public final class SceneMarks {
     int count = markers.count();
     if (count == 0) return null;
     var text = count + (count == 1 ? " finding" : " findings") + " marked.";
-    int omitted = markers.omitted();
-    return omitted > 0 ? text + " " + omitted + " cells have no marker." : text;
+    // Cells the layer had no room for, and cells the engine counted and did not list.
+    long unmarked =
+        markers.omitted()
+            + shown.stream()
+                .filter(SceneMarks::isMarked)
+                .mapToLong(finding -> finding.cells().omitted())
+                .sum();
+    if (unmarked == 0) return text;
+    return text
+        + (unmarked == 1
+            ? " 1 cell has no marker."
+            : String.format(Locale.ROOT, " %,d cells have no marker.", unmarked));
   }
 
   private void frameNewPlan(PlanLayer.State state) {

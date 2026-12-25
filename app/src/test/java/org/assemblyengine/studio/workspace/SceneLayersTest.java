@@ -489,6 +489,10 @@ class SceneLayersTest {
   }
 
   private static Findings.Finding reported(long x) {
+    return reported(x, 0);
+  }
+
+  private static Findings.Finding reported(long x, long omitted) {
     var finding =
         EngineFinding.parse(
             Map.of(
@@ -499,7 +503,9 @@ class SceneLayersTest {
                 "message",
                 "Left.",
                 "cells",
-                List.of(List.of(x, 65L, -40L))));
+                List.of(List.of(x, 65L, -40L)),
+                "cells_omitted",
+                omitted));
     return Findings.fromEngine(List.of(finding)).getFirst();
   }
 
@@ -573,6 +579,34 @@ class SceneLayersTest {
 
     SwingUtilities.invokeAndWait(() -> marks.findingsShown(List.of(warning)));
     assertEquals(1, markers());
+  }
+
+  @Test
+  void aFindingThatLeftCellsOutSaysHowManyWhereItsCellsAreShown() throws Exception {
+    var marks = ownMarks();
+    var whole = reported(92);
+    var cut = reported(93, 1_234);
+    var said = new ArrayList<String>();
+
+    SwingUtilities.invokeAndWait(() -> assertTrue(marks.showFinding(whole, said::add)));
+    assertEquals(List.of(), said);
+    assertFalse(readout().contains("no marker"), readout());
+
+    SwingUtilities.invokeAndWait(() -> assertTrue(marks.showFinding(cut, said::add)));
+    assertEquals(List.of("Showing 1 cell. 1,234 more cells are not listed."), said);
+    assertTrue(readout().contains("1,234 cells have no marker."), readout());
+    assertTrue(
+        FindingCopy.details(cut).endsWith("\n1,234 more cells are not listed."),
+        FindingCopy.details(cut));
+
+    SwingUtilities.invokeAndWait(() -> marks.showFinding(reported(94, 1), said::add));
+    assertTrue(readout().contains(" 1 cell has no marker."), readout());
+  }
+
+  private String readout() throws Exception {
+    var labels = new ArrayList<String>();
+    SwingUtilities.invokeAndWait(() -> collect(view.view3dPane(), labels));
+    return String.join(" ", labels);
   }
 
   @Test

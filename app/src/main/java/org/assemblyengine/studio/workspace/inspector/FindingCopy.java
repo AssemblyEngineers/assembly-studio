@@ -174,6 +174,8 @@ public final class FindingCopy {
     var cause = finding.cause();
     var raw =
         finding.code().isBlank() ? finding.message() : finding.code() + "\n" + finding.message();
-    return cause == null || cause.isBlank() ? raw : raw + "\n" + cause;
+    var text = cause == null || cause.isBlank() ? raw : raw + "\n" + cause;
+    var unlisted = finding.cells().unlisted();
+    return unlisted.isEmpty() ? text : text + "\n" + unlisted;
   }
 }
