@@ -34,6 +34,7 @@ public final class BoxPlan {
   private boolean inPlace;
   private boolean blocking;
   private boolean staged;
+  private boolean cleared;
 
   private BoxPlan(int width, int height, int depth) {
     this.width = width;
@@ -72,6 +73,12 @@ public final class BoxPlan {
   /// Makes each cell one that already holds what the plan sets there.
   public BoxPlan inPlace() {
     inPlace = true;
+    return this;
+  }
+
+  /// Makes each cell one that the plan clears.
+  public BoxPlan cleared() {
+    cleared = true;
     return this;
   }
 
@@ -130,6 +137,7 @@ public final class BoxPlan {
                 first = false;
                 out.write("{\"at\":[" + x + "," + (Y + y) + "," + z + "],\"from\":");
                 if (inPlace) out.write(STONE + ",\"kind\":\"confirm\",\"owner\":" + OWNER + "}");
+                else if (cleared) out.write(STONE + ",\"kind\":\"clear\",\"owner\":" + OWNER + "}");
                 else {
                   out.write(AIR + ",\"kind\":\"write\",\"owner\":" + OWNER);
                   out.write(",\"to\":" + written(x + "_" + y + "_" + z) + "}");

@@ -46,6 +46,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.LayeredScene;
+import org.assemblyengine.studio.view3d.PlanLayer;
 import org.assemblyengine.studio.view3d.SceneComparison;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -219,6 +220,32 @@ class SceneLayersTest {
       var labels = new ArrayList<String>();
       SwingUtilities.invokeAndWait(() -> collect(pane[0], labels));
       assertTrue(String.join(" ", labels).contains("Studio couldn’t show cells for plan"));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        marks[0].close();
+        pane[0].close();
+        source[0].close();
+      });
+    }
+  }
+
+  @Test
+  void onlyTheCellsOfThePlanThemselvesSayWhichElementsAreNotDrawn() throws Exception {
+    var marks = new SceneMarks[1];
+    var source = new LayeredScene[1];
+    var pane = new View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      source[0] = new LayeredScene(new SwitchingScene(null));
+      pane[0] = new View3dPane(source[0], ignored -> {});
+      marks[0] = new SceneMarks(pane[0], source[0]);
+      marks[0].showPlan(site.root(), PLAN, null);
+      // A reading that stopped before the element's cells.
+      source[0].plan().load("p-cut", () -> new PlanLayer.Loaded(List.of(), true, true, null));
+    });
+    try {
+      until(() -> onUiThread(() -> marks[0].elementUnavailable(PLAN, "deck") != null));
+      SwingUtilities.invokeAndWait(
+          () -> assertNull(marks[0].elementUnavailable("p-ffffffffffffffff", "deck")));
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         marks[0].close();

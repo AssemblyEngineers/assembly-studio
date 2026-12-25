@@ -647,6 +647,27 @@ class ArtifactDispatchTest {
     }
   }
 
+  @Test
+  void aPlanTooLargeForTopThatOnlyClearsStillPointsToThreeD() throws Exception {
+    var site = createSite();
+    String id = BoxPlan.of(320, 1, 320).cleared().write(site);
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> view.selectStoredPlan(id));
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), id), "the plan, counted whole");
+      SwingUtilities.invokeAndWait(() -> view.run("plan.show-in-preview"));
+      awaitState(
+          () -> shows(view.view3dPane(), "· Too many cells"), "the large plan in the preview");
+      SwingUtilities.invokeAndWait(() -> {
+        view.view3dPane().setMode(ViewMode.PLAN);
+        assertTrue(shows(view.view3dPane(), "too many cells for Top and Side. Show it in 3D."));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
   private static boolean shows(Component part, String text) {
     if (part instanceof JLabel label && label.getText() != null && label.getText().contains(text))
       return true;
