@@ -206,6 +206,8 @@ class DesignHistoryTest {
               null);
       history.recordingWritten(Map.of(first.file(), "written"), () -> history.remember(accept));
 
+      // The tab takes the write after the step is recorded.
+      first.withoutHistory(() -> first.area().setText("written"));
       firstSaved = "written";
 
       assertNull(history.blocked(accept, false));
