@@ -311,10 +311,11 @@ class PlanLimitsTest {
         PlanInspection.CommandLine.APPLIES,
         refused(BoxPlan.of(40, 1, 20).inPlace().write(site), fewer).commandLine());
     String heavy = BoxPlan.of(40, 2, 10).write(site);
+    // As many cells as one apply takes, and no more.
     var bytes =
         limits(
             ROOMY.listedCells(),
-            ROOMY.cells(),
+            800,
             BoxPlan.bytes(site, heavy) - 1,
             ROOMY.documentBytes());
     assertEquals(PlanInspection.CommandLine.APPLIES, refused(heavy, bytes).commandLine());
