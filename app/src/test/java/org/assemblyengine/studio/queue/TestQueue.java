@@ -28,6 +28,7 @@ import org.junit.platform.launcher.PostDiscoveryFilter;
 import org.junit.platform.launcher.TagFilter;
 import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
+import org.junit.platform.launcher.TestPlan;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 
@@ -41,15 +42,24 @@ public final class TestQueue {
 
   /// @param args the file that lists the classes, the file that counts those taken, and the folder
   ///   for the result files
-  public static void main(String[] args) throws Exception {
+  public static void main(String[] args) {
+    // A thread that a test left behind must not keep the process, however the classes end.
+    try {
+      runAll(args);
+      System.exit(0);
+    } catch (Throwable failure) {
+      failure.printStackTrace();
+      System.exit(1);
+    }
+  }
+
+  private static void runAll(String[] args) throws Exception {
     var classes = Files.readAllLines(Path.of(args[0]));
     var taken = Path.of(args[1]);
     var results = Files.createDirectories(Path.of(args[2]));
     var launcher = LauncherFactory.create();
     for (int next; (next = take(taken)) < classes.size(); )
       run(launcher, classes.get(next), results);
-    // A thread that a test left behind must not keep the process.
-    System.exit(0);
   }
 
   /// Takes the next number. The lock on the file makes sure no two processes take the same one.
@@ -69,7 +79,7 @@ public final class TestQueue {
     }
   }
 
-  private static void run(Launcher launcher, String name, Path results) throws Exception {
+  static void run(Launcher launcher, String name, Path results) throws Exception {
     var request =
         LauncherDiscoveryRequestBuilder.request()
             .selectors(DiscoverySelectors.selectClass(name))
@@ -77,7 +87,8 @@ public final class TestQueue {
             .build();
     var report = new Report(name);
     launcher.execute(request, report);
-    if (!report.cases.isEmpty()) report.write(results.resolve("TEST-" + name + ".xml"));
+    // Also for a class that ran nothing: a class without a file is one that did not finish.
+    report.write(results.resolve("TEST-" + name + ".xml"));
   }
 
   /// Leaves out what `studio.queue.without` names, each as `*Class` or `*Class.method`.
@@ -101,10 +112,16 @@ public final class TestQueue {
     private final String name;
     private final Instant started = Instant.now();
     private final Map<String, Long> starts = new HashMap<>();
+    private TestPlan plan;
     final List<Case> cases = new ArrayList<>();
 
     Report(String name) {
       this.name = name;
+    }
+
+    @Override
+    public synchronized void testPlanExecutionStarted(TestPlan started) {
+      plan = started;
     }
 
     @Override
@@ -114,12 +131,23 @@ public final class TestQueue {
 
     @Override
     public synchronized void executionSkipped(TestIdentifier test, String reason) {
-      add(test, "skipped", reason);
+      skip(test, reason);
+    }
+
+    /// Counts each test that a skipped class or method holds, as Gradle does.
+    private void skip(TestIdentifier test, String reason) {
+      var inside = plan.getChildren(test);
+      if (inside.isEmpty()) add(test, "skipped", reason);
+      for (var child : inside) if (!starts.containsKey(child.getUniqueId())) skip(child, reason);
     }
 
     @Override
     public synchronized void executionFinished(TestIdentifier test, TestExecutionResult result) {
       var status = result.getStatus();
+      if (!test.isTest() && status == TestExecutionResult.Status.ABORTED) {
+        skip(test, result.getThrowable().map(TestQueue::trace).orElse(""));
+        return;
+      }
       // A class or a parameterized method can fail outside any one test, such as in its cleanup.
       if (!test.isTest() && status != TestExecutionResult.Status.FAILED) return;
       add(

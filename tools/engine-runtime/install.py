@@ -135,12 +135,16 @@ def build_engine(source, java, modules, log):
     """Builds the runtime jars in source/engine as the candidate builder does, but with the usual
     Gradle home and no dependency verification."""
     command, env = build.engine_build(source, java, modules, os.environ.get("GRADLE_USER_HOME"))
-    command.append(":cli:testHost")
     env.update({name: os.environ[name] for name in PROXY_VARIABLES if name in os.environ})
     with log.open("wb") as stream:
-        result = subprocess.run(command, cwd=source / "engine", env=env, stdout=stream,
-                                stderr=subprocess.STDOUT)
-    return result.returncode == 0
+        def run(tasks):
+            return subprocess.run(command + tasks, cwd=source / "engine", env=env, stdout=stream,
+                                  stderr=subprocess.STDOUT).returncode == 0
+        if not run([]):
+            return False
+        # Only this needs a C compiler, which a computer that just runs Studio may not have.
+        run([":cli:testHost"])
+    return True
 
 
 def install(runtimes, repo, java, work, revision, modules, build_engine=build_engine,
@@ -233,7 +237,7 @@ def _build_and_stage(runtimes, target, repo, java, work, log, revision, modules,
     engine = source / "engine"
     made = [engine / m / "build/libs" / (m + ".jar") for m in modules]
     test_host = engine / "cli/build" / TEST_HOST
-    for path in made + [engine / "cli/build/library-jars", test_host]:
+    for path in made + [engine / "cli/build/library-jars"]:
         if not path.exists():
             raise InstallError(f"The Engine build did not make {path.name}; see {log}.")
 
@@ -245,7 +249,12 @@ def _build_and_stage(runtimes, target, repo, java, work, log, revision, modules,
     try:
         try:
             names = build.stage_runtime(stage, java, engine, modules)
-            shutil.copytree(test_host, stage / TEST_HOST)
+            if test_host.is_dir():
+                shutil.copytree(test_host, stage / TEST_HOST)
+            else:
+                say("The engine that tests share could not be built, which needs a C compiler (cc). "
+                    "Studio does not use it. The tests of :app:queuedTest will each start their "
+                    f"own engine. To add it, install cc, remove {target} and install again.")
             record = {"revision": revision, "jars": names, **build.runtime_hashes(stage)}
             (stage / MARKER).write_text(json.dumps(record, indent=2) + "\n")
         except shutil.Error as failure:

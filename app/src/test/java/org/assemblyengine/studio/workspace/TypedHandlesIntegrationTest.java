@@ -179,10 +179,9 @@ class TypedHandlesIntegrationTest {
       fixture.awaitSource(moved);
       fixture.previewKey("edit.undo");
       fixture.awaitSource(fixture.original);
-      SwingUtilities.invokeAndWait(() ->
-          assertNull(
-              ExtensionUiFixture.named(fixture.view.view3dPane(), "designMessageText"),
-              "a successful undo takes the notice away"));
+      awaitState(
+          () -> ExtensionUiFixture.named(fixture.view.view3dPane(), "designMessageText") == null,
+          "a successful undo takes the notice away");
     }
   }
 

@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /// The events of `ae --json solve --stale`, read from the Engine's own conformance cases at the
 /// pinned revision (`engine/conformance/fixtures/solve-stale/<case>/events.jsonl`).
@@ -60,6 +62,20 @@ class StaleSolveEventsTest {
     assertTrue(refused.jobs().isEmpty());
     assertTrue(refused.ended().isEmpty());
     assertEquals(List.of("a, b", "d"), refused.cycles().stream().map(f -> f.name()).toList());
+  }
+
+  // The Engine adds the commands that choose a solver to this finding.
+  @ParameterizedTest
+  @CsvSource({"ambiguous, trunk", "ambiguous-after-pending, bridge"})
+  void anElementWithTwoSolversRefusesTheRunAndIsNamed(String recording, String element)
+      throws Exception {
+    var refused =
+        assertInstanceOf(
+            StaleSolveEvents.Refused.class, StaleSolveEvents.parse(recorded(recording), 1));
+    assertTrue(refused.jobs().isEmpty());
+    var finding = refused.findings().getFirst();
+    assertEquals("ambiguous_solver", finding.cause());
+    assertEquals(element, finding.name());
   }
 
   // Plant: a parser that offers the jobs done before the stop as a set returns ReviewSet here.

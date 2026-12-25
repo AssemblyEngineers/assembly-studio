@@ -188,6 +188,18 @@ class InstallTest(unittest.TestCase):
         self.assertRegex(message, r"^The Engine build did not make engine\.jar; see .*build\.log\.$")
         self.assertEqual(self.folders(), [])
 
+    def test_an_engine_without_the_test_host_is_installed_and_says_so(self):
+        def without(source, java, modules, log):
+            fake_build(source, java, modules, log)
+            shutil.rmtree(source / "engine/cli/build/test-host")
+            return True
+        said = []
+        target = install.install(self.runtimes, self.repo, self.java, self.work, self.revision,
+                                 MODULES, build_engine=without, say=said.append)
+        self.assertTrue(install.installed(target, self.revision, MODULES))
+        self.assertFalse((target / "test-host").exists())
+        self.assertEqual(len([line for line in said if "C compiler" in line]), 1)
+
     def test_two_jars_with_one_name_are_one_line(self):
         def duplicate(source, java, modules, log):
             fake_build(source, java, modules, log)
@@ -446,7 +458,9 @@ class BuildEngineTest(unittest.TestCase):
             source = Path(temp)
             wrapper = source / "engine/gradlew"
             wrapper.parent.mkdir()
-            wrapper.write_text('#!/bin/sh\nenv > ../env.txt\nprintf "%s\\n" "$@" > ../argv.txt\n')
+            # The last task fails, as the test host does without a C compiler.
+            wrapper.write_text('#!/bin/sh\nenv > ../env.txt\nprintf "%s\\n" "$@" >> ../argv.txt\n'
+                               'case "$*" in *testHost) exit 1 ;; esac\n')
             wrapper.chmod(0o755)
             proxy = {"HTTPS_PROXY": "http://proxy:3128", "NO_PROXY": "localhost"}
             saved = dict(os.environ)
@@ -461,7 +475,7 @@ class BuildEngineTest(unittest.TestCase):
                        if "=" in line)
             command, _ = build.engine_build(source, Path("/jdk"), MODULES)
             self.assertEqual((source / "argv.txt").read_text().split("\n")[:-1],
-                             command[1:] + [":cli:testHost"])
+                             command[1:] + command[1:] + [":cli:testHost"])
             self.assertEqual(env["HTTPS_PROXY"], "http://proxy:3128")
             self.assertEqual(env["NO_PROXY"], "localhost")
             self.assertEqual(env["GRADLE_USER_HOME"], temp + "/gradle")

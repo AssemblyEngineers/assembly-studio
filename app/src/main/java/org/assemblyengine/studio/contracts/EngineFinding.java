@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.contracts;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -51,7 +52,16 @@ public record EngineFinding(
   public static EngineFinding parse(Map<String, Object> value) {
     Set<String> allowed =
         Set.of(
-            "code", "cause", "message", "path", "line", "column", "name", "cells", "cells_omitted");
+            "code",
+            "cause",
+            "message",
+            "path",
+            "line",
+            "column",
+            "name",
+            "cells",
+            "cells_omitted",
+            "steps");
     if (value.keySet().stream().anyMatch(key -> !allowed.contains(key)))
       throw new Unsupported("unknown finding member");
     String code = string(value, "code");
@@ -68,6 +78,7 @@ public record EngineFinding(
     Long column = position(value, "column");
     if ((line == null) != (column == null) || (line != null && path == null))
       throw new IllegalArgumentException("invalid finding position");
+    requireSteps(value);
     return new EngineFinding(
         code,
         cause,
@@ -77,6 +88,19 @@ public record EngineFinding(
         column,
         name,
         FindingCells.parse(value.get("cells"), value.get("cells_omitted")));
+  }
+
+  /// Checks the commands that an `ambiguous_solver` finding offers. Studio does not show them yet.
+  private static void requireSteps(Map<String, Object> value) {
+    if (!value.containsKey("steps")) return;
+    if (!(value.get("steps") instanceof List<?> steps) || steps.size() < 2)
+      throw new IllegalArgumentException("invalid finding steps");
+    for (var step : steps) {
+      if (!(step instanceof Map<?, ?> members)
+          || !members.keySet().equals(Set.of("text", "example"))
+          || !members.values().stream().allMatch(v -> v instanceof String s && !s.isEmpty()))
+        throw new IllegalArgumentException("invalid finding step");
+    }
   }
 
   private static String string(Map<String, Object> value, String key) {

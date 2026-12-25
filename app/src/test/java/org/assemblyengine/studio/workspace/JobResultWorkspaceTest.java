@@ -1522,7 +1522,7 @@ class JobResultWorkspaceTest {
         () -> view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING));
     step("job.preview-result");
     assertTrue(ui(() -> view.proposals().isOpen()), statusText());
-    assertNull(reason("proposal.accept"));
+    until("offer the acceptance", () -> reason("proposal.accept") == null);
     assertNotNull(reason("proposal.accept-file"));
     assertTrue(paneText("solveFilePath").contains("crossing/ground.bin"));
     assertEquals(JobSite.BEFORE, read("decks.ae"));
@@ -3394,7 +3394,7 @@ class JobResultWorkspaceTest {
     SwingUtilities.invokeAndWait(
         () -> operations.whenIdle(() -> designCheckFinished.complete(null)));
     designCheckFinished.get(20, TimeUnit.SECONDS);
-    assertNull(reason("proposal.accept"));
+    until("offer the acceptance", () -> reason("proposal.accept") == null);
     assertNull(reason("proposal.reject"));
   }
 

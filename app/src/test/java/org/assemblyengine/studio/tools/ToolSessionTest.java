@@ -1294,6 +1294,25 @@ class ToolSessionTest {
   }
 
   @Test
+  void aStartStillOpensWhenTheEngineRefusesToCloseTheCancelledOne() throws Exception {
+    edt(() -> {
+      session.begin(TOOL, TARGET);
+      session.cancel();
+      session.begin(TOOL, TARGET);
+      channel.reply("ae/tool/begin", BEGUN);
+      channel
+          .pending("ae/tool/cancel")
+          .reply()
+          .completeExceptionally(new IllegalStateException("refused"));
+    });
+    edt(() -> {
+      assertEquals(2, channel.count("ae/tool/begin"));
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals("1", session.session());
+    });
+  }
+
+  @Test
   void aStartAfterACancelledOneThatWasRefusedStillOpens() throws Exception {
     edt(() -> {
       session.begin(TOOL, TARGET);

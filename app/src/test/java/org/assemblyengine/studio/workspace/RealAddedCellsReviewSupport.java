@@ -152,7 +152,8 @@ abstract class RealAddedCellsReviewSupport {
       var turn = beginTurn(engine, view);
       // A late report of the site's own files can start another check just as the checkpoint is
       // saved, which then keeps no cells. Ending the unchanged turn discards that checkpoint.
-      while (savedDuringACheck(view, turn)) {
+      for (int again = 0; savedDuringACheck(view, turn); again++) {
+        assertTrue(again < 20, "Every checkpoint was saved during a check");
         endTurn(view, turn);
         turn = beginTurn(engine, view);
       }
