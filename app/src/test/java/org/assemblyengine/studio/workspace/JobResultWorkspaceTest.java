@@ -315,6 +315,12 @@ class JobResultWorkspaceTest {
     });
   }
 
+  /// The status bar without its link to an open review, which a closed workspace drops whenever it
+  /// next refreshes: before the late answer or after it.
+  private String closedStatusText() throws Exception {
+    return statusText().replace("Proposal open | ", "");
+  }
+
   private void awaitStatus(String expected) throws Exception {
     var shown = new CompletableFuture<Void>();
     var label = ui(() -> component(view.statusBar(), JLabel.class, "statusMessage"));
@@ -1516,7 +1522,7 @@ class JobResultWorkspaceTest {
         () -> view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING));
     step("job.preview-result");
     assertTrue(ui(() -> view.proposals().isOpen()), statusText());
-    assertNull(reason("proposal.accept"));
+    until("offer the acceptance", () -> reason("proposal.accept") == null);
     assertNotNull(reason("proposal.accept-file"));
     assertTrue(paneText("solveFilePath").contains("crossing/ground.bin"));
     assertEquals(JobSite.BEFORE, read("decks.ae"));
@@ -1763,7 +1769,7 @@ class JobResultWorkspaceTest {
       view.proposals().offerJob(JobSite.DONE);
     });
     awaitSolveReview();
-    assertNull(reason(ProposalController.ACCEPT), "the files can still be reviewed");
+    until("offer the files for review", () -> reason(ProposalController.ACCEPT) == null);
     assertComparisonCleared();
   }
 
@@ -2184,13 +2190,15 @@ class JobResultWorkspaceTest {
   @Test
   void closingWhileAnAcceptanceWaitsForTheFileThreadWritesNothing() throws Exception {
     preview(JobSite.DONE);
+    // The design check reads files, so it cannot finish once the queue is held.
+    until("offer the acceptance", () -> settled() && reason(ProposalController.ACCEPT) == null);
     var release = ui(() -> EditorTestHooks.holdFileQueue(view.editorPanel()));
     String said;
     try {
       runWhenAvailable("proposal.accept");
       until("reserve the editor for the acceptance", () -> ui(view.editorPanel()::isBusy));
       SwingUtilities.invokeAndWait(() -> view.proposals().close());
-      said = statusText();
+      said = closedStatusText();
     } finally {
       release.run();
     }
@@ -2213,7 +2221,7 @@ class JobResultWorkspaceTest {
     var late = answer.get(20, TimeUnit.SECONDS);
     assertTrue(Files.exists(site.resolve(JobSite.DATA)), "the acceptance committed");
     SwingUtilities.invokeAndWait(() -> view.proposals().close());
-    var said = statusText();
+    var said = closedStatusText();
     SwingUtilities.invokeAndWait(late);
     assertFalse(ui(view.editorPanel()::isBusy), "the answer still releases the editor");
     assertLateAnswerChangedNothing(said);
@@ -2227,7 +2235,7 @@ class JobResultWorkspaceTest {
                 proposals(view.proposals()).pane().component(), JLabel.class, "solveAcceptedAt"));
     assertEquals("", accepted.getText(), "the review is not closed a second time");
     assertNull(ui(this::solveConfirmation));
-    assertEquals(said, statusText(), "the late answer leaves no status");
+    assertEquals(said, closedStatusText(), "the late answer leaves no status");
   }
 
   @Test
@@ -3216,6 +3224,8 @@ class JobResultWorkspaceTest {
   }
 
   private void previewUndo() throws Exception {
+    // The key does nothing while the editor or the review still works on the last step.
+    until("settle before the undo", () -> settled() && !ui(view.editorPanel()::isBusy));
     SwingUtilities.invokeAndWait(this::pressPreviewUndo);
   }
 
@@ -3384,7 +3394,7 @@ class JobResultWorkspaceTest {
     SwingUtilities.invokeAndWait(
         () -> operations.whenIdle(() -> designCheckFinished.complete(null)));
     designCheckFinished.get(20, TimeUnit.SECONDS);
-    assertNull(reason("proposal.accept"));
+    until("offer the acceptance", () -> reason("proposal.accept") == null);
     assertNull(reason("proposal.reject"));
   }
 

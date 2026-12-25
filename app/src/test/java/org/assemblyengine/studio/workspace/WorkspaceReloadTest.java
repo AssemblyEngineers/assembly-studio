@@ -575,6 +575,13 @@ class WorkspaceReloadTest {
     var view = workspace();
     var panel = find(view, EditorPanel.class);
     try {
+      // The file must be loaded before the test changes it on disk.
+      SwingTestSignals.awaitState(
+          () ->
+              Path.of("site.ae").equals(panel.currentFile())
+                  && !panel.isBusy()
+                  && "original".equals(area(panel).getText()),
+          "site.ae to load");
       var opened = new CountDownLatch(1);
       SwingUtilities.invokeAndWait(() -> {
         panel.onStateChanged(() -> {
@@ -584,6 +591,8 @@ class WorkspaceReloadTest {
         panel.open(Path.of("other.ae"));
       });
       assertTrue(opened.await(5, TimeUnit.SECONDS));
+      // The window would otherwise notice the change and reload the unedited file by itself.
+      SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
       Files.writeString(file, "external");
       var delivery = new AtomicReference<Runnable>();
       var staged = new CountDownLatch(1);

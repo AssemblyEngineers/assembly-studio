@@ -1250,23 +1250,84 @@ class ToolSessionTest {
     });
   }
 
+  // The engine keeps one session open and refuses a second with "Session open".
   @Test
-  void cancelledPendingBeginIsCancelledRemotelyWhenItsLateSuccessArrives() throws Exception {
+  void aStartAfterACancelledOneWaitsUntilTheEngineHasClosedIt() throws Exception {
     edt(() -> {
       session.begin(TOOL, TARGET);
-      var old = channel.pending("ae/tool/begin");
       session.cancel();
       session.begin(TOOL, TARGET);
-      var current = channel.requests.getLast();
-      old.reply().complete(BEGUN);
+      assertEquals(1, channel.count("ae/tool/begin"), "the engine has not answered the first");
+      channel.reply("ae/tool/begin", BEGUN);
       assertEquals(1, channel.count("ae/tool/cancel"));
       assertNull(session.session());
+      assertEquals(1, channel.count("ae/tool/begin"), "the first is still open");
+      channel.reply("ae/tool/cancel", null);
+    });
+    edt(() -> {
+      assertEquals(2, channel.count("ae/tool/begin"));
       var newer = new LinkedHashMap<>(Json.object(BEGUN));
       newer.put("session", "2");
-      current.reply().complete(newer);
+      channel.reply("ae/tool/begin", newer);
       assertEquals("2", session.session());
+      assertEquals(1, channel.count("ae/tool/cancel"));
+    });
+  }
+
+  @Test
+  void aStartCancelledWhileItWaitsIsNeverSent() throws Exception {
+    edt(() -> {
+      session.begin(TOOL, TARGET);
+      for (int again = 0; again < 3; again++) {
+        session.cancel();
+        session.begin(TOOL, TARGET);
+      }
+      channel.reply("ae/tool/begin", BEGUN);
       channel.reply("ae/tool/cancel", null);
-      assertEquals("2", session.session());
+    });
+    for (int pass = 0; pass < 5; pass++) edt(() -> {});
+    edt(() -> {
+      assertEquals(2, channel.count("ae/tool/begin"), "only the first and the last are sent");
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals("1", session.session());
+    });
+  }
+
+  @Test
+  void aStartStillOpensWhenTheEngineRefusesToCloseTheCancelledOne() throws Exception {
+    edt(() -> {
+      session.begin(TOOL, TARGET);
+      session.cancel();
+      session.begin(TOOL, TARGET);
+      channel.reply("ae/tool/begin", BEGUN);
+      channel
+          .pending("ae/tool/cancel")
+          .reply()
+          .completeExceptionally(new IllegalStateException("refused"));
+    });
+    edt(() -> {
+      assertEquals(2, channel.count("ae/tool/begin"));
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals("1", session.session());
+    });
+  }
+
+  @Test
+  void aStartAfterACancelledOneThatWasRefusedStillOpens() throws Exception {
+    edt(() -> {
+      session.begin(TOOL, TARGET);
+      session.cancel();
+      session.begin(TOOL, TARGET);
+      channel
+          .pending("ae/tool/begin")
+          .reply()
+          .completeExceptionally(new IllegalStateException("refused"));
+    });
+    edt(() -> {
+      assertEquals(2, channel.count("ae/tool/begin"));
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals("1", session.session());
+      assertEquals(0, channel.count("ae/tool/cancel"));
     });
   }
 

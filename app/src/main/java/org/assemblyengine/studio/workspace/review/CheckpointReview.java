@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,7 @@ import org.assemblyengine.studio.workspace.site.EngineReadiness;
 /// event thread as soon as Review ends.
 final class CheckpointReview {
   private static final int CELLS_WAIT_SECONDS = 30;
+  private volatile long cellsWaitSeconds = CELLS_WAIT_SECONDS;
   private static final long REGION_LIMIT = 30_000_000L;
   private static final String CHECKING = "The engine is still checking the design.";
   private static final String NO_CHECKPOINT_CELLS =
@@ -671,8 +673,19 @@ final class CheckpointReview {
     }
   }
 
-  private static long cellsDeadline() {
-    return System.nanoTime() + TimeUnit.SECONDS.toNanos(CELLS_WAIT_SECONDS);
+  private long cellsDeadline() {
+    return System.nanoTime() + TimeUnit.SECONDS.toNanos(cellsWaitSeconds);
+  }
+
+  /// Whether this checkpoint keeps no cells only because the engine was checking the design then.
+  boolean savedDuringACheckForTest(long checkpoint) {
+    var unread = unreadCheckpoints.get(checkpoint);
+    return unread != null && unread.reason().equals(CHECKING);
+  }
+
+  /// Lets a test on a busy machine wait for cells that a review otherwise goes ahead without.
+  void cellsWaitForTest(Duration limit) {
+    cellsWaitSeconds = limit.toSeconds();
   }
 
   private static long remainingNanos(long deadline) {

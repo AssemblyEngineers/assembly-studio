@@ -135,8 +135,9 @@ class RealDesignCurrentTest {
           () ->
               engine.elements().stream().anyMatch(e -> e.name().equals("grade"))
                   && engine.elementsSnapshot().isPresent()
-                  && !engine.checkingDesign(),
-          "the engine to publish grade");
+                  && !engine.checkingDesign()
+                  && engine.diagnostics().stream().anyMatch(d -> "AE3005".equals(d.code())),
+          "the engine to publish grade and its pending solve");
       return new PendingDesign(grade, good, view, engine);
     } catch (Exception | Error failure) {
       SwingUtilities.invokeAndWait(view::dispose);

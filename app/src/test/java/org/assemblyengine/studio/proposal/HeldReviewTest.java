@@ -787,7 +787,8 @@ class HeldReviewTest {
   @Test
   void aCopyWhosePathIsTooLongKeepsTheReviewOpenAndNamesThePath() throws Exception {
     var deep = temp.resolve("long");
-    while (deep.toString().length() < 700) deep = deep.resolve("d".repeat(100));
+    // Deep enough that the kit's name stays within the 255 characters a name may have.
+    while (deep.toString().length() < 750) deep = deep.resolve("d".repeat(100));
     site = Files.createDirectories(deep.resolve("site")).toRealPath();
     cache = temp.resolve("long-checkpoints");
     write("site.ae", "site x {\n}\n");

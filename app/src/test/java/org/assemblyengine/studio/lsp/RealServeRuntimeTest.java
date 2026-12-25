@@ -23,12 +23,14 @@ import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.SharedEngine;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /// Runs an installed Engine in a copy of the demo site.
+@SharedEngine.OwnProcess
 class RealServeRuntimeTest {
   private static final Path AE = TestEngine.runtime().resolve("ae");
   private static final List<String> NAMESPACES = List.of("job", "scene", "tool", "workspace");

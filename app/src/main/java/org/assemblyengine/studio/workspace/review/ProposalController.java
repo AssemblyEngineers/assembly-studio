@@ -9,6 +9,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -2431,6 +2432,21 @@ public final class ProposalController
   /// Replaces where the design's elements and their members come from, for a test with no engine.
   void addressesForTest(ReviewAddresses.Source source) {
     addresses.source(source);
+  }
+
+  /// Whether a checkpoint keeps no cells only because the engine was checking the design then.
+  boolean savedDuringACheckForTest(long checkpoint) {
+    return checkpoints.savedDuringACheckForTest(checkpoint);
+  }
+
+  /// Changes how long a checkpoint waits for the design's cells.
+  void cellsWaitForTest(Duration limit) {
+    checkpoints.cellsWaitForTest(limit);
+  }
+
+  /// Changes how long a turn waits for the addresses it will be compared with.
+  void addressCaptureLimitForTest(Duration limit) {
+    addresses.captureLimit(limit);
   }
 
   /// How many answers about changes by address arrived while a decision was closing Review.

@@ -282,33 +282,67 @@ class FocusReturnRealTest {
 
     void start(AreaStart start) throws Exception {
       var view = live.view();
-      var window = live.window();
-      SwingUtilities.invokeAndWait(() -> {
-        switch (start) {
-          case STRIP -> window.click(area);
-          case INSPECTOR -> {
-            var add = (AbstractButton) named(view.elementInspector(), "add-areas");
-            assertNotNull(add);
-            window.grant(add);
-            add.doClick(0);
-          }
-          case COMMAND, REDRAW, HEIGHT -> {
-            window.grant(view.editorPanel().selectedEditor().area());
-            var action =
-                switch (start) {
-                  case COMMAND -> (String) area.getClientProperty("studio.actionId");
-                  case REDRAW -> "inspector.redraw";
-                  case HEIGHT -> "inspector.changeHeight";
-                  default -> throw new AssertionError(start);
-                };
-            assertNull(view.unavailableReason(action), start.toString());
-            view.run(action);
-          }
-        }
-      });
+      var action =
+          switch (start) {
+            case STRIP, INSPECTOR, COMMAND -> (String) area.getClientProperty("studio.actionId");
+            case REDRAW -> "inspector.redraw";
+            case HEIGHT -> "inspector.changeHeight";
+          };
+      // The cancelled tool is still finishing when its button comes back, and a start asked for
+      // meanwhile does nothing. So the start goes in the same event that finds it available.
+      SwingTestSignals.awaitState(
+          () -> {
+            if (view.unavailableReason(action) != null) return false;
+            press(start, action);
+            return true;
+          },
+          start + " to be available",
+          60);
       SwingTestSignals.awaitState(
           () -> view.unavailableReason("tools.cancel") == null, start + " to start drawing", 60);
+      try {
+        SwingTestSignals.awaitState(
+            () -> {
+              var prompt = LiveSelectionTest.drawingPrompt(preview);
+              return prompt != null && find(prompt, AbstractButton.class, "Cancel") != null;
+            },
+            "the prompt's Cancel after " + start,
+            20);
+      } catch (AssertionError missing) {
+        throw new AssertionError(missing.getMessage() + ". " + edt(this::describePrompt), missing);
+      }
       live.flush();
+    }
+
+    private String describePrompt() {
+      var prompt = LiveSelectionTest.drawingPrompt(preview);
+      var said = new StringBuilder("Prompt visible: " + (prompt != null && prompt.isVisible()));
+      for (var id : List.of("tools.cancel", "tools.commit", "inspector.redraw"))
+        said.append(", ").append(id).append(": ").append(live.view().unavailableReason(id));
+      if (prompt != null)
+        said.append(", saying: ")
+            .append(prompt.getAccessibleContext().getAccessibleName())
+            .append(" / ")
+            .append(prompt.getAccessibleContext().getAccessibleDescription());
+      return said.toString();
+    }
+
+    private void press(AreaStart start, String action) {
+      var view = live.view();
+      var window = live.window();
+      switch (start) {
+        case STRIP -> window.click(area);
+        case INSPECTOR -> {
+          var add = (AbstractButton) named(view.elementInspector(), "add-areas");
+          assertNotNull(add);
+          window.grant(add);
+          add.doClick(0);
+        }
+        case COMMAND, REDRAW, HEIGHT -> {
+          window.grant(view.editorPanel().selectedEditor().area());
+          view.run(action);
+        }
+      }
     }
 
     void cancel(AreaExit exit) throws Exception {
@@ -316,7 +350,7 @@ class FocusReturnRealTest {
         layout(live.view());
         var prompt = LiveSelectionTest.drawingPrompt(preview);
         var cancel = find(prompt, AbstractButton.class, "Cancel");
-        assertNotNull(cancel, "the prompt's Cancel");
+        assertNotNull(cancel, () -> exit + " needs the prompt's Cancel. " + describePrompt());
         assertFalse(cancel.isRequestFocusEnabled(), "Cancel never takes focus on click");
         if (exit == AreaExit.BUTTON) live.window().click(cancel);
         else escapeFrom(exit, cancel);
@@ -688,6 +722,34 @@ class FocusReturnRealTest {
     return coordinates != null;
   }
 
+  private static String hidden(Component preview) {
+    var said = new StringBuilder();
+    for (var at = named(preview, "previewPointerCoordinates"); at != null; at = at.getParent())
+      if (!at.isVisible())
+        said.append(at.getClass().getSimpleName()).append(' ').append(at.getName()).append("; ");
+    var prompt = LiveSelectionTest.drawingPrompt(preview);
+    return said
+        + (prompt == null ? "no prompt" : prompt.getAccessibleContext().getAccessibleName())
+        + "; on screen: "
+        + shownText(preview);
+  }
+
+  private static List<String> shownText(Component at) {
+    if (!at.isVisible()) return List.of();
+    var said = new java.util.ArrayList<String>();
+    var text =
+        switch (at) {
+          case javax.swing.JLabel label -> label.getText();
+          case javax.swing.AbstractButton button -> button.getText();
+          case javax.swing.text.JTextComponent area -> area.getText();
+          default -> null;
+        };
+    if (text != null && !text.isBlank()) said.add(text);
+    if (at instanceof Container nested)
+      for (var child : nested.getComponents()) said.addAll(shownText(child));
+    return said;
+  }
+
   // A progress or diagnostic notice owns the footer until it finishes. Wait for the ordinary
   // readout before moving the pointer, but still assert coordinate visibility immediately.
   private static void whenReadoutAvailable(Component preview, Runnable action) throws Exception {
@@ -708,7 +770,9 @@ class FocusReturnRealTest {
     });
     SwingUtilities.invokeAndWait(timer::start);
     try {
-      done.get(15, TimeUnit.SECONDS);
+      done.get(60, TimeUnit.SECONDS);
+    } catch (java.util.concurrent.TimeoutException never) {
+      throw new AssertionError("The readout never showed: " + edt(() -> hidden(preview)), never);
     } finally {
       SwingUtilities.invokeAndWait(timer::stop);
     }

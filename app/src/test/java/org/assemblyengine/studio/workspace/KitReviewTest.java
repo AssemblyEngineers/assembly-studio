@@ -638,13 +638,14 @@ class KitReviewTest {
       awaitState(
           () -> review.isOpen() && !review.busy() && held(site, "agentHeldKits").contains("wall"),
           "the review to come back");
-
-      var held = edt(() -> held(site, "agentHeldKits"));
-      assertTrue(
-          held.contains(
-              "data/kits/wall.aekit\nStudio can’t read its own stored copy. Undo changes can’t put"
-                  + " it back."),
-          held);
+      // The pane names the kit before it has read the stored copy.
+      awaitState(
+          () ->
+              held(site, "agentHeldKits")
+                  .contains(
+                      "data/kits/wall.aekit\nStudio can’t read its own stored copy. Undo changes"
+                          + " can’t put it back."),
+          "why the kit is held");
       awaitState(() -> site.view.unavailableReason(command) == null, command);
       var files = edt(() -> review.review().files().stream().map(file -> file.path()).toList());
       assertTrue(files.contains(KitSite.KIT.toString()), files.toString());

@@ -186,6 +186,10 @@ class KitSaveAllTest {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
       KitSite.paint(editor);
+      // A save waits for the painted cell to reach the text before it writes any file.
+      awaitState(
+          () -> !site.tab().editor.area().getText().equals(KitSite.TEXT),
+          "the cell to reach the text");
 
       edt(() -> {
         site.view.editorPanel().current().editor.area().setText("# edited\n");

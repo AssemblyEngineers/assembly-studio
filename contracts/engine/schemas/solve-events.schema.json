@@ -72,7 +72,16 @@
       "type": "object", "additionalProperties": false, "required": ["cause", "code", "message"],
       "properties": {"cause": {"type": "string", "minLength": 1}, "code": {"type": "string", "pattern": "^AE[1-8][0-9]{3}$"},
         "message": {"type": "string", "minLength": 1}, "name": {"type": "string"}, "path": {"type": "string"},
-        "line": {"type": "integer", "minimum": 1}, "column": {"type": "integer", "minimum": 1}}
+        "line": {"type": "integer", "minimum": 1}, "column": {"type": "integer", "minimum": 1},
+        "cells": {"type": "array", "items": {"$ref": "#/$defs/point"}},
+        "cells_omitted": {"type": "integer", "minimum": 1},
+        "steps": {"$ref": "#/$defs/steps"}}
+    },
+    "steps": {
+      "description": "The commands an ambiguous_solver finding names: one for each element the run had picked a solver for before the ambiguous one, then one for each solver of that element.",
+      "type": "array", "minItems": 2,
+      "items": {"type": "object", "additionalProperties": false, "required": ["text", "example"],
+        "properties": {"text": {"type": "string", "minLength": 1}, "example": {"type": "string", "minLength": 1}}}
     },
     "result": {
       "type": "object", "additionalProperties": false,

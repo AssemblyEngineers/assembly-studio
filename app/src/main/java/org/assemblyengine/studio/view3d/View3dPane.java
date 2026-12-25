@@ -2220,6 +2220,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return accessibleContext;
   }
 
+  /// Whether Top has its first cut. Studio picks one when the design's cells first arrive, which
+  /// replaces a cut a test set before then.
+  public boolean topCutChosenForTest() {
+    return slices.rememberSlice(SchematicView.Mode.PLAN) != null;
+  }
+
   /// What the readout row shows now, the grip's line or the notes, for tests.
   public String shownReadoutForTest() {
     return readout.shown();

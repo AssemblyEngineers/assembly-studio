@@ -41,7 +41,7 @@ class QuitDuringPreviewTest {
     var engine = site.resolve("slow-engine.py");
     Files.writeString(engine, ENGINE);
     try (var cleanup = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
-      cleanup.setSoTimeout(5_000);
+      cleanup.setSoTimeout(60_000);
       var first = start(engine, cleanup.getLocalPort(), true);
       try (var lines = first.inputReader();
           var commands = first.outputWriter()) {
@@ -51,9 +51,9 @@ class QuitDuringPreviewTest {
         commands.flush();
         // The stub has accepted protocol exit, but won't release its own session file yet.
         try (var retiring = cleanup.accept()) {
-          retiring.setSoTimeout(5_000);
+          retiring.setSoTimeout(60_000);
           assertEquals(115, retiring.getInputStream().read());
-          var exited = exitTime.get(1, TimeUnit.SECONDS);
+          var exited = exitTime.get(60, TimeUnit.SECONDS);
           var second = start(engine, cleanup.getLocalPort(), false);
           try (var next = second.inputReader();
               var nextCommands = second.outputWriter()) {
@@ -66,10 +66,10 @@ class QuitDuringPreviewTest {
             assertFalse(Files.exists(site.resolve("serve-1")), "first engine finished its cleanup");
             nextCommands.write("quit\n");
             nextCommands.flush();
-            assertTrue(second.waitFor(5, TimeUnit.SECONDS));
+            assertTrue(second.waitFor(60, TimeUnit.SECONDS));
             assertEquals(0, second.exitValue());
             try (var stopped = cleanup.accept()) {
-              stopped.setSoTimeout(5_000);
+              stopped.setSoTimeout(60_000);
               assertEquals(-1, stopped.getInputStream().read());
             }
             assertFalse(

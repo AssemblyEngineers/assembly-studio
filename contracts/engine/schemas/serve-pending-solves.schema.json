@@ -64,7 +64,21 @@
         "name": {"type": "string"},
         "path": {"type": "string", "minLength": 1},
         "line": {"type": "integer", "minimum": 1},
-        "column": {"type": "integer", "minimum": 1}
+        "column": {"type": "integer", "minimum": 1},
+        "steps": {
+          "description": "The commands an ambiguous_solver finding names: one for each element the run had picked a solver for before the ambiguous one, then one for each solver of that element.",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["text", "example"],
+            "additionalProperties": false,
+            "properties": {
+              "text": {"type": "string", "minLength": 1},
+              "example": {"type": "string", "minLength": 1}
+            }
+          }
+        }
       }
     }
   }

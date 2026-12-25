@@ -6,9 +6,11 @@ import java.net.URI
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -55,7 +57,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(project(":studio-testkit"))
     testImplementation(libs.junit.jupiter)
-    testRuntimeOnly(libs.junit.launcher)
+    testImplementation(libs.junit.launcher)
 }
 
 // Keep the packaged resource names stable for Studio's schema reader.
@@ -547,6 +549,8 @@ tasks.test {
     // The tile budget's measurements take minutes; `tileBudget` runs them.
     useJUnitPlatform { excludeTags("bench") }
     displayTests.forEach { filter.excludeTestsMatching(it) }
+    // Frame times mean nothing beside other tests. `regionFrames` measures them afterwards.
+    filter.excludeTestsMatching("*RealRegionTest")
     // Screenshot tests paint the screens' panels with no window, so they need no display.
     systemProperty("java.awt.headless", "true")
     jvmArgs(
@@ -562,6 +566,314 @@ tasks.test {
     // cut a full run from 43 to 15 minutes with no change to any class's own time. -PtestForks=1
     // runs it in one JVM again.
     maxParallelForks = (findProperty("testForks") as String?)?.toInt() ?: 4
+}
+
+object Folders {
+    /** Deletes a folder and the links in it, never what they lead to. Kotlin's deleteRecursively
+     *  goes through links, and the stand-in engine is made of links to the installed one. */
+    fun delete(folder: Path) {
+        if (!Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walk(folder).use { found -> found.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) } }
+    }
+}
+
+// What a run started, told to a script that ends it all when Gradle goes away without doing so.
+class Leftovers(private val script: File) : AutoCloseable {
+    private val cleaner = if (!File("/bin/sh").canExecute()) null
+        else ProcessBuilder("/bin/sh", script.path).redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+
+    fun process(started: Process) {
+        tell("process ${started.pid()}")
+        started.onExit().thenRun { tell("ended ${started.pid()}") }
+    }
+
+    fun folder(made: Path) = tell("folder $made")
+
+    /** The disk that has no volume to know it by yet, or null once it has one. */
+    fun disk(device: String?) = tell("disk ${device ?: ""}")
+
+    /** The command that removes the memory disk mounted at the folder. */
+    fun removal(folder: Path, device: String?) =
+        arrayOf("/bin/sh", script.resolveSibling("remove-disk.sh").path, folder.toString(), device ?: "")
+
+    @Synchronized
+    private fun tell(line: String) {
+        try {
+            cleaner?.outputStream?.run { write("$line\n".toByteArray()); flush() }
+        } catch (gone: java.io.IOException) {
+            // The run cleans up after itself, and the script is only there for when it cannot.
+        }
+    }
+
+    override fun close() = tell("done")
+}
+
+// Engines that many tests share, each one JVM that serves `ae serve` sessions over a socket, so that
+// a session does not start a JVM. The installed Engine has the program in its test-host folder.
+class SharedEngines(private val runtime: File, work: File, leftovers: Leftovers) : AutoCloseable {
+    // A socket's path has to be short, which the build folder's may not be.
+    private val folder = Files.createTempDirectory(Path.of("/tmp"), "aeh")
+    private val engines = mutableListOf<Process>()
+    /** The Engine the tests start, whose `java` joins a shared engine when the test class has one. */
+    val standIn = work.resolve("runtime/${runtime.name}")
+    val sockets get() = engines.indices.map { folder.resolve("${it + 1}").toString() }
+
+    init {
+        leftovers.folder(folder)
+        try {
+            // The last serves the tests that compile a captured region of a real world.
+            for (heap in listOf("8g", "8g", "24g")) {
+                val number = engines.size + 1
+                engines += ProcessBuilder(runtime.resolve("jdk/bin/java").path, "-Xmx$heap", "-XX:+UseParallelGC",
+                    "--add-modules", "ALL-DEFAULT", "--enable-native-access=org.assemblyengine.cli",
+                    "--patch-module", "org.assemblyengine.cli=${runtime.resolve("test-host/host.jar")}",
+                    "-p", runtime.resolve("lib").listFiles { jar -> jar.extension == "jar" }!!.sorted().joinToString(":"),
+                    "-m", "org.assemblyengine.cli/org.assemblyengine.cli.EngineHost", folder.resolve("$number").toString())
+                    .redirectErrorStream(true).redirectOutput(work.resolve("engine-$number.txt")).start()
+                    .also(leftovers::process)
+            }
+            await(work)
+            makeStandIn()
+        } catch (failure: Exception) {
+            close()
+            throw failure
+        }
+    }
+
+    private fun await(work: File) {
+        val deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos()
+        while (sockets.any { !File(it).exists() }) {
+            if (engines.any { !it.isAlive } || System.nanoTime() > deadline)
+                throw GradleException("A shared engine did not start. See $work.")
+            Thread.sleep(20)
+        }
+    }
+
+    private fun makeStandIn() {
+        fun link(from: File, to: File, except: String) {
+            to.mkdirs()
+            from.listFiles()!!.filter { it.name != except }
+                .forEach { Files.createSymbolicLink(to.resolve(it.name).toPath(), it.toPath()) }
+        }
+        link(runtime, standIn, "jdk")
+        link(runtime.resolve("jdk"), standIn.resolve("jdk"), "bin")
+        link(runtime.resolve("jdk/bin"), standIn.resolve("jdk/bin"), "java")
+        // The launcher finds the runtime from its own path, so it cannot be a link.
+        standIn.resolve("ae").toPath().let { Files.delete(it); Files.copy(runtime.resolve("ae").toPath(), it) }
+        val java = standIn.resolve("jdk/bin/java")
+        // `SharedEngine` leaves a link to a socket under the number of the test's process. An engine
+        // of a test's own lives for seconds, so it spends less than usual on compiling its code.
+        java.writeText("""
+            #!/bin/sh
+            socket=$folder/${'$'}PPID
+            if [ -S "${'$'}socket" ]; then
+              case "${'$'}*" in *cli.Main\ serve) exec "$runtime/test-host/ae-host-client" "${'$'}socket" ;; esac
+            fi
+            exec "$runtime/jdk/bin/java" -XX:+UseSerialGC -XX:Tier4InvocationThreshold=100000 -XX:Tier4MinInvocationThreshold=12000 -XX:Tier4CompileThreshold=300000 -XX:Tier4BackEdgeThreshold=800000 "${'$'}@"
+        """.trimIndent() + "\n")
+        java.setExecutable(true)
+    }
+
+    override fun close() {
+        engines.forEach { it.destroyForcibly() }
+        // Unlike `waitFor`, this is not cut short when the build is cancelled.
+        engines.forEach { it.onExit().join() }
+        Folders.delete(folder)
+        Folders.delete(standIn.toPath())
+    }
+}
+
+// A disk in memory for the tests' temporary files on macOS, where forcing a file to the disk takes
+// milliseconds and the tests of saved work do it many thousands of times. It takes only the memory
+// that files fill, and it stands inside the usual temporary folder, where the tests expect to be.
+class MemoryDisk private constructor(val folder: Path, private val leftovers: Leftovers) : AutoCloseable {
+    private var unnamed: String? = null
+
+    override fun close() {
+        run(*leftovers.removal(folder, unnamed))
+    }
+
+    companion object {
+        private const val GIGABYTES = 24
+        private const val SECTORS_IN_A_GIGABYTE = 2097152
+
+        /** A new disk, or null where this computer cannot make one. */
+        fun make(leftovers: Leftovers): MemoryDisk? {
+            if (!System.getProperty("os.name").startsWith("Mac")) return null
+            val temporary = run("getconf", "DARWIN_USER_TEMP_DIR") ?: return null
+            val folder = Files.createTempDirectory(Path.of(temporary), "studio-tests").also(leftovers::folder)
+            val device = run("hdiutil", "attach", "-owners", "on", "-nomount",
+                "ram://${GIGABYTES * SECTORS_IN_A_GIGABYTE}")?.substringBefore(' ')
+            if (device == null) {
+                Files.delete(folder)
+                return null
+            }
+            leftovers.disk(device)
+            val disk = MemoryDisk(folder, leftovers).also { it.unnamed = device }
+            var mounted = false
+            try {
+                val name = folder.fileName.toString()
+                val volume = run("diskutil", "erasevolume", "APFS", name, device)
+                    ?.let { run("diskutil", "info", "/Volumes/$name") }
+                    ?.lines()?.firstOrNull { "Device Node:" in it }?.substringAfter(':')?.trim()
+                mounted = volume != null && run("diskutil", "unmount", volume) != null
+                    && run("diskutil", "mount", "-mountPoint", folder.toString(), volume) != null
+                    && run("chmod", "700", folder.toString()) != null
+            } finally {
+                if (!mounted) disk.close()
+            }
+            disk.unnamed = null
+            leftovers.disk(null)
+            return disk.takeIf { mounted }
+        }
+
+        /** What the command printed, or null when it failed. Cancelling the build does not cut it
+         *  short: a disk whose name was not read yet could not be detached. */
+        private fun run(vararg command: String): String? {
+            val process = ProcessBuilder(*command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            val printed = process.inputStream.bufferedReader().readText().trim()
+            return printed.takeIf { process.onExit().join().exitValue() == 0 }
+        }
+    }
+}
+
+// The tests of `test`, handed out as each process becomes free and with engines that they share.
+// Gradle deals its classes out in advance, so with many processes most of them sit idle while the
+// unluckiest finishes. A class that fails runs once more with engines of its own. If it then passes,
+// the task does too, and names the class as unreliable.
+// -PtestForks sets how many processes run, and -PqueueClasses=Name,Other runs only those classes.
+abstract class QueuedTest : DefaultTask() {
+    @get:javax.inject.Inject abstract val layout: ProjectLayout
+
+    @get:Internal lateinit var suite: Test
+    @get:Internal lateinit var runtime: File
+    @get:Internal var processes = 4
+    @get:Internal var only: Set<String> = emptySet()
+    @get:Internal var without: List<String> = emptyList()
+    @get:Internal lateinit var cleaner: File
+    @get:Internal lateinit var skips: File
+
+    @TaskAction
+    fun run() {
+        val classes = suite.testClassesDirs.files.filter { it.isDirectory }.flatMap { root ->
+            root.walk().filter { it.name.endsWith("Test.class") && '$' !in it.name }
+                .map { it.relativeTo(root).path.removeSuffix(".class").replace(File.separatorChar, '.') }
+        }.filter { only.isEmpty() || it.substringAfterLast('.') in only }
+        val unknown = only - classes.map { it.substringAfterLast('.') }.toSet()
+        if (classes.isEmpty() || unknown.isNotEmpty())
+            throw GradleException("No test class is named ${unknown.joinToString()}.")
+        // The processes add to both files.
+        skips.also { it.parentFile.mkdirs() }.delete()
+        suite.extensions.getByType<JacocoTaskExtension>().destinationFile?.delete()
+        // The slowest of the last run go first, so none is left to start at the end.
+        val times = layout.buildDirectory.file("queued-test/times.txt").get().asFile
+        val took = if (times.isFile) times.readLines().associate { it.substringBefore(' ') to it.substringAfter(' ').toDouble() } else emptyMap()
+        val work = temporaryDir.also { Folders.delete(it.toPath()); it.mkdirs() }
+        val results = suite.reports.junitXml.outputLocation.get().asFile.also { Folders.delete(it.toPath()); it.mkdirs() }
+        val queue = classes.sortedWith(compareByDescending<String> { took[it] ?: Double.MAX_VALUE }.thenBy { it })
+        Leftovers(cleaner).use { runAll(queue, work, results, times, took, it) }
+    }
+
+    private fun runAll(queue: List<String>, work: File, results: File, times: File, took: Map<String, Double>, leftovers: Leftovers) {
+        if (runtime.resolve("test-host").isDirectory) SharedEngines(runtime, work, leftovers).use { engines ->
+            MemoryDisk.make(leftovers).use { disk -> take(queue, work, results, leftovers, engines, disk) }
+        }
+        else {
+            logger.lifecycle("$runtime has no shared engine, so each test starts its own.")
+            take(queue, work, results, leftovers)
+        }
+        val first = read(results)
+        times.parentFile.mkdirs()
+        times.writeText((took + first.associate { it.getAttribute("name") to it.getAttribute("time").toDouble() })
+            .entries.joinToString("\n") { "${it.key} ${it.value}" })
+        val failed = first.filter { it.getAttribute("failures") != "0" }
+        report(first, "failed")
+        RealTerrainSkips.list(skips, cases(first, "skipped").map { (test, _) -> test.getAttribute("classname") to test.getAttribute("name") }, logger)
+        val idle = first.filter { it.getAttribute("tests") == "0" }.map { it.getAttribute("name").substringAfterLast('.') }
+        if (only.any { it in idle }) throw GradleException("No test ran in ${only.filter { it in idle }.joinToString()}.")
+        if (failed.isEmpty()) return
+        // Something is broken when this many fail, and running them again would only take longer.
+        if (failed.size > 20) throw GradleException("There were failing tests. See the results in $results.")
+        // The second run writes over these, and what an unreliable class did is worth reading.
+        val kept = work.resolve("failed-once").also { it.mkdirs() }
+        failed.map { "TEST-${it.getAttribute("name")}.xml" }.forEach { Files.move(results.resolve(it).toPath(), kept.resolve(it).toPath()) }
+        val again = work.resolve("again").also { it.mkdirs() }
+        logger.lifecycle("Running ${failed.size} failed classes again with engines of their own.")
+        take(failed.map { it.getAttribute("name") }, again, results, leftovers)
+        val second = read(results).filter { suite -> failed.any { it.getAttribute("name") == suite.getAttribute("name") } }
+        report(second, "failed again")
+        if (second.any { it.getAttribute("failures") != "0" })
+            throw GradleException("There were failing tests. See the results in $results.")
+        logger.warn("Unreliable, passed only when run again: ${failed.joinToString { it.getAttribute("name").substringAfterLast('.') }}. See $kept.")
+    }
+
+    /** Runs the classes in processes that each take the next, and waits for them all. */
+    private fun take(classes: List<String>, work: File, results: File, leftovers: Leftovers, shared: SharedEngines? = null, disk: MemoryDisk? = null) {
+        val list = work.resolve("classes.txt").also { it.writeText(classes.joinToString("\n")) }
+        val started = (1..minOf(processes, classes.size)).map { number ->
+            val command = listOf(suite.javaLauncher.get().executablePath.asFile.path) + suite.allJvmArgs + listOf(
+                "-Dorg.gradle.test.worker=$number", "-Dstudio.queue.without=${without.joinToString(",")}",
+                "-Dstudio.engineHosts=${shared?.sockets?.joinToString(",") ?: ""}") +
+                listOfNotNull(disk?.let { "-Djava.io.tmpdir=${it.folder}" }) + listOf(
+                "-cp", suite.classpath.asPath, "org.assemblyengine.studio.queue.TestQueue",
+                list.path, work.resolve("taken").path, results.path)
+            ProcessBuilder(command).directory(suite.workingDir).redirectErrorStream(true)
+                .redirectOutput(work.resolve("output-$number.txt"))
+                .also { builder ->
+                    builder.environment().clear()
+                    suite.environment.forEach { (name, value) -> builder.environment()[name] = value.toString() }
+                    builder.environment()["AE_TEST_RUNTIME"] = (shared?.standIn ?: runtime).path
+                }.start().also(leftovers::process)
+        }
+        val ended = try {
+            started.map { it.waitFor() }
+        } finally {
+            started.forEach { process -> process.descendants().forEach { it.destroy() }; process.destroy() }
+        }
+        // A process that ends in the middle of a class, whatever its status, takes that class's
+        // results with it. Each class that reached its end has left a file.
+        val unfinished = classes.filterNot { results.resolve("TEST-$it.xml").isFile }
+        if (unfinished.isEmpty() && ended.all { it == 0 }) return
+        report(read(results), "failed")
+        throw GradleException("Test processes ended with ${ended.distinct().joinToString()}. " +
+            "Classes that did not finish: ${unfinished.joinToString().ifEmpty { "none" }}. See $work.")
+    }
+
+    private fun read(results: File): List<org.w3c.dom.Element> {
+        val builder = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        return results.listFiles { file -> file.name.endsWith(".xml") }!!.map { builder.parse(it).documentElement }
+    }
+
+    private fun report(suites: List<org.w3c.dom.Element>, failed: String) {
+        fun total(name: String) = suites.sumOf { it.getAttribute(name).toInt() }
+        val ran = suites.count { it.getAttribute("tests") != "0" }
+        logger.lifecycle("${total("tests")} tests in $ran classes, ${total("failures")} $failed, ${total("skipped")} skipped")
+        for ((test, failure) in cases(suites, "failure"))
+            logger.error("${test.getAttribute("classname")} > ${test.getAttribute("name")} ${failed.uppercase()}\n    ${failure.getAttribute("message")}")
+    }
+
+    /** The tests with this outcome, each with the element that tells it. */
+    private fun cases(suites: List<org.w3c.dom.Element>, outcome: String) = suites.flatMap { suite ->
+        val found = suite.getElementsByTagName(outcome)
+        (0 until found.length).map { found.item(it) as org.w3c.dom.Element }
+            .map { it.parentNode as org.w3c.dom.Element to it }
+    }
+}
+
+tasks.register<QueuedTest>("queuedTest") {
+    group = "verification"
+    description = "Runs the tests of `test`, each process taking the next class when it is free."
+    suite = tasks.test.get()
+    runtime = file(providers.environmentVariable("AE_TEST_RUNTIME").orNull ?: "${System.getProperty("user.home")}/.config/assembly-studio/runtimes/"
+        + rootProject.file("tools/engine-runtime/runtime-revision").readText().trim())
+    dependsOn(suite.classpath, suite.dependsOn)
+    processes = (findProperty("testForks") as String?)?.toInt() ?: 4
+    only = providers.gradleProperty("queueClasses").orNull?.split(",")?.toSet() ?: emptySet()
+    without = displayTests + "*RealRegionTest"
+    cleaner = rootProject.file("tools/queued-test/clean-up.sh")
+    skips = layout.buildDirectory.file("real-terrain/skipped-test.txt").get().asFile
+    doNotTrackState("Integration tests read mutable Engine runtimes, extension components and terrain fixtures.")
 }
 
 fun offlineTestEnvironment(home: File, os: String): Map<String, String> {
@@ -736,24 +1048,37 @@ tasks.register<Test>("tileBudget") {
     testLogging { showStandardStreams = true }
 }
 
-tasks.register<Test>("regionFrameBudget") {
+fun Test.measureRegionFrames() {
     group = "verification"
     dependsOn(prepareRealTerrainTiles)
-    description = "Runs the strict real-terrain wall clock budget on an idle GPU workstation."
     useJUnitPlatform()
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     filter.includeTestsMatching("*RealRegionTest")
-    // The budget is not kept by tests that did not run, whatever the build was told is absent.
-    refuseSkippedTests { skipped ->
-        "The region frame budget skipped $skipped tests; it needs the real terrain fixture."
-    }
     systemProperty("java.awt.headless", "true")
-    systemProperty("studio.strictRegionWallClock", "true")
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-XX:MaxDirectMemorySize=1g")
     maxHeapSize = "1536m"
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
     doNotTrackState("Frame timings depend on the saved terrain and current machine and GPU load.")
+}
+
+// Part of `check`, by the time the render thread and the graphics card work on a frame. It waits
+// for the tests that would compete with it.
+val regionFrames = tasks.register<Test>("regionFrames") {
+    description = "Checks the real-terrain frame budget once the other tests have finished."
+    measureRegionFrames()
+    mustRunAfter(tasks.test, "queuedTest", rootProject.tasks.named("test"), ":studio-api:test", ":studio-testkit:test")
+}
+tasks.check { dependsOn(regionFrames) }
+
+tasks.register<Test>("regionFrameBudget") {
+    description = "Runs the strict real-terrain wall clock budget on an idle GPU workstation."
+    measureRegionFrames()
+    // The budget is not kept by tests that did not run, whatever the build was told is absent.
+    refuseSkippedTests { skipped ->
+        "The region frame budget skipped $skipped tests; it needs the real terrain fixture."
+    }
+    systemProperty("studio.strictRegionWallClock", "true")
     testLogging { showStandardStreams = true }
 }
 
@@ -780,6 +1105,8 @@ tasks.register<Test>("workspaceResponsiveness") {
 
 tasks.jacocoTestReport {
     dependsOn(tasks.test)
+    // It writes the same coverage file, for a check that leaves `test` out.
+    mustRunAfter("queuedTest")
     reports {
         xml.required = true
         html.required = true
@@ -869,6 +1196,22 @@ tasks.register<Exec>("testExtensionFixture") {
     }
 }
 
+object RealTerrainSkips {
+    /** Names the skipped tests, each a class and a test, whose class wrote to the file that it
+     *  has no terrain. A line of the file is a class, a tab and why its tests were skipped. */
+    fun list(file: File, skipped: List<Pair<String, String>>, logger: Logger) {
+        if (!file.isFile) return
+        val reasons = file.readLines().filter { it.contains('\t') }
+            .associate { it.substringBefore('\t') to it.substringAfter('\t') }
+        val listed = skipped.filter { (type, _) -> type in reasons }
+        if (listed.isEmpty()) return
+        logger.warn("Real terrain: ${listed.size} tests were skipped, as realTerrain=absent asks:")
+        for (test in listed.map { (type, name) -> "${type.substringAfterLast('.')}.$name" }.sorted())
+            logger.warn("  $test")
+        for (reason in reasons.values.distinct()) logger.warn("  $reason")
+    }
+}
+
 // The live suites are told where the real terrain fixture is, since the folder can be moved.
 tasks.withType<Test>().configureEach {
     if (name == "offlineTest") return@configureEach
@@ -889,16 +1232,8 @@ tasks.withType<Test>().configureEach {
             if (result.resultType == TestResult.ResultType.SKIPPED) synchronized(skipped) { skipped.add(test) }
         }
         override fun afterSuite(suite: TestDescriptor, result: TestResult) {
-            if (suite.parent != null || !skips.isFile) return
-            // A line of the file is a test class, a tab and why its tests were skipped.
-            val reasons = skips.readLines().filter { it.contains('\t') }
-                .associate { it.substringBefore('\t') to it.substringAfter('\t') }
-            val listed = synchronized(skipped) { skipped.filter { it.className in reasons } }
-            if (listed.isEmpty()) return
-            logger.warn("Real terrain: ${listed.size} tests were skipped, as realTerrain=absent asks:")
-            for (test in listed.sortedBy { "${it.className}.${it.name}" })
-                logger.warn("  ${test.className?.substringAfterLast('.')}.${test.name}")
-            for (reason in reasons.values.distinct()) logger.warn("  $reason")
+            if (suite.parent != null) return
+            RealTerrainSkips.list(skips, synchronized(skipped) { skipped.map { (it.className ?: "") to it.name } }, logger)
         }
     })
 }

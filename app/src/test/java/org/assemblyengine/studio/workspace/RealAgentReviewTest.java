@@ -13,6 +13,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -129,6 +130,9 @@ class RealAgentReviewTest {
         });
     try {
       openGradeForAgent(view, engine);
+      // A turn goes ahead after four seconds without the addresses this test compares.
+      SwingUtilities.invokeAndWait(
+          () -> proposals(view.proposals()).addressCaptureLimitForTest(Duration.ofMinutes(1)));
       var turn = edt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
       var builderEdit = original.replace("min = [4, -64, 4]", "min = [7, -64, 4]");
       // Prepare the turn first so only the later builder edit conflicts with the agent's write.
@@ -259,6 +263,12 @@ class RealAgentReviewTest {
         },
         "both views to draw",
         60);
+    var cells =
+        scenario == ReviewScenario.CONFLICT
+            ? "Cell counts are not known yet"
+            : "Cells pending a solve";
+    SwingTestSignals.awaitState(
+        () -> cells.equals(((JLabel) named(pane, "reviewCellResult")).getText()), cells, 60);
     ReviewScreenshotTest.shoot("agent-review-real-" + scenario.screenshot, theme, view, WINDOW);
     edt(() -> {
       var address = named(view, "agentAddressSection");
@@ -267,11 +277,7 @@ class RealAgentReviewTest {
           DockAreaTest.boundsIn(address, view).getMaxY()
               <= DockAreaTest.boundsIn(checkpoint, view).getMinY(),
           "the address precedes checkpoint housekeeping");
-      assertEquals(
-          scenario == ReviewScenario.CONFLICT
-              ? "Cell counts are not known yet"
-              : "Cells pending a solve",
-          ((JLabel) named(pane, "reviewCellResult")).getText());
+      assertEquals(cells, ((JLabel) named(pane, "reviewCellResult")).getText());
       return null;
     });
   }

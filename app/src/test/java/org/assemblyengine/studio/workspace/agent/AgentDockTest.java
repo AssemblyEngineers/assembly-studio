@@ -507,7 +507,10 @@ class AgentDockTest {
         assertTrue(SwingUtilities.isDescendingFrom(allow, component(panel, "agentDock")));
         // No window holds the pane, so the focus owner is not set. The target is the choice.
         var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-        assertTrue(owner == null || owner == allow, String.valueOf(owner));
+        // An earlier test in this process can have left the keys on a control of its own.
+        assertTrue(
+            owner == null || owner == allow || !SwingUtilities.isDescendingFrom(owner, panel),
+            String.valueOf(owner));
         ((JButton) component(panel, "agentReject")).doClick();
       });
       awaitState(() -> panel.unavailableReason("agent.cancel") != null, "the turn to end");

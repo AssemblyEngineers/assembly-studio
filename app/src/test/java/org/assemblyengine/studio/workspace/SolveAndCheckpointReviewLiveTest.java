@@ -303,7 +303,7 @@ class SolveAndCheckpointReviewLiveTest {
     assertEquals(0, pane.tabs().getSelectedIndex());
     assertEquals("grade.ae", pane.checkpointFile().path());
     var shown = (DiffView) ExtensionUiFixture.named(view.editorPanel(), "reviewDiff");
-    assertNotNull(shown);
+    assertNotNull(shown, () -> "The editor shows no comparison. On screen: " + shownText(view));
     assertEquals(1, shown.currentChange());
   }
 
@@ -920,7 +920,22 @@ class SolveAndCheckpointReviewLiveTest {
             + ", Reject: "
             + view.unavailableReason(ReviewTestHooks.REJECT)
             + ", status: "
-            + statusText());
+            + statusText()
+            + ", on screen: "
+            + shownText(view));
+  }
+
+  /// Everything the window says, since a solve that ends early gives its reason in a notice.
+  private static List<String> shownText(Component at) {
+    if (!at.isVisible()) return List.of();
+    var said = new java.util.ArrayList<String>();
+    if (at instanceof JLabel label && label.getText() != null && !label.getText().isBlank())
+      said.add(label.getText());
+    if (at instanceof javax.swing.text.JTextComponent area && !area.getText().isBlank())
+      said.add(area.getText());
+    if (at instanceof Container container)
+      for (var child : container.getComponents()) said.addAll(shownText(child));
+    return said;
   }
 
   private String statusText() {

@@ -292,6 +292,8 @@ class EarthworksProtectionLiveTest {
   }
 
   private static void assertInspectorRefusesFill(WorkspaceView view) throws Exception {
+    // Ending a drawing can start another check, and the field refuses only a range it knows.
+    awaitInspectorRange(view, false);
     SwingUtilities.invokeAndWait(() -> {
       var inspector = view.elementInspector();
       var field = assertInstanceOf(JTextField.class, named(inspector, "field-pads-0-level"));

@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.review;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -319,6 +320,18 @@ public final class ReviewTestHooks {
 
     public List<AddressChanges.Change> acceptedChangesForTest(DesignHistory.Step step) {
       return controller.acceptedChangesForTest(step);
+    }
+
+    public boolean savedDuringACheckForTest(long checkpoint) {
+      return controller.savedDuringACheckForTest(checkpoint);
+    }
+
+    public void cellsWaitForTest(Duration limit) {
+      controller.cellsWaitForTest(limit);
+    }
+
+    public void addressCaptureLimitForTest(Duration limit) {
+      controller.addressCaptureLimitForTest(limit);
     }
 
     public List<AddressChanges.Change> addressChangesForTest() {

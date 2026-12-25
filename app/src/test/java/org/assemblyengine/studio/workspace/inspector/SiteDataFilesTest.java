@@ -10,6 +10,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -380,6 +382,10 @@ class SiteDataFilesTest {
     var site = site();
     try (var server = serve(site)) {
       var files = files(site, server);
+      // A library's file has a folder only once the lock is read, which every listing does first.
+      var listed = new CompletableFuture<Void>();
+      files.list(false, values -> listed.complete(null));
+      listed.get(30, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> {
         files.open(PLAIN);
         files.open("kits/yard.aekit");

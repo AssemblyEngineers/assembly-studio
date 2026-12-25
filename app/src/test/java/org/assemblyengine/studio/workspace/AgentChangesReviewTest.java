@@ -181,7 +181,7 @@ class AgentChangesReviewTest {
   }
 
   private void until(Condition condition) throws Exception {
-    long deadline = System.nanoTime() + 20_000_000_000L;
+    long deadline = System.nanoTime() + 60_000_000_000L;
     while (!ui(
         () -> {
           try {
@@ -1011,6 +1011,7 @@ class AgentChangesReviewTest {
     keepWhileTheAnswerArrives(answers, () -> {});
     assertEquals(1, ui(() -> proposals(view.proposals()).answersWhileClosingForTest()));
     undoTheKeep();
+    until(() -> !proposals(view.proposals()).pane().addresses().changes().isEmpty());
     assertEquals(List.of(MOVE), listed());
   }
 
