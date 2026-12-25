@@ -54,8 +54,7 @@ final class ReceiptStoreRelationships {
       ReceiptStoreEntry rollback,
       RecordedCells mine,
       ReceiptStoreEntry target,
-      RecordedCells theirs,
-      Map<Object, Integer> contents)
+      RecordedCells theirs)
       throws IOException, Failure {
     if (target == null || !namesEarlierApply(rollback.receipt(), target.receipt()))
       throw malformed("Invalid rollback relationship");
@@ -67,7 +66,7 @@ final class ReceiptStoreRelationships {
         throw malformed("Invalid rollback relationship");
       return;
     }
-    if (theirs == null) theirs = original.cells(contents);
+    if (theirs == null) theirs = original.recordedCells();
     var leftUnits = ReceiptStoreEntry.unitsLeft(rollback.left(), theirs);
     if (reversal == null) {
       if (leftUnits.cardinality() != original.units())

@@ -6,29 +6,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/// The cells of one request in a few bytes each: a position and the numbers of what the cell must
-/// hold and what is written. Two requests are compared by giving both the same numbers.
+/// The cells of one request in a few bytes each: a position, and what the cell must hold and what
+/// is written, each distinct content kept once.
 final class RecordedCells implements RecordReader.Cells {
-  private final Map<Object, Integer> contents;
+  private final Map<Object, Object> contents = new HashMap<>();
   private long[] positions = new long[3 * 1024];
-  private int[] blocks = new int[2 * 1024];
+  private Object[] blocks = new Object[2 * 1024];
   private int[] ends = new int[1024];
   private int size;
   private int units;
-
-  /// @param contents numbers each distinct content, and is shared by requests compared with each
-  ///   other
-  RecordedCells(Map<Object, Integer> contents) {
-    this.contents = contents;
-  }
-
-  static Map<Object, Integer> contents() {
-    return new HashMap<>();
-  }
-
-  Map<Object, Integer> shared() {
-    return contents;
-  }
 
   @Override
   public void cell(Map<?, ?> cell) {
@@ -38,13 +24,14 @@ final class RecordedCells implements RecordReader.Cells {
     }
     var at = (List<?>) cell.get("at");
     for (int axis = 0; axis < 3; axis++) positions[3 * size + axis] = (Long) at.get(axis);
-    blocks[2 * size] = number(cell.get("expect"));
-    blocks[2 * size + 1] = number(cell.get("write"));
+    blocks[2 * size] = kept(cell.get("expect"));
+    blocks[2 * size + 1] = kept(cell.get("write"));
     size++;
   }
 
-  private int number(Object content) {
-    return contents.computeIfAbsent(content, unused -> contents.size());
+  private Object kept(Object content) {
+    var known = contents.putIfAbsent(content, content);
+    return known == null ? content : known;
   }
 
   @Override
@@ -94,8 +81,8 @@ final class RecordedCells implements RecordReader.Cells {
       int from = first + i;
       int to = rollback.ends[theirs] - 1 - i;
       if (!Arrays.equals(positions, 3 * from, 3 * from + 3, rollback.positions, 3 * to, 3 * to + 3)
-          || blocks[2 * from] != rollback.blocks[2 * to + 1]
-          || blocks[2 * from + 1] != rollback.blocks[2 * to]) return false;
+          || !blocks[2 * from].equals(rollback.blocks[2 * to + 1])
+          || !blocks[2 * from + 1].equals(rollback.blocks[2 * to])) return false;
     }
     return true;
   }

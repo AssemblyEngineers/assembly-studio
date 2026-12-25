@@ -26,14 +26,13 @@ import org.assemblyengine.studio.contracts.RollbackLeft;
 record ReceiptStoreEntry(
     Receipt receipt, Request request, Optional<String> indexAfter, RollbackLeft left) {
   /// @param cells where the cells go as they are read, for a check against another receipt
-  static ReceiptStoreEntry decode(
-      String id, EntryFiles files, RecordLimits limits, Map<Object, Integer> contents, Kept cells)
+  static ReceiptStoreEntry decode(String id, EntryFiles files, RecordLimits limits, Kept cells)
       throws IOException, Failure {
     var header = header(files, limits, id);
     Map<?, ?> receipt = header.members();
     if (!id.equals(receipt.get("receipt_id"))) throw malformed("Receipt identity mismatch");
     var file = requestFile(id, receipt, files.request());
-    var kept = file == null || !needsCells(receipt) ? null : new RecordedCells(contents);
+    var kept = file == null || !needsCells(receipt) ? null : new RecordedCells();
     Request request = null;
     String tooLarge = null;
     if (file != null) {
@@ -191,8 +190,8 @@ record ReceiptStoreEntry(
       readRequest(file, limits, cells, fingerprint);
     }
 
-    RecordedCells cells(Map<Object, Integer> contents) throws IOException, Failure {
-      var cells = new RecordedCells(contents);
+    RecordedCells recordedCells() throws IOException, Failure {
+      var cells = new RecordedCells();
       cells(cells);
       return cells;
     }

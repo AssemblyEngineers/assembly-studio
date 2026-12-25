@@ -7,9 +7,12 @@ import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -18,6 +21,10 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 
 /// Inspects recorded store relationships, not the index, server, or world.
@@ -260,29 +267,83 @@ public final class ReceiptStoreInspection {
     var entries = new TreeMap<String, ReceiptStoreEntry>();
     // Cells of rolled back Applies, until the rollback after them has been checked against them.
     var held = new HashMap<String, RecordedCells>();
-    var contents = RecordedCells.contents();
     int sequence = 0;
     // Check publication and identity in sequence so a later gap cannot hide an earlier fault.
-    for (Path directory : directories) {
-      if (Thread.currentThread().isInterrupted())
+    try (var reads = new ReadAhead(directories, limits)) {
+      for (Path directory : directories) {
+        String id = directory.getFileName().toString();
+        if (!id.equals(String.format(Locale.ROOT, "r-%012d", ++sequence)))
+          throw new Failure(Status.MALFORMED, "Receipt sequence has a gap");
+        var decoded = reads.next();
+        var entry = decoded.entry();
+        if (entry.receipt().kind().equals("rollback")) {
+          String target = entry.receipt().rollsBack();
+          ReceiptStoreRelationships.checkRollback(
+              entry, decoded.cells(), entries.get(target), held.remove(target));
+        } else if (decoded.cells() != null) held.put(id, decoded.cells());
+        entries.put(id, entry);
+      }
+    }
+    return entries;
+  }
+
+  private record Decoded(ReceiptStoreEntry entry, RecordedCells cells) {}
+
+  /// Decodes a few records at once, since each holds every cell of its change and a store holds
+  /// every change. It reads no further ahead than that, so few records' cells are held.
+  private static final class ReadAhead implements AutoCloseable {
+    private static final int THREADS =
+        Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 1, 4);
+
+    private final Iterator<Path> remaining;
+    private final RecordLimits limits;
+    private final Deque<Future<Decoded>> reading = new ArrayDeque<>();
+    private final ExecutorService readers =
+        Executors.newFixedThreadPool(THREADS, Thread.ofPlatform().daemon().factory());
+
+    ReadAhead(List<Path> directories, RecordLimits limits) {
+      remaining = directories.iterator();
+      this.limits = limits;
+    }
+
+    /// The next record in sequence, or what reading it failed with.
+    Decoded next() throws IOException, Failure {
+      while (reading.size() < THREADS && remaining.hasNext()) {
+        Path directory = remaining.next();
+        reading.add(readers.submit(() -> decode(directory)));
+      }
+      try {
+        return reading.remove().get();
+      } catch (InterruptedException stopped) {
+        Thread.currentThread().interrupt();
         throw new InterruptedIOException("Reading the receipts was stopped");
-      String id = directory.getFileName().toString();
-      if (!id.equals(String.format(Locale.ROOT, "r-%012d", ++sequence)))
-        throw new Failure(Status.MALFORMED, "Receipt sequence has a gap");
+      } catch (ExecutionException failed) {
+        switch (failed.getCause()) {
+          case IOException cause -> throw cause;
+          case Failure cause -> throw cause;
+          case RuntimeException cause -> throw cause;
+          case Error cause -> throw cause;
+          default -> throw new IllegalStateException(failed);
+        }
+      }
+    }
+
+    private Decoded decode(Path directory) throws IOException, Failure {
       var kept = new ReceiptStoreEntry.Kept();
       var entry =
           ReceiptStoreEntry.decode(
-              id, ReceiptStoreFiles.entryFiles(directory), limits, contents, kept);
-      if (entry.receipt().kind().equals("rollback")) {
-        String target = entry.receipt().rollsBack();
-        ReceiptStoreRelationships.checkRollback(
-            entry, kept.cells, entries.get(target), held.remove(target), contents);
-      } else if (kept.cells != null) held.put(id, kept.cells);
-      // Contents are only compared between cells that are held together.
-      if (held.isEmpty()) contents.clear();
-      entries.put(id, entry);
+              directory.getFileName().toString(),
+              ReceiptStoreFiles.entryFiles(directory),
+              limits,
+              kept);
+      return new Decoded(entry, kept.cells);
     }
-    return entries;
+
+    @Override
+    public void close() {
+      // Interrupting a reader stops its read.
+      readers.shutdownNow();
+    }
   }
 
   private static Inspection recorded(
