@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 final class StageProgress implements Consumer<byte[]> {
   private final String plan, server;
   private final int total;
-  private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+  private ByteArrayOutputStream line = new ByteArrayOutputStream();
   private String start;
   private boolean ended;
   // Whether the next line is the one directly after the start, where a warning can be.
@@ -35,7 +35,8 @@ final class StageProgress implements Consumer<byte[]> {
         continue;
       }
       String text = line.toString(StandardCharsets.UTF_8);
-      line.reset();
+      // A run stays in the history, so the room a long line took is not held with it.
+      line = new ByteArrayOutputStream();
       if (start == null) {
         start = text + "\n";
         continue;

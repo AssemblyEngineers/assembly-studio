@@ -79,11 +79,11 @@ final class MutationRunText {
         + review.server().name();
   }
 
-  /// How the engine's report of a finished run reads.
-  static MutationOutcome.Result reportedOutcome(MutationRuns.Run run) {
-    var review = run.review();
-    return MutationOutcome.interpret(
-        run.observation().orElseThrow(), review.mode(), review.artifact(), review.server().name());
+  /// Says that a finished run no longer holds all the command printed, or is empty.
+  static String outputCut(MutationRuns.Run run) {
+    return run.outputCut()
+        ? "\nStudio read the command’s output and kept only the start of it with this result."
+        : "";
   }
 
   /// Process output can identify a receipt even when its local evidence still needs recovery.
@@ -97,6 +97,8 @@ final class MutationRunText {
     String receipt = terminal == null ? null : terminal.receiptId();
     var text = new StringBuilder(warningText(events.warnings()));
     text.append(terminalText(terminal, result.status()));
+    if (events.omittedFindings() > 0)
+      text.append("\nMore findings not shown: ").append(events.omittedFindings()).append('.');
     if (review.mode() != MutationReview.Mode.APPLY)
       RollbackReport.appendProcess(text, result, false);
     var stages = events.reportedStages();
@@ -211,18 +213,14 @@ final class MutationRunText {
   }
 
   private static String outcome(MutationRuns.Run run) {
-    var result =
-        MutationOutcome.interpret(
-            run.observation().orElseThrow(),
-            run.review().mode(),
-            run.review().artifact(),
-            run.review().server().name());
+    var result = run.outcome();
     boolean notStarted = CompletionEvidence.of(run).canceledBeforeStart();
     var text = new StringBuilder(notStarted ? CANCELED_BEFORE_START : result.summary());
     var observation = run.observation().orElseThrow();
     if (observation.cancellationRequested()) text.append("\nCancellation was requested.");
     if (observation.deadlineReached()) text.append("\nThe local time limit was reached.");
     MutationEventDisplay.appendReport(text, result, run.review().mode());
+    text.append(outputCut(run));
     run.evidence()
         .ifPresent(evidence -> {
           text.append("\n\nLocal records read at ").append(evidence.observedAt());

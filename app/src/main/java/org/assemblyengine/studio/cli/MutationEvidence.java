@@ -230,7 +230,7 @@ public final class MutationEvidence {
                   stage.rollsBack(),
                   stage.stage(),
                   stage.cells(),
-                  stage.left())));
+                  stage.left().listed())));
     var terminal = events.reportedTerminal();
     if (terminal != null && terminal.receiptId() != null)
       matches.add(
@@ -240,7 +240,7 @@ public final class MutationEvidence {
                   terminal.rollsBack(),
                   null,
                   terminal.cells(),
-                  terminal.left())));
+                  terminal.left().listed())));
     return matches;
   }
 

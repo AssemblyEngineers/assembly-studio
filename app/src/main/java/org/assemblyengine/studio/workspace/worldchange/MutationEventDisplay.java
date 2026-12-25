@@ -40,7 +40,7 @@ final class MutationEventDisplay {
         text.append(", ").append(RollbackReport.requested(stage.cells()));
         if (!stage.left().isEmpty())
           text.append(", ")
-              .append(RollbackReport.cells(stage.left().cells().size()))
+              .append(RollbackReport.cells(stage.left().total()))
               .append(" left in place");
       } else text.append(", cells ").append(stage.cells());
     }

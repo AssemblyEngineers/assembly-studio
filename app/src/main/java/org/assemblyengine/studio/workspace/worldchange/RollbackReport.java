@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.Locale;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.cli.MutationEvents;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.StagePresentation;
 import org.assemblyengine.studio.contracts.RollbackLeft;
@@ -12,8 +13,6 @@ import org.assemblyengine.studio.contracts.RollbackLeft.Cause;
 /// Wording shared by rollback review, process reports and saved receipts. Original Apply counts,
 /// reversal request counts and cells left in place say nothing about a later snapshot.
 public final class RollbackReport {
-  private static final int EXAMPLES_PER_CAUSE = 2;
-
   private RollbackReport() {}
 
   public static String cells(long count) {
@@ -44,7 +43,7 @@ public final class RollbackReport {
 
   public static String recordedLeft(RollbackLeft left) {
     var cells = new LeftCells();
-    cells.add(left, "");
+    cells.add(MutationEvents.Left.of(left), "");
     var text = new StringBuilder();
     cells.append(text, "The record shows ", true);
     return text.toString().stripLeading();
@@ -87,14 +86,18 @@ public final class RollbackReport {
     private final EnumMap<Cause, LeftCause> causes = new EnumMap<>(Cause.class);
     private long total;
 
-    void add(RollbackLeft left, String stage) {
-      total += left.cells().size();
+    void add(MutationEvents.Left left, String stage) {
+      total += left.total();
+      left.counts().forEach((cause, count) -> cause(cause).count += count);
       for (var cell : left.cells()) {
-        var cause = causes.computeIfAbsent(cell.cause(), ignored -> new LeftCause());
-        cause.count++;
-        if (cause.examples.size() < EXAMPLES_PER_CAUSE)
-          cause.examples.add(stage + "(" + cell.x() + ", " + cell.y() + ", " + cell.z() + ")");
+        var examples = cause(cell.cause()).examples;
+        if (examples.size() < MutationEvents.Left.KEPT)
+          examples.add(stage + "(" + cell.x() + ", " + cell.y() + ", " + cell.z() + ")");
       }
+    }
+
+    private LeftCause cause(Cause cause) {
+      return causes.computeIfAbsent(cause, ignored -> new LeftCause());
     }
 
     void append(StringBuilder text, String source, boolean details) {

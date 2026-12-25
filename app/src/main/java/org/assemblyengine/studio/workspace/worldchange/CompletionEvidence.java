@@ -34,12 +34,8 @@ record CompletionEvidence(
   static CompletionEvidence of(Run run) {
     var observation =
         run.observation().orElseThrow(() -> new IllegalStateException("The run has not settled."));
-    var review = run.review();
-    var reported =
-        MutationOutcome.interpret(
-            observation, review.mode(), review.artifact(), review.server().name());
     return new CompletionEvidence(
-        reported,
+        run.outcome(),
         run.evidence(),
         run.terminationWasUnconfirmed(),
         run.ownershipUnresolved(),

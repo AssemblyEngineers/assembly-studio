@@ -1225,7 +1225,7 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   private void showCompletedRun(MutationRuns.Run run) {
-    var result = MutationRunText.reportedOutcome(run);
+    var result = run.outcome();
     outcome = RunOutcome.of(run, runCheck.verification(run));
     step = outcome.step(liveVerificationGuidance(run));
     showCompletedGuidance(run, result, outcome, liveVerificationGuidance(run));

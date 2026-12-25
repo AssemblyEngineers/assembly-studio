@@ -7,6 +7,7 @@ import static org.assemblyengine.studio.cli.EventFields.object;
 import static org.assemblyengine.studio.cli.EventFields.string;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,53 @@ public final class MutationEvents {
     INCOMPLETE
   }
 
+  /// The most findings of one kind that a settled run keeps.
+  static final int KEPT_FINDINGS = 200;
+
+  /// What a rollback reported leaving in place. As parsed it lists every cell, which the saved
+  /// records are compared with. A settled run keeps the count for each cause and a few cells of
+  /// each, which is all the window reads.
+  public record Left(RollbackLeft listed, Map<RollbackLeft.Cause, Long> counts) {
+    /// How many cells of each cause a settled run keeps.
+    public static final int KEPT = 2;
+
+    public static final Left NONE = new Left(RollbackLeft.NONE, Map.of());
+
+    public Left {
+      Objects.requireNonNull(listed);
+      counts = Map.copyOf(counts);
+    }
+
+    public static Left of(RollbackLeft left) {
+      var counts = new EnumMap<RollbackLeft.Cause, Long>(RollbackLeft.Cause.class);
+      for (var cell : left.cells()) counts.merge(cell.cause(), 1L, Long::sum);
+      return new Left(left, counts);
+    }
+
+    /// The cells listed here, which after [#kept] are fewer than [#total].
+    public List<RollbackLeft.Cell> cells() {
+      return listed.cells();
+    }
+
+    public long total() {
+      return counts.values().stream().mapToLong(Long::longValue).sum();
+    }
+
+    public boolean isEmpty() {
+      return counts.isEmpty();
+    }
+
+    Left kept() {
+      var taken = new EnumMap<RollbackLeft.Cause, Integer>(RollbackLeft.Cause.class);
+      var few = new ArrayList<RollbackLeft.Cell>();
+      for (var cell : listed.cells()) {
+        if (taken.merge(cell.cause(), 1, Integer::sum) <= KEPT) few.add(cell);
+        if (few.size() == KEPT * counts.size()) break;
+      }
+      return new Left(new RollbackLeft(few), counts);
+    }
+  }
+
   /// For rollback, `cells` is the size of the reversal request, zero when no request was sent.
   public record Stage(
       long stage,
@@ -37,14 +85,14 @@ public final class MutationEvents {
       String planId,
       String rollsBack,
       long cells,
-      RollbackLeft left) {
+      Left left) {
     public Stage {
       Objects.requireNonNull(left);
     }
 
     public Stage(
         long stage, String receiptId, String path, String planId, String rollsBack, long cells) {
-      this(stage, receiptId, path, planId, rollsBack, cells, RollbackLeft.NONE);
+      this(stage, receiptId, path, planId, rollsBack, cells, Left.NONE);
     }
   }
 
@@ -61,7 +109,7 @@ public final class MutationEvents {
       String faultKind,
       String faultDetail,
       String faultMessage,
-      RollbackLeft left) {
+      Left left) {
     public Terminal {
       findings = List.copyOf(findings);
       Objects.requireNonNull(left);
@@ -89,21 +137,74 @@ public final class MutationEvents {
           faultKind,
           faultDetail,
           faultMessage,
-          RollbackLeft.NONE);
+          Left.NONE);
     }
   }
 
   /// @param warnings what a sandbox apply warned of as it started, which says nothing about how it
   ///   ended
+  /// @param omittedFindings how many warnings and findings a settled run didn't keep
   public record Evidence(
       Status status,
       List<EngineFinding> warnings,
       List<Stage> reportedStages,
       Terminal reportedTerminal,
-      String reason) {
+      String reason,
+      int omittedFindings) {
     public Evidence {
       warnings = List.copyOf(warnings);
       reportedStages = List.copyOf(reportedStages);
+    }
+
+    /// The part a settled run keeps: every stage, with a count and a few of the cells it left, and
+    /// the first findings.
+    Evidence kept() {
+      var stages =
+          reportedStages.stream()
+              .map(s ->
+                  new Stage(
+                      s.stage(),
+                      s.receiptId(),
+                      s.path(),
+                      s.planId(),
+                      s.rollsBack(),
+                      s.cells(),
+                      s.left().kept()))
+              .toList();
+      var warned = keptFindings(warnings);
+      int omitted = omittedFindings + warnings.size() - warned.size();
+      var last = reportedTerminal;
+      if (last != null) {
+        var findings = keptFindings(last.findings());
+        omitted += last.findings().size() - findings.size();
+        last =
+            new Terminal(
+                last.event(),
+                last.receiptId(),
+                last.path(),
+                last.planId(),
+                last.rollsBack(),
+                last.cells(),
+                findings,
+                last.faultKind(),
+                last.faultDetail(),
+                last.faultMessage(),
+                last.left().kept());
+      }
+      return new Evidence(status, warned, stages, last, reason, omitted);
+    }
+
+    /// The first findings. If any of the rest is about something other than cells that could not be
+    /// put back, one of those stays, so that [#onlyEarlierCellsLeft] answers as it did.
+    private static List<EngineFinding> keptFindings(List<EngineFinding> findings) {
+      if (findings.size() <= KEPT_FINDINGS) return findings;
+      var kept = new ArrayList<>(findings.subList(0, KEPT_FINDINGS));
+      if (kept.stream().allMatch(EngineFinding::notPutBack))
+        findings.stream()
+            .filter(finding -> !finding.notPutBack())
+            .findFirst()
+            .ifPresent(other -> kept.set(KEPT_FINDINGS - 1, other));
+      return kept;
     }
 
     /// Whether the command was refused only for cells that an earlier change left behind. The
@@ -241,7 +342,8 @@ public final class MutationEvents {
       String original = apply ? null : receipt(event, "rolls_back");
       if (apply && !inputFullId.equals(plan)) throw bad("stage plan mismatch");
       long cells = integer(event, "cells");
-      return new Stage(stage, receipt, path, plan, original, cells, RollbackLeft.fromJson(event));
+      var left = Left.of(RollbackLeft.fromJson(event));
+      return new Stage(stage, receipt, path, plan, original, cells, left);
     }
 
     private Terminal finished(Map<String, Object> event) {
@@ -284,7 +386,7 @@ public final class MutationEvents {
           null,
           null,
           null,
-          RollbackLeft.fromJson(event));
+          Left.of(RollbackLeft.fromJson(event)));
     }
 
     private Terminal stagesRolledBack(Map<String, Object> event, long cells) {
@@ -313,7 +415,8 @@ public final class MutationEvents {
           warnings,
           stages,
           terminal,
-          "These events describe what the engine reported, not the world’s current state.");
+          "These events describe what the engine reported, not the world’s current state.",
+          0);
     }
 
     Evidence incomplete() {
@@ -322,7 +425,8 @@ public final class MutationEvents {
           warnings,
           stages,
           terminal,
-          "Incomplete or invalid reported event stream; outcome is unknown.");
+          "Incomplete or invalid reported event stream; outcome is unknown.",
+          0);
     }
   }
 

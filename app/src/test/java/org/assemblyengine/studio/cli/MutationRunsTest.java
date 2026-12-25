@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
+import org.assemblyengine.studio.contracts.RollbackLeft;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -252,7 +253,9 @@ class MutationRunsTest {
 
     var result = submitted.get().completion().toCompletableFuture().get(30, TimeUnit.SECONDS);
     var process = assertInstanceOf(ProcessRunner.Completed.class, result.process());
-    assertEquals(3_000_000, process.stdout().length());
+    // Read to its end, then held only in part.
+    assertEquals(KeptOutput.LIMIT, process.stdout().length());
+    assertTrue(submitted.get().outputCut());
   }
 
   @Test
@@ -896,5 +899,127 @@ class MutationRunsTest {
     assertFalse(runs.active());
     assertEquals(MutationEvidence.Status.UNKNOWN, run.evidence().orElseThrow().status());
     assertFalse(run.evidence().orElseThrow().reason().contains("private"));
+  }
+
+  private static final String ROLLBACK_STARTED =
+      "{\"command\":\"rollback\",\"event\":\"started\",\"receipt_id\":\"r-000000000001\","
+          + "\"server\":\"sandbox\"}\n";
+
+  /// A rollback that reports the cells it was given as left, and finishes.
+  private static String rolledBack(String left) {
+    return ROLLBACK_STARTED
+        + "{\"cells\":0,\"event\":\"finished\",\"path\":\"receipts/r-000000000003\","
+        + "\"receipt_id\":\"r-000000000003\",\"rolls_back\":\"r-000000000001\""
+        + left
+        + "}\n";
+  }
+
+  private static MutationRuns.Command printing(String output) {
+    return new MutationRuns.Command() {
+      public ProcessRunner.Result run(Invocation invocation) {
+        return new ProcessRunner.Completed(output, "", ProcessLifecycleFixtures.exited());
+      }
+
+      public void cancel() {}
+    };
+  }
+
+  @Test
+  void anErrorWhileAReportIsReadSettlesTheRunAsUncertainAndFreesTheSite() throws Exception {
+    var review = review();
+    var preferences = temp.resolve("settings");
+    var runs =
+        new MutationRuns(
+            new SiteCommandOwnership(),
+            () -> printing(rolledBack("")),
+            Duration.ofSeconds(20),
+            (prepared, outcome) -> {
+              throw new OutOfMemoryError("synthetic");
+            },
+            preferences);
+
+    var run = runs.submit(review);
+    run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    MutationRuns.flushRecoveryWrites().get(5, TimeUnit.SECONDS);
+
+    assertFalse(run.running());
+    assertFalse(run.collectingEvidence());
+    assertEquals(MutationOutcome.Status.UNKNOWN, run.outcome().status());
+    assertEquals(MutationEvidence.Status.UNKNOWN, run.evidence().orElseThrow().status());
+    assertFalse(runs.active(review.site()));
+    assertTrue(
+        Files.readString(preferences.resolve("mutation-recovery.json")).contains("\"UNKNOWN\""));
+  }
+
+  @Test
+  void aSettledRunKeepsCountsAndAFewOfTheCellsARollbackLeft() throws Exception {
+    var review = review();
+    var cells = new StringBuilder(",\"left\":[");
+    for (int x = 0; x < 3_000; x++)
+      cells
+          .append(x == 0 ? "" : ",")
+          .append("{\"at\":[")
+          .append(x)
+          .append(",0,0],\"cause\":\"")
+          .append(x < 2_995 ? "changed" : "support")
+          .append("\"}");
+    var compared = new AtomicInteger();
+    var runs =
+        new MutationRuns(
+            () -> printing(rolledBack(cells + "]")),
+            Duration.ofSeconds(20),
+            (prepared, outcome) -> {
+              // The saved records are compared with every cell.
+              compared.set(outcome.reportedEvents().reportedTerminal().left().cells().size());
+              return MutationEvidence.unavailable();
+            });
+
+    var run = runs.submit(review);
+    var observation = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+
+    assertEquals(3_000, compared.get());
+    assertEquals(MutationOutcome.Status.REPORTED_SUCCESS, run.outcome().status());
+    var left = run.outcome().reportedEvents().reportedTerminal().left();
+    assertEquals(3_000, left.total());
+    assertEquals(2_995, left.counts().get(RollbackLeft.Cause.CHANGED));
+    assertEquals(5, left.counts().get(RollbackLeft.Cause.SUPPORT));
+    assertEquals(
+        List.of(0L, 1L, 2_995L, 2_996L), left.cells().stream().map(RollbackLeft.Cell::x).toList());
+    assertTrue(run.outputCut());
+    assertEquals(
+        KeptOutput.LIMIT, ((ProcessRunner.Completed) observation.process()).stdout().length());
+  }
+
+  @Test
+  void aSettledRunKeepsSoManyFindingsAndOneThatIsNotAboutCellsLeft() {
+    var findings = new StringBuilder();
+    for (int i = 0; i < 205; i++)
+      findings
+          .append("{\"code\":\"AE6019\",\"cause\":\"not_put_back\",\"message\":\"left ")
+          .append(i)
+          .append("\"},");
+    findings.append("{\"code\":\"AE6001\",\"cause\":\"refused\",\"message\":\"other\"}");
+    var parsed =
+        MutationOutcome.interpret(
+            new MutationRuns.Observation(
+                new ProcessRunner.Nonzero(
+                    1,
+                    ROLLBACK_STARTED + "{\"event\":\"refused\",\"findings\":[" + findings + "]}\n",
+                    "",
+                    ProcessLifecycleFixtures.exited()),
+                null,
+                false,
+                false,
+                false),
+            MutationReview.Mode.ROLLBACK,
+            "r-000000000001",
+            "sandbox");
+
+    var kept = parsed.kept().reportedEvents();
+
+    assertEquals(MutationEvents.KEPT_FINDINGS, kept.reportedTerminal().findings().size());
+    assertEquals(6, kept.omittedFindings());
+    assertEquals("other", kept.reportedTerminal().findings().getLast().message());
+    assertFalse(kept.onlyEarlierCellsLeft());
   }
 }

@@ -47,8 +47,8 @@ class MutationEventsTest {
             new RollbackLeft.Cell(3, 1, 1, Cause.CHANGED)),
         allLeft.left().cells());
     assertThrows(UnsupportedOperationException.class, () -> allLeft.left().cells().clear());
-    assertEquals(RollbackLeft.NONE, staged.reportedStages().getFirst().left());
-    assertEquals(RollbackLeft.NONE, staged.reportedTerminal().left());
+    assertEquals(MutationEvents.Left.NONE, staged.reportedStages().getFirst().left());
+    assertEquals(MutationEvents.Left.NONE, staged.reportedTerminal().left());
     assertEquals(1L, staged.reportedTerminal().cells());
   }
 

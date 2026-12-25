@@ -126,13 +126,7 @@ public final class RecoveryPanel extends DialogScaffold {
   private static String describe(MutationRuns.Run run) {
     String status = "Running";
     if (!run.running()) {
-      var outcome =
-          MutationOutcome.interpret(
-              run.observation().orElse(null),
-              run.review().mode(),
-              run.review().artifact(),
-              run.review().server().name());
-      status = historyStatus(outcome.status(), stoppedAfterCapture(run));
+      status = historyStatus(run.outcome().status(), stoppedAfterCapture(run));
     }
     return operationName(run.review().mode()) + " " + run.review().artifact() + " | " + status;
   }
@@ -296,9 +290,7 @@ public final class RecoveryPanel extends DialogScaffold {
       StringBuilder text, MutationRuns.Run run, boolean stoppedAfterCapture) {
     var review = run.review();
     var observation = run.observation().orElseThrow();
-    var result =
-        MutationOutcome.interpret(
-            observation, review.mode(), review.artifact(), review.server().name());
+    var result = run.outcome();
     boolean reportedSuccess = result.status() == MutationOutcome.Status.REPORTED_SUCCESS;
     boolean apply = review.mode() == MutationReview.Mode.APPLY;
     text.append("\nStatus: ").append(historyStatus(result.status(), stoppedAfterCapture));
@@ -314,6 +306,7 @@ public final class RecoveryPanel extends DialogScaffold {
     }
     appendProcessFlags(text, observation.cancellationRequested(), observation.deadlineReached());
     MutationEventDisplay.appendReport(text, result, review.mode());
+    text.append(MutationRunText.outputCut(run));
     if (reportedSuccess && apply) text.append("\n\n").append(result.summary());
     run.evidence().ifPresent(evidence -> appendLocalEvidence(text, evidence));
   }

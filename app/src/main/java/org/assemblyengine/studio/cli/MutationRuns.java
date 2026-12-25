@@ -85,6 +85,8 @@ public final class MutationRuns {
     private volatile Observation finalObservation;
     private long settlementOrder;
     private volatile MutationEvidence.Result evidence;
+    private volatile MutationOutcome.Result outcome;
+    private volatile boolean outputCut;
     private volatile boolean collectingEvidence;
     private volatile boolean ownershipRetired;
     private volatile SiteCommandOwnership.Lease lease;
@@ -147,6 +149,18 @@ public final class MutationRuns {
 
     public Optional<Observation> observation() {
       return Optional.ofNullable(finalObservation);
+    }
+
+    /// How the command's report reads. It was read once, off the event thread, before the run
+    /// settled, and holds counts and a few cells, so it can be asked for anywhere.
+    public MutationOutcome.Result outcome() {
+      if (finalObservation == null) throw new IllegalStateException("The run has not settled.");
+      return outcome;
+    }
+
+    /// Whether the command printed more than [#observation] still holds.
+    public boolean outputCut() {
+      return outputCut;
     }
 
     /// Ordered before the lease is released. The recipient can use this after completion even when
@@ -274,17 +288,31 @@ public final class MutationRuns {
           execution.unexpectedFailure());
     }
 
-    private MutationEvidence.Result inspectEvidence(Observation observation) {
+    /// Reads the command's report, then the saved records against it. Whatever goes wrong, an Error
+    /// for want of memory included, the run settles as uncertain rather than not at all.
+    private void read(Observation observation) {
       try {
-        var outcome =
+        var full =
             MutationOutcome.interpret(
                 observation, review.mode(), review.artifact(), review.server().name());
+        evidence = inspectEvidence(observation, full);
+        outcome = full.kept();
+      } catch (Throwable e) {
+        LOG.log(System.Logger.Level.ERROR, "Could not read a world command result", e);
+        outcome = MutationOutcome.unread(observation);
+        evidence = MutationEvidence.unavailable();
+      }
+    }
+
+    private MutationEvidence.Result inspectEvidence(
+        Observation observation, MutationOutcome.Result full) {
+      try {
         var process = observation.process();
         if (lease == null
             || observation.unexpectedFailure()
             || (process != null && process.lifecycle().releaseBlocked()))
           return MutationEvidence.unavailable();
-        return Objects.requireNonNull(inspections.apply(review, outcome));
+        return Objects.requireNonNull(inspections.apply(review, full));
       } catch (RuntimeException e) {
         return MutationEvidence.unavailable();
       }
@@ -296,11 +324,12 @@ public final class MutationRuns {
         collectingEvidence = true;
       }
       // Hold the lease through disk inspection. Cancellation may still be recorded here.
-      evidence = inspectEvidence(observe(execution));
+      read(observe(execution));
+      var kept = kept(execution);
       Observation observation;
       synchronized (this) {
         collectingEvidence = false;
-        observation = observe(execution);
+        observation = observe(kept);
         settlementOrder = settlements.incrementAndGet();
         finalObservation = observation;
       }
@@ -320,6 +349,22 @@ public final class MutationRuns {
                 confirmation.thenRunAsync(
                     () -> retireLateOwnership(observation), Thread::startVirtualThread));
       notifyCompletion(this);
+    }
+
+    /// The execution with no more of the command's output than the history holds.
+    private Execution kept(Execution execution) {
+      try {
+        outputCut = KeptOutput.cuts(execution.process());
+        return new Execution(
+            KeptOutput.of(execution.process()),
+            execution.reviewFailure(),
+            execution.unexpectedFailure());
+      } catch (Throwable e) {
+        // Keeping it all costs memory. Not settling would keep the site.
+        LOG.log(System.Logger.Level.ERROR, "Could not shorten a world command's output", e);
+        outputCut = false;
+        return execution;
+      }
     }
 
     private void retireLateOwnership(Observation observation) {
@@ -344,15 +389,13 @@ public final class MutationRuns {
       var process = observation.process();
       if (process == null || process.lifecycle().launch() != ProcessRunner.Launch.LAUNCHED) return;
       try {
-        var outcome =
-            MutationOutcome.interpret(
-                observation, review.mode(), review.artifact(), review.server().name());
         if (!MutationRecovery.uncertain(outcome, evidence)) return;
         var record = MutationRecovery.from(canonicalSite, review, outcome);
         recoveryId = record.invocationId();
         // Close and Quit can take their disk barriers as soon as the lease is released.
         recovery.remember(record);
-      } catch (RuntimeException failure) {
+      } catch (Throwable failure) {
+        // The lease is released after this, whatever happened here.
         recovery.reportSaveFailure();
       }
     }

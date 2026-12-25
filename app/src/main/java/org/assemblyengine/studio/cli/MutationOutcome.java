@@ -38,7 +38,23 @@ public final class MutationOutcome {
       Status status,
       Completeness completeness,
       String summary,
-      MutationEvents.Evidence reportedEvents) {}
+      MutationEvents.Evidence reportedEvents) {
+    /// What a settled run keeps of this reading.
+    Result kept() {
+      return reportedEvents == null
+          ? this
+          : new Result(status, completeness, summary, reportedEvents.kept());
+    }
+  }
+
+  /// The reading of a run whose report Studio failed to read: nothing is established.
+  static Result unread(MutationRuns.Observation observation) {
+    var process = observation.process();
+    boolean running =
+        observation.unexpectedFailure() || process != null && process.lifecycle().releaseBlocked();
+    return result(
+        running ? Status.TERMINATION_UNCONFIRMED : Status.UNKNOWN, Completeness.NONE, null);
+  }
 
   public static Result interpret(
       MutationRuns.Observation observation,
