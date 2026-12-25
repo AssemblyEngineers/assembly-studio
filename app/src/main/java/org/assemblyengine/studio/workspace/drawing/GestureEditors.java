@@ -203,7 +203,7 @@ final class GestureEditors {
 
   private String finishPickReason() {
     if (session.picks().isEmpty()) return "This tool doesn’t ask you to select any elements.";
-    if (session.placement() != null) return "Finish this drawing first.";
+    if (!session.drawing().isEmpty()) return "Finish this drawing first.";
     String reason = session.unavailableReason("pick");
     return reason != null || pickEditor == null ? reason : pickEditor.finishReason();
   }

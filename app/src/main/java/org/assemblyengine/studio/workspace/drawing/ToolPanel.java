@@ -355,7 +355,7 @@ public final class ToolPanel {
   public String drawingActionName(String id) {
     String gesture = gestures.actionName(id);
     if (gesture != null) return gesture;
-    if (id.equals("tools.cancel") && session.tool() != null && session.placement() == null)
+    if (id.equals("tools.cancel") && session.tool() != null && !session.needsDrawing())
       return "Cancel edit";
     return switch (id) {
       case "tools.commit" -> layer.finishLabel();
@@ -1123,6 +1123,8 @@ public final class ToolPanel {
   private String drawingUnavailableReason(String id) {
     var placement = session.placement();
     if (placement == null) return "This tool doesn’t accept drawn points.";
+    if (gestures.picking()) return "Finish picking elements first.";
+    if (layer.stations().running()) return "Finish choosing the stations first.";
     if (!id.equals("tools.draw")
         && (!drawingEditor.isOpen() || !drawingEditor.submitId().equals(id)))
       return "Open the coordinate field for this step first.";
@@ -1158,6 +1160,8 @@ public final class ToolPanel {
 
   void run(String id) {
     if (unavailableReason(id) != null) return;
+    // A point typed and not placed would hold Finish back from behind the pick or the stations.
+    if (id.equals("tools.pick") || id.equals("tools.stations")) drawingEditor.close();
     switch (id) {
       case "tools.draw" -> openDrawingEditor("");
       case "tools.draw-add", "tools.draw-height" -> submitDrawingInput();

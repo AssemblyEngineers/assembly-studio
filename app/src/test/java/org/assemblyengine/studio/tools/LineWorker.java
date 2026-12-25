@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -20,10 +21,11 @@ import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 
-/// A worker tool that asks for one road and two stations along it, answering as `ae serve` shapes
-/// its replies. The line of each range is the walk of whichever road was picked. As the Engine
-/// does, it takes a span of one station and keeps a range's value through a later pick. A test
-/// decides whether a request is taken, refused or held, and what arrives in a preview.
+/// A worker tool that asks for one road and two stations along it, or takes a drawing instead,
+/// answering as `ae serve` shapes its replies. The line of each range is the walk of whichever road
+/// was picked. As the Engine does, it takes a span of one station and keeps a range's value through
+/// a later pick. A test decides whether a request is taken, refused or held, and what arrives in a
+/// preview.
 public final class LineWorker implements ServeChannel {
   public static final ToolClient.ToolInfo TOOL = tool(List.of(), "span");
   public static final long START = 100;
@@ -46,6 +48,10 @@ public final class LineWorker implements ServeChannel {
 
   public final List<String> methods = new ArrayList<>();
   public final List<List<String>> spans = new ArrayList<>();
+
+  /// The drawings sent with `ae/tool/gesture`.
+  public final List<Object> gestures = new ArrayList<>();
+
   public final List<WorkspaceEdit> applied = new ArrayList<>();
   public Throwable rangeFailure;
 
@@ -90,6 +96,30 @@ public final class LineWorker implements ServeChannel {
         handles,
         List.of(new ToolClient.PickSpec("road", List.of("test_piece"), 1, 1)),
         Arrays.stream(ranges).map(ToolClient.RangeSpec::new).toList());
+  }
+
+  /// A tool that takes `gesture`, or else a road it may leave unpicked and stations along it.
+  public static ToolClient.ToolInfo twoForms(ToolClient.Placement gesture, String... ranges) {
+    return new ToolClient.ToolInfo(
+        "fixture.test",
+        "carry",
+        List.of("test_carry"),
+        List.of(),
+        List.of(new ToolClient.PickSpec("road", List.of("test_piece"), 0, 1)),
+        Arrays.stream(ranges).map(ToolClient.RangeSpec::new).toList(),
+        Optional.of(gesture));
+  }
+
+  /// A tool that takes a drawing and has nothing to pick.
+  public static ToolClient.ToolInfo drawn(ToolClient.Placement gesture) {
+    return new ToolClient.ToolInfo(
+        "fixture.test",
+        "carry",
+        List.of("test_carry"),
+        List.of(),
+        List.of(),
+        List.of(),
+        Optional.of(gesture));
   }
 
   /// A session that offers `info`, so that the fake answers with its handles and ranges.
@@ -148,10 +178,15 @@ public final class LineWorker implements ServeChannel {
   public CompletableFuture<Object> request(String method, Map<String, Object> params) {
     methods.add(method);
     return switch (method) {
-      case "ae/tool/begin" -> {
+      case "ae/tool/begin", "ae/tool/scratch" -> {
         var reply = state();
         reply.put("session", "1");
         yield CompletableFuture.completedFuture(reply);
+      }
+      case "ae/tool/gesture" -> {
+        gestures.add(params.get("gesture"));
+        yield CompletableFuture.completedFuture(
+            Map.of("session", "1", "handles", List.of(), "overlay", List.of(), "edit", EDIT));
       }
       case "ae/tool/pick" -> pick(params);
       case "ae/tool/range" -> range(params);
@@ -200,18 +235,20 @@ public final class LineWorker implements ServeChannel {
     reply.put("overlay", List.of());
     reply.put(
         "picks",
-        List.of(
-            Map.of(
-                "name",
-                "road",
-                "kinds",
-                List.of("test_piece"),
-                "min",
-                1L,
-                "max",
-                1L,
-                "elements",
-                picked)));
+        begun.picks().stream()
+            .map(spec ->
+                Map.<String, Object>of(
+                    "name",
+                    spec.name(),
+                    "kinds",
+                    spec.kinds(),
+                    "min",
+                    (long) spec.min(),
+                    "max",
+                    (long) spec.max(),
+                    "elements",
+                    picked))
+            .toList());
     reply.put(
         "ranges",
         begun.ranges().stream()
