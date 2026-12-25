@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -27,9 +28,8 @@ import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// A plan that leaves blocks floating opens for review. The Engine under test plans a door over
-/// nothing: one that lists `AE4091` writes `floating.json` beside the plan and lets it through, and
-/// one that does not blocks the plan and writes no such file.
+/// A plan that leaves blocks floating opens for review. The Engine plans a door over nothing: it
+/// warns with `AE4091`, writes `floating.json` beside the plan and lets the plan through.
 class RealFloatingPlanTest {
   private static final Path CASE =
       Path.of("src/test/resources/contracts/plan-directory/door-in-air");
@@ -45,16 +45,14 @@ class RealFloatingPlanTest {
     assumeTrue(Files.isExecutable(ae), "Use the pinned engine");
     var site = copySite();
     var planned = plan(ae, site);
-    var code = TestEngine.floatingBuildCode();
-    boolean warns = code.equals("AE4091");
 
-    var reported = planned.findings().stream().filter(f -> f.code().equals(code)).toList();
+    var reported = planned.findings().stream().filter(f -> f.code().equals("AE4091")).toList();
     assertEquals(1, reported.size(), planned.findings().toString());
     assertEquals(DOOR, reported.getFirst().cells().cells());
-    assertEquals(warns, Files.exists(site.resolve(planned.path()).resolve("floating.json")));
+    assertTrue(Files.exists(site.resolve(planned.path()).resolve("floating.json")));
     var inspected = PlanInspection.inspect(site, planned.planId());
     assertEquals(PlanInspection.Status.UNVERIFIED, inspected.status(), inspected.reason());
-    assertEquals(!warns, inspected.manifest().blocking());
+    assertFalse(inspected.manifest().blocking());
 
     var model = DemoSite.openLocal(site);
     var preferences =
@@ -80,12 +78,12 @@ class RealFloatingPlanTest {
               () ->
                   edt(() ->
                       Findings.of(model, Findings.Source.LIVE_AND_PLAN).stream()
-                          .filter(f -> f.code().equals(code))
+                          .filter(f -> f.code().equals("AE4091"))
                           .findFirst()
                           .orElse(null)),
-              "the check's " + code);
-      assertEquals(warns ? "warning" : "error", live.severity());
-      assertEquals(!warns, live.stopsPlan());
+              "the check's AE4091");
+      assertEquals("warning", live.severity());
+      assertFalse(live.stopsPlan());
       assertEquals(DOOR, live.cells().cells());
 
       await(
@@ -99,7 +97,7 @@ class RealFloatingPlanTest {
           () -> edt(() -> view.previewData().isPlan(planned.planId()) ? view : null),
           "the plan's cells");
       assertTrue(shows(view, "2 added"), "the plan's counts");
-      assertEquals(!warns, shows(view, PlanEvidence.FINDINGS), "findings prevent Apply");
+      assertFalse(shows(view, PlanEvidence.FINDINGS), "a warning does not prevent Apply");
 
       // Selecting the finding looks at its first cell, at y 1.5. Show in view frames both cells.
       await(

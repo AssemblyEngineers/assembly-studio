@@ -274,8 +274,7 @@ abstract class RealAddedCellsReviewSupport {
             return out;
           });
       assertEquals(1, listed.size(), "the review lists the finding it counts: " + listed);
-      var code = TestEngine.floatingBuildCode();
-      assertTrue(listed.getFirst().startsWith(code + " · platform.ae:"), listed.toString());
+      assertTrue(listed.getFirst().startsWith("AE4091 · platform.ae:"), listed.toString());
     }
 
     /// Selecting a changed element frames it in both views, after the reviewer has looked away.
