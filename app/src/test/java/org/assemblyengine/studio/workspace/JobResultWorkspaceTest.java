@@ -1117,6 +1117,14 @@ class JobResultWorkspaceTest {
     until(() -> Files.exists(site.resolve("data/notes/read.txt")) && settled());
     assertEquals(written, read("decks.ae"));
     assertEquals(written, tabText(file));
+    if (takeBackTyping) return;
+
+    // The accept is in the tab's history once, above the reload.
+    pressHistory(false, "Undo Accept survey");
+    until(() -> !Files.exists(site.resolve("data/notes/read.txt")) && settled());
+    assertEquals(
+        "Undo Reload from disk",
+        ui(() -> view.historyActionName(false, view.editorPanel().selectedEditor().area())));
   }
 
   // Plant: an accept that waits for its tab is put under the reload, which then can't be undone.
