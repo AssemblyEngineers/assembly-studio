@@ -228,6 +228,39 @@ class SceneLayersTest {
     }
   }
 
+  /// A receipt takes over the Plan pane and leaves the preview on the plan.
+  @Test
+  void onlyAnotherPlanStopsTheCellsStillBeingRead() throws Exception {
+    var marks = new SceneMarks[1];
+    var source = new LayeredScene[1];
+    var pane = new View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      source[0] = new LayeredScene(new SwitchingScene(null));
+      pane[0] = new View3dPane(source[0], ignored -> {});
+      marks[0] = new SceneMarks(pane[0], source[0]);
+      marks[0].showPlan(site.root(), PLAN, null);
+      marks[0].chosen(null);
+    });
+    try {
+      until(() -> source[0].plan().state() != null);
+      SwingUtilities.invokeAndWait(() -> {
+        marks[0].showPlan(site.root(), PLAN, null);
+        marks[0].chosen("p-ffffffffffffffff");
+      });
+      for (int i = 0; i < 20; i++) {
+        Thread.sleep(25);
+        flush();
+      }
+      assertNull(source[0].plan().state());
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        marks[0].close();
+        pane[0].close();
+        source[0].close();
+      });
+    }
+  }
+
   @Test
   void anUnavailablePlanOffersPlanSelectionAndDetailsInsteadOfRetry(@TempDir Path root)
       throws Exception {

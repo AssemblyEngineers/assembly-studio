@@ -188,10 +188,11 @@ public final class SceneMarks {
 
   /// The plan `id`, or something other than a plan for null, was chosen. Another plan still being
   /// read for the layer is left, which stops the read. One already drawn stays until it is
-  /// replaced.
+  /// replaced, and so does the read while something that is not a plan is chosen, since the preview
+  /// goes on showing the plan.
   public void chosen(String id) {
     var open = planLoad;
-    if (open != null && !open.id.equals(id) && plan.state() == null) clearPlan();
+    if (id != null && open != null && !open.id.equals(id) && plan.state() == null) clearPlan();
   }
 
   /// Draws no plan, as when none is selected.
