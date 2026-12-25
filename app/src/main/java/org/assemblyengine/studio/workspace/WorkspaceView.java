@@ -1556,6 +1556,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     panel.onChanged(() -> stateChanged.run());
     new AnnotationLinks(selection, lsp, this::inspectorMembers, () -> inspector.currentAddress())
         .connect(panel, shapes);
+    editor.onElementRename(panel::renaming);
     panel.onHistory((name, replay) ->
         editor.rememberHistory(
             name, List.of(Annotations.file(Path.of(""))), replay, () -> {}, null));

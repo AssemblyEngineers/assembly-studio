@@ -50,6 +50,13 @@ public final class EditorElementRename {
         Runnable refused);
   }
 
+  /// Hears of each rename, undo and redo on the event thread before it changes a file.
+  @FunctionalInterface
+  public interface Listener {
+    /// @return told when the files are written, with whether they now hold the name `to`
+    Consumer<Boolean> renaming(Path file, String from, String to);
+  }
+
   private final Path site;
   private final LanguageServer lsp;
   private final SessionOperations operations;
@@ -59,6 +66,7 @@ public final class EditorElementRename {
   private final EditorGate gate;
   private final WorkspaceEditing editing;
   private final Writes writes;
+  private Listener listener = (file, from, to) -> written -> {};
   private Opening opening;
   private volatile boolean closed;
 
@@ -81,6 +89,10 @@ public final class EditorElementRename {
     this.gate = gate;
     this.editing = editing;
     this.writes = writes;
+  }
+
+  void onRename(Listener listener) {
+    this.listener = listener;
   }
 
   /// Why no rename can start now, or null.
@@ -289,6 +301,9 @@ public final class EditorElementRename {
     }
     var saved = new HashMap<Path, String>();
     for (var tab : files.all()) saved.put(tab.editor.file(), tab.buffer.savedText());
+    var ended =
+        listener.renaming(
+            binding.declaration().file(), binding.declaration().element().name(), request.name());
     write(
         Direction.RENAME,
         () -> {
@@ -310,6 +325,7 @@ public final class EditorElementRename {
                 binding.source().disk().verify();
               }));
         },
+        ended,
         request.done());
   }
 
@@ -360,9 +376,15 @@ public final class EditorElementRename {
         return;
       }
     }
+    var ended =
+        listener.renaming(
+            rename.file(),
+            redo ? edit.oldName() : edit.newName(),
+            redo ? edit.newName() : edit.oldName());
     write(
         redo ? Direction.REDO : Direction.UNDO,
         () -> new Written(rename, edit.replay(redo, discard, this::requireOpen)),
+        ended,
         problem -> done.accept(problem == null ? null : problem.message()));
   }
 
@@ -373,12 +395,14 @@ public final class EditorElementRename {
 
   private record Result(Written written, Refused failure) {}
 
-  private void write(Direction direction, Write work, Consumer<Refused> done) {
+  private void write(
+      Direction direction, Write work, Consumer<Boolean> ended, Consumer<Refused> done) {
     setWriting(true);
     try {
-      queue.submit(() -> attempt(direction, work), result -> finish(direction, result, done));
+      queue.submit(
+          () -> attempt(direction, work), result -> finish(direction, result, ended, done));
     } catch (RuntimeException failure) {
-      finish(direction, new Result(null, refusal(failure, direction)), done);
+      finish(direction, new Result(null, refusal(failure, direction)), ended, done);
       return;
     }
     gate.changed();
@@ -403,7 +427,8 @@ public final class EditorElementRename {
     }
   }
 
-  private void finish(Direction direction, Result result, Consumer<Refused> done) {
+  private void finish(
+      Direction direction, Result result, Consumer<Boolean> ended, Consumer<Refused> done) {
     if (closed) {
       if (direction == Direction.RENAME) done.accept(result.failure());
       return;
@@ -412,6 +437,7 @@ public final class EditorElementRename {
       if (result.written() != null) publish(direction, result.written());
       else disk.recheck();
     } finally {
+      ended.accept(result.written() != null);
       setWriting(false);
       gate.changed();
       done.accept(result.failure());

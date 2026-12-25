@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.annotations;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -19,12 +20,68 @@ import org.assemblyengine.studio.proposal.Annotations;
 final class NoteLinks {
   static final String REPLACED = "Studio saw it give way to another element of the same name.";
   private final Map<String, LanguageServer.Element> seen = new HashMap<>();
+  private final List<Rename> renames = new ArrayList<>();
+
+  /// A rename whose design, notes and check have not all caught up with each other. A rename saves
+  /// the design before it moves the notes, and the engine checks the design in its own time, so a
+  /// note can be on one name while the settled design still has, or already has, the other.
+  static final class Rename {
+    private final String file;
+    private final String from;
+    private final String to;
+    private String result;
+
+    Rename(String file, String from, String to) {
+      this.file = file;
+      this.from = from;
+      this.to = to;
+    }
+
+    /// The files are written and the notes read again since.
+    void ended(boolean renamed) {
+      result = renamed ? to : from;
+    }
+
+    private boolean over(List<LanguageServer.Element> settled) {
+      return result != null && declared(settled, result);
+    }
+
+    private boolean explains(Annotation note, List<LanguageServer.Element> settled) {
+      var name = note.element().orElseThrow();
+      if (!Annotations.matchesDeclaration(note, name, file) || declared(settled, name))
+        return false;
+      return name.equals(from) && declared(settled, to)
+          || name.equals(to) && declared(settled, from);
+    }
+
+    private boolean declared(List<LanguageServer.Element> settled, String name) {
+      return settled.stream()
+          .anyMatch(element -> element.name().equals(name) && element.path().equals(file));
+    }
+  }
+
+  private boolean betweenNames(Annotation note, Optional<List<LanguageServer.Element>> settled) {
+    return settled
+        .filter(elements -> renames.stream().anyMatch(rename -> rename.explains(note, elements)))
+        .isPresent();
+  }
+
+  void renaming(Rename rename) {
+    renames.add(rename);
+  }
+
+  /// Forgets the renames that the settled design shows the result of, after which a missing element
+  /// is missing again.
+  void settle(Optional<List<LanguageServer.Element>> settled) {
+    settled.ifPresent(elements -> renames.removeIf(rename -> rename.over(elements)));
+  }
 
   /// @param settled the elements of the settled design, or empty while the engine is checking
   NoteLink judge(
       Annotation note, Annotations.Link recorded, Optional<List<LanguageServer.Element>> settled) {
     if (note.element().isEmpty()) return new NoteLink.General();
     if (note.lostAssociation()) return new NoteLink.Missing();
+    if (betweenNames(note, settled)) return new NoteLink.Unsettled();
     var match =
         settled.map(elements ->
             elements.stream()
