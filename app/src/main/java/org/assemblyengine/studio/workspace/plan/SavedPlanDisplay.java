@@ -63,6 +63,9 @@ public final class SavedPlanDisplay {
   private final WorkspaceProblems problems;
   private final Updates updates;
   private boolean closed;
+  // The plan read on its way, and the one that closing the pane stopped.
+  private Runnable reading;
+  private Runnable stopped;
 
   /// @param selection the detail's subject, which this alone changes
   /// @param reads where the chosen plan's or receipt's files are read
@@ -154,9 +157,20 @@ public final class SavedPlanDisplay {
     updates.left();
   }
 
-  /// The Plan pane was closed. A plan it was still reading is left, which stops the read.
+  /// The Plan pane was closed. A plan it was still reading stays chosen, and its read stops until
+  /// the pane is opened again. A plan on show stays.
   public void paneClosed() {
-    if (reads.readingPlan()) leavePlan();
+    if (!reads.readingPlan()) return;
+    reads.clearDetails();
+    stopped = reading;
+  }
+
+  /// The Plan pane was opened again. Reading a plan that another choice has since replaced does
+  /// nothing.
+  public void paneOpened() {
+    var read = stopped;
+    stopped = null;
+    if (read != null) read.run();
   }
 
   public void openReceipt(String id) {
@@ -260,6 +274,8 @@ public final class SavedPlanDisplay {
   private void read(SavedArtifactSelection.Plan plan, Opening opening, Runnable afterSelection) {
     if (closed || !selection.isCurrent(plan)) return;
     problems.clear(READ_PLAN);
+    reading = () -> read(plan, opening, afterSelection);
+    stopped = null;
     var id = plan.id();
     var requestedVersion = standing.freshness().planVersion(id);
     reads.plan(

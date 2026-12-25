@@ -521,22 +521,40 @@ class ArtifactDispatchTest {
   }
 
   @Test
-  void closingThePlanPaneLeavesAPlanStillBeingRead() throws Exception {
+  void closingThePlanPaneStopsAReadThatOpeningItAgainStarts() throws Exception {
     var site = createSite();
     savePlans(site);
     var view = workspace(site);
     try {
       awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> view.selectStoredPlan(BOX));
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the first plan");
       var details = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
         standIns.detail.set(details::add);
-        view.selectStoredPlan(BOX);
-        view.paneClosed("view3d");
-        assertEquals(BOX, view.selectedPlanId(), "another pane");
-        view.paneClosed("plan");
-        assertNull(view.selectedPlanId());
+        view.selectStoredPlan(STAGED);
       });
+      var stale = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        view.paneClosed("view3d");
+        view.paneClosed("plan");
+        stale.run();
+        assertEquals(STAGED, view.selectedPlanId(), "the choice is kept");
+        assertEquals(BOX, view.planPane().selectedPlanId(), "the plan on show stays");
+        assertFalse(PlanTestHooks.readWhole(view.planPane(), STAGED));
+        view.paneOpened("view3d");
+      });
+      assertTrue(details.isEmpty(), "only the Plan pane starts the read again");
+      SwingUtilities.invokeAndWait(() -> view.paneOpened("plan"));
+      var again = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        again.run();
+        assertEquals(STAGED, view.planPane().selectedPlanId());
+        view.paneClosed("plan");
+        view.paneOpened("plan");
+      });
+      assertTrue(details.isEmpty(), "nothing was stopped");
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }

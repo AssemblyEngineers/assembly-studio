@@ -769,6 +769,13 @@ class DockingHostTest {
     SwingUtilities.invokeAndWait(() -> host.closePane("plan"));
     drain();
     SwingUtilities.invokeAndWait(() -> assertEquals(List.of("plan"), closed));
+    var opened = new ArrayList<String>();
+    SwingUtilities.invokeAndWait(() -> {
+      host.onPaneOpened(opened::add);
+      host.showPane("plan");
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertEquals(List.of("plan"), opened));
   }
 
   @Test

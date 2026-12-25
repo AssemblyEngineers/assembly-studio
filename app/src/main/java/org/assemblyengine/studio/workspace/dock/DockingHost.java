@@ -156,6 +156,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private long focusRequest;
   private Runnable arrangementChanged = () -> {};
   private Consumer<String> paneClosed = id -> {};
+  private Consumer<String> paneOpened = id -> {};
   private boolean namingTabs;
 
   /// A host that has claimed the process's docking instance, or null when a live window holds it.
@@ -430,6 +431,9 @@ public final class DockingHost extends StudioPanel implements DockHost {
       });
     } else if (event.getID() == DockingEvent.ID.DOCKED) {
       closed.remove(id);
+      SwingUtilities.invokeLater(() -> {
+        if (!disposed && !released) paneOpened.accept(id);
+      });
     }
   }
 
@@ -749,6 +753,11 @@ public final class DockingHost extends StudioPanel implements DockHost {
   @Override
   public void onPaneClosed(Consumer<String> listener) {
     paneClosed = listener;
+  }
+
+  @Override
+  public void onPaneOpened(Consumer<String> listener) {
+    paneOpened = listener;
   }
 
   /// Notes the pane that holds focus, so an action chosen from a menu or the palette, which takes
