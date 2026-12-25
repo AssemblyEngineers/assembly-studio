@@ -1447,6 +1447,10 @@ public final class EditorPanel extends ToolWindow
     return result.get();
   }
 
+  public void onElementRename(EditorElementRename.Listener listener) {
+    elementRename.onRename(listener);
+  }
+
   public String elementRenameUnavailableReason() {
     return elementRename.unavailableReason();
   }

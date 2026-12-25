@@ -344,6 +344,67 @@ class AnnotationsPanelTest {
     });
   }
 
+  /// A rename saves the design before it moves the notes, so the engine can report the new name
+  /// while the notes still have the old one.
+  @Test
+  void aCheckInTheMiddleOfARenameDoesNotLoseTheNote() throws Exception {
+    var design = new AnnotationDesign();
+    var note = noteOnAwning(design);
+    var shelter = new LanguageServer.Element("shelter", "cells", "core", "a.ae", 0, 0, null);
+    design.duringRename =
+        () -> {
+          edt(() -> {
+            AnnotationsTestHooks.settledDesign(panel, () -> Optional.of(List.of(shelter)));
+            assertEquals("Unsettled", AnnotationsTestHooks.link(panel, note));
+            return null;
+          });
+          // The panel saves what it saw in the order it saw it, so this waits for that.
+          AnnotationsTestHooks.refresh(panel).get(5, TimeUnit.SECONDS);
+          return null;
+        };
+    renameReplacement();
+    var renamed = AnnotationsTestHooks.refresh(panel).get(5, TimeUnit.SECONDS).getFirst();
+    assertKept(note, renamed);
+    assertEquals(Optional.of("shelter"), renamed.element());
+    assertFalse(renamed.lostAssociation());
+    assertEquals("Linked", edt(() -> AnnotationsTestHooks.link(panel, renamed)));
+  }
+
+  /// The engine can also still report the old name when the notes have moved to the new one.
+  @Test
+  void aLateCheckAfterARenameDoesNotLoseTheNoteAndALaterRemovalDoes() throws Exception {
+    var design = new AnnotationDesign();
+    var note = noteOnAwning(design);
+    var settled = new AtomicReference<List<LanguageServer.Element>>();
+    settled.set(List.of(new LanguageServer.Element("awning", "cells", "core", "a.ae", 0, 0, null)));
+    edt(() -> {
+      AnnotationsTestHooks.settledDesign(panel, () -> Optional.of(settled.get()));
+      return null;
+    });
+    renameReplacement();
+    var renamed = AnnotationsTestHooks.refresh(panel).get(5, TimeUnit.SECONDS).getFirst();
+    assertEquals(Optional.of("shelter"), renamed.element());
+    assertEquals("Unsettled", edt(() -> AnnotationsTestHooks.link(panel, renamed)));
+    assertFalse(
+        AnnotationsTestHooks.refresh(panel).get(5, TimeUnit.SECONDS).getFirst().lostAssociation());
+
+    settled.set(
+        List.of(new LanguageServer.Element("shelter", "cells", "core", "a.ae", 0, 0, null)));
+    awaitAnnotation(() ->
+        edtUnchecked(() -> {
+          panel.elementsChanged();
+          return "Linked".equals(AnnotationsTestHooks.link(panel, renamed));
+        }));
+    // Once the design has the new name the rename is over, whatever takes the old name later.
+    settled.set(List.of(new LanguageServer.Element("awning", "cells", "core", "a.ae", 0, 0, null)));
+    awaitAnnotation(() ->
+        edtUnchecked(() -> {
+          panel.elementsChanged();
+          return AnnotationsTestHooks.lost(panel, renamed);
+        }));
+    assertKept(note, renamed);
+  }
+
   @Test
   void aDeletedElementLeavesTheNoteItsTextAndCoordinates() throws Exception {
     var design = new AnnotationDesign();
@@ -452,6 +513,9 @@ class AnnotationsPanelTest {
         new LanguageServer.Element("awning", "cells", "core", "a.ae", 0, 0, null);
     private final LanguageServer server = server();
 
+    /// Runs while the rename looks for references, after it began and before it saves.
+    private volatile Callable<Void> duringRename = () -> null;
+
     DemoSite site() {
       return DemoSiteFixture.localWithFakeLanguage(
           root, server, List.of(Path.of("site.ae"), Path.of("a.ae"), Path.of("b.ae")));
@@ -481,10 +545,12 @@ class AnnotationsPanelTest {
                               new LanguageServer.ElementKey(element.path(), 0, 0, snapshot))
                           : Optional.empty();
                   case "onChange" -> listen((Runnable) args[0]);
-                  case "request" ->
-                      "textDocument/references".equals(args[0])
-                          ? CompletableFuture.completedFuture(List.of(reference(element)))
-                          : InvocationHandler.invokeDefault(proxy, method, args);
+                  case "request" -> {
+                    if (!"textDocument/references".equals(args[0]))
+                      yield InvocationHandler.invokeDefault(proxy, method, args);
+                    duringRename.call();
+                    yield CompletableFuture.completedFuture(List.of(reference(element)));
+                  }
                   default ->
                       method.isDefault()
                           ? InvocationHandler.invokeDefault(proxy, method, args)

@@ -15,6 +15,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -381,6 +382,24 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     refreshButtons();
   }
 
+  /// Hears that an element is about to be renamed in the design and in the notes.
+  ///
+  /// @return told once the files are written, with whether they now hold the new name
+  public Consumer<Boolean> renaming(Path file, String from, String to) {
+    var path = file.toString().replace(file.getFileSystem().getSeparator(), "/");
+    var rename = new NoteLinks.Rename(path, from, to);
+    links.renaming(rename);
+    return renamed -> {
+      if (closed) return;
+      refresh()
+          .whenComplete((read, failure) ->
+              SwingUtilities.invokeLater(() -> {
+                rename.ended(renamed);
+                if (!closed) elementsChanged();
+              }));
+    };
+  }
+
   /// What Studio can say about the element the note was made on.
   NoteLink link(Annotation note) {
     var seen = observed.get(note.id());
@@ -415,6 +434,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     var ids = notes.stream().map(Annotation::id).toList();
     observed.keySet().retainAll(ids);
     links.retain(ids);
+    links.settle(settledDesign.get());
     for (var note : notes) observeLink(note);
     queueLinks();
   }
