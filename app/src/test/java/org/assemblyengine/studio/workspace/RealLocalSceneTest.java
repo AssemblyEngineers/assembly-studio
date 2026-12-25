@@ -14,6 +14,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.RealTerrainFixture;
+import org.assemblyengine.studio.SharedEngine;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /// The local 3D scene against the pinned Engine, on a copy of a site with real terrain.
+@SharedEngine.LargeTerrain
 class RealLocalSceneTest {
   private static final Path RUNTIME = TestEngine.runtime();
   private static final Path AE = RUNTIME.resolve("ae");

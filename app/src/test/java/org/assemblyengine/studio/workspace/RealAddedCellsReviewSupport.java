@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.RealTerrainFixture;
+import org.assemblyengine.studio.SharedEngine;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /// A review of cells an agent added to a site with real terrain. Its tests are in several classes
 /// because each compiles that terrain and Gradle gives a whole class to one process.
+@SharedEngine.LargeTerrain
 abstract class RealAddedCellsReviewSupport {
   static final String REGISTRY = "48098cc59c49d36195f4988719fa7fb487378eb5559c9213c2b2874927a255de";
 

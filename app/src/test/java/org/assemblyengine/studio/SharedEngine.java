@@ -2,6 +2,7 @@ package org.assemblyengine.studio;
 
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
+import java.lang.annotation.Inherited;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
@@ -24,6 +25,14 @@ public final class SharedEngine implements BeforeAllCallback, AfterAllCallback {
   @Retention(RetentionPolicy.RUNTIME)
   public @interface OwnProcess {}
 
+  /// The class compiles a captured region of a real world, which takes gigabytes. Its sessions go
+  /// to the last engine the run names, so that they cannot slow the many small ones.
+  @Documented
+  @Inherited
+  @Target(ElementType.TYPE)
+  @Retention(RetentionPolicy.RUNTIME)
+  public @interface LargeTerrain {}
+
   private static final Path LINKS = Path.of("/tmp/aeh-hosts");
   private static final long PID = ProcessHandle.current().pid();
 
@@ -34,8 +43,15 @@ public final class SharedEngine implements BeforeAllCallback, AfterAllCallback {
     var link = Files.createDirectories(LINKS).resolve(Long.toString(PID));
     // A process with the same number can have left its link behind.
     Files.deleteIfExists(link);
-    if (!context.getRequiredTestClass().isAnnotationPresent(OwnProcess.class))
-      Files.createSymbolicLink(link, Path.of(sockets.get((int) (worker() % sockets.size()))));
+    var test = context.getRequiredTestClass();
+    if (!test.isAnnotationPresent(OwnProcess.class))
+      Files.createSymbolicLink(
+          link, Path.of(socket(sockets, test.isAnnotationPresent(LargeTerrain.class))));
+  }
+
+  private static String socket(List<String> sockets, boolean largeTerrain) {
+    if (largeTerrain || sockets.size() == 1) return sockets.getLast();
+    return sockets.get((int) (worker() % (sockets.size() - 1)));
   }
 
   @Override
