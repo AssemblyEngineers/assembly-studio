@@ -578,7 +578,7 @@ object Folders {
 }
 
 // What a run started, told to a script that ends it all when Gradle goes away without doing so.
-class Leftovers(script: File) : AutoCloseable {
+class Leftovers(private val script: File) : AutoCloseable {
     private val cleaner = if (!File("/bin/sh").canExecute()) null
         else ProcessBuilder("/bin/sh", script.path).redirectErrorStream(true)
             .redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
@@ -590,8 +590,12 @@ class Leftovers(script: File) : AutoCloseable {
 
     fun folder(made: Path) = tell("folder $made")
 
-    /** The disk to detach, or null when it is gone. */
+    /** The disk that has no volume to know it by yet, or null once it has one. */
     fun disk(device: String?) = tell("disk ${device ?: ""}")
+
+    /** The command that removes the memory disk mounted at the folder. */
+    fun removal(folder: Path, device: String?) =
+        arrayOf("/bin/sh", script.resolveSibling("remove-disk.sh").path, folder.toString(), device ?: "")
 
     @Synchronized
     private fun tell(line: String) {
@@ -683,10 +687,11 @@ class SharedEngines(private val runtime: File, work: File, leftovers: Leftovers)
 // A disk in memory for the tests' temporary files on macOS, where forcing a file to the disk takes
 // milliseconds and the tests of saved work do it many thousands of times. It takes only the memory
 // that files fill, and it stands inside the usual temporary folder, where the tests expect to be.
-class MemoryDisk private constructor(private val device: String, val folder: Path, private val leftovers: Leftovers) : AutoCloseable {
+class MemoryDisk private constructor(val folder: Path, private val leftovers: Leftovers) : AutoCloseable {
+    private var unnamed: String? = null
+
     override fun close() {
-        if (run("hdiutil", "detach", device, "-force") != null) leftovers.disk(null)
-        Files.deleteIfExists(folder)
+        run(*leftovers.removal(folder, unnamed))
     }
 
     companion object {
@@ -697,17 +702,15 @@ class MemoryDisk private constructor(private val device: String, val folder: Pat
         fun make(leftovers: Leftovers): MemoryDisk? {
             if (!System.getProperty("os.name").startsWith("Mac")) return null
             val temporary = run("getconf", "DARWIN_USER_TEMP_DIR") ?: return null
+            val folder = Files.createTempDirectory(Path.of(temporary), "studio-tests").also(leftovers::folder)
             val device = run("hdiutil", "attach", "-owners", "on", "-nomount",
-                "ram://${GIGABYTES * SECTORS_IN_A_GIGABYTE}")?.substringBefore(' ') ?: return null
-            leftovers.disk(device)
-            val folder = try {
-                Files.createTempDirectory(Path.of(temporary), "studio-tests")
-            } catch (failure: java.io.IOException) {
-                run("hdiutil", "detach", device, "-force")
-                throw failure
+                "ram://${GIGABYTES * SECTORS_IN_A_GIGABYTE}")?.substringBefore(' ')
+            if (device == null) {
+                Files.delete(folder)
+                return null
             }
-            leftovers.folder(folder)
-            val disk = MemoryDisk(device, folder, leftovers)
+            leftovers.disk(device)
+            val disk = MemoryDisk(folder, leftovers).also { it.unnamed = device }
             var mounted = false
             try {
                 val name = folder.fileName.toString()
@@ -720,6 +723,8 @@ class MemoryDisk private constructor(private val device: String, val folder: Pat
             } finally {
                 if (!mounted) disk.close()
             }
+            disk.unnamed = null
+            leftovers.disk(null)
             return disk.takeIf { mounted }
         }
 

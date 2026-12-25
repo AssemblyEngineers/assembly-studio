@@ -158,9 +158,9 @@ to believe when the two disagree. An installed Engine without a `test-host` fold
 share, and its tests start their own.
 
 A run ends its engines and removes that disk when it is done or cancelled, and also when the Gradle
-daemon is stopped. If the computer's memory still holds a disk afterwards, such as when every
-process was killed at once, `hdiutil info` lists it as a `ram://` image, and
-`hdiutil detach /dev/diskN -force` removes it.
+daemon is stopped. A disk can still be left when every process is killed at once. While no run is
+going, `hdiutil info` lists such a disk as a `ram://` image, and `hdiutil detach /dev/diskN -force`
+removes it.
 
 Run the opt-in workspace responsiveness benchmark separately from `check` in the Studio checkout.
 
