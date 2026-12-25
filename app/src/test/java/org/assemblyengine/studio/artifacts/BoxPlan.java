@@ -154,7 +154,10 @@ public final class BoxPlan {
             + zero
             + "\"},\"model\":\""
             + zero
-            + "\",\"roles\":{\"core:base\":{\"class\":\"body\",\"scoped\":false}}}";
+            + "\",\"roles\":{"
+            // A plan of no cells has no owner to name.
+            + (cells() == 0 ? "" : "\"core:base\":{\"class\":\"body\",\"scoped\":false}")
+            + "}}";
     var manifest = new LinkedHashMap<>(Json.object(Json.parse(identity)));
     var hashed = new TreeMap<>(manifest);
     hashed.remove("info");

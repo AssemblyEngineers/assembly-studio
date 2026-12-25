@@ -558,6 +558,9 @@ class ArtifactDispatchTest {
             named(view.planPane(), "selectedPlanFigures", JComponent.class)
                 .getAccessibleContext()
                 .getAccessibleName());
+        assertTrue(
+            named(view.planPane(), "selectedPlanDetails", JComponent.class).isVisible(),
+            "the counts' note");
         view.run("plan.show-in-preview");
       });
       // The command reads the plan into the preview, which its summary alone does not.
