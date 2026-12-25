@@ -45,7 +45,7 @@ final class LockedModules {
   // answering the callbacks it knows. 2.0.0 also removes the kit format. A module that registers
   // one fails to start and says so, and any other loads.
   private static final List<String> LOADABLE_APIS =
-      List.of("1.6.0", "1.7.0", "1.8.0", SUPPORTED_API);
+      List.of("1.6.0", "1.7.0", "1.8.0", "2.0.0", SUPPORTED_API);
   private static final String ID = "[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*";
   private static final String JAVA_NAME = "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*";
   private static final String LEVEL =
