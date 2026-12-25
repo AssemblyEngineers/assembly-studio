@@ -44,6 +44,10 @@ final class RecordedCells implements RecordReader.Cells {
     return units;
   }
 
+  int size() {
+    return size;
+  }
+
   private int start(int unit) {
     return unit == 0 ? 0 : ends[unit - 1];
   }

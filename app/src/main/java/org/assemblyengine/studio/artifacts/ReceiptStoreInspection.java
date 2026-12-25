@@ -265,8 +265,8 @@ public final class ReceiptStoreInspection {
   private static NavigableMap<String, ReceiptStoreEntry> decodeEntries(
       List<Path> directories, RecordLimits limits) throws IOException, Failure {
     var entries = new TreeMap<String, ReceiptStoreEntry>();
-    // Cells of rolled back Applies, until the rollback after them has been checked against them.
-    var held = new HashMap<String, RecordedCells>();
+    // Cells of rolled back Applies, for the rollback that comes after each of them.
+    var held = new HeldCells(limits.cells());
     int sequence = 0;
     // Check publication and identity in sequence so a later gap cannot hide an earlier fault.
     try (var reads = new ReadAhead(directories, limits)) {
@@ -280,11 +280,37 @@ public final class ReceiptStoreInspection {
           String target = entry.receipt().rollsBack();
           ReceiptStoreRelationships.checkRollback(
               entry, decoded.cells(), entries.get(target), held.remove(target));
-        } else if (decoded.cells() != null) held.put(id, decoded.cells());
+        } else if (decoded.cells() != null) held.keep(id, decoded.cells());
         entries.put(id, entry);
       }
     }
     return entries;
+  }
+
+  /// The cells of Applies that wait for their rollbacks, up to a fixed number of cells in all,
+  /// since Applies rolled back newest first are all waiting at once. An Apply that doesn't fit is
+  /// read again when its rollback comes.
+  static final class HeldCells {
+    private final Map<String, RecordedCells> held = new HashMap<>();
+    private final long most;
+    private long cells;
+
+    HeldCells(long most) {
+      this.most = most;
+    }
+
+    void keep(String id, RecordedCells record) {
+      if (cells + record.size() > most) return;
+      held.put(id, record);
+      cells += record.size();
+    }
+
+    /// The cells held for this record, which are then let go, or null when they are not held.
+    RecordedCells remove(String id) {
+      var record = held.remove(id);
+      if (record != null) cells -= record.size();
+      return record;
+    }
   }
 
   private record Decoded(ReceiptStoreEntry entry, RecordedCells cells) {}

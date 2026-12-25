@@ -9,7 +9,9 @@ import java.util.Locale;
 /// The Engine's contracts limit a transaction's cells and a unit's cells and nothing else here, so
 /// the byte limits are Studio's own, set where a file is past anything the cells can account for.
 ///
-/// @param cells cells of one record's request, the most of one transaction (`R-SYNC-36`)
+/// @param cells cells of one record's request, the most of one transaction (`R-SYNC-36`). A check
+///   of the receipts also holds no more cells than this of the Applies that wait for their
+///   rollbacks.
 /// @param requestBytes bytes of `request.json`: a plan of the most bytes, whose cells say more than
 ///   a request's do, and room for the block masks
 /// @param receiptBytes bytes of `receipt.json`. Its rollback order, supports, skipped cells and

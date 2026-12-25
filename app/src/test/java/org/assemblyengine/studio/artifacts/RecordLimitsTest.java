@@ -3,6 +3,8 @@ package org.assemblyengine.studio.artifacts;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -165,6 +167,62 @@ class RecordLimitsTest {
     var store = ReceiptStoreInspection.inspect(temp);
     assertEquals(ReceiptStoreInspection.Status.MALFORMED, store.status());
     assertEquals("Invalid rollback request", store.reason());
+  }
+
+  @Test
+  void theCellsOfAppliesThatWaitForTheirRollbacksAreHeldUpToATotal() throws Exception {
+    var first = recordedCells(1);
+    var second = recordedCells(2);
+    var held = new ReceiptStoreInspection.HeldCells(CELLS);
+
+    held.keep("first", first);
+    held.keep("second", second);
+
+    assertNull(held.remove("second"));
+    assertSame(first, held.remove("first"));
+    held.keep("second", second);
+    assertSame(second, held.remove("second"));
+  }
+
+  @Test
+  void appliesRolledBackNewestFirstPastTheCellsHeldAreReadAgain() throws IOException {
+    RecordFixtures.apply(temp, 3, CELLS);
+    RecordFixtures.rollback(temp, 4, 3, CELLS);
+    RecordFixtures.rollback(temp, 5, 1, CELLS);
+    var limits = limits(CELLS, DEFAULT.requestBytes(), DEFAULT.entryBytes());
+
+    var store = ReceiptStoreInspection.inspect(temp, limits);
+
+    assertEquals(ReceiptStoreInspection.Status.RECORDED, store.status(), store.reason());
+    assertEquals(Set.of("r-000000000002"), Set.copyOf(store.rollbackCandidates()));
+  }
+
+  @Test
+  void anApplyReadAgainHasToBeTheFileFirstRead() throws Exception {
+    Path rollback = RecordFixtures.rollback(temp, 3, 1, CELLS);
+    var mine = new ReceiptStoreEntry.Kept();
+    var theirs = entry("r-000000000001", new ReceiptStoreEntry.Kept());
+    var reversal = entry(rollback.getFileName().toString(), mine);
+    change(file("request.json"), "\"not_after_tick\":1000", "\"not_after_tick\":1001");
+
+    var refused =
+        assertThrows(
+            ReceiptStoreInspection.Failure.class,
+            () -> ReceiptStoreRelationships.checkRollback(reversal, mine.cells, theirs, null));
+
+    assertEquals("Request fingerprint mismatch", refused.getMessage());
+  }
+
+  private ReceiptStoreEntry entry(String id, ReceiptStoreEntry.Kept cells) throws Exception {
+    var files = ReceiptStoreFiles.entryFiles(temp.resolve("receipts").resolve(id));
+    return ReceiptStoreEntry.decode(id, files, DEFAULT, cells);
+  }
+
+  private RecordedCells recordedCells(int sequence) throws Exception {
+    var cells = new RecordedCells();
+    Path request = temp.resolve("receipts/" + RecordFixtures.id(sequence) + "/request.json");
+    RecordReader.request(request, DEFAULT, cells);
+    return cells;
   }
 
   @Test

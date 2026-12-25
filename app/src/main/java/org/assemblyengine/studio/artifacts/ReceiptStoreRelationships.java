@@ -49,7 +49,8 @@ final class ReceiptStoreRelationships {
   /// read, so only the two receipts are compared then.
   ///
   /// @param mine the rollback's cells, or null when it sends no request or was not read
-  /// @param theirs the Apply's cells when they were kept, or null to read them again
+  /// @param theirs the Apply's cells when they were kept, or null to read them again, which refuses
+  ///   a file that is no longer the one first read
   static void checkRollback(
       ReceiptStoreEntry rollback,
       RecordedCells mine,
