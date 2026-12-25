@@ -162,6 +162,7 @@ final class ReviewPreparation {
         switch (failure.reason()) {
           case LINK -> failure.getMessage();
           case LIMIT -> failure.getMessage() + "\n\n" + LIMIT_LEFT_OUT;
+          case TOO_LARGE_FOR_SERVER -> failure.getMessage();
           case CHANGED ->
               "A file changed while Studio was preparing the review. Review the command again.";
           case INVALID_CONFIGURATION ->

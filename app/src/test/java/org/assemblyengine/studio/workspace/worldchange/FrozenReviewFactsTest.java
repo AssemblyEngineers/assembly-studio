@@ -15,6 +15,7 @@ import java.util.OptionalLong;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.ApplyRequestSize;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.RollbackScope;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -88,6 +89,21 @@ class FrozenReviewFactsTest {
       assertTrue(read.contains("original block states recorded by the rollback"));
       assertTrue(read.contains("Cells left alone have a separate count."));
     });
+  }
+
+  @Test
+  void anApplyCloseToTheMostTheServerTakesSaysSo() {
+    assertEquals("", FrozenReviewFacts.closeToTooLarge(ApplyRequestSize.Result.FITS));
+    assertEquals(
+        "This plan is close to the most the server takes in one request, 64 MB. If the server"
+            + " refuses it, plan it again with --stage.",
+        FrozenReviewFacts.closeToTooLarge(
+            new ApplyRequestSize.Result(ApplyRequestSize.Verdict.CLOSE_IN_BYTES, -1)));
+    assertEquals(
+        "Stage 2 is close to the most the server takes in one request, 64 MB. If the server refuses"
+            + " it, plan it again with a smaller --stage.",
+        FrozenReviewFacts.closeToTooLarge(
+            new ApplyRequestSize.Result(ApplyRequestSize.Verdict.CLOSE_IN_BYTES, 1)));
   }
 
   @Test

@@ -10,6 +10,7 @@ import java.util.OptionalLong;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import org.assemblyengine.studio.artifacts.ApplyRequestSize;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.cli.DryRunScope;
 import org.assemblyengine.studio.cli.MutationReview;
@@ -100,12 +101,24 @@ final class FrozenReviewFacts extends StudioPanel {
   private void addApplyFacts(Rows facts, MutationReview review, Said said, JButton fetch) {
     addSnapshotFacts(facts, said, fetch);
     addNextStage(facts, review);
+    var size = closeToTooLarge(review.requestSize());
+    if (!size.isEmpty()) facts.row("Size", size);
     if (!said.previousApply().isEmpty())
       facts.row(
           "Earlier apply",
           "Applied change " + CommandDefaults.shortId(said.previousApply()) + " holds this plan.");
     else if (!said.rolledBackApply().isEmpty()) facts.row("Earlier apply", said.rolledBackApply());
     facts.row("Roll back", rollback(review.server().sandbox(), review.rollbackBeyondLimits()));
+  }
+
+  /// What the confirmation says of an apply close to the most the server takes, or empty.
+  static String closeToTooLarge(ApplyRequestSize.Result size) {
+    if (size.verdict() != ApplyRequestSize.Verdict.CLOSE_IN_BYTES) return "";
+    boolean staged = size.stage() >= 0;
+    return (staged ? "Stage " + StagePresentation.number(size.stage()) + " is" : "This plan is")
+        + " close to the most the server takes in one request, 64 MB. If the server refuses it,"
+        + " plan it again with "
+        + (staged ? "a smaller --stage." : "--stage.");
   }
 
   /// What the confirmation says of undoing the apply, which promises only what Studio can offer.

@@ -324,6 +324,7 @@ class MutationPanelTest {
     expected.put(
         MutationReview.Failure.INVALID_INPUT,
         "Check the paths, server name, and full plan or applied change ID.");
+    expected.put(MutationReview.Failure.TOO_LARGE_FOR_SERVER, "Engine says too_large_for_server.");
     expected.put(MutationReview.Failure.UNAVAILABLE, general);
     expected.put(MutationReview.Failure.INCOMPLETE_ROLLBACK, general);
     expected.put(MutationReview.Failure.ALREADY_USED, general);

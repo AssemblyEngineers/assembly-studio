@@ -940,6 +940,35 @@ class MutationReviewTest {
   }
 
   @Test
+  void refusesAnApplyTheServerWouldRefuseForItsSize() throws Exception {
+    var fixture = applySite();
+    Path site = fixture[0];
+    copyTree(
+        Path.of("src/test/resources/contracts/plan-directory/staged/.ae/plans"),
+        site.resolve(".ae/plans"));
+    var entries = MutationReview.LIMITS.entries();
+    var records = MutationReview.LIMITS.records();
+    long bytes = MutationReview.LIMITS.bytes();
+
+    var small = new MutationReview.Limits(entries, 128, bytes, records, 100, 2_000_000);
+    var one =
+        assertThrows(MutationReview.ReviewException.class, () -> beyond(fixture, PLAN, small));
+    assertEquals(MutationReview.Failure.TOO_LARGE_FOR_SERVER, one.reason());
+    assertTrue(one.getMessage().contains("this plan is larger"), one.getMessage());
+    assertTrue(one.getMessage().contains("Plan it again with --stage,"), one.getMessage());
+
+    var few = new MutationReview.Limits(entries, 128, bytes, records, 64L << 20, 60);
+    var stage =
+        assertThrows(
+            MutationReview.ReviewException.class, () -> beyond(fixture, "p-e97e74ba688be2ce", few));
+    assertEquals(
+        "The server would refuse this Apply: it takes at most 60 cells in one request, and stage 1"
+            + " of this plan writes or clears more. Plan it again with a smaller --stage, then"
+            + " review the new plan.",
+        stage.getMessage());
+  }
+
+  @Test
   void countsARecordForEachStageOfAStagedApply() throws Exception {
     var fixture = applySite();
     Path site = fixture[0];

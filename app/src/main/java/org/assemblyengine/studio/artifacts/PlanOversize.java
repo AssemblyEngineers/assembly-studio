@@ -81,7 +81,8 @@ final class PlanOversize {
         : PlanInspection.CommandLine.NOTHING;
   }
 
-  private static void read(Path file, PlanLimits limits, String before, String after, Values each)
+  /// Reads the entries of the one list in a plan's file, between the text around it.
+  static void read(Path file, PlanLimits limits, String before, String after, Values each)
       throws IOException {
     if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new PlanJsonStream.Mismatch();
     try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -100,7 +101,7 @@ final class PlanOversize {
   }
 
   /// The bytes of the request cell for this cell of a plan, or zero when the plan sends none.
-  private static long requestBytes(Object value) throws PlanJsonStream.Mismatch {
+  static long requestBytes(Object value) throws PlanJsonStream.Mismatch {
     if (!(value instanceof Map<?, ?> cell)) throw new PlanJsonStream.Mismatch();
     var kind = cell.get("kind");
     if (!"write".equals(kind) && !"clear".equals(kind)) return 0;
@@ -113,7 +114,7 @@ final class PlanOversize {
         .length;
   }
 
-  private interface Values {
+  interface Values {
     void take(Object value) throws IOException;
   }
 

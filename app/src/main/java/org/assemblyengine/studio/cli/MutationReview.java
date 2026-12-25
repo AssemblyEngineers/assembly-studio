@@ -12,10 +12,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.ApplyRequestSize;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
@@ -39,9 +41,16 @@ public final class MutationReview {
   private static final List<String> CONTENT_NAMED =
       List.of(".ae/snapshots", ".ae/manifests", ".ae/registry", ".ae/components", ".ae/libraries");
 
-  /// How much of the site a review may check: files and folders, folder depth and bytes. And how
-  /// many records of applied changes Studio reads.
-  record Limits(int entries, int depth, long bytes, int records) {
+  /// How much of the site a review may check: files and folders, folder depth and bytes. How many
+  /// records of applied changes Studio reads. And the bytes and cells of the largest request the
+  /// server takes.
+  record Limits(
+      int entries, int depth, long bytes, int records, long requestBytes, int requestCells) {
+    Limits(int entries, int depth, long bytes, int records) {
+      this(
+          entries, depth, bytes, records, ApplyRequestSize.MOST_BYTES, ApplyRequestSize.MOST_CELLS);
+    }
+
     Limits(int entries, int depth, long bytes) {
       this(entries, depth, bytes, ReceiptStoreInspection.MAX_RECORDS);
     }
@@ -63,6 +72,8 @@ public final class MutationReview {
     LATER_STAGE,
     INCOMPLETE_ROLLBACK,
     RECONCILIATION_REQUIRED,
+    /// The server would refuse the Apply's request for its size.
+    TOO_LARGE_FOR_SERVER,
     CHANGED,
     ALREADY_USED
   }
@@ -111,6 +122,7 @@ public final class MutationReview {
   private final Limits limits;
   private final RollbackScope scope;
   private final boolean rollbackBeyondLimits;
+  private final ApplyRequestSize.Result requestSize;
   private boolean consumed;
 
   private MutationReview(
@@ -125,8 +137,10 @@ public final class MutationReview {
       Snapshot snapshot,
       Artifacts artifacts,
       Limits limits,
-      boolean rollbackBeyondLimits) {
+      boolean rollbackBeyondLimits,
+      ApplyRequestSize.Result requestSize) {
     this.rollbackBeyondLimits = rollbackBeyondLimits;
+    this.requestSize = requestSize;
     this.engine = engine;
     this.mode = mode;
     this.executable = executable;
@@ -344,6 +358,8 @@ public final class MutationReview {
     var captured = captureFiles(executable, site, config, plan, limits);
     var selected = selectServer(mode, server, captured.configBytes);
     var artifacts = inspectArtifacts(mode, site, artifact);
+    var requestSize =
+        plan == null ? ApplyRequestSize.Result.FITS : fits(site, plan, artifacts.plan(), limits);
     var afterInspection = captureFiles(executable, site, config, plan, limits).snapshot;
     if (!sameSnapshot(captured.snapshot, afterInspection))
       throw new ReviewException(Failure.CHANGED);
@@ -359,7 +375,51 @@ public final class MutationReview {
         captured.snapshot,
         artifacts,
         limits,
-        plan != null && rollbackBeyondLimits(site, plan, artifacts, captured, limits));
+        plan != null && rollbackBeyondLimits(site, plan, artifacts, captured, limits),
+        requestSize);
+  }
+
+  /// An Apply the server is certain to refuse for its size is not offered.
+  private static ApplyRequestSize.Result fits(
+      Path site, String id, MutationArtifactInspection.Plan plan, Limits limits)
+      throws ReviewException {
+    ApplyRequestSize.Result size;
+    try {
+      size =
+          ApplyRequestSize.of(
+              site.resolve(".ae/plans").resolve(id),
+              id,
+              plan.dimension(),
+              plan.cells(),
+              plan.stageUnits(),
+              limits.requestBytes(),
+              limits.requestCells());
+    } catch (IOException | IllegalArgumentException | SecurityException e) {
+      throw new ReviewException(Failure.UNAVAILABLE);
+    }
+    boolean cells = size.verdict() == ApplyRequestSize.Verdict.OVER_CELLS;
+    if (!cells && size.verdict() != ApplyRequestSize.Verdict.OVER_BYTES) return size;
+    boolean staged = size.stage() >= 0;
+    String what =
+        staged ? "stage " + StagePresentation.number(size.stage()) + " of this plan" : "this plan";
+    throw new ReviewException(
+        Failure.TOO_LARGE_FOR_SERVER,
+        "The server would refuse this Apply: it takes at most "
+            + (cells
+                ? String.format(Locale.ROOT, "%,d cells", limits.requestCells())
+                : (limits.requestBytes() >> 20) + " MB")
+            + " in one request, and "
+            + what
+            + (cells ? " writes or clears more." : " is larger.")
+            + " Plan it again with "
+            + (staged ? "a smaller --stage" : "--stage")
+            + ", then review the new plan.");
+  }
+
+  /// Whether the Apply's request, or the largest of its stages', is close to the most the server
+  /// takes, and which stage that is.
+  public ApplyRequestSize.Result requestSize() {
+    return requestSize;
   }
 
   /// Whether the site would be past what Studio checks once this apply is recorded, so that Studio
