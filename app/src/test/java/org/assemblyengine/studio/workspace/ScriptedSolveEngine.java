@@ -10,12 +10,12 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 
 /// Connects a window to a scripted engine, for tests that need a running engine and no solve of its
 /// own. It holds a design with no elements unless a test gives some, agrees with whatever version
-/// of each file the editor last sent, and offers the test extension's solvers. It reports the
-/// findings a test asks it to with `test/publish`. A job it starts never ends, unless a test gave
-/// it a reason to stop with `test/stop` first. A member reply names the element that starts where
-/// the request asks, and `test/members` holds back or refuses the replies for the elements it names
-/// and gives an element a solve state of its own. `test/check` holds back the element lists, which
-/// leaves a design check running.
+/// of each file the editor last sent, and offers the test extension's solvers and one survey,
+/// `ridge`. It reports the findings a test asks it to with `test/publish`. A job it starts never
+/// ends, unless a test gave it a reason to stop with `test/stop` first. A member reply names the
+/// element that starts where the request asks, and `test/members` holds back or refuses the replies
+/// for the elements it names and gives an element a solve state of its own. `test/check` holds back
+/// the element lists, which leaves a design check running.
 final class ScriptedSolveEngine {
   private ScriptedSolveEngine() {}
 
@@ -115,7 +115,8 @@ final class ScriptedSolveEngine {
         elif method == 'ae/job/start':
           r = dict(job='a' * 64, directory='.ae/jobs/' + 'a' * 64 + '/')
         elif method == 'ae/job/list':
-          r = dict(jobs=[dict(component='fixture.test', name='link', kinds=['test_link'])])
+          r = dict(jobs=[dict(component='fixture.test', name='link', kinds=['test_link'])],
+                   surveys=[dict(component='fixture.test', name='ridge', settings=[])])
         elif method == 'ae/tool/list':
           r = dict(tools=[])
         if 'id' in m and (method != 'ae/job/result' or stops):

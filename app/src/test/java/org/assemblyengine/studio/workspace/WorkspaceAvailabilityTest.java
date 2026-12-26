@@ -257,7 +257,7 @@ class WorkspaceAvailabilityTest {
           checkpoint.recover operation.verify view.reveal-selection view.restore-reveal
           view.inspector-follow annotations.frame file.dismiss-move-notice
           element.open-in-editor element.copy-name file.close-other-tabs file.close-tabs-right
-          finding.open-selected finding.copy run.open-result run.copy-command plan.copy-id
+          finding.open-selected finding.copy run.open-result run.copy-command run.show-stop plan.copy-id
           scene.see-through-selection
           """);
 
@@ -364,7 +364,7 @@ class WorkspaceAvailabilityTest {
           review.save-copies
           checkpoint.recover
             annotations.frame file.dismiss-move-notice view.inspector-follow
-          file.close-tabs-right run.open-result
+          file.close-tabs-right run.open-result run.show-stop
           """);
 
   @Test

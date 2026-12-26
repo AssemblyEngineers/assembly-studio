@@ -51,6 +51,7 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EmptyState;
@@ -116,6 +117,11 @@ public final class RunPane extends ToolWindow {
   // Says what happened to the selected run, so the answer does not depend on reading its output.
   private final JLabel outcome = new JLabel();
   private Consumer<LocalCommandRuns.Entry> localResult;
+  private Consumer<JobClient.Stop> showStop;
+  // The places the shown run stopped at, over its report.
+  private final JPanel stopRows = new StudioPanel(new BorderLayout());
+  // Which place the command shows next, since it has no button of its own to say.
+  private int nextStop;
   private final FocusMemory memory = new FocusMemory(body(), this::defaultFocus);
   private final Timer ticker;
   private final Runnable unsubscribe;
@@ -137,6 +143,7 @@ public final class RunPane extends ToolWindow {
   private ActionContext actions;
   private static final String OPEN_RESULT = "run.open-result";
   private static final String COPY_COMMAND = "run.copy-command";
+  private static final String SHOW_STOP = StopRows.ACTION;
   private final JButton next = Buttons.secondary("", Buttons.Height.COMPACT);
   private String nextAction;
   private Runnable unsubscribeActions = () -> {};
@@ -237,7 +244,14 @@ public final class RunPane extends ToolWindow {
     localScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
     StudioTheme.bg(localScroll.getViewport(), "surface-panel");
     result.setOpaque(false);
-    result.add(eventScroll, EVENTS_CARD);
+    var report = new StudioPanel(new BorderLayout());
+    report.setOpaque(false);
+    stopRows.setOpaque(false);
+    stopRows.setBorder(Ui.pad(inset / 2, inset, inset / 2, inset));
+    stopRows.setVisible(false);
+    report.add(stopRows, BorderLayout.NORTH);
+    report.add(eventScroll, BorderLayout.CENTER);
+    result.add(report, EVENTS_CARD);
     var local = new StudioPanel(new BorderLayout());
     local.setOpaque(false);
     localProgress.setBorder(Ui.pad(inset, inset, 0, inset));
@@ -341,6 +355,24 @@ public final class RunPane extends ToolWindow {
         COPY_COMMAND,
         () -> copyCommand(log.selected()),
         () -> commandOf(log.selected()) == null ? "Select a run with a command first." : null);
+    commands.bind(
+        SHOW_STOP,
+        this::showNextStop,
+        () -> stopsOf(log.selected()).isEmpty() ? "The selected run has no stop to show." : null);
+  }
+
+  private List<JobClient.Stop> stopsOf(RunLog.Run run) {
+    return showStop == null || run == null ? List.of() : run.stops();
+  }
+
+  // Goes round the places of the selected run, one each time the command runs.
+  private void showNextStop() {
+    flush();
+    var stops = stopsOf(log.selected());
+    if (stops.isEmpty()) return;
+    int index = nextStop % stops.size();
+    nextStop = index + 1;
+    showStop.accept(stops.get(index));
   }
 
   /// The local run behind `run` when it offers a result to open, or null.
@@ -376,6 +408,7 @@ public final class RunPane extends ToolWindow {
             entry == null ? List.<String>of() : List.of(OPEN_RESULT),
             run.state() == RunLog.State.RUNNING ? List.of("run.cancel") : List.<String>of(),
             commandOf(run) == null ? List.<String>of() : List.of(COPY_COMMAND),
+            stopsOf(run).isEmpty() ? List.<String>of() : List.of(SHOW_STOP),
             List.of("run.clear-finished"));
     return ContextMenus.build(
         "Actions for " + run.title(), new RunCommands(entry), runList, groups);
@@ -476,6 +509,11 @@ public final class RunPane extends ToolWindow {
 
   public void onLocalResult(Consumer<LocalCommandRuns.Entry> action) {
     localResult = action;
+    changed();
+  }
+
+  public void onShowStop(Consumer<JobClient.Stop> action) {
+    showStop = action;
     changed();
   }
 
@@ -639,6 +677,7 @@ public final class RunPane extends ToolWindow {
       // The pane shows the command shortened; the run keeps the exact text, which Copy command
       // copies, and the shown text copies a selection back as exact text.
       detail.setCommand(run == null ? "" : run.command());
+      showStops(run);
     }
     var local = run == null ? null : run.localEntry();
     followProgress(run != null && run.state() == RunLog.State.RUNNING ? local : null);
@@ -654,6 +693,17 @@ public final class RunPane extends ToolWindow {
       return;
     }
     showEvents(run, switched);
+  }
+
+  private void showStops(RunLog.Run run) {
+    nextStop = 0;
+    stopRows.removeAll();
+    var stops = stopsOf(run);
+    stopRows.setVisible(!stops.isEmpty());
+    if (stops.isEmpty()) return;
+    var reasons = stops.stream().map(JobReport::placeName).toList();
+    stopRows.add(new StopRows(reasons, index -> showStop.accept(stops.get(index))));
+    stopRows.revalidate();
   }
 
   private void showOutcome(RunLog.Run run) {

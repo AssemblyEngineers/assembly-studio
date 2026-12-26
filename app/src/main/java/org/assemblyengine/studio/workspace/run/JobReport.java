@@ -83,6 +83,13 @@ public record JobReport(
     return stop.reason() + CELLS + box(stop.box()) + ")";
   }
 
+  /// What tells one place a job stopped at from another: its reason, or its cells when it gives
+  /// none.
+  public static String placeName(JobClient.Stop stop) {
+    var reason = stop.reason().strip();
+    return reason.isEmpty() ? "Cells " + box(stop.box()) : reason;
+  }
+
   public static String stopSummary(String element, JobClient.Stop stop, boolean builderReason) {
     if (!builderReason || stop.reason().isBlank())
       return element.isEmpty()

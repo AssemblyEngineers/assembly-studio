@@ -72,6 +72,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
@@ -1340,6 +1341,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     editor.bindActions(this);
     runPane.attachActions(this);
     runPane.onLocalResult(this::commandResultAction);
+    runPane.onShowStop(this::showSurveyStop);
   }
 
   private SiteTree createSiteTree(WorkspaceToolbar.Mode mode) {
@@ -3583,6 +3585,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::arrangementChanged);
   }
 
+  private void showSurveyStop(JobClient.Stop stop) {
+    if (disposed) return;
+    if (!view3d.isShowing()) dock.revealPreview();
+    returnToDesign();
+    view3d.showSurveyStop(stop.box());
+  }
+
   private void showStopInView(Span span, Span setting) {
     if (span != null && !view3d.isShowing()) dock.revealPreview();
     view3d.showStop(span, setting);
@@ -4767,7 +4776,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     public Jobs.OwnedJob startSurvey(ExtensionJobs jobs, Jobs.SurveyRequest request) {
       var started = jobs.startSurvey(request);
       solves.cancelPending();
+      clearSurveyStop();
       return started;
+    }
+
+    @Override
+    public void clearSurveyStop() {
+      view3d.clearSurveyStop();
     }
 
     @Override
@@ -4814,6 +4829,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         @Override
         public void starting() {
           proposals.solveStarted();
+        }
+
+        @Override
+        public void showStop(JobClient.Stop stop) {
+          showSurveyStop(stop);
         }
 
         @Override

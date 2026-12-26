@@ -102,6 +102,8 @@ public final class RunLog {
     private long endNanos;
     private boolean cancelRequested;
     private boolean outcomeUnknown;
+    // Where a survey stopped, for showing each place in the 3D view.
+    private List<JobClient.Stop> stops = List.of();
 
     private Run(int id, String title, String command, Runnable canceller, boolean recorded) {
       this(id, title, command, canceller, recorded, clock.getAsLong(), null);
@@ -152,6 +154,11 @@ public final class RunLog {
     /// Whether the run replays a recording and executed nothing.
     public boolean recorded() {
       return recorded;
+    }
+
+    /// The places a survey stopped at, or none for another run.
+    public List<JobClient.Stop> stops() {
+      return stops;
     }
 
     /// The kept events, oldest first.
@@ -327,21 +334,27 @@ public final class RunLog {
 
   /// Solver reports are engine results, not a replay or a new CLI invocation.
   public void solverReport(long startedAt, JobReport report, JobClient.Outcome outcome) {
-    jobReport("Solver job ", startedAt, report, outcome);
+    jobReport("Solver job ", startedAt, report, outcome, List.of());
   }
 
-  /// A survey's report, listed as a solve's is.
-  public void surveyReport(long startedAt, JobReport report, JobClient.Outcome outcome) {
-    jobReport("Survey job ", startedAt, report, outcome);
+  /// A survey's report, listed as a solve's is, with the places it stopped at.
+  public void surveyReport(
+      long startedAt, JobReport report, JobClient.Outcome outcome, List<JobClient.Stop> stops) {
+    jobReport("Survey job ", startedAt, report, outcome, stops);
   }
 
   private void jobReport(
-      String title, long startedAt, JobReport report, JobClient.Outcome outcome) {
+      String title,
+      long startedAt,
+      JobReport report,
+      JobClient.Outcome outcome,
+      List<JobClient.Stop> stops) {
     if (disposed) return;
     Run run;
     synchronized (this) {
       run = new Run(nextId++, title + report.shortId(), "", null, false, startedAt, null);
     }
+    run.stops = List.copyOf(stops);
     for (var line : report.lines()) run.add(new Line(null, line));
     if (!report.reason().isEmpty()) run.add(new Line(null, report.reason()));
     addInStartOrder(run);

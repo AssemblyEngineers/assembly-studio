@@ -237,6 +237,7 @@ public final class Actions {
     addKeyedLocal("run.cancel", "Stop selected run", "meta PERIOD", "alt PERIOD");
     addKeyedLocal("run.clear-finished", "Remove finished runs", "alt meta K", "ctrl alt K");
     addLocal("run.open-result", "Open run result");
+    addLocal("run.show-stop", "Show where the survey stopped", "3d view place box");
     addLocal("run.copy-command", "Copy command", "ae command line");
     addKeyedLocal(
         "view.copy-position",

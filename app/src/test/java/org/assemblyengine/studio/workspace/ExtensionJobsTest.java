@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -1464,6 +1466,81 @@ class ExtensionJobsTest {
     });
   }
 
+  // Plant: a stopped survey offers no way to see where, names a place wrongly or shows another.
+  @Test
+  void aStoppedSurveyOffersEachPlaceFromItsNoticeAndKeepsThemWithItsRun() throws Exception {
+    elements.add(placed("east", new LanguageServer.Box(0, 0, 0, 1, 1, 1)));
+    openOnSelection(List.of("east"));
+    var window = askedBy();
+    startSurvey(survey(Jobs.SurveyArea.SELECTION, Map.of("width", "3")));
+    answerSurveyList();
+    await(update -> update.message().equals("Waiting for you to start the survey."));
+    ui(() -> {
+      window.start.run();
+      return null;
+    });
+    channel.next("ae/job/start").answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    var reply = result("stopped", null);
+    reply.put(
+        "report",
+        Map.of(
+            "summary",
+            "Nothing fits.",
+            "stops",
+            List.of(
+                stop("No room under the deck.", List.of(4, 5, 6), List.of(4, 5, 6)),
+                stop("", List.of(7, 5, 6), List.of(9, 8, 6)))));
+    channel.next("ae/job/result").answer(reply);
+
+    await(update -> update.state().equals("stopped"));
+    ui(() -> {
+      var stops = runs.selected().stops();
+      assertEquals(2, stops.size());
+      assertEquals(
+          List.of("No room under the deck.", "Cells 7, 5, 6 to 9, 8, 6"),
+          currentProblem.places().stream().map(Notice.Place::label).toList());
+      var row = ExtensionWorkspace.noticeRow("notice", currentProblem, () -> {});
+      assertEquals(
+          List.of("No room under the deck.", "Cells 7, 5, 6 to 9, 8, 6"),
+          named(row, "stopReason").stream().map(found -> ((JTextArea) found).getText()).toList());
+      var buttons = named(row, "stopShow");
+      assertEquals(2, buttons.size());
+      ((AbstractButton) buttons.getLast()).doClick(0);
+      ((AbstractButton) buttons.getFirst()).doClick(0);
+      assertEquals(List.of(stops.getLast(), stops.getFirst()), window.shownStops);
+
+      // One place needs no reason beside its button.
+      var one =
+          new Notice(
+              "The survey stopped.",
+              null,
+              null,
+              null,
+              true,
+              null,
+              currentProblem.places().subList(0, 1));
+      var single = ExtensionWorkspace.noticeRow("notice", one, null);
+      assertEquals(List.of(), named(single, "stopReason"));
+      var show = (AbstractButton) named(single, "stopShow").getFirst();
+      assertEquals("Show", show.getText());
+      assertEquals(
+          "No room under the deck.", show.getAccessibleContext().getAccessibleDescription());
+      return null;
+    });
+  }
+
+  private static Map<String, Object> stop(String reason, List<Integer> min, List<Integer> max) {
+    return Map.of("reason", reason, "box", Map.of("min", min, "max", max));
+  }
+
+  private static List<Component> named(Component root, String name) {
+    var found = new ArrayList<Component>();
+    if (name.equals(root.getName())) found.add(root);
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) found.addAll(named(child, name));
+    return found;
+  }
+
   @Test
   void aDrawingThatCannotOpenFailsTheSurveyWithWhy() throws Exception {
     open(new JobClient(channel));
@@ -1960,10 +2037,16 @@ class ExtensionJobsTest {
     Consumer<Jobs.Box> drawn;
     Runnable abandoned;
     ExtensionJobs.Survey survey;
+    final List<JobClient.Stop> shownStops = new ArrayList<>();
     Supplier<ExtensionJobs.Survey> read;
     BooleanSupplier typedSinceAsked;
     int keys;
     int takenDown;
+
+    @Override
+    public void showStop(JobClient.Stop stop) {
+      shownStops.add(stop);
+    }
 
     @Override
     public Runnable askSurvey(

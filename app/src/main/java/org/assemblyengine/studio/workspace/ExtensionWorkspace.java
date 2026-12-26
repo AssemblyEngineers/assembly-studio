@@ -58,6 +58,7 @@ import org.assemblyengine.studio.workspace.extension.WorkspaceSolverCatalog;
 import org.assemblyengine.studio.workspace.inspector.DesignMessagePanel;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.ReportedStop;
+import org.assemblyengine.studio.workspace.run.StopRows;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Keeps extension navigation on the same selection and camera as the workspace's built-in UI.
@@ -88,6 +89,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   private final Runnable unsubscribe;
   private List<JComponent> loadNotices = List.of();
   private final Map<String, JComponent> jobNotices = new LinkedHashMap<>();
+  // The extensions whose notice can show places in the 3D view, which goes with the notice.
+  private final Set<String> placesNoticed = new HashSet<>();
 
   /// The components whose solve notice says to answer the waiting solve first.
   private final Set<String> toldToWait = new HashSet<>();
@@ -416,8 +419,14 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   }
 
   private void jobNotice(String component, Notice problem) {
+    if (placesNoticed.remove(component)) host.clearSurveyStop();
     if (problem == null) jobNotices.remove(component);
-    else jobNotices.put(component, noticeRow("extensionSolveNotice", problem));
+    else {
+      boolean places = !problem.places().isEmpty();
+      if (places) placesNoticed.add(component);
+      Runnable close = places ? () -> jobNotice(component, null) : null;
+      jobNotices.put(component, hostedRow("extensionSolveNotice", problem, close));
+    }
     if (problem != null && problem.message().equals(ExtensionJobs.SOLVE_WAITING))
       toldToWait.add(component);
     else toldToWait.remove(component);
@@ -440,9 +449,14 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   }
 
   private JComponent noticeRow(String name, Notice problem) {
+    return hostedRow(name, problem, null);
+  }
+
+  /// A notice whose action runs the window's command, with a Close button when `close` is given.
+  private JComponent hostedRow(String name, Notice problem, Runnable close) {
     String id = problem.actionId();
     if (id == null || host.commands().unavailableReason(id) != null)
-      return noticeRow(name, problem, null);
+      return noticeRow(name, problem, null, close);
     long generation = language.connectionGeneration();
     return noticeRow(
         name,
@@ -453,7 +467,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
                   && generation != language.connectionGeneration())) return;
           if (problem.action() != null) problem.action().run();
           if (problem.action() == null || id.equals("view.runs")) host.commands().run(id);
-        });
+        },
+        close);
   }
 
   private static String recoveryLabel(Notice problem) {
@@ -466,6 +481,11 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   }
 
   static JComponent noticeRow(String name, Notice problem, Runnable recovery) {
+    return noticeRow(name, problem, recovery, null);
+  }
+
+  private static JComponent noticeRow(
+      String name, Notice problem, Runnable recovery, Runnable close) {
     int gap = StudioTheme.px("space-4");
     var headline =
         Prose.small(problem.message(), problem.warning() ? "warning-text" : "text-primary");
@@ -473,14 +493,24 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     var row = Ui.column(gap, headline);
     if (!problem.warning()) StudioTheme.bg(row, "surface-panel");
     row.setBorder(Ui.pad(gap, StudioTheme.px("space-12"), gap, StudioTheme.px("space-12")));
-    String id = problem.actionId();
-    if (recovery != null) {
-      var button = Buttons.secondary(recoveryLabel(problem), Buttons.Height.COMPACT);
-      button.setName(name + "Action");
-      button.putClientProperty("studio.actionId", id);
-      button.setActionCommand(id);
-      button.addActionListener(event -> recovery.run());
-      var actions = Ui.row(gap, button);
+    var places = problem.places();
+    if (!places.isEmpty()) {
+      row.add(Box.createVerticalStrut(gap));
+      row.add(
+          new StopRows(
+              places.stream().map(Notice.Place::label).toList(),
+              index -> places.get(index).show().run()));
+    }
+    var buttons = new ArrayList<Component>();
+    if (recovery != null) buttons.add(recoveryButton(name, problem, recovery));
+    if (close != null) {
+      var button = Buttons.secondary("Close", Buttons.Height.COMPACT);
+      button.setName(name + "Close");
+      button.addActionListener(event -> close.run());
+      buttons.add(button);
+    }
+    if (!buttons.isEmpty()) {
+      var actions = Ui.row(gap, buttons.toArray(Component[]::new));
       actions.setAlignmentX(Component.LEFT_ALIGNMENT);
       row.add(Box.createVerticalStrut(gap));
       row.add(actions);
@@ -490,6 +520,16 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       row.add(ProblemDetails.disclosure(name + "Details", problem.details()));
     }
     return row;
+  }
+
+  private static Component recoveryButton(String name, Notice problem, Runnable recovery) {
+    String id = problem.actionId();
+    var button = Buttons.secondary(recoveryLabel(problem), Buttons.Height.COMPACT);
+    button.setName(name + "Action");
+    button.putClientProperty("studio.actionId", id);
+    button.setActionCommand(id);
+    button.addActionListener(event -> recovery.run());
+    return button;
   }
 
   /// The site's checkpoints have opened. Recovery can move the lock file, so the session starts

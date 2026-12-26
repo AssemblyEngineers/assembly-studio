@@ -2,6 +2,7 @@ package org.assemblyengine.studio.extensions;
 
 import java.awt.BorderLayout;
 import java.awt.Graphics;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,13 +30,32 @@ public final class ExtensionCalls {
   private static boolean eventQueueInstalled;
 
   /// @param actionLabel what the action's button says, or null for what the action is named
+  /// @param places what the notice can show in the 3D view, in order
   public record Notice(
       String message,
       String details,
       String actionId,
       Runnable action,
       boolean warning,
-      String actionLabel) {
+      String actionLabel,
+      List<Place> places) {
+    /// @param label why the place is named, beside its button when there are several
+    public record Place(String label, Runnable show) {}
+
+    public Notice {
+      places = List.copyOf(places);
+    }
+
+    public Notice(
+        String message,
+        String details,
+        String actionId,
+        Runnable action,
+        boolean warning,
+        String actionLabel) {
+      this(message, details, actionId, action, warning, actionLabel, List.of());
+    }
+
     public Notice(
         String message, String details, String actionId, Runnable action, boolean warning) {
       this(message, details, actionId, action, warning, null);

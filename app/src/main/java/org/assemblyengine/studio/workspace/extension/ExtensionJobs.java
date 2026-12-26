@@ -170,6 +170,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
 
     /// Asks for Studio's solve of everything out of date, or returns why it can't start.
     Optional<String> solveOutOfDate();
+
+    /// Shows in the 3D view a place a survey stopped at. A window with no view shows nothing.
+    default void showStop(JobClient.Stop stop) {}
   }
 
   public ExtensionJobs(
@@ -1446,7 +1449,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
               : JobReport.ofSurvey(result, Instant.now());
       boolean preview = retainResultForReview(result);
       String message = resultMessage(result, preview);
-      if (!released) recordRun(report, result.outcome());
+      if (!released) recordRun(report, result);
       boolean reportAvailable = showResultReport(result, report, message, preview);
       finish(
           new Update(report.outcome(), message, 1, Optional.of(asReport(result.report()))),
@@ -1510,9 +1513,17 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       };
     }
 
-    private void recordRun(JobReport report, JobClient.Outcome outcome) {
-      if (survey == null) runs.solverReport(startedAt, report, outcome);
-      else runs.surveyReport(startedAt, report, outcome);
+    private void recordRun(JobReport report, JobClient.Result result) {
+      if (survey == null) runs.solverReport(startedAt, report, result.outcome());
+      else runs.surveyReport(startedAt, report, result.outcome(), result.report().stops());
+    }
+
+    // The places a survey stopped at, which the notice and the run can show.
+    private List<Notice.Place> places(JobClient.Result result) {
+      if (survey == null) return List.of();
+      return result.report().stops().stream()
+          .map(stop -> new Notice.Place(JobReport.placeName(stop), () -> window.showStop(stop)))
+          .toList();
     }
 
     private boolean showResultReport(
@@ -1540,7 +1551,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                 "view.runs",
                 () -> runs.select(run),
                 true,
-                survey == null ? null : "Open survey report"));
+                survey == null ? null : "Open survey report",
+                places(result)));
       }
       return reportAvailable;
     }

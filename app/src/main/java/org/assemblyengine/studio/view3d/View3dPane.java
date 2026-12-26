@@ -567,12 +567,49 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Shows a stop with the setting it names, framed together; `setting` is null when it names none.
   public void showStop(Span span, Span setting) {
+    if (span != null) clearSurveyStop();
     shownStop = span;
     if (span != null && (mode == ViewMode.RENDER || mode == ViewMode.PROFILE))
       setMode(ViewMode.SCENE);
     slices.showStop(span, setting, mode == ViewMode.PLAN || mode == ViewMode.ELEVATION);
     if (span != null && mode == ViewMode.SCENE) frameSelection(SlicePane.stopFrame(span, setting));
     repaint();
+  }
+
+  private Registration surveyStop;
+
+  /// Frames a place a survey stopped at and outlines its cells, until another stop is shown or
+  /// [#clearSurveyStop] is called.
+  public void showSurveyStop(Span span) {
+    clearSurveyStop();
+    setMode(ViewMode.SCENE);
+    var min = span.min();
+    var max = span.max();
+    var outline =
+        new Viewport.Outline(
+            new Workspace.Point(min.x(), min.y(), min.z()),
+            // A box's far corner is past its last cell, so one cell has an outline too.
+            new Workspace.Point(max.x() + 1.0, max.y() + 1.0, max.z() + 1.0),
+            "cad-conflict",
+            "stroke-selection",
+            Viewport.LineStyle.SOLID);
+    var legend = new Viewport.LegendEntry("Survey stop", "cad-conflict");
+    surveyStop =
+        extensionOverlays.register(
+            "survey-stop", new Viewport.Overlay(List.of(outline), List.of(legend), ""));
+    frameFinding(SlicePane.stopExtent(span));
+  }
+
+  /// Takes the outline of a survey's stop away, if one is up.
+  public void clearSurveyStop() {
+    if (surveyStop == null) return;
+    surveyStop.close();
+    surveyStop = null;
+  }
+
+  /// The outline of a survey's stop, or null, for tests.
+  public Viewport.Overlay surveyStopForTest() {
+    return extensionOverlays.snapshot("survey-stop");
   }
 
   public void showPreviewProgress(TileStreamer.PreviewProgress progress) {

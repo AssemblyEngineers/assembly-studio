@@ -60,6 +60,9 @@ interface ExtensionHost {
   /// Starts an extension's survey, which supersedes them as a solve does.
   Jobs.OwnedJob startSurvey(ExtensionJobs jobs, Jobs.SurveyRequest request);
 
+  /// Stops showing where a survey stopped, if the view shows one.
+  void clearSurveyStop();
+
   /// What shows an extension's solve before it starts, and starts the window's own.
   ExtensionJobs.Window solveWindow();
 
