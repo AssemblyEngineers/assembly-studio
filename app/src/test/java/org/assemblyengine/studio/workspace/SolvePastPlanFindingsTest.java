@@ -26,6 +26,7 @@ import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -93,7 +94,7 @@ class SolvePastPlanFindingsTest {
       return null;
     });
     SolvePreviewSteps.start(view);
-    until("the solve to start", () -> notices().contains("Solving"));
+    until("the solve to start", () -> shown(view, "extensionSolveNotice").contains("Solving"));
   }
 
   @ParameterizedTest
@@ -128,6 +129,47 @@ class SolvePastPlanFindingsTest {
 
     assertTrue(edt(() -> solve().isEnabled()));
     assertEquals(before, edt(() -> solve().getToolTipText()));
+  }
+
+  /// A solve now starts beside an error of the plan. When it stops, the message is the stop's, as
+  /// with no finding, until an error that refuses a solve or an edit of the source.
+  @Test
+  void aStopOfASolveStartedBesideAPlanFindingIsTheMessage() throws Exception {
+    open(CURRENT);
+    publish("piece.ae", "AE5004");
+    counted("1 error");
+    until("the finding", () -> message().contains("Refused."));
+    var reason = "No room for the post.";
+    engine.request("test/stop", Map.of("reason", reason)).get(10, TimeUnit.SECONDS);
+    edt(() -> {
+      solve().doClick(0);
+      return null;
+    });
+    SolvePreviewSteps.start(view);
+
+    until("the stop", () -> message().contains("could not be solved"));
+    FakeDesignEngine.settle();
+    assertNull(edt(() -> view.unavailableReason("solve.show-in-view")));
+    // Read from the Inspector's own message, which an unshown window keeps hidden as a whole.
+    var details =
+        edt(() -> {
+          view.run("design.message-details");
+          return shown(named(view, "inspectorElementMessage"), "designMessage");
+        });
+    assertTrue(details.contains(reason), details);
+
+    // AE4162 judges the finished plan too and refuses a solve all the same.
+    publish("piece.ae", "AE4162");
+    until("the error that refuses a solve", () -> message().contains("Refused."));
+
+    publish("piece.ae", "AE5004");
+    until("the stop again", () -> message().contains("could not be solved"));
+    edt(() -> {
+      view.editorPanel().selectedEditor().area().insert("\n", 0);
+      return null;
+    });
+    publish("piece.ae", "AE5004");
+    until("the plan's finding over the earlier stop", () -> message().contains("Refused."));
   }
 
   /// Opens the window on the element `a`, selected, with a module that offers to solve it.
@@ -207,6 +249,11 @@ class SolvePastPlanFindingsTest {
     FakeDesignEngine.settle();
   }
 
+  /// The text of the Inspector's message, or empty. Call it on the event thread.
+  private String message() {
+    return named(view, "designMessageText") instanceof JTextComponent text ? text.getText() : "";
+  }
+
   private String counts() {
     return named(view, "findingCounts") instanceof JLabel label ? label.getText() : "";
   }
@@ -216,20 +263,20 @@ class SolvePastPlanFindingsTest {
     return (JButton) named(view, "workspaceSolve");
   }
 
-  /// What the module notices on show say, or empty.
-  private String notices() {
+  /// What the visible parts named `name` under `from` say, or empty.
+  private static String shown(Component from, String name) {
     var texts = new StringBuilder();
-    collect(view, false, texts);
+    collect(from, name, false, texts);
     return texts.toString();
   }
 
-  private static void collect(Component root, boolean inNotice, StringBuilder texts) {
+  private static void collect(Component root, String name, boolean inside, StringBuilder texts) {
     if (!root.isVisible()) return;
-    boolean notice = inNotice || "extensionSolveNotice".equals(root.getName());
-    if (notice && root instanceof JTextComponent text) texts.append(text.getText()).append(' ');
-    if (notice && root instanceof JLabel label) texts.append(label.getText()).append(' ');
+    boolean within = inside || name.equals(root.getName());
+    if (within && root instanceof JTextComponent text) texts.append(text.getText()).append(' ');
+    if (within && root instanceof JLabel label) texts.append(label.getText()).append(' ');
     if (root instanceof Container container)
-      for (var child : container.getComponents()) collect(child, notice, texts);
+      for (var child : container.getComponents()) collect(child, name, within, texts);
   }
 
   private void until(String what, Callable<Boolean> condition) throws Exception {
@@ -237,7 +284,13 @@ class SolvePastPlanFindingsTest {
     while (!edt(condition)) {
       assertTrue(
           System.nanoTime() < deadline,
-          () -> "Timed out waiting for " + what + ". Findings " + engine.diagnostics());
+          () ->
+              "Timed out waiting for "
+                  + what
+                  + ". Message "
+                  + message()
+                  + ". Findings "
+                  + engine.diagnostics());
       Thread.sleep(10);
     }
   }

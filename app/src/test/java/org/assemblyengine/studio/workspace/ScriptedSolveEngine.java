@@ -11,7 +11,8 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 /// Connects a window to a scripted engine, for tests that need a running engine and no solve of its
 /// own. It holds a design with no elements unless a test gives some, agrees with whatever version
 /// of each file the editor last sent, and offers the test extension's solvers. It reports the
-/// findings a test asks it to with `test/publish`. A job it starts never ends.
+/// findings a test asks it to with `test/publish`. A job it starts never ends, unless a test gave
+/// it a reason to stop with `test/stop` first.
 final class ScriptedSolveEngine {
   private ScriptedSolveEngine() {}
 
@@ -37,6 +38,7 @@ final class ScriptedSolveEngine {
       import json, sys
 
       docs = {}
+      stops = []
       while True:
         size = None
         while (line := sys.stdin.buffer.readline()).strip():
@@ -68,13 +70,19 @@ final class ScriptedSolveEngine {
           note = json.dumps(dict(jsonrpc='2.0', method='textDocument/publishDiagnostics',
                                  params=p)).encode()
           sys.stdout.buffer.write(b'Content-Length: %d\\r\\n\\r\\n' % len(note) + note)
+        elif method == 'test/stop':
+          box = dict(min=[0, 0, 0], max=[1, 1, 1])
+          stops = [dict(reason=p['reason'], box=box)]
+        elif method == 'ae/job/result' and stops:
+          r = dict(job='a' * 64, outcome='stopped', files=[], edit=None,
+                   report=dict(summary=stops[0]['reason'], stops=stops))
         elif method == 'ae/job/start':
           r = dict(job='a' * 64, directory='.ae/jobs/' + 'a' * 64 + '/')
         elif method == 'ae/job/list':
           r = dict(jobs=[dict(component='fixture.test', name='link', kinds=['test_link'])])
         elif method == 'ae/tool/list':
           r = dict(tools=[])
-        if 'id' in m and method != 'ae/job/result':
+        if 'id' in m and (method != 'ae/job/result' or stops):
           body = json.dumps(dict(jsonrpc='2.0', id=m['id'], result=r)).encode()
           sys.stdout.buffer.write(b'Content-Length: %d\\r\\n\\r\\n' % len(body) + body)
           sys.stdout.buffer.flush()

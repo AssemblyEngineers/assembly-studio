@@ -164,7 +164,7 @@ public final class DesignMessages {
 
   private record AddressedMessage(DesignAddress address, Object source) {}
 
-  private record ElementFindings(Diagnostic error, Diagnostic warning) {}
+  private record ElementFindings(Diagnostic error, Diagnostic planError, Diagnostic warning) {}
 
   /// Keeps transient feedback ahead of findings for the current selection.
   public void refresh() {
@@ -230,42 +230,52 @@ public final class DesignMessages {
     return false;
   }
 
-  /// A design error takes precedence over a solver stop, then a warning or a quiet outcome.
+  /// In order: an error that refuses a solve, a stop of the current source, an error that stops
+  /// only the plan, a stop from an earlier source, a warning, a quiet outcome. A solve starts
+  /// beside an error of the plan, and when it stops, this message is where the reason is read.
   private boolean publishElementFeedback(Element element, DeclarationAttribution attribution) {
     var findings = elementFindings(element, attribution);
-    if (findings.error() != null) {
-      inspector.stateNote(null);
-      publishFinding(findings.error(), element);
-      return true;
-    }
-    if (publishSelectedStop(element.name(), members(element.name()))) return true;
-    if (findings.warning() != null) {
-      inspector.stateNote(null);
-      publishFinding(findings.warning(), element);
-      return true;
-    }
-    return publishSnapshotOutcome(element, attribution);
+    var reported = stops.apply(element.name());
+    var current = reported.stream().filter(stop -> !stop.earlierDesign()).toList();
+    return publishElementFinding(findings.error(), element)
+        || publishSelectedStop(element.name(), current)
+        || publishElementFinding(findings.planError(), element)
+        || publishSelectedStop(element.name(), reported)
+        || publishElementFinding(findings.warning(), element)
+        || publishSnapshotOutcome(element, attribution);
+  }
+
+  private boolean publishElementFinding(Diagnostic diagnostic, Element element) {
+    if (diagnostic == null) return false;
+    inspector.stateNote(null);
+    publishFinding(diagnostic, element);
+    return true;
   }
 
   /// A finding in the selection strip takes precedence within each severity.
   private ElementFindings elementFindings(Element element, DeclarationAttribution attribution) {
     Diagnostic warning = null;
     Diagnostic error = null;
+    Diagnostic planError = null;
     for (var diagnostic : lsp.diagnostics()) {
       if (SolveStanding.of(diagnostic).needed() || !attribution.attributesTo(element, diagnostic))
         continue;
-      if (diagnostic.error()) {
-        if (error == null || inSelectionStrip(address(element, diagnostic))) error = diagnostic;
-      } else if (warning == null || inSelectionStrip(address(element, diagnostic)))
-        warning = diagnostic;
+      if (!diagnostic.error()) {
+        if (warning == null || inSelectionStrip(address(element, diagnostic))) warning = diagnostic;
+      } else if (SolveStanding.stopsOnlyThePlan(diagnostic)) {
+        if (planError == null || inSelectionStrip(address(element, diagnostic)))
+          planError = diagnostic;
+      } else if (error == null || inSelectionStrip(address(element, diagnostic))) {
+        error = diagnostic;
+      }
     }
-    return new ElementFindings(error, warning);
+    return new ElementFindings(error, planError, warning);
   }
 
   /// Uses the first stop in the selection strip, or the first reported stop if none is there.
-  private boolean publishSelectedStop(String element, Members members) {
-    var reported = stops.apply(element);
+  private boolean publishSelectedStop(String element, List<ReportedStop> reported) {
     if (reported.isEmpty()) return false;
+    var members = members(element);
     var stop = reported.getFirst();
     var address = stopAddress(element, members, stop.value());
     for (var candidate : reported) {
