@@ -3,19 +3,30 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 
 /// Connects a window to a scripted engine, for tests that need a running engine and no solve of its
-/// own. It holds a design with no elements, agrees with whatever version of each file the editor
-/// last sent, and offers the test extension's solvers. A job it starts never ends.
+/// own. It holds a design with no elements unless a test gives some, agrees with whatever version
+/// of each file the editor last sent, and offers the test extension's solvers. It reports the
+/// findings a test asks it to with `test/publish`. A job it starts never ends.
 final class ScriptedSolveEngine {
   private ScriptedSolveEngine() {}
 
   static void connect(LanguageServer lsp, Path site, Path scripts) throws Exception {
+    connect(lsp, site, scripts, "[]", "{\"members\": [], \"solved\": {\"solution\": \"absent\"}}");
+  }
+
+  /// @param elements the `ae/elements` rows, as JSON
+  /// @param reply the `members` and `solved` of an element's member reply, as a JSON object
+  static void connect(LanguageServer lsp, Path site, Path scripts, String elements, String reply)
+      throws Exception {
     var script = scripts.resolve("scripted-solve-engine.py");
-    Files.writeString(script, SCRIPT);
+    Files.writeString(
+        script,
+        SCRIPT.replace("@ELEMENTS@", Json.encode(elements)).replace("@REPLY@", Json.encode(reply)));
     var session = (LanguageServerSession) lsp;
     session.connect(List.of("python3", script.toString()), site);
     EngineWaits.awaitReady(session);
@@ -46,11 +57,17 @@ final class ScriptedSolveEngine {
         elif method == 'ae/setContext':
           r = dict(generation=1, snapshot=None, registry=None)
         elif method == 'ae/elements':
-          r = dict(elements=[], versions=docs, stale=False, snapshot='1' * 64)
+          r = dict(elements=json.loads(@ELEMENTS@), versions=docs, stale=False, snapshot='1' * 64)
         elif method == 'ae/workspace/members':
           element = dict(kind='test_link', component='fixture.test', name='a')
           r = dict(compile=1, snapshot='1' * 64, versions=docs, stale=False, element=element,
-                   members=[], solved=dict(solution='absent'))
+                   **json.loads(@REPLY@))
+        elif method == 'test/publish':
+          name = p['uri'].rsplit('/', 1)[1]
+          if name in docs: p['version'] = docs[name]
+          note = json.dumps(dict(jsonrpc='2.0', method='textDocument/publishDiagnostics',
+                                 params=p)).encode()
+          sys.stdout.buffer.write(b'Content-Length: %d\\r\\n\\r\\n' % len(note) + note)
         elif method == 'ae/job/start':
           r = dict(job='a' * 64, directory='.ae/jobs/' + 'a' * 64 + '/')
         elif method == 'ae/job/list':

@@ -60,6 +60,36 @@ class KitSaveNoticeTest {
     assertEquals(1, solved);
   }
 
+  // Plant: any error of the design holds the notice back, one that stops only the plan included.
+  @Test
+  void anErrorThatStopsOnlyThePlanKeepsTheNoticeAndItsSolveAll() throws Exception {
+    save("wall");
+
+    edt(() -> {
+      engine.failed(2, "panels.ae", "AE5004", "north", "south");
+      notice.languageChanged();
+      return null;
+    });
+    FakeDesignEngine.settle();
+
+    assertEquals("Saved wall.aekit · 2 elements to solve", message());
+    assertEquals("Solve all", edt(() -> status.actionLabel("solve.out-of-date")));
+  }
+
+  @Test
+  void anErrorThatRefusesASolveKeepsTheNoticeBack() throws Exception {
+    save("wall");
+
+    edt(() -> {
+      engine.failed(2, "panels.ae", "AE1001", "north", "south");
+      notice.languageChanged();
+      return null;
+    });
+    FakeDesignEngine.settle();
+
+    assertEquals("", message());
+  }
+
   @Test
   void oneElementIsSaidInTheSingular() throws Exception {
     paintAndSave("floor", "yard");

@@ -70,7 +70,7 @@ final class KitSaveNotice {
         new KitSaveComparison.Answer(
             connection,
             compile.getAsLong(),
-            lsp.diagnostics().stream().anyMatch(SolveStanding::designError),
+            lsp.diagnostics().stream().anyMatch(SolveStanding::refusesSolve),
             unsavedKit.getAsBoolean(),
             stale());
     saves.answered(answer).ifPresent(this::ask);

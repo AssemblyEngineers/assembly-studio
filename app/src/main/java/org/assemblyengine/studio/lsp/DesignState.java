@@ -42,8 +42,8 @@ public final class DesignState {
     HIDDEN
   }
 
-  /// The solve standing, which is one thing for a design. A source that does not compile outranks
-  /// every other standing, because nothing can be solved until it does.
+  /// The solve standing, which is one thing for a design. An error that refuses a solve outranks
+  /// every other standing, because nothing can be solved until it is fixed.
   public enum Standing {
     BROKEN_SOURCE,
     NEVER_SOLVED,
@@ -60,11 +60,14 @@ public final class DesignState {
   }
 
   /// The raw facts. `needSolve` counts what the engine says still has to be solved, and
-  /// `changedSinceSolve` says some of it was solved once and has been edited since.
+  /// `changedSinceSolve` says some of it was solved once and has been edited since. `planErrors`
+  /// counts those of the `errors` that judge only the finished plan, and `blockingFile` is the file
+  /// of an error that refuses a solve.
   public record Facts(
       Engine engine,
       int shapes,
       int errors,
+      int planErrors,
       int warnings,
       int needSolve,
       boolean changedSinceSolve,
@@ -78,6 +81,11 @@ public final class DesignState {
       stop = stop == null ? Optional.empty() : stop;
     }
 
+    /// Whether an error keeps a solve from starting, see [SolveStanding#refusesSolve].
+    public boolean refusesSolve() {
+      return errors > planErrors;
+    }
+
     /// Says whether the preview has drawing tools beside it. They come from extensions, so a site
     /// with none has only the Select tool there and nothing to draw with.
     public Facts withDrawingTools(boolean offered) {
@@ -85,6 +93,7 @@ public final class DesignState {
           engine,
           shapes,
           errors,
+          planErrors,
           warnings,
           needSolve,
           changedSinceSolve,
@@ -101,6 +110,7 @@ public final class DesignState {
           engine,
           shapes,
           errors,
+          planErrors,
           warnings,
           needSolve,
           changedSinceSolve,
@@ -117,6 +127,7 @@ public final class DesignState {
           engine,
           shapes,
           errors,
+          planErrors,
           warnings,
           needSolve,
           changedSinceSolve,
@@ -133,6 +144,7 @@ public final class DesignState {
           engine,
           count,
           errors,
+          planErrors,
           warnings,
           needSolve,
           changedSinceSolve,
@@ -149,6 +161,7 @@ public final class DesignState {
           next,
           shapes,
           errors,
+          planErrors,
           warnings,
           needSolve,
           changedSinceSolve,
@@ -165,6 +178,7 @@ public final class DesignState {
           engine,
           shapes,
           count,
+          planErrors,
           warnings,
           needSolve,
           changedSinceSolve,
@@ -179,7 +193,19 @@ public final class DesignState {
     /// The facts of a design nothing is yet known about, which a surface may build on.
     public static Facts empty() {
       return new Facts(
-          Engine.READY, 0, 0, 0, 0, false, false, Optional.empty(), Cells.NONE, false, null, false);
+          Engine.READY,
+          0,
+          0,
+          0,
+          0,
+          0,
+          false,
+          false,
+          Optional.empty(),
+          Cells.NONE,
+          false,
+          null,
+          false);
     }
 
     public Facts withStop(Optional<StopAge> latest) {
@@ -187,6 +213,7 @@ public final class DesignState {
           engine,
           shapes,
           errors,
+          planErrors,
           warnings,
           needSolve,
           changedSinceSolve,
@@ -248,7 +275,7 @@ public final class DesignState {
   }
 
   private static Standing standingOf(Facts facts) {
-    if (facts.errors() > 0) return Standing.BROKEN_SOURCE;
+    if (facts.refusesSolve()) return Standing.BROKEN_SOURCE;
     if (facts.solving()) return Standing.SOLVING;
     if (facts.stop().orElse(null) == StopAge.CURRENT) return Standing.STOPPED;
     if (facts.stop().orElse(null) == StopAge.EARLIER) return Standing.STOPPED_THEN_EDITED;
@@ -373,8 +400,8 @@ public final class DesignState {
     };
   }
 
-  /// Why Solve cannot run, when the source does not compile, or empty. It names the file when the
-  /// engine does, so the run widget's tooltip and accessible name say what to fix.
+  /// Why Solve cannot run, when an error of the design refuses it, or empty. It names the file when
+  /// the engine does, so the run widget's tooltip and accessible name say what to fix.
   public Optional<String> runReason() {
     if (standing != Standing.BROKEN_SOURCE) return Optional.empty();
     var file = facts.blockingFile();
@@ -476,7 +503,7 @@ public final class DesignState {
         };
     String file = null;
     for (var finding : findings) {
-      if (SolveStanding.designError(finding) && finding.positioned()) {
+      if (SolveStanding.refusesSolve(finding) && finding.positioned()) {
         file = finding.file();
         break;
       }
@@ -485,6 +512,7 @@ public final class DesignState {
         engine,
         0,
         tally.errors(),
+        (int) findings.stream().filter(SolveStanding::stopsOnlyThePlan).count(),
         tally.warnings(),
         solves,
         tally.changed(),

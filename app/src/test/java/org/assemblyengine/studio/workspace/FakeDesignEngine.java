@@ -187,6 +187,11 @@ final class FakeDesignEngine {
   /// A complete answer for a design with an error in `file`. The pinned engine calls nothing to
   /// solve under one, so `solves` is for an answer that does all the same.
   void broken(long compile, String file, String... solves) {
+    failed(compile, file, "AE1001", solves);
+  }
+
+  /// A complete answer with one error of `code` in `file`, and these elements to solve.
+  void failed(long compile, String file, String code, String... solves) {
     answer(compile, solves);
     diagnostics.add(
         new LanguageServer.Diagnostic(
@@ -195,10 +200,10 @@ final class FakeDesignEngine {
             0,
             1,
             1,
-            "AE1001",
+            code,
             null,
             null,
-            "Unexpected character.",
+            "Refused.",
             null,
             "",
             "",

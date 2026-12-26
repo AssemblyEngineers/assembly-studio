@@ -713,7 +713,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     var members = currentSolveMembers(target);
     var site = DesignState.site(language, false);
     if (!modules.isEmpty()) solvers.refresh();
-    var solve = updateSolveOwner(modules, target, !members.isEmpty(), site.errors() > 0);
+    var solve = updateSolveOwner(modules, target, !members.isEmpty(), site.refusesSolve());
     if (solve != null) return solveReport(solve, site, members);
     presentation.fallbackSolveState(null, null);
     if (members.isEmpty()) return null;
@@ -803,7 +803,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     }
     presentation.fallbackSolveState(null, null);
     // Site errors can block an owned solve. They cannot establish ownership.
-    if (site.errors() > 0)
+    if (site.refusesSolve())
       return new Report(hostSolveStatus(element.name(), Contributions.SolveStanding.UNAVAILABLE));
     var published =
         solve
@@ -942,12 +942,13 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
             || solved.values().stream().anyMatch(state -> state != SolveState.CURRENT);
     var stop = job == null ? Optional.<Jobs.StopAge>empty() : job.latestStop(element.name());
     // Nothing known yet about the element: the host says nothing rather than "Solved".
-    if (solved.isEmpty() && stop.isEmpty() && !pending && site.errors() == 0) return null;
+    if (solved.isEmpty() && stop.isEmpty() && !pending && !site.refusesSolve()) return null;
     return new DesignState(
         new DesignState.Facts(
             facts.engine(),
             0,
             site.errors(),
+            site.planErrors(),
             facts.warnings(),
             pending ? Math.max(1, facts.needSolve()) : 0,
             changed,

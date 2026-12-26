@@ -424,6 +424,7 @@ class PreviewNoticesTest {
               0,
               0,
               0,
+              0,
               false,
               false,
               Optional.empty(),

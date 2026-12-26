@@ -906,6 +906,7 @@ public class InspectorViewTest {
                 0,
                 0,
                 0,
+                0,
                 1,
                 false,
                 false,

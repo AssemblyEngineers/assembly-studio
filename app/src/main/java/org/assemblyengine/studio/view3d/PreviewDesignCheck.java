@@ -18,7 +18,8 @@ final class PreviewDesignCheck {
   /// What one design check said.
   ///
   /// @param bound whether the drawn design is bound to the current file versions
-  /// @param hasFindings whether any design error was reported, positioned or not
+  /// @param hasFindings whether any design error that refuses a solve was reported, positioned or
+  ///   not
   /// @param startingSlowly whether the engine is taking long to start
   /// @param elements the checked elements when the check is current, or none
   record Result(
@@ -58,7 +59,7 @@ final class PreviewDesignCheck {
     boolean hasFindings = false;
     blockingFinding = null;
     for (var finding : lsp.diagnostics()) {
-      if (!SolveStanding.designError(finding)) continue;
+      if (!SolveStanding.refusesSolve(finding)) continue;
       hasFindings = true;
       if (!finding.positioned()) continue;
       blockingFinding = finding;

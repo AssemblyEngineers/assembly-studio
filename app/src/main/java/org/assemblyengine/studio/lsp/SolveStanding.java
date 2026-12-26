@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.lsp;
 
 import java.util.Collection;
+import java.util.Set;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 
@@ -11,6 +12,14 @@ public enum SolveStanding {
   ABSENT,
   STALE,
   DEPENDENCY;
+
+  /// The findings that judge only the finished plan, which block the plan and refuse no solve. This
+  /// is the Engine's rule for `ae solve`, R-SOLVEADMIT-6 and R-SOLVEADMIT-7 of its solve-admission
+  /// fixtures: a solver reads the world and the design, and its answer may be what removes them.
+  /// `AE4162` judges the finished plan too and is not one of them. Studio starts a solve with
+  /// `ae/job/start`, which asks none of this (R-SOLVEADMIT-5), so the rule is kept here.
+  private static final Set<String> PLAN_ONLY =
+      Set.of("AE4090", "AE4160", "AE4161", "AE4170", "AE4171", "AE4173", "AE5004");
 
   /// The structured finding supplies the solve state until detailed member facts are available.
   public static SolveStanding of(Diagnostic finding) {
@@ -47,11 +56,22 @@ public enum SolveStanding {
             || states.contains(this == STALE ? SolveState.STALE : SolveState.ABSENT));
   }
 
-  /// Whether a finding keeps the design from being planned, solved or drawn. An error in a kit's
-  /// own file does not: a kit no member names refuses nothing (R-LSP-180), and each member that
-  /// names a broken one gets its own finding in the design file (R-LSP-181).
+  /// Whether a finding is an error of the design, which keeps it from being planned. An error in a
+  /// kit's own file is not: a kit no member names refuses nothing (R-LSP-180), and each member that
+  /// names a broken one gets its own finding in the design file (R-LSP-181). A solve or the drawn
+  /// design is kept back only by [#refusesSolve].
   public static boolean designError(Diagnostic finding) {
     return sourceError(finding) && !inKit(finding);
+  }
+
+  /// Whether a finding is a design error that keeps a solve from starting.
+  public static boolean refusesSolve(Diagnostic finding) {
+    return designError(finding) && !PLAN_ONLY.contains(finding.code());
+  }
+
+  /// Whether a finding is a design error that keeps only the plan from being applied.
+  public static boolean stopsOnlyThePlan(Diagnostic finding) {
+    return designError(finding) && PLAN_ONLY.contains(finding.code());
   }
 
   /// Whether a finding is an error at a place in a file, which that file's editor marks.

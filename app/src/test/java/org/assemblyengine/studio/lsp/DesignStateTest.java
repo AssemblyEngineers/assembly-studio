@@ -14,6 +14,8 @@ import org.assemblyengine.studio.lsp.DesignState.Engine;
 import org.assemblyengine.studio.lsp.DesignState.Facts;
 import org.assemblyengine.studio.lsp.DesignState.Standing;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// Every surface that speaks about the design reads one state, so no combination of facts can make
 /// two of them disagree.
@@ -21,7 +23,7 @@ class DesignStateTest {
   private static final Pattern SOLVE_STEP =
       Pattern.compile("\\bsolve\\b", Pattern.CASE_INSENSITIVE);
 
-  private record Design(Engine engine, int shapes, int errors, int warnings) {}
+  private record Design(Engine engine, int shapes, int errors, int planErrors, int warnings) {}
 
   private record Solve(int need, boolean changed, boolean running, Optional<StopAge> stop) {}
 
@@ -38,6 +40,7 @@ class DesignStateTest {
                       design.engine(),
                       design.shapes(),
                       design.errors(),
+                      design.planErrors(),
                       design.warnings(),
                       solve.need(),
                       solve.changed(),
@@ -45,7 +48,7 @@ class DesignStateTest {
                       solve.stop(),
                       cells,
                       review,
-                      design.errors() > 0 ? "design/grade.ae" : null,
+                      design.errors() > design.planErrors() ? "design/grade.ae" : null,
                       tools));
             }
           }
@@ -60,8 +63,11 @@ class DesignStateTest {
     for (var engine : Engine.values()) {
       for (int shapes : List.of(0, 2)) {
         for (int errors : List.of(0, 1)) {
-          for (int warnings : List.of(0, 1)) {
-            states.add(new Design(engine, shapes, errors, warnings));
+          // An error that refuses a solve, and one that stops only the plan.
+          for (int planErrors = 0; planErrors <= errors; planErrors++) {
+            for (int warnings : List.of(0, 1)) {
+              states.add(new Design(engine, shapes, errors, planErrors, warnings));
+            }
           }
         }
       }
@@ -117,6 +123,39 @@ class DesignStateTest {
       assertCounts(facts, state, about);
     }
     assertTrue(cases.size() > 4000, "every combination was walked: " + cases.size());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"AE4090", "AE4160", "AE4161", "AE4170", "AE4171", "AE4173", "AE5004"})
+  void anErrorThatJudgesOnlyTheFinishedPlanIsCountedAndRefusesNoSolve(String code) {
+    var plan = error("yard.ae", code);
+    var alone = facts(plan);
+    assertEquals(Optional.empty(), new DesignState(alone).runReason());
+    assertEquals(Standing.SOLVED, new DesignState(alone).standing());
+    assertEquals("1 error", new DesignState(alone).status().orElseThrow());
+
+    var both = facts(plan, error("grade.ae", "AE1001"));
+    assertEquals(
+        "Fix the error in grade.ae to solve", new DesignState(both).runReason().orElseThrow());
+    assertEquals("2 errors", new DesignState(both).status().orElseThrow());
+  }
+
+  /// `AE4162` judges the finished plan too, and `AE4174` names a span. The Engine refuses a solve
+  /// over both.
+  @ParameterizedTest
+  @ValueSource(strings = {"AE4162", "AE4172", "AE4174", "AE5001"})
+  void anyOtherErrorRefusesASolve(String code) {
+    assertEquals(
+        "Fix the error in yard.ae to solve",
+        new DesignState(facts(error("yard.ae", code))).runReason().orElseThrow());
+  }
+
+  private static Facts facts(LanguageServer.Diagnostic... findings) {
+    return DesignState.of(new UnavailableLanguageServer(), List.of(findings));
+  }
+
+  private static LanguageServer.Diagnostic error(String file, String code) {
+    return new LanguageServer.Diagnostic(file, 0, 0, 1, 1, code, null, "cause", "Refused.");
   }
 
   private static void assertSurfaceVocabulary(Facts facts, DesignState state, String about) {
@@ -182,9 +221,11 @@ class DesignStateTest {
   }
 
   private static void assertStanding(Facts facts, DesignState state, String about) {
-    // A source error takes precedence over work in progress, then the last stop takes precedence
-    // over the outstanding solve count.
-    if (facts.errors() > 0) assertEquals(Standing.BROKEN_SOURCE, state.standing(), about);
+    // An error that refuses a solve takes precedence over work in progress, then the last stop
+    // takes
+    // precedence over the outstanding solve count.
+    if (facts.errors() > facts.planErrors())
+      assertEquals(Standing.BROKEN_SOURCE, state.standing(), about);
     else if (facts.solving()) assertEquals(Standing.SOLVING, state.standing(), about);
     else if (facts.stop().equals(Optional.of(StopAge.CURRENT)))
       assertEquals(Standing.STOPPED, state.standing(), about);
@@ -247,6 +288,7 @@ class DesignStateTest {
         new Facts(
             Engine.READY,
             2,
+            0,
             0,
             0,
             1,

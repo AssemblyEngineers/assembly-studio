@@ -176,7 +176,7 @@ record SolveContent(
   private static SolveContent notCurrent(LanguageServer lsp, String command, String unavailable) {
     var errors =
         lsp.diagnostics().stream()
-            .filter(SolveStanding::designError)
+            .filter(SolveStanding::refusesSolve)
             .map(SolveContent::finding)
             .toList();
     var why = errors.isEmpty() ? UNCHECKED : ERRORS;

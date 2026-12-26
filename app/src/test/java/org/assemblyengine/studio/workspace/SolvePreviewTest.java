@@ -443,6 +443,24 @@ class SolvePreviewTest {
     assertEquals(List.of(), answers);
   }
 
+  // Plant: a finding about the finished plan is listed as keeping the design from being checked.
+  @Test
+  void aDesignThatDidNotBindDoesNotListWhatStopsOnlyThePlan() throws Exception {
+    findings.add(error("links.ae", 4, "AE5004", "Snow would lose what holds it."));
+    answer = new SolveOrder.Answer.NotCurrent();
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> {}, () -> {});
+      var card = card();
+      assertNull(find(card, "solvePreviewFinding"));
+      assertEquals("The design could not be checked.", text(card, "solvePreviewReason"));
+
+      preview.cancel();
+      findings.add(error("links.ae", 2, "AE2005", "Another block is also named b."));
+      preview.ask(this::current, () -> {}, () -> {});
+      assertEquals(List.of("AE2005 · links.ae:3"), labels(card(), "solvePreviewFindingCode"));
+    });
+  }
+
   @Test
   void aDesignThatDidNotBindWithNoKnownErrorSaysItCouldNotBeChecked() throws Exception {
     findings.add(error("kits/spare.aekit", 0, "AE2002", "A kit nobody names."));

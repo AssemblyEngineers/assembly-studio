@@ -1712,7 +1712,8 @@ final class SlicePane extends StudioPanel {
   /// the engine is up, whether a finding blocks the check, whether shapes are drawn.
   private DesignState.Facts designFacts(Engine engine, Cells cells) {
     var base = designBase == null ? DesignState.Facts.empty() : designBase;
-    int errors = findings ? Math.max(1, base.errors()) : 0;
+    // The workspace's counts can be a report behind what this pane was just told.
+    int errors = findings ? Math.max(base.planErrors() + 1, base.errors()) : 0;
     boolean shapes = outlines != null && outlines.available();
     return base.withEngine(engine)
         .withErrors(errors, findingFile)

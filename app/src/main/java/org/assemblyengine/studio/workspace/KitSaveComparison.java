@@ -16,7 +16,8 @@ import java.util.Set;
 final class KitSaveComparison {
   /// One complete answer of the engine.
   ///
-  /// @param broken whether a design or kit has an error, under which the engine calls nothing stale
+  /// @param broken whether the design has an error that refuses a solve, under which the engine
+  ///   calls nothing stale
   /// @param unsavedKit whether any open kit holds changes its file does not
   /// @param stale the elements whose solved data the findings call stale
   record Answer(
