@@ -17,8 +17,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
+import javax.swing.BoxLayout;
 import javax.swing.JComponent;
+import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.extensions.SpanTypesFixture;
@@ -327,6 +330,58 @@ class PicturePickerTest {
     var binding = component.getInputMap().get(KeyStroke.getKeyStroke(key));
     assertNotNull(binding, key);
     component.getActionMap().get(binding).actionPerformed(new ActionEvent(component, 0, key));
+  }
+
+  @Test
+  void tilesMeasuredWithNoSizeKeepTheirColumns() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var picker = tiles();
+      var wide = picker.getPreferredSize();
+
+      layout(picker);
+
+      assertEquals(wide, picker.getPreferredSize());
+    });
+  }
+
+  @Test
+  void tilesInANarrowPaneAskForTheHeightOfTheirColumns() throws Exception {
+    var holder = new JPanel();
+    var picker = new PicturePicker[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      picker[0] = tiles();
+      holder.setLayout(new BoxLayout(holder, BoxLayout.Y_AXIS));
+      holder.add(picker[0]);
+      // Wide enough for two of these tiles, not three.
+      holder.setSize(2 * picker[0].tile(0).getPreferredSize().width + 16, 600);
+      // With no window, nothing validates the tree without being asked.
+      new JPanel().add(holder);
+      holder.addNotify();
+      holder.validate();
+    });
+    SwingUtilities.invokeAndWait(holder::validate);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(2, rows(picker[0]), "two rows of two");
+      assertEquals(picker[0].getPreferredSize().height, picker[0].getHeight());
+    });
+  }
+
+  private static PicturePicker tiles() {
+    return new PicturePicker(
+        "Type",
+        ELEMENTS.stream()
+            .map(name -> new PicturePicker.Choice(name, "Stacked aqueduct", Optional.empty()))
+            .toList(),
+        null);
+  }
+
+  private static long rows(PicturePicker picker) {
+    return IntStream.range(0, ELEMENTS.size())
+        .map(index -> picker.tile(index).getY())
+        .distinct()
+        .count();
   }
 
   private static <T extends Component> T named(Component component, String name, Class<T> type) {

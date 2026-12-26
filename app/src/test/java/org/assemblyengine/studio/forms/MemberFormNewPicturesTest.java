@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.forms;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -17,6 +18,7 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -25,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JList;
@@ -240,6 +243,7 @@ class MemberFormNewPicturesTest {
       int onScreen = yInViewport(last);
 
       publish(pictures(1));
+      scroll.validate();
 
       assertEquals(onScreen, yInViewport(last));
     });
@@ -352,15 +356,49 @@ class MemberFormNewPicturesTest {
   }
 
   @Test
-  void aFormLaidOutAgainStillFollows() throws Exception {
+  void aFormLaidOutAgainAsksOnceForEachTile() throws Exception {
     edt(() -> {
       open(element("flat_beam"));
       form.pictures(member -> fixture.context.pictures("test_span", member));
+      var asked = new ArrayList<String>();
+
+      publish(
+          source(element -> {
+            asked.add(element);
+            return Optional.of(picture(1));
+          }));
+
+      assertNotNull(tiles());
+      assertEquals(ELEMENTS, asked, "the rows of the earlier layout are forgotten");
+    });
+  }
+
+  @Test
+  void aReplacedListIsNoLongerWhereCommandsGo() throws Exception {
+    edt(() -> {
+      open(element("flat_beam"));
+      form.onPickReference((picked, cancelled) -> () -> {});
+      var list = list();
+      list.dispatchEvent(
+          new MouseEvent(list, MouseEvent.MOUSE_PRESSED, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1));
+      assertTrue(form.canRunAction("inspector.pickReference"));
 
       publish(pictures(1));
-      publish(none());
 
-      assertNotNull(list());
+      assertFalse(form.canRunAction("inspector.pickReference"), "the list is gone");
+    });
+  }
+
+  @Test
+  void theRowsThatReplaceOthersStandOnTheSameEdge() throws Exception {
+    edt(() -> {
+      open(element("flat_beam"), text("name", "north"));
+
+      publish(pictures(1));
+
+      for (var row : tiles().getParent().getComponents())
+        if (row instanceof JComponent part && !(row instanceof Box.Filler))
+          assertEquals(Component.LEFT_ALIGNMENT, part.getAlignmentX(), row.toString());
     });
   }
 
