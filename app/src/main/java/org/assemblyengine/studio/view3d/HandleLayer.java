@@ -204,7 +204,7 @@ public final class HandleLayer {
               new AbstractAction() {
                 @Override
                 public void actionPerformed(ActionEvent event) {
-                  if (previous != null && escapeLeavesWalk(id, canvas)) {
+                  if (previous != null && escapeIsThePanes(id, canvas)) {
                     previous.actionPerformed(event);
                     return;
                   }
@@ -311,11 +311,12 @@ public final class HandleLayer {
   }
 
   // The grip cancel binding replaces the pane's Escape binding on the 3D canvas, so while walking
-  // with no grip drag or key edit to cancel, Escape goes back to the walk binding that leaves it.
-  private boolean escapeLeavesWalk(String id, JComponent canvas) {
+  // or showing a survey's stop, with no grip drag or key edit to cancel, Escape goes back to the
+  // pane's binding, which leaves the walk or takes the outline away.
+  private boolean escapeIsThePanes(String id, JComponent canvas) {
     return id.equals("handles.cancel")
         && canvas == pane
-        && pane.isWalking()
+        && (pane.isWalking() || pane.surveyStopShown())
         && dragging < 0
         && !pending();
   }

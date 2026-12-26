@@ -578,9 +578,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private Registration surveyStop;
 
-  /// Frames a place a survey stopped at and outlines its cells, until another stop is shown or
-  /// [#clearSurveyStop] is called.
-  public void showSurveyStop(Span span) {
+  /// Frames a place a survey stopped at and outlines its cells, until another stop is shown, Escape
+  /// is pressed here or [#clearSurveyStop] is called.
+  ///
+  /// @return what takes this outline away, and no later one
+  public Registration showSurveyStop(Span span) {
     clearSurveyStop();
     setMode(ViewMode.SCENE);
     var min = span.min();
@@ -594,10 +596,18 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             "stroke-selection",
             Viewport.LineStyle.SOLID);
     var legend = new Viewport.LegendEntry("Survey stop", "cad-conflict");
-    surveyStop =
+    var shown =
         extensionOverlays.register(
             "survey-stop", new Viewport.Overlay(List.of(outline), List.of(legend), ""));
+    surveyStop = shown;
     frameFinding(SlicePane.stopExtent(span));
+    return () -> {
+      if (surveyStop == shown) clearSurveyStop();
+    };
+  }
+
+  boolean surveyStopShown() {
+    return surveyStop != null;
   }
 
   /// Takes the outline of a survey's stop away, if one is up.
@@ -1679,8 +1689,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     });
   }
 
-  // Escape leaves walking. The action is disabled when the camera orbits, and Swing passes a key
-  // whose action is disabled on, so Escape keeps every other meaning in the pane.
+  // Escape leaves walking, or else takes a survey's outline away. The action is disabled when
+  // there is neither, and Swing passes a key whose action is disabled on, so Escape keeps every
+  // other meaning in the pane.
   private void bindWalkEscape() {
     String id = "studio.leaveWalk";
     getInputMap(JComponent.WHEN_FOCUSED).put(javax.swing.KeyStroke.getKeyStroke("ESCAPE"), id);
@@ -1690,12 +1701,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             new AbstractAction() {
               @Override
               public boolean isEnabled() {
-                return pose.walking();
+                return pose.walking() || surveyStopShown();
               }
 
               @Override
               public void actionPerformed(ActionEvent event) {
-                leaveWalk();
+                if (pose.walking()) leaveWalk();
+                else clearSurveyStop();
               }
             });
   }

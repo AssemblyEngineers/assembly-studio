@@ -1342,6 +1342,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     runPane.attachActions(this);
     runPane.onLocalResult(this::commandResultAction);
     runPane.onShowStop(this::showSurveyStop);
+    watchRunsClosing();
   }
 
   private SiteTree createSiteTree(WorkspaceToolbar.Mode mode) {
@@ -3585,11 +3586,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::arrangementChanged);
   }
 
-  private void showSurveyStop(JobClient.Stop stop) {
-    if (disposed) return;
+  private Registration showSurveyStop(JobClient.Stop stop) {
+    if (disposed) return () -> {};
     if (!view3d.isShowing()) dock.revealPreview();
     returnToDesign();
-    view3d.showSurveyStop(stop.box());
+    return view3d.showSurveyStop(stop.box());
+  }
+
+  // An outline shown from Runs goes when the pane is closed, not when it is behind another tab or
+  // set aside for a maximized pane.
+  private void watchRunsClosing() {
+    runPane.addHierarchyListener(event -> {
+      var moved = HierarchyEvent.SHOWING_CHANGED | HierarchyEvent.PARENT_CHANGED;
+      if ((event.getChangeFlags() & moved) == 0) return;
+      // A pane being moved is docked again by the time this runs.
+      SwingUtilities.invokeLater(() -> {
+        if (!disposed && dock.maximizedPane() == null && !dock.isOpen("run"))
+          runPane.clearShownStop();
+      });
+    });
   }
 
   private void showStopInView(Span span, Span setting) {

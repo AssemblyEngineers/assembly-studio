@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
@@ -49,6 +50,7 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.RowMenuPlacement;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.serve.JobClient;
@@ -117,7 +119,9 @@ public final class RunPane extends ToolWindow {
   // Says what happened to the selected run, so the answer does not depend on reading its output.
   private final JLabel outcome = new JLabel();
   private Consumer<LocalCommandRuns.Entry> localResult;
-  private Consumer<JobClient.Stop> showStop;
+  private Function<JobClient.Stop, Registration> showStop;
+  // Takes away the outline of the stop last shown from here.
+  private Registration shownStop = () -> {};
   // The places the shown run stopped at, over its report.
   private final JPanel stopRows = new StudioPanel(new BorderLayout());
   // Which place the command shows next, since it has no button of its own to say.
@@ -372,7 +376,17 @@ public final class RunPane extends ToolWindow {
     if (stops.isEmpty()) return;
     int index = nextStop % stops.size();
     nextStop = index + 1;
-    showStop.accept(stops.get(index));
+    showPlace(stops.get(index));
+  }
+
+  private void showPlace(JobClient.Stop stop) {
+    shownStop = showStop.apply(stop);
+  }
+
+  /// Takes away the outline of a stop shown from here, unless another has replaced it.
+  public void clearShownStop() {
+    shownStop.close();
+    shownStop = () -> {};
   }
 
   /// The local run behind `run` when it offers a result to open, or null.
@@ -512,7 +526,8 @@ public final class RunPane extends ToolWindow {
     changed();
   }
 
-  public void onShowStop(Consumer<JobClient.Stop> action) {
+  /// @param action shows a stop, and returns what takes that outline away again
+  public void onShowStop(Function<JobClient.Stop, Registration> action) {
     showStop = action;
     changed();
   }
@@ -696,13 +711,15 @@ public final class RunPane extends ToolWindow {
   }
 
   private void showStops(RunLog.Run run) {
+    // An outline belongs to the run it was shown from.
+    clearShownStop();
     nextStop = 0;
     stopRows.removeAll();
     var stops = stopsOf(run);
     stopRows.setVisible(!stops.isEmpty());
     if (stops.isEmpty()) return;
     var reasons = stops.stream().map(JobReport::placeName).toList();
-    stopRows.add(new StopRows(reasons, index -> showStop.accept(stops.get(index))));
+    stopRows.add(new StopRows(reasons, index -> showPlace(stops.get(index))));
     stopRows.revalidate();
   }
 

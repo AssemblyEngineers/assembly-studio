@@ -10,6 +10,9 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -85,6 +88,18 @@ class LeavePlanOnPickTest {
     SwingUtilities.invokeAndWait(() -> {
       DrawingTestHooks.selectDrawnElement(view.toolsForTest(), "platform_deck", "plots/east.ae");
       assertEquals("platform_deck", view.selectedElementForTest());
+      assertFalse(view.previewData().isPlanShowing());
+    });
+  }
+
+  // The stop is a place in the design, which a saved plan's cells would stand in for.
+  @Test
+  void showingWhereASurveyStoppedLeavesThePlan() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var cell = new Point(4, 5, 6);
+      view.extensionHost()
+          .solveWindow()
+          .showStop(new JobClient.Stop("No room.", new Span(cell, cell)));
       assertFalse(view.previewData().isPlanShowing());
     });
   }

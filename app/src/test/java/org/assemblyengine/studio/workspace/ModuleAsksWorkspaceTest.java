@@ -1,11 +1,13 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
+import java.awt.event.ActionEvent;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,7 +16,9 @@ import java.util.Map;
 import java.util.Optional;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.KeyStroke;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Viewport;
@@ -119,6 +123,107 @@ class ModuleAsksWorkspaceTest {
       stoppedSurvey(view);
       ExtensionUiFixture.edt(() -> {
         assertNull(pane.surveyStopForTest(), "a new survey starts with nothing shown");
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void anOutlineShownFromRunsGoesWithItsRunAndWithThePane() throws Exception {
+    var open = open(new StandIns());
+    var view = open.view();
+    try {
+      ExtensionUiFixture.edt(() -> {
+        view.runLog()
+            .surveyReport(view.runLog().now(), report(), JobClient.Outcome.STOPPED, stops());
+        return null;
+      });
+      ExtensionUiFixture.edt(() -> null);
+      var pane = ExtensionUiFixture.edt(view::view3dPane);
+      ExtensionUiFixture.edt(() -> {
+        view.dockHost().showPane("run");
+        view.run("run.show-stop");
+        // Swing tells a component that it was hidden only once it is displayable.
+        view.addNotify();
+        view.dockHost().showPane("findings");
+        return null;
+      });
+      ExtensionUiFixture.edt(() -> {
+        assertNotNull(pane.surveyStopForTest(), "Runs is only behind another tab");
+        view.dockHost().hideDrawer();
+        return null;
+      });
+      ExtensionUiFixture.edt(() -> {
+        assertNull(pane.surveyStopForTest(), "Runs was closed");
+
+        // A notice's stop is not the pane's to take away.
+        view.dockHost().showPane("run");
+        view.extensionHost().solveWindow().showStop(FIRST);
+        view.dockHost().hideDrawer();
+        return null;
+      });
+      ExtensionUiFixture.edt(() -> {
+        assertNotNull(pane.surveyStopForTest());
+        view.dockHost().showPane("run");
+        view.run("run.show-stop");
+        view.runLog().solverReport(view.runLog().now(), report(), JobClient.Outcome.STOPPED);
+        return null;
+      });
+      ExtensionUiFixture.edt(() -> {
+        assertNull(pane.surveyStopForTest(), "another run is selected");
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void showingAStopBringsBackAPreviewOutOfSightAndEscapeThereTakesItAway() throws Exception {
+    var open = open(new StandIns());
+    var view = open.view();
+    try {
+      ExtensionUiFixture.edt(() -> {
+        var pane = view.view3dPane();
+        assertTrue(view.dockHost().toggleBottom(), "the drawer covers the preview");
+        view.extensionHost().solveWindow().showStop(FIRST);
+        assertFalse(view.dockHost().bottomExpanded());
+
+        // Over the preview's own bindings, which the grips and drawing tools put first.
+        var key = pane.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke("ESCAPE"));
+        pane.getActionMap()
+            .get(key)
+            .actionPerformed(new ActionEvent(pane, ActionEvent.ACTION_PERFORMED, null));
+        assertNull(pane.surveyStopForTest());
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  // Plant: any extension's notice takes the outline, whether or not it named a place.
+  @Test
+  void anExtensionThatShowedNoPlaceLeavesTheOutlineWhenItGoes() throws Exception {
+    var open = open(new StandIns());
+    var view = open.view();
+    try {
+      ExtensionUiFixture.edt(() -> {
+        view.extensionHost().solveWindow().showStop(FIRST);
+        // Closing its context takes the module's notice down, as taking the module away does.
+        view.extensionSession().loadedModules().getFirst().context().close();
+        assertOutline(view.view3dPane().surveyStopForTest(), 4, 5);
         return null;
       });
     } finally {

@@ -2,13 +2,17 @@ package org.assemblyengine.studio.view3d;
 
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Container;
+import java.awt.event.ActionEvent;
 import java.util.List;
+import javax.swing.JComponent;
+import javax.swing.KeyStroke;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.serve.Point;
@@ -58,6 +62,54 @@ class SurveyStopOutlineTest {
       }
       // Taking a module's notice down as the window closes reaches a closed view.
       view.clearSurveyStop();
+      return null;
+    });
+  }
+
+  @Test
+  void escapeLeavesAWalkFirstAndThenTakesTheOutlineAway() throws Exception {
+    onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var view = new View3dPane(new SwitchingScene(null), text -> {});
+      try {
+        var key = view.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke("ESCAPE"));
+        var escape = view.getActionMap().get(key);
+        assertFalse(escape.isEnabled(), "Escape is left to others");
+
+        view.showSurveyStop(box(3, 3));
+        view.toggleWalk();
+        assertTrue(view.isWalking());
+        escape.actionPerformed(new ActionEvent(view, ActionEvent.ACTION_PERFORMED, null));
+        assertFalse(view.isWalking());
+        assertNotNull(view.surveyStopForTest());
+
+        assertTrue(escape.isEnabled());
+        escape.actionPerformed(new ActionEvent(view, ActionEvent.ACTION_PERFORMED, null));
+        assertNull(view.surveyStopForTest());
+        assertFalse(escape.isEnabled());
+      } finally {
+        view.close();
+      }
+      return null;
+    });
+  }
+
+  // Plant: what took an earlier outline away takes a later one.
+  @Test
+  void theHandleOfAnOutlineTakesNoLaterOneAway() throws Exception {
+    onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var view = new View3dPane(new SwitchingScene(null), text -> {});
+      try {
+        var first = view.showSurveyStop(box(3, 3));
+        var second = view.showSurveyStop(box(7, 7));
+        first.close();
+        assertNotNull(view.surveyStopForTest());
+        second.close();
+        assertNull(view.surveyStopForTest());
+      } finally {
+        view.close();
+      }
       return null;
     });
   }

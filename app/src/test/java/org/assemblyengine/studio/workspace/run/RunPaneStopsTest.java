@@ -34,7 +34,11 @@ class RunPaneStopsTest {
       var commands = new CommandBindings();
       pane.bind(commands);
       var shown = new ArrayList<JobClient.Stop>();
-      pane.onShowStop(shown::add);
+      var taken = new ArrayList<JobClient.Stop>();
+      pane.onShowStop(stop -> {
+        shown.add(stop);
+        return () -> taken.add(stop);
+      });
       try {
         assertEquals(NONE, commands.unavailableReason("run.show-stop"));
 
@@ -50,15 +54,32 @@ class RunPaneStopsTest {
         assertNull(commands.unavailableReason("run.show-stop"));
         for (int i = 0; i < 3; i++) commands.dispatch("run.show-stop", null, null);
         assertEquals(List.of(FIRST, SECOND, FIRST), shown);
+        assertEquals(List.of(), taken, "its run is still selected");
 
         // Another run starts from its first place.
         log.surveyReport(0, report(), JobClient.Outcome.STOPPED, List.of(SECOND));
         pane.flush();
+        assertEquals(List.of(FIRST), taken, "the outline shown last goes with its run");
         assertEquals(List.of(), reasons(pane), "one place needs no reason beside it");
         assertEquals(1, buttons(pane).size());
         shown.clear();
         commands.dispatch("run.show-stop", null, null);
         assertEquals(List.of(SECOND), shown);
+
+        taken.clear();
+        log.clearFinished();
+        pane.flush();
+        assertEquals(List.of(SECOND), taken, "and with a run that is cleared");
+
+        // Two places again, after the command has left off part of the way round the last ones.
+        log.surveyReport(0, report(), JobClient.Outcome.STOPPED, List.of(FIRST, SECOND));
+        pane.flush();
+        commands.dispatch("run.show-stop", null, null);
+        log.surveyReport(0, report(), JobClient.Outcome.STOPPED, List.of(FIRST, SECOND));
+        pane.flush();
+        shown.clear();
+        commands.dispatch("run.show-stop", null, null);
+        assertEquals(List.of(FIRST), shown, "another run starts from its first place");
 
         log.solverReport(0, report(), JobClient.Outcome.STOPPED);
         pane.flush();
