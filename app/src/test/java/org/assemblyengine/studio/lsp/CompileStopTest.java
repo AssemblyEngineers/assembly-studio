@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.ManualEngineTimer;
@@ -106,6 +107,35 @@ class CompileStopTest {
             versions,
             "checks",
             List.of(Map.of("name", "source", "state", "passed"))));
+  }
+
+  /// A view with findings stays stale. It is published while its check still counts as running, so
+  /// a listener that only looked then would wait for a check that has ended.
+  @Test
+  void listenersAreToldAgainOnceTheCheckOfAStaleViewSettles() throws Exception {
+    ready();
+    var published = Optional.of("b".repeat(64));
+    var during = new CountDownLatch(1);
+    var after = new CountDownLatch(1);
+    server.onChange(() -> {
+      if (published.equals(server.elementsSnapshot()))
+        (server.checkingDesign() ? during : after).countDown();
+    });
+    server.changeDocument(site.resolve(GRADE), "grade b");
+    for (var query : queriesSoFar())
+      serve.reply(
+          query,
+          Map.of(
+              "elements",
+              List.of(),
+              "versions",
+              server.fileVersions(),
+              "stale",
+              true,
+              "snapshot",
+              published.get()));
+    assertTrue(during.await(WAIT.toNanos(), TimeUnit.NANOSECONDS), "told while checking");
+    assertTrue(after.await(WAIT.toNanos(), TimeUnit.NANOSECONDS), "told after the check settled");
   }
 
   /// Takes every query Studio has written, including the ones it queued for the notifications sent
