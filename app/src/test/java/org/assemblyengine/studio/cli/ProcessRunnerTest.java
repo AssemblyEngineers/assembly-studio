@@ -87,9 +87,15 @@ class ProcessRunnerTest {
               throw error;
             });
 
-    var result =
-        assertInstanceOf(ProcessRunner.IoFailure.class, runner.run(fixture("args", "report")));
+    ProcessRunner.Result ran;
+    try {
+      ran = runner.run(fixture("args", "report"));
+    } catch (OutOfMemoryError escaped) {
+      // Left to JUnit, this would end the test process and name no test.
+      throw new AssertionError("The error of the decoding left the runner", escaped);
+    }
 
+    var result = assertInstanceOf(ProcessRunner.IoFailure.class, ran);
     assertFalse(result.lifecycle().releaseBlocked());
     assertEquals(ProcessRunner.DirectTermination.EXIT_OBSERVED, result.lifecycle().direct());
     assertEquals(0, result.evidence().exitCode().orElseThrow());
