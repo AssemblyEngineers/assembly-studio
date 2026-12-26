@@ -11,8 +11,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -203,6 +205,37 @@ class KitDocumentTest {
     assertEquals(KIT, text());
     assertEquals(List.of("This file is in a library."), reports);
     assertTrue(engine.paints().isEmpty());
+  }
+
+  @Test
+  void aChangeIsAnEditUnderWayUntilItIsMadeOrRefused() throws Exception {
+    open(KIT);
+    engine.hold();
+    var change =
+        onEdt(() ->
+            kit.change(
+                "A change",
+                () -> true,
+                before -> new KitDocument.Rewrite(null, null, null, "No.")));
+    assertTrue(onEdt(kit::editing));
+    assertEquals(1, onEdt(kit::strokes));
+    release();
+    assertEquals(Optional.of("No."), change.get(10, TimeUnit.SECONDS));
+    assertFalse(onEdt(kit::editing));
+  }
+
+  @Test
+  void aChangeATextRefusesAtOnceIsNoEditOfIt() throws Exception {
+    open(KIT);
+    locked = "This file is in a library.";
+    var change =
+        onEdt(() ->
+            kit.change(
+                "A change",
+                () -> true,
+                before -> new KitDocument.Rewrite(null, null, null, "No.")));
+    assertEquals(Optional.of(locked), change.get(10, TimeUnit.SECONDS));
+    assertEquals(0, onEdt(kit::strokes));
   }
 
   @Test

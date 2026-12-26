@@ -726,7 +726,8 @@ public final class KitEditor extends StudioPanel {
       failed(noLetterReason(id));
       return;
     }
-    if (gesture == null) gesture = new Gesture(current.name(), current.width(), current.height());
+    if (gesture == null)
+      gesture = new Gesture(current.name(), current.width(), current.height(), text.beginEdit());
     gesture.add(at, before, id);
     followLetters();
     sayCursor();
@@ -740,8 +741,10 @@ public final class KitEditor extends StudioPanel {
   private void commit() {
     if (gesture == null) return;
     var stroke = gesture.stroke();
+    var ended = gesture.ended;
     gesture = null;
     if (!stroke.cells().isEmpty()) text.paint(stroke);
+    ended.run();
   }
 
   /// Keeps the cells of a press still down painted over a new reading.
@@ -760,11 +763,14 @@ public final class KitEditor extends StudioPanel {
     private final int width;
     private final int height;
     private final Map<Integer, KitDocument.Change> cells = new LinkedHashMap<>();
+    // Tells the document that the press is over.
+    private final Runnable ended;
 
-    Gesture(String section, int width, int height) {
+    Gesture(String section, int width, int height, Runnable ended) {
       this.section = section;
       this.width = width;
       this.height = height;
+      this.ended = ended;
     }
 
     void add(int at, String from, String to) {

@@ -185,6 +185,8 @@ public final class KitDocument implements AutoCloseable {
   private boolean running;
   private boolean closed;
   private long strokes;
+  // The presses and changes begun whose edits the text has yet to take or be refused.
+  private int underway;
   // Whether a reading of an edited text is waiting for the edit to end.
   private boolean due;
 
@@ -326,10 +328,25 @@ public final class KitDocument implements AutoCloseable {
     return queue.stream().anyMatch(each -> each instanceof Paint);
   }
 
-  /// How many strokes this document has taken. A decision about its text was not made for a stroke
-  /// taken since, even before that stroke reaches the text.
+  /// How many strokes this document has taken, presses and changes begun among them. A decision
+  /// about its text was not made for one taken since, even before it reaches the text.
   public long strokes() {
     return strokes;
+  }
+
+  /// Counts an edit that the text holds no part of yet: a press that is still painting, or a change
+  /// the engine is still reading. Closing or replacing the text meanwhile would lose it.
+  ///
+  /// @return ends it, to run once
+  public Runnable beginEdit() {
+    strokes++;
+    underway++;
+    return () -> underway--;
+  }
+
+  /// Whether a stroke, a press or a change has yet to reach the text.
+  public boolean editing() {
+    return underway > 0 || pending();
   }
 
   /// Paints a stroke. A cell it leaves as it was is not part of it.
@@ -379,6 +396,11 @@ public final class KitDocument implements AutoCloseable {
   public CompletableFuture<Optional<String>> change(
       String step, BooleanSupplier wanted, Function<InText, Rewrite> plan) {
     var changing = new Changing(step, wanted, plan, new CompletableFuture<>());
+    // A change the text would refuse at once is no edit of it.
+    if (!closed && locked() == null) {
+      var ended = beginEdit();
+      changing.done().whenComplete((refused, failed) -> ended.run());
+    }
     begin(changing);
     return changing.done();
   }
