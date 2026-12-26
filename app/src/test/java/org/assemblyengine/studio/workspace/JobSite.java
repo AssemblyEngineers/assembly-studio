@@ -191,22 +191,42 @@ public final class JobSite {
 
     /// The same, with `text` as what the edit puts at the start of the file.
     public void offerDesignEdit(Path site, String text) throws Exception {
-      var reply =
+      var version =
           org.assemblyengine.studio.json.Json.object(
-              here(recorded.request("ae/job/result", Map.of("job", DONE)).join()));
+                  org.assemblyengine.studio.json.Json.array(
+                          org.assemblyengine.studio.json.Json.object(finishedResult().get("edit"))
+                              .get("documentChanges"))
+                      .getFirst())
+              .get("version");
+      var start = Map.of("line", 0L, "character", 0L);
+      offerEdit(site.resolve("decks.ae"), version, start, start, text);
+    }
+
+    /// Adds an edit of a design file that no tab holds, which puts `block` in place of everything
+    /// up to the end of line `last`, as a solve that changes a protection does.
+    public void offerBlockEdit(Path design, long last, String block) throws Exception {
+      var start = Map.of("line", 0L, "character", 0L);
+      offerEdit(design, null, start, Map.of("line", last, "character", 1L), block);
+    }
+
+    private Map<String, Object> finishedResult() {
+      return org.assemblyengine.studio.json.Json.object(
+          here(recorded.request("ae/job/result", Map.of("job", DONE)).join()));
+    }
+
+    private void offerEdit(Path design, Object version, Map<?, ?> start, Map<?, ?> end, String text)
+        throws Exception {
+      var reply = finishedResult();
       var changes =
           org.assemblyengine.studio.json.Json.array(
               org.assemblyengine.studio.json.Json.object(reply.get("edit")).get("documentChanges"));
-      var design = site.resolve("decks.ae");
-      var version = org.assemblyengine.studio.json.Json.object(changes.getFirst()).get("version");
-      var start = Map.of("line", 0L, "character", 0L);
       var edit = new java.util.LinkedHashMap<String, Object>();
       edit.put("kind", "designFile");
       edit.put("uri", design.toUri().toString());
       edit.put("version", version);
       edit.put("fingerprint", hash(Files.readAllBytes(design)));
       edit.put(
-          "edits", List.of(Map.of("range", Map.of("start", start, "end", start), "newText", text)));
+          "edits", List.of(Map.of("range", Map.of("start", start, "end", end), "newText", text)));
       changes.add(edit);
       storeResult = reply;
     }

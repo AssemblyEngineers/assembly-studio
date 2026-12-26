@@ -946,6 +946,30 @@ class JobResultWorkspaceTest {
     assertEquals(List.of("protection wall"), proposedBoxLabels());
   }
 
+  // Plant: a review that compares only the files whose edits add or move a block writes a name
+  // into a protection that nobody was shown.
+  @Test
+  void aNameASolveAddsToAProtectionIsShownInItsReview() throws Exception {
+    var guard =
+        """
+        protection wall {
+          box = { min = [0, 0, 0] max = [1, 1, 1] }
+          allows = [crossing]
+        }
+        """;
+    var named = guard.replace("[crossing]", "[crossing, west_abut]");
+    Files.writeString(site.resolve("keep.ae"), guard);
+    channel.offerBlockEdit(site.resolve("keep.ae"), 3, named.stripTrailing());
+
+    preview(JobSite.DONE);
+
+    assertEquals("New\nEdits design", paneText("solveFileStatus"));
+    assertEquals(List.of(named), proposedTexts());
+    assertEquals(List.of(), proposedBoxLabels(), "the box stays where it was");
+    acceptSolve();
+    assertEquals(named, read("keep.ae"));
+  }
+
   // Plant: an offer counts as open before it is on screen, so a failure between the two leaves
   // Accept writing what nobody was shown.
   @Test
