@@ -175,6 +175,7 @@ val displayTests = listOf(
     "*DialogFocusWindowTest",
     "*KitWindowTest",
     "*KitSettingWindowTest",
+    "*PicturePickerFocusWindowTest",
     "*MemberDataFileTest.inAWindow*",
     "*ToolGestureEditorsTest.rangeSheetGrowsToShowTheRangeLineNote",
     "*WelcomeActionsTest.reopeningAnOpenEarthworksSiteRaisesItsOriginalWindow",

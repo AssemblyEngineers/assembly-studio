@@ -313,6 +313,28 @@ class TwoModuleExtensionsTest {
   }
 
   @Test
+  void aPublicationMadeWhileTheWindowIsAskingIsHeardInALaterTurn() throws Exception {
+    var view = open(site(true));
+    var heard = new AtomicInteger();
+    try {
+      edt(() -> null);
+      edt(() -> {
+        view.extensions()
+            .onPicturesChanged(() -> {
+              if (heard.incrementAndGet() == 1) module(view, FIRST).pictures(pictures(5));
+            });
+        module(view, FIRST).pictures(pictures(3));
+        return null;
+      });
+      edt(() -> null);
+      edt(() -> null);
+      assertEquals(2, heard.get());
+    } finally {
+      close(view);
+    }
+  }
+
+  @Test
   void picturesPublishedWhileAModuleStartsAreThereWhenTheWindowHearsOfThem() throws Exception {
     Path site = site(false);
     StandInComponent.pinPumping(site, SECOND, List.of());

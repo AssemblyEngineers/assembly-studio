@@ -347,6 +347,12 @@ final class MemberInputs {
     return "field-properties-" + property;
   }
 
+  /// Where focus that Studio moves into `control` goes. Unlike [#focusTarget], it never stands on a
+  /// tile that was not picked, where Return would write its element.
+  static JComponent landing(JComponent control) {
+    return control instanceof PicturePicker picker ? picker.landing() : focusTarget(control);
+  }
+
   static JComponent focusTarget(JComponent field) {
     if (field instanceof DataFileField file) return file.input();
     if (field instanceof NumberField number) return number.input();

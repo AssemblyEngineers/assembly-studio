@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.forms;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -14,6 +16,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -24,6 +27,7 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.extensions.SpanTypesFixture;
 import org.assemblyengine.studio.extensions.SpanTypesModule;
 import org.assemblyengine.studio.serve.Member;
@@ -368,11 +372,87 @@ class PicturePickerTest {
     });
   }
 
+  @Test
+  void tabbingByHandFindsNoStopOnThePickerItself() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+
+      assertFalse(tiles().isFocusable());
+    });
+  }
+
+  @Test
+  void aChangedPictureIsPaintedOnItsTile() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var changed = tiles(Optional.of(line(1)));
+      var before = painted(changed);
+
+      changed.setPictures(name -> Optional.of(line(4)));
+
+      var after = painted(changed);
+      assertFalse(Arrays.equals(before, after));
+      assertArrayEquals(painted(tiles(Optional.of(line(4)))), after, "as if built with it");
+    });
+  }
+
+  @Test
+  void aMissingNameKeepsItsMarkWhenPicturesChange() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var picker =
+          new PicturePicker(
+              "Type",
+              List.of(
+                  new PicturePicker.Choice("arch", "arch", Optional.empty()),
+                  new PicturePicker.Choice("gone", "gone", Optional.empty(), true)),
+              "gone");
+
+      picker.setPictures(name -> Optional.of(line(1)));
+
+      var missing = picker.choices().get(1);
+      assertTrue(missing.missing());
+      assertEquals(Optional.empty(), missing.picture());
+      assertEquals("Not found", picker.tile(1).getAccessibleContext().getAccessibleDescription());
+      assertNotNull(picker.missingMessage());
+    });
+  }
+
+  private static Contributions.Picture line(int width) {
+    return new Contributions.Picture(
+        width,
+        1,
+        List.of(
+            new Contributions.Picture.Stroke(
+                List.of(
+                    new Contributions.Picture.Point(0, 0),
+                    new Contributions.Picture.Point(width, 1)))));
+  }
+
+  /// The first tile's pixels at the size it asks for.
+  private static int[] painted(PicturePicker picker) {
+    picker.setSize(picker.getPreferredSize());
+    layout(picker);
+    var tile = picker.tile(0);
+    var image = new BufferedImage(tile.getWidth(), tile.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var g = image.createGraphics();
+    try {
+      tile.paint(g);
+    } finally {
+      g.dispose();
+    }
+    return image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth());
+  }
+
   private static PicturePicker tiles() {
+    return tiles(Optional.empty());
+  }
+
+  private static PicturePicker tiles(Optional<Contributions.Picture> picture) {
     return new PicturePicker(
         "Type",
         ELEMENTS.stream()
-            .map(name -> new PicturePicker.Choice(name, "Stacked aqueduct", Optional.empty()))
+            .map(name -> new PicturePicker.Choice(name, "Stacked aqueduct", picture))
             .toList(),
         null);
   }

@@ -3,11 +3,14 @@ package org.assemblyengine.studio.ui.kit;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
+import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -102,27 +105,80 @@ public final class PicturePicker extends StudioPanel {
     notes.add(status);
     add(notes, BorderLayout.SOUTH);
     setValue(value);
+    restOnlyWhenAsked();
   }
 
-  // Fewer columns in a narrow Inspector, so each tile is wide enough for its whole name.
+  // The picker holds focus only when [#landing] gives it, so tabbing in by hand lands on a tile.
+  private void restOnlyWhenAsked() {
+    setFocusable(false);
+    addFocusListener(
+        new FocusAdapter() {
+          @Override
+          public void focusGained(FocusEvent event) {
+            repaint();
+          }
+
+          @Override
+          public void focusLost(FocusEvent event) {
+            if (!event.isTemporary()) setFocusable(false);
+            repaint();
+          }
+        });
+    for (var key : List.of("LEFT", "RIGHT", "UP", "DOWN")) bind(this, key, () -> focus(0));
+    // Held here so neither key reaches a button or command further out.
+    for (var key : List.of("ENTER", "SPACE")) bind(this, key, () -> {});
+  }
+
   @Override
   public void doLayout() {
+    // The parents were asked for the height of the old columns. Ask again once this pass ends.
+    if (fitColumns(getWidth())) SwingUtilities.invokeLater(this::revalidate);
+    super.doLayout();
+  }
+
+  /// Takes the columns that fit a picker `width` wide, fewer in a narrow Inspector so each tile is
+  /// wide enough for its whole name. A host that knows the width before the first layout calls
+  /// this, so the height first asked for is the one the picker keeps. Returns whether the columns
+  /// changed.
+  public boolean fitColumns(int width) {
+    var insets = getInsets();
+    // Studio validates what joins a shown window before it has a size, which says nothing of the
+    // columns that will fit.
+    int inner = width - insets.left - insets.right;
+    if (inner <= 0) return false;
     int gap = layout.getHgap();
     int widest = 0;
     for (var tile : tiles) widest = Math.max(widest, tile.getPreferredSize().width);
-    var insets = getInsets();
-    int width = getWidth() - insets.left - insets.right;
-    // Studio validates what joins a shown window before it has a size, which says nothing of the
-    // columns that will fit.
-    int fit = width > 0 ? Math.clamp((width + gap) / (widest + gap), 1, COLUMNS) : columns;
-    if (fit != columns) {
-      columns = fit;
-      layout.setColumns(fit);
-      tiles.getFirst().getParent().invalidate();
-      // The parents were asked for the height of the old columns. Ask again once this pass ends.
-      SwingUtilities.invokeLater(this::revalidate);
-    }
-    super.doLayout();
+    int fit = Math.clamp((inner + gap) / (widest + gap), 1, COLUMNS);
+    if (fit == columns) return false;
+    columns = fit;
+    layout.setColumns(fit);
+    tiles.getFirst().getParent().invalidate();
+    return true;
+  }
+
+  // The ring of the picker itself, which shows where focus is while no tile has it.
+  @Override
+  protected void paintChildren(Graphics g) {
+    super.paintChildren(g);
+    if (!isFocusOwner()) return;
+    int stroke = StudioTheme.px("stroke-focus");
+    var ring = tiles.getFirst().getParent().getBounds();
+    ring.grow(stroke, stroke);
+    ring = ring.intersection(new Rectangle(getSize()));
+    var g2 = (Graphics2D) g.create();
+    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+    g2.setColor(StudioTheme.color("focus-ring"));
+    g2.setStroke(new BasicStroke(stroke));
+    int radius = StudioTheme.px("radius-md") * 2;
+    g2.drawRoundRect(
+        ring.x + stroke / 2,
+        ring.y + stroke / 2,
+        ring.width - stroke,
+        ring.height - stroke,
+        radius,
+        radius);
+    g2.dispose();
   }
 
   @Override
@@ -146,6 +202,17 @@ public final class PicturePicker extends StudioPanel {
   /// The tile that takes focus when the builder tabs into the picker: the picked one, or the first.
   public JComponent focusTarget() {
     return tiles.get(focused);
+  }
+
+  /// Where focus goes when Studio moves it into the picker: the picked tile, or the picker itself
+  /// when nothing is picked. From the picker Return and Space pick nothing, so a key meant for the
+  /// control that stood here writes no element. Tab and the arrow keys go on to the first tile.
+  public JComponent landing() {
+    if (selected >= 0) return focusTarget();
+    focused = 0;
+    roveFocus();
+    setFocusable(true);
+    return this;
   }
 
   /// The picked name, or null when nothing listed is picked.

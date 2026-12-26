@@ -222,9 +222,11 @@ declares the element's kind, and failing that from the first in that order.
 
 An open form follows the pictures as an extension publishes them. Tiles are drawn again where they
 are. A setting that turns from a list into tiles, or back, has only its own rows replaced: focus on
-it moves to the new control, and the view holds still around what is focused below it. The
-replacement waits while the list's search is open, while a pick from the view is under way and
-while a save is on its way, so that none of them is cut off.
+it moves to the new control, and the view holds still around what is focused below it. In a setting
+with no value, focus goes to the picker itself, ringed around its tiles, where Return and Space
+pick nothing and Tab or an arrow key goes on to the first tile. The replacement waits while the
+list's search is open, while a pick from the view is under way and while a save is on its way, so
+that none of them is cut off.
 
 What an extension draws over the view is painted over the blocks in 3D, and in Top and Side where
 it crosses the layer or section shown. A slice covers one block, from its number up to the next,

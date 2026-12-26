@@ -30,6 +30,7 @@ import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.AbstractAction;
@@ -524,6 +525,7 @@ public final class MemberForm extends StudioPanel {
     boolean held = choice.holds(owner);
     var beside = held && !SwingUtilities.isDescendingFrom(owner, control) ? owner.getName() : null;
     var refused = refusals.shownAt(choice.address());
+    int width = control.getWidth();
     if (inputs.references.active() == control) inputs.references.clearTarget();
     var view = keptView(choice, owner);
     var parent = choice.parent();
@@ -534,6 +536,9 @@ public final class MemberForm extends StudioPanel {
     alignLabelGroup(parent);
     if (refused != null) refusals.showAt(choice.address(), refused);
     refusals.remount(submissions.changeAddress());
+    // Tiles take the width of what they replace, so they are first measured with the columns they
+    // will have.
+    if (choice.control() instanceof PicturePicker tiles) tiles.fitColumns(width);
     parent.revalidate();
     parent.repaint();
     view.run();
@@ -553,7 +558,7 @@ public final class MemberForm extends StudioPanel {
 
   private void moveFocus(ElementChoiceRows choice, String beside) {
     var target = beside == null ? null : choice.named(beside);
-    if (target == null || !target.isEnabled()) target = MemberInputs.focusTarget(choice.control());
+    if (target == null || !target.isEnabled()) target = MemberInputs.landing(choice.control());
     givenFocus = target;
     if (!requestFocus.test(target)) givenFocus = null;
   }
@@ -565,25 +570,39 @@ public final class MemberForm extends StudioPanel {
     var port = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, this);
     if (port == null) return () -> {};
     var page = port.getView();
-    var shown = port.getViewRect();
-    int height = choice.height();
-    int bottom = SwingUtilities.convertPoint(choice.parent(), 0, 0, page).y + rowsBottom(choice);
-    boolean above = bottom <= shown.y;
-    if (!above && !choice.holds(owner) && owner != null) {
-      var focused = SwingUtilities.convertRectangle(owner.getParent(), owner.getBounds(), page);
-      above =
-          SwingUtilities.isDescendingFrom(owner, page)
-              && focused.y >= bottom
-              && shown.intersects(focused);
-    }
-    if (!above) return () -> {};
+    var moved = movement(choice, owner, page, port.getViewRect());
+    if (moved == null) return () -> {};
     var position = port.getViewPosition();
     return () -> {
-      port.getParent().validate();
+      var pane = port.getParent();
+      pane.validate();
+      // A scroll bar that comes with taller rows narrows the tiles, which can cost them a column
+      // and only then make them taller still.
+      if (choice.control() instanceof PicturePicker tiles) {
+        tiles.revalidate();
+        pane.validate();
+      }
       int last = Math.max(0, page.getHeight() - port.getExtentSize().height);
-      int y = Math.clamp(position.y + choice.height() - height, 0, last);
+      int y = Math.clamp(position.y + moved.getAsInt(), 0, last);
       port.setViewPosition(new Point(position.x, y));
     };
+  }
+
+  /// How far the change of rows moves what the builder is looking at, asked once they have been
+  /// laid out, or null when it moves nothing in view. A focused control below them answers by its
+  /// own place, since rows beside it in another column do not move it.
+  private static IntSupplier movement(
+      ElementChoiceRows choice, Component owner, Component page, Rectangle shown) {
+    int bottom = SwingUtilities.convertPoint(choice.parent(), 0, 0, page).y + rowsBottom(choice);
+    if (owner != null && SwingUtilities.isDescendingFrom(owner, page)) {
+      var focused = SwingUtilities.convertRectangle(owner.getParent(), owner.getBounds(), page);
+      if (focused.y >= bottom && shown.intersects(focused))
+        return () ->
+            SwingUtilities.convertPoint(owner.getParent(), owner.getLocation(), page).y - focused.y;
+    }
+    if (bottom > shown.y) return null;
+    int height = choice.height();
+    return () -> choice.height() - height;
   }
 
   private static int rowsBottom(ElementChoiceRows choice) {

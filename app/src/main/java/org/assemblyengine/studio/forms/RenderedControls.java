@@ -10,6 +10,8 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.ui.kit.PicturePicker;
+import org.assemblyengine.studio.ui.kit.ReferenceList;
 
 /// The controls of one rendered tree of a form, by setting, by exact address and by shape row.
 ///
@@ -143,7 +145,11 @@ final class RenderedControls {
         target.name().equals(scope.getName()) && scope instanceof JComponent self
             ? self
             : named(scope, target.name());
-    return target.equals(focusTarget(found)) ? found : null;
+    if (!target.equals(focusTarget(found))) return null;
+    // Only a picker with nothing picked owns focus by its own name. Its successor may be a list.
+    return found instanceof PicturePicker || found instanceof ReferenceList
+        ? MemberInputs.landing(found)
+        : found;
   }
 
   private static JComponent named(Container parent, String name) {

@@ -18,15 +18,18 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
+import java.awt.event.FocusEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -64,6 +67,11 @@ import org.junit.jupiter.api.io.TempDir;
 class MemberFormNewPicturesTest {
   private static final List<String> ELEMENTS = List.of("flat_beam", "deep_haunch", "arch");
 
+  /// Type names of a length sites use, too long for three tiles across the Inspector.
+  private static final List<String> TYPES =
+      List.of(
+          "std_beam", "std_suspension", "cable_stayed_fan", "floating_bowstring", "covered_bridge");
+
   private static final class Focus extends DefaultKeyboardFocusManager {
     void own(Component c) {
       setGlobalFocusOwner(c);
@@ -80,6 +88,8 @@ class MemberFormNewPicturesTest {
   private final List<Component> requested = new ArrayList<>();
   private final List<Write> writes = new ArrayList<>();
   private KeyboardFocusManager previousFocus;
+  private List<String> elements = ELEMENTS;
+  private MemberPresentation.Provider presentation = MemberPresentation::fallback;
   private SpanTypesFixture fixture;
   private MemberForm form;
   private Registration following = () -> {};
@@ -403,6 +413,225 @@ class MemberFormNewPicturesTest {
   }
 
   @Test
+  void theFirstLayoutOfNewTilesHasTheColumnsThatFit() throws Exception {
+    edt(() -> {
+      elements = TYPES;
+      open(element("std_beam"), text("name", "north"));
+      size(inspectorWidth(), 420);
+
+      publish(pictures(1));
+      scroll.validate();
+
+      assertTrue(columns(tiles()) < 3, "too narrow for three of these names");
+      var tile = tiles().tile(0);
+      assertEquals(tile.getPreferredSize().height, tile.getHeight(), "no tile is squeezed");
+    });
+  }
+
+  @Test
+  void aFocusedFieldBelowTilesInFewerColumnsStaysWhereItIs() throws Exception {
+    var seen = new int[2];
+    edt(() -> {
+      elements = TYPES;
+      var members = tallForm();
+      members[0] = element("std_beam");
+      open(members);
+      size(inspectorWidth(), 420);
+      var note = field("field-note");
+      focus.own(note);
+      scroll.getViewport().setViewPosition(new Point(0, 20));
+      seen[0] = yInViewport(note);
+
+      publish(pictures(1));
+
+      assertTrue(columns(tiles()) < 3);
+      assertEquals(seen[0], yInViewport(note), "at once");
+    });
+    settle();
+    edt(() -> {
+      assertEquals(seen[0], yInViewport(field("field-note")), "and once everything has settled");
+      publish(none());
+    });
+    settle();
+    edt(() -> assertEquals(seen[0], yInViewport(field("field-note"))));
+  }
+
+  @Test
+  void aFocusedFieldAboveTheTilesStaysWhereItIs() throws Exception {
+    var seen = new int[1];
+    edt(() -> {
+      elements = TYPES;
+      open(text("name", "north"), element("std_beam"), text("note", "quiet"));
+      size(inspectorWidth(), 100);
+      var name = field("field-name");
+      focus.own(name);
+      seen[0] = yInViewport(name);
+
+      publish(pictures(1));
+    });
+    settle();
+    edt(() -> {
+      assertEquals(seen[0], yInViewport(field("field-name")));
+      assertEquals(0, position().y);
+    });
+  }
+
+  @Test
+  void tilesInAnotherColumnLeaveAFocusedFieldWhereItIs() throws Exception {
+    edt(() -> {
+      presentation = twoGroups(List.of("type", "a", "b", "c", "d", "e", "f"));
+      open(tallForm());
+      size(1100, 150);
+      var last = field("field-last");
+      focus.own(last);
+      scrollTo(last, 60);
+      int x = SwingUtilities.convertPoint(last.getParent(), last.getLocation(), form).x;
+      assertTrue(x > form.getWidth() / 2, "the field is in the second column");
+      int onScreen = yInViewport(last);
+
+      publish(pictures(1));
+
+      assertEquals(onScreen, yInViewport(last));
+    });
+  }
+
+  @Test
+  void aScrollBarThatComesWithTheTilesCostsNoJump() throws Exception {
+    var width = new int[1];
+    var height = new int[1];
+    edt(() -> {
+      elements = TYPES;
+      publish(pictures(1));
+      open(element("std_beam"), text("name", "north"));
+      size(600, 900);
+      var tiles = tiles();
+      var insets = tiles.getInsets();
+      int around = 600 - (tiles.getWidth() - insets.left - insets.right);
+      int widest = 0;
+      for (int i = 0; i < TYPES.size(); i++)
+        widest = Math.max(widest, tiles.tile(i).getPreferredSize().width);
+      // Three tiles fit, and stop fitting once a scroll bar takes its share.
+      width[0] = 3 * widest + 2 * StudioTheme.px("space-4") + around + 1;
+      close();
+      publish(none());
+      open(element("std_beam"), text("name", "north"));
+      size(width[0], 900);
+      // Room for the form as it stands and no more, so that all the growth can be scrolled.
+      height[0] = form.getHeight();
+      close();
+    });
+    var seen = new int[1];
+    edt(() -> {
+      open(element("std_beam"), text("name", "north"));
+      size(width[0], height[0]);
+      var name = field("field-name");
+      focus.own(name);
+      seen[0] = yInViewport(name);
+      assertFalse(scroll.getVerticalScrollBar().isVisible());
+
+      publish(pictures(1));
+
+      assertTrue(scroll.getVerticalScrollBar().isVisible());
+      assertEquals(2, columns(tiles()), "the bar cost a column");
+      assertEquals(seen[0], yInViewport(name), "at once");
+    });
+    settle();
+    edt(() -> assertEquals(seen[0], yInViewport(field("field-name"))));
+  }
+
+  @Test
+  void focusInAnEmptySettingRestsOnThePickerWhereKeysPickNothing() throws Exception {
+    edt(() -> {
+      open(element(""), text("name", "north"));
+      size(900);
+      var list = list();
+      focus.own(list.focusTarget());
+
+      publish(pictures(1));
+      scroll.validate();
+
+      var tiles = tiles();
+      assertNull(tiles.value());
+      assertEquals(List.of(tiles), requested);
+      assertSame(tiles, focus.getFocusOwner());
+      assertEquals("Type", tiles.getAccessibleContext().getAccessibleName());
+      for (var key : List.of("ENTER", "SPACE", "LEFT", "RIGHT", "UP", "DOWN")) press(tiles, key);
+      assertTrue(writes.isEmpty(), "nothing was picked");
+
+      // Tab order needs a window to work out, so the window test covers it.
+      assertTrue(tiles.tile(0).isFocusable(), "Tab has a tile to go on to");
+
+      leave(tiles, true);
+      assertTrue(tiles.isFocusable(), "the window comes back to it");
+      leave(tiles, false);
+      assertFalse(tiles.isFocusable(), "tabbing by hand meets no stop before the tiles");
+    });
+  }
+
+  @Test
+  void thePickerShowsThatItHasFocus() throws Exception {
+    edt(() -> {
+      publish(pictures(1));
+      open(element(""));
+      size(900);
+      var tiles = tiles();
+      var without = paint();
+
+      focus.own(tiles.landing());
+
+      var with = paint();
+      assertFalse(samePixels(without, with), "a ring shows where focus is");
+    });
+  }
+
+  @Test
+  void aRebuiltFormKeepsFocusOnThePicker() throws Exception {
+    edt(() -> {
+      open(element(""));
+      size(900);
+      focus.own(list().focusTarget());
+      publish(pictures(1));
+      requested.clear();
+
+      rebuild(element(""));
+    });
+    flush();
+    edt(() -> {
+      assertEquals(List.of(tiles()), requested);
+      assertTrue(tiles().isFocusable());
+      requested.clear();
+
+      // The pictures go as the form is rebuilt.
+      following.close();
+      publish(none());
+      rebuild(element(""));
+    });
+    flush();
+    edt(() -> assertEquals(List.of(list().focusTarget()), requested));
+  }
+
+  @Test
+  void aRowShowsWhatWasSavedOnceItIsAListAgain() throws Exception {
+    edt(() -> {
+      publish(pictures(1));
+      open(
+          records(
+              List.of(new Member.Field("note", MemberType.RESOURCE_ID, false, List.of())),
+              Map.of("note", new MemberValue.TextValue("test:old"))));
+      find(form, "field-parts-0-type", PicturePicker.class).tile(0).doClick();
+      writes.getLast().done().accept(MemberForm.Submission.APPLIED);
+    });
+    flush();
+    edt(() -> {
+      publish(none());
+
+      assertEquals(
+          List.of("flat_beam"),
+          referenceNames(find(form, "field-parts-0-type", ReferenceList.class)));
+    });
+  }
+
+  @Test
   void aModuleThatFailsToAnswerLeavesTheFormWorking() throws Exception {
     edt(() -> {
       open(element("flat_beam"), text("name", "north"));
@@ -575,15 +804,20 @@ class MemberFormNewPicturesTest {
   }
 
   private void open(Member... members) {
+    open(null, members);
+  }
+
+  /// Builds the form, taking over from `previous` as the Inspector does when its values change.
+  private void open(MemberForm previous, Member... members) {
     MemberForm.SettingPictures pictures = member -> fixture.context.pictures("test_span", member);
     form =
         MemberForm.elementSettings(
             List.of(members),
-            new MemberForm.References(ELEMENTS, Map.of(), pictures, null),
+            new MemberForm.References(elements, Map.of(), pictures, null),
             null,
             (member, value, current, done) -> writes.add(new Write(value, done)),
             action -> {},
-            MemberPresentation::fallback,
+            presentation,
             new ElementShapes(),
             null,
             target -> {
@@ -592,7 +826,7 @@ class MemberFormNewPicturesTest {
             },
             new MemberForm.ElementControls(
                 null, null, null, null, () -> null, null, null, MemberForm.EditAvailability.ALL),
-            null);
+            previous);
     following = fixture.context.onPicturesChanged(form::refreshPictures);
   }
 
@@ -759,6 +993,70 @@ class MemberFormNewPicturesTest {
         return Optional.empty();
       }
     };
+  }
+
+  /// Replaces the form with a successor, as the Inspector does when the values change.
+  private void rebuild(Member... members) {
+    var previous = form;
+    var page = previous.getParent();
+    following.close();
+    open(previous, members);
+    page.remove(previous);
+    previous.dispose();
+    page.add(form, BorderLayout.NORTH);
+    scroll.validate();
+  }
+
+  /// Presents the settings in two titled groups, `first` in one and the rest in the other.
+  private static MemberPresentation.Provider twoGroups(List<String> first) {
+    return new MemberPresentation.Provider() {
+      @Override
+      public MemberPresentation member(Member member) {
+        var plain = MemberPresentation.fallback(member);
+        return new MemberPresentation(
+            plain.label(),
+            plain.singular(),
+            plain.description(),
+            plain.unit(),
+            plain.defaultValue(),
+            Optional.of(first.contains(member.name()) ? "one" : "two"),
+            plain.minimum(),
+            plain.maximum(),
+            plain.choices(),
+            plain.fields(),
+            plain.coordinate(),
+            plain.inherits(),
+            plain.inheritedValue());
+      }
+
+      @Override
+      public List<MemberPresentation.Group> groups() {
+        return List.of(
+            new MemberPresentation.Group("one", "One"), new MemberPresentation.Group("two", "Two"));
+      }
+    };
+  }
+
+  private static void leave(Component component, boolean temporary) {
+    var event = new FocusEvent(component, FocusEvent.FOCUS_LOST, temporary);
+    for (var listener : component.getFocusListeners()) listener.focusLost(event);
+  }
+
+  private static long columns(PicturePicker tiles) {
+    return IntStream.range(0, tiles.choices().size())
+        .map(index -> tiles.tile(index).getX())
+        .distinct()
+        .count();
+  }
+
+  private static int inspectorWidth() {
+    return StudioTheme.px("dock-properties-width");
+  }
+
+  private static boolean samePixels(BufferedImage one, BufferedImage other) {
+    return Arrays.equals(
+        one.getRGB(0, 0, one.getWidth(), one.getHeight(), null, 0, one.getWidth()),
+        other.getRGB(0, 0, other.getWidth(), other.getHeight(), null, 0, other.getWidth()));
   }
 
   private static void press(JComponent component, String key) {
