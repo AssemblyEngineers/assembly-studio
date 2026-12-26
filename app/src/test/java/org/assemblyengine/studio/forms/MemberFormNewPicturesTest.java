@@ -575,12 +575,11 @@ class MemberFormNewPicturesTest {
       open(element(""));
       size(900);
       var tiles = tiles();
-      var without = paint();
+      assertEquals(0, ringPixels(), "no ring before it has focus");
 
       focus.own(tiles.landing());
 
-      var with = paint();
-      assertFalse(samePixels(without, with), "a ring shows where focus is");
+      assertTrue(ringPixels() > 0, "a ring shows where focus is");
     });
   }
 
@@ -797,6 +796,16 @@ class MemberFormNewPicturesTest {
     for (int x = 0; x < expected.getWidth(); x++)
       for (int y = 0; y < expected.getHeight(); y++)
         assertEquals(expected.getRGB(x, y), actual.getRGB(x, y), what + " at " + x + "," + y);
+  }
+
+  /// How much of the form is painted in the focus ring's color.
+  private long ringPixels() {
+    var image = paint();
+    int ring = StudioTheme.color("focus-ring").getRGB();
+    return Arrays.stream(
+            image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth()))
+        .filter(pixel -> pixel == ring)
+        .count();
   }
 
   private void publish(Contributions.ElementPictures pictures) {
@@ -1051,12 +1060,6 @@ class MemberFormNewPicturesTest {
 
   private static int inspectorWidth() {
     return StudioTheme.px("dock-properties-width");
-  }
-
-  private static boolean samePixels(BufferedImage one, BufferedImage other) {
-    return Arrays.equals(
-        one.getRGB(0, 0, one.getWidth(), one.getHeight(), null, 0, one.getWidth()),
-        other.getRGB(0, 0, other.getWidth(), other.getHeight(), null, 0, other.getWidth()));
   }
 
   private static void press(JComponent component, String key) {

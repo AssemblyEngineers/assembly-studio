@@ -574,14 +574,7 @@ public final class MemberForm extends StudioPanel {
     if (moved == null) return () -> {};
     var position = port.getViewPosition();
     return () -> {
-      var pane = port.getParent();
-      pane.validate();
-      // A scroll bar that comes with taller rows narrows the tiles, which can cost them a column
-      // and only then make them taller still.
-      if (choice.control() instanceof PicturePicker tiles) {
-        tiles.revalidate();
-        pane.validate();
-      }
+      port.getParent().validate();
       int last = Math.max(0, page.getHeight() - port.getExtentSize().height);
       int y = Math.clamp(position.y + moved.getAsInt(), 0, last);
       port.setViewPosition(new Point(position.x, y));
