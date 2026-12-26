@@ -4752,6 +4752,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
+    public void showQuestion(DialogScaffold question) {
+      dialogs.showModuleQuestion(question);
+    }
+
+    @Override
     public Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request) {
       var started = jobs.start(request);
       solves.cancelPending();

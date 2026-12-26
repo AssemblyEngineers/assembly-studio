@@ -49,7 +49,8 @@ public final class FormRow extends StudioPanel {
     var number = field instanceof NumberField editor ? editor : null;
     rangeHint = number == null ? null : StudioTheme.fg(new JLabel(""), "text-muted");
     setLabelWidth(label.getPreferredSize().width + scrubAdornment());
-    var target = number == null ? field : number.input();
+    var line = field instanceof TextField editor ? editor : null;
+    var target = number != null ? number.input() : line != null ? line.input() : field;
     label.setLabelFor(target);
     if (target.getAccessibleContext().getAccessibleName() == null)
       target.getAccessibleContext().setAccessibleName(title);
@@ -83,6 +84,20 @@ public final class FormRow extends StudioPanel {
     c.insets = new Insets(0, 0, 0, 0);
     add(meta, c);
     if (number != null) bindNumber(number, reportInvalid);
+    if (line != null) bindText(line);
+  }
+
+  private void bindText(TextField line) {
+    Runnable refreshMessage =
+        () -> {
+          String invalid = line.invalidMessage();
+          StudioTheme.fg(message, invalid != null ? "danger-text" : "text-secondary");
+          setMessage(invalid != null ? invalid : line.disabledReason());
+          message.setIcon(invalid == null ? null : errorIcon);
+        };
+    refreshMessage.run();
+    line.addPropertyChangeListener("kit.invalidMessage", e -> refreshMessage.run());
+    line.addPropertyChangeListener("kit.disabledReason", e -> refreshMessage.run());
   }
 
   private void bindNumber(NumberField number, Consumer<String> reportInvalid) {

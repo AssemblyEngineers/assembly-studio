@@ -212,6 +212,7 @@ public final class ExtensionUiFixture {
             ExtensionWorkspace.shapeServices(
                 owner.extensionHost(), componentId, navigation.selection(), open.site().lsp()),
             ExtensionWorkspace.hostActions(owner.extensionHost()),
+            owner.extensionHost()::showQuestion,
             () -> {
               try {
                 edits.close();

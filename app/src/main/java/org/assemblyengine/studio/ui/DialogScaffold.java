@@ -30,6 +30,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.geom.RoundRectangle2D;
+import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -39,10 +40,13 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
+import javax.swing.JFormattedTextField;
 import javax.swing.JLabel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.LayoutFocusTraversalPolicy;
+import javax.swing.MenuSelectionManager;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
@@ -131,6 +135,7 @@ public class DialogScaffold extends StudioPanel {
   private JComponent buttonNote;
   private Component initialFocus;
   private boolean cancelByDefault;
+  private boolean answersFromFields;
   private boolean safePrimary;
   private Runnable onDismiss = () -> {};
   private boolean dismissed;
@@ -347,6 +352,15 @@ public class DialogScaffold extends StudioPanel {
   /// destroys work always does, unless its action is a [#safePrimary].
   public DialogScaffold cancelByDefault() {
     cancelByDefault = true;
+    return this;
+  }
+
+  /// Lets Enter and Escape answer the dialog from inside a text field, which may otherwise keep
+  /// them: a number field keeps Escape to restore its value, and any field with a commit keeps
+  /// Enter. Enter lets the field take its text first and then presses the default button, and
+  /// Escape does what Close does. A form whose fields come from outside Studio asks for this.
+  public DialogScaffold answerFromFields() {
+    answersFromFields = true;
     return this;
   }
 
@@ -588,6 +602,7 @@ public class DialogScaffold extends StudioPanel {
             DialogFocus.restore(owner, focus);
           }
         });
+    if (answersFromFields) answerFieldsIn(window);
     window.pack();
     if (isSheet(window)) {
       place(window, true);
@@ -765,6 +780,61 @@ public class DialogScaffold extends StudioPanel {
     if (answer != null && event.getID() == KeyEvent.KEY_PRESSED && answer.isEnabled())
       answer.doClick(0);
     return true;
+  }
+
+  /// Answers Enter or Escape pressed in a text field of this dialog, as [#answerFromFields] asks.
+  /// Keys with a modifier, keys for an open menu and a field with its own meaning for Enter are
+  /// left alone. The window runs every key through this before the field sees it.
+  ///
+  /// @return whether the event is used up
+  public boolean answerField(KeyEvent event) {
+    if (!(event.getComponent() instanceof JTextField field)
+        || !SwingUtilities.isDescendingFrom(field, this)
+        || event.getModifiersEx() != 0
+        || MenuSelectionManager.defaultManager().getSelectedPath().length > 0) return false;
+    if (event.getKeyCode() == KeyEvent.VK_ESCAPE || event.getKeyChar() == KeyEvent.VK_ESCAPE) {
+      if (event.getID() == KeyEvent.KEY_PRESSED) dismiss();
+      return true;
+    }
+    if (event.getKeyCode() != KeyEvent.VK_ENTER && event.getKeyChar() != '\n') return false;
+    var binding = field.getInputMap().get(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0));
+    if (!JTextField.notifyAction.equals(binding)) return false;
+    if (event.getID() == KeyEvent.KEY_PRESSED && commitText(field)) {
+      var answer = defaultButton();
+      if (answer != null && Buttons.acts(answer)) answer.doClick(0);
+    }
+    return true;
+  }
+
+  // What Enter does in the field, done here so the default button is pressed after it.
+  private static boolean commitText(JTextField field) {
+    if (field instanceof JFormattedTextField formatted) {
+      try {
+        formatted.commitEdit();
+      } catch (ParseException refused) {
+        return false;
+      }
+    }
+    field.postActionEvent();
+    return true;
+  }
+
+  private void answerFieldsIn(JDialog window) {
+    var keyboard = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    KeyEventDispatcher answer =
+        event -> keyboard.getFocusedWindow() == window && answerField(event);
+    window.addWindowListener(
+        new WindowAdapter() {
+          @Override
+          public void windowOpened(WindowEvent event) {
+            keyboard.addKeyEventDispatcher(answer);
+          }
+
+          @Override
+          public void windowClosed(WindowEvent event) {
+            keyboard.removeKeyEventDispatcher(answer);
+          }
+        });
   }
 
   /// Opens content as an undecorated popup near the top of the window that holds `parent`.

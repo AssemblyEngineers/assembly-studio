@@ -27,6 +27,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 /// @param saveFailure reports a file that could not be saved
 /// @param reloadFailure reports a file that could not be reloaded
 /// @param loadModule whether to load an extension's Studio module, by its name and fingerprint
+/// @param moduleQuestion shows the dialog that asks a module's own question
 record WorkspacePrompts(
     IntSupplier closeSite,
     ToIntFunction<Path> reloadUnsaved,
@@ -40,12 +41,13 @@ record WorkspacePrompts(
     BiConsumer<String, DialogScaffold> fileDialog,
     Consumer<EditorPanel.SaveOutcome> saveFailure,
     Consumer<EditorPanel.SaveOutcome> reloadFailure,
-    BiPredicate<String, String> loadModule) {
+    BiPredicate<String, String> loadModule,
+    Consumer<DialogScaffold> moduleQuestion) {
   /// Every question is asked in a dialog.
   static final WorkspacePrompts DIALOGS =
       new WorkspacePrompts(null, null, null, null, null, null, null, null, null, null, null, null);
 
-  /// Prompts for a window whose test loads no extension it would have to ask about.
+  /// Prompts for a window whose test loads no extension it would have to ask about, or be asked by.
   WorkspacePrompts(
       IntSupplier closeSite,
       ToIntFunction<Path> reloadUnsaved,
@@ -72,6 +74,7 @@ record WorkspacePrompts(
         fileDialog,
         saveFailure,
         reloadFailure,
+        null,
         null);
   }
 }

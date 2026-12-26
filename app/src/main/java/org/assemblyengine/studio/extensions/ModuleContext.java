@@ -55,6 +55,7 @@ import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 
 /// Owns one module's contributions, subscriptions and background work for one site.
 public final class ModuleContext implements StudioContext {
@@ -104,6 +105,8 @@ public final class ModuleContext implements StudioContext {
   private final List<Runnable> profileRequests = new ArrayList<>();
   private Optional<Contributions.SolveStatus> solveStatus = Optional.empty();
   private SolveBinding solveBinding;
+  // The question the builder has not finished with, if the module has one.
+  private ModuleQuestion asked;
   private volatile boolean closed;
 
   private final Workspace.Selection selection =
@@ -491,6 +494,7 @@ public final class ModuleContext implements StudioContext {
       Function<Controls.PickRequest, Registration> elementPicker,
       ShapeServices shapes,
       HostActions hostActions,
+      Consumer<DialogScaffold> questions,
       Registration owner) {
     public Services {
       Objects.requireNonNull(componentId);
@@ -505,6 +509,7 @@ public final class ModuleContext implements StudioContext {
       Objects.requireNonNull(elementPicker);
       Objects.requireNonNull(shapes);
       Objects.requireNonNull(hostActions);
+      Objects.requireNonNull(questions);
       Objects.requireNonNull(owner);
     }
   }
@@ -549,7 +554,36 @@ public final class ModuleContext implements StudioContext {
             request -> {
               requireActiveEdt();
               return services.elementPicker().apply(request);
-            });
+            },
+            this::recheckQuestion);
+  }
+
+  @Override
+  public Registration ask(Contributions.Question question) {
+    requireActiveEdt();
+    Objects.requireNonNull(question);
+    if (asked != null) asked.withdraw();
+    // Canceling the older one ran nothing of the module's, and the module is still here to ask.
+    requireActiveEdt();
+    var open = new ModuleQuestion(componentId, question);
+    var registration =
+        new CleanupRegistration(() -> {
+          if (asked == open) asked = null;
+          open.withdraw();
+        });
+    asked = open;
+    open.whenOver(registration::close);
+    try {
+      services.questions().accept(open.dialog());
+    } catch (RuntimeException | Error failure) {
+      registration.close();
+      throw failure;
+    }
+    return registration;
+  }
+
+  private void recheckQuestion() {
+    if (asked != null) asked.recheck();
   }
 
   @Override
@@ -673,6 +707,7 @@ public final class ModuleContext implements StudioContext {
   @Override
   public void refreshActionAvailability() {
     requireActiveEdt();
+    recheckQuestion();
     notifyListeners(availabilityListeners);
   }
 

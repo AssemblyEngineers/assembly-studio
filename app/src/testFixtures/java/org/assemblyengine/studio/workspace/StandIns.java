@@ -38,6 +38,7 @@ final class StandIns {
   final AtomicReference<Consumer<EditorPanel.SaveOutcome>> saveFailure = new AtomicReference<>();
   final AtomicReference<Consumer<EditorPanel.SaveOutcome>> reloadFailure = new AtomicReference<>();
   final AtomicReference<BiPredicate<String, String>> loadModule = new AtomicReference<>();
+  final AtomicReference<Consumer<DialogScaffold>> moduleQuestion = new AtomicReference<>();
 
   /// Each starts as Studio runs it, at once on the event thread.
   final AtomicReference<Consumer<Runnable>> catalog = new AtomicReference<>(Runnable::run);
@@ -61,7 +62,8 @@ final class StandIns {
         (title, dialog) -> answer(fileDialog, title).accept(title, dialog),
         outcome -> answer(saveFailure, "a failed save").accept(outcome),
         outcome -> answer(reloadFailure, "a failed reload").accept(outcome),
-        (name, fingerprint) -> answer(loadModule, "loading " + name).test(name, fingerprint));
+        (name, fingerprint) -> answer(loadModule, "loading " + name).test(name, fingerprint),
+        dialog -> answer(moduleQuestion, "a module’s question").accept(dialog));
   }
 
   WorkspaceDeliveries deliveries() {

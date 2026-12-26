@@ -11,6 +11,8 @@ import java.util.function.Function;
 import java.util.function.LongConsumer;
 import java.util.function.Predicate;
 import javax.swing.JComponent;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.api.Contributions.InspectorSection;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.Registration;
@@ -22,6 +24,8 @@ final class ExtensionControls implements Controls {
   private final BooleanSupplier active;
   private final String componentId;
   private final Function<Controls.PickRequest, Registration> picker;
+  // Runs after a field of the module's is changed or committed, so an open question checks again.
+  private final Runnable changed;
   private final List<ReferenceControl> referenceControls = new ArrayList<>();
   private boolean disposed;
 
@@ -29,11 +33,13 @@ final class ExtensionControls implements Controls {
       Runnable requireActiveEdt,
       BooleanSupplier active,
       String componentId,
-      Function<Controls.PickRequest, Registration> picker) {
+      Function<Controls.PickRequest, Registration> picker,
+      Runnable changed) {
     this.requireActiveEdt = Objects.requireNonNull(requireActiveEdt);
     this.active = Objects.requireNonNull(active);
     this.componentId = Objects.requireNonNull(componentId);
     this.picker = Objects.requireNonNull(picker);
+    this.changed = Objects.requireNonNull(changed);
   }
 
   @Override
@@ -70,7 +76,7 @@ final class ExtensionControls implements Controls {
             Objects.requireNonNull(field),
             org.assemblyengine.studio.ui.kit.ValueSource.Source.valueOf(
                 Objects.requireNonNull(source).name()),
-            guarded("reset to site value", Objects.requireNonNull(reset)));
+            then(guarded("reset to site value", Objects.requireNonNull(reset))));
     return new SourceMarker(control);
   }
 
@@ -108,6 +114,12 @@ final class ExtensionControls implements Controls {
     var control = new ReferenceControl(name);
     referenceControls.add(control);
     return control;
+  }
+
+  @Override
+  public Controls.TextField text(String name, String value) {
+    check();
+    return new Line(new org.assemblyengine.studio.ui.kit.TextField(name, value));
   }
 
   @Override
@@ -165,6 +177,54 @@ final class ExtensionControls implements Controls {
     };
   }
 
+  private Runnable then(Runnable commit) {
+    return () -> {
+      commit.run();
+      changed();
+    };
+  }
+
+  private <T> Consumer<T> then(Consumer<T> commit) {
+    return value -> {
+      commit.accept(value);
+      changed();
+    };
+  }
+
+  private <T, U> BiConsumer<T, U> then(BiConsumer<T, U> commit) {
+    return (first, second) -> {
+      commit.accept(first, second);
+      changed();
+    };
+  }
+
+  private void changed() {
+    if (isActive()) changed.run();
+  }
+
+  // Every change of what a field shows, typed or set, before and without a commit.
+  private void watch(javax.swing.text.JTextComponent input) {
+    input
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              @Override
+              public void insertUpdate(DocumentEvent event) {
+                changed();
+              }
+
+              @Override
+              public void removeUpdate(DocumentEvent event) {
+                changed();
+              }
+
+              @Override
+              public void changedUpdate(DocumentEvent event) {
+                changed();
+              }
+            });
+  }
+
   private <T> List<T> snapshot(List<T> values) {
     return List.copyOf(Objects.requireNonNull(values));
   }
@@ -206,6 +266,7 @@ final class ExtensionControls implements Controls {
 
     NumericState(org.assemblyengine.studio.ui.kit.NumberField field) {
       this.field = field;
+      watch(field.input());
     }
 
     public JComponent component() {
@@ -283,7 +344,11 @@ final class ExtensionControls implements Controls {
     @Override
     public void onCommit(LongConsumer listener) {
       check();
-      field.onCommit(guardedLong("number field commit", Objects.requireNonNull(listener)));
+      var commit = guardedLong("number field commit", Objects.requireNonNull(listener));
+      field.onCommit(value -> {
+        commit.accept(value);
+        changed();
+      });
     }
 
     @Override
@@ -320,7 +385,7 @@ final class ExtensionControls implements Controls {
     @Override
     public void onCommit(Consumer<String> listener) {
       check();
-      field.onRatioCommit(guarded("ratio field commit", Objects.requireNonNull(listener)));
+      field.onRatioCommit(then(guarded("ratio field commit", Objects.requireNonNull(listener))));
     }
 
     @Override
@@ -366,7 +431,8 @@ final class ExtensionControls implements Controls {
     @Override
     public void onCommit(BiConsumer<Integer, Long> listener) {
       check();
-      field.onCommit(guardedPair("coordinate field commit", Objects.requireNonNull(listener)));
+      field.onCommit(
+          then(guardedPair("coordinate field commit", Objects.requireNonNull(listener))));
     }
 
     @Override
@@ -393,6 +459,8 @@ final class ExtensionControls implements Controls {
 
     Box(String name, Controls.Coordinate minimum, Controls.Coordinate maximum) {
       field = new org.assemblyengine.studio.ui.kit.BoxField(name, toKit(minimum), toKit(maximum));
+      for (var corner : List.of(field.minimum(), field.maximum()))
+        for (int axis = 0; axis < 3; axis++) watch(corner.axis(axis).input());
     }
 
     @Override
@@ -416,7 +484,7 @@ final class ExtensionControls implements Controls {
     @Override
     public void onCommit(BiConsumer<Controls.Coordinate, Controls.Coordinate> listener) {
       check();
-      var commit = guardedPair("box field commit", Objects.requireNonNull(listener));
+      var commit = then(guardedPair("box field commit", Objects.requireNonNull(listener)));
       field.onCommit((low, high) -> commit.accept(fromKit(low), fromKit(high)));
     }
 
@@ -496,6 +564,7 @@ final class ExtensionControls implements Controls {
 
     Segmented(org.assemblyengine.studio.ui.kit.SegmentedChoice<T> field) {
       this.field = field;
+      field.onCommit(value -> changed());
     }
 
     @Override
@@ -513,7 +582,7 @@ final class ExtensionControls implements Controls {
     @Override
     public void onCommit(Consumer<T> listener) {
       check();
-      field.onCommit(guarded("segmented choice commit", Objects.requireNonNull(listener)));
+      field.onCommit(then(guarded("segmented choice commit", Objects.requireNonNull(listener))));
     }
 
     @Override
@@ -558,6 +627,7 @@ final class ExtensionControls implements Controls {
 
     Menu(org.assemblyengine.studio.ui.kit.DescribedMenu<T> field) {
       this.field = field;
+      field.onCommit(value -> changed());
     }
 
     @Override
@@ -580,7 +650,7 @@ final class ExtensionControls implements Controls {
     @Override
     public void onCommit(Consumer<T> listener) {
       check();
-      field.onCommit(guarded("described menu commit", Objects.requireNonNull(listener)));
+      field.onCommit(then(guarded("described menu commit", Objects.requireNonNull(listener))));
     }
 
     @Override
@@ -754,6 +824,7 @@ final class ExtensionControls implements Controls {
     private void commit(List<org.assemblyengine.studio.ui.kit.ReferenceList.Reference> next) {
       value = fromKitReferences(next);
       commit.accept(value);
+      changed();
     }
 
     private void pickChanged(boolean active) {
@@ -867,6 +938,64 @@ final class ExtensionControls implements Controls {
         announced = true;
         pickListener.accept(true);
       }
+    }
+  }
+
+  private final class Line implements Controls.TextField {
+    private final org.assemblyengine.studio.ui.kit.TextField field;
+
+    Line(org.assemblyengine.studio.ui.kit.TextField field) {
+      this.field = field;
+      watch(field.input());
+      field.onCommit(text -> changed());
+    }
+
+    @Override
+    public JComponent component() {
+      check();
+      return field;
+    }
+
+    @Override
+    public String value() {
+      check();
+      return field.value();
+    }
+
+    @Override
+    public void onCommit(Consumer<String> listener) {
+      check();
+      field.onCommit(then(guarded("text field commit", Objects.requireNonNull(listener))));
+    }
+
+    @Override
+    public void setValue(String value) {
+      check();
+      field.setValue(value);
+    }
+
+    @Override
+    public void setInvalidMessage(String message) {
+      check();
+      field.setInvalidMessage(message);
+    }
+
+    @Override
+    public String invalidMessage() {
+      check();
+      return field.invalidMessage();
+    }
+
+    @Override
+    public void setDisabledReason(String reason) {
+      check();
+      field.setDisabledReason(reason);
+    }
+
+    @Override
+    public String disabledReason() {
+      check();
+      return field.disabledReason();
     }
   }
 

@@ -68,6 +68,7 @@ final class DocumentDialogs {
   private final Function<String, VerificationClose> verificationClose;
   private final IntSupplier closeSite;
   private final LoadPrompt loadModule;
+  private final Consumer<DialogScaffold> moduleQuestion;
 
   /// @param prompts a test's answers, where it gives them in place of a dialog
   DocumentDialogs(Component parent, WorkspacePrompts prompts) {
@@ -82,6 +83,15 @@ final class DocumentDialogs {
             ? LoadPrompt.onReturn(prompts.loadModule())
             : (name, fingerprint, reply) ->
                 ExtensionWorkspace.ask(parent, name, fingerprint, reply);
+    // A card of its own, so the rest of Studio stays usable while the module waits.
+    moduleQuestion =
+        Objects.requireNonNullElse(
+            prompts.moduleQuestion(), dialog -> dialog.showCard(parent, dialog.headingText()));
+  }
+
+  /// Shows a module's own question over the window.
+  void showModuleQuestion(DialogScaffold question) {
+    moduleQuestion.accept(question);
   }
 
   /// Whether to load an extension's Studio module, from a test's answer where it gives one.

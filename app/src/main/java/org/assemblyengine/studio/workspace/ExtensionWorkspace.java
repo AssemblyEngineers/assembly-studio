@@ -222,6 +222,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               ExtensionWorkspace.this::pickElement,
               shapeServices(host, componentId, selected, language),
               hostActions(host),
+              host::showQuestion,
               () -> closeServices(componentId, job, edit));
       var context =
           new ModuleContext(site, selected, camera, services, ExtensionWorkspace.this::report);

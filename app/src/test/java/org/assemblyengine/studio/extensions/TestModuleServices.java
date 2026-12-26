@@ -10,6 +10,7 @@ import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.ProposedEdits;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.ui.DialogScaffold;
 
 final class TestModuleServices implements Jobs, ProposedEdits, Registration {
   final List<ProposedEdits.Proposal> reviews = new ArrayList<>();
@@ -22,6 +23,7 @@ final class TestModuleServices implements Jobs, ProposedEdits, Registration {
   Optional<Contributions.LevelSettings> levelSettings = Optional.empty();
   Optional<String> shapeToolUnavailable = Optional.empty();
   final List<String> hostRuns = new ArrayList<>();
+  final List<DialogScaffold> questions = new ArrayList<>();
   String hostReason;
   boolean closed;
 
@@ -71,6 +73,7 @@ final class TestModuleServices implements Jobs, ProposedEdits, Registration {
             hostRuns.add(actionId + " " + kit);
           }
         },
+        questions::add,
         this);
   }
 

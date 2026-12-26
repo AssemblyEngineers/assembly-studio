@@ -14,6 +14,7 @@ import java.awt.Container;
 import java.awt.ContainerOrderFocusTraversalPolicy;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -153,6 +154,60 @@ class DialogScaffoldTest {
       assertEquals(Buttons.Role.PRIMARY, Buttons.role(apply));
       assertTrue(server.answerReturn(enter(apply)), "Return is used up");
       assertFalse(server.dismissed(), "and dismisses nothing");
+    });
+  }
+
+  @Test
+  void enterAndEscapeAnswerFromATextFieldAfterItTakesItsText() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var order = new ArrayList<String>();
+      var scaffold =
+          new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
+              .heading("Name the structure.")
+              .closeLabel("Cancel")
+              .answerFromFields()
+              .onDismiss(() -> order.add("dismissed"));
+      var field = new JTextField();
+      field.addActionListener(event -> order.add("field"));
+      var body = new JPanel();
+      body.add(field);
+      scaffold.body(body);
+      var confirm = scaffold.primary("Copy style");
+      confirm.addActionListener(event -> order.add("confirm"));
+
+      assertTrue(scaffold.answerField(enter(field)));
+      assertEquals(List.of("field", "confirm"), order, "the field takes its text first");
+      order.clear();
+      var released = new KeyEvent(field, KeyEvent.KEY_RELEASED, 0, 0, KeyEvent.VK_ENTER, '\n');
+      assertTrue(scaffold.answerField(released));
+      var typed = new KeyEvent(field, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, '\n');
+      assertTrue(scaffold.answerField(typed));
+      assertEquals(List.of(), order, "one press answers once");
+
+      var shifted =
+          new KeyEvent(
+              field, KeyEvent.KEY_PRESSED, 0, InputEvent.SHIFT_DOWN_MASK, KeyEvent.VK_ENTER, '\n');
+      assertFalse(scaffold.answerField(shifted), "a chord is the field's");
+      var letter = new KeyEvent(field, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_A, 'a');
+      assertFalse(scaffold.answerField(letter));
+      assertFalse(scaffold.answerField(enter(confirm)), "a button answers for itself");
+      assertFalse(scaffold.answerField(enter(new JTextField())), "not a field of this dialog");
+
+      Buttons.block(confirm, "Enter a name.");
+      assertTrue(scaffold.answerField(enter(field)));
+      assertEquals(List.of("field"), order, "a blocked button is not pressed");
+      order.clear();
+
+      var own = new JTextField();
+      own.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "pick");
+      body.add(own);
+      assertFalse(scaffold.answerField(enter(own)), "a field with its own Enter keeps it");
+
+      var escape = new KeyEvent(field, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ESCAPE, (char) 27);
+      assertTrue(scaffold.answerField(escape));
+      assertEquals(List.of("dismissed"), order);
+      assertTrue(scaffold.dismissed());
     });
   }
 
