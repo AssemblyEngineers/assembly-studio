@@ -150,6 +150,16 @@ class DesignStateTest {
         new DesignState(facts(error("yard.ae", code))).runReason().orElseThrow());
   }
 
+  /// Only an error is taken off the count of errors, or one that refuses a solve could be hidden.
+  @Test
+  void aWarningWithSuchACodeHidesNoError() {
+    var warning =
+        new LanguageServer.Diagnostic("yard.ae", 0, 0, 1, 2, "AE5004", null, "cause", "Noted.");
+    var facts = facts(error("yard.ae", "AE1001"), warning);
+    assertEquals(0, facts.planErrors());
+    assertEquals(Standing.BROKEN_SOURCE, new DesignState(facts).standing());
+  }
+
   private static Facts facts(LanguageServer.Diagnostic... findings) {
     return DesignState.of(new UnavailableLanguageServer(), List.of(findings));
   }

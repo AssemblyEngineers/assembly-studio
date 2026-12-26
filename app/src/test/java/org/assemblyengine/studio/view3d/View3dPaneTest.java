@@ -1573,6 +1573,34 @@ public class View3dPaneTest {
     }
   }
 
+  /// The workspace's counts can be a report behind the pane's own check. Counts that still name
+  /// only a finding about the finished plan must not unsay a finding that refuses a solve.
+  @Test
+  void aBlockingFindingOutranksCountsThatNameOnlyThePlans() throws Exception {
+    var plan =
+        new LanguageServer.Diagnostic("yard.ae", 0, 0, 1, 1, "AE5004", null, "cause", "Refused.");
+    var counts = DesignState.of(new UnavailableLanguageServer(), List.of(plan));
+    var pane = new View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      pane[0] = sized(new EmptyScene());
+      pane[0].setMode(ViewMode.PLAN);
+      pane[0].designCheck(LanguageServer.State.READY, true, false);
+      pane[0].designFacts(counts);
+      layoutAll(pane[0]);
+    });
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var sentence =
+            find(pane[0].slicePane(), JLabel.class, "A finding blocks the design preview.");
+        assertNotNull(sentence);
+        assertTrue(shows(sentence, pane[0]));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane[0]::close);
+    }
+  }
+
   /// The empty view only names drawing tools if the site supplies them.
   @ParameterizedTest
   @EnumSource(Theme.class)

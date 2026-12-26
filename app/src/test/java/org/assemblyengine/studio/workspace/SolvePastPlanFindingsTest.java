@@ -26,7 +26,6 @@ import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -49,6 +48,14 @@ class SolvePastPlanFindingsTest {
       """
       {"members": [{"name": "width", "type": "INTEGER", "presence": "optional", "words": null,
                     "fields": null, "value": null, "range": null}]}
+      """;
+
+  /// The same setting, and a solved file that is current.
+  private static final String CURRENT =
+      """
+      {"members": [{"name": "width", "type": "INTEGER", "presence": "optional", "words": null,
+                    "fields": null, "value": null, "range": null}],
+       "solved": {"solution": "current"}}
       """;
 
   @TempDir Path temporary;
@@ -107,10 +114,12 @@ class SolvePastPlanFindingsTest {
     assertNull(edt(() -> view.unavailableReason("scene.open-blocking-finding")));
   }
 
-  /// With no solved file known, Studio shows what the module reports, as it does with no finding.
-  @Test
-  void aFindingAboutTheFinishedPlanChangesNothingTheModuleReports() throws Exception {
-    open(NO_SOLVED);
+  /// With no solved file known, Studio shows what the module reports. A current one is what an
+  /// element has when snow falls on what its last solve built. The finding changes neither.
+  @ParameterizedTest
+  @ValueSource(strings = {NO_SOLVED, CURRENT})
+  void aFindingAboutTheFinishedPlanChangesNothingTheModuleReports(String reply) throws Exception {
+    open(reply);
     var before = edt(() -> solve().getToolTipText());
     assertTrue(edt(() -> solve().isEnabled()), before);
 
