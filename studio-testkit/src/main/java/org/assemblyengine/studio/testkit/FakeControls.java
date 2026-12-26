@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.testkit;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseListener;
@@ -8,6 +10,7 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -28,6 +31,8 @@ import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.plaf.basic.BasicComboBoxUI;
 import javax.swing.plaf.basic.BasicComboPopup;
 import javax.swing.plaf.basic.ComboPopup;
@@ -36,17 +41,73 @@ import org.assemblyengine.studio.api.Registration;
 
 /// A small Swing-backed implementation for extensions tested without the Studio application.
 final class FakeControls implements Controls {
+  // The client property under which a field keeps the invalid message it shows.
+  private static final String INVALID = "testkit.invalidMessage";
+
   private final Runnable requireUi;
   private final BooleanSupplier open;
   private final Function<Controls.PickRequest, Registration> picker;
+  // Runs after what a field shows changes, as Studio asks an open question again.
+  private final Runnable changed;
 
   FakeControls(
       Runnable requireUi,
       BooleanSupplier open,
-      Function<Controls.PickRequest, Registration> picker) {
+      Function<Controls.PickRequest, Registration> picker,
+      Runnable changed) {
     this.requireUi = Objects.requireNonNull(requireUi);
     this.open = Objects.requireNonNull(open);
     this.picker = Objects.requireNonNull(picker);
+    this.changed = Objects.requireNonNull(changed);
+  }
+
+  // The message of the first field under `component` that shows one, as Studio reads a question's
+  // content.
+  static Optional<String> invalidMessage(Component component) {
+    if (!component.isVisible()) return Optional.empty();
+    if (component instanceof JComponent field
+        && field.getClientProperty(INVALID) instanceof String message
+        && !message.isBlank()) return Optional.of(message);
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var message = invalidMessage(child);
+        if (message.isPresent()) return message;
+      }
+    return Optional.empty();
+  }
+
+  private void showInvalid(JComponent field, String message) {
+    var before = field.getClientProperty(INVALID);
+    field.putClientProperty(INVALID, message);
+    if (!Objects.equals(before, message)) changed.run();
+  }
+
+  // Typed or set, before and without a commit.
+  private void watch(JTextField input) {
+    input
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              @Override
+              public void insertUpdate(DocumentEvent event) {
+                changed.run();
+              }
+
+              @Override
+              public void removeUpdate(DocumentEvent event) {
+                changed.run();
+              }
+
+              @Override
+              public void changedUpdate(DocumentEvent event) {
+                changed.run();
+              }
+            });
+  }
+
+  private <T> void commit(Consumer<T> listener, T value) {
+    listener.accept(value);
+    changed.run();
   }
 
   @Override
@@ -134,6 +195,7 @@ final class FakeControls implements Controls {
           },
           KeyStroke.getKeyStroke("ESCAPE"),
           JComponent.WHEN_FOCUSED);
+      watch(input);
     }
 
     public JComponent component() {
@@ -155,6 +217,7 @@ final class FakeControls implements Controls {
       if (message != null) submittedText = null;
       input.putClientProperty("JComponent.outline", message == null ? null : "error");
       input.getAccessibleContext().setAccessibleDescription(message);
+      showInvalid(input, message);
     }
 
     public String invalidMessage() {
@@ -319,7 +382,7 @@ final class FakeControls implements Controls {
         return;
       }
       markSubmitted();
-      commit.accept(value);
+      FakeControls.this.commit(commit::accept, value);
     }
   }
 
@@ -413,7 +476,7 @@ final class FakeControls implements Controls {
         return;
       }
       markSubmitted();
-      commit.accept(next);
+      FakeControls.this.commit(commit, next);
     }
   }
 
@@ -593,6 +656,7 @@ final class FakeControls implements Controls {
       requireUi.run();
       panel.putClientProperty("JComponent.outline", message == null ? null : "error");
       panel.getAccessibleContext().setAccessibleDescription(message);
+      showInvalid(panel, message);
     }
 
     private String size(long high, long low) {
@@ -616,8 +680,10 @@ final class FakeControls implements Controls {
       panel.add(label, java.awt.BorderLayout.WEST);
       panel.add(reset, java.awt.BorderLayout.EAST);
       reset.addActionListener(event -> {
-        if (open.getAsBoolean() && reset.isEnabled() && this.source == Controls.Source.HERE)
-          resetAction.run();
+        if (!open.getAsBoolean() || !reset.isEnabled() || this.source != Controls.Source.HERE)
+          return;
+        resetAction.run();
+        changed.run();
       });
       reset.getAccessibleContext().setAccessibleName("Reset to site value");
       setSource(source);
@@ -772,7 +838,7 @@ final class FakeControls implements Controls {
       }
       this.value = value;
       mixed = false;
-      commit.accept(value);
+      FakeControls.this.commit(commit, value);
     }
   }
 
@@ -900,6 +966,7 @@ final class FakeControls implements Controls {
       requireUi.run();
       panel.putClientProperty("JComponent.outline", message == null ? null : "error");
       panel.setToolTipText(message);
+      showInvalid(panel, message);
     }
 
     private void updateEnabled() {
@@ -915,7 +982,7 @@ final class FakeControls implements Controls {
       beforeMixed = -1;
       var option = combo.getItemAt(index);
       description.setText(option.description());
-      commit.accept(option.value());
+      FakeControls.this.commit(commit, option.value());
     }
   }
 
@@ -1071,6 +1138,14 @@ final class FakeControls implements Controls {
       value.forEach(model::addElement);
       message.setVisible(value.isEmpty());
       updateEnabled();
+      showInvalid(
+          panel,
+          value.stream()
+              .filter(Controls.Reference::missing)
+              .findFirst()
+              .map(r ->
+                  "No element named " + r.name() + " in this site. Choose another or remove it.")
+              .orElse(null));
     }
 
     @Override
@@ -1121,6 +1196,7 @@ final class FakeControls implements Controls {
       requireUi.run();
       this.message.setText(message == null ? "" : message);
       this.message.setVisible(message != null);
+      showInvalid(panel, message);
     }
 
     @Override
@@ -1225,7 +1301,7 @@ final class FakeControls implements Controls {
       var next = new ArrayList<>(value);
       next.add(reference);
       setReferences(next);
-      commit.accept(value);
+      FakeControls.this.commit(commit, value);
     }
 
     private void removeSelected() {
@@ -1233,7 +1309,7 @@ final class FakeControls implements Controls {
       var next = new ArrayList<>(value);
       next.remove(list.getSelectedIndex());
       setReferences(next);
-      commit.accept(value);
+      FakeControls.this.commit(commit, value);
     }
 
     private void updateEnabled() {
@@ -1262,13 +1338,14 @@ final class FakeControls implements Controls {
       input.setText(Objects.requireNonNull(value));
       committed = input.getText();
       input.addActionListener(event -> submit());
+      watch(input);
     }
 
     private void submit() {
       if (!open.getAsBoolean() || !input.isEnabled() || input.getText().equals(committed)) return;
       setInvalidMessage(null);
       committed = input.getText();
-      commit.accept(committed);
+      FakeControls.this.commit(commit, committed);
     }
 
     @Override
@@ -1304,6 +1381,7 @@ final class FakeControls implements Controls {
       if (message != null) committed = null;
       input.putClientProperty("JComponent.outline", message == null ? null : "error");
       input.getAccessibleContext().setAccessibleDescription(message);
+      showInvalid(input, message);
     }
 
     @Override

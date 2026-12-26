@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Background;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Controls;
@@ -65,7 +66,9 @@ import org.assemblyengine.studio.api.Workspace;
 ///
 /// A question a module [asks][#ask] stays open until a test [confirms][#confirmQuestion] or
 /// [cancels][#cancelQuestion] it, or the module does. The fake shows no dialog, so nothing moves
-/// keyboard focus, and it asks a refusal only when a test or a confirmation does.
+/// keyboard focus. It asks the refusal when Studio does and keeps the answer: just after [#ask] has
+/// returned, after a change of a field from [#controls()], on [#refreshActionAvailability()], on a
+/// change of the selection and once more when a test confirms.
 public final class FakeStudioContext implements StudioContext {
   private static final Set<String> HOST_ACTIONS =
       Set.of(
@@ -130,6 +133,8 @@ public final class FakeStudioContext implements StudioContext {
   private List<Workspace.Finding> findings = List.of();
   private ViewportPick activePick;
   private Asked asked;
+  // Whether a question's refusal is running.
+  private boolean refusing;
   private long pickSequence;
   private final Listeners<Void> themeListeners = new Listeners<>();
   private ThemeTokens themeTokens;
@@ -161,7 +166,7 @@ public final class FakeStudioContext implements StudioContext {
         }
       };
   private final Controls controls =
-      new FakeControls(this::requireUi, this::isOpen, this::startPick);
+      new FakeControls(this::requireUi, this::isOpen, this::startPick, this::recheckQuestion);
   private final List<ProposedEdits.Proposal> proposals = new ArrayList<>();
   private int outOfDateSolves;
   private String outOfDateSolveRefusal;
@@ -261,6 +266,7 @@ public final class FakeStudioContext implements StudioContext {
     requirePublisher("select");
     selected = value;
     selections.publish(value);
+    recheckQuestion();
     profiles.read(selected);
   }
 
@@ -669,7 +675,9 @@ public final class FakeStudioContext implements StudioContext {
     requirePublisher("setDataFile");
     var named = new DataMember(Objects.requireNonNull(element), Objects.requireNonNull(member));
     var before = value == null ? dataFiles.remove(named) : dataFiles.put(named, value);
-    if (!Objects.equals(before, value) && isSelected(element)) selections.publish(selected);
+    if (Objects.equals(before, value) || !isSelected(element)) return;
+    selections.publish(selected);
+    recheckQuestion();
   }
 
   private boolean isSelected(String element) {
@@ -683,6 +691,7 @@ public final class FakeStudioContext implements StudioContext {
     if (!javax.swing.SwingUtilities.isEventDispatchThread())
       throw new IllegalStateException("Action availability refresh requires the EDT");
     actionAvailabilityRefreshes++;
+    recheckQuestion();
   }
 
   /// {@return an immutable snapshot of the registered shape member tools in registration order}
@@ -725,9 +734,15 @@ public final class FakeStudioContext implements StudioContext {
   public Registration ask(Contributions.Question question) {
     requireUi();
     Objects.requireNonNull(question);
+    if (refusing) throw new IllegalStateException("A question’s refusal can’t ask a question.");
     closeQuestion();
     var handle = register("question " + question.title(), () -> asked = null);
-    asked = new Asked(question, handle);
+    var open = new Asked(question, handle);
+    asked = open;
+    // As Studio does, so that a refusal can read the handle.
+    SwingUtilities.invokeLater(() -> {
+      if (asked == open && open.answer == null) recheckQuestion();
+    });
     return handle;
   }
 
@@ -736,21 +751,53 @@ public final class FakeStudioContext implements StudioContext {
   public Optional<Contributions.Question> openQuestion() {
     requireUi();
     mounted();
-    return asked == null ? Optional.empty() : Optional.of(asked.question());
+    return asked == null ? Optional.empty() : Optional.of(asked.question);
   }
 
   /// Confirms the open question as the builder does. The fake closes it and then runs what it
   /// confirms. Call on the EDT.
   ///
-  /// @throws AssertionError if no question is open, or its refusal has a sentence
+  /// As in Studio, a question whose refusal last answered with a sentence stays refused until the
+  /// refusal is asked again, such as by [#refreshActionAvailability()].
+  ///
+  /// @throws AssertionError if no question is open, a field from [#controls()] in its content shows
+  ///   an invalid message, or its refusal has a sentence
   public void confirmQuestion() {
     var question = requireQuestion();
-    var refusal = question.refusal().get().filter(sentence -> !sentence.isBlank());
-    if (refusal.isPresent())
-      throw new AssertionError(
-          "The question can't be confirmed while it is refused: " + refusal.orElseThrow());
+    requireNoInvalidField(question);
+    var open = asked;
+    if (open.answer != null) requireNoRefusal(open.answer);
+    recheckQuestion();
+    requireNoInvalidField(question);
+    requireNoRefusal(open.answer);
     closeQuestion();
     question.confirmed().run();
+  }
+
+  private static void requireNoInvalidField(Contributions.Question question) {
+    var message = FakeControls.invalidMessage(question.content());
+    if (message.isPresent())
+      throw new AssertionError(
+          "The question can't be confirmed while a field shows: " + message.orElseThrow());
+  }
+
+  private static void requireNoRefusal(Optional<String> answer) {
+    if (answer.isPresent())
+      throw new AssertionError(
+          "The question can't be confirmed while it is refused: " + answer.orElseThrow());
+  }
+
+  // Asks the open question's refusal again and keeps what it says.
+  private void recheckQuestion() {
+    var open = asked;
+    // A refusal that changes a field or refreshes actions would ask itself again.
+    if (open == null || refusing) return;
+    refusing = true;
+    try {
+      open.answer = open.question.refusal().get().filter(sentence -> !sentence.isBlank());
+    } finally {
+      refusing = false;
+    }
   }
 
   /// Cancels the open question as the builder does, which runs nothing. Call on the EDT.
@@ -766,7 +813,7 @@ public final class FakeStudioContext implements StudioContext {
   }
 
   private void closeQuestion() {
-    if (asked != null) asked.handle().close();
+    if (asked != null) asked.handle.close();
   }
 
   /// {@return the number of availability refresh requests} The fake only counts them: it asks an
@@ -1618,7 +1665,17 @@ public final class FakeStudioContext implements StudioContext {
 
   private record Keys(KeyStroke mac, KeyStroke other) {}
 
-  private record Asked(Contributions.Question question, Handle handle) {}
+  private static final class Asked {
+    private final Contributions.Question question;
+    private final Handle handle;
+    // What the refusal last said, or null before it has been asked.
+    private Optional<String> answer;
+
+    Asked(Contributions.Question question, Handle handle) {
+      this.question = question;
+      this.handle = handle;
+    }
+  }
 
   private record DeclaredAction(Contributions.Action action, Keys keys, Handle handle) {}
 

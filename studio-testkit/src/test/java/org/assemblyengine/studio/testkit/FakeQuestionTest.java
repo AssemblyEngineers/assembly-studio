@@ -9,11 +9,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Controls;
+import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.api.Workspace;
 import org.junit.jupiter.api.Test;
 
 class FakeQuestionTest {
@@ -105,6 +113,162 @@ class FakeQuestionTest {
   }
 
   @Test
+  void theRefusalIsAskedOnceAskHasReturnedAndItsAnswerKeptUntilItIsAskedAgain() {
+    var loaded = new AtomicBoolean();
+    var seen = new ArrayList<Boolean>();
+    var handle = new AtomicReference<Registration>();
+    var confirmed = new AtomicInteger();
+    var context = Edt.call(FakeStudioContext::new);
+    Edt.call(() -> {
+      handle.set(
+          context.ask(
+              question(
+                  new JPanel(),
+                  () -> {
+                    seen.add(handle.get() != null);
+                    return loaded.get() ? Optional.empty() : Optional.of("Reading the names.");
+                  },
+                  confirmed)));
+      assertEquals(List.of(), seen);
+      return null;
+    });
+    Edt.call(() -> {
+      assertEquals(List.of(true), seen);
+      loaded.set(true);
+      var refused = assertThrows(AssertionError.class, context::confirmQuestion);
+      assertTrue(refused.getMessage().contains("Reading the names."), refused.getMessage());
+      context.refreshActionAvailability();
+      context.confirmQuestion();
+      assertEquals(1, confirmed.get());
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
+  void aChangeOfAFieldOrTheSelectionAsksAgain() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      var name = context.controls().text("Name", "gate");
+      var rows = context.controls().number("Rows", 2, "");
+      var segmented =
+          context
+              .controls()
+              .segmented(
+                  "Side",
+                  List.of(new Controls.Option<>("a", "A", ""), new Controls.Option<>("b", "B", "")),
+                  "a");
+      var content = new JPanel();
+      content.add(name.component());
+      content.add(rows.component());
+      content.add(segmented.component());
+      var asked = new AtomicInteger();
+      context.ask(
+          question(
+              content,
+              () -> {
+                asked.incrementAndGet();
+                return Optional.empty();
+              },
+              new AtomicInteger()));
+      int before = asked.get();
+      name.setValue("house");
+      assertTrue(asked.get() > before, "a text set");
+
+      before = asked.get();
+      ((JTextField) rows.component()).setText("3");
+      assertTrue(asked.get() > before, "a number typed");
+
+      before = asked.get();
+      ((JToggleButton) ((JPanel) segmented.component()).getComponent(1)).doClick(0);
+      assertTrue(asked.get() > before, "a choice made");
+
+      before = asked.get();
+      context.select(new Workspace.Selected(List.of()));
+      assertEquals(before + 1, asked.get(), "another selection");
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
+  void aFieldThatShowsAnInvalidMessageKeepsTheQuestionFromBeingConfirmed() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      var controls = context.controls();
+      var name = controls.text("Name", "gate");
+      var rows = controls.number("Rows", 2, "");
+      rows.setRange(1, 10);
+      var box =
+          controls.box("Box", new Controls.Coordinate(0, 0, 0), new Controls.Coordinate(1, 1, 1));
+      var menu = controls.menu("Style", List.of(new Controls.Option<>("a", "A", "")), "a");
+      var walls = controls.referenceList("Walls");
+      var content = new JPanel();
+      content.add(controls.row("Name", name.component()).component());
+      content.add(controls.row("Rows", rows.component()).component());
+      content.add(box.component());
+      content.add(menu.component());
+      content.add(walls.component());
+      var confirmed = new AtomicInteger();
+      context.ask(question(content, Optional::empty, confirmed));
+
+      var number = (JTextField) rows.component();
+      number.setText("50");
+      number.postActionEvent();
+      var refused = assertThrows(AssertionError.class, context::confirmQuestion);
+      assertTrue(refused.getMessage().contains(rows.invalidMessage()), refused.getMessage());
+      number.setText("5");
+      number.postActionEvent();
+
+      for (var set :
+          List.<Consumer<String>>of(
+              name::setInvalidMessage,
+              box::setInvalidMessage,
+              menu::setInvalidMessage,
+              walls::setInvalidMessage)) {
+        set.accept("No.");
+        assertThrows(AssertionError.class, context::confirmQuestion);
+        set.accept(null);
+      }
+      walls.setReferences(List.of(new Controls.Reference("gone", "", "", true)));
+      assertThrows(AssertionError.class, context::confirmQuestion, "a name that is missing");
+      walls.setReferences(List.of());
+
+      name.component().setVisible(false);
+      name.setInvalidMessage("Not shown.");
+      context.confirmQuestion();
+      assertEquals(1, confirmed.get());
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
+  void aRefusalCantAskAQuestion() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      var refused = new AtomicInteger();
+      var confirmed = new AtomicInteger();
+      context.ask(
+          question(
+              new JPanel(),
+              () -> {
+                assertThrows(
+                    IllegalStateException.class, () -> context.ask(free("Another", confirmed)));
+                refused.incrementAndGet();
+                return Optional.empty();
+              },
+              confirmed));
+      context.confirmQuestion();
+      assertTrue(refused.get() > 0);
+      assertEquals(1, confirmed.get());
+      context.ask(free("Another", confirmed));
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
   void theTextFieldCommitsWhatIsTypedOnceAndKeepsTheReasonsItIsGiven() {
     Edt.call(() -> {
       var context = new FakeStudioContext();
@@ -153,6 +317,12 @@ class FakeQuestionTest {
         "Copy style",
         () -> name.value().isBlank() ? Optional.of("Enter a name.") : Optional.empty(),
         confirmed::incrementAndGet);
+  }
+
+  private static Contributions.Question question(
+      JComponent content, Supplier<Optional<String>> why, AtomicInteger confirmed) {
+    return new Contributions.Question(
+        "Copy the style", content, "Copy style", why, confirmed::incrementAndGet);
   }
 
   private static Contributions.Question free(String title, AtomicInteger confirmed) {
