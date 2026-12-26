@@ -354,8 +354,8 @@ class PicturePickerTest {
       picker[0] = tiles();
       holder.setLayout(new BoxLayout(holder, BoxLayout.Y_AXIS));
       holder.add(picker[0]);
-      // Wide enough for two of these tiles, not three.
-      holder.setSize(2 * picker[0].tile(0).getPreferredSize().width + 16, 600);
+      // Wide enough for one of these tiles, not two.
+      holder.setSize(picker[0].tile(0).getPreferredSize().width + 16, 600);
       // With no window, nothing validates the tree without being asked.
       new JPanel().add(holder);
       holder.addNotify();
@@ -363,7 +363,7 @@ class PicturePickerTest {
     });
     SwingUtilities.invokeAndWait(holder::validate);
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals(2, rows(picker[0]), "two rows of two");
+      assertEquals(ELEMENTS.size(), rows(picker[0]), "a tile to a row");
       assertEquals(picker[0].getPreferredSize().height, picker[0].getHeight());
     });
   }
