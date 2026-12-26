@@ -947,6 +947,14 @@ final class CaptureScenarios {
 
   /// Asks a question as the test extension's module would, with `typed` in its first field.
   private static void askModuleQuestion(CaptureStage stage, String typed) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    // The dialog leaves the window in sight, so the capture waits for the site behind it.
+    stage.await(
+        "the site to be drawn",
+        () ->
+            pane.outlinesExtent() != null
+                && !available(stage, "scene.cancel-loading")
+                && PreviewReadiness.current(pane));
     stage.await(
         "the extension to load", () -> WorkspaceParts.module(stage.workspace()).isPresent());
     stage.edt(() -> {
