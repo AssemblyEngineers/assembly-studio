@@ -5,7 +5,7 @@
   "exports": [],
   "entry": "fixture.test.Entry",
   "authoring": {
-    "api": "0.2.9",
+    "api": "0.2.10",
     "entry": "fixture.test.authoring.Tools",
     "exports": []
   },
