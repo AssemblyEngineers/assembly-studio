@@ -22,8 +22,9 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
-/// The places a survey stopped at, each with a button that shows it in the 3D view. One place needs
-/// only its button. Several say why beside each, and a long list scrolls.
+/// The places a survey stopped at, each with a button that shows it in the 3D view and the reason
+/// beside it. The notice above says only that the survey stopped, so a single place needs its
+/// reason too. A long list scrolls.
 public final class StopRows extends JScrollPane {
   /// The command that shows a place of the selected run, which every one of these buttons does for
   /// its own place.
@@ -76,11 +77,8 @@ public final class StopRows extends JScrollPane {
     button.putClientProperty("studio.actionId", ACTION);
     button.getAccessibleContext().setAccessibleDescription(reasons.get(index));
     button.addActionListener(event -> show.accept(index));
-    Prose reason = null;
-    if (reasons.size() > 1) {
-      reason = Prose.small(reasons.get(index), "text-primary");
-      reason.setName("stopReason");
-    }
+    var reason = Prose.small(reasons.get(index), "text-primary");
+    reason.setName("stopReason");
     var row = new Row(button, reason);
     button.addFocusListener(
         new FocusAdapter() {
@@ -103,13 +101,12 @@ public final class StopRows extends JScrollPane {
       this.button = button;
       this.reason = reason;
       add(button);
-      if (reason != null) add(reason);
+      add(reason);
     }
 
     @Override
     public Dimension getPreferredSize() {
       var size = button.getPreferredSize();
-      if (reason == null) return size;
       int left = size.width + StudioTheme.px("space-8");
       if (getWidth() > left) reason.setSize(getWidth() - left, reason.getHeight());
       var text = reason.getPreferredSize();
@@ -120,7 +117,6 @@ public final class StopRows extends JScrollPane {
     public void doLayout() {
       var size = button.getPreferredSize();
       button.setBounds(0, 0, size.width, size.height);
-      if (reason == null) return;
       int left = size.width + StudioTheme.px("space-8");
       reason.setBounds(left, top(size), Math.max(0, getWidth() - left), getHeight() - top(size));
     }

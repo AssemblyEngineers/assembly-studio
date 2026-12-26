@@ -60,7 +60,7 @@ class RunPaneStopsTest {
         log.surveyReport(0, report(), JobClient.Outcome.STOPPED, List.of(SECOND));
         pane.flush();
         assertEquals(List.of(FIRST), taken, "the outline shown last goes with its run");
-        assertEquals(List.of(), reasons(pane), "one place needs no reason beside it");
+        assertEquals(List.of(SECOND.reason()), reasons(pane), "one place says why too");
         assertEquals(1, buttons(pane).size());
         shown.clear();
         commands.dispatch("run.show-stop", null, null);

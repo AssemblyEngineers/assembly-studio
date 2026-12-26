@@ -1509,7 +1509,7 @@ class ExtensionJobsTest {
       ((AbstractButton) buttons.getFirst()).doClick(0);
       assertEquals(List.of(stops.getLast(), stops.getFirst()), window.shownStops);
 
-      // One place needs no reason beside its button.
+      // The headline doesn't say why, so one place has its reason beside its button too.
       var one =
           new Notice(
               "The survey stopped.",
@@ -1520,7 +1520,11 @@ class ExtensionJobsTest {
               null,
               currentProblem.places().subList(0, 1));
       var single = ExtensionWorkspace.noticeRow("notice", one, null);
-      assertEquals(List.of(), named(single, "stopReason"));
+      assertEquals(
+          List.of("No room under the deck."),
+          named(single, "stopReason").stream()
+              .map(found -> ((JTextArea) found).getText())
+              .toList());
       var show = (AbstractButton) named(single, "stopShow").getFirst();
       assertEquals("Show", show.getText());
       assertEquals(
