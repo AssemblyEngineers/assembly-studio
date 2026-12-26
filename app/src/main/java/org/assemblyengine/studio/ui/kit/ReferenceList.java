@@ -55,6 +55,7 @@ public final class ReferenceList extends StudioPanel {
       };
   private Consumer<List<Reference>> commit = value -> {};
   private Consumer<Boolean> pickHandler = active -> {};
+  private Runnable chosen = () -> {};
   private List<Reference> candidates = List.of();
   private int hovered = -1;
   private boolean pending;
@@ -224,6 +225,17 @@ public final class ReferenceList extends StudioPanel {
     return banner;
   }
 
+  /// Whether the builder is partway through adding a reference here, in the search popup or by
+  /// picking from the view. Replacing the list then would lose what they are doing.
+  public boolean choosing() {
+    return pickSession != null || searchPopup != null && !searchPopup.dismissed();
+  }
+
+  /// Runs `listener` when the search popup closes or a pick from the view ends.
+  public void onChosen(Runnable listener) {
+    chosen = listener;
+  }
+
   public void setPicking(boolean active) {
     if (active && !pick.isEnabled()) {
       pick.setSelected(false);
@@ -236,6 +248,7 @@ public final class ReferenceList extends StudioPanel {
     banner.setVisible(active);
     pickHandler.accept(active);
     if (!active && pickSession == null && pick.isEnabled()) pick.requestFocusInWindow();
+    if (!active) chosen.run();
   }
 
   /// Whether the current pick can receive a viewport selection.
@@ -423,6 +436,7 @@ public final class ReferenceList extends StudioPanel {
     noMatches.setFont(StudioTheme.font("ui-small"));
     var popup = new ChoicePopup<Reference>(width, true, noMatches);
     searchPopup = popup;
+    popup.onDismiss(() -> chosen.run());
     var search = popup.search();
     var choices = popup.choices();
     popup.putClientProperty("kit.search", search);

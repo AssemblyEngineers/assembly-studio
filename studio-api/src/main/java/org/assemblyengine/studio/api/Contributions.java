@@ -401,7 +401,8 @@ public interface Contributions {
   /// Studio queries this provider on the EDT while preparing a form and its picker. Return prepared
   /// answers promptly. Each registration replaces the previous one, even when it supplies the same
   /// provider instance. Closing an older handle leaves the current registration in place. Lookups
-  /// prepared for a retired registration stop using it.
+  /// prepared for a retired registration stop using it. To publish new pictures, register again:
+  /// Studio then asks the new registration about the forms that are open.
   interface ElementPictures {
     /// Chooses how Studio presents the choices for a setting.
     ///

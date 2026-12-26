@@ -24,6 +24,7 @@ final class ChoicePopup<T> extends JPopupMenu {
   private final JList<T> choices = new JList<>(matches);
   private final JLabel empty;
   private boolean dismissed;
+  private Runnable onDismiss = () -> {};
 
   ChoicePopup(int width, boolean searchable, JLabel empty) {
     this.empty = empty;
@@ -46,8 +47,15 @@ final class ChoicePopup<T> extends JPopupMenu {
   @Override
   public void setVisible(boolean visible) {
     // Key and mouse actions can still arrive from a popup whose interaction has ended.
+    boolean ending = !visible && !dismissed;
     if (!visible) dismissed = true;
     super.setVisible(visible && !dismissed);
+    if (ending) onDismiss.run();
+  }
+
+  /// Runs `listener` once, when the popup's interaction ends.
+  void onDismiss(Runnable listener) {
+    onDismiss = listener;
   }
 
   boolean dismissed() {

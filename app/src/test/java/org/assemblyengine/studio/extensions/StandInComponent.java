@@ -26,6 +26,12 @@ public final class StandInComponent {
     return pin(site, id, requires, classes(StandInModule.class), StandInModule.Broken.class);
   }
 
+  /// As [#pin], with a module that lets events run while it starts, after publishing its pictures.
+  public static String pinPumping(Path site, String id, List<String> requires) throws Exception {
+    // Its start runs the stand-in's, so the jar holds that class and the ones nested in it.
+    return pin(site, id, requires, classes(StandInModule.class), StandInModule.Pumping.class);
+  }
+
   /// Pins a component without a Studio part, which only passes a requirement on.
   static String pinEngineOnly(Path site, String id, List<String> requires) throws Exception {
     return pin(site, id, requires, Map.of(), null);

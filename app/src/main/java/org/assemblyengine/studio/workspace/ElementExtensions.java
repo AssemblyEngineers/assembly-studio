@@ -19,6 +19,11 @@ interface ElementExtensions {
   Optional<Function<String, Optional<Contributions.Picture>>> pictures(
       String component, String kind, String member);
 
+  /// Runs `listener` on the event thread after the answers of [#pictures] may have changed: a
+  /// module published or withdrew pictures, or finished loading. It runs in a later turn than the
+  /// change, once for all the changes of one turn.
+  void onPicturesChanged(Runnable listener);
+
   /// The names the module `component` gives the cell roles, or none.
   Map<Viewport.CellRole, String> cellRoleNames(String component);
 

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
 import javax.swing.AbstractAction;
@@ -20,6 +21,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -47,6 +49,7 @@ public final class PicturePicker extends StudioPanel {
 
   private final List<Choice> choices;
   private final List<JToggleButton> tiles = new ArrayList<>();
+  private final List<TileFace> faces = new ArrayList<>();
   private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
   private final JLabel message = StudioTheme.fg(new JLabel(), "danger-text");
   private final PendingStrip strip = new PendingStrip();
@@ -61,7 +64,7 @@ public final class PicturePicker extends StudioPanel {
   public PicturePicker(String name, List<Choice> choices, String value) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
     if (choices.isEmpty()) throw new IllegalArgumentException("Choices are empty");
-    this.choices = List.copyOf(choices);
+    this.choices = new ArrayList<>(choices);
     setOpaque(false);
     getAccessibleContext().setAccessibleName(name);
     int gap = StudioTheme.px("space-4");
@@ -72,7 +75,9 @@ public final class PicturePicker extends StudioPanel {
     grid.setOpaque(false);
     for (int i = 0; i < this.choices.size(); i++) {
       int index = i;
-      var tile = tile(this.choices.get(i));
+      var face = new TileFace(this.choices.get(i));
+      var tile = tile(face);
+      faces.add(face);
       tile.addActionListener(event -> choose(index));
       bind(tile, "LEFT", () -> move(-1));
       bind(tile, "RIGHT", () -> move(1));
@@ -107,11 +112,15 @@ public final class PicturePicker extends StudioPanel {
     for (var tile : tiles) widest = Math.max(widest, tile.getPreferredSize().width);
     var insets = getInsets();
     int width = getWidth() - insets.left - insets.right;
-    int fit = Math.clamp((width + gap) / (widest + gap), 1, COLUMNS);
+    // Studio validates what joins a shown window before it has a size, which says nothing of the
+    // columns that will fit.
+    int fit = width > 0 ? Math.clamp((width + gap) / (widest + gap), 1, COLUMNS) : columns;
     if (fit != columns) {
       columns = fit;
       layout.setColumns(fit);
       tiles.getFirst().getParent().invalidate();
+      // The parents were asked for the height of the old columns. Ask again once this pass ends.
+      SwingUtilities.invokeLater(this::revalidate);
     }
     super.doLayout();
   }
@@ -165,7 +174,24 @@ public final class PicturePicker extends StudioPanel {
   }
 
   public List<Choice> choices() {
-    return choices;
+    return List.copyOf(choices);
+  }
+
+  /// Takes each choice's picture from `pictures` in place, so the tiles, the picked one and focus
+  /// stay as they are. A picture equal to the one a tile shows leaves that tile alone. A missing
+  /// name has no picture to ask for.
+  public void setPictures(Function<String, Optional<Contributions.Picture>> pictures) {
+    for (int i = 0; i < choices.size(); i++) {
+      var shown = choices.get(i);
+      if (shown.missing()) continue;
+      var picture = pictures.apply(shown.name());
+      if (picture.equals(shown.picture())) continue;
+      var next = new Choice(shown.name(), shown.label(), picture);
+      choices.set(i, next);
+      faces.get(i).choice = next;
+      describe(tiles.get(i), next);
+      tiles.get(i).repaint();
+    }
   }
 
   public void setDisabledReason(String reason) {
@@ -241,21 +267,31 @@ public final class PicturePicker extends StudioPanel {
     return tiles.get(index);
   }
 
-  private static JToggleButton tile(Choice choice) {
-    var tile =
-        Buttons.drawnToggle(choice.label(), AccessibleRole.RADIO_BUTTON, new TileFace(choice));
+  private static JToggleButton tile(TileFace face) {
+    var choice = face.choice;
+    var tile = Buttons.drawnToggle(choice.label(), AccessibleRole.RADIO_BUTTON, face);
     tile.setFont(StudioTheme.font("ui-small"));
     tile.getAccessibleContext().setAccessibleName(choice.label());
+    describe(tile, choice);
+    return tile;
+  }
+
+  private static void describe(JToggleButton tile, Choice choice) {
     tile.getAccessibleContext()
         .setAccessibleDescription(
             choice.missing()
                 ? "Not found"
                 : choice.picture().isPresent() ? "With a picture" : "No picture supplied");
-    return tile;
   }
 
   /// A tile is the choice's picture above its name, outlined in the accent once picked.
-  private record TileFace(Choice choice) implements Buttons.Face {
+  private static final class TileFace implements Buttons.Face {
+    private Choice choice;
+
+    private TileFace(Choice choice) {
+      this.choice = choice;
+    }
+
     @Override
     public Dimension preferredSize(JToggleButton tile) {
       var metrics = tile.getFontMetrics(tile.getFont());

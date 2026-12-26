@@ -220,6 +220,12 @@ overlay layers and panes keep that order, whenever each extension loaded or adde
 overlays stay over every extension's layers. A setting's pictures come from the extension that
 declares the element's kind, and failing that from the first in that order.
 
+An open form follows the pictures as an extension publishes them. Tiles are drawn again where they
+are. A setting that turns from a list into tiles, or back, has only its own rows replaced: focus on
+it moves to the new control, and the view holds still around what is focused below it. The
+replacement waits while the list's search is open, while a pick from the view is under way and
+while a save is on its way, so that none of them is cut off.
+
 What an extension draws over the view is painted over the blocks in 3D, and in Top and Side where
 it crosses the layer or section shown. A slice covers one block, from its number up to the next,
 and shows the part of a line, shape or box outline inside it, seen along the slice's axis. What has

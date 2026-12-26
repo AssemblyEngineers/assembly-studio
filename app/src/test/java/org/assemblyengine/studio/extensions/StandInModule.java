@@ -1,8 +1,10 @@
 package org.assemblyengine.studio.extensions;
 
+import java.awt.Toolkit;
 import java.util.List;
 import java.util.Optional;
 import javax.swing.JLabel;
+import javax.swing.Timer;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
@@ -76,6 +78,23 @@ public final class StandInModule implements StudioModule, ProfileSource {
 
   @Override
   public void close() {}
+
+  /// A module that publishes its pictures and then lets events run before its start returns, as one
+  /// that shows a dialog while it starts does.
+  public static final class Pumping implements StudioModule {
+    @Override
+    public void start(StudioContext context) {
+      new StandInModule().start(context);
+      var loop = Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+      var timer = new Timer(200, event -> loop.exit());
+      timer.setRepeats(false);
+      timer.start();
+      loop.enter();
+    }
+
+    @Override
+    public void close() {}
+  }
 
   /// A module that loads and then fails to start.
   public static final class Broken implements StudioModule {

@@ -99,6 +99,7 @@ public final class ModuleContext implements StudioContext {
   private final ExtensionControls controls;
   private volatile Services services;
   private final List<Runnable> contributionListeners = new ArrayList<>();
+  private final List<Runnable> pictureListeners = new ArrayList<>();
   private final List<Runnable> availabilityListeners = new ArrayList<>();
   private final List<Runnable> profileRequests = new ArrayList<>();
   private Optional<Contributions.SolveStatus> solveStatus = Optional.empty();
@@ -785,7 +786,7 @@ public final class ModuleContext implements StudioContext {
 
   private final ProviderSlot<Contributions.LevelRanges> levelRanges = new ProviderSlot<>(() -> {});
   private final ProviderSlot<Contributions.ElementPictures> pictures =
-      new ProviderSlot<>(this::contributionsChanged);
+      new ProviderSlot<>(this::picturesChanged);
 
   @Override
   public Registration levelRanges(Contributions.LevelRanges ranges) {
@@ -972,6 +973,12 @@ public final class ModuleContext implements StudioContext {
     return subscribe(contributionListeners, listener);
   }
 
+  /// Follows the publication and withdrawal of element pictures, which is how an open form learns
+  /// that it has to ask for them again. Callbacks run on the EDT, inside the module's own call.
+  public Registration onPicturesChanged(Runnable listener) {
+    return subscribe(pictureListeners, listener);
+  }
+
   /// Follows module requests to reevaluate actions without reconciling its contributions.
   public Registration onActionAvailabilityChanged(Runnable listener) {
     return subscribe(availabilityListeners, listener);
@@ -1093,6 +1100,7 @@ public final class ModuleContext implements StudioContext {
       services = null;
       contributionsChanged();
       contributionListeners.clear();
+      pictureListeners.clear();
       availabilityListeners.clear();
       profileRequests.clear();
       reportFailure = null;
@@ -1168,6 +1176,11 @@ public final class ModuleContext implements StudioContext {
 
   private void contributionsChanged() {
     notifyListeners(contributionListeners);
+  }
+
+  private void picturesChanged() {
+    contributionsChanged();
+    notifyListeners(pictureListeners);
   }
 
   private void notifyListeners(List<Runnable> listeners) {

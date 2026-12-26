@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.AbstractButton;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
@@ -275,6 +276,88 @@ class TwoModuleExtensionsTest {
       assertEquals(
           secondRequiresFirst ? firstWidth : StandInModule.PICTURE_WIDTH,
           edt(() -> pictureWidth(view, "fixture.other")));
+    } finally {
+      close(view);
+    }
+  }
+
+  @Test
+  void theWindowHearsOfTheChangedPicturesOnceATurnAndNotOnceItCloses() throws Exception {
+    var view = open(site(true));
+    var heard = new AtomicInteger();
+    try {
+      // Lets the turn that startup asked for pass before counting.
+      edt(() -> null);
+      var registration =
+          edt(() -> {
+            view.extensions().onPicturesChanged(heard::incrementAndGet);
+            module(view, FIRST).pictures(pictures(3));
+            var latest = module(view, FIRST).pictures(pictures(4));
+            assertEquals(0, heard.get(), "no module is asked from inside its own publication");
+            return latest;
+          });
+      edt(() -> null);
+      assertEquals(1, heard.get(), "one turn's publications are told once");
+
+      edt(() -> {
+        registration.close();
+        return null;
+      });
+      edt(() -> null);
+      assertEquals(2, heard.get(), "a withdrawal is heard too");
+    } finally {
+      close(view);
+    }
+    edt(() -> null);
+    assertEquals(2, heard.get(), "a closing window has no form left to update");
+  }
+
+  @Test
+  void picturesPublishedWhileAModuleStartsAreThereWhenTheWindowHearsOfThem() throws Exception {
+    Path site = site(false);
+    StandInComponent.pinPumping(site, SECOND, List.of());
+    var question = new HeldQuestion();
+    standIns.loadModule.set((name, fingerprint) -> !name.equals(SECOND) || question.ask());
+    var view = ExtensionUiFixture.startSite(site, preferences(), Theme.DARK, standIns).view();
+    var found = new ArrayList<Boolean>();
+    try {
+      question.awaitOpen();
+      edt(() -> {
+        view.extensions()
+            .onPicturesChanged(() ->
+                found.add(
+                    view.extensions().pictures("fixture.other", "test_span", "type").isPresent()));
+        return null;
+      });
+      question.answer();
+      edt(view::extensionSession).ready().get(10, TimeUnit.SECONDS);
+      edt(() -> null);
+      assertTrue(edt(() -> !found.isEmpty() && found.getLast()), () -> "heard: " + found);
+    } finally {
+      question.answer();
+      close(view);
+    }
+  }
+
+  @Test
+  void aModuleThatFailsToAnswerLeavesTheOtherModulesPictures() throws Exception {
+    var view = open(site(true));
+    try {
+      edt(() ->
+          module(view, FIRST)
+              .pictures(
+                  new Contributions.ElementPictures() {
+                    @Override
+                    public boolean pictures(String kind, String member) {
+                      throw new IllegalStateException("not ready");
+                    }
+
+                    @Override
+                    public Optional<Contributions.Picture> picture(String element) {
+                      return Optional.empty();
+                    }
+                  }));
+      assertEquals(StandInModule.PICTURE_WIDTH, edt(() -> pictureWidth(view, FIRST)));
     } finally {
       close(view);
     }

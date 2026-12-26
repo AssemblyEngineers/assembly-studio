@@ -11,6 +11,7 @@ import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.GridLayout;
 import java.awt.KeyboardFocusManager;
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
@@ -40,6 +41,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
@@ -98,6 +100,9 @@ public final class MemberForm extends StudioPanel {
 
   /// The token a shape row fills with for its current state, or none.
   private static final String ROW_FILL = "inspector.rowFill";
+
+  /// Marks the component whose rows share one label width.
+  private static final String LABEL_GROUP = "memberForm.labelGroup";
 
   public record Submission(boolean applied, String inlineError) {
     public static final Submission APPLIED = new Submission(true, null);
@@ -181,6 +186,8 @@ public final class MemberForm extends StudioPanel {
   private ShapeId focusedShape;
   private ShapeSummary columns;
   private final List<Runnable> drawGates = new ArrayList<>();
+  private final List<ElementChoiceRows> elementChoices = new ArrayList<>();
+  private boolean picturesWaiting;
   private final FormGuidance guidance = new FormGuidance();
   private Runnable unsubscribe = () -> {};
   private final JPanel body = new StudioPanel(new BorderLayout());
@@ -469,6 +476,134 @@ public final class MemberForm extends StudioPanel {
     render();
   }
 
+  /// Takes an extension's new pictures into the settings showing now, asking the source of
+  /// [#pictures(SettingPictures)] again. Tiles are repainted where they are. A setting that changes
+  /// between a list and tiles has its own rows built again, which waits while the builder is
+  /// choosing in its list or a save is on its way.
+  public void refreshPictures() {
+    if (disposed) return;
+    picturesWaiting = false;
+    for (var choice : elementChoices) refreshPictures(choice);
+  }
+
+  private void refreshPictures(ElementChoiceRows choice) {
+    var images =
+        references.elements().isEmpty()
+            ? null
+            : references.pictures().forSetting(choice.member().name()).orElse(null);
+    var control = choice.control();
+    if (control instanceof PicturePicker tiles && images != null) tiles.setPictures(images);
+    else if (control instanceof PicturePicker == (images == null)) {
+      if (write.pending() || control instanceof ReferenceList list && list.choosing())
+        picturesWaiting = true;
+      else rebuild(choice);
+    }
+  }
+
+  private void retryPictures() {
+    if (picturesWaiting) SwingUtilities.invokeLater(this::refreshPictures);
+  }
+
+  private void elementChoice(
+      Member m, ShapeId address, Consumer<Consumer<JComponent>> build, Consumer<JComponent> add) {
+    var choice = new ElementChoiceRows(m, address, build);
+    elementChoices.add(choice);
+    choice.build(add);
+    followChoosing(choice);
+  }
+
+  private void followChoosing(ElementChoiceRows choice) {
+    if (choice.control() instanceof ReferenceList list) list.onChosen(this::retryPictures);
+  }
+
+  /// Replaces one setting's rows. Focus inside them moves to the new control before the old one
+  /// leaves, so the window never picks another owner for it.
+  private void rebuild(ElementChoiceRows choice) {
+    var owner = rememberedFocus();
+    var control = choice.control();
+    boolean held = choice.holds(owner);
+    var beside = held && !SwingUtilities.isDescendingFrom(owner, control) ? owner.getName() : null;
+    var refused = refusals.shownAt(choice.address());
+    if (inputs.references.active() == control) inputs.references.clearTarget();
+    var view = keptView(choice, owner);
+    var parent = choice.parent();
+    var old = choice.rebuild(row -> place(row, parent));
+    followChoosing(choice);
+    if (held) moveFocus(choice, beside);
+    old.forEach(parent::remove);
+    alignLabelGroup(parent);
+    if (refused != null) refusals.showAt(choice.address(), refused);
+    refusals.remount(submissions.changeAddress());
+    parent.revalidate();
+    parent.repaint();
+    view.run();
+  }
+
+  /// A new row lines up as the one it replaces did. A shape's row insets its own fields.
+  private static void place(JComponent row, Container parent) {
+    row.setAlignmentX(Component.LEFT_ALIGNMENT);
+    if (!(parent instanceof ShapeRowPanel)) InspectorGroup.inset(row);
+  }
+
+  /// The focus owner, or the one a window in the background will return to.
+  private Component rememberedFocus() {
+    var window = SwingUtilities.getWindowAncestor(this);
+    return window != null && !window.isFocused() ? window.getMostRecentFocusOwner() : focusOwner();
+  }
+
+  private void moveFocus(ElementChoiceRows choice, String beside) {
+    var target = beside == null ? null : choice.named(beside);
+    if (target == null || !target.isEnabled()) target = MemberInputs.focusTarget(choice.control());
+    givenFocus = target;
+    if (!requestFocus.test(target)) givenFocus = null;
+  }
+
+  /// Keeps what the builder is looking at where it is, when the rows that are about to change
+  /// height stand above the view or above the focused control in it. Run the result after the
+  /// change.
+  private Runnable keptView(ElementChoiceRows choice, Component owner) {
+    var port = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, this);
+    if (port == null) return () -> {};
+    var page = port.getView();
+    var shown = port.getViewRect();
+    int height = choice.height();
+    int bottom = SwingUtilities.convertPoint(choice.parent(), 0, 0, page).y + rowsBottom(choice);
+    boolean above = bottom <= shown.y;
+    if (!above && !choice.holds(owner) && owner != null) {
+      var focused = SwingUtilities.convertRectangle(owner.getParent(), owner.getBounds(), page);
+      above =
+          SwingUtilities.isDescendingFrom(owner, page)
+              && focused.y >= bottom
+              && shown.intersects(focused);
+    }
+    if (!above) return () -> {};
+    var position = port.getViewPosition();
+    return () -> {
+      port.getParent().validate();
+      int last = Math.max(0, page.getHeight() - port.getExtentSize().height);
+      int y = Math.clamp(position.y + choice.height() - height, 0, last);
+      port.setViewPosition(new Point(position.x, y));
+    };
+  }
+
+  private static int rowsBottom(ElementChoiceRows choice) {
+    int bottom = 0;
+    for (var row : choice.parent().getComponents())
+      if (choice.holds(row)) bottom = Math.max(bottom, row.getY() + row.getHeight());
+    return bottom;
+  }
+
+  private static void alignLabelGroup(Container rows) {
+    for (var at = rows; at != null; at = at.getParent()) {
+      if (at instanceof JComponent group && group.getClientProperty(LABEL_GROUP) != null) {
+        var formRows = new ArrayList<FormRow>();
+        collectFormRows(group, formRows);
+        FormRow.alignLabels(formRows);
+        return;
+      }
+    }
+  }
+
   public void onUncheckedLevel(Runnable listener) {
     submissions.onUncheckedLevel(listener);
   }
@@ -705,6 +840,8 @@ public final class MemberForm extends StudioPanel {
     refusals.clear();
     guidance.resetHints();
     drawGates.clear();
+    elementChoices.clear();
+    picturesWaiting = false;
     picker = null;
   }
 
@@ -862,6 +999,7 @@ public final class MemberForm extends StudioPanel {
     var formRows = new ArrayList<FormRow>();
     collectFormRows(column, formRows);
     FormRow.alignLabels(formRows);
+    column.putClientProperty(LABEL_GROUP, Boolean.TRUE);
     return column;
   }
 
@@ -962,6 +1100,8 @@ public final class MemberForm extends StudioPanel {
     } else if (value instanceof MemberValue.ElementsValue
         || value == null && p.inheritedValue().orElse(null) instanceof MemberValue.ElementsValue) {
       referenceRows(rows, m, p, value);
+    } else if (m.type() == MemberType.ELEMENT) {
+      elementChoice(m, memberAddress, add -> elementRows(add, m), rows::add);
     } else {
       scalarRows(rows, m, p, value, defaultValue, inactive);
     }
@@ -970,6 +1110,13 @@ public final class MemberForm extends StudioPanel {
     // Each row of this column is placed on the group's edge by memberRow.
     column.putClientProperty(InspectorGroup.FLUSH, Boolean.TRUE);
     return column;
+  }
+
+  private void elementRows(Consumer<JComponent> add, Member m) {
+    var p = p(m);
+    var built = new ArrayList<Component>();
+    scalarRows(built, m, p, value(m), values.siteDefault(m), values.unusedWhen(p));
+    for (var row : built) add.accept((JComponent) row);
   }
 
   private void referenceRows(
@@ -1426,6 +1573,25 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void fieldRows(
+      Consumer<JComponent> add,
+      Member m,
+      int index,
+      Member.Field field,
+      MemberValue value,
+      String inactive) {
+    if (field.type() != MemberType.ELEMENT) {
+      buildFieldRows(add, m, index, field, value, inactive);
+      return;
+    }
+    var address = new ShapeId(m.name(), index, field.name());
+    elementChoice(
+        m,
+        address,
+        rows -> buildFieldRows(rows, m, index, field, values.valueAt(m, address), inactive),
+        add);
+  }
+
+  private void buildFieldRows(
       Consumer<JComponent> add,
       Member m,
       int index,
@@ -2011,6 +2177,7 @@ public final class MemberForm extends StudioPanel {
       @Override
       public void writingChanged() {
         inputs.files.writingChanged();
+        if (!write.pending()) retryPictures();
       }
 
       @Override

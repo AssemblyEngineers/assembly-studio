@@ -224,6 +224,11 @@ final class ElementSettingsForm {
     if (live != null && current != null) live.pictures(source.apply(current));
   }
 
+  /// Only the live form is showing. Every form built later asks for the pictures of that moment.
+  void refreshPictures() {
+    if (live != null) live.refreshPictures();
+  }
+
   void choiceRepair(MemberForm.ChoiceRepair repair) {
     choiceRepair = repair;
     if (live != null) live.choiceRepair(repair);

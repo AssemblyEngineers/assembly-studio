@@ -77,6 +77,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   private final ModuleHost moduleHost;
   private final Map<String, ExtensionJobs> jobs = new LinkedHashMap<>();
   private ExtensionPresentation presentation;
+  private Runnable picturesListener = () -> {};
+  private boolean picturesDue;
   // Given by mount, once every place a module mounts into exists; null until then.
   private ExtensionHost host;
   private final Runnable refreshAvailability;
@@ -221,12 +223,18 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               shapeServices(host, componentId, selected, language),
               hostActions(host),
               () -> closeServices(componentId, job, edit));
-      return new ModuleContext(site, selected, camera, services, ExtensionWorkspace.this::report);
+      var context =
+          new ModuleContext(site, selected, camera, services, ExtensionWorkspace.this::report);
+      context.onPicturesChanged(ExtensionWorkspace.this::picturesMayHaveChanged);
+      return context;
     }
 
     @Override
     public void started(ExtensionSession.LoadedModule module) {
       presentation.mount(module.name(), module.place(), module.context());
+      // A module can publish while it starts, before the session lists it. By the later turn it
+      // does.
+      picturesMayHaveChanged();
     }
 
     @Override
@@ -957,6 +965,22 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       if (module.name().equals(component)) return module.context().cellRoleNames();
     }
     return Map.of();
+  }
+
+  @Override
+  public void onPicturesChanged(Runnable listener) {
+    picturesListener = listener;
+  }
+
+  /// Tells the window in a later turn, so a module is never asked from inside its own publication
+  /// and one that publishes often is read once a turn. A closing window has no form left to update.
+  private void picturesMayHaveChanged() {
+    if (closed || picturesDue) return;
+    picturesDue = true;
+    SwingUtilities.invokeLater(() -> {
+      picturesDue = false;
+      if (!closed) picturesListener.run();
+    });
   }
 
   /// The pictures for the setting `member` of a `kind` element of `component`: the ones of that

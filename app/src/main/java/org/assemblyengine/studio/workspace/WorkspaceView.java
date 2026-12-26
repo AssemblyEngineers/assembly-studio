@@ -1831,6 +1831,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return view3d.pickElement("Pick an element.", names::contains, picked, cancelled);
     });
     inspector.elementPictures(extensions::pictures);
+    extensions.onPicturesChanged(inspector::refreshPictures);
     if (!site.isDemo())
       inspector.dataFiles(
           design -> new SiteDataFiles(site.root(), design, lsp, this::openSiteFile));

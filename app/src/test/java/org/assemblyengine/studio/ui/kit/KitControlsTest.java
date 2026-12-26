@@ -1008,6 +1008,26 @@ final class KitControlsTest {
     }
   }
 
+  @Test
+  void aReferenceListSaysWhileItsSearchIsOpenAndWhenItCloses() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var list = new ReferenceList("Pieces");
+      var chosen = new AtomicInteger();
+      list.onChosen(chosen::incrementAndGet);
+      assertFalse(list.choosing());
+
+      var popup = list.createSearchPopup();
+      assertTrue(list.choosing());
+      popup.setVisible(false);
+      assertFalse(list.choosing());
+      assertEquals(1, chosen.get());
+
+      popup.setVisible(false);
+      assertEquals(1, chosen.get(), "a popup ends once");
+    });
+  }
+
   private static void layout(java.awt.Component component) {
     if (component instanceof java.awt.Container container) {
       container.doLayout();

@@ -1177,6 +1177,11 @@ public final class ElementInspector extends ToolWindow {
         formState.form());
   }
 
+  /// Asks again for the pictures of the open element form, after an extension published new ones.
+  public void refreshPictures() {
+    settingsForm.refreshPictures();
+  }
+
   private void observeForm(MemberForm form) {
     form.onInputChanged(elementEdits.notice()::refresh);
     form.onUncheckedLevel(() ->

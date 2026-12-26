@@ -113,6 +113,12 @@ final class FieldRefusals {
     return row;
   }
 
+  /// The message showing in the refusal row built for exactly this address, or null.
+  String shownAt(ShapeId address) {
+    var refusal = errors.get(address);
+    return refusal == null || !refusal.row.isVisible() ? null : refusal.text.getText();
+  }
+
   /// Shows a message in the refusal row built for exactly this address.
   void showAt(ShapeId address, String message) {
     errors.get(address).show(message);

@@ -22,6 +22,9 @@ final class NoExtensions implements WorkspaceExtensions {
   }
 
   @Override
+  public void onPicturesChanged(Runnable listener) {}
+
+  @Override
   public Map<Viewport.CellRole, String> cellRoleNames(String component) {
     return Map.of();
   }
