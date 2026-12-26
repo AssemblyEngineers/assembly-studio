@@ -10,4 +10,4 @@ For a disposable rebuild, first run `./gradlew :studio-api:jar`, then use:
 python3 fixtures/test-extension/build.py --runtime /path/to/runtime --site /path/to/new-site
 ```
 
-The builder checks runtime hashes, compiles the three modules on separate classpaths and asks `ae component add` to write the lock. It defaults to the Studio API jar this checkout builds, 2.1.0. The checked-in component needs 2.0.0 or later. Use `--studio-api` to supply another API jar.
+The builder checks runtime hashes, compiles the three modules on separate classpaths and asks `ae component add` to write the lock. It defaults to the Studio API jar this checkout builds, 2.2.0. The checked-in component needs 2.0.0 or later. Use `--studio-api` to supply another API jar.

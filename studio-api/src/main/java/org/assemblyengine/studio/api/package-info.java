@@ -10,6 +10,8 @@
 /// Studio closes the context at unload. Release independently owned resources in
 /// [StudioModule#close()].
 ///
+/// [StudioContext#ask] asks the builder a question in Studio's own dialog.
+///
 /// [Jobs] runs published solvers and surveys, and can ask Studio to solve everything out of date.
 /// [ProposedEdits] submits local changes through Studio's review and undo workflows.
 /// [StudioContext#runHostAction(String)] runs Studio's kit commands from a module's toolbar, and

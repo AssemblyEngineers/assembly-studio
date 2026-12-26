@@ -62,9 +62,55 @@ class ApiContractTest {
   }
 
   @Test
+  void aQuestionNeedsEverythingItShowsAndRuns() {
+    var content = new javax.swing.JPanel();
+    java.util.function.Supplier<Optional<String>> free = Optional::empty;
+    Runnable nothing = () -> {};
+    for (var blank : List.of("", "  ")) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> new Contributions.Question(blank, content, "Copy", free, nothing));
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> new Contributions.Question("Name it", content, blank, free, nothing));
+    }
+    assertThrows(
+        NullPointerException.class,
+        () -> new Contributions.Question("Name it", null, "Copy", free, nothing));
+    assertThrows(
+        NullPointerException.class,
+        () -> new Contributions.Question("Name it", content, "Copy", null, nothing));
+    assertThrows(
+        NullPointerException.class,
+        () -> new Contributions.Question("Name it", content, "Copy", free, null));
+  }
+
+  // A host that does nothing would leave the module waiting for an answer that never comes.
+  @Test
+  void aHostThatCantAskOrShowATextFieldSaysSo() {
+    var content = new javax.swing.JPanel();
+    var question =
+        new Contributions.Question("Name it", content, "Copy", Optional::empty, () -> {});
+    assertThrows(
+        UnsupportedOperationException.class, () -> defaults(StudioContext.class).ask(question));
+    assertThrows(
+        UnsupportedOperationException.class, () -> defaults(Controls.class).text("Name", ""));
+  }
+
+  /// An implementation that has only what the interface gives by default.
+  private static <T> T defaults(Class<T> type) {
+    return type.cast(
+        java.lang.reflect.Proxy.newProxyInstance(
+            type.getClassLoader(),
+            new Class<?>[] {type},
+            (proxy, method, arguments) ->
+                java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments)));
+  }
+
+  @Test
   void levelOnePublishesNoWorldOrRawEngineCapabilities() throws Exception {
     assertEquals(2, StudioModule.API_LEVEL);
-    assertEquals("2.1.0", StudioModule.API_VERSION);
+    assertEquals("2.2.0", StudioModule.API_VERSION);
     List<Class<?>> published = publishedTypes();
     assertFalse(published.isEmpty());
     Set<String> forbidden =

@@ -9,7 +9,7 @@ public interface StudioModule extends AutoCloseable {
 
   /// The current API version to use for `studio.api` in `component.json` when building against this
   /// contract.
-  String API_VERSION = API_LEVEL + ".1.0";
+  String API_VERSION = API_LEVEL + ".2.0";
 
   /// Registers contributions and starts site-scoped work. Send blocking work through
   /// [StudioContext#background()] so startup returns promptly.

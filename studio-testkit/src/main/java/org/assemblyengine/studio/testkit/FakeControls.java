@@ -102,6 +102,12 @@ final class FakeControls implements Controls {
   }
 
   @Override
+  public Controls.TextField text(String name, String value) {
+    requireUi.run();
+    return new Line(name, value);
+  }
+
+  @Override
   public Controls.FormRow row(String label, JComponent field) {
     requireUi.run();
     return new Row(label, field);
@@ -1241,6 +1247,83 @@ final class FakeControls implements Controls {
       add.setToolTipText(disabled);
       pick.setToolTipText(disabled == null ? pickDisabled : disabled);
       if (!pick.isEnabled()) endPick();
+    }
+  }
+
+  private final class Line implements Controls.TextField {
+    private final JTextField input = new JTextField();
+    private Consumer<String> commit = ignored -> {};
+    private String committed;
+    private String invalid;
+    private String disabled;
+
+    Line(String name, String value) {
+      input.getAccessibleContext().setAccessibleName(name);
+      input.setText(Objects.requireNonNull(value));
+      committed = input.getText();
+      input.addActionListener(event -> submit());
+    }
+
+    private void submit() {
+      if (!open.getAsBoolean() || !input.isEnabled() || input.getText().equals(committed)) return;
+      setInvalidMessage(null);
+      committed = input.getText();
+      commit.accept(committed);
+    }
+
+    @Override
+    public JComponent component() {
+      requireUi.run();
+      return input;
+    }
+
+    @Override
+    public String value() {
+      requireUi.run();
+      return input.getText();
+    }
+
+    @Override
+    public void onCommit(Consumer<String> listener) {
+      requireUi.run();
+      commit = Objects.requireNonNull(listener);
+    }
+
+    @Override
+    public void setValue(String value) {
+      requireUi.run();
+      input.setText(Objects.requireNonNull(value));
+      committed = input.getText();
+      setInvalidMessage(null);
+    }
+
+    @Override
+    public void setInvalidMessage(String message) {
+      requireUi.run();
+      invalid = message;
+      if (message != null) committed = null;
+      input.putClientProperty("JComponent.outline", message == null ? null : "error");
+      input.getAccessibleContext().setAccessibleDescription(message);
+    }
+
+    @Override
+    public String invalidMessage() {
+      requireUi.run();
+      return invalid;
+    }
+
+    @Override
+    public void setDisabledReason(String reason) {
+      requireUi.run();
+      disabled = reason;
+      input.setEnabled(reason == null);
+      input.setToolTipText(reason);
+    }
+
+    @Override
+    public String disabledReason() {
+      requireUi.run();
+      return disabled;
     }
   }
 

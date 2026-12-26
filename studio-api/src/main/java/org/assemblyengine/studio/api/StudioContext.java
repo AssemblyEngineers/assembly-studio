@@ -29,6 +29,23 @@ public interface StudioContext extends AutoCloseable {
   /// @return a registration that removes the section
   Registration inspector(Contributions.InspectorSection section);
 
+  /// Asks the builder a question in a dialog of Studio's: the question's title and content, a
+  /// button with its confirming word and Cancel. Enter confirms and Escape cancels, keyboard focus
+  /// starts in the content's first field and goes back where it was when the dialog closes, and the
+  /// rest of Studio stays usable. Call on the EDT.
+  ///
+  /// A module has one question open at a time. Asking again cancels the one before it. Closing the
+  /// returned registration or the context, closing the site and closing the window cancel the
+  /// question. A canceled question runs nothing.
+  ///
+  /// @param question what to ask
+  /// @return a registration that cancels the question while it is open
+  /// @throws UnsupportedOperationException if this Studio can't ask a module's question
+  default Registration ask(Contributions.Question question) {
+    throw new UnsupportedOperationException(
+        "This version of Studio can't ask a module's question.");
+  }
+
   /// Publishes a command in the action registry so the palette and toolbar can share it.
   ///
   /// @param action the command and its availability and invocation callbacks

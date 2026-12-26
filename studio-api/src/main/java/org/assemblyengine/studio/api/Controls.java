@@ -91,6 +91,16 @@ public interface Controls {
   /// @return a list that can be populated with current references and search candidates
   ReferenceList referenceList(String name);
 
+  /// Creates an editor for one line of text. Line breaks in a value become spaces.
+  ///
+  /// @param name accessible name of the editor
+  /// @param value initial text, which may be empty
+  /// @return an editor ready to place in a form
+  /// @throws UnsupportedOperationException if this Studio has no text field
+  default TextField text(String name, String value) {
+    throw new UnsupportedOperationException("This version of Studio has no text field.");
+  }
+
   /// Places a field next to its label. For numeric fields, the label supports dragging to adjust
   /// the value, and the row shows the range and the field's validation or save status.
   ///
@@ -181,6 +191,44 @@ public interface Controls {
     ///
     /// @param inherited whether the displayed value comes from site settings
     void setInherited(boolean inherited);
+  }
+
+  /// One line of text. Enter commits it, and so does leaving the changed field on a non-temporary
+  /// focus change. [#value()] is what the field shows now, committed or not, so that a check such
+  /// as [Contributions.Question#refusal()] can judge what is being typed. In a
+  /// [question][StudioContext#ask], Enter also confirms once the text is committed.
+  interface TextField {
+    /// {@return the Swing editor to place in a form}
+    JComponent component();
+
+    /// {@return the text the field shows now}
+    String value();
+
+    /// Installs the listener for committed text.
+    ///
+    /// @param listener receives the text as the builder committed it
+    void onCommit(Consumer<String> listener);
+
+    /// Replaces the text and clears validation without committing.
+    ///
+    /// @param value the text to show
+    void setValue(String value);
+
+    /// Shows feedback for a refused edit. The same text can then be committed again.
+    ///
+    /// @param message explanation for the builder, or null to clear validation
+    void setInvalidMessage(String message);
+
+    /// {@return the owner-supplied error, or null when clear}
+    String invalidMessage();
+
+    /// Controls whether the input is enabled.
+    ///
+    /// @param reason explanation for making the field unavailable, or null to enable it
+    void setDisabledReason(String reason);
+
+    /// {@return the supplied explanation, or null when no disabled reason is set}
+    String disabledReason();
   }
 
   /// A rise/run editor with the same draft and submission lifecycle as [NumberField]. Values use

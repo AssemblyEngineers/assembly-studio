@@ -3,6 +3,7 @@ package org.assemblyengine.studio.api;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
@@ -289,6 +290,48 @@ public interface Contributions {
       Optional<String> shortcut,
       Supplier<Optional<String>> unavailableReason,
       Runnable run) {}
+
+  /// A question a module asks the builder in Studio's own dialog, through [StudioContext#ask].
+  /// Studio shows the title, the content, the confirming button and Cancel. It calls the callbacks
+  /// on the EDT.
+  ///
+  /// @param title the dialog's heading, a short phrase in sentence case
+  /// @param content an unparented Swing component with what the builder reads and fills in, such as
+  ///   rows of [Controls] fields. Studio draws it on the dialog's surface and focuses its first
+  ///   field
+  /// @param confirm what the confirming button says, such as "Copy style"
+  /// @param refusal why the question can't be confirmed as it stands, as one sentence, or empty
+  ///   while it can. The button is off while there is a sentence, and the sentence is its reason.
+  ///   Studio asks when the dialog opens, when a field from [Controls] changes or commits, when the
+  ///   module calls [StudioContext#refreshActionAvailability()] and once more when the builder
+  ///   confirms. It must be quick and must not change anything
+  /// @param confirmed runs once, after the builder confirms and the dialog has closed. A question
+  ///   that is canceled runs nothing
+  record Question(
+      String title,
+      JComponent content,
+      String confirm,
+      Supplier<Optional<String>> refusal,
+      Runnable confirmed) {
+    /// Checks that nothing is missing.
+    ///
+    /// @param title the dialog's heading
+    /// @param content the dialog's content
+    /// @param confirm what the confirming button says
+    /// @param refusal why the question can't be confirmed, or empty while it can
+    /// @param confirmed what confirming does
+    /// @throws NullPointerException if an argument is null
+    /// @throws IllegalArgumentException if the title or the button's words are blank
+    public Question {
+      Objects.requireNonNull(title);
+      Objects.requireNonNull(content);
+      Objects.requireNonNull(confirm);
+      Objects.requireNonNull(refusal);
+      Objects.requireNonNull(confirmed);
+      if (title.isBlank() || confirm.isBlank())
+        throw new IllegalArgumentException("A question needs a title and a confirming word.");
+    }
+  }
 
   /// A command for Studio's member drawing tools, registered through [StudioContext#shapeTool].
   /// Studio handles the drawing interaction. The command is available when one matching element is

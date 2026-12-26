@@ -62,6 +62,10 @@ import org.assemblyengine.studio.api.Workspace;
 /// actions too, but Studio decides whether it is available from the Engine's kind of the selected
 /// element and from what its drawing tools can draw, and running it starts a drawing. The fake has
 /// neither, so it neither asks nor runs them, and [#shapeTools()] returns their declarations.
+///
+/// A question a module [asks][#ask] stays open until a test [confirms][#confirmQuestion] or
+/// [cancels][#cancelQuestion] it, or the module does. The fake shows no dialog, so nothing moves
+/// keyboard focus, and it asks a refusal only when a test or a confirmation does.
 public final class FakeStudioContext implements StudioContext {
   private static final Set<String> HOST_ACTIONS =
       Set.of(
@@ -125,6 +129,7 @@ public final class FakeStudioContext implements StudioContext {
   private final Listeners<Void> findingListeners = new Listeners<>();
   private List<Workspace.Finding> findings = List.of();
   private ViewportPick activePick;
+  private Asked asked;
   private long pickSequence;
   private final Listeners<Void> themeListeners = new Listeners<>();
   private ThemeTokens themeTokens;
@@ -714,6 +719,54 @@ public final class FakeStudioContext implements StudioContext {
     requireUi();
     mounted();
     cancelActivePick();
+  }
+
+  @Override
+  public Registration ask(Contributions.Question question) {
+    requireUi();
+    Objects.requireNonNull(question);
+    closeQuestion();
+    var handle = register("question " + question.title(), () -> asked = null);
+    asked = new Asked(question, handle);
+    return handle;
+  }
+
+  /// {@return the question the module has open, or empty} Read its title and words from it, and ask
+  /// its refusal as Studio does. Call on the EDT.
+  public Optional<Contributions.Question> openQuestion() {
+    requireUi();
+    mounted();
+    return asked == null ? Optional.empty() : Optional.of(asked.question());
+  }
+
+  /// Confirms the open question as the builder does. The fake closes it and then runs what it
+  /// confirms. Call on the EDT.
+  ///
+  /// @throws AssertionError if no question is open, or its refusal has a sentence
+  public void confirmQuestion() {
+    var question = requireQuestion();
+    var refusal = question.refusal().get().filter(sentence -> !sentence.isBlank());
+    if (refusal.isPresent())
+      throw new AssertionError(
+          "The question can't be confirmed while it is refused: " + refusal.orElseThrow());
+    closeQuestion();
+    question.confirmed().run();
+  }
+
+  /// Cancels the open question as the builder does, which runs nothing. Call on the EDT.
+  ///
+  /// @throws AssertionError if no question is open
+  public void cancelQuestion() {
+    requireQuestion();
+    closeQuestion();
+  }
+
+  private Contributions.Question requireQuestion() {
+    return openQuestion().orElseThrow(() -> new AssertionError("No question is open."));
+  }
+
+  private void closeQuestion() {
+    if (asked != null) asked.handle().close();
   }
 
   /// {@return the number of availability refresh requests} The fake only counts them: it asks an
@@ -1564,6 +1617,8 @@ public final class FakeStudioContext implements StudioContext {
   }
 
   private record Keys(KeyStroke mac, KeyStroke other) {}
+
+  private record Asked(Contributions.Question question, Handle handle) {}
 
   private record DeclaredAction(Contributions.Action action, Keys keys, Handle handle) {}
 
