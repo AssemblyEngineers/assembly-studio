@@ -130,6 +130,37 @@ class BoundToolDrawingTest {
   }
 
   @Test
+  void aKeptDiscoveredRedrawSurvivesARefusedSecondChoiceOfItself() throws Exception {
+    var worker = new Worker();
+    var selected = worker.selection();
+    var opened = new ArrayList<Runnable>();
+    var action = new ArrayList<String>();
+    try (var ui = open(Theme.DARK, worker)) {
+      SwingUtilities.invokeAndWait(() -> {
+        ui.panel.select(selected);
+        worker.closed = true;
+        ui.panel.designFiles(() -> List.of(java.nio.file.Path.of(PATH)));
+        ui.panel.openDesignFileForDrawing((file, done) -> opened.add(done));
+        action.add(
+            ui.actions.actions().stream()
+                .filter(candidate -> candidate.name().equals("Water line"))
+                .findFirst()
+                .orElseThrow()
+                .id());
+        MenuBars.dispatch(ui, action.getFirst());
+        worker.closed = false;
+        worker.checking = true;
+        opened.getFirst().run();
+        MenuBars.dispatch(ui, action.getFirst());
+        assertFalse(worker.sent("ae/tool/scratch"));
+        worker.checking = false;
+        worker.tellListeners();
+      });
+      SwingUtilities.invokeAndWait(() -> assertScratch(worker, "water_2", "water_body"));
+    }
+  }
+
+  @Test
   void explicitScratchRetainsItsChosenFileAndNameAlongsideABoundElement() throws Exception {
     var worker = new Worker();
     var selected = worker.selection();
@@ -392,6 +423,13 @@ class BoundToolDrawingTest {
     private int revision = 1;
     private CompletableFuture<Object> pending;
     private int sessions;
+    private boolean checking;
+    private boolean closed;
+    private final List<Runnable> listeners = new ArrayList<>();
+
+    void tellListeners() {
+      List.copyOf(listeners).forEach(Runnable::run);
+    }
 
     ElementInspector.MemberSelection selection() {
       var target = new WorkspaceClient.ElementTarget(PATH, start);
@@ -400,6 +438,7 @@ class BoundToolDrawingTest {
     }
 
     String text(String path) {
+      if (closed) return null;
       if (path.equals(OTHER)) return "";
       if (!path.equals(PATH)) return null;
       String reserved = kind.equals("water_body") ? "water_1" : "landform_1";
@@ -435,6 +474,12 @@ class BoundToolDrawingTest {
               (proxy, method, args) ->
                   switch (method.getName()) {
                     case "state" -> LanguageServer.State.READY;
+                    case "checkingDesign" -> checking;
+                    case "onChange" -> {
+                      var listener = (Runnable) args[0];
+                      listeners.add(listener);
+                      yield (Runnable) () -> listeners.remove(listener);
+                    }
                     case "elementsSnapshot" -> Optional.of(snapshot);
                     case "fileVersions", "elementVersions" -> Map.of(PATH, revision);
                     case "retainedTarget" ->

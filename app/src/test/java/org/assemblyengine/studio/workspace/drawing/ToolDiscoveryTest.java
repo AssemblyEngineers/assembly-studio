@@ -1078,6 +1078,37 @@ class ToolDiscoveryTest {
         });
   }
 
+  @Test
+  void aModuleSwitchOnAnElementThatChangedKindAddsANewOne() throws Exception {
+    switchOnASelectedElement(
+        fixture -> fixture.selectedKind = Optional.of("another_kind"),
+        fixture -> {
+          fixture.channel.nextCatalog().succeed("original", "replacement");
+          edt(fixture::bindSelection);
+          edt(() -> {
+            assertEquals(2, fixture.channel.starts.size(), fixture.status);
+            var start = fixture.channel.starts.getLast();
+            assertEquals("replacement", start.get("tool"));
+            assertTrue(start.containsKey("name"), start.toString());
+          });
+        });
+  }
+
+  @Test
+  void aModuleSwitchToAToolTheCheckRemovedDoesNotWaitForTheElement() throws Exception {
+    switchOnASelectedElement(
+        fixture -> {},
+        fixture -> {
+          fixture.channel.nextCatalog().succeed("original");
+          edt(() -> {
+            assertEquals(1, fixture.channel.starts.size());
+            assertEquals(
+                "The drawing tools changed. Choose a tool again.",
+                fixture.panel.session().drawingError());
+          });
+        });
+  }
+
   private static void assertStartedOnTheNewSnapshot(Fixture fixture) throws Exception {
     edt(() -> {
       assertEquals(2, fixture.channel.starts.size(), fixture.panel.session().drawingError());
@@ -1254,6 +1285,7 @@ class ToolDiscoveryTest {
     final ElementSelection workspace = new ElementSelection();
     Viewport.ToolRegistration chosen;
     final WorkspaceClient.Members recordedMembers;
+    Optional<String> selectedKind = Optional.empty();
 
     Fixture() throws Exception {
       var recorded =
@@ -1388,7 +1420,13 @@ class ToolDiscoveryTest {
       var current =
           new WorkspaceClient.Members(
               retained,
-              recordedMembers.element(),
+              selectedKind
+                  .map(kind ->
+                      new WorkspaceClient.ElementRef(
+                          recordedMembers.element().name(),
+                          kind,
+                          recordedMembers.element().component()))
+                  .orElseGet(recordedMembers::element),
               recordedMembers.members(),
               recordedMembers.solved(),
               recordedMembers.presentation(),
