@@ -160,6 +160,23 @@ class DesignStateTest {
     assertEquals(Standing.BROKEN_SOURCE, new DesignState(facts).standing());
   }
 
+  /// Each `with` method copies the facts by hand, and a plan count lost on the way would read as a
+  /// broken source.
+  @Test
+  void everyCopyOfTheFactsKeepsThePlanCount() {
+    var facts = facts(error("yard.ae", "AE5004"));
+    var copies =
+        List.of(
+            facts.withDrawingTools(true),
+            facts.withReview(true),
+            facts.withStop(Optional.of(StopAge.CURRENT)),
+            facts.withShapes(1),
+            facts.withCells(Cells.HERE),
+            facts.withEngine(Engine.CHECKING),
+            facts.withErrors(facts.errors(), facts.blockingFile()));
+    for (var copy : copies) assertFalse(copy.refusesSolve(), copy.toString());
+  }
+
   private static Facts facts(LanguageServer.Diagnostic... findings) {
     return DesignState.of(new UnavailableLanguageServer(), List.of(findings));
   }
