@@ -984,6 +984,24 @@ class ToolDiscoveryTest {
   }
 
   @Test
+  void aStoppedCheckLeavesTheToolsOfTheTextThatIsStillCovered() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> assertNull(fixture.actions.unavailableReason(fixture.startAction())));
+
+      fixture.change(() -> {
+        fixture.language.state = LanguageServer.State.PAUSED;
+        fixture.language.stop =
+            Optional.of(
+                new LanguageServer.CheckStop(
+                    "Design checks stopped because they took too long.", "time_limit", false));
+      });
+
+      edt(() -> assertNull(fixture.actions.unavailableReason(fixture.startAction())));
+    }
+  }
+
+  @Test
   void aCheckThatSettlesWhileAnAnswerIsReadDoesNotLeaveTheToolsLoading() throws Exception {
     try (var fixture = new Fixture()) {
       var list = fixture.channel.nextCatalog();

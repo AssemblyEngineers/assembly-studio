@@ -206,15 +206,15 @@ final class DrawingToolCatalog implements AutoCloseable {
     var engine = EngineReadiness.refusal(language.state());
     if (engine.isPresent()) return new Binding(input, engine.get(), false);
     if (language.checkingDesign()) return new Binding(input, WAIT_FOR_CHECK, true);
-    // A stopped check publishes nothing more, so there is nothing left to wait for.
-    var stop = language.checkStop();
-    if (stop.isPresent()) return new Binding(input, stop.get().sentence(), false);
     // A settled check with findings can still bind these versions. A failed source check can
     // retain the previous binding even when the open document versions have not changed.
     if (language.completedDesignCheck().filter(check -> !check.bound()).isPresent())
       return new Binding(input, CHECK_FINDINGS, false);
     if (language.elementVersions().entrySet().containsAll(input.versions().entrySet()))
       return new Binding(input, null, false);
+    // A stopped check publishes nothing more for this text, so there is nothing left to wait for.
+    var stop = language.checkStop();
+    if (stop.isPresent()) return new Binding(input, stop.get().sentence(), false);
     // A kit's finding leaves the design waiting for its check as none does.
     return language.diagnostics().stream().allMatch(SolveStanding::inKit)
         ? new Binding(input, WAIT_FOR_CHECK, true)
