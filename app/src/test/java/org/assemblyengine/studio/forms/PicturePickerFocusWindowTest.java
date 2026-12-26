@@ -21,6 +21,7 @@ import javax.swing.JFrame;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.extensions.SpanTypesFixture;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
@@ -41,6 +42,7 @@ class PicturePickerFocusWindowTest {
 
   private JFrame frame;
   private MemberForm form;
+  private Registration following = () -> {};
   private final List<MemberValue> writes = new ArrayList<>();
 
   @AfterEach
@@ -80,11 +82,29 @@ class PicturePickerFocusWindowTest {
       key(KeyEvent.VK_RIGHT, 0);
       await(() -> owner() == named(PicturePicker.class).tile(0), "an arrow to reach the tiles");
       SwingUtilities.invokeAndWait(() -> assertTrue(writes.isEmpty(), "still nothing picked"));
+      SwingUtilities.invokeAndWait(following::close);
     }
   }
 
   private void open(SpanTypesFixture fixture) {
+    form = emptySetting(fixture);
+    var before = new JTextField("before");
+    before.setName("before");
+    frame = new JFrame("Picture picker focus");
+    frame.add(before, BorderLayout.NORTH);
+    frame.add(form, BorderLayout.CENTER);
+    frame.setSize(360, 600);
+    frame.setLocationRelativeTo(null);
+    frame.setVisible(true);
+    frame.toFront();
+  }
+
+  /// A form on an element setting with no value, which shows its list until [#pictures] are
+  /// published.
+  private MemberForm emptySetting(SpanTypesFixture fixture) {
     StudioTheme.install(Theme.DARK);
+    // The fixture's module pictures this setting from its start, which would open on tiles.
+    fixture.context.pictures(noPictures());
     var setting =
         new Member(
             "type",
@@ -94,7 +114,7 @@ class PicturePickerFocusWindowTest {
             List.of(),
             Optional.of(EarthworkFixture.written(new MemberValue.TextValue(""))));
     MemberForm.SettingPictures pictures = member -> fixture.context.pictures("test_span", member);
-    form =
+    var built =
         MemberForm.elementSettings(
             List.of(setting),
             new MemberForm.References(List.of("flat_beam", "arch"), Map.of(), pictures, null),
@@ -108,16 +128,22 @@ class PicturePickerFocusWindowTest {
             new MemberForm.ElementControls(
                 null, null, null, null, () -> null, null, null, MemberForm.EditAvailability.ALL),
             null);
-    fixture.context.onPicturesChanged(form::refreshPictures);
-    var before = new JTextField("before");
-    before.setName("before");
-    frame = new JFrame("Picture picker focus");
-    frame.add(before, BorderLayout.NORTH);
-    frame.add(form, BorderLayout.CENTER);
-    frame.setSize(360, 600);
-    frame.setLocationRelativeTo(null);
-    frame.setVisible(true);
-    frame.toFront();
+    following = fixture.context.onPicturesChanged(built::refreshPictures);
+    return built;
+  }
+
+  private static Contributions.ElementPictures noPictures() {
+    return new Contributions.ElementPictures() {
+      @Override
+      public boolean pictures(String kind, String member) {
+        return false;
+      }
+
+      @Override
+      public Optional<Contributions.Picture> picture(String element) {
+        return Optional.empty();
+      }
+    };
   }
 
   private static Contributions.ElementPictures pictures() {
