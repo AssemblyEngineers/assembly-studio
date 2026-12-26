@@ -27,6 +27,10 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     Report selectedSolve();
 
     String recallUnavailableReason(Target target);
+
+    /// Whether the selected element's members have been read. A solve action that is off by then is
+    /// refusing the element, and is not still waiting to hear about it.
+    boolean selectedElementRead();
   }
 
   /// The standing describes the design. A reason explains unavailable controls, and a candidate can
@@ -354,7 +358,13 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     if (queued == request) queued = null;
     if (!admitted(request)) return;
     var invocation = actions.availableInvocation(request.registration.id());
-    if (invocation.isEmpty() || !admitted(request)) return;
+    if (!admitted(request)) return;
+    if (invocation.isEmpty()) {
+      // A press starts at once or not at all. Kept, it would start a solve when the action comes
+      // back on, as after a running solve or a review.
+      if (solver.get().selectedElementRead()) cancelPending();
+      return;
+    }
     cancelPending();
     request.carryOut.accept(invocation.orElseThrow());
   }

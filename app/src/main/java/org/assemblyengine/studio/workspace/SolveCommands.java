@@ -21,7 +21,8 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 ///
 /// An element's solve starts by selecting its target, which shows it in the Inspector and the
 /// preview and leaves the caret where it is. The workflow then runs the module's action once the
-/// module has read the selection, or drops the request if anything changes first.
+/// module has read the selection, or drops the request if anything changes first or the action is
+/// off for an element that has been read.
 final class SolveCommands {
   /// Why another solve can't be asked for while one waits in the preview.
   static final String WAITING = ExtensionJobs.SOLVE_WAITING;

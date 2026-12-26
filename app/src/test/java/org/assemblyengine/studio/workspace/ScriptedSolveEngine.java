@@ -14,7 +14,8 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 /// findings a test asks it to with `test/publish`. A job it starts never ends, unless a test gave
 /// it a reason to stop with `test/stop` first. A member reply names the element that starts where
 /// the request asks, and `test/members` holds back or refuses the replies for the elements it names
-/// and gives an element a solve state of its own.
+/// and gives an element a solve state of its own. `test/check` holds back the element lists, which
+/// leaves a design check running.
 final class ScriptedSolveEngine {
   private ScriptedSolveEngine() {}
 
@@ -42,6 +43,7 @@ final class ScriptedSolveEngine {
       docs = {}
       stops = []
       hold, fail, states, held = [], [], {}, []
+      checking, checks = False, []
 
       def send(message):
         body = json.dumps(dict(jsonrpc='2.0', **message)).encode()
@@ -69,6 +71,14 @@ final class ScriptedSolveEngine {
           r = dict(generation=1, snapshot=None, registry=None)
         elif method == 'ae/elements':
           r = dict(elements=json.loads(@ELEMENTS@), versions=docs, stale=False, snapshot='1' * 64)
+          if checking:
+            checks.append(dict(id=m['id'], result=r))
+            continue
+        elif method == 'test/check':
+          checking = p.get('hold', False)
+          if not checking:
+            for reply in checks: send(reply)
+            checks = []
         elif method == 'ae/workspace/members':
           element = dict(kind='test_link', component='fixture.test', name='a')
           for row in json.loads(@ELEMENTS@):

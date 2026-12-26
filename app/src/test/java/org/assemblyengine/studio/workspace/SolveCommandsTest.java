@@ -177,6 +177,11 @@ class SolveCommandsTest {
       public String recallUnavailableReason(ElementSolveWorkflow.Target target) {
         return null;
       }
+
+      @Override
+      public boolean selectedElementRead() {
+        return true;
+      }
     };
   }
 

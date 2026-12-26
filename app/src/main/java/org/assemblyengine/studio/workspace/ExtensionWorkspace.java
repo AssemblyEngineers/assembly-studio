@@ -609,6 +609,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     String current = selection.current();
     if (current != null
         && host.solveEngine() == SolveEngine.READY
+        // A read can fail before the engine's first check, and the element is read again after it.
+        && !language.checkingDesign()
         && host.inspector().selectedReadFailed())
       return "Studio couldn’t load solve options for " + current + ".";
     boolean loading = host.solveElementLoading();
@@ -703,6 +705,11 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
   private static String noSolver(LanguageServer.Element element) {
     return "The engine offers no solver for " + element.name() + ".";
+  }
+
+  @Override
+  public boolean selectedElementRead() {
+    return !host.solveElementLoading();
   }
 
   @Override

@@ -44,6 +44,7 @@ class ElementSolveWorkflowTest {
       site.revision++;
       site.checking = true;
       site.available = false;
+      site.read = false;
       assertEquals(site.initialTarget, site.recall().intent().target());
       site.requestRemembered();
       assertEquals(ELEMENT, site.selection.current());
@@ -59,12 +60,29 @@ class ElementSolveWorkflowTest {
     assertEquals(List.of(), edt(site::invoked));
     SwingUtilities.invokeAndWait(() -> {
       site.available = true;
+      site.read = true;
       site.solves.refresh();
       site.solves.refresh();
     });
     assertEquals(List.of(site.initialTarget), edt(site::invoked));
     SwingUtilities.invokeAndWait(site.solves::refresh);
     assertEquals(List.of(site.initialTarget), edt(site::invoked));
+  }
+
+  @Test
+  void aPressThatFindsTheActionOffForAReadElementIsDropped() throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.rememberSelection();
+      site.available = false;
+      site.requestRemembered();
+    });
+    assertEquals(List.of(), edt(site::invoked));
+    SwingUtilities.invokeAndWait(() -> {
+      site.available = true;
+      site.solves.refresh();
+    });
+    assertEquals(List.of(), edt(site::invoked));
   }
 
   @Test
@@ -419,6 +437,7 @@ class ElementSolveWorkflowTest {
     private boolean catalogReady = true;
     private boolean available = true;
     private boolean offered = true;
+    private boolean read = true;
     private boolean agentWriting;
     private String reportedAction = SOLVE;
     private String optionAction;
@@ -493,6 +512,11 @@ class ElementSolveWorkflowTest {
     @Override
     public String recallUnavailableReason(ElementSolveWorkflow.Target target) {
       return catalogReady ? null : "Loading solve options for grade.";
+    }
+
+    @Override
+    public boolean selectedElementRead() {
+      return read;
     }
 
     private LanguageServer language() {

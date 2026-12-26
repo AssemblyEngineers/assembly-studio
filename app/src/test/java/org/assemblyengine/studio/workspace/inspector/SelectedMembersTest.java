@@ -39,6 +39,10 @@ class SelectedMembersTest {
       new Element("plain_deck", "test_deck", "fixture.test", "plain.ae", 0, 0, null);
   private static final Element MOVED_YARD =
       new Element("yard_deck", "test_deck", "fixture.test", "plain.ae", 0, 0, null);
+  private static final Element PIER =
+      new Element("pier_deck", "test_deck", "fixture.test", "pier.ae", 0, 0, null);
+  private static final Element SECOND_PLAIN =
+      new Element("plain_deck", "test_deck", "fixture.test", "pier.ae", 0, 0, null);
   private static final String DEFAULT_KIT = "fixture.test:kits/plain.aekit";
 
   private final Map<String, String> written = new HashMap<>(Map.of("yard.ae", "kits/yard.aekit"));
@@ -57,11 +61,18 @@ class SelectedMembersTest {
   private String failing;
   // How the solve of the element in each file stands.
   private final Map<String, String> solves =
-      new HashMap<>(Map.of("yard.ae", "current", "plain.ae", "absent"));
+      new HashMap<>(Map.of("yard.ae", "current", "plain.ae", "absent", "pier.ae", "stale"));
   // What the Inspector's listener heard of each read it was told about.
   private final List<Boolean> ended = new ArrayList<>();
   // Whether `yard_deck` is now declared in the other file.
   private boolean moved;
+  // Whether `plain_deck` is no longer declared.
+  private boolean gone;
+  // Whether `pier.ae` declares a second `plain_deck` in place of `pier_deck`.
+  private boolean twice;
+  // Whether the engine is checking the design, and whether its replies are about the text before.
+  private boolean checking;
+  private boolean overtaken;
   private ElementInspector inspector;
   private Workspace.Selection extension;
 
@@ -375,6 +386,89 @@ class SelectedMembersTest {
     onEdt(() -> assertFalse(inspector.selectedReadFailed()));
   }
 
+  @Test
+  void aLateReplyOfAnEarlierElementIsNotGivenToTheOneSelectedNow() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    readSolves();
+    slow = true;
+    select(PLAIN);
+    select(PIER);
+    assertEquals(List.of("yard.ae", "plain.ae", "pier.ae"), requests);
+
+    answer(0);
+    assertEquals(Map.of(), states());
+    onEdt(() -> assertTrue(inspector.selectedReply().isEmpty()));
+
+    answer(1);
+    assertEquals(Map.of("solution", SolveState.STALE), states());
+  }
+
+  @Test
+  void aReadThatACheckOvertookIsNotAFailure() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    readSolves();
+    slow = true;
+    overtaken = true;
+    select(PLAIN);
+
+    checking = true;
+    answer(0);
+
+    assertEquals(List.of(), ended);
+    onEdt(() -> assertFalse(inspector.selectedReadFailed()));
+  }
+
+  @Test
+  void aReadByThePaneThatACheckOvertookIsNotAFailure() throws Exception {
+    slow = true;
+    overtaken = true;
+    select(PLAIN);
+
+    checking = true;
+    onEdt(() -> List.copyOf(late).forEach(Runnable::run));
+    settle();
+
+    assertEquals(List.of(), ended);
+    onEdt(() -> assertFalse(inspector.selectedReadFailed()));
+  }
+
+  @Test
+  void anElementThatComesBackDoesNotHaveTheStatesItWentWith() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    readSolves();
+    select(PLAIN);
+    assertEquals(Map.of("solution", SolveState.ABSENT), states());
+
+    gone = true;
+    changeDesign();
+    gone = false;
+    slow = true;
+    changeDesign();
+
+    assertEquals(Map.of(), states());
+  }
+
+  @Test
+  void anElementIsFoundInTheFileItIsSelectedIn() throws Exception {
+    twice = true;
+    select(YARD);
+    onEdt(inspector::hold);
+    readSolves();
+
+    select(SECOND_PLAIN);
+
+    assertEquals(Map.of("solution", SolveState.STALE), states());
+  }
+
+  /// Gives the reply that was left out at `index`, in the order they were asked for.
+  private void answer(int index) throws Exception {
+    onEdt(late.get(index));
+    settle();
+  }
+
   private void readSolves() throws Exception {
     onEdt(inspector::readSelectedSolves);
     settle();
@@ -437,9 +531,10 @@ class SelectedMembersTest {
                   case "connectionGeneration" -> 0L;
                   case "elementsRevision" -> (long) version;
                   case "designCheckRevision" -> (long) version + rechecks;
-                  case "fileVersions" -> Map.of("yard.ae", version, "plain.ae", version);
-                  case "checkingDesign" -> false;
-                  case "elements" -> moved ? List.of(MOVED_YARD) : List.of(YARD, PLAIN);
+                  case "fileVersions" ->
+                      Map.of("yard.ae", version, "plain.ae", version, "pier.ae", version);
+                  case "checkingDesign" -> checking;
+                  case "elements" -> elements();
                   case "components" ->
                       List.of(new LanguageServer.Component("fixture.test", "1.0", "kernel"));
                   case "elementCells" -> Optional.empty();
@@ -447,6 +542,12 @@ class SelectedMembersTest {
                   case "toString" -> "test language server";
                   default -> throw new AssertionError("Unexpected language server call: " + method);
                 });
+  }
+
+  private List<Element> elements() {
+    if (moved) return List.of(MOVED_YARD);
+    if (gone) return List.of(YARD, PIER);
+    return List.of(YARD, PLAIN, twice ? SECOND_PLAIN : PIER);
   }
 
   private ServeChannel channel() {
@@ -457,14 +558,19 @@ class SelectedMembersTest {
         reply.put("compile", 1L);
         reply.put("snapshot", snapshot());
         reply.put("versions", Map.of());
-        reply.put("stale", false);
+        reply.put("stale", overtaken);
         if (method.equals("ae/workspace/settings")) reply.put("groups", List.of());
         else if (method.equals("ae/workspace/members")) {
           var file = (String) params.get("path");
           requests.add(file);
           if (file.equals(failing))
             return CompletableFuture.failedFuture(new IllegalStateException("No reply."));
-          var element = file.equals(YARD.path()) ? YARD : moved ? MOVED_YARD : PLAIN;
+          var element =
+              file.equals(YARD.path())
+                  ? YARD
+                  : file.equals(PIER.path())
+                      ? twice ? SECOND_PLAIN : PIER
+                      : moved ? MOVED_YARD : PLAIN;
           reply.put(
               "element",
               Map.of(
