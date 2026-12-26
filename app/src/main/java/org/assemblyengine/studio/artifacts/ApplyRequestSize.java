@@ -3,6 +3,8 @@ package org.assemblyengine.studio.artifacts;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -79,9 +81,16 @@ public final class ApplyRequestSize {
     return stages.judge(around, mostBytes, mostCells, !stageUnits.isEmpty());
   }
 
+  /// A plan that writes and clears nothing, such as one that only releases ownership, has no folder
+  /// of cells.
   private static List<Path> cellFiles(Path directory) throws IOException {
     var files = new ArrayList<Path>();
-    try (var listed = Files.newDirectoryStream(directory.resolve("cells"), "*.json")) {
+    Path cells = directory.resolve("cells");
+    if (Files.notExists(cells, LinkOption.NOFOLLOW_LINKS)) return files;
+    // Anything else in its place is not the plan that was read.
+    if (!Files.isDirectory(cells, LinkOption.NOFOLLOW_LINKS))
+      throw new NotDirectoryException(cells.toString());
+    try (var listed = Files.newDirectoryStream(cells, "*.json")) {
       listed.forEach(files::add);
     }
     return files;

@@ -410,6 +410,37 @@ class MutationPanelTest {
     return new ReviewFixture(site, exe, config);
   }
 
+  /// The engine's plan that only releases ownership, which has no folder of cells.
+  @Test
+  void aPlanThatOnlyReleasesOwnershipReachesItsConfirmation(@TempDir Path temporary)
+      throws Exception {
+    var fixture = reviewFixture(temporary);
+    String id = "p-16e763482cd5b72f";
+    copyMutationFixture(
+        Path.of("src/test/resources/contracts/plan-directory/co-owner-only-release/.ae/plans"),
+        fixture.site().resolve(".ae/plans"));
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              fixture.site(),
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(fixture.exe())),
+              MutationReview::capture);
+      setReviewInputs(panel[0], fixture.config());
+      ((JTextField) named(panel[0], "mutationArtifact")).setText(id);
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    try {
+      awaitEnabled(panel[0], "mutationSubmit");
+      SwingUtilities.invokeAndWait(
+          () -> assertEquals("Apply plan p-16e76348 to sandbox?", panel[0].headingText()));
+    } finally {
+      SwingUtilities.invokeAndWait(panel[0]::close);
+    }
+  }
+
   @Test
   void reviewNamesServersFileWhenItsParentBecomesALink(@TempDir Path temporary) throws Exception {
     var fixture = reviewFixture(temporary);

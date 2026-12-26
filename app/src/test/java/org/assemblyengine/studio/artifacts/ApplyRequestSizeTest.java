@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -92,6 +93,29 @@ class ApplyRequestSizeTest {
     for (int x = Math.max(2, from); x < to; x++)
       units.add(List.of(x == CELLS - 1 ? cleared(x) : sent(x)));
     return units;
+  }
+
+  /// A plan that only releases ownership writes and clears nothing.
+  @Test
+  void aPlanWithNoFolderOfCellsFits() throws IOException {
+    Files.delete(plan.resolve("cells/c.0.0.json"));
+    Files.delete(plan.resolve("cells"));
+
+    assertEquals(
+        ApplyRequestSize.Result.FITS,
+        ApplyRequestSize.of(plan, PLAN, DIMENSION, 0, List.of(), 1 << 20, MANY));
+  }
+
+  @Test
+  void aFileOrALinkInPlaceOfTheFolderOfCellsFails() throws IOException {
+    Path cells = plan.resolve("cells");
+    Path moved = Files.move(cells, plan.resolve("moved"));
+    Files.writeString(cells, "not a folder");
+    assertThrows(IOException.class, () -> judge(List.of(), 1 << 20, MANY));
+
+    Files.delete(cells);
+    Files.createSymbolicLink(cells, moved);
+    assertThrows(IOException.class, () -> judge(List.of(), 1 << 20, MANY));
   }
 
   private ApplyRequestSize.Result judge(List<Long> stages, long mostBytes, int mostCells)

@@ -8,5 +8,7 @@ These cases are from Assembly Engine revision `80ea93ed8bc15bf6f783afafb0ff82bde
 - `views` has ordered view metadata.
 - `door-in-air` leaves a door floating, so it has `floating.json`. It is from revision
   `14c2d38f7c8449fdd4dab61b26a4cf1dfe5d0cd6`, the first one here that writes the file.
+- `co-owner-only-release` only releases ownership, so it writes and clears nothing and has no
+  `cells` folder. It is from revision `1b225d8047dc5c65b13a851f097a88a23624b4f0`.
 
 Preserve the exact fixture bytes. Tests make temporary variants to exercise malformed plans.
