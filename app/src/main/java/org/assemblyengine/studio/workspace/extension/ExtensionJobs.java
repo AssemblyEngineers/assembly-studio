@@ -471,7 +471,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   private ExtensionCalls.Refusal selectionUnplaced() {
     var unplaced = "Studio can’t tell where the selection is until the design is checked";
     if (lsp == null || lsp.checkingDesign()) return refuse(unplaced + ".", null);
-    if (designHasErrors())
+    if (errorRefusesSolve())
       return refuse(
           "Studio can’t tell where the selection is while the design has errors. Fix them, then"
               + " run the survey again.",
@@ -479,8 +479,10 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return refuse(unplaced + " again.", null);
   }
 
-  private boolean designHasErrors() {
-    return lsp != null && lsp.diagnostics().stream().anyMatch(SolveStanding::designError);
+  /// Whether an error stands that could be why the engine refused. The engine refuses neither a
+  /// solve nor a survey over one that judges only the finished plan.
+  private boolean errorRefusesSolve() {
+    return lsp != null && lsp.diagnostics().stream().anyMatch(SolveStanding::refusesSolve);
   }
 
   private static Box around(Box bounds, LanguageServer.Box box) {
@@ -1652,7 +1654,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     }
 
     private boolean uneditedWithErrors() {
-      return lsp != null && lsp.designSourceRevision() == askedRevision && designHasErrors();
+      return lsp != null && lsp.designSourceRevision() == askedRevision && errorRefusesSolve();
     }
 
     private String whyNotStarted(Throwable failure) {

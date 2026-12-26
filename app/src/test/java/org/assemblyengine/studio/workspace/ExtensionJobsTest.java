@@ -1076,6 +1076,10 @@ class ExtensionJobsTest {
       assertEquals(
           "Studio can’t tell where the selection is until the design is checked again.",
           stale.getMessage());
+      // An error that judges only the finished plan is not why the selection has no place.
+      findings.add(planError());
+      var planOnly = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.startSurvey(request));
+      assertEquals(stale.getMessage(), planOnly.getMessage());
       findings.add(designError());
       var broken = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.startSurvey(request));
       assertEquals(
@@ -1209,6 +1213,10 @@ class ExtensionJobsTest {
 
   private static LanguageServer.Diagnostic designError() {
     return new LanguageServer.Diagnostic("site.ae", 0, 0, 1, 1, "AE0001", "", "", "A finding.");
+  }
+
+  private static LanguageServer.Diagnostic planError() {
+    return new LanguageServer.Diagnostic("site.ae", 0, 0, 1, 1, "AE5004", "", "", "A finding.");
   }
 
   /// A drawn survey whose box has been given, at the question of whether to run it.
@@ -1401,6 +1409,26 @@ class ExtensionJobsTest {
       assertEquals(aboutErrors ? "view.findings" : null, currentProblem.actionId());
       return null;
     });
+  }
+
+  // Plant: an error that refuses no start blamed for the engine's answer.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aContentModifiedAnswerBesideOnlyAPlanFindingIsNotAboutIt(boolean survey) throws Exception {
+    findings.add(planError());
+    open(language(LanguageServer.State.READY, null, checking));
+    if (survey) startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "3")));
+    else
+      start(new Jobs.Request("profile", Map.of("path", "pad.ae", "line", "0", "character", "0")));
+    channel
+        .next("ae/job/list")
+        .future()
+        .completeExceptionally(
+            new org.assemblyengine.studio.lsp.ServeRefusal(-32801, "Content modified", Map.of()));
+
+    var failed = await(update -> update.state().equals("failed"));
+    var noun = survey ? "survey" : "solve";
+    assertEquals("The design changed before the " + noun + " could start.", failed.message());
   }
 
   // Plant: a survey that ends without a proposal is offered and recorded as a solve's report.

@@ -17,6 +17,8 @@ import javax.imageio.ImageIO;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.DesignState;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
@@ -145,6 +147,31 @@ class PreviewNoticePriorityTest {
     } finally {
       onEdt(pane::close);
     }
+  }
+
+  /// An error that judges only the finished plan refuses no solve, so the way to the element whose
+  /// solve draws the selection stays.
+  @Test
+  void theOwnerOfASolveStaysNamedUnlessAnErrorRefusesTheSolve() throws Exception {
+    var pane = pane();
+    try {
+      onEdt(() -> {
+        pane.solvingElements(true, List.of("grade"));
+        pane.designFacts(withError("AE5004"));
+        assertTrue(shows(pane, "previewSolvingElements"));
+        pane.designFacts(withError("AE1001"));
+        assertFalse(shows(pane, "previewSolvingElements"));
+      });
+    } finally {
+      onEdt(pane::close);
+    }
+  }
+
+  private static DesignState.Facts withError(String code) {
+    var finding =
+        new LanguageServer.Diagnostic("yard.ae", 0, 0, 1, 1, code, null, "cause", "Refused.");
+    return DesignState.of(new UnavailableLanguageServer(), List.of(finding))
+        .withEngine(DesignState.Engine.READY);
   }
 
   @Test

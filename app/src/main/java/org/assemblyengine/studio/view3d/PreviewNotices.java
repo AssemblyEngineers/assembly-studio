@@ -568,7 +568,7 @@ final class PreviewNotices {
         && !context.drawing()
         && design != null
         && design.engine() == DesignState.Engine.READY
-        && design.errors() == 0
+        && !design.refusesSolve()
         && !design.reviewOpen()
         && !slices.isPlanShowing()
         && (context.sliced() || context.mode() == ViewMode.SCENE);
