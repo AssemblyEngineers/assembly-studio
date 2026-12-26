@@ -79,11 +79,18 @@ final class MutationRunText {
         + review.server().name();
   }
 
-  /// Says that a finished run no longer holds all the command printed, or is empty.
+  /// Says what a finished run could not read of the command's output, or no longer holds of it, or
+  /// is empty.
   static String outputCut(MutationRuns.Run run) {
-    return run.outputCut()
+    String kept =
+        run.outputCut()
+            ? "\nStudio kept only the start of the command’s output with this result."
+            : "";
+    if (run.outputTooLarge())
+      return "\nThe command’s output was too large for Studio to read in full." + kept;
+    return run.outputCut() && run.reportRead()
         ? "\nStudio read the command’s output and kept only the start of it with this result."
-        : "";
+        : kept;
   }
 
   /// Process output can identify a receipt even when its local evidence still needs recovery.

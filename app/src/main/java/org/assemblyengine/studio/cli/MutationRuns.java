@@ -87,6 +87,8 @@ public final class MutationRuns {
     private volatile MutationEvidence.Result evidence;
     private volatile MutationOutcome.Result outcome;
     private volatile boolean outputCut;
+    private volatile boolean reportRead = true;
+    private volatile boolean outputTooLarge;
     private volatile boolean collectingEvidence;
     private volatile boolean ownershipRetired;
     private volatile SiteCommandOwnership.Lease lease;
@@ -161,6 +163,16 @@ public final class MutationRuns {
     /// Whether the command printed more than [#observation] still holds.
     public boolean outputCut() {
       return outputCut;
+    }
+
+    /// Whether the report was interpreted, whatever then became of the run.
+    public boolean reportRead() {
+      return reportRead;
+    }
+
+    /// Whether Studio ran out of memory for the command's output, before or while reading it.
+    public boolean outputTooLarge() {
+      return outputTooLarge;
     }
 
     /// Ordered before the lease is released. The recipient can use this after completion even when
@@ -291,14 +303,18 @@ public final class MutationRuns {
     /// Reads the command's report, then the saved records against it. Whatever goes wrong, an Error
     /// for want of memory included, the run settles as uncertain rather than not at all.
     private void read(Observation observation) {
+      outputTooLarge =
+          observation.process() instanceof ProcessRunner.IoFailure failed
+              && failed.cause().getCause() instanceof OutOfMemoryError;
+      MutationOutcome.Result full = null;
       try {
-        var full =
-            MutationOutcome.interpret(
-                observation, review.mode(), review.artifact(), review.server().name());
+        full = reading.apply(observation, review);
         evidence = inspectEvidence(observation, full);
         outcome = full.kept();
       } catch (Throwable e) {
         LOG.log(System.Logger.Level.ERROR, "Could not read a world command result", e);
+        reportRead = full != null;
+        if (!reportRead && e instanceof OutOfMemoryError) outputTooLarge = true;
         outcome = MutationOutcome.unread(observation);
         evidence = MutationEvidence.unavailable();
       }
@@ -419,6 +435,11 @@ public final class MutationRuns {
   private final MutationRecoveryStore recovery;
   private final BiFunction<MutationReview, MutationOutcome.Result, MutationEvidence.Result>
       inspections;
+  // Tests replace it, to make the reading of a report fail.
+  BiFunction<Observation, MutationReview, MutationOutcome.Result> reading =
+      (observation, review) ->
+          MutationOutcome.interpret(
+              observation, review.mode(), review.artifact(), review.server().name());
 
   public MutationRuns() {
     this(new SiteCommandOwnership());

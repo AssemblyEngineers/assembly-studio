@@ -29,6 +29,7 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
 import org.assemblyengine.studio.contracts.RollbackLeft;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -949,6 +950,75 @@ class MutationRunsTest {
     assertFalse(runs.active(review.site()));
     assertTrue(
         Files.readString(preferences.resolve("mutation-recovery.json")).contains("\"UNKNOWN\""));
+  }
+
+  @Test
+  void outputThatCannotBeDecodedSettlesTheRunAndFreesTheSite() throws Exception {
+    var review = review();
+    var preferences = temp.resolve("settings");
+    var runner =
+        new ProcessRunner(
+            1000,
+            builder -> new ProcessBuilder("/bin/echo", "report").start(),
+            TimeUnit.SECONDS.toNanos(3),
+            new ChildProcesses(ChildProcesses.Waits.DEFAULT),
+            bytes -> {
+              throw new OutOfMemoryError("synthetic");
+            });
+    var runs =
+        new MutationRuns(
+            new SiteCommandOwnership(),
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    return runner.run(invocation);
+                  }
+
+                  public void cancel() {
+                    runner.cancel();
+                  }
+                },
+            Duration.ofSeconds(20),
+            MutationEvidence::inspect,
+            preferences);
+
+    var run = runs.submit(review);
+    run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    MutationRuns.flushRecoveryWrites().get(5, TimeUnit.SECONDS);
+
+    assertEquals(MutationOutcome.Status.IO_FAILURE, run.outcome().status());
+    assertFalse(run.terminationWasUnconfirmed());
+    assertFalse(runs.active(review.site()));
+    assertTrue(run.outputTooLarge());
+    assertTrue(
+        Files.readString(preferences.resolve("mutation-recovery.json")).contains("\"IO_FAILURE\""));
+  }
+
+  @Test
+  void aReportThatRunsOutOfMemoryWhileItIsReadWasTooLargeToRead() throws Exception {
+    var review = review();
+    var runs = new MutationRuns(() -> printing(rolledBack("")), Duration.ofSeconds(20));
+    MutationTestRuns.failReading(runs, new OutOfMemoryError("synthetic"));
+
+    var run = runs.submit(review);
+    run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+
+    assertFalse(run.reportRead());
+    assertTrue(run.outputTooLarge());
+    assertEquals(MutationOutcome.Status.UNKNOWN, run.outcome().status());
+    assertFalse(runs.active(review.site()));
+  }
+
+  @Test
+  void aReportThatFailsForAnotherReasonIsNotCalledTooLarge() throws Exception {
+    var runs = new MutationRuns(() -> printing(rolledBack("")), Duration.ofSeconds(20));
+    MutationTestRuns.failReading(runs, new StackOverflowError("synthetic"));
+
+    var run = runs.submit(review());
+    run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+
+    assertFalse(run.reportRead());
+    assertFalse(run.outputTooLarge());
   }
 
   @Test

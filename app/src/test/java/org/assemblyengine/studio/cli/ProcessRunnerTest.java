@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -68,6 +70,31 @@ class ProcessRunnerTest {
     var result =
         assertInstanceOf(ProcessRunner.Completed.class, new ProcessRunner(1000).run(invocation));
     assertEquals(argument, result.stdout());
+  }
+
+  /// The process has ended by the time its output is decoded, and what is known of that has to
+  /// outlive a decoding that runs out of memory.
+  @Test
+  void outputThatCannotBeDecodedKeepsHowTheProcessEnded() {
+    var error = new OutOfMemoryError("synthetic");
+    var runner =
+        new ProcessRunner(
+            1000,
+            ProcessBuilder::start,
+            TimeUnit.SECONDS.toNanos(3),
+            new ChildProcesses(ChildProcesses.Waits.DEFAULT),
+            bytes -> {
+              throw error;
+            });
+
+    var result =
+        assertInstanceOf(ProcessRunner.IoFailure.class, runner.run(fixture("args", "report")));
+
+    assertFalse(result.lifecycle().releaseBlocked());
+    assertEquals(ProcessRunner.DirectTermination.EXIT_OBSERVED, result.lifecycle().direct());
+    assertEquals(0, result.evidence().exitCode().orElseThrow());
+    assertEquals(0, result.evidence().stdout().length);
+    assertSame(error, result.cause().getCause());
   }
 
   @Test

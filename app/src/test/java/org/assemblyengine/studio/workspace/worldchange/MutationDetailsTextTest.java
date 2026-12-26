@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -140,6 +141,42 @@ class MutationDetailsTextTest {
         details.contains(
             "\nStudio read the command’s output and kept only the start of it with this result."),
         details);
+  }
+
+  @Test
+  void aSavedRunSaysThatItsOutputWasTooLargeToRead() throws Exception {
+    var output = "x".repeat(70_000);
+    var kept =
+        "\nThe command’s output was too large for Studio to read in full."
+            + "\nStudio kept only the start of the command’s output with this result.";
+
+    var details = savedDetails(output, new OutOfMemoryError("synthetic"));
+    assertTrue(details.contains(kept), details);
+    assertFalse(details.contains("Studio read the command"), details);
+
+    details = savedDetails(output, new StackOverflowError("synthetic"));
+    assertTrue(details.contains("\nStudio kept only the start of the command’s output"), details);
+    assertFalse(details.contains("too large"), details);
+    assertFalse(details.contains("Studio read the command"), details);
+  }
+
+  private String savedDetails(String output, Error whileReading) throws Exception {
+    var runs =
+        MutationTestRuns.create(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    return new ProcessRunner.Completed(
+                        output, "", ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofSeconds(20));
+    MutationTestRuns.failReading(runs, whileReading);
+    var run = runs.submit(capture(MutationReview.Mode.APPLY));
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    return MutationRunText.savedRunDetails(run, "");
   }
 
   /// A saved run leads with its result, which other tests pin, and ends with the command it ran.

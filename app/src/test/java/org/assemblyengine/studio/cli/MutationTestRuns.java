@@ -8,6 +8,14 @@ import java.util.function.Supplier;
 public final class MutationTestRuns {
   private MutationTestRuns() {}
 
+  /// Makes the reading of every report of these runs end in `error`.
+  public static void failReading(MutationRuns runs, Error error) {
+    runs.reading =
+        (observation, review) -> {
+          throw error;
+        };
+  }
+
   /// The review of an Apply at the fewest bytes of a request that still offer it, which for a plan
   /// of a few hundred cells is close to too large.
   public static MutationReview reviewAtTheMostBytes(

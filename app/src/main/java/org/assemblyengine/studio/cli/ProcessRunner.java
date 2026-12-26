@@ -218,12 +218,18 @@ public final class ProcessRunner {
   private boolean readerStop;
   private boolean tooManyProcesses;
   private final Launcher launcher;
+  private final Decoder decoder;
   private final long cleanupNanos;
   private final ChildProcesses children;
 
   @FunctionalInterface
   interface Launcher {
     Process start(ProcessBuilder builder) throws IOException;
+  }
+
+  @FunctionalInterface
+  interface Decoder {
+    String decode(byte[] bytes) throws CharacterCodingException;
   }
 
   public ProcessRunner(int limit) {
@@ -241,10 +247,17 @@ public final class ProcessRunner {
   }
 
   ProcessRunner(int limit, Launcher launcher, long cleanupNanos, ChildProcesses children) {
+    this(limit, launcher, cleanupNanos, children, ProcessRunner::decode);
+  }
+
+  /// Test seam that can also make the decoding of the output fail.
+  ProcessRunner(
+      int limit, Launcher launcher, long cleanupNanos, ChildProcesses children, Decoder decoder) {
     if (limit < 1 || cleanupNanos < 1)
       throw new IllegalArgumentException("limits must be positive");
     this.limit = limit;
     this.launcher = Objects.requireNonNull(launcher);
+    this.decoder = Objects.requireNonNull(decoder);
     this.cleanupNanos = cleanupNanos;
     this.children = Objects.requireNonNull(children);
   }
@@ -419,9 +432,26 @@ public final class ProcessRunner {
 
   private Result capturedResult(
       OptionalInt exit, Exception failure, boolean drainTimeout, CapturedStreams captures) {
-    Evidence evidence = evidence(exit);
     observeDescendants();
     Lifecycle lifecycle = lifecycle(true);
+    try {
+      return capturedResult(exit, lifecycle, failure, drainTimeout, captures);
+    } catch (Throwable e) {
+      // Copying and decoding the output can run out of memory. How the process ended is known by
+      // now, and a result without it would keep the site until Studio restarts.
+      var none = new Evidence(exit, new byte[0], new byte[0]);
+      return new IoFailure(
+          new IOException("Studio couldn’t read the command output", e), none, lifecycle);
+    }
+  }
+
+  private Result capturedResult(
+      OptionalInt exit,
+      Lifecycle lifecycle,
+      Exception failure,
+      boolean drainTimeout,
+      CapturedStreams captures) {
+    Evidence evidence = evidence(exit);
     // Interruption can leave either drain unobserved. Cancellation wins before using its result.
     synchronized (this) {
       if (cancelled) return new Cancelled(evidence, lifecycle);
@@ -437,8 +467,8 @@ public final class ProcessRunner {
     if (captures.err().error() != null)
       return new IoFailure(captures.err().error(), evidence, lifecycle);
     try {
-      String textOut = decode(evidence.stdout());
-      String textErr = decode(evidence.stderr());
+      String textOut = decoder.decode(evidence.stdout());
+      String textErr = decoder.decode(evidence.stderr());
       return exit.getAsInt() == 0
           ? new Completed(textOut, textErr, lifecycle)
           : new Nonzero(exit.getAsInt(), textOut, textErr, lifecycle);
