@@ -826,6 +826,11 @@ class ToolDiscoveryTest {
   }
 
   @Test
+  void aModuleToolClosedWhileItsStartIsKeptNeverStarts() throws Exception {
+    keptDrawingIsDropped(fixture -> fixture.chosen.close());
+  }
+
+  @Test
   void theSameModuleToolChosenAgainKeepsTheStart() throws Exception {
     keptDrawingStarts(fixture -> fixture.chosen.requestActivation());
   }
@@ -845,12 +850,24 @@ class ToolDiscoveryTest {
   }
 
   @Test
+  void aPickDropsAKeptStartThatWasChosenWithNothingSelected() throws Exception {
+    try (var fixture = new Fixture()) {
+      keepADrawing(fixture, () -> fixture.panel.workspaceSelection(fixture.workspace));
+      edt(() -> fixture.workspace.select("shed", null, ElementSelection.Origin.PICKED));
+      fixture.change(() -> fixture.language.stale = false);
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> assertTrue(fixture.channel.starts.isEmpty(), fixture.status));
+    }
+  }
+
+  @Test
   void escapeDropsTheKeptStartAndGoesOnToWhatElseListens() throws Exception {
     keptDrawingIsDropped(fixture -> {
       var window = new JPanel();
       window.add(fixture.view);
       try (var focus = new WorkspaceDrawingKeysTest.Focus()) {
         fixture.panel.watchDrawingEscape(window);
+        assertFalse(focus.press(fixture.view, KeyEvent.VK_ENTER), "Return is left alone");
         assertFalse(focus.press(fixture.view, KeyEvent.VK_ESCAPE), "Escape is not consumed");
       }
     });
