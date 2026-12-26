@@ -38,9 +38,15 @@ public interface StudioContext extends AutoCloseable {
   /// returned registration or the context, closing the site and closing the window cancel the
   /// question. A canceled question runs nothing.
   ///
+  /// The selection and the design can change while the question is open. Keep what you asked about
+  /// and use that once it is confirmed, or refuse in [Contributions.Question#refusal()] once it has
+  /// changed. Studio asks the refusal again when the selection changes. For a change of the design
+  /// or anything else the refusal reads, call [#refreshActionAvailability()].
+  ///
   /// @param question what to ask
   /// @return a registration that cancels the question while it is open
   /// @throws UnsupportedOperationException if this Studio can't ask a module's question
+  /// @throws IllegalStateException if a question's refusal calls it
   default Registration ask(Contributions.Question question) {
     throw new UnsupportedOperationException(
         "This version of Studio can't ask a module's question.");
@@ -53,7 +59,8 @@ public interface StudioContext extends AutoCloseable {
   Registration action(Contributions.Action action);
 
   /// Asks Studio to reread action availability for the current toolbar. Call when a condition used
-  /// by an availability callback changes independently of the drawing.
+  /// by an availability callback changes independently of the drawing. It also asks an open
+  /// question's refusal again.
   void refreshActionAvailability();
 
   /// Runs one of Studio's own kit commands, for a module's toolbar item to call from its invoke

@@ -32,7 +32,7 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.StudioPanel;
 
 /// An exact number editor. The owner accepts a submitted value or reports a refusal.
-public final class NumberField extends StudioPanel {
+public final class NumberField extends StudioPanel implements Refusable {
   // Its help opens under the field rather than under the pointer, which would put it on the value.
   private final JFormattedTextField input =
       new JFormattedTextField() {
@@ -450,6 +450,7 @@ public final class NumberField extends StudioPanel {
     repaint();
   }
 
+  @Override
   public String invalidMessage() {
     return refusal == null ? null : refusal.message();
   }

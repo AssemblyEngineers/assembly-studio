@@ -19,7 +19,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 
 /// A choice menu whose popup describes the effect of each option.
-public final class DescribedMenu<T> extends StudioPanel {
+public final class DescribedMenu<T> extends StudioPanel implements Refusable {
   public record Option<T>(T value, String label, String description) {
     @Override
     public String toString() {
@@ -211,7 +211,13 @@ public final class DescribedMenu<T> extends StudioPanel {
     commit.accept(next);
   }
 
+  @Override
+  public String invalidMessage() {
+    return invalidMessage;
+  }
+
   public void setInvalidMessage(String message) {
+    var previous = invalidMessage;
     invalidMessage = message;
     error.setText(message == null ? "" : org.assemblyengine.studio.ui.Html.literal(message));
     error.getAccessibleContext().setAccessibleName(message);
@@ -219,6 +225,7 @@ public final class DescribedMenu<T> extends StudioPanel {
     revalidate();
     combo.putClientProperty("JComponent.outline", message == null ? null : "error");
     updateAccessibleDescription();
+    firePropertyChange("kit.invalidMessage", previous, message);
   }
 
   void setSourceDescription(String sourceDescription) {

@@ -211,6 +211,30 @@ class DialogScaffoldTest {
     });
   }
 
+  // A field of Studio's own dialogs keeps its keys, as it did before a form could ask otherwise.
+  @Test
+  void aDialogThatDoesNotAskForItIsNotAnsweredFromItsFields() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var order = new ArrayList<String>();
+      var scaffold =
+          new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
+              .heading("Name the structure.")
+              .closeLabel("Cancel");
+      var field = new JTextField();
+      var body = new JPanel();
+      body.add(field);
+      scaffold.body(body);
+      scaffold.primary("Copy style").addActionListener(event -> order.add("confirm"));
+
+      assertFalse(scaffold.answerField(enter(field)));
+      var escape = new KeyEvent(field, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ESCAPE, (char) 27);
+      assertFalse(scaffold.answerField(escape));
+      assertEquals(List.of(), order);
+      assertFalse(scaffold.dismissed());
+    });
+  }
+
   private static KeyEvent enter(Component focused) {
     return new KeyEvent(focused, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n');
   }

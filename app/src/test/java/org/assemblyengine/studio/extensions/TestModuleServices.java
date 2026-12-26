@@ -25,6 +25,8 @@ final class TestModuleServices implements Jobs, ProposedEdits, Registration {
   final List<String> hostRuns = new ArrayList<>();
   final List<DialogScaffold> questions = new ArrayList<>();
   String hostReason;
+  // Thrown in place of showing a question.
+  RuntimeException questionFailure;
   boolean closed;
 
   ModuleContext.Services bindings() {
@@ -73,7 +75,10 @@ final class TestModuleServices implements Jobs, ProposedEdits, Registration {
             hostRuns.add(actionId + " " + kit);
           }
         },
-        questions::add,
+        question -> {
+          if (questionFailure != null) throw questionFailure;
+          questions.add(question);
+        },
         this);
   }
 

@@ -1,22 +1,33 @@
 package org.assemblyengine.studio.extensions;
 
+import java.awt.Component;
+import java.awt.Container;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.kit.FormRow;
+import org.assemblyengine.studio.ui.kit.Refusable;
 
 /// A module's question in Studio's compact dialog: its content, a button with its word and Cancel.
-/// The module hears nothing unless the builder confirms. All of it runs on the EDT.
+/// The module hears nothing unless the builder confirms, which the builder can't while the module
+/// refuses or a field in the content shows an invalid message. All of it runs on the EDT.
 final class ModuleQuestion {
   private static final String UNCHECKED = "Studio couldn’t check this.";
 
   private final String componentId;
   private final Contributions.Question question;
+  private final Supplier<Optional<String>> ask;
+  private final JComponent content;
   private final DialogScaffold dialog;
   private final JButton confirm;
   // Under the buttons, so they stay where they are when the reason appears or goes.
@@ -27,10 +38,13 @@ final class ModuleQuestion {
   private boolean confirmed;
   private boolean withdrawn;
 
-  ModuleQuestion(String componentId, Contributions.Question question) {
+  /// @param ask asks the question's refusal. It is not asked until [#recheck] is called.
+  ModuleQuestion(
+      String componentId, Contributions.Question question, Supplier<Optional<String>> ask) {
     this.componentId = componentId;
     this.question = question;
-    var content = ExtensionCalls.pane(componentId, "question content", question::content);
+    this.ask = ask;
+    content = ExtensionCalls.pane(componentId, "question content", question::content);
     // The dialog's own surface shows, not a pane's.
     content.setOpaque(false);
     if (question.content() instanceof JPanel panel) panel.setOpaque(false);
@@ -47,7 +61,6 @@ final class ModuleQuestion {
     confirm.addActionListener(event -> confirm());
     reason.setName("questionRefusal");
     dialog.buttonNote(reason);
-    recheck();
   }
 
   DialogScaffold dialog() {
@@ -67,25 +80,48 @@ final class ModuleQuestion {
     dialog.dismiss();
   }
 
-  /// Asks the module again whether the question can be confirmed.
+  /// Asks the module again whether the question can be confirmed, and reads what its fields show.
   void recheck() {
     // A refusal that changes a field or refreshes actions would ask itself again.
     if (checking || dialog.dismissed()) return;
     checking = true;
     try {
-      refusal =
+      var answer =
           ExtensionCalls.call(
               componentId,
               "question refusal",
-              () -> Objects.requireNonNull(question.refusal().get()).filter(s -> !s.isBlank()),
+              () -> Objects.requireNonNull(ask.get()).filter(s -> !s.isBlank()),
               () -> Optional.of(UNCHECKED));
+      // Read after the module has answered, and ahead of its answer: the field says what to fix.
+      var rows = new ArrayList<FormRow>();
+      refusal = fieldMessage(content, rows).or(() -> answer);
       Buttons.block(confirm, refusal.orElse(null));
       reason.setText(refusal.orElse(""));
       reason.setVisible(refusal.isPresent());
+      FormRow.alignLabels(rows);
       dialog.fit();
     } finally {
       checking = false;
     }
+  }
+
+  // The first invalid message a field shows. Collects the form rows on the way, whose labels share
+  // a width; a kit field's own rows line up among themselves.
+  private static Optional<String> fieldMessage(Component component, List<FormRow> rows) {
+    if (!component.isVisible()) return Optional.empty();
+    var found =
+        component instanceof Refusable field
+            ? Optional.ofNullable(field.invalidMessage()).filter(s -> !s.isBlank())
+            : Optional.<String>empty();
+    if (component instanceof FormRow row) rows.add(row);
+    if (!(component instanceof Container container)) return found;
+    var within = component instanceof FormRow || component instanceof Refusable;
+    var inner = within ? new ArrayList<FormRow>() : rows;
+    for (var child : container.getComponents()) {
+      var message = fieldMessage(child, inner);
+      if (found.isEmpty()) found = message;
+    }
+    return found;
   }
 
   private void confirm() {

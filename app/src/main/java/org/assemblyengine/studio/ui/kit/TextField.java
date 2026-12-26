@@ -15,7 +15,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 
 /// A one-line text editor. The owner hears the text when it is committed, with Enter or by leaving
 /// the field, and can read what is typed at any time.
-public final class TextField extends StudioPanel {
+public final class TextField extends StudioPanel implements Refusable {
   private static final int COLUMNS = 16;
 
   // Its help opens under the field rather than under the pointer, which would put it on the value.
@@ -71,6 +71,7 @@ public final class TextField extends StudioPanel {
     setInvalidMessage(null);
   }
 
+  @Override
   public String invalidMessage() {
     return invalidMessage;
   }

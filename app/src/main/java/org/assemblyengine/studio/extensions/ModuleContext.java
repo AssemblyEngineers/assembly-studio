@@ -107,6 +107,8 @@ public final class ModuleContext implements StudioContext {
   private SolveBinding solveBinding;
   // The question the builder has not finished with, if the module has one.
   private ModuleQuestion asked;
+  // Whether a question's refusal is running.
+  private boolean refusing;
   private volatile boolean closed;
 
   private final Workspace.Selection selection =
@@ -562,18 +564,27 @@ public final class ModuleContext implements StudioContext {
   public Registration ask(Contributions.Question question) {
     requireActiveEdt();
     Objects.requireNonNull(question);
+    // A question from a refusal would stack dialogs, or never end if it asked itself again.
+    if (refusing) throw new IllegalStateException("A question’s refusal can’t ask a question.");
     if (asked != null) asked.withdraw();
     // Canceling the older one ran nothing of the module's, and the module is still here to ask.
     requireActiveEdt();
-    var open = new ModuleQuestion(componentId, question);
+    var open = new ModuleQuestion(componentId, question, () -> whileRefusing(question.refusal()));
+    // Queued, so that the module's own selection listeners have run by the time it is asked.
+    var selected =
+        selectionSource.listen(ignored -> SwingUtilities.invokeLater(this::recheckQuestion));
     var registration =
         new CleanupRegistration(() -> {
           if (asked == open) asked = null;
+          selected.close();
           open.withdraw();
         });
     asked = open;
     open.whenOver(registration::close);
     try {
+      // Asked once `ask` has returned, so that a refusal can read the handle. Queued ahead of the
+      // showing, so the dialog opens with the answer.
+      SwingUtilities.invokeLater(open::recheck);
       services.questions().accept(open.dialog());
     } catch (RuntimeException | Error failure) {
       registration.close();
@@ -584,6 +595,16 @@ public final class ModuleContext implements StudioContext {
 
   private void recheckQuestion() {
     if (asked != null) asked.recheck();
+  }
+
+  private Optional<String> whileRefusing(Supplier<Optional<String>> refusal) {
+    var was = refusing;
+    refusing = true;
+    try {
+      return refusal.get();
+    } finally {
+      refusing = was;
+    }
   }
 
   @Override

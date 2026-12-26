@@ -26,7 +26,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.StudioPanel;
 
 /// References remain visible when missing; the owner applies add and remove requests.
-public final class ReferenceList extends StudioPanel {
+public final class ReferenceList extends StudioPanel implements Refusable {
   public record Reference(String name, String kind, String description, boolean missing) {}
 
   private final DefaultListModel<Reference> model = new DefaultListModel<>();
@@ -60,6 +60,7 @@ public final class ReferenceList extends StudioPanel {
   private int hovered = -1;
   private boolean pending;
   private String disabledReason;
+  private String invalidMessage;
   private String pickDisabledReason;
   private ChoicePopup<Reference> searchPopup;
   private Pick pickSession;
@@ -306,11 +307,19 @@ public final class ReferenceList extends StudioPanel {
     revalidate();
   }
 
+  @Override
+  public String invalidMessage() {
+    return invalidMessage;
+  }
+
   public void setInvalidMessage(String text) {
+    var previous = invalidMessage;
+    invalidMessage = text;
     message.setText(text == null ? "" : org.assemblyengine.studio.ui.Html.literal(text));
     message.getAccessibleContext().setAccessibleName(text);
     message.setVisible(text != null && !text.isEmpty());
     updateNotices();
+    firePropertyChange("kit.invalidMessage", previous, text);
   }
 
   private void updateNotices() {

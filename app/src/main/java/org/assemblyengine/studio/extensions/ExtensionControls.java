@@ -202,6 +202,17 @@ final class ExtensionControls implements Controls {
     if (isActive()) changed.run();
   }
 
+  // A field's message can be set at any time, by the field or by the module.
+  private void watchMessage(org.assemblyengine.studio.ui.kit.Refusable field) {
+    ((JComponent) field)
+        .addPropertyChangeListener(
+            "kit.invalidMessage",
+            event -> {
+              // Swing also reports a message cleared where there was none.
+              if (!Objects.equals(event.getOldValue(), event.getNewValue())) changed();
+            });
+  }
+
   // Every change of what a field shows, typed or set, before and without a commit.
   private void watch(javax.swing.text.JTextComponent input) {
     input
@@ -267,6 +278,7 @@ final class ExtensionControls implements Controls {
     NumericState(org.assemblyengine.studio.ui.kit.NumberField field) {
       this.field = field;
       watch(field.input());
+      watchMessage(field);
     }
 
     public JComponent component() {
@@ -459,8 +471,12 @@ final class ExtensionControls implements Controls {
 
     Box(String name, Controls.Coordinate minimum, Controls.Coordinate maximum) {
       field = new org.assemblyengine.studio.ui.kit.BoxField(name, toKit(minimum), toKit(maximum));
+      watchMessage(field);
       for (var corner : List.of(field.minimum(), field.maximum()))
-        for (int axis = 0; axis < 3; axis++) watch(corner.axis(axis).input());
+        for (int axis = 0; axis < 3; axis++) {
+          watch(corner.axis(axis).input());
+          watchMessage(corner.axis(axis));
+        }
     }
 
     @Override
@@ -628,6 +644,7 @@ final class ExtensionControls implements Controls {
     Menu(org.assemblyengine.studio.ui.kit.DescribedMenu<T> field) {
       this.field = field;
       field.onCommit(value -> changed());
+      watchMessage(field);
     }
 
     @Override
@@ -718,6 +735,7 @@ final class ExtensionControls implements Controls {
       field = new org.assemblyengine.studio.ui.kit.ReferenceList(name);
       field.onCommit(this::commit);
       field.onPick(this::pickChanged);
+      watchMessage(field);
       field.addHierarchyListener(this::inspectorMountChanged);
     }
 
@@ -947,6 +965,7 @@ final class ExtensionControls implements Controls {
     Line(org.assemblyengine.studio.ui.kit.TextField field) {
       this.field = field;
       watch(field.input());
+      watchMessage(field);
       field.onCommit(text -> changed());
     }
 

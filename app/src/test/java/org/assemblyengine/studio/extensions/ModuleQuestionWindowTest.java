@@ -1,10 +1,14 @@
 package org.assemblyengine.studio.extensions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -53,28 +57,7 @@ class ModuleQuestionWindowTest {
 
   @Test
   void enterConfirmsAndEscapeCancelsFromAFieldAndFocusReturns() throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(Theme.DARK);
-      frame = new JFrame("Module question");
-      opener = Buttons.secondary("Opener");
-      var content = new JPanel();
-      content.add(opener);
-      frame.setContentPane(content);
-      frame.setSize(800, 600);
-      frame.setLocationRelativeTo(null);
-      frame.setVisible(true);
-      frame.toFront();
-      context =
-          new ModuleContext(
-              root,
-              unused(Workspace.Selection.class),
-              unused(Workspace.Camera.class),
-              services.bindings(),
-              ignored -> {});
-    });
-    await(() -> frame.isFocused(), "the window to take focus");
-    SwingUtilities.invokeAndWait(opener::requestFocusInWindow);
-    await(() -> focusOwner() == opener, "the opener to take focus");
+    openWindow();
 
     var dialog = ask();
     await(() -> focusOwner() == input(), "focus to reach the first field");
@@ -100,6 +83,73 @@ class ModuleQuestionWindowTest {
     await(() -> again.dismissed() && !again.dialog().isShowing(), "Escape to cancel");
     await(() -> focusOwner() == opener, "focus to return after Escape");
     assertEquals(List.of(), heard);
+  }
+
+  // A click moves focus off the field first, which is when the field reads and refuses its number.
+  @Test
+  void aClickOnTheButtonDoesNotConfirmANumberTheFieldRefuses() throws Exception {
+    openWindow();
+    var dialog = ask();
+    await(() -> focusOwner() == input(), "focus to reach the first field");
+    SwingUtilities.invokeAndWait(() -> {
+      input().setText("house");
+      height.setRange(1, 10);
+      ((NumberField) height.component()).input().requestFocusInWindow();
+    });
+    await(
+        () -> focusOwner() == ((NumberField) height.component()).input(),
+        "the number field to take focus");
+    SwingUtilities.invokeAndWait(() -> {
+      ((NumberField) height.component()).input().setText("50");
+      click(dialog.primaryButton(), MouseEvent.MOUSE_PRESSED);
+    });
+    await(() -> height.invalidMessage() != null, "the field to refuse its number");
+    SwingUtilities.invokeAndWait(() -> click(dialog.primaryButton(), MouseEvent.MOUSE_RELEASED));
+    SwingUtilities.invokeAndWait(() -> {});
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(dialog.dismissed());
+      assertTrue(Buttons.isBlocked(dialog.primaryButton()));
+      assertEquals(List.of("committed house"), heard);
+    });
+  }
+
+  private static void click(JButton button, int event) {
+    button.dispatchEvent(
+        new MouseEvent(
+            button,
+            event,
+            System.currentTimeMillis(),
+            InputEvent.BUTTON1_DOWN_MASK,
+            button.getWidth() / 2,
+            button.getHeight() / 2,
+            1,
+            false,
+            MouseEvent.BUTTON1));
+  }
+
+  private void openWindow() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      frame = new JFrame("Module question");
+      opener = Buttons.secondary("Opener");
+      var content = new JPanel();
+      content.add(opener);
+      frame.setContentPane(content);
+      frame.setSize(800, 600);
+      frame.setLocationRelativeTo(null);
+      frame.setVisible(true);
+      frame.toFront();
+      context =
+          new ModuleContext(
+              root,
+              new TestSelection(),
+              unused(Workspace.Camera.class),
+              services.bindings(),
+              ignored -> {});
+    });
+    await(() -> frame.isFocused(), "the window to take focus");
+    SwingUtilities.invokeAndWait(opener::requestFocusInWindow);
+    await(() -> focusOwner() == opener, "the opener to take focus");
   }
 
   private DialogScaffold ask() throws Exception {

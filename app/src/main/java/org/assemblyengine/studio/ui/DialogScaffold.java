@@ -782,13 +782,14 @@ public class DialogScaffold extends StudioPanel {
     return true;
   }
 
-  /// Answers Enter or Escape pressed in a text field of this dialog, as [#answerFromFields] asks.
-  /// Keys with a modifier, keys for an open menu and a field with its own meaning for Enter are
-  /// left alone. The window runs every key through this before the field sees it.
+  /// Answers Enter or Escape pressed in a text field of this dialog, if [#answerFromFields] asked
+  /// for that. Keys with a modifier, keys for an open menu and a field with its own meaning for
+  /// Enter are left alone. The window runs every key through this before the field sees it.
   ///
   /// @return whether the event is used up
   public boolean answerField(KeyEvent event) {
-    if (!(event.getComponent() instanceof JTextField field)
+    if (!answersFromFields
+        || !(event.getComponent() instanceof JTextField field)
         || !SwingUtilities.isDescendingFrom(field, this)
         || event.getModifiersEx() != 0
         || MenuSelectionManager.defaultManager().getSelectedPath().length > 0) return false;

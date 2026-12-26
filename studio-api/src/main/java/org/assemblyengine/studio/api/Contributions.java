@@ -302,11 +302,18 @@ public interface Contributions {
   /// @param confirm what the confirming button says, such as "Copy style"
   /// @param refusal why the question can't be confirmed as it stands, as one sentence, or empty
   ///   while it can. The button is off while there is a sentence, and the sentence is its reason.
-  ///   Studio asks when the dialog opens, when a field from [Controls] changes or commits, when the
-  ///   module calls [StudioContext#refreshActionAvailability()] and once more when the builder
-  ///   confirms. It must be quick and must not change anything
-  /// @param confirmed runs once, after the builder confirms and the dialog has closed. A question
-  ///   that is canceled runs nothing
+  ///   Studio first asks once [StudioContext#ask] has returned, so that it can use the
+  ///   registration. It asks again when a field from [Controls] changes or commits, when the
+  ///   selection changes, when the module calls [StudioContext#refreshActionAvailability()] and
+  ///   once more when the builder confirms. It must be quick, must not change anything and can't
+  ///   ask a question, since [StudioContext#ask] throws there.
+  ///
+  ///   A field from [Controls] in the content that shows an invalid message also keeps the question
+  ///   from being confirmed, whether the field or the module set the message. The button is off
+  ///   with that message as its reason, so a refusal doesn't need to repeat it
+  /// @param confirmed runs once, right after the builder presses the button and the dialog has
+  ///   closed, without asking the refusal again in between. A question that is canceled runs
+  ///   nothing
   record Question(
       String title,
       JComponent content,
