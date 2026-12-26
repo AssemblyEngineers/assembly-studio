@@ -269,7 +269,7 @@ public final class ReceiptStoreInspection {
       List<Path> directories, RecordLimits limits) throws IOException, Failure {
     var entries = new TreeMap<String, ReceiptStoreEntry>();
     // Cells of rolled back Applies, for the rollback that comes after each of them.
-    var held = new HeldCells(limits.cells());
+    var held = new HeldCells(limits);
     int sequence = 0;
     // Check publication and identity in sequence so a later gap cannot hide an earlier fault.
     try (var reads = new ReadAhead(directories, limits)) {
@@ -290,28 +290,34 @@ public final class ReceiptStoreInspection {
     return entries;
   }
 
-  /// The cells of Applies that wait for their rollbacks, up to a fixed number of cells in all,
-  /// since Applies rolled back newest first are all waiting at once. An Apply that doesn't fit is
-  /// read again when its rollback comes.
+  /// The cells of Applies that wait for their rollbacks, up to a fixed number of cells and about
+  /// that much memory in all, since Applies rolled back newest first are all waiting at once. An
+  /// Apply that doesn't fit is read again when its rollback comes.
   static final class HeldCells {
     private final Map<String, RecordedCells> held = new HashMap<>();
-    private final long most;
+    private final RecordLimits limits;
     private long cells;
+    private long bytes;
 
-    HeldCells(long most) {
-      this.most = most;
+    HeldCells(RecordLimits limits) {
+      this.limits = limits;
     }
 
     void keep(String id, RecordedCells record) {
-      if (cells + record.size() > most) return;
+      if (cells + record.size() > limits.cells() || bytes + record.bytes() > limits.heldBytes())
+        return;
       held.put(id, record);
       cells += record.size();
+      bytes += record.bytes();
     }
 
     /// The cells held for this record, which are then let go, or null when they are not held.
     RecordedCells remove(String id) {
       var record = held.remove(id);
-      if (record != null) cells -= record.size();
+      if (record != null) {
+        cells -= record.size();
+        bytes -= record.bytes();
+      }
       return record;
     }
   }

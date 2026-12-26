@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.util.List;
+import java.util.Map;
 
 /// About the bytes of memory a listed cell keeps, from a measurement of plans of 92,416 cells: some
 /// 200 bytes a cell, about 100 for each property and a byte for each character of its block data.
@@ -12,6 +13,16 @@ final class ListedSize {
     long bytes = 64;
     for (String name : coOwners) bytes += 56 + name.length();
     for (String name : elements) bytes += 56 + name.length();
+    return bytes;
+  }
+
+  /// A block content as a record keeps it, in the maps and strings it was parsed to.
+  static long parsed(Object value) {
+    if (value instanceof String text) return 40 + text.length();
+    if (!(value instanceof Map<?, ?> map)) return 16;
+    long bytes = 150;
+    for (var member : map.entrySet())
+      bytes += 40 + parsed(member.getKey()) + parsed(member.getValue());
     return bytes;
   }
 

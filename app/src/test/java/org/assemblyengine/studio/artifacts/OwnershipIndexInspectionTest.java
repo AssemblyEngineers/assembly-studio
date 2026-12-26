@@ -74,7 +74,8 @@ class OwnershipIndexInspectionTest {
         bytes,
         limits.siteBytes(),
         limits.stages(),
-        limits.outputBytes());
+        limits.outputBytes(),
+        limits.heldBytes());
   }
 
   @Test

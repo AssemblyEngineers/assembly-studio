@@ -15,6 +15,7 @@ final class RecordedCells implements RecordReader.Cells {
   private int[] ends = new int[1024];
   private int size;
   private int units;
+  private long bytes;
 
   @Override
   public void cell(Map<?, ?> cell) {
@@ -27,11 +28,15 @@ final class RecordedCells implements RecordReader.Cells {
     blocks[2 * size] = kept(cell.get("expect"));
     blocks[2 * size + 1] = kept(cell.get("write"));
     size++;
+    // Its position and two references, in arrays that double.
+    bytes += 64;
   }
 
   private Object kept(Object content) {
     var known = contents.putIfAbsent(content, content);
-    return known == null ? content : known;
+    if (known != null) return known;
+    bytes += ListedSize.parsed(content);
+    return content;
   }
 
   @Override
@@ -46,6 +51,11 @@ final class RecordedCells implements RecordReader.Cells {
 
   int size() {
     return size;
+  }
+
+  /// About the bytes of memory these cells keep.
+  long bytes() {
+    return bytes;
   }
 
   private int start(int unit) {

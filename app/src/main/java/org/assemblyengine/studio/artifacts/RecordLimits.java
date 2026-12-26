@@ -25,6 +25,8 @@ import java.util.Locale;
 ///   with every change, and hashing this much takes about ten seconds.
 /// @param stages stages of one command that Studio keeps for recovery: 2,000,000 cells in stages of
 ///   100
+/// @param heldBytes about the bytes of memory the cells a check holds for later rollbacks may keep,
+///   since a count alone lets cells with long payloads take gigabytes
 /// @param outputBytes bytes of a command's output. A rollback lists each cell it left, and Studio
 ///   stops a command that says more than this.
 public record RecordLimits(
@@ -37,7 +39,8 @@ public record RecordLimits(
     long indexBytes,
     long siteBytes,
     int stages,
-    int outputBytes) {
+    int outputBytes,
+    long heldBytes) {
   public static final RecordLimits DEFAULT =
       new RecordLimits(
           PlanLimits.DEFAULT.cells(),
@@ -49,7 +52,8 @@ public record RecordLimits(
           4L << 30,
           16L << 30,
           20_000,
-          128 << 20);
+          128 << 20,
+          PlanLimits.DEFAULT.listedBytes());
 
   /// Starts the reason of every record refused only for its size.
   static final String TOO_LARGE = "Record is too large for Studio. ";
@@ -70,6 +74,23 @@ public record RecordLimits(
         indexBytes,
         siteBytes,
         stages,
-        outputBytes);
+        outputBytes,
+        heldBytes);
+  }
+
+  /// These limits with less held for later rollbacks, for tests of it.
+  RecordLimits holding(long bytes) {
+    return new RecordLimits(
+        cells,
+        requestBytes,
+        receiptBytes,
+        entryBytes,
+        indexFiles,
+        indexChunkBytes,
+        indexBytes,
+        siteBytes,
+        stages,
+        outputBytes,
+        bytes);
   }
 }

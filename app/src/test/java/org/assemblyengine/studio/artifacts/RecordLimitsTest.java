@@ -177,7 +177,7 @@ class RecordLimitsTest {
   void theCellsOfAppliesThatWaitForTheirRollbacksAreHeldUpToATotal() throws Exception {
     var first = recordedCells(1);
     var second = recordedCells(2);
-    var held = new ReceiptStoreInspection.HeldCells(CELLS);
+    var held = new ReceiptStoreInspection.HeldCells(limits(CELLS, 1, 1));
 
     held.keep("first", first);
     held.keep("second", second);
@@ -186,6 +186,28 @@ class RecordLimitsTest {
     assertSame(first, held.remove("first"));
     held.keep("second", second);
     assertSame(second, held.remove("second"));
+  }
+
+  /// Cells that say much fill the memory long before their number does.
+  @Test
+  void theCellsHeldForRollbacksAreBoundedByTheirMemoryToo() throws Exception {
+    var plain = recordedCells(1);
+    Path request = temp.resolve("receipts/r-000000000001/request.json");
+    change(
+        request,
+        "\"block\":\"minecraft:stone\",",
+        "\"block\":\"minecraft:stone\",\"payload\":\"" + "x".repeat(10_000) + "\",");
+    var saying = recordedCells(1);
+    assertTrue(saying.bytes() > plain.bytes() + 10_000, saying.bytes() + " and " + plain.bytes());
+    var held = new ReceiptStoreInspection.HeldCells(DEFAULT.holding(saying.bytes()));
+
+    held.keep("saying", saying);
+    held.keep("plain", plain);
+
+    assertNull(held.remove("plain"));
+    assertSame(saying, held.remove("saying"));
+    held.keep("plain", plain);
+    assertSame(plain, held.remove("plain"));
   }
 
   @Test
