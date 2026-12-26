@@ -12,7 +12,9 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 /// own. It holds a design with no elements unless a test gives some, agrees with whatever version
 /// of each file the editor last sent, and offers the test extension's solvers. It reports the
 /// findings a test asks it to with `test/publish`. A job it starts never ends, unless a test gave
-/// it a reason to stop with `test/stop` first.
+/// it a reason to stop with `test/stop` first. A member reply names the element that starts where
+/// the request asks, and `test/members` holds back or refuses the replies for the elements it names
+/// and gives an element a solve state of its own.
 final class ScriptedSolveEngine {
   private ScriptedSolveEngine() {}
 
@@ -39,6 +41,13 @@ final class ScriptedSolveEngine {
 
       docs = {}
       stops = []
+      hold, fail, states, held = [], [], {}, []
+
+      def send(message):
+        body = json.dumps(dict(jsonrpc='2.0', **message)).encode()
+        sys.stdout.buffer.write(b'Content-Length: %d\\r\\n\\r\\n' % len(body) + body)
+        sys.stdout.buffer.flush()
+
       while True:
         size = None
         while (line := sys.stdin.buffer.readline()).strip():
@@ -62,8 +71,25 @@ final class ScriptedSolveEngine {
           r = dict(elements=json.loads(@ELEMENTS@), versions=docs, stale=False, snapshot='1' * 64)
         elif method == 'ae/workspace/members':
           element = dict(kind='test_link', component='fixture.test', name='a')
+          for row in json.loads(@ELEMENTS@):
+            if (row['path'], row['range']['start']['line']) == (p['path'], p['start']['line']):
+              element = {key: row[key] for key in ('kind', 'component', 'name')}
           r = dict(compile=1, snapshot='1' * 64, versions=docs, stale=False, element=element,
                    **json.loads(@REPLY@))
+          name = element['name']
+          if name in states: r['solved'] = dict(solution=states[name])
+          if name in fail:
+            send(dict(id=m['id'], error=dict(code=-32603, message='No reply.')))
+            continue
+          if name in hold:
+            held.append((name, dict(id=m['id'], result=r)))
+            continue
+        elif method == 'test/members':
+          hold, fail = p.get('hold', []), p.get('fail', [])
+          states.update(p.get('states', {}))
+          for name, reply in held:
+            if name not in hold: send(reply)
+          held = [entry for entry in held if entry[0] in hold]
         elif method == 'test/publish':
           name = p['uri'].rsplit('/', 1)[1]
           if name in docs: p['version'] = docs[name]
@@ -83,8 +109,6 @@ final class ScriptedSolveEngine {
         elif method == 'ae/tool/list':
           r = dict(tools=[])
         if 'id' in m and (method != 'ae/job/result' or stops):
-          body = json.dumps(dict(jsonrpc='2.0', id=m['id'], result=r)).encode()
-          sys.stdout.buffer.write(b'Content-Length: %d\\r\\n\\r\\n' % len(body) + body)
-          sys.stdout.buffer.flush()
+          send(dict(id=m['id'], result=r))
       """;
 }

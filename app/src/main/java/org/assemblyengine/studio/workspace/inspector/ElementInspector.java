@@ -160,7 +160,7 @@ public final class ElementInspector extends ToolWindow {
 
   private ReadState lastRead;
   private final MemberReads reads;
-  private final SelectedDataFiles selectedFiles;
+  private final SelectedMembers selectedMembers;
 
   private ReadState readState() {
     return ReadState.capture(lsp, trusted.getAsBoolean());
@@ -666,15 +666,15 @@ public final class ElementInspector extends ToolWindow {
     elementEdits = new ElementEdits(edits, formState, lsp, access, place());
     reads = new MemberReads(lsp, this::current, replies());
     settingsForm = new ElementSettingsForm(lsp, memberArea, facts, slots, formParts());
-    selectedFiles =
-        new SelectedDataFiles(
+    selectedMembers =
+        new SelectedMembers(
             lsp,
             selection,
             () -> workspace,
             this::readState,
             held::selectedIsShown,
-            this::publishDataFiles);
-    selection.onDataFileAsked(selectedFiles::wanted);
+            this::publishSelected);
+    selection.onDataFileAsked(selectedMembers::dataFilesWanted);
     buildElementHeader();
 
     emptyPage.setOpaque(false);
@@ -689,9 +689,9 @@ public final class ElementInspector extends ToolWindow {
     // Registered last, so a change that arrives while this is built finds every field set.
     unsubscribe =
         selection.onChange(name -> {
-          selectedFiles.selectionChanged();
+          selectedMembers.selectionChanged();
           if (!held.showsSelectionChange()) {
-            publishDataFiles();
+            publishSelected();
             return;
           }
           if (name != null) showElementTab();
@@ -832,7 +832,7 @@ public final class ElementInspector extends ToolWindow {
     disposed = true;
     reads.close();
     formState.invalidateRead();
-    selectedFiles.close();
+    selectedMembers.close();
     elementEdits.close();
     settingsForm.dispose();
     if (siteSettings != null) siteSettings.dispose();
@@ -899,20 +899,49 @@ public final class ElementInspector extends ToolWindow {
     elementEdits.notice().refresh();
     var selected = elementForDisplay(element, read);
     if (selected != null) showDeclaration(selected, read, force, selectionChanged);
-    publishDataFiles();
+    publishSelected();
   }
 
-  /// Tells the selection which data files the selected element names. The pane's own reply says
-  /// while it shows that element, so the engine is asked once for it. A pane that holds another
-  /// element leaves the selected one to be read apart.
-  private void publishDataFiles() {
+  /// Tells the selection how the selected element's solve stands and which data files it names. The
+  /// pane's own reply says while it shows that element, so the engine is asked once for it. A pane
+  /// that holds another element leaves the selected one to be read apart.
+  private void publishSelected() {
     if (disposed) return;
     if (!held.selectedIsShown()) {
-      selectedFiles.heldElsewhere();
+      selectedMembers.heldElsewhere();
       return;
     }
     var shownMembers = currentMembers();
-    selectedFiles.shown(shownMembers == null ? null : shownMembers.members());
+    selectedMembers.shown(shownMembers == null ? null : shownMembers.members());
+  }
+
+  /// The members of the selected element and where they were read, whatever the pane shows.
+  public record SelectedReply(
+      WorkspaceClient.ElementTarget target, WorkspaceClient.Members members) {}
+
+  /// The reply that answers for the selected element now: the pane's own, or while it holds another
+  /// element the one read apart.
+  public Optional<SelectedReply> selectedReply() {
+    if (!held.selectedIsShown()) return Optional.ofNullable(selectedMembers.apart());
+    return Optional.ofNullable(currentMembers())
+        .map(shown -> new SelectedReply(shown.target(), shown.members()));
+  }
+
+  /// Whether the selected element's members could not be read, so none are on their way.
+  public boolean selectedReadFailed() {
+    return selectedMembers.failed() && selectedReply().isEmpty();
+  }
+
+  /// Has the selected element's solve states read while the pane holds another element. A pane that
+  /// shows the selected element reads them for itself.
+  public void readSelectedSolves() {
+    selectedMembers.solvesWanted();
+  }
+
+  /// Hears each read of the selected element that the pane does not show end, and any read of the
+  /// selected element fail, with true for a failure.
+  public void onSelectedRead(Consumer<Boolean> listener) {
+    selectedMembers.onReadEnded(listener);
   }
 
   private void showDeclaration(
@@ -1048,7 +1077,7 @@ public final class ElementInspector extends ToolWindow {
     if (siteSettings != null) siteSettings.clearLevelSettings();
     membersChanged.accept(null);
     addressChanged.run();
-    publishDataFiles();
+    publishSelected();
   }
 
   private void clearMemberForm(boolean retain) {
@@ -1078,6 +1107,7 @@ public final class ElementInspector extends ToolWindow {
     }
     if (selectionChanged || memberArea.getComponentCount() == 0)
       replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
+    if (held.selectedIsShown()) selectedMembers.shownReading();
     reads.load(formState.beginRead(source), workspace);
   }
 
@@ -1088,6 +1118,8 @@ public final class ElementInspector extends ToolWindow {
     if (!current(read)) return;
     memberLoadRecovery = problem == null ? null : problem.action();
     replace(memberArea, problem == null ? null : new DesignMessagePanel(problem));
+    // No problem means the check moved on under the read, which is not a failure.
+    if (problem != null && held.selectedIsShown()) selectedMembers.shownFailed();
   }
 
   private void installMembers(Read read, WorkspaceClient.Members reply) {
@@ -1115,7 +1147,7 @@ public final class ElementInspector extends ToolWindow {
     formState.publish(read, next);
     // The host updates geometry before the controls restore their address against it.
     if (changed) membersChanged.accept(next);
-    publishDataFiles();
+    publishSelected();
     if (!current(read)) return;
     var change = formState.install(binding, displays);
     if (change != FormChange.KEEP) {
@@ -1216,8 +1248,6 @@ public final class ElementInspector extends ToolWindow {
             read.declaration().element().name(),
             read.source().snapshot(),
             read.source().connection());
-    // The selection's solve facts describe the selected element, which a held pane may not show.
-    if (held.selectedIsShown()) selection.solved(selected.members().solved());
     if (changed) addressChanged.run();
   }
 

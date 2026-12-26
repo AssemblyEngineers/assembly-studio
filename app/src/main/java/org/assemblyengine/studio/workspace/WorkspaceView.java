@@ -1893,6 +1893,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       notifyCommandAvailability();
     });
     inspector.onLevelSettingsChanged(tools::levelSettingsChanged);
+    inspector.onSelectedRead(failed -> {
+      // A press on Solve waits for the read that runs, and no longer.
+      if (failed) solves.cancelPending();
+      syncNeedsSolve();
+    });
     inspector.onAddressChanged(() -> {
       messages.refresh();
       presentation.changed();
@@ -4840,7 +4845,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public boolean solveElementLoading() {
-      return inspector.currentMembers() == null;
+      return inspector.selectedReply().isEmpty();
     }
 
     @Override

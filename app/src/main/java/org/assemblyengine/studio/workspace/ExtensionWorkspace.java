@@ -607,6 +607,10 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
   private String missingSolveReason(SolveControl control, boolean hasStanding) {
     String current = selection.current();
+    if (current != null
+        && host.solveEngine() == SolveEngine.READY
+        && host.inspector().selectedReadFailed())
+      return "Studio couldn’t load solve options for " + current + ".";
     boolean loading = host.solveElementLoading();
     if (current != null && !loading) solvers.refresh();
     var selected = selectedElement(current);
@@ -710,6 +714,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       return null;
     }
     var target = Target.find(language, selection.current(), selection.file());
+    if (!modules.isEmpty()) host.inspector().readSelectedSolves();
     var members = currentSolveMembers(target);
     var site = DesignState.site(language, false);
     if (!modules.isEmpty()) solvers.refresh();
@@ -766,11 +771,11 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return null;
   }
 
-  /// Use the Inspector's reply itself because it publishes the members before notifying selection
-  /// listeners. The checked declaration supplies the scope for those observations.
+  /// Use the reply itself because the Inspector has it before the selection tells its listeners.
+  /// The checked declaration supplies the scope for those observations.
   private Map<String, SolveState> currentSolveMembers(Target target) {
     if (target == null) return Map.of();
-    var selected = host.inspector().currentMembers();
+    var selected = host.inspector().selectedReply().orElse(null);
     if (selected == null || selected.members().solved().isEmpty()) return Map.of();
     var declaration = target.declaration();
     var key = declaration.key();

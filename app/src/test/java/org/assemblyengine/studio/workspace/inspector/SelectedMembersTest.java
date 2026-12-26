@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.inspector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
@@ -15,6 +16,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.schematic.SchematicView;
@@ -27,9 +29,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/// The data file that an extension reads for the selected element's member, and the requests it
-/// costs. The Inspector here is in no window, as a hidden one is not on screen.
-class SelectedDataFilesTest {
+/// The data file that an extension reads for the selected element's member, the solve states of
+/// that element, and the requests they cost. The Inspector here is in no window, as a hidden one is
+/// not on screen.
+class SelectedMembersTest {
   private static final Element YARD =
       new Element("yard_deck", "test_deck", "fixture.test", "yard.ae", 0, 0, null);
   private static final Element PLAIN =
@@ -52,6 +55,11 @@ class SelectedDataFilesTest {
   private final List<Runnable> late = new ArrayList<>();
   // The file whose members request fails, or null.
   private String failing;
+  // How the solve of the element in each file stands.
+  private final Map<String, String> solves =
+      new HashMap<>(Map.of("yard.ae", "current", "plain.ae", "absent"));
+  // What the Inspector's listener heard of each read it was told about.
+  private final List<Boolean> ended = new ArrayList<>();
   // Whether `yard_deck` is now declared in the other file.
   private boolean moved;
   private ElementInspector inspector;
@@ -73,6 +81,7 @@ class SelectedDataFilesTest {
                 throw new AssertionError("Unexpected edit");
               },
               action -> {});
+      inspector.onSelectedRead(ended::add);
     });
   }
 
@@ -250,6 +259,132 @@ class SelectedDataFilesTest {
     assertEquals(Optional.empty(), dataFile(PLAIN));
   }
 
+  @Test
+  void solveStatesOfTheSelectedElementAreReadOnceTheyAreWanted() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    select(PLAIN);
+    assertEquals(List.of("yard.ae"), requests, "nothing is read for a state nothing could use");
+    assertEquals(Map.of(), states());
+
+    readSolves();
+
+    assertEquals(Map.of("solution", SolveState.ABSENT), states());
+    readSolves();
+    assertEquals(List.of("yard.ae", "plain.ae"), requests, "asked once");
+  }
+
+  @Test
+  void aCaretBackOnTheHeldElementHasItsSolveStatesAgain() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    readSolves();
+    select(PLAIN);
+    assertEquals(Map.of("solution", SolveState.ABSENT), states());
+
+    select(YARD);
+
+    assertEquals(Map.of("solution", SolveState.CURRENT), states());
+    assertEquals(List.of("yard.ae", "plain.ae"), requests, "the pane's reply answers");
+  }
+
+  @Test
+  void theReplyReadApartAndThePanesOwnDoNotBothAnswer() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    readSolves();
+    slow = true;
+    select(PLAIN);
+
+    // The caret is back before the read of the other element arrives.
+    select(YARD);
+    onEdt(() -> List.copyOf(late).forEach(Runnable::run));
+    settle();
+
+    assertEquals(Map.of("solution", SolveState.CURRENT), states());
+    onEdt(() ->
+        assertEquals(
+            YARD.name(), inspector.selectedReply().orElseThrow().members().element().name()));
+  }
+
+  @Test
+  void solveStatesOfTextThatChangedStopAnsweringWhileItIsReadAgain() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    readSolves();
+    select(PLAIN);
+
+    slow = true;
+    changeDesign();
+
+    assertEquals(Map.of(), states());
+    onEdt(() -> assertTrue(inspector.selectedReply().isEmpty()));
+    onEdt(() -> assertFalse(inspector.selectedReadFailed()));
+    onEdt(() -> List.copyOf(late).forEach(Runnable::run));
+    settle();
+    assertEquals(Map.of("solution", SolveState.ABSENT), states());
+  }
+
+  @Test
+  void aFailedReadOfSolveStatesIsHeardOnceAndNotAskedForAgain() throws Exception {
+    select(YARD);
+    onEdt(inspector::hold);
+    failing = "plain.ae";
+    readSolves();
+
+    select(PLAIN);
+    readSolves();
+    readSolves();
+
+    assertEquals(List.of("yard.ae", "plain.ae"), requests);
+    assertEquals(List.of(true), ended);
+    onEdt(() -> assertTrue(inspector.selectedReadFailed()));
+
+    rechecks++;
+    onEdt(inspector::refreshFromLanguage);
+    settle();
+    assertEquals(List.of(true), ended, "the same failure is not told again");
+
+    failing = null;
+    slow = true;
+    changeDesign();
+    onEdt(() -> assertFalse(inspector.selectedReadFailed(), "the new text is being read"));
+    slow = false;
+    onEdt(() -> List.copyOf(late).forEach(Runnable::run));
+    settle();
+    assertEquals(Map.of("solution", SolveState.ABSENT), states());
+    assertEquals(List.of(true, false), ended);
+    onEdt(() -> assertFalse(inspector.selectedReadFailed()));
+  }
+
+  @Test
+  void aFailedReadByThePaneOfTheSelectedElementIsHeard() throws Exception {
+    failing = "plain.ae";
+
+    select(PLAIN);
+
+    assertEquals(List.of(true), ended);
+    onEdt(() -> assertTrue(inspector.selectedReadFailed()));
+    failing = null;
+    slow = true;
+    onEdt(inspector::refresh);
+    settle();
+    onEdt(() -> assertFalse(inspector.selectedReadFailed(), "the pane is reading again"));
+    onEdt(() -> selection.select(null));
+    settle();
+    onEdt(() -> assertFalse(inspector.selectedReadFailed()));
+  }
+
+  private void readSolves() throws Exception {
+    onEdt(inspector::readSelectedSolves);
+    settle();
+  }
+
+  private Map<String, SolveState> states() throws Exception {
+    var selected = current().elements();
+    return selected.isEmpty() ? Map.of() : selected.getFirst().solved();
+  }
+
   private void select(Element element) throws Exception {
     onEdt(() -> selection.select(element.name(), Path.of(element.path())));
     settle();
@@ -340,6 +475,7 @@ class SelectedDataFilesTest {
                   "component",
                   element.component()));
           reply.put("members", List.of(kit(written.get(file))));
+          reply.put("solved", Map.of("solution", solves.get(file)));
         } else throw new AssertionError("Unexpected request: " + method);
         if (!slow) return CompletableFuture.completedFuture(reply);
         var held = new CompletableFuture<Object>();
