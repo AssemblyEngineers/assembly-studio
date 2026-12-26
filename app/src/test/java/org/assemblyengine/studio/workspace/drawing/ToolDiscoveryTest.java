@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.event.KeyEvent;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -25,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -37,10 +39,12 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -48,6 +52,7 @@ import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.ReviewScreenshotTest;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;
 
 class ToolDiscoveryTest {
@@ -704,6 +709,240 @@ class ToolDiscoveryTest {
     }
   }
 
+  @Test
+  void aCheckThatSettlesBeforeTheCatalogLooksAgainKeepsTheChosenDrawing() throws Exception {
+    try (var fixture = new Fixture()) {
+      var opened = chooseADrawingInAClosedFile(fixture);
+      // The published view has a finding, so it stays stale while its check is still unsettled.
+      fixture.change(() -> {
+        fixture.language.snapshot = Optional.of("opened-file-snapshot");
+        fixture.language.stale = true;
+      });
+      edt(() -> {
+        fixture.language.settled = true;
+        fixture.closedFile = null;
+        // The catalog's next look is queued behind the callback of the opened file.
+        fixture.tellListeners();
+        opened.get().run();
+        assertTrue(fixture.channel.starts.isEmpty());
+      });
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> {
+        assertEquals(1, fixture.channel.starts.size(), fixture.status);
+        assertEquals("opened-file-snapshot", fixture.channel.starts.getFirst().get("snapshot"));
+        assertNull(fixture.status);
+      });
+    }
+  }
+
+  @Test
+  void aCheckThatEndsBeforeTheCatalogLooksAtItStillStartsTheChosenDrawing() throws Exception {
+    try (var fixture = new Fixture()) {
+      var opened = chooseADrawingInAClosedFile(fixture);
+      edt(() -> {
+        fixture.language.stale = true;
+        fixture.closedFile = null;
+        opened.get().run();
+        fixture.language.stale = false;
+        // The catalog finds its input as it left it, so it has nothing to publish.
+        fixture.tellListeners();
+      });
+      edt(() -> assertEquals(1, fixture.channel.starts.size(), fixture.status));
+      assertEquals(1, fixture.channel.requests.get());
+    }
+  }
+
+  @Test
+  void aKeptDrawingEndsWithAReasonWhenTheEngineStops() throws Exception {
+    keptDrawingEndsWith(
+        language -> language.state = LanguageServer.State.STOPPED,
+        "Start the engine to use this action.");
+  }
+
+  @Test
+  void aKeptDrawingEndsWithAReasonWhenTheConnectionIsReplaced() throws Exception {
+    keptDrawingEndsWith(
+        language -> language.generation++, "The drawing tools changed. Choose a tool again.");
+  }
+
+  private static void keptDrawingEndsWith(Consumer<MutableLanguage> loss, String reason)
+      throws Exception {
+    try (var fixture = new Fixture()) {
+      keepADrawing(fixture);
+      fixture.change(() -> loss.accept(fixture.language));
+      edt(() -> assertEquals(reason, fixture.status));
+      fixture.change(() -> {
+        fixture.language.state = LanguageServer.State.READY;
+        fixture.language.stale = false;
+      });
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> assertTrue(fixture.channel.starts.isEmpty()));
+    }
+  }
+
+  @Test
+  void aKeptDrawingEndsWithAReasonWhenTheSiteCloses() throws Exception {
+    try (var fixture = new Fixture()) {
+      keepADrawing(fixture);
+      edt(() -> {
+        fixture.panel.close();
+        assertEquals("This site is closed.", fixture.status);
+        assertTrue(fixture.channel.starts.isEmpty());
+      });
+    }
+  }
+
+  @Test
+  void aKeptDrawingWhoseFileClosedAgainEndsWithAReason() throws Exception {
+    try (var fixture = new Fixture()) {
+      keepADrawing(fixture);
+      edt(() -> fixture.closedFile = "other.ae");
+      fixture.change(() -> fixture.language.stale = false);
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> {
+        assertTrue(fixture.channel.starts.isEmpty());
+        assertEquals("Open other.ae before drawing.", fixture.status);
+      });
+    }
+  }
+
+  @Test
+  void aShapeDrawingChosenWhileAStartIsKeptDropsTheKeptOne() throws Exception {
+    keptDrawingIsDropped(fixture -> {
+      fixture.panel.startDrawing(
+          new ToolSession.HostDraft(
+              "Draw outline",
+              new ToolClient.Sequence(1, 4, false),
+              List.of(),
+              (points, done) -> {}));
+      fixture.panel.run("tools.cancel");
+      assertNull(fixture.panel.session().hostDraft());
+    });
+  }
+
+  @Test
+  void anotherModuleToolChosenWhileAStartIsKeptDropsTheKeptOne() throws Exception {
+    keptDrawingIsDropped(fixture -> fixture.register("replacement").requestActivation());
+  }
+
+  @Test
+  void theSameModuleToolChosenAgainKeepsTheStart() throws Exception {
+    keptDrawingStarts(fixture -> fixture.chosen.requestActivation());
+  }
+
+  @Test
+  void aPickOfAnotherElementDropsTheKeptStart() throws Exception {
+    keptDrawingIsDropped(
+        fixture -> fixture.workspace.select("shed", null, ElementSelection.Origin.PICKED));
+  }
+
+  @Test
+  void aPickOfTheSameElementAndACaretMoveKeepTheStart() throws Exception {
+    keptDrawingStarts(fixture -> {
+      fixture.workspace.select("pad", null, ElementSelection.Origin.PICKED);
+      fixture.workspace.select("shed");
+    });
+  }
+
+  @Test
+  void escapeDropsTheKeptStartAndGoesOnToWhatElseListens() throws Exception {
+    keptDrawingIsDropped(fixture -> {
+      var window = new JPanel();
+      window.add(fixture.view);
+      try (var focus = new WorkspaceDrawingKeysTest.Focus()) {
+        fixture.panel.watchDrawingEscape(window);
+        assertFalse(focus.press(fixture.view, KeyEvent.VK_ESCAPE), "Escape is not consumed");
+      }
+    });
+  }
+
+  private static void keptDrawingIsDropped(Consumer<Fixture> choice) throws Exception {
+    afterAChoiceWhileKept(choice, 0);
+  }
+
+  private static void keptDrawingStarts(Consumer<Fixture> choice) throws Exception {
+    afterAChoiceWhileKept(choice, 1);
+  }
+
+  private static void afterAChoiceWhileKept(Consumer<Fixture> choice, int starts) throws Exception {
+    try (var fixture = new Fixture()) {
+      keepADrawing(
+          fixture,
+          () -> {
+            fixture.language.elements =
+                List.of(
+                    new LanguageServer.Element(
+                        "pad", "earthwork", "earthworks", "piece.ae", 0, 1, null),
+                    new LanguageServer.Element(
+                        "shed", "earthwork", "earthworks", "piece.ae", 2, 3, null));
+            fixture.panel.workspaceSelection(fixture.workspace);
+            fixture.workspace.select("pad");
+          });
+      edt(() -> choice.accept(fixture));
+      fixture.change(() -> fixture.language.stale = false);
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> assertEquals(starts, fixture.channel.starts.size(), fixture.status));
+    }
+  }
+
+  @Test
+  void aModuleSwitchThatFinishesDuringACheckStartsWhenTheToolsReturn() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original", "replacement");
+      edt(() -> {
+        fixture.panel.select(null);
+        fixture.panel.activeFile(() -> "first.ae");
+        fixture.register("original").requestActivation();
+        fixture.channel.cancelling = new CompletableFuture<>();
+        fixture.register("replacement").requestActivation();
+      });
+      // The Inspector has not read its members again, so the chosen selection still stands.
+      fixture.change(() -> fixture.language.check++, false);
+      edt(() -> {
+        fixture.channel.cancelling.complete(null);
+        assertEquals(1, fixture.channel.starts.size());
+        assertEquals("Loading drawing tools…", fixture.status);
+      });
+      fixture.channel.nextCatalog().succeed("original", "replacement");
+      edt(() -> {
+        assertEquals(2, fixture.channel.starts.size(), fixture.status);
+        assertEquals("replacement", fixture.channel.starts.getLast().get("tool"));
+      });
+    }
+  }
+
+  private static AtomicReference<Runnable> chooseADrawingInAClosedFile(Fixture fixture)
+      throws Exception {
+    return chooseADrawingInAClosedFile(fixture, () -> {});
+  }
+
+  private static AtomicReference<Runnable> chooseADrawingInAClosedFile(
+      Fixture fixture, Runnable beforeChoosing) throws Exception {
+    fixture.channel.nextCatalog().succeed("original");
+    fixture.assertReady("original");
+    var opened = new AtomicReference<Runnable>();
+    edt(() -> {
+      beforeChoosing.run();
+      fixture.requestDrawingInClosedFile(opened);
+    });
+    return opened;
+  }
+
+  /// Leaves a chosen drawing waiting for the check of the design file it opened.
+  private static void keepADrawing(Fixture fixture) throws Exception {
+    keepADrawing(fixture, () -> {});
+  }
+
+  private static void keepADrawing(Fixture fixture, Runnable beforeChoosing) throws Exception {
+    var opened = chooseADrawingInAClosedFile(fixture, beforeChoosing);
+    fixture.change(() -> {
+      fixture.language.stale = true;
+      fixture.closedFile = null;
+      opened.get().run();
+      assertEquals("Drawing tools will load after the design check finishes.", fixture.status);
+    });
+  }
+
   private static ServeRefusal contentModified() {
     return new ServeRefusal(-32801, "Content modified", Map.of());
   }
@@ -739,6 +978,8 @@ class ToolDiscoveryTest {
     String closedFile;
     final Map<String, String> buffers = new HashMap<>();
     Runnable readBuffer = () -> {};
+    final ElementSelection workspace = new ElementSelection();
+    Viewport.ToolRegistration chosen;
     final WorkspaceClient.Members recordedMembers;
 
     Fixture() throws Exception {
@@ -844,7 +1085,8 @@ class ToolDiscoveryTest {
         assertEquals(Path.of(closedFile), file);
         opened.set(done);
       });
-      register("original").requestActivation();
+      chosen = register("original");
+      chosen.requestActivation();
       assertNotNull(opened.get());
     }
 
@@ -892,14 +1134,18 @@ class ToolDiscoveryTest {
     void change(Runnable change, boolean updateInspector) throws Exception {
       edt(() -> {
         change.run();
-        language.changes++;
-        List.copyOf(language.listeners).forEach(Runnable::run);
+        tellListeners();
         if (updateInspector
             && language.state == LanguageServer.State.READY
             && !language.stale
             && language.files.equals(language.bound)) bindSelection();
       });
       edt(() -> {});
+    }
+
+    void tellListeners() {
+      language.changes++;
+      List.copyOf(language.listeners).forEach(Runnable::run);
     }
 
     private Observation snapshot() {
@@ -1005,6 +1251,9 @@ class ToolDiscoveryTest {
     Map<String, Integer> bound = files;
     Optional<String> snapshot = Optional.of("initial-snapshot");
     boolean stale;
+    // A stale view whose check has ended, as one with findings.
+    boolean settled;
+    List<LanguageServer.Element> elements = List.of();
     List<LanguageServer.Diagnostic> diagnostics = List.of();
     int changes;
     final List<Runnable> listeners = new ArrayList<>();
@@ -1023,9 +1272,10 @@ class ToolDiscoveryTest {
                       case "elementVersions" -> bound;
                       case "elementsSnapshot" -> snapshot;
                       case "elementsStale" -> stale;
-                      case "checkingDesign" -> state == LanguageServer.State.READY && stale;
+                      case "checkingDesign" ->
+                          state == LanguageServer.State.READY && stale && !settled;
                       case "diagnostics" -> diagnostics;
-                      case "elements" -> List.of();
+                      case "elements" -> elements;
                       case "onChange" -> {
                         var listener = (Runnable) args[0];
                         listeners.add(listener);

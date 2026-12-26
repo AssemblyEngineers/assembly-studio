@@ -54,7 +54,7 @@ class WorkspaceDrawingKeysTest {
             .resolve("fixtures/test-extension/recordings"));
   }
 
-  private static final class Focus extends DefaultKeyboardFocusManager implements AutoCloseable {
+  static final class Focus extends DefaultKeyboardFocusManager implements AutoCloseable {
     private final KeyboardFocusManager previous = getCurrentKeyboardFocusManager();
 
     Focus() {

@@ -39,6 +39,9 @@ final class DrawingKeys {
 
     /// Opens the drawing's number field with `initial` typed.
     void openEditor(String initial);
+
+    /// Gives up a chosen tool that has not started yet.
+    void dropKeptStart();
   }
 
   private final View3dPane view;
@@ -246,9 +249,11 @@ final class DrawingKeys {
     if (view.isPickingElement()
         || event.getID() != KeyEvent.KEY_PRESSED
         || event.getModifiersEx() != 0
-        || !session.needsDrawing()
         || !inWorkspaceWindow(event.getComponent(), workspace)
         || MenuSelectionManager.defaultManager().getSelectedPath().length != 0) return false;
+    // The key goes on to whatever else it does, since no drawing is open for it to cancel.
+    if (event.getKeyCode() == KeyEvent.VK_ESCAPE) commands.dropKeptStart();
+    if (!session.needsDrawing()) return false;
 
     return switch (event.getKeyCode()) {
       case KeyEvent.VK_ENTER -> finishDrawingFrom(event.getComponent());

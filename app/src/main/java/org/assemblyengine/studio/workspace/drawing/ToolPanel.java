@@ -92,7 +92,9 @@ public final class ToolPanel {
   private BiConsumer<Path, Runnable> openDesignFileForDrawing;
   private ScratchDrawingForm scratchForm;
   private long drawingRequest;
-  private OpenedDrawing openedDrawing;
+  private KeptStart keptStart;
+  private final Runnable unfollowLanguage;
+  private Runnable unfollowPicks = () -> {};
   private DrawingToolCatalog.Choice unboundChoice;
   private Presenter presenter;
 
@@ -112,7 +114,8 @@ public final class ToolPanel {
       Workspace.Selected before,
       String scratchFile) {}
 
-  private record OpenedDrawing(ToolStart start, NewDrawing draft) {}
+  /// A chosen start that the catalog can't answer for yet, and how to go on once it can.
+  private record KeptStart(ToolStart start, Runnable resume) {}
 
   public ToolPanel(
       LanguageServer lsp,
@@ -195,8 +198,16 @@ public final class ToolPanel {
               public void openEditor(String initial) {
                 openDrawingEditor(initial);
               }
+
+              @Override
+              public void dropKeptStart() {
+                keptStart = null;
+              }
             });
     catalog.refresh();
+    // A check can begin and end between two of the catalog's looks, which then publishes nothing.
+    // A kept start looks for itself after the catalog's listener has.
+    unfollowLanguage = lsp.onChange(() -> SwingUtilities.invokeLater(this::resumeKeptStart));
     surveyBox = new SurveyBoxDrawing(this);
   }
 
@@ -468,6 +479,7 @@ public final class ToolPanel {
       var refusal = unavailableReason();
       if (removed || closed) throw new IllegalStateException(refusal.orElseThrow());
       if (refusal.isPresent()) {
+        if (keptStart != null && keptStart.start().owner() != this) keptStart = null;
         if (session.tool() == null) {
           layer.title(declaration.title());
           session.drawingError(refusal.get());
@@ -491,6 +503,11 @@ public final class ToolPanel {
 
     private void activate(ToolStart requested) {
       if (!ownsRequest(requested)) return;
+      // Ending the previous tool takes a round trip, and a check can begin meanwhile.
+      keepUntilAnswered(requested, () -> activateAnswered(requested));
+    }
+
+    private void activateAnswered(ToolStart requested) {
       if (!keptSelection(requested)) return;
       String reason =
           declaration
@@ -717,7 +734,7 @@ public final class ToolPanel {
     if (closed) return;
     if (catalog.current() != null) clearPendingStatus();
     if (scratchForm != null) scratchForm.refresh();
-    startOpenedDrawing();
+    resumeKeptStart();
     layer.drawingInputChanged();
     changed.run();
   }
@@ -790,6 +807,15 @@ public final class ToolPanel {
 
   public void workspaceSelection(ElementSelection workspace) {
     selection.follow(workspace);
+    // Only a pick is the builder choosing. Opening the design file moves the caret's selection.
+    unfollowPicks.run();
+    unfollowPicks = workspace.onPick(pick -> dropKeptStartUnlessFor(pick.element()));
+  }
+
+  private void dropKeptStartUnlessFor(String element) {
+    if (keptStart == null) return;
+    var chosenFor = keptStart.start().before().elements();
+    if (chosenFor.isEmpty() || !chosenFor.getFirst().id().equals(element)) keptStart = null;
   }
 
   public void onSelectElement(BiConsumer<Workspace.Element, WorkspaceEdit.Position> select) {
@@ -833,7 +859,7 @@ public final class ToolPanel {
   }
 
   private long nextDrawingRequest() {
-    openedDrawing = null;
+    keptStart = null;
     long request = ++drawingRequest;
     var form = scratchForm;
     scratchForm = null;
@@ -931,39 +957,46 @@ public final class ToolPanel {
       session.drawingError("Open " + file + " before drawing.");
       return;
     }
+    // Opening a tab can complete before the check that registers its editor buffer.
     openDesignFileForDrawing.accept(
         path,
         () -> {
-          if (!ownsRequest(requested)) return;
-          openedDrawing = new OpenedDrawing(requested, draft);
-          if (catalog.waitingFor(requested.choice()))
-            context.status(catalog.refusal(requested.choice()));
-          startOpenedDrawing();
+          if (ownsRequest(requested))
+            keepUntilAnswered(requested, () -> startOpenedDrawing(requested, draft));
         });
   }
 
-  /// Opening a tab can complete before the check that registers its editor buffer. Keep the
-  /// selected tool and file together until discovery can verify that exact choice.
-  private void startOpenedDrawing() {
-    var pending = openedDrawing;
+  /// Keeps the chosen tool and what it was chosen for until discovery can verify that exact choice.
+  /// Another choice, a pick of another element and Escape drop it.
+  private void keepUntilAnswered(ToolStart requested, Runnable resume) {
+    if (catalog.waitingFor(requested.choice())) context.status(catalog.refusal(requested.choice()));
+    keptStart = new KeptStart(requested, resume);
+    resumeKeptStart();
+  }
+
+  private void resumeKeptStart() {
+    var pending = keptStart;
     if (pending == null) return;
     var requested = pending.start();
-    var draft = pending.draft();
-    if (!ownsRequest(requested)) {
-      openedDrawing = null;
-      return;
-    }
+    if (ownsRequest(requested) && catalog.waitingFor(requested.choice())) return;
+    keptStart = null;
+    if (ownsRequest(requested)) pending.resume().run();
+  }
+
+  private void startOpenedDrawing(ToolStart requested, NewDrawing draft) {
     String busy = session.unavailableReason("scratch");
     if (busy != null) {
-      openedDrawing = null;
       context.status(busy);
       return;
     }
-    if (catalog.waitingFor(requested.choice())) return;
-    openedDrawing = null;
     if (!canStart(requested)) return;
-    String source = text.apply(requested.scratchFile());
-    if (source == null || draft.snapshot() != null && !keptSelection(requested)) return;
+    String file = requested.scratchFile();
+    String source = text.apply(file);
+    if (source == null) {
+      context.status("Open " + file + " before drawing.");
+      return;
+    }
+    if (draft.snapshot() != null && !keptSelection(requested)) return;
     startScratch(requested, draft, drawn.uniqueName(draft.kind(), source));
   }
 
@@ -1297,8 +1330,12 @@ public final class ToolPanel {
     keys.close();
     focus.close();
     closed = true;
+    var abandoned = keptStart;
     nextDrawingRequest();
+    unfollowLanguage.run();
+    unfollowPicks.run();
     catalog.close();
+    if (abandoned != null) context.status(catalog.unavailableReason());
     gestures.close();
     while (!moduleTools.isEmpty()) moduleTools.getLast().close();
     discovered.close();

@@ -258,13 +258,15 @@ final class DrawingToolCatalog implements AutoCloseable {
     return unavailableReason(binding);
   }
 
+  /// Whether this catalog has no answer for `choice` yet. A held [Waiting] counts after the reason
+  /// for it has passed, because the change that ended it has not been looked at here.
   boolean waitingFor(Choice choice) {
     if (closed) return false;
     var binding = binding();
     if (!choice.connection().equals(binding.input().connection())) return false;
     if (binding.waitingForCheck()) return true;
     if (binding.refusal() != null) return false;
-    return !applies(binding) || discovery instanceof Request || discovery instanceof Retry;
+    return !applies(binding) || !(discovery instanceof Result || discovery instanceof Failed);
   }
 
   @Override
