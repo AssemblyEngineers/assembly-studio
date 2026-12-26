@@ -25,6 +25,7 @@ import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.editor.BlockMove;
 import org.assemblyengine.studio.workspace.editor.RestoredFiles;
+import org.assemblyengine.studio.workspace.editor.RestoredTabs;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -123,7 +124,7 @@ class EditorWritesReachEngineTest {
     Files.writeString(root.resolve(NOTES), "# restored\n");
     heard.clear();
 
-    var done = new CompletableFuture<List<String>>();
+    var done = new CompletableFuture<RestoredTabs>();
     SwingUtilities.invokeAndWait(() ->
         editor
             .panel()
@@ -132,7 +133,7 @@ class EditorWritesReachEngineTest {
                     Map.of(SITE, () -> "site restored {}\n", NOTES, () -> "# restored\n"),
                     Set.of()),
                 done::complete));
-    assertEquals(List.of(), done.get(5, TimeUnit.SECONDS));
+    assertEquals(List.of(), done.get(5, TimeUnit.SECONDS).unreadable());
     DesignEditUndoTest.awaitIdle(operations);
 
     assertEquals("site restored {}\n", onEdt(() -> editor.source().getText()));

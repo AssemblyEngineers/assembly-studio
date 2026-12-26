@@ -517,8 +517,10 @@ final class EditorFileOperations {
   ///
   /// @param deleted the open tabs whose files are gone, as the caller observed them
   /// @param covered whether the caller's approval lets a tab close
-  void reconcileDeleted(List<Tab> deleted, Predicate<Tab> covered) {
-    if (gate.closed()) return;
+  /// @return the files of the tabs that stayed open
+  List<Path> reconcileDeleted(List<Tab> deleted, Predicate<Tab> covered) {
+    var kept = new ArrayList<Path>();
+    if (gate.closed()) return kept;
     for (var tab : deleted) {
       if (!openFiles.contains(tab)) continue;
       if (covered.test(tab)) {
@@ -526,8 +528,10 @@ final class EditorFileOperations {
       } else {
         tab.buffer.removedDuringEdit();
         display.refresh(tab);
+        kept.add(tab.editor.file());
       }
     }
+    return kept;
   }
 
   private void acknowledgeProposal(Tab tab, Review.FileDiff file) {
@@ -593,15 +597,30 @@ final class EditorFileOperations {
         failures.add(tab.editor.file() + ": " + read.failure().getMessage());
         continue;
       }
-      // Advance the saved version without replacing newer typing or its Undo history.
-      boolean replace = approved.includes(tab);
-      tab.buffer.publishReload(read.written());
-      if (replace) display.showRestored(tab, keepHistory);
-      else display.refresh(tab);
+      // A restore drops history, while a saved proposal or a replay keeps it and lays newer typing
+      // over what it wrote. No one approved a restore over an edit made since, so saving that one
+      // asks, as over another program's change.
+      boolean replace = approved.includes(tab) || !keepHistory && !holdsEdit(tab);
+      if (replace || keepHistory) {
+        // Advance the saved version without replacing newer typing or its Undo history.
+        tab.buffer.publishReload(read.written());
+        if (replace) display.showRestored(tab, keepHistory);
+        else display.refresh(tab);
+      } else {
+        // The tab now compares its text with the restored file. The document still expects the
+        // file it read, so a save finds the difference.
+        tab.buffer.saved(read.written().text());
+        display.refresh(tab);
+        observeDisk(tab, target.document(), read.written(), DiskPolicy.PRESERVE_HISTORY);
+      }
       if (read.later() != null) showDiskChange(tab, read.later());
     }
     gate.changed();
     done.accept(List.copyOf(failures));
+  }
+
+  private static boolean holdsEdit(Tab tab) {
+    return tab.buffer.dirty() || tab.kit != null && tab.kit.editing();
   }
 
   static List<DiskRead> readRefusedReplay(

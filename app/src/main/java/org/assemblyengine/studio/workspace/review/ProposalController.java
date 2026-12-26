@@ -68,6 +68,7 @@ import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.editor.EditorComparison;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.RestoreApproval;
+import org.assemblyengine.studio.workspace.editor.RestoredTabs;
 import org.assemblyengine.studio.workspace.editor.TabRevisions;
 import org.assemblyengine.studio.workspace.review.DecisionSubject.Outcome;
 import org.assemblyengine.studio.workspace.review.ProposalWork.EditorApproval;
@@ -1021,16 +1022,16 @@ public final class ProposalController
 
   /// Reload can fail after the copy is saved. Publish both outcomes together so the recovery action
   /// remains attached to the backup.
-  private void restored(boolean agent, String outcome, long backup, List<String> reloadFailures) {
-    var text = CheckpointRestore.withReloadWarning(outcome, reloadFailures);
+  private void restored(boolean agent, String outcome, long backup, RestoredTabs tabs) {
+    var text = tabs.addedTo(outcome);
     status.message(
         text, RECOVER, "Recover checkpoint " + backup + "…", () -> recoverCheckpoint(backup));
     if (agent) agentOutcome.accept(text);
   }
 
   /// A recovery is never the agent's.
-  private void recoveryRestored(String outcome, long backup, List<String> reloadFailures) {
-    restored(false, outcome, backup, reloadFailures);
+  private void recoveryRestored(String outcome, long backup, RestoredTabs tabs) {
+    restored(false, outcome, backup, tabs);
   }
 
   /// Recovers the saved copy numbered `id`, after the same review as one chosen from the list.
@@ -1948,8 +1949,7 @@ public final class ProposalController
     return true;
   }
 
-  private void finishUndo(
-      Decision decision, CheckpointReview.Restored result, List<String> reloadFailures) {
+  private void finishUndo(Decision decision, CheckpointReview.Restored result, RestoredTabs tabs) {
     boolean agent = decision.view().agentReview();
     switch (decision.target()) {
       case FILES -> {
@@ -1971,7 +1971,7 @@ public final class ProposalController
                 + result.notRestored()
                 + spelled,
             result.backup(),
-            reloadFailures);
+            tabs);
       }
       case CHECKPOINT -> {
         // Review stays open for a kit the checkpoint holds and could not put back.
@@ -1985,16 +1985,15 @@ public final class ProposalController
                 + result.notRestored()
                 + closingSpellings(),
             result.backup(),
-            reloadFailures);
+            tabs);
       }
-      case HELD_REVIEW -> finishHeldUndo(agent, result, reloadFailures);
+      case HELD_REVIEW -> finishHeldUndo(agent, result, tabs);
       case KEPT_FILES -> throw new IllegalStateException("Kept files have no restore decision.");
     }
   }
 
   /// Undo in a held review changes no file but a missing kit it can put back.
-  private void finishHeldUndo(
-      boolean agent, CheckpointReview.Restored result, List<String> reloadFailures) {
+  private void finishHeldUndo(boolean agent, CheckpointReview.Restored result, RestoredTabs tabs) {
     var written = result.restoration().written();
     var putBack = written.isEmpty() ? "" : " Studio put back " + String.join(", ", written) + ".";
     String says;
@@ -2017,7 +2016,7 @@ public final class ProposalController
                   + " not put back.";
       says = "Review closed. Your current files are kept." + putBack + lost + closingSpellings();
     }
-    decided(agent, CheckpointRestore.withReloadWarning(says, reloadFailures));
+    decided(agent, tabs.addedTo(says));
   }
 
   /// Which kits a review that has just closed leaves under another spelling, or nothing while it is

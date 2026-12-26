@@ -17,6 +17,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.RestoreApproval;
 import org.assemblyengine.studio.workspace.editor.RestoreSummary;
 import org.assemblyengine.studio.workspace.editor.RestoredFiles;
+import org.assemblyengine.studio.workspace.editor.RestoredTabs;
 
 /// Putting a checkpoint's files back, from the editor's agreement to reserve its tabs until the
 /// tabs are reconciled with the restored files, recovering a saved copy, which is such a restore,
@@ -43,7 +44,7 @@ final class CheckpointRestore {
   /// thread.
   @FunctionalInterface
   interface Recovered {
-    void recovered(String outcome, long backup, List<String> reloadFailures);
+    void recovered(String outcome, long backup, RestoredTabs tabs);
   }
 
   private final EditorPanel editor;
@@ -107,7 +108,7 @@ final class CheckpointRestore {
       DecisionSubject subject,
       RestoreApproval approval,
       ProposalWork.Operation<CheckpointReview.Restored> operation,
-      BiConsumer<CheckpointReview.Restored, List<String>> complete,
+      BiConsumer<CheckpointReview.Restored, RestoredTabs> complete,
       Predicate<Throwable> moved) {
     if (review.closed()) return;
     var why = blocked.get();
@@ -127,8 +128,7 @@ final class CheckpointRestore {
           editor.syncAfterRestore(
               RestoredFiles.from(result.applied()),
               approval.revisions(),
-              false,
-              failures -> {
+              tabs -> {
                 finish();
                 published.accept(result.files());
                 result
@@ -136,9 +136,9 @@ final class CheckpointRestore {
                     .ifPresentOrElse(
                         interruption -> {
                           decisions.endDecision();
-                          interrupted(interruption, failures);
+                          interrupted(interruption, tabs);
                         },
-                        () -> complete.accept(result, failures));
+                        () -> complete.accept(result, tabs));
               });
         },
         failure -> failed(failure, moved));
@@ -230,7 +230,7 @@ final class CheckpointRestore {
         null,
         approval,
         () -> checkpoints.recover(review.proposal(), recovery),
-        (result, failures) ->
+        (result, tabs) ->
             told.recovered(
                 "Checkpoint "
                     + recovery.id()
@@ -239,7 +239,7 @@ final class CheckpointRestore {
                     + "."
                     + result.notRestored(),
                 result.backup(),
-                failures),
+                tabs),
         // A recovery has no decision subject, so nothing it does can be reported as one moving.
         failure -> false);
   }
@@ -251,8 +251,10 @@ final class CheckpointRestore {
     opened
         .interruptedRestore()
         .ifPresent(stopped -> {
-          stopped.applied().ifPresent(restore -> publishStartupFiles(restore, files));
-          interrupted(RestoreSummary.stopped(stopped), List.of());
+          var outcome = RestoreSummary.stopped(stopped);
+          status.message(outcome);
+          stopped.applied().ifPresent(restore -> publishStartupFiles(restore, files, outcome));
+          tell(outcome);
         });
   }
 
@@ -265,35 +267,34 @@ final class CheckpointRestore {
             + " and deleted "
             + count(done.deleted().size(), "file")
             + (opened.reopened() ? ". The proposal is open for review again." : ".");
-    status.message("Finished a restore that was cut short.");
-    publishStartupFiles(restore, files);
+    var said = "Finished a restore that was cut short.";
+    status.message(said);
+    publishStartupFiles(restore, files, said);
     notice.accept(text);
   }
 
   /// A restore was cut short; says what it did.
-  private void interrupted(String outcome, List<String> reloadFailures) {
-    var text = withReloadWarning(outcome, reloadFailures);
+  private void interrupted(String outcome, RestoredTabs tabs) {
+    var text = tabs.addedTo(outcome);
     status.message(text);
+    tell(text);
+  }
+
+  private void tell(String text) {
     notice.accept(text);
     if (review.isOpen()) review.stale();
   }
 
-  private void publishStartupFiles(CheckpointStore.AppliedRestore restore, DemoSite.Listing files) {
+  /// @param said what the status line says of the restore, which anything about the tabs follows
+  private void publishStartupFiles(
+      CheckpointStore.AppliedRestore restore, DemoSite.Listing files, String said) {
     published.accept(files);
     editor.syncAfterStartup(
         RestoredFiles.from(restore),
-        failures -> {
-          if (!failures.isEmpty())
-            status.message(
-                "The files were restored, but Studio couldn’t reload "
-                    + String.join(", ", failures));
+        tabs -> {
+          if (!tabs.deleted().isEmpty() || !tabs.unreadable().isEmpty())
+            status.message(tabs.addedTo(said));
         });
-  }
-
-  /// Reload can fail after the copy is saved. Both outcomes are said together.
-  static String withReloadWarning(String outcome, List<String> reloadFailures) {
-    if (reloadFailures.isEmpty()) return outcome;
-    return outcome + " Studio couldn’t reload " + String.join(", ", reloadFailures);
   }
 
   private static String count(int number, String noun) {

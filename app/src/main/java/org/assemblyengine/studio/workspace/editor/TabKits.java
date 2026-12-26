@@ -12,6 +12,10 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 /// shows it, and painted cells on their way into a tab's text count as its unsaved work, so what
 /// needs that text waits for them here.
 final class TabKits {
+  // What a tab's file being deleted says, here and in the account of a restore.
+  static final String WAS_DELETED = " was deleted.";
+  static final String EDITS_KEPT = " Your edits are still open.";
+
   private final LanguageServer lsp;
   private final Consumer<String> report;
 
@@ -120,9 +124,8 @@ final class TabKits {
       // The tab's path is relative to the site; the document's is the file on disk.
       var file = tab.buffer.document().path();
       var name = tab.editor.file().getFileName().toString();
-      var kept =
-          tab.buffer.textDirty() ? " Your edits are still open." : " The grid is still open.";
-      if (Files.notExists(file)) return name + " was deleted." + kept;
+      var kept = tab.buffer.textDirty() ? EDITS_KEPT : " The grid is still open.";
+      if (Files.notExists(file)) return name + WAS_DELETED + kept;
       if (tab.unreadable()) return name + " can’t be read." + kept;
       return tab.buffer.conflict() == null
           ? null

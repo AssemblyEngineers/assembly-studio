@@ -3494,6 +3494,11 @@ class ProposalWorkspaceTest {
     assertTrue(ui(() -> editor.selectPath(Path.of(file))), "The edited tab must stay open");
     assertEquals(original + addition, ui(editor::currentText));
     assertTrue(ui(editor::currentDirty));
+    // Only the file the restore deleted has something to say of its tab.
+    assertEquals(
+        file.equals("plots/west.ae"),
+        ui(() -> view.statusBar().message())
+            .contains("west.ae was deleted. Your edits are still open."));
     SwingUtilities.invokeAndWait(editor.textCommands()::undo);
     assertEquals(original, ui(editor::currentText));
     assertEquals(file.equals("plots/west.ae"), ui(editor::currentDirty));

@@ -1147,7 +1147,8 @@ public final class EditorPanel extends ToolWindow
               RestoredFiles.from(draft),
               revisions,
               true,
-              failures -> {
+              tabs -> {
+                var failures = tabs.unreadable();
                 finishFileReconciliation();
                 if (failures.isEmpty()) done.accept(draft);
                 else
@@ -1567,15 +1568,23 @@ public final class EditorPanel extends ToolWindow
     gate.changed();
   }
 
-  public void syncAfterStartup(RestoredFiles files, Consumer<List<String>> done) {
-    syncAfterRestore(files, TabRevisions.untouched(openTabs), false, done);
+  public void syncAfterStartup(RestoredFiles files, Consumer<RestoredTabs> done) {
+    syncAfterRestore(files, TabRevisions.untouched(openTabs), done);
   }
 
+  /// Puts a restored checkpoint's files into the open tabs. A tab `approved` covers closes with its
+  /// file or shows the restored text. Any other stays open over a deletion, and over a rewritten
+  /// file keeps its text when that holds an edit.
   public void syncAfterRestore(
+      RestoredFiles files, TabRevisions approved, Consumer<RestoredTabs> done) {
+    syncWritten(files, approved, false, done);
+  }
+
+  private void syncWritten(
       RestoredFiles files,
       TabRevisions approved,
       boolean keepHistory,
-      Consumer<List<String>> done) {
+      Consumer<RestoredTabs> done) {
     if (!gate.closed()) disk.writtenNotYetReported(files.diskWrites());
     reconcileRestoredFiles(files, approved, keepHistory, done);
   }
@@ -1586,21 +1595,22 @@ public final class EditorPanel extends ToolWindow
       RestoredFiles files,
       TabRevisions approved,
       boolean keepHistory,
-      Consumer<List<String>> done) {
+      Consumer<RestoredTabs> done) {
     if (gate.closed()) {
-      done.accept(List.of());
+      done.accept(new RestoredTabs(List.of(), List.of()));
       return;
     }
-    fileOperations.reconcileDeleted(
-        openTabs.stream().filter(tab -> files.deleted().contains(tab.editor.file())).toList(),
-        approved::includes);
+    var deleted =
+        fileOperations.reconcileDeleted(
+            openTabs.stream().filter(tab -> files.deleted().contains(tab.editor.file())).toList(),
+            approved::includes);
     fileOperations.reloadRestored(
         files,
         approved,
         keepHistory,
         failures -> {
           if (!gate.closed()) disk.reportToEngine(files.diskWrites());
-          done.accept(failures);
+          done.accept(new RestoredTabs(deleted, failures));
         });
   }
 
@@ -1651,7 +1661,8 @@ public final class EditorPanel extends ToolWindow
         TabRevisions approved,
         boolean keepHistory,
         Consumer<List<String>> done) {
-      EditorPanel.this.syncAfterRestore(files, approved, keepHistory, done);
+      EditorPanel.this.syncWritten(
+          files, approved, keepHistory, tabs -> done.accept(tabs.unreadable()));
     }
 
     @Override
