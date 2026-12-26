@@ -392,6 +392,26 @@ class ToolDiscoveryTest {
   }
 
   @Test
+  void aModuleSwitchWhoseOpenDesignFileGivesNoTextDoesNotAskForItToBeOpened() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original", "replacement");
+      edt(() -> {
+        fixture.panel.select(null);
+        fixture.panel.activeFile(() -> "piece.ae");
+        fixture.register("original").requestActivation();
+        fixture.channel.cancelling = new CompletableFuture<>();
+        fixture.register("replacement").requestActivation();
+        fixture.closedFile = "piece.ae";
+        fixture.channel.cancelling.complete(null);
+        assertEquals(1, fixture.channel.starts.size());
+        assertEquals(
+            "Studio couldn’t read piece.ae just now. Choose a drawing tool again.",
+            fixture.panel.session().drawingError());
+      });
+    }
+  }
+
+  @Test
   void aHardFailureMakesOnlyTheCurrentCatalogRetryable() throws Exception {
     try (var fixture = new Fixture()) {
       fixture.channel.nextCatalog().succeed("original");
@@ -928,6 +948,242 @@ class ToolDiscoveryTest {
     }
   }
 
+  @Test
+  void aStoppedCheckEndsTheKeptStartWithWhatStoppedIt() throws Exception {
+    try (var fixture = new Fixture()) {
+      var opened = chooseADrawingInAClosedFile(fixture);
+      var covered = fixture.language.bound;
+      fixture.change(() -> {
+        fixture.language.files = Map.of("piece.ae", 1, "other.ae", 1);
+        fixture.language.bound = covered;
+        fixture.language.stale = true;
+        fixture.closedFile = null;
+        opened.get().run();
+      });
+      var sentence = "Design checks stopped because they took too long.";
+      fixture.change(() -> {
+        fixture.language.state = LanguageServer.State.PAUSED;
+        fixture.language.settled = true;
+        fixture.language.stop =
+            Optional.of(new LanguageServer.CheckStop(sentence, "time_limit", false));
+      });
+      edt(() -> assertEquals(sentence, fixture.status));
+      // A later edit whose check passes is not the moment the tool was chosen for.
+      fixture.change(() -> {
+        fixture.language.stop = Optional.empty();
+        fixture.language.state = LanguageServer.State.READY;
+        fixture.language.files = Map.of("piece.ae", 2, "other.ae", 1);
+        fixture.language.bound = fixture.language.files;
+        fixture.language.stale = false;
+        fixture.language.settled = false;
+        fixture.language.check++;
+      });
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> assertTrue(fixture.channel.starts.isEmpty()));
+    }
+  }
+
+  @Test
+  void aCheckThatSettlesWhileAnAnswerIsReadDoesNotLeaveTheToolsLoading() throws Exception {
+    try (var fixture = new Fixture()) {
+      var list = fixture.channel.nextCatalog();
+      edt(() -> {
+        fixture.language.stale = true;
+        fixture.language.afterCheckingRead =
+            () -> {
+              fixture.language.afterCheckingRead = () -> {};
+              fixture.language.stale = false;
+            };
+        list.succeed("original");
+      });
+      // The server tells its listeners once the check has settled.
+      edt(fixture::tellListeners);
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+    }
+  }
+
+  @Test
+  void aResultOfAnEarlierCheckIsNotTheAnswerForAChosenDrawing() throws Exception {
+    try (var fixture = new Fixture()) {
+      var opened = chooseADrawingInAClosedFile(fixture);
+      edt(() -> {
+        fixture.language.check++;
+        fixture.language.snapshot = Optional.of("checked");
+        fixture.closedFile = null;
+        // The whole check is over, and the catalog's look at it is still queued.
+        fixture.tellListeners();
+        opened.get().run();
+        assertTrue(fixture.channel.starts.isEmpty());
+      });
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> {
+        assertEquals(1, fixture.channel.starts.size(), fixture.status);
+        assertEquals("checked", fixture.channel.starts.getFirst().get("snapshot"));
+      });
+    }
+  }
+
+  @Test
+  void aFailedToolListEndsTheKeptStartAndARetryDoesNotBringItBack() throws Exception {
+    try (var fixture = new Fixture()) {
+      keepADrawing(fixture);
+      fixture.change(() -> fixture.language.stale = false);
+      fixture.channel.nextCatalog().refuse(new IllegalStateException("Tool list unavailable"));
+      edt(() -> {
+        assertEquals("Studio couldn’t load the drawing tools.", fixture.status);
+        MenuBars.dispatch(fixture.context, "tools.retry-list");
+      });
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> assertTrue(fixture.channel.starts.isEmpty()));
+    }
+  }
+
+  @Test
+  void aModuleSwitchStartsOnTheSelectedElementAsTheCheckLeftIt() throws Exception {
+    switchOnASelectedElement(
+        fixture -> {},
+        fixture -> {
+          // The tools answer before the Inspector has read the element again.
+          fixture.channel.nextCatalog().succeed("original", "replacement");
+          edt(() -> assertEquals(1, fixture.channel.starts.size()));
+          edt(fixture::bindSelection);
+          assertStartedOnTheNewSnapshot(fixture);
+        });
+  }
+
+  @Test
+  void aModuleSwitchStartsOnTheSelectedElementReadAgainBeforeTheToolsAnswer() throws Exception {
+    switchOnASelectedElement(
+        fixture -> {},
+        fixture -> {
+          edt(fixture::bindSelection);
+          fixture.channel.nextCatalog().succeed("original", "replacement");
+          assertStartedOnTheNewSnapshot(fixture);
+        });
+  }
+
+  @Test
+  void aModuleSwitchWhoseElementTheCheckRemovedSaysSo() throws Exception {
+    switchOnASelectedElement(
+        fixture -> fixture.language.elements = List.of(),
+        fixture -> {
+          fixture.channel.nextCatalog().succeed("original", "replacement");
+          edt(() -> {
+            assertEquals(1, fixture.channel.starts.size());
+            assertEquals(
+                "sample is no longer in piece.ae. Choose a drawing tool again.",
+                fixture.panel.session().drawingError());
+          });
+        });
+  }
+
+  private static void assertStartedOnTheNewSnapshot(Fixture fixture) throws Exception {
+    edt(() -> {
+      assertEquals(2, fixture.channel.starts.size(), fixture.panel.session().drawingError());
+      var start = fixture.channel.starts.getLast();
+      assertEquals("replacement", start.get("tool"));
+      assertTrue(start.toString().contains("after-the-check"), start.toString());
+    });
+  }
+
+  private interface Then {
+    void run(Fixture fixture) throws Exception;
+  }
+
+  /// Switches tools on the selected element while a check changes the design.
+  private static void switchOnASelectedElement(Consumer<Fixture> check, Then then)
+      throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original", "replacement");
+      edt(() -> {
+        fixture.language.elements =
+            List.of(
+                new LanguageServer.Element(
+                    "sample", "test_piece", "fixture.test", "piece.ae", 0, 1, null));
+        fixture.register("original").requestActivation();
+        fixture.channel.cancelling = new CompletableFuture<>();
+        fixture.register("replacement").requestActivation();
+        assertEquals(1, fixture.channel.starts.size());
+      });
+      fixture.change(
+          () -> {
+            fixture.language.check++;
+            fixture.language.snapshot = Optional.of("after-the-check");
+            check.accept(fixture);
+          },
+          false);
+      edt(() -> fixture.channel.cancelling.complete(null));
+      then.run(fixture);
+    }
+  }
+
+  @Test
+  void aRefusedChoiceOfAnotherDiscoveredToolDropsTheKeptStart() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original", "second");
+      var opened = new AtomicReference<Runnable>();
+      edt(() -> fixture.requestDrawingInClosedFile(opened));
+      fixture.change(() -> {
+        fixture.language.stale = true;
+        fixture.closedFile = null;
+        opened.get().run();
+        MenuBars.dispatch(fixture.context, discoveredId("second"));
+        assertEquals("Drawing tools will load after the design check finishes.", fixture.status);
+      });
+      fixture.change(() -> fixture.language.stale = false);
+      fixture.channel.nextCatalog().succeed("original", "second");
+      edt(() -> assertTrue(fixture.channel.starts.isEmpty()));
+    }
+  }
+
+  @Test
+  void aRefusedChoiceToCreateAnElementDropsTheKeptStart() throws Exception {
+    keptDrawingIsDropped(fixture -> MenuBars.dispatch(fixture.context, "tools.scratch"));
+  }
+
+  @Test
+  void aRefusedChoiceOfTheKeptToolKeepsTheStart() throws Exception {
+    keptDrawingStarts(fixture -> MenuBars.dispatch(fixture.context, "fixture.test.original"));
+  }
+
+  @Test
+  void aRefusedActionThatChoosesNoDrawingKeepsTheStart() throws Exception {
+    keptDrawingStarts(fixture -> MenuBars.dispatch(fixture.context, "tools.commit"));
+  }
+
+  private static String discoveredId(String name) {
+    return DiscoveredToolActions.declaredId(
+        new ToolClient.ToolInfo(
+            "fixture.test",
+            name,
+            List.of("test_piece"),
+            List.of(),
+            List.of(),
+            List.of(),
+            Optional.empty()));
+  }
+
+  @Test
+  void aFileThatIsOpenIsNotAskedToBeOpened() throws Exception {
+    try (var fixture = new Fixture()) {
+      keepADrawing(fixture);
+      // The editor gives no text while it is busy, though the file is open.
+      edt(() -> fixture.closedFile = "other.ae");
+      fixture.change(() -> {
+        fixture.language.files = Map.of("piece.ae", 1, "other.ae", 1);
+        fixture.language.bound = fixture.language.files;
+        fixture.language.stale = false;
+      });
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> {
+        assertTrue(fixture.channel.starts.isEmpty());
+        assertEquals(
+            "Studio couldn’t read other.ae just now. Choose a drawing tool again.", fixture.status);
+      });
+    }
+  }
+
   private static AtomicReference<Runnable> chooseADrawingInAClosedFile(Fixture fixture)
       throws Exception {
     return chooseADrawingInAClosedFile(fixture, () -> {});
@@ -1270,6 +1526,9 @@ class ToolDiscoveryTest {
     boolean stale;
     // A stale view whose check has ended, as one with findings.
     boolean settled;
+    Optional<LanguageServer.CheckStop> stop = Optional.empty();
+    // Lets a test change the server between two reads, as its reader thread can.
+    Runnable afterCheckingRead = () -> {};
     List<LanguageServer.Element> elements = List.of();
     List<LanguageServer.Diagnostic> diagnostics = List.of();
     int changes;
@@ -1289,8 +1548,12 @@ class ToolDiscoveryTest {
                       case "elementVersions" -> bound;
                       case "elementsSnapshot" -> snapshot;
                       case "elementsStale" -> stale;
-                      case "checkingDesign" ->
-                          state == LanguageServer.State.READY && stale && !settled;
+                      case "checkingDesign" -> {
+                        boolean checking = state == LanguageServer.State.READY && stale && !settled;
+                        afterCheckingRead.run();
+                        yield checking;
+                      }
+                      case "checkStop" -> stop;
                       case "diagnostics" -> diagnostics;
                       case "elements" -> elements;
                       case "onChange" -> {

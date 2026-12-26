@@ -1825,6 +1825,7 @@ public final class MenuBars {
 
   static void reportRefusal(ActionContext context, String id, String reason) {
     context.status(reason);
+    context.siteActions().refused(id);
     var problem = context.siteActions().availabilityFailure(id);
     if (problem == null) return;
     var owner = actionWindow(context);

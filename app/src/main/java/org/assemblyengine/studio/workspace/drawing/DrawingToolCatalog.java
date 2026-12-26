@@ -92,8 +92,12 @@ final class DrawingToolCatalog implements AutoCloseable {
   }
 
   void refresh() {
-    if (closed) return;
-    var binding = binding();
+    if (!closed) refresh(binding());
+  }
+
+  /// Publishes what `binding` says. A caller that has read it hands it on: the reader thread can
+  /// end a check between two reads, and the second then finds nothing to change.
+  private void refresh(Binding binding) {
     var input = binding.input();
     var waiting = new Waiting(input, binding.refusal());
     if (waiting.equals(discovery)
@@ -148,7 +152,7 @@ final class DrawingToolCatalog implements AutoCloseable {
     if (closed || discovery != request) return false;
     var binding = binding();
     if (binding.refusal() == null && request.input().equals(binding.input())) return true;
-    refresh();
+    refresh(binding);
     return false;
   }
 
@@ -202,6 +206,9 @@ final class DrawingToolCatalog implements AutoCloseable {
     var engine = EngineReadiness.refusal(language.state());
     if (engine.isPresent()) return new Binding(input, engine.get(), false);
     if (language.checkingDesign()) return new Binding(input, WAIT_FOR_CHECK, true);
+    // A stopped check publishes nothing more, so there is nothing left to wait for.
+    var stop = language.checkStop();
+    if (stop.isPresent()) return new Binding(input, stop.get().sentence(), false);
     // A settled check with findings can still bind these versions. A failed source check can
     // retain the previous binding even when the open document versions have not changed.
     if (language.completedDesignCheck().filter(check -> !check.bound()).isPresent())

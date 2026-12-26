@@ -64,6 +64,8 @@ public final class ToolPanel {
   private final DiscoveredToolActions discovered;
   private final DrawingSelection selection;
   private static final String CHOOSE_AGAIN = "The drawing tools changed. Choose a tool again.";
+  private static final String SELECTION_CHANGED =
+      "The selection changed. Choose a drawing tool again.";
   private boolean closed;
   private Runnable changed = () -> {};
   private Consumer<Runnable> afterPreviewChanges = Runnable::run;
@@ -93,7 +95,7 @@ public final class ToolPanel {
   private ScratchDrawingForm scratchForm;
   private long drawingRequest;
   private KeptStart keptStart;
-  private final Runnable unfollowLanguage;
+  private final Runnable unfollow;
   private Runnable unfollowPicks = () -> {};
   private DrawingToolCatalog.Choice unboundChoice;
   private Presenter presenter;
@@ -114,8 +116,9 @@ public final class ToolPanel {
       Workspace.Selected before,
       String scratchFile) {}
 
-  /// A chosen start that the catalog can't answer for yet, and how to go on once it can.
-  private record KeptStart(ToolStart start, Runnable resume) {}
+  /// A chosen start that waits for the catalog, or for the Inspector to read its element again, and
+  /// how to go on once it has both.
+  private record KeptStart(ToolStart start, BooleanSupplier elementRead, Runnable resume) {}
 
   public ToolPanel(
       LanguageServer lsp,
@@ -205,10 +208,20 @@ public final class ToolPanel {
               }
             });
     catalog.refresh();
+    unfollow = followForKeptStart();
+    surveyBox = new SurveyBoxDrawing(this);
+  }
+
+  /// Hears what can end or resume a kept start besides the catalog, and returns what stops it.
+  private Runnable followForKeptStart() {
     // A check can begin and end between two of the catalog's looks, which then publishes nothing.
     // A kept start looks for itself after the catalog's listener has.
-    unfollowLanguage = lsp.onChange(() -> SwingUtilities.invokeLater(this::resumeKeptStart));
-    surveyBox = new SurveyBoxDrawing(this);
+    var language = lsp.onChange(() -> SwingUtilities.invokeLater(this::resumeKeptStart));
+    var refusals = actions.onRefusal(this::choiceRefused);
+    return () -> {
+      language.run();
+      refusals.run();
+    };
   }
 
   /// Where a module's survey has its box drawn.
@@ -479,7 +492,7 @@ public final class ToolPanel {
       var refusal = unavailableReason();
       if (removed || closed) throw new IllegalStateException(refusal.orElseThrow());
       if (refusal.isPresent()) {
-        if (keptStart != null && keptStart.start().owner() != this) keptStart = null;
+        choiceRefused(declaration.actionId());
         if (session.tool() == null) {
           layer.title(declaration.title());
           session.drawingError(refusal.get());
@@ -504,18 +517,21 @@ public final class ToolPanel {
     private void activate(ToolStart requested) {
       if (!ownsRequest(requested)) return;
       // Ending the previous tool takes a round trip, and a check can begin meanwhile.
-      keepUntilAnswered(requested, () -> activateAnswered(requested));
+      keepUntilAnswered(
+          requested,
+          () -> catalog.refusal(requested.choice()) != null || !awaitsMembers(requested),
+          () -> activateAnswered(requested));
     }
 
-    private void activateAnswered(ToolStart requested) {
-      if (!keptSelection(requested)) return;
+    private void activateAnswered(ToolStart chosen) {
       String reason =
-          declaration
-              .unavailableReason()
-              .get()
-              .orElseGet(() -> catalog.refusal(requested.choice()));
-      if (reason == null)
+          declaration.unavailableReason().get().orElseGet(() -> catalog.refusal(chosen.choice()));
+      var requested = chosen;
+      if (reason == null) {
+        requested = onElementAsItIs(chosen);
+        if (requested == null) return;
         reason = activationReason(requested.choice().tool(), requested::scratchFile);
+      }
       if (reason == null) start(requested);
       else {
         layer.title(declaration.title());
@@ -551,8 +567,64 @@ public final class ToolPanel {
     var elements = requested.before().elements();
     String name = elements.isEmpty() ? null : elements.getFirst().id();
     if (selection.same(requested.selection(), name)) return true;
-    session.drawingError("The selection changed. Choose a drawing tool again.");
+    session.drawingError(SELECTION_CHANGED);
     return false;
+  }
+
+  /// The members the choice was made on, or null when nothing was selected or its members had not
+  /// been read.
+  private static ElementInspector.MemberSelection chosenMembers(ToolStart requested) {
+    var members = requested.selection();
+    var elements = requested.before().elements();
+    return members != null
+            && !elements.isEmpty()
+            && elements.getFirst().id().equals(members.members().element().name())
+        ? members
+        : null;
+  }
+
+  private boolean declared(ElementInspector.MemberSelection chosen) {
+    var name = chosen.members().element().name();
+    var path = chosen.target().path();
+    return lsp.elements().stream()
+        .anyMatch(element -> element.name().equals(name) && element.path().equals(path));
+  }
+
+  /// Whether the Inspector has yet to read the chosen element as the design now has it.
+  private boolean awaitsMembers(ToolStart requested) {
+    var chosen = chosenMembers(requested);
+    return chosen != null
+        && chosen.members().element().name().equals(selection.name())
+        && !selection.isCurrent()
+        && declared(chosen);
+  }
+
+  /// The start on the chosen element as the design has it now: the choice was of the element, not
+  /// of what it held before a check. Null, with the reason shown, when the element is gone or
+  /// another one is selected.
+  private ToolStart onElementAsItIs(ToolStart requested) {
+    var chosen = chosenMembers(requested);
+    if (chosen == null) return keptSelection(requested) ? requested : null;
+    var name = chosen.members().element().name();
+    var path = chosen.target().path();
+    var now = selection.current();
+    if (!selection.isCurrent()
+        || !name.equals(selection.name())
+        || !now.target().path().equals(path)) {
+      session.drawingError(
+          declared(chosen)
+              ? SELECTION_CHANGED
+              : name + " is no longer in " + path + ". Choose a drawing tool again.");
+      return null;
+    }
+    var file = requested.scratchFile();
+    return new ToolStart(
+        requested.request(),
+        requested.choice(),
+        requested.owner(),
+        now,
+        selection.snapshot(),
+        file.isBlank() ? scratchFileFor(requested.choice().tool()) : file);
   }
 
   public void select(ElementInspector.MemberSelection selected) {
@@ -563,6 +635,8 @@ public final class ToolPanel {
     gestures.updatePick();
     session.refreshLevelRange();
     changed.run();
+    // Queued, since the Inspector reports from inside its own update.
+    if (keptStart != null) SwingUtilities.invokeLater(this::resumeKeptStart);
   }
 
   public void levelSettingsChanged() {
@@ -818,6 +892,22 @@ public final class ToolPanel {
     if (chosenFor.isEmpty() || !chosenFor.getFirst().id().equals(element)) keptStart = null;
   }
 
+  /// Another drawing choice gives up the kept one, whether or not it could run.
+  private void choiceRefused(String id) {
+    if (keptStart == null || !choosesDrawing(id) || id.equals(actionId(keptStart.start()))) return;
+    keptStart = null;
+  }
+
+  private boolean choosesDrawing(String id) {
+    return id.equals("tools.scratch") || id.startsWith("tools.start.") || command(id) != null;
+  }
+
+  private static String actionId(ToolStart start) {
+    return start.owner() == null
+        ? DiscoveredToolActions.declaredId(start.choice().tool())
+        : start.owner().declaration.actionId();
+  }
+
   public void onSelectElement(BiConsumer<Workspace.Element, WorkspaceEdit.Position> select) {
     drawn.onSelectElement(select);
   }
@@ -868,10 +958,14 @@ public final class ToolPanel {
   }
 
   private ToolStart requestTool(DrawingToolCatalog.Choice choice, RegisteredTool owner) {
-    var tool = choice.tool();
-    String file =
-        !selection.compatible(tool) || selection.shapeMismatch(tool) ? designFileForScratch() : "";
-    return requestTool(choice, owner, file);
+    return requestTool(choice, owner, scratchFileFor(choice.tool()));
+  }
+
+  /// The design file for a new element, or empty when the tool edits the selected one.
+  private String scratchFileFor(ToolClient.ToolInfo tool) {
+    return !selection.compatible(tool) || selection.shapeMismatch(tool)
+        ? designFileForScratch()
+        : "";
   }
 
   private ToolStart requestTool(
@@ -954,7 +1048,7 @@ public final class ToolPanel {
     }
     var path = Path.of(file);
     if (openDesignFileForDrawing == null || !designFiles.get().contains(path)) {
-      session.drawingError("Open " + file + " before drawing.");
+      session.drawingError(unreadable(file));
       return;
     }
     // Opening a tab can complete before the check that registers its editor buffer.
@@ -962,15 +1056,16 @@ public final class ToolPanel {
         path,
         () -> {
           if (ownsRequest(requested))
-            keepUntilAnswered(requested, () -> startOpenedDrawing(requested, draft));
+            keepUntilAnswered(requested, () -> true, () -> startOpenedDrawing(requested, draft));
         });
   }
 
   /// Keeps the chosen tool and what it was chosen for until discovery can verify that exact choice.
   /// Another choice, a pick of another element and Escape drop it.
-  private void keepUntilAnswered(ToolStart requested, Runnable resume) {
+  private void keepUntilAnswered(
+      ToolStart requested, BooleanSupplier elementRead, Runnable resume) {
     if (catalog.waitingFor(requested.choice())) context.status(catalog.refusal(requested.choice()));
-    keptStart = new KeptStart(requested, resume);
+    keptStart = new KeptStart(requested, elementRead, resume);
     resumeKeptStart();
   }
 
@@ -978,7 +1073,9 @@ public final class ToolPanel {
     var pending = keptStart;
     if (pending == null) return;
     var requested = pending.start();
-    if (ownsRequest(requested) && catalog.waitingFor(requested.choice())) return;
+    if (ownsRequest(requested)
+        && (catalog.waitingFor(requested.choice()) || !pending.elementRead().getAsBoolean()))
+      return;
     keptStart = null;
     if (ownsRequest(requested)) pending.resume().run();
   }
@@ -993,11 +1090,18 @@ public final class ToolPanel {
     String file = requested.scratchFile();
     String source = text.apply(file);
     if (source == null) {
-      context.status("Open " + file + " before drawing.");
+      context.status(unreadable(file));
       return;
     }
     if (draft.snapshot() != null && !keptSelection(requested)) return;
     startScratch(requested, draft, drawn.uniqueName(draft.kind(), source));
+  }
+
+  /// Why `file` gave no text. The editor gives none while it is busy, for an open file too.
+  private String unreadable(String file) {
+    return lsp.fileVersions().containsKey(file)
+        ? "Studio couldn’t read " + file + " just now. Choose a drawing tool again."
+        : "Open " + file + " before drawing.";
   }
 
   // The module admitted the action before opening the file. The tab can trigger its own read of
@@ -1332,7 +1436,7 @@ public final class ToolPanel {
     closed = true;
     var abandoned = keptStart;
     nextDrawingRequest();
-    unfollowLanguage.run();
+    unfollow.run();
     unfollowPicks.run();
     catalog.close();
     if (abandoned != null) context.status(catalog.unavailableReason());

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -99,6 +100,7 @@ public final class SiteActions {
   private final Map<String, SiteAction> actions = new LinkedHashMap<>();
   private final Map<String, RuntimeException> availabilityFailures = new LinkedHashMap<>();
   private final List<Listener> listeners = new ArrayList<>();
+  private final List<Consumer<String>> refusalListeners = new ArrayList<>();
   private boolean closed;
 
   public SiteActions() {}
@@ -170,6 +172,21 @@ public final class SiteActions {
     return () -> listeners.remove(listener);
   }
 
+  /// Calls the listener with the id of each action, built in or the layer's, that the person chose
+  /// and was told can't run. A closed layer ignores the listener.
+  ///
+  /// @return what stops the listening
+  public Runnable onRefusal(Consumer<String> listener) {
+    if (closed) return () -> {};
+    refusalListeners.add(listener);
+    return () -> refusalListeners.remove(listener);
+  }
+
+  /// Tells the listeners that the person chose this action and was refused.
+  void refused(String id) {
+    for (var listener : List.copyOf(refusalListeners)) listener.accept(id);
+  }
+
   /// Drops every action and every listener. Later registrations fail. Closing twice does nothing.
   public void close() {
     if (closed) {
@@ -180,6 +197,7 @@ public final class SiteActions {
     actions.clear();
     availabilityFailures.clear();
     listeners.clear();
+    refusalListeners.clear();
     closed = true;
     for (var action : gone) {
       for (var listener : heard) {
