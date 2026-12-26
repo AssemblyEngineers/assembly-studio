@@ -788,11 +788,8 @@ public class DialogScaffold extends StudioPanel {
   ///
   /// @return whether the event is used up
   public boolean answerField(KeyEvent event) {
-    if (!answersFromFields
-        || !(event.getComponent() instanceof JTextField field)
-        || !SwingUtilities.isDescendingFrom(field, this)
-        || event.getModifiersEx() != 0
-        || MenuSelectionManager.defaultManager().getSelectedPath().length > 0) return false;
+    if (!pressedInOwnField(event)) return false;
+    var field = (JTextField) event.getComponent();
     if (event.getKeyCode() == KeyEvent.VK_ESCAPE || event.getKeyChar() == KeyEvent.VK_ESCAPE) {
       if (event.getID() == KeyEvent.KEY_PRESSED) dismiss();
       return true;
@@ -805,6 +802,15 @@ public class DialogScaffold extends StudioPanel {
       if (answer != null && Buttons.acts(answer)) answer.doClick(0);
     }
     return true;
+  }
+
+  // A key without a modifier in a field of a dialog that asked for this, with no menu open.
+  private boolean pressedInOwnField(KeyEvent event) {
+    return answersFromFields
+        && event.getComponent() instanceof JTextField field
+        && SwingUtilities.isDescendingFrom(field, this)
+        && event.getModifiersEx() == 0
+        && MenuSelectionManager.defaultManager().getSelectedPath().length == 0;
   }
 
   // What Enter does in the field, done here so the default button is pressed after it.
