@@ -81,7 +81,7 @@ public final class CaptureHeldEngine {
   }
 
   /// The body of the next message, or null at the end of the stream.
-  private static byte[] read(InputStream from) throws IOException {
+  static byte[] read(InputStream from) throws IOException {
     int length = 0;
     var line = new StringBuilder();
     for (int next = from.read(); next >= 0; next = from.read()) {

@@ -125,6 +125,10 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `review-proposed-protection` | A solve's proposed protection in Review, as text in the pane and as a box in 3D |
 | `survey-draw` | A survey's box being drawn, with two of its sides set and the third being typed |
 | `survey-running` | A survey that has started, on a stand-in for `ae` that never says it ended |
+| `survey-stopped` | A survey that stopped, with a place from its notice outlined in 3D |
+| `survey-stopped-runs` | The same survey's report in Runs, with a one-cell place outlined |
+| `module-question` | An extension module's question while it can't be confirmed |
+| `module-question-ready` | The same question once it can be |
 | `survey-review` | What a survey proposes, in Review and as a box in 3D |
 | `plans` | The plan and what it would change |
 | `plan-changes` | The first change of the open plan, in the 3D view |

@@ -23,12 +23,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import javax.swing.AbstractButton;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -36,6 +38,7 @@ import javax.swing.KeyStroke;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.capture.CaptureScenario.Steps;
 import org.assemblyengine.studio.cli.Engine;
@@ -824,6 +827,48 @@ final class CaptureScenarios {
               "the survey to run",
               () -> CaptureStage.mentions(stage.frame().getRootPane(), "Running Copy Style."));
         });
+    // Narrower than this, the tools and the extension's panel leave too little of the 3D view to
+    // judge the outline by.
+    var stopSizes = List.of(LARGE_LAPTOP, DESKTOP);
+    add(
+        "survey-stopped",
+        "A survey that stopped, with the second of its places outlined in 3D",
+        SiteKind.EXTENSION_STOPPED,
+        stopSizes,
+        stage -> {
+          runSurvey(stage);
+          showStop(stage, "extensionSolveNoticeClose", 1);
+        });
+    add(
+        "survey-stopped-runs",
+        "A stopped survey's report in Runs, with its one-cell place outlined in 3D",
+        SiteKind.EXTENSION_STOPPED,
+        stopSizes,
+        stage -> {
+          runSurvey(stage);
+          // A running survey's notice has an action too, to stop it. Only a stopped one has Close.
+          stage.await(
+              "the survey to stop",
+              () -> stage.named(JButton.class, "extensionSolveNoticeClose") != null);
+          stage.edt(() -> stage.named(JButton.class, "extensionSolveNoticeAction").doClick());
+          stage.await(
+              "the report in Runs", () -> stage.named(JComponent.class, "runEvents") != null);
+          // The notice's buttons go with it, which leaves the report's own.
+          stage.edt(() -> stage.named(JButton.class, "extensionSolveNoticeClose").doClick());
+          showStop(stage, "runEvents", 0);
+        });
+    add(
+        "module-question",
+        "A module's question while it can't be confirmed",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> askModuleQuestion(stage, ""));
+    add(
+        "module-question-ready",
+        "A module's question that can be confirmed",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> askModuleQuestion(stage, "gatehouse"));
     add(
         "survey-review",
         "What a survey proposes, in Review and as a box in 3D",
@@ -874,6 +919,53 @@ final class CaptureScenarios {
           return start != null && start.isEnabled();
         });
     stage.edt(() -> stage.named(JButton.class, "solvePreviewStart").doClick());
+  }
+
+  /// Presses the Show button at `index` under the component named `under`, once it is there.
+  private static void showStop(CaptureStage stage, String under, int index) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await(
+        "the survey to stop",
+        () ->
+            stage.named(JComponent.class, under) != null
+                && stage.named(JButton.class, "stopShow") != null);
+    stage.edt(() -> {
+      var buttons = new ArrayList<JButton>();
+      collect(stage.frame(), "stopShow", buttons);
+      buttons.get(index).doClick(0);
+    });
+    stage.await("the place to be outlined", () -> pane.surveyStopForTest() != null);
+  }
+
+  private static void collect(Container root, String name, List<JButton> into) {
+    for (var child : root.getComponents()) {
+      if (!child.isVisible()) continue;
+      if (child instanceof JButton button && name.equals(child.getName())) into.add(button);
+      if (child instanceof Container nested) collect(nested, name, into);
+    }
+  }
+
+  /// Asks a question as the test extension's module would, with `typed` in its first field.
+  private static void askModuleQuestion(CaptureStage stage, String typed) throws Exception {
+    stage.await(
+        "the extension to load", () -> WorkspaceParts.module(stage.workspace()).isPresent());
+    stage.edt(() -> {
+      var module = WorkspaceParts.module(stage.workspace()).orElseThrow();
+      var name = module.controls().text("Name", typed);
+      var rows = module.controls().number("Rows", 2, "");
+      var form = new JPanel();
+      form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+      form.add(module.controls().row("Name", name.component()).component());
+      form.add(module.controls().row("Rows", rows.component()).component());
+      module.ask(
+          new Contributions.Question(
+              "Copy the style of the selected structure",
+              form,
+              "Copy style",
+              () -> name.value().isBlank() ? Optional.of("Enter a name.") : Optional.empty(),
+              () -> {}));
+    });
+    stage.await("the question", () -> inDialog(stage, JButton.class, "dialogClose") != null);
   }
 
   private static void frameSurvey(CaptureStage stage) throws Exception {

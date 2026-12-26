@@ -195,6 +195,11 @@ public final class WorkspaceCapture {
         var site = CaptureSites.extension(root, preferences.directory());
         yield withEngine(site, CaptureHeldEngine.write(ae(), preferences.directory()), preferences);
       }
+      case EXTENSION_STOPPED -> {
+        var site = CaptureSites.extension(root, preferences.directory());
+        yield withEngine(
+            site, CaptureStoppedEngine.write(ae(), preferences.directory()), preferences);
+      }
       case SPAN -> withEngine(CaptureSites.span(root, preferences.directory()), preferences);
       case KIT_SETTINGS ->
           withEngine(CaptureSites.kitSettings(root, preferences.directory()), preferences);

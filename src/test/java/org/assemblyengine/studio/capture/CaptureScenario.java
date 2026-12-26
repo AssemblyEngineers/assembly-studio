@@ -33,6 +33,8 @@ record CaptureScenario(
     /// The extension site on a stand-in for `ae` that never says a job ended, so that a running job
     /// stays on screen.
     EXTENSION_HELD,
+    /// The extension site on a stand-in for `ae` that says every job stopped, at two places.
+    EXTENSION_STOPPED,
     /// The extension site with a `test_span` element, for the tool that points at two stations.
     SPAN,
     /// The extension site with `test_deck` elements that take its library's kit, a kit of the site,

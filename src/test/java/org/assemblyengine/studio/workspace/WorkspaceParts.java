@@ -14,6 +14,8 @@ import java.util.concurrent.CompletableFuture;
 import javax.swing.JTextArea;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.assemblyengine.studio.extensions.ExtensionSession.LoadedModule;
+import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -34,6 +36,11 @@ public final class WorkspaceParts {
 
   public static void close(WorkspaceView view, String pane) {
     view.dockHost().closePane(pane);
+  }
+
+  /// The context of the site's first extension module, once it has loaded.
+  public static Optional<ModuleContext> module(WorkspaceView view) {
+    return view.extensionSession().loadedModules().stream().findFirst().map(LoadedModule::context);
   }
 
   /// The site's folder.
