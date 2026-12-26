@@ -10,13 +10,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.sun.management.UnixOperatingSystemMXBean;
 import java.awt.EventQueue;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Proxy;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFileAttributeView;
@@ -58,6 +61,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 @Timeout(10)
@@ -706,6 +711,36 @@ class ModuleContextTest {
     } finally {
       Files.deleteIfExists(outside.resolve("secret"));
       Files.deleteIfExists(outside);
+    }
+  }
+
+  // A module asks for a file's children to learn that it has none. Studio must answer without
+  // handing the JDK that file to open as a directory (JDK-8392711), which closes one descriptor
+  // twice, so whatever another thread opened in between is closed under it, and leaves a second
+  // one open. The one left open is what can be counted.
+  @Test
+  @EnabledOnOs({OS.MAC, OS.LINUX})
+  void listingAFileLeavesNoDescriptorOpen() throws Exception {
+    Files.createDirectory(root.resolve("data"));
+    Files.writeString(root.resolve("data/heights.json"), "{}", StandardCharsets.UTF_8);
+    Files.writeString(root.resolve("ae.lock"), "{}", StandardCharsets.UTF_8);
+    var context = edt(this::context);
+    var files = edt(context::siteFiles);
+    try {
+      var system = (UnixOperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
+      long before = system.getOpenFileDescriptorCount();
+      for (int i = 0; i < 100; i++) {
+        assertThrows(NotDirectoryException.class, () -> files.list("ae.lock"));
+        assertThrows(NotDirectoryException.class, () -> files.list("data/heights.json"));
+      }
+      long left = system.getOpenFileDescriptorCount() - before;
+      // Without the check each of the 200 calls leaves one. The margin is for other threads.
+      assertTrue(left < 100, "descriptors left open: " + left);
+    } finally {
+      edt(() -> {
+        context.close();
+        return null;
+      });
     }
   }
 

@@ -24,6 +24,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import org.assemblyengine.studio.contracts.SecureDirectories;
 import org.assemblyengine.studio.contracts.SitePath;
 
 /// Descriptor-relative operations below a trusted site root. Checking a real path and then
@@ -50,7 +51,7 @@ final class StoreDisk {
     if (path == null || path.equals(ROOT)) return dir;
     try {
       for (var name : path) {
-        var next = dir.newDirectoryStream(name, NOFOLLOW_LINKS);
+        var next = SecureDirectories.openChild(dir, name);
         dir.close();
         dir = next;
       }

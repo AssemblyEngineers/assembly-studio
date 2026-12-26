@@ -11,6 +11,7 @@ import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.util.Set;
+import org.assemblyengine.studio.contracts.SecureDirectories;
 
 /// Opens paths already selected by host policy. No path component may turn into a symlink before
 /// opening.
@@ -55,7 +56,7 @@ public final class ConfinedFiles {
     }
     try {
       for (var segment : directory) {
-        var next = secure.newDirectoryStream(segment, LinkOption.NOFOLLOW_LINKS);
+        var next = SecureDirectories.openChild(secure, segment);
         try {
           secure.close();
         } catch (IOException failure) {
