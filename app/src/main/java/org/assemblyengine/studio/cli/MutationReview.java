@@ -45,7 +45,24 @@ public final class MutationReview {
   /// records of applied changes Studio reads. And the bytes and cells of the largest request the
   /// server takes.
   record Limits(
-      int entries, int depth, long bytes, int records, long requestBytes, int requestCells) {
+      int entries,
+      int depth,
+      long bytes,
+      int records,
+      long requestBytes,
+      int requestCells,
+      long indexBytes) {
+    Limits(int entries, int depth, long bytes, int records, long requestBytes, int requestCells) {
+      this(
+          entries,
+          depth,
+          bytes,
+          records,
+          requestBytes,
+          requestCells,
+          RecordLimits.DEFAULT.indexBytes());
+    }
+
     Limits(int entries, int depth, long bytes, int records) {
       this(
           entries, depth, bytes, records, ApplyRequestSize.MOST_BYTES, ApplyRequestSize.MOST_CELLS);
@@ -53,6 +70,11 @@ public final class MutationReview {
 
     Limits(int entries, int depth, long bytes) {
       this(entries, depth, bytes, ReceiptStoreInspection.MAX_RECORDS);
+    }
+
+    /// These limits with a smaller ownership index, for tests of what an apply adds to it.
+    Limits indexing(long bytes) {
+      return new Limits(entries, depth, this.bytes, records, requestBytes, requestCells, bytes);
     }
   }
 
@@ -440,7 +462,7 @@ public final class MutationReview {
       return artifacts.store().receipts().size() + records > limits.records()
           || captured.snapshot.site.size() + 4L * records > limits.entries()
           || captured.bytes + planBytes > limits.bytes()
-          || size(site.resolve("index")) + planBytes > RecordLimits.DEFAULT.indexBytes();
+          || size(site.resolve("index")) + planBytes > limits.indexBytes();
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
       throw new ReviewException(Failure.UNAVAILABLE);
     }

@@ -940,6 +940,28 @@ class MutationReviewTest {
   }
 
   @Test
+  void countsTheOwnershipIndexTowardWhatAnApplyAddsToIt() throws Exception {
+    var fixture = applySite();
+    Path site = fixture[0];
+    copyTree(Path.of("src/test/resources/ownership-index/merged-claim"), site);
+    long index = bytes(site.resolve("index"));
+    long plan = bytes(site.resolve(".ae/plans/" + PLAN));
+    assertTrue(index > 0);
+    var limits = MutationReview.LIMITS;
+
+    assertFalse(beyond(fixture, PLAN, limits.indexing(index + plan)));
+    assertTrue(beyond(fixture, PLAN, limits.indexing(index + plan - 1)));
+  }
+
+  private static long bytes(Path folder) throws Exception {
+    long bytes = 0;
+    try (var walk = Files.walk(folder)) {
+      for (Path path : walk.filter(Files::isRegularFile).toList()) bytes += Files.size(path);
+    }
+    return bytes;
+  }
+
+  @Test
   void refusesAnApplyTheServerWouldRefuseForItsSize() throws Exception {
     var fixture = applySite();
     Path site = fixture[0];
