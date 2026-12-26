@@ -71,15 +71,14 @@ class RunPaneStopsTest {
         pane.flush();
         assertEquals(List.of(SECOND), taken, "and with a run that is cleared");
 
-        // Two places again, after the command has left off part of the way round the last ones.
-        log.surveyReport(0, report(), JobClient.Outcome.STOPPED, List.of(FIRST, SECOND));
-        pane.flush();
-        commands.dispatch("run.show-stop", null, null);
-        log.surveyReport(0, report(), JobClient.Outcome.STOPPED, List.of(FIRST, SECOND));
-        pane.flush();
-        shown.clear();
-        commands.dispatch("run.show-stop", null, null);
-        assertEquals(List.of(FIRST), shown, "another run starts from its first place");
+        // Two places again, and each run that comes is left part of the way round.
+        for (int run = 0; run < 2; run++) {
+          log.surveyReport(0, report(), JobClient.Outcome.STOPPED, List.of(FIRST, SECOND));
+          pane.flush();
+          shown.clear();
+          commands.dispatch("run.show-stop", null, null);
+          assertEquals(List.of(FIRST), shown, "another run starts from its first place");
+        }
 
         log.solverReport(0, report(), JobClient.Outcome.STOPPED);
         pane.flush();

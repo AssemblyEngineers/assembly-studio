@@ -140,6 +140,17 @@ class FakeQuestionTest {
       context.refreshActionAvailability();
       context.confirmQuestion();
       assertEquals(1, confirmed.get());
+
+      // It could be confirmed when it was last asked, and no longer can.
+      context.ask(
+          question(
+              new JPanel(),
+              () -> loaded.get() ? Optional.empty() : Optional.of("Reading the names."),
+              confirmed));
+      context.refreshActionAvailability();
+      loaded.set(false);
+      assertThrows(AssertionError.class, context::confirmQuestion);
+      assertEquals(1, confirmed.get());
       context.close();
       return null;
     });
