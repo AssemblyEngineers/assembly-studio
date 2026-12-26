@@ -318,6 +318,33 @@ final class ExtensionControlsTest {
     });
   }
 
+  @Test
+  void typingTheAcceptedNumberAgainTakesARefusalAway() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var field = new NumberField("Rows", 2, "");
+      field.setRange(1, 5);
+      var submissions = new ArrayList<Long>();
+      field.onCommit(submissions::add);
+
+      field.input().setText("9");
+      leave(field.input(), false);
+      assertEquals("Enter a value from 1 to 5.", field.invalidMessage());
+
+      field.input().setText("2");
+      leave(field.input(), true);
+      assertEquals("Enter a value from 1 to 5.", field.invalidMessage());
+      leave(field.input(), false);
+      assertNull(field.invalidMessage());
+      assertEquals(List.of(2L), submissions);
+
+      field.setValue(2);
+      field.setInvalidMessage("Two rows don't fit here.");
+      leave(field.input(), false);
+      assertEquals("Two rows don't fit here.", field.invalidMessage(), "no edit, no new answer");
+      assertEquals(List.of(2L), submissions);
+    });
+  }
+
   private static AbstractButton button(Component root, String text) {
     if (root instanceof AbstractButton button && text.equals(button.getText())) return button;
     if (root instanceof Container container)

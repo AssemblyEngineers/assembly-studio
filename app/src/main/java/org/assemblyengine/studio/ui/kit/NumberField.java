@@ -155,10 +155,10 @@ public final class NumberField extends StudioPanel implements Refusable {
         new FocusAdapter() {
           @Override
           public void focusLost(FocusEvent e) {
-            if (!e.isTemporary()
-                && commitOnFocusLost
-                && !pending
-                && !input.getText().equals(acceptedText())) commit();
+            // A refusal belongs to an earlier draft, so typing the accepted value again has to be
+            // submitted too. Nothing else would take the message away.
+            boolean unsettled = invalidMessage() != null || !input.getText().equals(acceptedText());
+            if (!e.isTemporary() && commitOnFocusLost && !pending && unsettled) commit();
             repaint();
           }
 
