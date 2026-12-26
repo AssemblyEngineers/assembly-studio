@@ -403,6 +403,12 @@ public interface Contributions {
   /// provider instance. Closing an older handle leaves the current registration in place. Lookups
   /// prepared for a retired registration stop using it. To publish new pictures, register again:
   /// Studio then asks the new registration about the forms that are open.
+  ///
+  /// Neither [#pictures] nor [#picture] may register or publish. Studio asks again after each
+  /// registration, so one made while it asks leads to the next question and the next registration,
+  /// without end, and keeps the EDT busy. A module that loads pictures when they are first asked
+  /// for registers after a load has found a picture, and remembers the elements it found none for,
+  /// so that asking again starts no load.
   interface ElementPictures {
     /// Chooses how Studio presents the choices for a setting.
     ///
