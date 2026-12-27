@@ -975,6 +975,8 @@ tasks.register<Test>("offlineTest") {
         includeTestsMatching("*KitDocumentIdentityTest")
         includeTestsMatching("*KitGuardsTest")
         includeTestsMatching("*LibraryWriteTest")
+        includeTestsMatching("*SecureDirectoriesTest")
+        includeTestsMatching("*StoreDiskTest")
     }
 }
 
