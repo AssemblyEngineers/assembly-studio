@@ -579,7 +579,7 @@ public final class SolverAcceptance {
       int i = 0;
       for (var original : journal.entries()) {
         // Nothing but the transaction may have touched a file a person writes.
-        if (original.guarded())
+        if (journal.guarded() || original.guarded())
           Check.CONFLICT.require(Objects.equals(current(original.path()), original.hash()));
         disk.move(PENDING.resolve("new-" + i++), original.path());
         progress.durable(original.path().toString());
@@ -787,7 +787,7 @@ public final class SolverAcceptance {
                     disk.copy(writes.get(entry.path()), null, Long.MAX_VALUE).digest())
                 : entry);
       return new Journal(
-          checkpoint, roots, List.copyOf(recorded), List.copyOf(dirs), offers.size() > 1);
+          checkpoint, roots, List.copyOf(recorded), List.copyOf(dirs), offers.size() > 1, guarded);
     }
 
     byte[] seal(Journal journal) throws IOException {
@@ -955,9 +955,15 @@ public final class SolverAcceptance {
 
   /// Version 2 records one solve and its store. Version 3 records a review set: several solved
   /// files, each followed by its store files, and every store the set writes. Version 4 records a
-  /// transaction that also writes design or data files, with the digest of what it writes.
+  /// transaction that also writes design or data files, with the digest of what it writes. Version
+  /// 5 protects every destination, including solved files and store entries.
   private record Journal(
-      String checkpoint, List<Path> stores, List<Original> entries, List<Path> dirs, boolean set) {
+      String checkpoint,
+      List<Path> stores,
+      List<Original> entries,
+      List<Path> dirs,
+      boolean set,
+      boolean guarded) {
     private boolean recordsWrites() {
       return entries.stream().anyMatch(e -> e.written() != null);
     }
@@ -965,7 +971,7 @@ public final class SolverAcceptance {
     byte[] bytes() {
       var json = new LinkedHashMap<String, Object>();
       boolean records = recordsWrites();
-      json.put("version", records ? 4L : set ? 3L : 2L);
+      json.put("version", guarded ? 5L : records ? 4L : set ? 3L : 2L);
       json.put("checkpoint", checkpoint);
       if (set || records) json.put("stores", stores.stream().map(Path::toString).toList());
       else json.put("store", stores.isEmpty() ? "" : stores.getFirst().toString());
@@ -987,16 +993,21 @@ public final class SolverAcceptance {
     static Journal parse(byte[] bytes) throws IOException {
       try {
         var object = Json.object(Json.parse(new String(bytes, UTF_8)));
-        boolean records = Long.valueOf(4).equals(object.get("version"));
+        boolean guarded = Long.valueOf(5).equals(object.get("version"));
+        boolean records = guarded || Long.valueOf(4).equals(object.get("version"));
         boolean set = records || Long.valueOf(3).equals(object.get("version"));
         requireShape(object, records, set);
         String checkpoint = (String) object.get("checkpoint");
         require(SolverOffer.HASH.matcher(checkpoint).matches(), "Invalid checkpoint identifier.");
         var stores = readStores(object, set);
         var files = JournalFiles.read(Json.array(object.get("files")), set, records);
+        if (guarded)
+          require(
+              files.entries().stream().allMatch(entry -> entry.written() != null),
+              "A guarded journal must identify every published file.");
         files.checkDestinations(stores, set, records);
         var dirs = files.readDirectories(Json.array(object.get("directories")), stores);
-        return new Journal(checkpoint, stores, files.entries(), dirs, set);
+        return new Journal(checkpoint, stores, files.entries(), dirs, set, guarded);
       } catch (RuntimeException invalid) {
         throw new IOException("Invalid solver acceptance journal.", invalid);
       }
@@ -1170,7 +1181,7 @@ public final class SolverAcceptance {
     var foreign = new ArrayList<String>();
     for (int i = j.entries().size() - 1; i >= 0; i--) {
       var e = j.entries().get(i);
-      if (e.guarded()) {
+      if (j.guarded() || e.guarded()) {
         // A staged copy that is still there was never moved into place.
         if (disk.stat(PENDING.resolve("new-" + i)) != null) continue;
         var now = current(e.path());

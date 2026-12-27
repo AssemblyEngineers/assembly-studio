@@ -68,6 +68,11 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
   }
 
   private SolverOffer.Request offer(String name, String id, boolean guarded) throws IOException {
+    return offer(name, id, guarded, false);
+  }
+
+  private SolverOffer.Request offer(String name, String id, boolean guarded, boolean withStore)
+      throws IOException {
     var job = id.repeat(64);
     var design = site.resolve(name + ".ae");
     Files.writeString(design, "design");
@@ -90,6 +95,40 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
     if (guarded) {
       Files.writeString(site.resolve(path + "evidence.json"), "{}");
       files = List.of(path + "evidence.json", path + "solution");
+      if (withStore) {
+        var staged = site.resolve(path + "store/ground.bin");
+        Files.createDirectories(staged.getParent());
+        Files.writeString(staged, "updated ground");
+        var directory = "data/stores/test.component";
+        var target = site.resolve(directory + "/ground.bin");
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, "previous ground");
+        var entry =
+            Map.of(
+                "path",
+                "ground.bin",
+                "oldUri",
+                staged.toUri().toString(),
+                "newUri",
+                target.toUri().toString(),
+                "fingerprint",
+                StoreDisk.hash(Files.readAllBytes(staged)));
+        changes.add(
+            Map.of(
+                "kind",
+                "solverStore",
+                "directory",
+                directory,
+                "files",
+                List.of(entry),
+                "fingerprint",
+                acceptance.capture(Path.of(directory)).fingerprint(),
+                "designFingerprint",
+                solved.get("designFingerprint"),
+                "solutionFingerprint",
+                solved.get("solutionFingerprint")));
+        files = List.of(path + "evidence.json", path + "solution", path + "store/ground.bin");
+      }
       changes.add(
           Map.of("kind", "solveGuard", "job", job, "version", 1L, "fingerprint", FINGERPRINT));
     }
@@ -331,6 +370,54 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
     assertEquals(0, accepted);
     assertFalse(Files.exists(site.resolve("data/solved/first.answer")));
     assertFalse(Files.exists(site.resolve(SolverAcceptance.PENDING)));
+  }
+
+  @Test
+  void competingDestinationsDuringStagingStayUntouched() throws IOException {
+    var request = offer("first", "a", true, true);
+    var solved = site.resolve("data/solved/first.answer");
+    var store = site.resolve("data/stores/test.component/ground.bin");
+    assertThrows(
+        IOException.class,
+        () ->
+            acceptance.accept(
+                request,
+                this,
+                step -> {
+                  if (step.equals("staged")) {
+                    Files.createDirectories(solved.getParent());
+                    Files.writeString(solved, "other answer");
+                    Files.writeString(store, "other ground");
+                  }
+                }));
+    assertEquals("other answer", Files.readString(solved));
+    assertEquals("other ground", Files.readString(store));
+    assertEquals(0, accepted);
+    assertFalse(Files.exists(site.resolve(SolverAcceptance.PENDING)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"data/solved/first.answer", "data/stores/test.component/ground.bin"})
+  void recoveryKeepsForeignBytesAfterPublication(String path) throws IOException {
+    var request = offer("first", "a", true, true);
+    var target = site.resolve(path);
+    var failure =
+        assertThrows(
+            IOException.class,
+            () ->
+                acceptance.accept(
+                    request,
+                    this,
+                    step -> {
+                      if (step.equals("synced")) Files.writeString(target, "other writer");
+                    }));
+    assertTrue(failure.getMessage().contains(path), failure.getMessage());
+    assertEquals("other writer", Files.readString(target));
+    assertEquals(0, accepted);
+    assertTrue(Files.exists(site.resolve(SolverAcceptance.PENDING)));
+    assertThrows(
+        IOException.class, () -> new SolverAcceptance(site).recover(this::checkpointRolledBack));
+    assertEquals("other writer", Files.readString(target));
   }
 
   @Test

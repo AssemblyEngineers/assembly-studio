@@ -89,6 +89,20 @@ class ProposalTest {
   }
 
   @Test
+  void aFailedGuardCheckpointCannotCloseTheNextAgentReview() throws IOException {
+    var proposal = open();
+    var state = CheckpointStore.open(cache, site).directory().resolve("state.json");
+    Files.createDirectories(state);
+    assertThrows(IOException.class, proposal::checkpointBeforeGuardedSolve);
+    Files.delete(state);
+    proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "new turn");
+    var reopened = open();
+    assertTrue(reopened.agentReview());
+    assertEquals("new turn", file(reopened.review(Optional.empty(), ""), "gate.ae").after());
+  }
+
+  @Test
   void restoringGlassKeepsTheReviewedGoldAcrossReopening() throws Exception {
     String glass =
         "cells deck {\n  box = { min = [1, 70, 1] max = [2, 70, 2] }\n  block = \"minecraft:glass\"\n}\n";

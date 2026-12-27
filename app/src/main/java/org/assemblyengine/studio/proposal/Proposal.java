@@ -172,7 +172,7 @@ public final class Proposal {
         .recover(before -> {
           var store = CheckpointStore.open(root, site, writes);
           var recovered = new Proposal(store.site(), store);
-          if (recovered.hasGuardedCheckpoint()) recovered.discardGuardedCheckpoint();
+          if (recovered.hasGuardedCheckpoint()) recovered.checkpointRolledBack(before);
           else {
             recovered.load();
             recovered.checkpointRolledBack(before);
@@ -202,8 +202,12 @@ public final class Proposal {
     return solveCheckpointId(store.current().orElseThrow());
   }
 
+  private Checkpoint guardedBefore() {
+    return store.previous().orElseGet(() -> store.current().orElseThrow());
+  }
+
   private Path priorSolveState() {
-    return state.resolveSibling("proposal-before-guard.json");
+    return state.resolveSibling("proposal-before-guard-" + guardedBefore().id() + ".json");
   }
 
   private boolean hasGuardedCheckpoint() {
@@ -215,21 +219,30 @@ public final class Proposal {
   public synchronized String checkpointBeforeGuardedSolve() throws IOException {
     if (open || store.isTentative())
       throw new IllegalStateException("Decide the open proposal first.");
-    recordOf(decisions).write(priorSolveState());
-    return solveCheckpointId(store.createTentative(Optional.empty()));
+    var previous = recordOf(decisions);
+    var taken = store.createTentative(Optional.empty());
+    try {
+      previous.write(priorSolveState());
+      return solveCheckpointId(taken);
+    } catch (IOException failure) {
+      store.discardTentative();
+      throw failure;
+    }
   }
 
   public synchronized void keepGuardedCheckpoint() throws IOException {
     if (!hasGuardedCheckpoint()) return;
+    var marker = priorSolveState();
     store.keepTentative();
-    Files.deleteIfExists(priorSolveState());
+    Files.deleteIfExists(marker);
   }
 
   private void discardGuardedCheckpoint() throws IOException {
-    var previous = ProposalState.read(priorSolveState());
+    var marker = priorSolveState();
+    var previous = ProposalState.read(marker);
     previous.write(state);
     store.discardTentative();
-    Files.deleteIfExists(priorSolveState());
+    Files.deleteIfExists(marker);
     decisions.clear();
     resumeState(previous);
     publishView();
@@ -237,8 +250,7 @@ public final class Proposal {
 
   public synchronized void checkpointRolledBack(String before) throws IOException {
     if (hasGuardedCheckpoint()) {
-      var taken = store.previous().orElseGet(() -> store.current().orElseThrow());
-      if (before.equals(solveCheckpointId(taken))) discardGuardedCheckpoint();
+      if (before.equals(solveCheckpointId(guardedBefore()))) discardGuardedCheckpoint();
       return;
     }
     if (store.previous().map(this::solveCheckpointId).filter(before::equals).isEmpty()) return;
