@@ -119,12 +119,14 @@ class LockedModulesTest {
         problem
             .details()
             .contains(
-                "Studio supports: 1.6.0, 1.7.0, 1.8.0, 2.0.0, 2.1.0, " + StudioModule.API_VERSION));
+                "Studio supports: 1.6.0, 1.7.0, 1.8.0, 2.0.0, 2.1.0, 2.2.0, "
+                    + StudioModule.API_VERSION));
     assertFalse(Files.exists(temporary.resolve("cache")));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"1.6.0", "1.7.0", "1.8.0", "2.0.0", "2.1.0", StudioModule.API_VERSION})
+  @ValueSource(
+      strings = {"1.6.0", "1.7.0", "1.8.0", "2.0.0", "2.1.0", "2.2.0", StudioModule.API_VERSION})
   void aModuleBuiltAgainstASupportedEarlierVersionStillLoads(String version) throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Map<String, byte[]> entries = ExtensionFixtures.component(site);

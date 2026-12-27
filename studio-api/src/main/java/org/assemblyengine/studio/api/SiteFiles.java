@@ -15,6 +15,10 @@ import java.util.Optional;
 public interface SiteFiles {
   /// Lists one directory on a background thread. Entries outside the read boundary are omitted.
   ///
+  /// Listing a regular file fails with [java.nio.file.NotDirectoryException], so a module may ask
+  /// this way whether an entry is a directory. Before 2.2.1 that could close a file another thread
+  /// had open (JDK-8392711). A module that asks declares 2.2.1 or later.
+  ///
   /// @param directory the site-relative directory, or `.` for the site root
   /// @return an immutable list of visible immediate children, sorted by their site-relative paths
   /// @throws Exception if the directory cannot be listed
