@@ -2451,6 +2451,39 @@ class ExtensionJobsTest {
   }
 
   @Test
+  void anUnreadableEditEndsTheJobWithoutOpeningReview() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var futureEdit = Map.of("documentChanges", List.of(Map.of("kind", "folder")));
+    running().answer(result("done", futureEdit));
+    var ended = await(update -> update.message().contains("couldn’t read"));
+    assertFalse(ui(jobs::busy), ended.message());
+    assertTrue(ended.message().contains("Update Studio"));
+    assertTrue(completed.isEmpty());
+    start(REQUEST);
+    listed();
+  }
+
+  @Test
+  void unreadableEditWaitsForTheOutstandingCancelEvenIfItFails() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var result = running();
+    ui(() -> {
+      handle.cancel();
+      return null;
+    });
+    var cancel = channel.next("ae/job/cancel");
+    result.answer(result("done", Map.of("documentChanges", List.of(Map.of("kind", "folder")))));
+    await(update -> update.message().contains("has ended"));
+    assertTrue(ui(jobs::busy));
+    cancel.future().completeExceptionally(new IOException("Cancel disconnected"));
+    await(update -> update.message().contains("Update Studio"));
+    assertFalse(ui(jobs::busy));
+    assertTrue(completed.isEmpty());
+  }
+
+  @Test
   void foreignResultCannotProduceReviewOrReleaseOwnedWorker() throws Exception {
     open(new JobClient(channel));
     start(REQUEST);

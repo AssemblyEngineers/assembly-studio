@@ -1116,7 +1116,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private boolean released;
     private boolean observing;
     private boolean wentAhead;
-    private JobClient.Result ended;
+    private Runnable ended;
     private volatile boolean startSent;
     private JobPreviews.Data data;
     private final long generation = lsp == null ? 0 : lsp.connectionGeneration();
@@ -1429,18 +1429,23 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         connectionChanged();
         return;
       }
-      if (failure != null || !id.equals(result.job())) {
+      boolean unreadable = JobClient.UnreadableEdit.matches(failure);
+      if (!unreadable && (failure != null || !id.equals(result.job()))) {
         missingResult(result, failure);
         return;
       }
       // Do not release ownership while an outstanding cancel can still affect the same job id.
       if (cancelling) {
-        ended = result;
+        ended = () -> result(result, failure);
         publish(
             new Update(
                 "cancelling",
                 "The " + noun() + " has ended. Studio is checking the stop.",
                 update.progress()));
+        return;
+      }
+      if (unreadable) {
+        finish("failed", JobClient.UnreadableEdit.MESSAGE, 1);
         return;
       }
       var report =
@@ -1611,9 +1616,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                   return;
                 }
                 if (ended != null) {
-                  var result = ended;
+                  var finish = ended;
                   ended = null;
-                  result(result, null);
+                  finish.run();
                   return;
                 }
                 if (failure == null) {

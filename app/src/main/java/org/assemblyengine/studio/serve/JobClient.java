@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.api.Jobs;
@@ -419,7 +420,45 @@ public final class JobClient {
 
   /// The result of a job, once it has ended.
   public CompletableFuture<Result> result(String job) {
-    return Calls.request(channel, "ae/job/result", Map.of("job", job), JOB, "result", Result::of);
+    return Calls.request(
+        channel,
+        "ae/job/result",
+        Map.of("job", job),
+        JOB,
+        "result",
+        Result::of,
+        (json, bad) -> malformedResult(job, json, bad));
+  }
+
+  private static MalformedReply malformedResult(String job, Object json, RuntimeException bad) {
+    if (json instanceof Map<?, ?> reply
+        && job.equals(reply.get("job"))
+        && "done".equals(reply.get("outcome"))
+        && reply.get("files") instanceof List<?>
+        && reply.get("report") instanceof Map<?, ?> report
+        && report.get("summary") instanceof String
+        && report.get("stops") instanceof List<?>
+        && !reply.containsKey("refused")
+        && reply.get("edit") instanceof Map<?, ?> edit
+        && edit.get("documentChanges") instanceof List<?> changes
+        && !changes.isEmpty()) return new UnreadableEdit(bad);
+    return new MalformedReply("ae/job/result", bad);
+  }
+
+  /// The matching job ended, but its full offer failed validation. Never expose a partial edit.
+  public static final class UnreadableEdit extends MalformedReply {
+    public static final String MESSAGE =
+        "The job finished, but Studio couldn’t read its changes. Update Studio and try again.";
+
+    private UnreadableEdit(RuntimeException cause) {
+      super("ae/job/result", cause);
+    }
+
+    public static boolean matches(Throwable failure) {
+      while (failure instanceof CompletionException && failure.getCause() != null)
+        failure = failure.getCause();
+      return failure instanceof UnreadableEdit;
+    }
   }
 
   /// Ends a running job as `cancelled` and removes its directory. A job that has ended is left as

@@ -1532,6 +1532,61 @@ class ToolSessionTest {
   }
 
   @Test
+  void anUnreadableEditReleasesTheToolJobWithoutOfferingIt() throws Exception {
+    edt(() -> {
+      startJob();
+      channel.reply("ae/job/result", unreadableResult());
+      assertFalse(session.jobPending(), session.message());
+      assertTrue(session.message().contains("Update Studio"));
+      assertNull(session.jobResult());
+      assertTrue(host.applied.isEmpty());
+      startJob();
+      assertEquals(JOB, session.job());
+    });
+  }
+
+  private static Map<String, Object> unreadableResult() {
+    var reply = new LinkedHashMap<>(Json.object(RESULT));
+    reply.put("edit", Map.of("documentChanges", List.of(Map.of("kind", "folder"))));
+    return reply;
+  }
+
+  @Test
+  void anUnreadableEditWaitsForAnOutstandingCancel() throws Exception {
+    edt(() -> {
+      startJob();
+      session.cancelJob();
+      channel.reply("ae/job/result", unreadableResult());
+      assertTrue(session.jobPending());
+      channel.reply("ae/job/cancel", null);
+      assertFalse(session.jobPending());
+      assertTrue(session.message().contains("Update Studio"));
+      assertNull(session.jobResult());
+    });
+  }
+
+  @Test
+  void aForeignResultOrTransportFailureKeepsTheWorkerUntilStopped() throws Exception {
+    edt(() -> {
+      startJob();
+      var foreign = unreadableResult();
+      foreign.put("job", "0".repeat(64));
+      channel.reply("ae/job/result", foreign);
+      assertTrue(session.jobPending());
+      assertNull(session.jobResult());
+      session.cancelJob();
+      channel.reply("ae/job/cancel", null);
+      startJob();
+      channel
+          .pending("ae/job/result")
+          .reply()
+          .completeExceptionally(new IOException("Disconnected"));
+      assertTrue(session.jobPending());
+      assertTrue(session.message().contains("may still be running"));
+    });
+  }
+
+  @Test
   void cancellingAJobSendsTheRealRequestAndReenablesToolsAfterAcknowledgement() throws Exception {
     edt(() -> {
       startJob();

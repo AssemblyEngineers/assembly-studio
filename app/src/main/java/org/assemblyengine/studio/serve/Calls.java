@@ -3,6 +3,7 @@ package org.assemblyengine.studio.serve;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.ObjLongConsumer;
@@ -26,6 +27,24 @@ final class Calls {
       ContractSchema schema,
       String definition,
       Function<Object, T> parse) {
+    return request(
+        channel,
+        method,
+        params,
+        schema,
+        definition,
+        parse,
+        (result, bad) -> new MalformedReply(method, bad));
+  }
+
+  static <T> CompletableFuture<T> request(
+      ServeChannel channel,
+      String method,
+      Map<String, Object> params,
+      ContractSchema schema,
+      String definition,
+      Function<Object, T> parse,
+      BiFunction<Object, RuntimeException, MalformedReply> malformed) {
     Function<Object, T> read =
         UnreadReply.reading(
             method,
@@ -35,7 +54,7 @@ final class Calls {
                 else schema.validate(result, definition);
                 return parse.apply(result);
               } catch (RuntimeException bad) {
-                throw new CompletionException(new MalformedReply(method, bad));
+                throw new CompletionException(malformed.apply(result, bad));
               }
             });
     var wire = channel.request(method, params);

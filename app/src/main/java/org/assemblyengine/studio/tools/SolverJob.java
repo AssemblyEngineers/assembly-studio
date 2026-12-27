@@ -39,6 +39,7 @@ final class SolverJob {
     final JobClient client;
     String id;
     Cancellation cancellation = Cancellation.NONE;
+    boolean unreadableEdit;
     boolean resultReadFailed;
 
     Run(long generation, long connectionLifetime, JobClient client) {
@@ -150,6 +151,10 @@ final class SolverJob {
 
   private void cancelFinished(Run run, Throwable failure) {
     if (!owns(run)) return;
+    if (run.unreadableEdit) {
+      finishUnreadableEdit();
+      return;
+    }
     if (failure != null) {
       run.cancellation = Cancellation.REFUSED;
       publish.accept(new Update.Failure("Studio couldn’t cancel the job.", failure, CANCEL_ACTION));
@@ -162,6 +167,13 @@ final class SolverJob {
 
   private void resultRead(Run run, JobClient.Result result, Throwable failure) {
     if (!owns(run)) return;
+    if (JobClient.UnreadableEdit.matches(failure)) {
+      if (run.cancellation == Cancellation.IN_FLIGHT) run.unreadableEdit = true;
+      else finishUnreadableEdit();
+      return;
+    }
+    if (failure == null && !run.id.equals(result.job()))
+      failure = new IllegalArgumentException("The engine returned a result for a different job.");
     if (failure != null) {
       run.resultReadFailed = true;
       if (!run.holdsWorker()) current = null;
@@ -175,6 +187,11 @@ final class SolverJob {
     completed = new Completed(run.generation, result);
     current = null;
     status(resultMessage(result));
+  }
+
+  private void finishUnreadableEdit() {
+    current = null;
+    status(JobClient.UnreadableEdit.MESSAGE);
   }
 
   void progress(JobClient.Progress progress, long generation) {
