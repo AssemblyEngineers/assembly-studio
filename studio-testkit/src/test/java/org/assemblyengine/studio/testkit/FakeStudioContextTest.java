@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
+import java.nio.file.NotDirectoryException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -712,6 +713,24 @@ class FakeStudioContextTest {
       assertEquals(List.of(), context.outstandingRegistrations());
       context.close();
       assertThrows(IllegalStateException.class, context::jobs);
+    });
+  }
+
+  @Test
+  void listingAFileFailsAsInStudio() throws Exception {
+    var context =
+        new FakeStudioContext("dark", Map.of("ae.lock", "", "roads/a.ae", "", "site.ae", ""));
+    context.setBinaryFile("data/road.solved", new byte[1]);
+    var files = Edt.call(context::siteFiles);
+
+    assertEquals(List.of("ae.lock", "roads/a.ae", "site.ae"), files.list("."));
+    assertEquals(files.list("."), files.list(""));
+    assertEquals(List.of("roads/a.ae"), files.list("roads"));
+    assertThrows(NotDirectoryException.class, () -> files.list("ae.lock"));
+    assertThrows(NotDirectoryException.class, () -> files.list("data/road.solved"));
+    Edt.call(() -> {
+      context.close();
+      return null;
     });
   }
 }

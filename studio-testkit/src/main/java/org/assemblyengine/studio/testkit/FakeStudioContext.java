@@ -3,6 +3,7 @@ package org.assemblyengine.studio.testkit;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.NotDirectoryException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -1299,8 +1300,12 @@ public final class FakeStudioContext implements StudioContext {
   }
 
   /// Provides in-memory site reads. Directory listings return sorted text fixture paths under the
-  /// requested prefix, including descendants. Binary fixtures and editor buffers do not add list
-  /// entries. This service does not check filesystem permissions or verify receipt records.
+  /// requested prefix, including descendants. Both `""` and `.` name the site root. Binary fixtures
+  /// and editor buffers do not add list entries.
+  ///
+  /// Listing a text or binary fixture fails with [NotDirectoryException], as in Studio. A directory
+  /// without fixtures lists as empty, where Studio fails with [java.nio.file.NoSuchFileException].
+  /// This service does not check filesystem permissions or verify receipt records.
   ///
   /// @return the fixture-backed site service
   @Override
@@ -1308,9 +1313,11 @@ public final class FakeStudioContext implements StudioContext {
     requireUi();
     return new SiteFiles() {
       @Override
-      public List<String> list(String directory) {
+      public List<String> list(String directory) throws NotDirectoryException {
         requireBlockingRead();
-        String prefix = directory.isEmpty() ? "" : directory + "/";
+        if (files.containsKey(directory) || binaryFiles.containsKey(directory))
+          throw new NotDirectoryException(directory);
+        String prefix = directory.isEmpty() || directory.equals(".") ? "" : directory + "/";
         return files.keySet().stream().filter(file -> file.startsWith(prefix)).sorted().toList();
       }
 
