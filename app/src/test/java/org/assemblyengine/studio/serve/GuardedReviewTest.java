@@ -165,6 +165,17 @@ class GuardedReviewTest {
       assertInstanceOf(
           StaleSolveEvents.Invalid.class,
           StaleSolveEvents.parse(prefix + Json.encode(ending) + "\n", 0));
+
+      // Restore just the original changes, leaving the evidence file in the guarded result.
+      var missingGuard = new LinkedHashMap<>(all.get(i));
+      missingGuard.put("edit", Json.object(offers.get(i)).get("edit"));
+      var stripped = new ArrayList<>(all);
+      stripped.set(i, missingGuard);
+      ending.put("review", stripped);
+      assertInstanceOf(
+          StaleSolveEvents.Invalid.class,
+          StaleSolveEvents.parse(prefix + Json.encode(ending) + "\n", 0),
+          "Missing guard at position " + i);
     }
   }
 }
