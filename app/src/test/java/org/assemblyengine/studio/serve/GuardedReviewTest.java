@@ -115,6 +115,20 @@ class GuardedReviewTest {
   }
 
   @Test
+  void aWaitingJobCannotNameAnotherWaitingJobAsItsInputInEitherOrder() throws IOException {
+    var run = chain();
+    var pending = List.of("bank", "tail", "trunk");
+    var tail = Map.of("element", "tail", "blockedBy", "bank");
+    for (var input : List.of("trunk", "tail")) {
+      var bank = Map.of("element", "bank", "blockedBy", input);
+      assertInstanceOf(
+          StaleSolveEvents.Invalid.class, withWaiting(run, pending, List.of(bank, tail), true));
+      assertInstanceOf(
+          StaleSolveEvents.Invalid.class, withWaiting(run, pending, List.of(tail, bank), true));
+    }
+  }
+
+  @Test
   void deferralNeedsGuardedProposals() throws IOException {
     var waiting = List.of(Map.of("element", "tail", "blockedBy", "trunk"));
     var pending = List.of("tail", "trunk");

@@ -220,8 +220,9 @@ public final class StaleSolveEvents {
     if (jobs.isEmpty()) throw bad("the run deferred jobs without a proposal");
     var pending = new HashSet<>(Json.array(last.get("pending")));
     // A started job can itself need another solve, but it cannot have been skipped.
-    var seen = new HashSet<String>();
-    for (var job : jobs) seen.add(job.element());
+    var started = new HashSet<String>();
+    for (var job : jobs) started.add(job.element());
+    var skipped = new HashSet<String>();
     var waiting = new ArrayList<Deferred>();
     for (var row : Json.array(last.get("deferred"))) {
       var entry = Json.object(row);
@@ -229,10 +230,14 @@ public final class StaleSolveEvents {
       var blockedBy = (String) entry.get("blockedBy");
       if (!pending.contains(element))
         throw bad("the deferred job for " + element + " is not pending");
-      if (!seen.add(element)) throw bad("the run lists the job for " + element + " twice");
-      if (element.equals(blockedBy)) throw bad("the job for " + element + " waits for itself");
+      if (started.contains(element) || !skipped.add(element))
+        throw bad("the run lists the job for " + element + " twice");
       waiting.add(new Deferred(element, blockedBy));
     }
+    // Dependents name the original blocking input, even when their prerequisite comes later.
+    for (var job : waiting)
+      if (skipped.contains(job.blockedBy()))
+        throw bad("the job for " + job.element() + " waits for a deferred job");
     return waiting;
   }
 
