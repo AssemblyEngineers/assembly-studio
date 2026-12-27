@@ -43,7 +43,9 @@ public final class GuardedReview {
   /// A refusal names the first failed condition. Only one complete, matching approval can commit.
   public static String refusal(String stdout, int exit, String fingerprint) {
     if (!stdout.endsWith("\n") || stdout.indexOf('\n') != stdout.length() - 1) throw invalid();
-    var reply = Json.object(Json.parse(stdout));
+    var value = Json.parse(stdout);
+    if (!(value instanceof Map<?, ?>)) throw invalid();
+    var reply = Json.object(value);
     if (exit == 1) {
       CHECK.validate(reply, "refused");
       var reason = Wire.string(reply, "reason");

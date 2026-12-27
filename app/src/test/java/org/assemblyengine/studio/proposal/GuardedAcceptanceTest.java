@@ -39,6 +39,7 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
   private SolverAcceptance acceptance;
   private final Map<String, SolverAcceptance.Buffer> buffers = new LinkedHashMap<>();
   private int accepted;
+  private Proposal proposal;
 
   @BeforeEach
   void prepare() throws IOException {
@@ -125,17 +126,18 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
   }
 
   @Override
-  public String checkpoint() {
-    return "before";
+  public String checkpoint() throws IOException {
+    return proposal == null ? StoreDisk.hash(new byte[0]) : proposal.checkpointBeforeSolve();
   }
 
   @Override
-  public void checkpointRolledBack(String before) {
-    throw new AssertionError(before);
+  public void checkpointRolledBack(String before) throws IOException {
+    if (proposal != null) proposal.checkpointRolledBack(before);
   }
 
   @Override
-  public void checkpointAccepted(List<SolverOffer> offers) {
+  public void checkpointAccepted(List<SolverOffer> offers) throws IOException {
+    if (proposal != null) proposal.checkpointAcceptedSolve(offers);
     accepted++;
   }
 
@@ -195,7 +197,8 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"wrong", "missing", "duplicate", "failure", "unsupported", "noEvidence"})
+  @ValueSource(
+      strings = {"wrong", "missing", "duplicate", "failure", "unsupported", "noEvidence", "array"})
   void onlyAnExactSuccessfulApprovalCanWrite(String mode) throws IOException {
     var request = offer("first", "a", true);
     var approval = "printf '%s\\n' '" + APPROVAL + "'";
@@ -206,12 +209,58 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
           case "duplicate" -> approval + "\n" + approval;
           case "failure" -> approval + "\nexit 1";
           case "unsupported" -> "exit 2";
+          case "array" -> "printf '[]\\n'";
           case "noEvidence" -> "test -f .ae/jobs/" + "a".repeat(64) + "/evidence.json\n" + approval;
           default -> throw new IllegalArgumentException(mode);
         });
     if (mode.equals("noEvidence"))
       Files.delete(site.resolve(".ae/jobs/" + "a".repeat(64) + "/evidence.json"));
-    assertThrows(IOException.class, () -> acceptance.accept(request, this));
+    var error = assertThrows(IOException.class, () -> acceptance.accept(request, this));
+    assertTrue(error.getMessage().contains("Solve again"), error.getMessage());
+    assertUnchanged();
+  }
+
+  @Test
+  void refusingTheNextReviewPreservesUndoAcrossReopening() throws IOException {
+    var root = temp.resolve("checkpoints");
+    var prior = offer("first", "a", false);
+    var next = offer("second", "b", true);
+    proposal = Proposal.open(root, site);
+    acceptance.accept(prior, this);
+    assertTrue(proposal.canUndoSolve());
+    launcher("printf '%s\\n' '{\"event\":\"refused\",\"reason\":\"east is taken\"}'\nexit 1");
+    assertThrows(IOException.class, () -> acceptance.accept(next, this));
+    assertTrue(proposal.canUndoSolve());
+    var reopened = Proposal.open(root, site);
+    assertTrue(reopened.canUndoSolve());
+    reopened.undoSolve();
+    assertFalse(Files.exists(site.resolve("data/solved/first.answer")));
+    assertFalse(Files.exists(site.resolve("data/solved/second.answer")));
+  }
+
+  @Test
+  void aCompetingNameDuringApprovalRefusesBeforeCheckpointing() throws IOException {
+    var request = offer("first", "a", true);
+    launcher("printf 'competing name' > east.ae\nprintf '%s\\n' '" + APPROVAL + "'");
+    var error = assertThrows(IOException.class, () -> acceptance.accept(request, this));
+    assertTrue(error.getMessage().contains("east.ae"), error.getMessage());
+    assertEquals("competing name", Files.readString(site.resolve("east.ae")));
+    assertUnchanged();
+  }
+
+  @Test
+  void changingTheSelectionDuringPublicationRollsBackTheWrite() throws IOException {
+    var request = offer("first", "a", true);
+    assertThrows(
+        IOException.class,
+        () ->
+            acceptance.accept(
+                request,
+                this,
+                step -> {
+                  if (step.equals("synced"))
+                    check = CheckSolve.invocation(check.engine(), site, "12", "35");
+                }));
     assertUnchanged();
   }
 

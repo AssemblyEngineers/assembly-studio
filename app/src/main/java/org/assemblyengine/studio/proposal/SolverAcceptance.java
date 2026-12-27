@@ -444,13 +444,14 @@ public final class SolverAcceptance {
       for (var request : requests) stage(staging, request, host, requests.size() > 1);
       var offers = List.copyOf(staging.offers);
       staging.stageDesigns();
+      var seal = checkConditions(requests, offers, host);
       var journal = staging.journal(host.checkpoint());
       byte[] manifest = staging.seal(journal);
       // Taking the checkpoint and syncing the staged files can outlast the design we checked.
       Check.RETIRED.require(host.current());
       recheck(requests, offers, host);
-      checkConditions(requests, offers, host);
-      publish(work, journal, manifest, offers, host, progress);
+      if (seal != null) seal.verify(host, List.of());
+      publish(work, journal, manifest, offers, host, progress, seal);
       return offers;
     } finally {
       disk.removeWork(work);
@@ -458,9 +459,9 @@ public final class SolverAcceptance {
   }
 
   /// Check once under the same exclusion as the initial file checks and the journal publication.
-  private void checkConditions(
+  private GuardSeal checkConditions(
       List<SolverOffer.Request> requests, List<SolverOffer> offers, Host host) throws IOException {
-    if (requests.stream().noneMatch(r -> r.result().guard().isPresent())) return;
+    if (requests.stream().noneMatch(r -> r.result().guard().isPresent())) return null;
     var invocation = requests.getFirst().check();
     if (invocation == null
         || !invocation.directory().equals(siteAlias)
@@ -471,14 +472,30 @@ public final class SolverAcceptance {
           new Told(
               "Studio can’t verify the conditions with this engine and selection. Solve again. No files changed."));
     var open = openBuffers(host);
+    var seal = new GuardSeal(invocation, open, ReviewedDesigns.capture(disk));
     var results = requests.stream().map(SolverOffer.Request::result).toList();
     var reason = CheckSolve.refusal(invocation, results, open);
     if (reason != null)
       throw new Refusal(Check.CONFLICT, new Told(reason + " Solve again. No files changed."));
-    Check.RETIRED.require(host.current());
-    Check.CONFLICT.require(
-        invocation.equals(host.checkInvocation()) && open.equals(openBuffers(host)));
+    seal.verify(host, List.of());
     recheck(requests, offers, host);
+    return seal;
+  }
+
+  /// The lock excludes other acceptances. Check the effective inputs again around the Engine call
+  /// and publication, including files another editor can add outside Studio's lock.
+  private record GuardSeal(
+      Invocation invocation, Map<String, Buffer> open, ReviewedDesigns designs) {
+    void verify(Host host, List<Original> published) throws IOException {
+      Check.RETIRED.require(host.current());
+      Check.CONFLICT.require(
+          invocation.equals(host.checkInvocation()) && open.equals(openBuffers(host)));
+      var expected = new TreeMap<>(designs.files());
+      for (var entry : published) {
+        if (SolverOffer.designPath(entry.path())) expected.put(entry.path(), entry.written());
+      }
+      designs.verify(expected);
+    }
   }
 
   private static Map<String, Buffer> openBuffers(Host host) throws IOException {
@@ -523,11 +540,13 @@ public final class SolverAcceptance {
       byte[] manifest,
       List<SolverOffer> offers,
       Host host,
-      Progress progress)
+      Progress progress,
+      GuardSeal seal)
       throws IOException {
     try {
       disk.move(work, PENDING);
       progress.durable("staged");
+      if (seal != null) seal.verify(host, List.of());
       for (var dir : journal.dirs()) disk.mkdir(dir);
       int i = 0;
       for (var original : journal.entries()) {
@@ -538,9 +557,11 @@ public final class SolverAcceptance {
         progress.durable(original.path().toString());
       }
       progress.durable("synced");
+      if (seal != null) seal.verify(host, journal.entries());
       host.checkpointAccepted(offers);
       progress.durable("checkpointed");
       disk.write(PENDING.resolve("commit.tmp"), StoreDisk.hash(manifest).getBytes(UTF_8));
+      if (seal != null) seal.verify(host, journal.entries());
       disk.move(PENDING.resolve("commit.tmp"), PENDING.resolve("committed"));
     } catch (IOException | RuntimeException failure) {
       rollbackPublication(host, journal, failure);

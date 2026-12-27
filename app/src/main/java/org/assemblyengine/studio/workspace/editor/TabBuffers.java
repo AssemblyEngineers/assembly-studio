@@ -12,6 +12,7 @@ import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.text.DefaultCaret;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.documents.StudioDocument;
@@ -88,8 +89,11 @@ final class TabBuffers {
       var versions = lsp.fileVersions();
       var buffers = new TreeMap<String, SolverAcceptance.Buffer>();
       for (var tab : openTabs) {
-        var path = SitePath.slashed(tab.editor.file());
-        if (!path.endsWith(".ae") && !path.endsWith(".aekit")) continue;
+        if (!tab.editor.isDesignFile()) continue;
+        var file = tab.editor.file().normalize();
+        if (file.isAbsolute() && file.startsWith(root)) file = root.relativize(file);
+        if (!DesignFiles.isDesign(root, file) && !DesignFiles.isKit(root, file)) continue;
+        var path = SitePath.slashed(file);
         var version = versions.get(path);
         if (version == null
             || tab.kit != null && tab.kit.pending()

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
@@ -45,6 +46,26 @@ class OpenFilesTest {
   @AfterEach
   void close() throws Exception {
     if (panel != null) SwingUtilities.invokeAndWait(panel::dispose);
+  }
+
+  @Test
+  void onlyServedDocumentsSupplyGuardedBuffers() throws Exception {
+    open(A);
+    var unrelated = Path.of("data/example.ae");
+    Files.createDirectories(root.resolve("data"));
+    Files.writeString(root.resolve(unrelated), TEXT);
+    var settled = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(
+        () -> panel.openAsText(unrelated, 1, 1, () -> settled.complete(null)));
+    settled.get(5, TimeUnit.SECONDS);
+    assertTrue(edt(this::files).contains(unrelated));
+    assertEquals(List.of("a.ae"), List.copyOf(panel.solveBuffers().keySet()));
+    assertEquals(1L, panel.solveBuffers().get("a.ae").version());
+    Files.writeString(root.resolve(B), TEXT);
+    var opened = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> panel.openForDrawing(B, () -> opened.complete(null)));
+    opened.get(5, TimeUnit.SECONDS);
+    assertThrows(IllegalStateException.class, panel::solveBuffers);
   }
 
   @Test
