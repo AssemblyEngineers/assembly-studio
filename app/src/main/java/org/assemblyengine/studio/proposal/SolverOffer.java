@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -105,12 +106,23 @@ public record SolverOffer(
   ///
   /// @param binding the element the solve answers for, or null for a survey
   /// @param survey the survey's name, or null for a solve
+  /// @param check the engine and selections that must still be available at acceptance
   public record Request(
       String job,
       String component,
       JobClient.Binding binding,
       JobClient.Result result,
-      String survey) {
+      String survey,
+      Invocation check) {
+    public Request(
+        String job,
+        String component,
+        JobClient.Binding binding,
+        JobClient.Result result,
+        String survey) {
+      this(job, component, binding, result, survey, null);
+    }
+
     public Request(
         String job, String component, JobClient.Binding binding, JobClient.Result result) {
       this(job, component, binding, result, null);
@@ -129,6 +141,12 @@ public record SolverOffer(
         throw new Unsupported(
             "The result lists its changes in an order the engine doesn’t allow, so Studio refused"
                 + " all of it. No files changed.");
+      if (result.guard().isPresent()) {
+        var guard = result.guard().orElseThrow();
+        require(
+            job.equals(guard.job()) && result.guardedResult() != null,
+            "Studio can’t verify this solve condition. Solve again.");
+      }
     }
 
     SolverOffer bind(Path site) throws IOException {
@@ -147,6 +165,7 @@ public record SolverOffer(
             case WorkspaceEdit.SolverStore ignored -> survey || stores++ > 0 ? -1 : 1;
             case WorkspaceEdit.DataFile ignored -> survey ? 0 : -1;
             case WorkspaceEdit.DesignFile ignored -> 2;
+            case WorkspaceEdit.SolveGuard ignored -> survey || last == 3 ? -1 : 3;
             default -> -1;
           };
       if (rank < last) return false;

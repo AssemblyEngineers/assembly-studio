@@ -26,6 +26,8 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
+import org.assemblyengine.studio.cli.CheckSolve;
+import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 
@@ -53,6 +55,15 @@ public final class SolverAcceptance {
 
   public interface Host {
     Buffer buffer(Path design) throws IOException;
+
+    /// A host that cannot supply its current Engine and all buffers refuses guarded offers.
+    default Invocation checkInvocation() {
+      return null;
+    }
+
+    default Map<String, Buffer> openBuffers() {
+      throw new IllegalStateException("Studio can’t read all open documents.");
+    }
 
     String checkpoint() throws IOException;
 
@@ -438,10 +449,44 @@ public final class SolverAcceptance {
       // Taking the checkpoint and syncing the staged files can outlast the design we checked.
       Check.RETIRED.require(host.current());
       recheck(requests, offers, host);
+      checkConditions(requests, offers, host);
       publish(work, journal, manifest, offers, host, progress);
       return offers;
     } finally {
       disk.removeWork(work);
+    }
+  }
+
+  /// Check once under the same exclusion as the initial file checks and the journal publication.
+  private void checkConditions(
+      List<SolverOffer.Request> requests, List<SolverOffer> offers, Host host) throws IOException {
+    if (requests.stream().noneMatch(r -> r.result().guard().isPresent())) return;
+    var invocation = requests.getFirst().check();
+    if (invocation == null
+        || !invocation.directory().equals(siteAlias)
+        || !invocation.equals(host.checkInvocation())
+        || requests.stream().anyMatch(r -> !invocation.equals(r.check())))
+      throw new Refusal(
+          Check.CONFLICT,
+          new Told(
+              "Studio can’t verify the conditions with this engine and selection. Solve again. No files changed."));
+    var open = openBuffers(host);
+    var results = requests.stream().map(SolverOffer.Request::result).toList();
+    var reason = CheckSolve.refusal(invocation, results, open);
+    if (reason != null)
+      throw new Refusal(Check.CONFLICT, new Told(reason + " Solve again. No files changed."));
+    Check.RETIRED.require(host.current());
+    Check.CONFLICT.require(
+        invocation.equals(host.checkInvocation()) && open.equals(openBuffers(host)));
+    recheck(requests, offers, host);
+  }
+
+  private static Map<String, Buffer> openBuffers(Host host) throws IOException {
+    try {
+      return Map.copyOf(host.openBuffers());
+    } catch (IllegalStateException unavailable) {
+      throw new Refusal(
+          Check.CONFLICT, new Told(unavailable.getMessage() + " Solve again. No files changed."));
     }
   }
 

@@ -319,10 +319,20 @@ public final class ProcessRunner {
    * limit, so what it has seen is a prefix of the captured stdout.
    */
   Result run(Invocation invocation, Consumer<byte[]> stdoutTap) {
+    return run(invocation, stdoutTap, null);
+  }
+
+  /// Sends a complete request and EOF while both output pipes drain. A command that exits before
+  /// consuming its input cannot authorize a write.
+  Result runWithInput(Invocation invocation, byte[] input) {
+    return run(invocation, null, Objects.requireNonNull(input));
+  }
+
+  private Result run(Invocation invocation, Consumer<byte[]> stdoutTap, byte[] input) {
     if (!claimRun()) return new Cancelled(evidence(OptionalInt.empty()), Lifecycle.notLaunched());
     var engine = invocation.engine();
     IOException setupFailure;
-    // Once launch starts, cancellation waits for registration and the stdin close attempt.
+    // Registration precedes cancellation. A request writer must never block closing the runner.
     synchronized (this) {
       if (cancelled) return new Cancelled(evidence(OptionalInt.empty()), Lifecycle.notLaunched());
       try {
@@ -330,11 +340,11 @@ public final class ProcessRunner {
       } catch (IOException e) {
         return new StartupFailure(e, Lifecycle.notLaunched());
       }
-      setupFailure = closeStdin();
+      setupFailure = input == null ? closeStdin() : null;
     }
     var threads =
         Executors.newFixedThreadPool(
-            2,
+            input == null ? 2 : 3,
             task -> {
               var thread = new Thread(task, "studio-process-drain");
               thread.setDaemon(true);
@@ -342,14 +352,42 @@ public final class ProcessRunner {
             });
     Future<Capture> out = threads.submit(() -> read(process.getInputStream(), stdout, stdoutTap));
     Future<Capture> err = threads.submit(() -> read(process.getErrorStream(), stderr, null));
-    var wait = new ProcessWait();
+    var writer = input == null ? null : threads.submit(() -> send(input));
+    var wait = new ProcessWait(input != null);
     try {
-      return observeProcess(setupFailure, out, err, wait);
+      var result = observeProcess(setupFailure, out, err, wait);
+      if (writer != null && (result instanceof Completed || result instanceof Nonzero))
+        return afterInput(writer, result, wait);
+      return result;
     } finally {
+      if (writer != null) writer.cancel(true);
       out.cancel(true);
       err.cancel(true);
       threads.shutdownNow();
       wait.restoreInterrupt();
+    }
+  }
+
+  private IOException send(byte[] input) {
+    try (var stream = process.getOutputStream()) {
+      stream.write(input);
+      return null;
+    } catch (IOException failure) {
+      terminate();
+      return failure;
+    }
+  }
+
+  private Result afterInput(Future<IOException> writer, Result result, ProcessWait wait) {
+    try {
+      var failure = writer.get(DRAIN_SECONDS, TimeUnit.SECONDS);
+      if (failure == null) return result;
+      return new IoFailure(failure, evidence(observedExit()), result.lifecycle());
+    } catch (InterruptedException e) {
+      wait.cancelOnInterrupt();
+      return new Cancelled(evidence(observedExit()), result.lifecycle());
+    } catch (ExecutionException | TimeoutException e) {
+      return new IoFailure(e, evidence(observedExit()), result.lifecycle());
     }
   }
 
@@ -480,9 +518,23 @@ public final class ProcessRunner {
   // Defer restoring interrupt status until cleanup and evidence capture have had their chance.
   private final class ProcessWait {
     private boolean interrupted;
+    private final boolean checking;
+    private final long startedAt = System.nanoTime();
+
+    private ProcessWait(boolean checking) {
+      this.checking = checking;
+    }
 
     private RuntimeException awaitExit() {
       while (!stopping()) {
+        // A hung read-only check must release the editor reservation, even if the engine
+        // never reads the request. Ordinary commands have their own cancellation policy.
+        if (checking && System.nanoTime() - startedAt >= TimeUnit.SECONDS.toNanos(120)) {
+          synchronized (ProcessRunner.this) {
+            cancelled = true;
+          }
+          break;
+        }
         observeDescendants();
         if (stopping()) break;
         try {

@@ -5,15 +5,19 @@ import static org.assemblyengine.studio.workspace.editor.EditorPanel.onEventThre
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.text.DefaultCaret;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.EditBuffer;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 
@@ -76,6 +80,28 @@ final class TabBuffers {
                 "The engine hasn’t checked the latest version of " + file + ".");
           return new EditBuffer(buffer.text(), version.getAsLong());
         });
+  }
+
+  /// Sample the set and its text together. An unavailable version cannot stand for a closed file.
+  Map<String, SolverAcceptance.Buffer> solveBuffers() {
+    return onEventThread(() -> {
+      var versions = lsp.fileVersions();
+      var buffers = new TreeMap<String, SolverAcceptance.Buffer>();
+      for (var tab : openTabs) {
+        var path = SitePath.slashed(tab.editor.file());
+        if (!path.endsWith(".ae") && !path.endsWith(".aekit")) continue;
+        var version = versions.get(path);
+        if (version == null
+            || tab.kit != null && tab.kit.pending()
+            || buffers.put(
+                    path,
+                    new SolverAcceptance.Buffer(tab.editor.area().getText(), version.longValue()))
+                != null)
+          throw new IllegalStateException(
+              "Studio can’t check the current version of " + path + ".");
+      }
+      return Map.copyOf(buffers);
+    });
   }
 
   /// The service version of an open document, as [#editBuffer] gives it, or null when the file is

@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.review;
 
 import java.util.List;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -17,4 +18,9 @@ public interface ReviewSite {
 
   /// A separate check that never sees the builder's open buffers, or null when none can start.
   LanguageServer openEngine(LanguageContext context);
+
+  /// The engine available for the acceptance check, or null when none can be used.
+  default Engine solveEngine() {
+    return null;
+  }
 }

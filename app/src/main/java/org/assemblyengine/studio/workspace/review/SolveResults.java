@@ -13,6 +13,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.cli.CheckSolve;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
@@ -64,6 +66,7 @@ final class SolveResults {
 
   private final Path site;
   private final LanguageServer lsp;
+  private final java.util.function.Supplier<Engine> engines;
   private final JobPreviews previews;
   private JobClient jobs;
   private Runnable unsubscribeProgress = () -> {};
@@ -80,8 +83,13 @@ final class SolveResults {
   }
 
   SolveResults(Path site, LanguageServer lsp) {
+    this(site, lsp, () -> null);
+  }
+
+  SolveResults(Path site, LanguageServer lsp, java.util.function.Supplier<Engine> engines) {
     this.site = site;
     this.lsp = lsp;
+    this.engines = engines;
     previews = new JobPreviews(site);
   }
 
@@ -192,7 +200,8 @@ final class SolveResults {
             origin == null ? null : origin.component(),
             origin == null ? null : origin.binding(),
             result,
-            origin == null ? null : origin.survey());
+            origin == null ? null : origin.survey(),
+            checkFor(result));
     var acceptance = new SolverAcceptance(site);
     var offer =
         acceptance.inspect(
@@ -203,6 +212,22 @@ final class SolveResults {
         JobReport.of(result, at),
         result.edit().orElseThrow(),
         new SolveReviews.Single(request, offer, origin, files, designs));
+  }
+
+  /// Selectors are captured with the review. The Engine also verifies them against its evidence.
+  private Invocation checkFor(JobClient.Result result) {
+    return result == null || result.guard().isEmpty() ? null : check();
+  }
+
+  Invocation check() {
+    var engine = engines.get();
+    if (engine == null) return null;
+    var context = lsp.context().orElse(null);
+    var snapshot =
+        context == null || context.snapshot() == null ? null : context.snapshot().selector();
+    var registry =
+        context == null || context.registry() == null ? null : context.registry().selector();
+    return CheckSolve.invocation(engine, site, snapshot, registry);
   }
 
   Run startRun(long designGeneration, long started) {
@@ -234,13 +259,14 @@ final class SolveResults {
         staleRunner != null
             ? staleRunner.apply(invocation)
             : run.command().run(invocation, progress);
-    return prepareSet(proposal, run, outcome);
+    return prepareSet(proposal, run, outcome, invocation);
   }
 
   /// Binds each result to its element and reads what accepting it would save. Runs off the event
   /// thread. Every offer is checked as it would be on Accept, so a set Studio could never accept
   /// does not open.
-  private PreparedSet prepareSet(Proposal proposal, Run run, StaleSolveEvents.Outcome outcome)
+  private PreparedSet prepareSet(
+      Proposal proposal, Run run, StaleSolveEvents.Outcome outcome, Invocation invocation)
       throws IOException, InterruptedException {
     if (!(outcome instanceof StaleSolveEvents.ReviewSet set) || set.jobs().isEmpty())
       return new PreparedSet(outcome, List.of());
@@ -252,7 +278,9 @@ final class SolveResults {
       if (run.command().cancelled()) return new PreparedSet(outcome, List.of());
       var result = job.result().orElseThrow();
       var bound = setBindings != null ? setBindings.apply(job.element()) : binding(job.element());
-      var request = new SolverOffer.Request(job.id(), job.component(), bound, result);
+      var check =
+          result.guard().isPresent() && invocation != null ? CheckSolve.forBatch(invocation) : null;
+      var request = new SolverOffer.Request(job.id(), job.component(), bound, result, null, check);
       requests.add(request);
       offers.add(acceptance.inspect(request, () -> true, proposal::checkpointRolledBack));
     }

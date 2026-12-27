@@ -80,7 +80,14 @@ python3 -B tools/engine-runtime/update_pin.py --engine-repo "$engine_repo" \
   --revision "$engine_commit" > engine-pin.patch
 ```
 
-Use a full Engine commit SHA. The script compares every shipped Engine schema byte for byte with that commit before proposing the source and schema revision pins. Schema changes need their own review. The candidate profile and test extension keep their separately verified runtime in this mode.
+Use a full Engine commit SHA. The script compares every schema under `contracts/engine/schemas` byte for byte with that commit before proposing the source and schema revision pins. Schema changes need their own review. The candidate profile and test extension keep their separately verified runtime in this mode.
+
+Studio also reads guarded solve offers from engines that support `ae check-solve`. The three
+schemas in `app/src/main/resources/org/assemblyengine/studio/serve/schemas/guarded` come from
+Engine commit `3f77e827f8234846390858d21fd51b9d90b5b478`. Keep them in step with the
+guarded Engine when updating the pin. To accept such an offer, keep the same engine, world
+snapshot and block list. Studio checks the entire review against the open documents and site
+before saving any files. If it refuses, resolve the reported condition and solve again.
 
 For a candidate and test extension update, add `--runtime "$installed_runtime" --work build/engine-pin-review` to the same command. Use Python 3.12 or a Python release with the tar data filter. The work directory must be new. The script checks that the installation's JDK is of the pinned feature release and that its launcher is the approved one, rebuilds the exact Engine archive with the approved wrapper, distribution and dependency verification metadata, and compares the JARs and physics pack with the supplied installation. It emits a patch only after verification passes. The build log and archive stay in the work directory.
 

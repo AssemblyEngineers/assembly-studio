@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.editor;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiConsumer;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -37,4 +38,9 @@ public interface SolveEditing {
 
   /// An open file's text and service version, as a solve acceptance compares them.
   Optional<EditorPanel.EditBuffer> editBuffer(Path file);
+
+  /// The exact open buffers for one guarded check, including unsaved and newly created documents.
+  default Map<String, SolverAcceptance.Buffer> solveBuffers() {
+    throw new IllegalStateException("Studio can’t read all open documents.");
+  }
 }

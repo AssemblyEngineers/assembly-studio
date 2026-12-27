@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae serve job messages",
+  "description": "A serve job id, progress update or result with its report and guarded acceptance offer.",
+  "oneOf": [
+    {"$ref": "#/$defs/started"},
+    {"$ref": "#/$defs/progress"},
+    {"$ref": "#/$defs/result"}
+  ],
+  "$defs": {
+    "job": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"},
+    "point": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "integer"}},
+    "stopSubject": {
+      "type": "object", "additionalProperties": false, "required": ["element", "member"],
+      "dependentRequired": {"field": ["row"]},
+      "properties": {
+        "element": {"$ref": "#/$defs/designName"},
+        "member": {"$ref": "#/$defs/designName"},
+        "row": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "field": {"$ref": "#/$defs/designName"}
+      }
+    },
+    "designName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
+    "solvedFile": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "oldUri", "newUri", "designUri", "version", "designFingerprint", "previousFingerprint", "solutionFingerprint"],
+      "properties": {
+        "kind": {"const": "solvedFile"},
+        "oldUri": {"$ref": "#/$defs/localFileUri"},
+        "newUri": {"$ref": "#/$defs/localFileUri"},
+        "designUri": {"$ref": "#/$defs/localFileUri"},
+        "version": {"type": ["integer", "null"], "minimum": -2147483648, "maximum": 2147483647},
+        "designFingerprint": {"$ref": "#/$defs/storeFingerprint"},
+        "previousFingerprint": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/storeFingerprint"}]},
+        "solutionFingerprint": {"$ref": "#/$defs/storeFingerprint"}
+      }
+    },
+    "solverStore": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "directory", "fingerprint", "solutionFingerprint", "designFingerprint", "files"],
+      "properties": {
+        "kind": {"const": "solverStore"},
+        "directory": {"type": "string", "pattern": "^data/stores/[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*(?![\\s\\S])"},
+        "fingerprint": {"$ref": "#/$defs/storeFingerprint"},
+        "solutionFingerprint": {"$ref": "#/$defs/storeFingerprint"},
+        "designFingerprint": {"$ref": "#/$defs/storeFingerprint"},
+        "files": {"type": "array", "maxItems": 1024, "uniqueItems": true,
+          "items": {"type": "object", "additionalProperties": false,
+            "required": ["path", "oldUri", "newUri", "fingerprint"],
+            "properties": {"path": {"type": "string", "pattern": "^([a-z][a-z0-9_]*/)?(?=[^/]{1,128}(?![\\s\\S]))[a-z][a-z0-9_]*(\\.[a-z0-9_]+)?(?![\\s\\S])"},
+              "oldUri": {"$ref": "#/$defs/localFileUri"},
+              "newUri": {"$ref": "#/$defs/localFileUri"},
+              "fingerprint": {"$ref": "#/$defs/storeFingerprint"}}}}
+      }
+    },
+    "dataFile": {
+      "description": "A new file of a survey's proposal. The staged file at oldUri moves to newUri, where nothing may exist.",
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "oldUri", "newUri", "fingerprint"],
+      "properties": {
+        "kind": {"const": "dataFile"},
+        "oldUri": {"$ref": "#/$defs/localFileUri"},
+        "newUri": {"$ref": "#/$defs/localFileUri"},
+        "fingerprint": {"$ref": "#/$defs/storeFingerprint"}
+      }
+    },
+    "solveGuard": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "version", "job", "fingerprint"],
+      "properties": {
+        "kind": {"const": "solveGuard"},
+        "version": {"const": 1},
+        "job": {"$ref": "#/$defs/job"},
+        "fingerprint": {"$ref": "#/$defs/storeFingerprint"}
+      }
+    },
+    "solveChanges": {
+      "description": "A solved file for each member, the optional solver store, the edited designs and, for a guarded offer, a required final solveGuard for the entire review set.",
+      "type": "array", "minItems": 1,
+      "prefixItems": [{"$ref": "#/$defs/solvedFile"}],
+      "items": {"oneOf": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}, {"$ref": "#/$defs/solveGuard"}]},
+      "allOf": [
+        {"contains": {"$ref": "#/$defs/solverStore"}, "minContains": 0, "maxContains": 1},
+        {"contains": {"$ref": "#/$defs/solveGuard"}, "minContains": 0, "maxContains": 1}
+      ]
+    },
+    "surveyChanges": {
+      "description": "What a survey offers: its new data files in code point order of path, then the design files it edits.",
+      "type": "array", "minItems": 1,
+      "items": {"oneOf": [{"$ref": "#/$defs/dataFile"}, {"$ref": "#/$defs/designFile"}]}
+    },
+    "designFile": {
+      "description": "Text edits to one design file, which apply to the text with the fingerprint. A null fingerprint is a file to create, and its one edit inserts the whole text.",
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "uri", "version", "fingerprint", "edits"],
+      "properties": {
+        "kind": {"const": "designFile"},
+        "uri": {"$ref": "#/$defs/localFileUri"},
+        "version": {"type": ["integer", "null"], "minimum": -2147483648, "maximum": 2147483647},
+        "fingerprint": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/storeFingerprint"}]},
+        "edits": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/textEdit"}}
+      }
+    },
+    "textEdit": {
+      "description": "An edit as the Language Server Protocol gives it, with positions in UTF-16 code units.",
+      "type": "object", "additionalProperties": false, "required": ["range", "newText"],
+      "properties": {
+        "range": {
+          "type": "object", "additionalProperties": false, "required": ["start", "end"],
+          "properties": {"start": {"$ref": "#/$defs/textPosition"}, "end": {"$ref": "#/$defs/textPosition"}}
+        },
+        "newText": {"type": "string"}
+      }
+    },
+    "textPosition": {
+      "type": "object", "additionalProperties": false, "required": ["line", "character"],
+      "properties": {
+        "line": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "character": {"type": "integer", "minimum": 0, "maximum": 2147483647}
+      }
+    },
+    "localFileUri": {"type": "string", "pattern": "^[Ff][Ii][Ll][Ee]:(?://(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?/|/(?!/))(?!.*/$)(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%(?!2[Ff]|00)[0-9A-Fa-f]{2})+(?![\\s\\S])"},
+    "storeFingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"},
+    "started": {
+      "type": "object",
+      "required": ["job", "directory"],
+      "additionalProperties": false,
+      "properties": {
+        "job": {"$ref": "#/$defs/job"},
+        "directory": {"type": "string", "pattern": "^\\.ae/jobs/[0-9a-f]{64}/$"}
+      }
+    },
+    "progress": {
+      "type": "object",
+      "required": ["job", "done", "total"],
+      "additionalProperties": false,
+      "properties": {
+        "job": {"$ref": "#/$defs/job"},
+        "done": {"type": "integer", "minimum": 0},
+        "total": {"oneOf": [{"type": "null"}, {"type": "integer", "minimum": 0}]}
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["job", "outcome", "files", "report", "edit"],
+      "additionalProperties": false,
+      "if": {"properties": {"outcome": {"const": "done"}}},
+      "then": {"oneOf": [{"required": ["refused"]}, {"properties": {"edit": {"type": "object"}}}]},
+      "else": {"not": {"required": ["refused"]}, "properties": {"edit": {"type": "null"}}},
+      "properties": {
+        "job": {"$ref": "#/$defs/job"},
+        "outcome": {"enum": ["done", "stopped", "failed", "cancelled"]},
+        "files": {"type": "array", "items": {"type": "string", "pattern": "^\\.ae/jobs/[0-9a-f]{64}/"}},
+        "report": {
+          "description": "What the job says of its end. A solve or a survey whose summary or stop text is not valid Unicode, as one with half of a surrogate pair is not, ends failed, and its summary here says so.",
+          "type": "object",
+          "required": ["summary", "stops"],
+          "additionalProperties": false,
+          "properties": {
+            "summary": {"type": "string"},
+            "stops": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["reason", "box"],
+                "additionalProperties": false,
+                "properties": {
+                  "subject": {"$ref": "#/$defs/stopSubject"},
+                  "reason": {"type": "string"},
+                  "box": {
+                    "type": "object",
+                    "required": ["min", "max"],
+                    "additionalProperties": false,
+                    "properties": {"min": {"$ref": "#/$defs/point"}, "max": {"$ref": "#/$defs/point"}}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "edit": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "required": ["documentChanges"],
+              "additionalProperties": false,
+              "properties": {
+                "documentChanges": {"oneOf": [{"$ref": "#/$defs/solveChanges"}, {"$ref": "#/$defs/surveyChanges"}]}
+              }
+            }
+          ]
+        },
+        "refused": {
+          "type": "object",
+          "required": ["reason"],
+          "additionalProperties": false,
+          "properties": {"reason": {"enum": ["syntax", "locked_library", "unknown_element", "content_modified", "store_modified"]}}
+        }
+      }
+    }
+  }
+}

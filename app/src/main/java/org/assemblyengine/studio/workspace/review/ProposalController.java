@@ -262,7 +262,7 @@ public final class ProposalController
       ReviewSite reviewSite,
       Links links) {
     this.site = site;
-    results = new SolveResults(site.root(), lsp);
+    results = new SolveResults(site.root(), lsp, reviewSite::solveEngine);
     previews = results.previews();
     this.preferences = preferences;
     this.lsp = lsp;

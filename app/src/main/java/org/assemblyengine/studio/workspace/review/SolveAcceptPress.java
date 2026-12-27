@@ -349,6 +349,14 @@ final class SolveAcceptPress {
             .orElse(null);
       }
 
+      public org.assemblyengine.studio.cli.Invocation checkInvocation() {
+        return results.check();
+      }
+
+      public java.util.Map<String, SolverAcceptance.Buffer> openBuffers() {
+        return editor.solveBuffers();
+      }
+
       public String checkpoint() throws IOException {
         return owner.checkpointBeforeSolve();
       }

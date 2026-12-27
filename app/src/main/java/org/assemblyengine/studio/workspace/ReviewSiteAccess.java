@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -46,6 +47,13 @@ final class ReviewSiteAccess implements ReviewSite {
   @Override
   public List<Findings.Finding> liveFindings() {
     return Findings.of(site, Findings.Source.LIVE);
+  }
+
+  @Override
+  public Engine solveEngine() {
+    return disposed.getAsBoolean() || !EngineReadiness.accepts(lsp.state())
+        ? null
+        : engines.current().orElse(null);
   }
 
   @Override

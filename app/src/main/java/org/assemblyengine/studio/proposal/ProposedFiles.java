@@ -103,6 +103,10 @@ final class ProposedFiles {
   static void requireStaged(JobClient.Result result, SolverOffer offer) throws IOException {
     var sources = new TreeSet<String>();
     int count = 0;
+    if (result.guard().isPresent()) {
+      sources.add(".ae/jobs/" + offer.job() + "/evidence.json");
+      count++;
+    }
     for (var file : offer.solved()) {
       sources.add(file.file().from().toString());
       count++;

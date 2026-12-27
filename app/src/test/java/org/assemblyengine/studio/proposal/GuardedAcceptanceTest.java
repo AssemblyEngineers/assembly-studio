@@ -1,0 +1,257 @@
+package org.assemblyengine.studio.proposal;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.assemblyengine.studio.cli.CheckSolve;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.StaleSolve;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.serve.JobClient;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/// Run the real acceptance transaction and CLI transport with a small stand-in for the Engine.
+@Timeout(20)
+class GuardedAcceptanceTest implements SolverAcceptance.Host {
+  private static final String FINGERPRINT = "sha256:" + "d".repeat(64);
+  private static final String APPROVAL =
+      "{\"event\":\"approved\",\"fingerprint\":\"" + FINGERPRINT + "\"}";
+
+  @TempDir Path temp;
+  private Path site;
+  private Invocation check;
+  private SolverAcceptance acceptance;
+  private final Map<String, SolverAcceptance.Buffer> buffers = new LinkedHashMap<>();
+  private int accepted;
+
+  @BeforeEach
+  void prepare() throws IOException {
+    site = Files.createDirectory(temp.resolve("site")).toRealPath();
+    var engine = new Engine(temp.resolve("ae"));
+    var solve = StaleSolve.invocation(engine.executable(), site, "12", "34").with(engine);
+    check = CheckSolve.forBatch(solve);
+    acceptance = new SolverAcceptance(site);
+    launcher("printf '%s\\n' '" + APPROVAL + "'");
+  }
+
+  private void launcher(String verdict) throws IOException {
+    var executable = check.executable();
+    Files.writeString(
+        executable,
+        """
+        #!/bin/sh
+        set -eu
+        test "$*" = "--json check-solve --snapshot 12 --registry 34"
+        test ! -e ../request
+        cat > ../request
+        """
+            + verdict
+            + "\n");
+    assertTrue(executable.toFile().setExecutable(true));
+  }
+
+  private SolverOffer.Request offer(String name, String id, boolean guarded) throws IOException {
+    var job = id.repeat(64);
+    var design = site.resolve(name + ".ae");
+    Files.writeString(design, "design");
+    var path = ".ae/jobs/" + job + "/";
+    var source = site.resolve(path + "solution");
+    Files.createDirectories(source.getParent());
+    Files.writeString(source, "answer");
+    var solved = new LinkedHashMap<String, Object>();
+    solved.put("kind", "solvedFile");
+    solved.put("oldUri", source.toUri().toString());
+    solved.put("newUri", site.resolve("data/solved/" + name + ".answer").toUri().toString());
+    solved.put("designUri", design.toUri().toString());
+    solved.put("designFingerprint", StoreDisk.hash(Files.readAllBytes(design)));
+    solved.put("previousFingerprint", null);
+    solved.put("solutionFingerprint", StoreDisk.hash(Files.readAllBytes(source)));
+    solved.put("version", null);
+    var changes = new java.util.ArrayList<Object>();
+    changes.add(solved);
+    var files = List.of(path + "solution");
+    if (guarded) {
+      Files.writeString(site.resolve(path + "evidence.json"), "{}");
+      files = List.of(path + "evidence.json", path + "solution");
+      changes.add(
+          Map.of("kind", "solveGuard", "job", job, "version", 1L, "fingerprint", FINGERPRINT));
+    }
+    var wire = new LinkedHashMap<String, Object>();
+    wire.put("job", job);
+    wire.put("outcome", "done");
+    wire.put("files", files);
+    wire.put("report", Map.of("summary", "Reviewed", "stops", List.of()));
+    wire.put("refused", null);
+    wire.put("edit", Map.of("documentChanges", changes));
+    var result = JobClient.Result.ofStandalone(wire);
+    var binding = new JobClient.Binding(name + ".ae", name, Set.of("answer"));
+    return new SolverOffer.Request(job, "test.component", binding, result, null, check);
+  }
+
+  @Override
+  public Invocation checkInvocation() {
+    return check;
+  }
+
+  @Override
+  public Map<String, SolverAcceptance.Buffer> openBuffers() {
+    return Map.copyOf(buffers);
+  }
+
+  @Override
+  public SolverAcceptance.Buffer buffer(Path design) {
+    return buffers.get(design.toString());
+  }
+
+  @Override
+  public boolean current() {
+    return true;
+  }
+
+  @Override
+  public String checkpoint() {
+    return "before";
+  }
+
+  @Override
+  public void checkpointRolledBack(String before) {
+    throw new AssertionError(before);
+  }
+
+  @Override
+  public void checkpointAccepted(List<SolverOffer> offers) {
+    accepted++;
+  }
+
+  @Test
+  void aWholeSetUsesOneCheckWithAllOriginalResultsAndOpenText() throws IOException {
+    var first = offer("first", "a", true);
+    var second = offer("second", "b", true);
+    buffers.put("new.ae", new SolverAcceptance.Buffer("unsaved \n𐌰", 3L));
+    buffers.put("kits/path.aekit", new SolverAcceptance.Buffer("a".repeat(150000), 4L));
+    acceptance.acceptSet(List.of(first, second), this);
+    var request = Json.object(Json.read(temp.resolve("request")));
+    assertEquals(
+        List.of(
+            Json.parse(first.result().guardedResult()),
+            Json.parse(second.result().guardedResult())),
+        request.get("offers"));
+    assertEquals(
+        Map.of(
+            "new.ae",
+            Map.of("version", 3L, "text", "unsaved \n𐌰"),
+            "kits/path.aekit",
+            Map.of("version", 4L, "text", "a".repeat(150000))),
+        request.get("open"));
+    assertEquals(1, accepted);
+    assertEquals("answer", Files.readString(site.resolve("data/solved/first.answer")));
+    assertEquals("answer", Files.readString(site.resolve("data/solved/second.answer")));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"east,first unused name east is taken", "oak,oak already covers the gap"})
+  void newDesignFilesRefuseTheWholeSet(String name, String conflict) throws IOException {
+    var first = offer("first", "a", true);
+    var second = offer("second", "b", true);
+    var added = site.resolve(name + ".ae");
+    var reason = "solve second again. " + conflict;
+    launcher(
+        "test -f "
+            + name
+            + ".ae\nprintf '%s\\n' '"
+            + Json.encode(Map.of("event", "refused", "reason", reason))
+            + "'\nexit 1");
+    Files.writeString(added, "intervening edit");
+    var error =
+        assertThrows(
+            IOException.class,
+            () -> acceptance.acceptAll(List.of(first, second), this, step -> {}));
+    assertTrue(error.getMessage().contains(reason), error.getMessage());
+    assertTrue(error.getMessage().contains("Solve again."));
+    assertEquals("intervening edit", Files.readString(added));
+    assertUnchanged();
+  }
+
+  private void assertUnchanged() {
+    assertEquals(0, accepted);
+    assertFalse(Files.exists(site.resolve("data/solved")));
+    assertFalse(Files.exists(site.resolve(SolverAcceptance.PENDING)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"wrong", "missing", "duplicate", "failure", "unsupported", "noEvidence"})
+  void onlyAnExactSuccessfulApprovalCanWrite(String mode) throws IOException {
+    var request = offer("first", "a", true);
+    var approval = "printf '%s\\n' '" + APPROVAL + "'";
+    launcher(
+        switch (mode) {
+          case "wrong" -> approval.replace(FINGERPRINT, "sha256:" + "e".repeat(64));
+          case "missing" -> "exit 0";
+          case "duplicate" -> approval + "\n" + approval;
+          case "failure" -> approval + "\nexit 1";
+          case "unsupported" -> "exit 2";
+          case "noEvidence" -> "test -f .ae/jobs/" + "a".repeat(64) + "/evidence.json\n" + approval;
+          default -> throw new IllegalArgumentException(mode);
+        });
+    if (mode.equals("noEvidence"))
+      Files.delete(site.resolve(".ae/jobs/" + "a".repeat(64) + "/evidence.json"));
+    assertThrows(IOException.class, () -> acceptance.accept(request, this));
+    assertUnchanged();
+  }
+
+  @Test
+  void aMixedSetAndAChangedSelectionCannotUseAnApproval() throws IOException {
+    var first = offer("first", "a", true);
+    var second = offer("second", "b", false);
+    assertThrows(IOException.class, () -> acceptance.acceptSet(List.of(first, second), this));
+    check = CheckSolve.invocation(check.engine(), site, "12", "35");
+    assertThrows(IOException.class, () -> acceptance.accept(first, this));
+    assertFalse(Files.exists(temp.resolve("request")));
+    assertUnchanged();
+  }
+
+  @Test
+  void aSingleOfferIsCheckedAgainAtAcceptance() throws IOException {
+    var offer = offer("first", "a", true);
+    acceptance.inspect(offer, () -> true, this::checkpointRolledBack);
+    assertFalse(Files.exists(temp.resolve("request")));
+    acceptance.accept(offer, this);
+    assertEquals(1, accepted);
+    assertEquals("answer", Files.readString(site.resolve("data/solved/first.answer")));
+  }
+
+  @Test
+  void staleVersionsAndUnverifiableOpenTextCannotBeApproved() throws IOException {
+    var offer = offer("first", "a", true);
+    buffers.put("first.ae", new SolverAcceptance.Buffer("design", 4L));
+    assertThrows(IOException.class, () -> acceptance.accept(offer, this));
+    buffers.clear();
+    buffers.put("new.ae", new SolverAcceptance.Buffer("new text", null));
+    assertThrows(IOException.class, () -> acceptance.accept(offer, this));
+    assertFalse(Files.exists(temp.resolve("request")));
+    assertUnchanged();
+  }
+
+  @Test
+  void unguardedOffersNeverCallTheNewCommand() throws IOException {
+    acceptance.accept(offer("first", "a", false), this);
+    assertEquals(1, accepted);
+    assertFalse(Files.exists(temp.resolve("request")));
+  }
+}

@@ -24,7 +24,7 @@ import org.assemblyengine.studio.json.Json;
 /// timeout.
 public final class JobClient {
   private static final ContractSchema JOBS = ContractSchema.named("serve-jobs");
-  private static final ContractSchema JOB = ContractSchema.named("serve-job");
+  private static final ContractSchema JOB = ContractSchema.named("guarded/serve-job");
   private static final ContractSchema PENDING = ContractSchema.named("serve-pending-solves");
 
   private final ServeChannel channel;
@@ -250,15 +250,36 @@ public final class JobClient {
   /// @param edit the edit that accepts the result, present only for a `done` job the engine could
   ///   build one for
   /// @param refused why a `done` job has no edit, when it has none
+  /// @param guardedResult the complete wire result for a guarded offer, or null
   public record Result(
       String job,
       Outcome outcome,
       List<String> files,
       Report report,
       Optional<WorkspaceEdit> edit,
-      Optional<Refusal> refused) {
+      Optional<Refusal> refused,
+      String guardedResult) {
+    public Result(
+        String job,
+        Outcome outcome,
+        List<String> files,
+        Report report,
+        Optional<WorkspaceEdit> edit,
+        Optional<Refusal> refused) {
+      this(job, outcome, files, report, edit, refused, null);
+    }
+
     public Result {
       files = List.copyOf(files);
+    }
+
+    /// A guarded acceptance sends the complete result, including wire fields the preview omits.
+    public Optional<WorkspaceEdit.SolveGuard> guard() {
+      return edit.flatMap(e ->
+          e.changes().stream()
+              .filter(WorkspaceEdit.SolveGuard.class::isInstance)
+              .map(WorkspaceEdit.SolveGuard.class::cast)
+              .findFirst());
     }
 
     static Result of(Object json) {
@@ -274,14 +295,18 @@ public final class JobClient {
       var object = Json.object(json);
       var report = Wire.object(json, "report");
       var stops = Wire.array(report, "stops").stream().map(Stop::of).toList();
+      var edit =
+          object.get("edit") == null
+              ? Optional.<WorkspaceEdit>empty()
+              : Optional.of(WorkspaceEdit.of(object.get("edit")));
+      var job = Wire.string(json, "job");
+      var guarded = edit.isPresent() && checkGuard(job, edit.get());
       return new Result(
-          Wire.string(json, "job"),
+          job,
           Outcome.valueOf(Wire.string(json, "outcome").toUpperCase(Locale.ROOT)),
           Wire.strings(json, "files"),
           new Report(Wire.string(report, "summary"), stops),
-          object.get("edit") == null
-              ? Optional.empty()
-              : Optional.of(WorkspaceEdit.of(object.get("edit"))),
+          edit,
           object.get("refused") == null
               ? Optional.empty()
               : Optional.of(
@@ -289,7 +314,21 @@ public final class JobClient {
                       (standalone
                               ? Wire.string(json, "refused")
                               : Wire.string(Wire.object(json, "refused"), "reason"))
-                          .toUpperCase(Locale.ROOT))));
+                          .toUpperCase(Locale.ROOT))),
+          guarded ? Json.encode(json) : null);
+    }
+
+    private static boolean checkGuard(String job, WorkspaceEdit edit) {
+      var changes = edit.changes();
+      for (var change : changes) {
+        if (change instanceof WorkspaceEdit.SolveGuard guard) {
+          if (!guard.job().equals(job) || change != changes.getLast())
+            throw new IllegalArgumentException(
+                "The solve condition belongs to a different result or is out of order.");
+          return true;
+        }
+      }
+      return false;
     }
   }
 

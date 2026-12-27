@@ -42,7 +42,17 @@ public record WorkspaceEdit(List<Change> changes) {
 
   /// One change of an edit.
   public sealed interface Change
-      permits FileEdit, SolvedFile, SolverStore, DesignFile, DataFile, LocalFile, Unsupported {}
+      permits FileEdit,
+          SolvedFile,
+          SolverStore,
+          DesignFile,
+          DataFile,
+          SolveGuard,
+          LocalFile,
+          Unsupported {}
+
+  /// The last operation of every guarded solve binds the whole review, in solve order.
+  public record SolveGuard(String job, String fingerprint) implements Change {}
 
   public record SolvedFile(
       String oldUri,
@@ -155,6 +165,7 @@ public record WorkspaceEdit(List<Change> changes) {
       case "solvedFile" -> solvedFile(change);
       case "solverStore" -> solverStore(change);
       case "designFile" -> designFile(change);
+      case "solveGuard" -> guard(change);
       case "dataFile" ->
           new DataFile(
               Wire.string(change, "oldUri"),
@@ -162,6 +173,18 @@ public record WorkspaceEdit(List<Change> changes) {
               Wire.string(change, "fingerprint"));
       default -> throw new IllegalArgumentException("Studio can’t apply this kind of file change.");
     };
+  }
+
+  private static SolveGuard guard(Map<String, Object> change) {
+    var job = Wire.string(change, "job");
+    var fingerprint = Wire.string(change, "fingerprint");
+    if (change.size() != 4
+        || !Long.valueOf(1).equals(change.get("version"))
+        || !job.matches("[0-9a-f]{64}")
+        || !fingerprint.matches("sha256:[0-9a-f]{64}"))
+      throw new IllegalArgumentException(
+          "Studio can’t read this solve condition. Update Studio and solve again.");
+    return new SolveGuard(job, fingerprint);
   }
 
   private static DesignFile designFile(Map<String, Object> change) {

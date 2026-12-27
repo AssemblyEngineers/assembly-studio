@@ -1427,6 +1427,11 @@ public final class EditorPanel extends ToolWindow
     return buffers.editBuffer(file);
   }
 
+  @Override
+  public Map<String, SolverAcceptance.Buffer> solveBuffers() {
+    return buffers.solveBuffers();
+  }
+
   /// The service version of an open document, as [#editBuffer] gives it, or null when the file is
   /// not open or the engine has no version of it.
   @Override

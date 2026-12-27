@@ -11,7 +11,7 @@ import org.assemblyengine.studio.json.Json;
 /// against each other: the review set must hold one result for each job the run announced, in the
 /// same order, so Studio never offers a set the run did not make.
 public final class StaleSolveEvents {
-  private static final ContractSchema SCHEMA = ContractSchema.named("solve-events");
+  private static final ContractSchema SCHEMA = ContractSchema.named("guarded/solve-events");
 
   private StaleSolveEvents() {}
 
@@ -177,6 +177,7 @@ public final class StaleSolveEvents {
               throw bad("the review set is not in the order the jobs ran");
             set.add(withResult(job, result));
           }
+          checkGuards(set);
           yield new ReviewSet(set);
         }
         case "refused" -> {
@@ -202,6 +203,11 @@ public final class StaleSolveEvents {
     } catch (IllegalArgumentException | ClassCastException e) {
       return new Invalid(e.getMessage());
     }
+  }
+
+  private static void checkGuards(List<Job> jobs) {
+    var results = jobs.stream().map(job -> job.result().orElseThrow()).toList();
+    if (results.stream().anyMatch(r -> r.guard().isPresent())) GuardedReview.fingerprint(results);
   }
 
   private static Job withResult(Job job, JobClient.Result result) {
