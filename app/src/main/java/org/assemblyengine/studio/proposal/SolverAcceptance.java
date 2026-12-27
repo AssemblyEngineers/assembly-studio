@@ -499,7 +499,16 @@ public final class SolverAcceptance {
     var open = openBuffers(host);
     var seal = new GuardSeal(invocation, open, ReviewedDesigns.capture(disk));
     var results = requests.stream().map(SolverOffer.Request::result).toList();
-    var reason = CheckSolve.refusal(invocation, results, open);
+    var buffers = new TreeMap<String, Object>();
+    for (var entry : open.entrySet()) {
+      var buffer = entry.getValue();
+      if (buffer.version() == null || buffer.text() == null)
+        throw new Refusal(
+            Check.CONFLICT,
+            new Told("Studio can’t verify the open text. Solve again. No files changed."));
+      buffers.put(entry.getKey(), Map.of("text", buffer.text(), "version", buffer.version()));
+    }
+    var reason = CheckSolve.refusal(invocation, results, buffers);
     if (reason != null)
       throw new Refusal(Check.CONFLICT, new Told(reason + " Solve again. No files changed."));
     seal.verify(host, List.of());

@@ -5,8 +5,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
-import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.serve.GuardedReview;
 import org.assemblyengine.studio.serve.JobClient;
 
@@ -36,14 +34,9 @@ public final class CheckSolve {
 
   /// A null return means the Engine approved this exact review. Every uncertain outcome refuses.
   public static String refusal(
-      Invocation invocation,
-      List<JobClient.Result> results,
-      Map<String, SolverAcceptance.Buffer> buffers) {
+      Invocation invocation, List<JobClient.Result> results, Map<String, ?> open) {
     try {
       var expected = GuardedReview.fingerprint(results);
-      var open = new TreeMap<String, Object>();
-      buffers.forEach((path, buffer) ->
-          open.put(path, Map.of("text", buffer.text(), "version", buffer.version())));
       var request = GuardedReview.request(results, open);
       var process =
           new ProcessRunner(1024 * 1024)
