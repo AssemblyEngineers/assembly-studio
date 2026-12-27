@@ -324,6 +324,46 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
   }
 
   @Test
+  void failureAfterPublishingTheFirstApprovedJobRollsBackTheWholeSet() throws IOException {
+    var prior = offer("prior", "c", false);
+    var first = offer("first", "a", true, true);
+    var second = offer("second", "b", true);
+    var root = temp.resolve("checkpoints");
+    proposal = Proposal.open(root, site);
+    acceptance.accept(prior, this);
+
+    var solved = site.resolve("data/solved");
+    var store = Path.of("data/stores/test.component/ground.bin");
+    var failure = new IOException("Publication interrupted");
+    var error =
+        assertThrows(
+            IOException.class,
+            () ->
+                acceptance.acceptAll(
+                    List.of(first, second),
+                    this,
+                    step -> {
+                      if (step.equals(store.toString())) {
+                        assertEquals("answer", Files.readString(solved.resolve("first.answer")));
+                        assertEquals("updated ground", Files.readString(site.resolve(store)));
+                        assertFalse(Files.exists(solved.resolve("second.answer")));
+                        throw failure;
+                      }
+                    }));
+    assertEquals(failure, error);
+    assertEquals(1, accepted);
+    assertFalse(Files.exists(solved.resolve("first.answer")));
+    assertFalse(Files.exists(solved.resolve("second.answer")));
+    assertEquals("previous ground", Files.readString(site.resolve(store)));
+    assertFalse(Files.exists(site.resolve(SolverAcceptance.PENDING)));
+    assertEquals("answer", Files.readString(solved.resolve("prior.answer")));
+    var reopened = Proposal.open(root, site);
+    assertTrue(reopened.canUndoSolve());
+    reopened.undoSolve();
+    assertFalse(Files.exists(solved.resolve("prior.answer")));
+  }
+
+  @Test
   void anApprovedGuardReplacesThePreviousUndoOnlyAtCommit() throws IOException {
     var prior = offer("first", "a", false);
     var next = offer("second", "b", true);
