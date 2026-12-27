@@ -1429,7 +1429,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         connectionChanged();
         return;
       }
-      boolean unreadable = JobClient.UnreadableEdit.matches(failure);
+      boolean unreadable = JobClient.UnreadableResult.matches(failure);
       if (!unreadable && (failure != null || !id.equals(result.job()))) {
         missingResult(result, failure);
         return;
@@ -1445,7 +1445,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         return;
       }
       if (unreadable) {
-        finish("failed", JobClient.UnreadableEdit.MESSAGE, 1);
+        finish("failed", JobClient.UnreadableResult.MESSAGE, 1);
         return;
       }
       var report =

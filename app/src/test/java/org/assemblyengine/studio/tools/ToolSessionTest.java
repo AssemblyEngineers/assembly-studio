@@ -1531,11 +1531,17 @@ class ToolSessionTest {
     });
   }
 
-  @Test
-  void anUnreadableEditReleasesTheToolJobWithoutOfferingIt() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void anUnreadableResultReleasesTheToolJobWithoutOfferingIt(boolean refused) throws Exception {
     edt(() -> {
       startJob();
-      channel.reply("ae/job/result", unreadableResult());
+      var reply = unreadableResult();
+      if (refused) {
+        reply.put("edit", null);
+        reply.put("refused", Map.of("reason", "future_reason"));
+      }
+      channel.reply("ae/job/result", reply);
       assertFalse(session.jobPending(), session.message());
       assertTrue(session.message().contains("Update Studio"));
       assertNull(session.jobResult());

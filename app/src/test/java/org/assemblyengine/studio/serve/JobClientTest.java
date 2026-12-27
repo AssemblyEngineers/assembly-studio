@@ -285,6 +285,24 @@ class JobClientTest {
   }
 
   @Test
+  void onlyAMatchingTerminalResultCanEndAJobWithAnUnreadableReport() {
+    var reply =
+        Json.object(
+            Json.parse(
+                "{\"job\":\""
+                    + JOB
+                    + "\",\"outcome\":\"stopped\",\"files\":[],\"edit\":null,"
+                    + "\"report\":{\"summary\":\"Stopped\",\"stops\":[],\"newField\":true}}"));
+    var client = new JobClient(StubChannel.answering(reply));
+    assertInstanceOf(JobClient.UnreadableResult.class, failure(client.result(JOB)));
+    assertEquals(MalformedReply.class, failure(client.result(NOBODY)).getClass());
+    reply.put("outcome", "running");
+    assertEquals(MalformedReply.class, failure(client.result(JOB)).getClass());
+    reply.put("outcome", "done");
+    assertEquals(MalformedReply.class, failure(client.result(JOB)).getClass());
+  }
+
+  @Test
   void cancelAndDiscardAnswerNullAndAnUnknownJobIsRefused() throws Exception {
     assertNull(get(client.cancel(JOB)));
     assertNull(get(client.discard(JOB)));

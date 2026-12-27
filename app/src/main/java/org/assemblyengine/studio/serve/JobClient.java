@@ -431,33 +431,42 @@ public final class JobClient {
   }
 
   private static MalformedReply malformedResult(String job, Object json, RuntimeException bad) {
-    if (json instanceof Map<?, ?> reply
-        && job.equals(reply.get("job"))
-        && "done".equals(reply.get("outcome"))
-        && reply.get("files") instanceof List<?>
-        && reply.get("report") instanceof Map<?, ?> report
-        && report.get("summary") instanceof String
-        && report.get("stops") instanceof List<?>
-        && !reply.containsKey("refused")
-        && reply.get("edit") instanceof Map<?, ?> edit
-        && edit.get("documentChanges") instanceof List<?> changes
-        && !changes.isEmpty()) return new UnreadableEdit(bad);
+    if (json instanceof Map<?, ?> reply && terminalReply(job, reply))
+      return new UnreadableResult(bad);
     return new MalformedReply("ae/job/result", bad);
   }
 
-  /// The matching job ended, but its full offer failed validation. Never expose a partial edit.
-  public static final class UnreadableEdit extends MalformedReply {
-    public static final String MESSAGE =
-        "The job finished, but Studio couldn’t read its changes. Update Studio and try again.";
+  /// Only the outer result establishes that the worker has finished. A newer Engine can change the
+  /// contents of the report, edit or refusal without changing that fact.
+  private static boolean terminalReply(String job, Map<?, ?> reply) {
+    if (!job.equals(reply.get("job"))
+        || !(reply.get("outcome") instanceof String outcome)
+        || !(reply.get("files") instanceof List<?>)
+        || !(reply.get("report") instanceof Map<?, ?>)
+        || !reply.containsKey("edit")) return false;
+    var edit = reply.get("edit");
+    return switch (outcome) {
+      case "done" ->
+          edit instanceof Map<?, ?> && !reply.containsKey("refused")
+              || edit == null && reply.get("refused") instanceof Map<?, ?>;
+      case "stopped", "failed", "cancelled" -> edit == null && !reply.containsKey("refused");
+      default -> false;
+    };
+  }
 
-    private UnreadableEdit(RuntimeException cause) {
+  /// The matching job ended, but its full result failed validation. Never expose a partial edit.
+  public static final class UnreadableResult extends MalformedReply {
+    public static final String MESSAGE =
+        "The job finished, but Studio couldn’t read its result. Update Studio and try again.";
+
+    private UnreadableResult(RuntimeException cause) {
       super("ae/job/result", cause);
     }
 
     public static boolean matches(Throwable failure) {
       while (failure instanceof CompletionException && failure.getCause() != null)
         failure = failure.getCause();
-      return failure instanceof UnreadableEdit;
+      return failure instanceof UnreadableResult;
     }
   }
 

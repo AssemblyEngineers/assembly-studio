@@ -39,7 +39,7 @@ final class SolverJob {
     final JobClient client;
     String id;
     Cancellation cancellation = Cancellation.NONE;
-    boolean unreadableEdit;
+    boolean unreadableResult;
     boolean resultReadFailed;
 
     Run(long generation, long connectionLifetime, JobClient client) {
@@ -151,8 +151,8 @@ final class SolverJob {
 
   private void cancelFinished(Run run, Throwable failure) {
     if (!owns(run)) return;
-    if (run.unreadableEdit) {
-      finishUnreadableEdit();
+    if (run.unreadableResult) {
+      finishUnreadableResult();
       return;
     }
     if (failure != null) {
@@ -167,9 +167,9 @@ final class SolverJob {
 
   private void resultRead(Run run, JobClient.Result result, Throwable failure) {
     if (!owns(run)) return;
-    if (JobClient.UnreadableEdit.matches(failure)) {
-      if (run.cancellation == Cancellation.IN_FLIGHT) run.unreadableEdit = true;
-      else finishUnreadableEdit();
+    if (JobClient.UnreadableResult.matches(failure)) {
+      if (run.cancellation == Cancellation.IN_FLIGHT) run.unreadableResult = true;
+      else finishUnreadableResult();
       return;
     }
     if (failure == null && !run.id.equals(result.job()))
@@ -189,9 +189,9 @@ final class SolverJob {
     status(resultMessage(result));
   }
 
-  private void finishUnreadableEdit() {
+  private void finishUnreadableResult() {
     current = null;
-    status(JobClient.UnreadableEdit.MESSAGE);
+    status(JobClient.UnreadableResult.MESSAGE);
   }
 
   void progress(JobClient.Progress progress, long generation) {

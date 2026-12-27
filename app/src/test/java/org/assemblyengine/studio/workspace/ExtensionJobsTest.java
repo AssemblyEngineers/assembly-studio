@@ -2450,12 +2450,15 @@ class ExtensionJobsTest {
     assertFalse(ui(jobs::busy), "A confirmed stop must release the worker");
   }
 
-  @Test
-  void anUnreadableEditEndsTheJobWithoutOpeningReview() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void anUnreadableResultEndsTheJobWithoutOpeningReview(boolean refused) throws Exception {
     open(new JobClient(channel));
     start(REQUEST);
     var futureEdit = Map.of("documentChanges", List.of(Map.of("kind", "folder")));
-    running().answer(result("done", futureEdit));
+    var reply = result("done", refused ? null : futureEdit);
+    if (refused) reply.put("refused", Map.of("reason", "future_reason"));
+    running().answer(reply);
     var ended = await(update -> update.message().contains("couldn’t read"));
     assertFalse(ui(jobs::busy), ended.message());
     assertTrue(ended.message().contains("Update Studio"));
