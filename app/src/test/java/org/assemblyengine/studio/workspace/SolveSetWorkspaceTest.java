@@ -356,6 +356,20 @@ class SolveSetWorkspaceTest {
     return state;
   }
 
+  @Test
+  void reviewShowsEachWaitingJobAndItsInputOutsideTheProposals() throws Exception {
+    var set = (StaleSolveEvents.ReviewSet) StaleSolveEvents.parse(this.set.stdout(), 0);
+    solve(
+        new StaleSolveEvents.ReviewSet(
+            set.jobs(),
+            List.of(
+                new StaleSolveEvents.Deferred("tail", "trunk"),
+                new StaleSolveEvents.Deferred("bank", "trunk"))));
+    assertEquals(
+        List.of("tail waits for trunk.", "bank waits for trunk."), paneLabels("reviewSetDeferred"));
+    assertEquals(List.of("1. trunk", "2. bridge", "3. cut"), paneLabels("reviewSetElement"));
+  }
+
   // Plant: accepting the proposals one at a time, each with its own checkpoint, leaves trunk and
   // bridge after one undo; dropping the chained store check refuses bridge.
   @Test
@@ -364,6 +378,7 @@ class SolveSetWorkspaceTest {
     solve(StaleSolveEvents.parse(set.stdout(), 0));
     assertTrue(ui(() -> view.proposals().isOpen()));
     assertEquals(List.of("1. trunk", "2. bridge", "3. cut"), paneLabels("reviewSetElement"));
+    assertEquals(List.of(), paneLabels("reviewSetDeferred"));
     assertEquals(before, files(), "a review writes nothing");
     assertTrue(statusText().contains("3 solves are ready for review."), statusText());
 

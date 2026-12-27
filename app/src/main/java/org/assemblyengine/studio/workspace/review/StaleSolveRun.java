@@ -164,7 +164,7 @@ final class StaleSolveRun {
               member.offer().store(),
               member.files(),
               member.designs()));
-    pane.showStoreSet(entries);
+    pane.showStoreSet(entries, set.deferred());
     solveView.showProposed(
         prepared.members().stream().flatMap(member -> member.designs().stream()).toList());
     tabs.showReview(true);

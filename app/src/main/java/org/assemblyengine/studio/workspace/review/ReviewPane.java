@@ -64,6 +64,7 @@ import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.review.AddressList;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.review.DesignChanges;
+import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Banner;
@@ -827,6 +828,10 @@ final class ReviewPane extends ToolWindow {
   /// solved. Each was solved against the proposals before it, so Accept and Reject decide them all
   /// together; there is no control for one alone.
   void showStoreSet(List<SetEntry> entries) {
+    showStoreSet(entries, List.of());
+  }
+
+  void showStoreSet(List<SetEntry> entries, List<StaleSolveEvents.Deferred> deferred) {
     forgetCheckpointSource();
     review = null;
     agentReview = false;
@@ -847,6 +852,13 @@ final class ReviewPane extends ToolWindow {
     note.setName("reviewSetNote");
     var rows = new ArrayList<java.awt.Component>();
     rows.add(Ui.column(StudioTheme.px("space-6"), title, note));
+    for (var waiting : deferred) {
+      var line =
+          Prose.small(
+              waiting.element() + " waits for " + waiting.blockedBy() + ".", "text-secondary");
+      line.setName("reviewSetDeferred");
+      rows.add(line);
+    }
     for (int i = 0; i < count; i++) {
       var entry = entries.get(i);
       var heading = sourceTitle((i + 1) + ". " + entry.element());

@@ -27,8 +27,20 @@
     },
     "staleFinished": {
       "type": "object", "additionalProperties": false, "required": ["event", "review"],
+      "dependentRequired": {"deferred": ["pending"]},
       "properties": {"event": {"const": "finished"}, "review": {"type": "array", "items": {"allOf": [
         {"$ref": "#/$defs/result"}, {"properties": {"outcome": {"const": "done"}}}]}},
+        "deferred": {
+          "description": "In solve order, jobs skipped because a proposal made a verified input stale. Each element also appears in pending. A dependent names the same blocking input as the job it waits for.",
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["element", "blockedBy"],
+            "properties": {
+              "element": {"$ref": "#/$defs/designName"},
+              "blockedBy": {"$ref": "#/$defs/designName"}
+            }
+          }
+        },
         "pending": {
           "description": "The elements that need a solve once the review set is accepted, in code point order. Absent when there are none.",
           "type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/designName"}}}

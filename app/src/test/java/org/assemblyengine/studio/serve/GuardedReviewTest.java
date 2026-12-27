@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
@@ -56,13 +57,76 @@ class GuardedReviewTest {
     assertInstanceOf(MalformedReply.class, error.getCause());
   }
 
+  private String chain() throws IOException {
+    try (var input = getClass().getResourceAsStream("/contracts/solve-stale/chain.jsonl")) {
+      return new String(Objects.requireNonNull(input).readAllBytes(), StandardCharsets.UTF_8);
+    }
+  }
+
+  private static StaleSolveEvents.Outcome withWaiting(
+      String run, List<String> pending, List<Map<String, String>> deferred, boolean guarded) {
+    var lines = new ArrayList<>(run.lines().toList());
+    var ending = new LinkedHashMap<>(Json.object(Json.parse(lines.removeLast())));
+    if (guarded)
+      ending.put(
+          "review", Json.array(ending.get("review")).stream().map(o -> guard(o, 1)).toList());
+    ending.put("pending", pending);
+    ending.put("deferred", deferred);
+    lines.add(Json.encode(ending));
+    return StaleSolveEvents.parse(String.join("\n", lines) + "\n", 0);
+  }
+
+  @Test
+  void waitingJobsKeepSolveOrderAndCanShareAnInputThatNeedsAnotherSolve() throws IOException {
+    var waiting =
+        List.of(
+            Map.of("element", "tail", "blockedBy", "trunk"),
+            Map.of("element", "bank", "blockedBy", "trunk"));
+    var set =
+        assertInstanceOf(
+            StaleSolveEvents.ReviewSet.class,
+            withWaiting(chain(), List.of("bank", "tail", "trunk"), waiting, true));
+    assertEquals(
+        List.of(
+            new StaleSolveEvents.Deferred("tail", "trunk"),
+            new StaleSolveEvents.Deferred("bank", "trunk")),
+        set.deferred());
+    assertEquals(3, set.jobs().size());
+  }
+
+  @Test
+  void waitingJobsMustBePendingUnstartedAndUnique() throws IOException {
+    var run = chain();
+    var pending = List.of("tail", "trunk");
+    var tail = Map.of("element", "tail", "blockedBy", "trunk");
+    assertInstanceOf(
+        StaleSolveEvents.Invalid.class, withWaiting(run, List.of("trunk"), List.of(tail), true));
+    assertInstanceOf(
+        StaleSolveEvents.Invalid.class,
+        withWaiting(
+            run, pending, List.of(tail, Map.of("element", "tail", "blockedBy", "bridge")), true));
+    assertInstanceOf(
+        StaleSolveEvents.Invalid.class,
+        withWaiting(
+            run, pending, List.of(Map.of("element", "trunk", "blockedBy", "bridge")), true));
+    assertInstanceOf(
+        StaleSolveEvents.Invalid.class,
+        withWaiting(run, pending, List.of(Map.of("element", "tail", "blockedBy", "tail")), true));
+  }
+
+  @Test
+  void deferralNeedsGuardedProposals() throws IOException {
+    var waiting = List.of(Map.of("element", "tail", "blockedBy", "trunk"));
+    var pending = List.of("tail", "trunk");
+    assertInstanceOf(StaleSolveEvents.Invalid.class, withWaiting(chain(), pending, waiting, false));
+    var empty =
+        chain().lines().findFirst().orElseThrow() + "\n{\"event\":\"finished\",\"review\":[]}\n";
+    assertInstanceOf(StaleSolveEvents.Invalid.class, withWaiting(empty, pending, waiting, true));
+  }
+
   @Test
   void onlyTheCompleteGuardedSetIsOffered() throws IOException {
-    String chain;
-    try (var input = getClass().getResourceAsStream("/contracts/solve-stale/chain.jsonl")) {
-      chain = new String(Objects.requireNonNull(input).readAllBytes(), StandardCharsets.UTF_8);
-    }
-    var lines = new ArrayList<>(chain.lines().toList());
+    var lines = new ArrayList<>(chain().lines().toList());
     var ending = new LinkedHashMap<>(Json.object(Json.parse(lines.removeLast())));
     var offers = Json.array(ending.get("review"));
     var all = offers.stream().map(offer -> guard(offer, 1)).toList();

@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.serve;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -91,11 +92,19 @@ public final class StaleSolveEvents {
     return jobs;
   }
 
-  /// Every job ended `done`. An empty list means nothing was out of date, and the run wrote
-  /// nothing.
-  public record ReviewSet(List<Job> jobs) implements Outcome {
+  /// A job skipped because a proposal made its input stale.
+  public record Deferred(String element, String blockedBy) {}
+
+  /// Every started job ended `done`. Deferred jobs wait in solve order outside the review set. An
+  /// empty set means nothing was out of date, and the run wrote nothing.
+  public record ReviewSet(List<Job> jobs, List<Deferred> deferred) implements Outcome {
+    public ReviewSet(List<Job> jobs) {
+      this(jobs, List.of());
+    }
+
     public ReviewSet {
       jobs = List.copyOf(jobs);
+      deferred = List.copyOf(deferred);
     }
   }
 
@@ -177,8 +186,9 @@ public final class StaleSolveEvents {
               throw bad("the review set is not in the order the jobs ran");
             set.add(withResult(job, result));
           }
-          checkGuards(set);
-          yield new ReviewSet(set);
+          var deferred = deferred(last, set);
+          checkGuards(set, !deferred.isEmpty());
+          yield new ReviewSet(set, deferred);
         }
         case "refused" -> {
           if (exit != 1) throw bad("a refused run exited " + exit);
@@ -205,9 +215,31 @@ public final class StaleSolveEvents {
     }
   }
 
-  private static void checkGuards(List<Job> jobs) {
+  private static List<Deferred> deferred(Map<String, Object> last, List<Job> jobs) {
+    if (!last.containsKey("deferred")) return List.of();
+    if (jobs.isEmpty()) throw bad("the run deferred jobs without a proposal");
+    var pending = new HashSet<>(Json.array(last.get("pending")));
+    // A started job can itself need another solve, but it cannot have been skipped.
+    var seen = new HashSet<String>();
+    for (var job : jobs) seen.add(job.element());
+    var waiting = new ArrayList<Deferred>();
+    for (var row : Json.array(last.get("deferred"))) {
+      var entry = Json.object(row);
+      var element = (String) entry.get("element");
+      var blockedBy = (String) entry.get("blockedBy");
+      if (!pending.contains(element))
+        throw bad("the deferred job for " + element + " is not pending");
+      if (!seen.add(element)) throw bad("the run lists the job for " + element + " twice");
+      if (element.equals(blockedBy)) throw bad("the job for " + element + " waits for itself");
+      waiting.add(new Deferred(element, blockedBy));
+    }
+    return waiting;
+  }
+
+  private static void checkGuards(List<Job> jobs, boolean hasDeferred) {
     var results = jobs.stream().map(job -> job.result().orElseThrow()).toList();
-    if (results.stream().anyMatch(r -> r.guard().isPresent())) GuardedReview.fingerprint(results);
+    if (hasDeferred || results.stream().anyMatch(r -> r.guard().isPresent()))
+      GuardedReview.fingerprint(results);
   }
 
   private static Job withResult(Job job, JobClient.Result result) {
