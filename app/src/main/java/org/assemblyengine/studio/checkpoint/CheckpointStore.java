@@ -497,6 +497,24 @@ public final class CheckpointStore {
     return state.tentative();
   }
 
+  /// Stage both sides of a solve without releasing the preceding undo. Publication still has to
+  /// verify the site before the host may keep these two checkpoints.
+  public synchronized void acceptTentativeSolve(List<String> scoped) throws IOException {
+    if (!state.tentative() || state.previous() != null)
+      throw new IllegalStateException("There is no tentative solve to accept.");
+    requireNoUnfinishedRestore();
+    var taken = snapshot(Optional.empty(), scoped);
+    publish(
+        new StoreState(
+            taken,
+            state.current(),
+            state.retainedCurrent(),
+            state.retainedPrevious(),
+            true,
+            taken.id() + 1,
+            null));
+  }
+
   /// Keeps a used turn checkpoint and forgets the older accept history it held for a discard.
   public synchronized void keepTentative() throws IOException {
     if (!state.tentative()) return;
@@ -510,8 +528,10 @@ public final class CheckpointStore {
     if (!state.tentative()) throw new IllegalStateException("There is no tentative checkpoint.");
     requireNoUnfinishedRestore();
     var unused = state.current();
+    var before = state.previous();
     publishState(state.discarded());
     deleteTree(checkpoints.resolve(Long.toString(unused.id())));
+    if (before != null) deleteTree(checkpoints.resolve(Long.toString(before.id())));
   }
 
   /// Accepts the changes since the current checkpoint: takes a checkpoint of the site as it is now

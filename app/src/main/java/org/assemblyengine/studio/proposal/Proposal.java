@@ -172,11 +172,18 @@ public final class Proposal {
         .recover(before -> {
           var store = CheckpointStore.open(root, site, writes);
           var recovered = new Proposal(store.site(), store);
-          recovered.load();
-          recovered.checkpointRolledBack(before);
+          if (recovered.hasGuardedCheckpoint()) recovered.discardGuardedCheckpoint();
+          else {
+            recovered.load();
+            recovered.checkpointRolledBack(before);
+          }
         });
     var store = CheckpointStore.open(root, site, writes);
     var proposal = new Proposal(store.site(), store);
+    if (proposal.hasGuardedCheckpoint()) {
+      if (store.previous().isPresent()) proposal.keepGuardedCheckpoint();
+      else proposal.discardGuardedCheckpoint();
+    }
     proposal.load();
     proposal.publishView();
     return proposal;
@@ -195,7 +202,45 @@ public final class Proposal {
     return solveCheckpointId(store.current().orElseThrow());
   }
 
+  private Path priorSolveState() {
+    return state.resolveSibling("proposal-before-guard.json");
+  }
+
+  private boolean hasGuardedCheckpoint() {
+    return store.isTentative() && Files.isRegularFile(priorSolveState());
+  }
+
+  /// A guard can still fail after the checkpoint is taken. Keep both the previous checkpoint pair
+  /// and the proposal metadata that identifies the exact files its undo restores.
+  public synchronized String checkpointBeforeGuardedSolve() throws IOException {
+    if (open || store.isTentative())
+      throw new IllegalStateException("Decide the open proposal first.");
+    recordOf(decisions).write(priorSolveState());
+    return solveCheckpointId(store.createTentative(Optional.empty()));
+  }
+
+  public synchronized void keepGuardedCheckpoint() throws IOException {
+    if (!hasGuardedCheckpoint()) return;
+    store.keepTentative();
+    Files.deleteIfExists(priorSolveState());
+  }
+
+  private void discardGuardedCheckpoint() throws IOException {
+    var previous = ProposalState.read(priorSolveState());
+    previous.write(state);
+    store.discardTentative();
+    Files.deleteIfExists(priorSolveState());
+    decisions.clear();
+    resumeState(previous);
+    publishView();
+  }
+
   public synchronized void checkpointRolledBack(String before) throws IOException {
+    if (hasGuardedCheckpoint()) {
+      var taken = store.previous().orElseGet(() -> store.current().orElseThrow());
+      if (before.equals(solveCheckpointId(taken))) discardGuardedCheckpoint();
+      return;
+    }
     if (store.previous().map(this::solveCheckpointId).filter(before::equals).isEmpty()) return;
     store.undoAccept();
     acceptedSolve = List.of();
@@ -217,7 +262,8 @@ public final class Proposal {
       offer.destinations().forEach(file -> paths.add(SitePath.slashed(file)));
       offer.data().forEach(file -> data.add(SitePath.slashed(file.to())));
     }
-    store.accept(Optional.empty(), data);
+    if (hasGuardedCheckpoint()) store.acceptTentativeSolve(data);
+    else store.accept(Optional.empty(), data);
     acceptedSolve = List.copyOf(paths);
     manualCheckpoint = true;
     undoable = true;

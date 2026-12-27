@@ -361,6 +361,14 @@ final class SolveAcceptPress {
         return owner.checkpointBeforeSolve();
       }
 
+      public String guardedCheckpoint() throws IOException {
+        return owner.checkpointBeforeGuardedSolve();
+      }
+
+      public void guardedCommitted() throws IOException {
+        owner.keepGuardedCheckpoint();
+      }
+
       public void checkpointRolledBack(String before) throws IOException {
         owner.checkpointRolledBack(before);
       }

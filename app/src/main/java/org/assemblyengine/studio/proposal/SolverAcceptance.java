@@ -67,6 +67,12 @@ public final class SolverAcceptance {
 
     String checkpoint() throws IOException;
 
+    default String guardedCheckpoint() throws IOException {
+      return checkpoint();
+    }
+
+    default void guardedCommitted() throws IOException {}
+
     void checkpointRolledBack(String checkpoint) throws IOException;
 
     /// @param accepted every offer the transaction accepted, in solve order
@@ -445,17 +451,36 @@ public final class SolverAcceptance {
       var offers = List.copyOf(staging.offers);
       staging.stageDesigns();
       var seal = checkConditions(requests, offers, host);
-      var journal = staging.journal(host.checkpoint());
-      byte[] manifest = staging.seal(journal);
-      // Taking the checkpoint and syncing the staged files can outlast the design we checked.
-      Check.RETIRED.require(host.current());
-      recheck(requests, offers, host);
-      if (seal != null) seal.verify(host, List.of());
-      publish(work, journal, manifest, offers, host, progress, seal);
+      var checkpoint = seal == null ? host.checkpoint() : host.guardedCheckpoint();
+      try {
+        finishAcceptance(staging, work, requests, offers, host, progress, seal, checkpoint);
+      } catch (IOException | RuntimeException failed) {
+        if (seal != null && disk.stat(PENDING) == null) host.checkpointRolledBack(checkpoint);
+        throw failed;
+      }
       return offers;
     } finally {
       disk.removeWork(work);
     }
+  }
+
+  private void finishAcceptance(
+      Staging staging,
+      Path work,
+      List<SolverOffer.Request> requests,
+      List<SolverOffer> offers,
+      Host host,
+      Progress progress,
+      GuardSeal seal,
+      String checkpoint)
+      throws IOException {
+    var journal = staging.journal(checkpoint, seal != null);
+    byte[] manifest = staging.seal(journal);
+    // Taking the checkpoint and syncing the staged files can outlast the design we checked.
+    Check.RETIRED.require(host.current());
+    recheck(requests, offers, host);
+    if (seal != null) seal.verify(host, List.of());
+    publish(work, journal, manifest, offers, host, progress, seal);
   }
 
   /// Check once under the same exclusion as the initial file checks and the journal publication.
@@ -492,9 +517,12 @@ public final class SolverAcceptance {
           invocation.equals(host.checkInvocation()) && open.equals(openBuffers(host)));
       var expected = new TreeMap<>(designs.files());
       for (var entry : published) {
-        if (SolverOffer.designPath(entry.path())) expected.put(entry.path(), entry.written());
+        expected.put(entry.path(), entry.written());
       }
       designs.verify(expected);
+      Check.RETIRED.require(host.current());
+      Check.CONFLICT.require(
+          invocation.equals(host.checkInvocation()) && open.equals(openBuffers(host)));
     }
   }
 
@@ -570,6 +598,7 @@ public final class SolverAcceptance {
     progress.durable("committed");
     // Cleanup cannot reverse a durable commit.
     try {
+      if (seal != null) host.guardedCommitted();
       retire();
     } catch (IOException cleanup) {
       System.getLogger(SolverAcceptance.class.getName())
@@ -741,12 +770,13 @@ public final class SolverAcceptance {
       return work.resolve("copy-" + staged++);
     }
 
-    Journal journal(String checkpoint) throws IOException {
+    Journal journal(String checkpoint, boolean guarded) throws IOException {
       var roots =
           offers.stream().map(SolverOffer::store).filter(Objects::nonNull).distinct().toList();
       // Only a transaction that writes design or data files records what it writes, so an
       // ordinary solve leaves the journal it always did.
-      boolean records = offers.stream().anyMatch(o -> !o.edits().isEmpty() || !o.data().isEmpty());
+      boolean records =
+          guarded || offers.stream().anyMatch(o -> !o.edits().isEmpty() || !o.data().isEmpty());
       var recorded = new ArrayList<Original>();
       for (var entry : entries)
         recorded.add(

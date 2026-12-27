@@ -131,6 +131,16 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
   }
 
   @Override
+  public String guardedCheckpoint() throws IOException {
+    return proposal == null ? checkpoint() : proposal.checkpointBeforeGuardedSolve();
+  }
+
+  @Override
+  public void guardedCommitted() throws IOException {
+    if (proposal != null) proposal.keepGuardedCheckpoint();
+  }
+
+  @Override
   public void checkpointRolledBack(String before) throws IOException {
     if (proposal != null) proposal.checkpointRolledBack(before);
   }
@@ -246,6 +256,81 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
     assertTrue(error.getMessage().contains("east.ae"), error.getMessage());
     assertEquals("competing name", Files.readString(site.resolve("east.ae")));
     assertUnchanged();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"synced", "checkpointed"})
+  void aLateRefusalPreservesTheEarlierUndoAcrossReopening(String conflict) throws IOException {
+    var prior = offer("first", "a", false);
+    var next = offer("second", "b", true);
+    var root = temp.resolve("checkpoints");
+    proposal = Proposal.open(root, site);
+    acceptance.accept(prior, this);
+    assertThrows(
+        IOException.class,
+        () ->
+            acceptance.accept(
+                next,
+                this,
+                step -> {
+                  if (step.equals(conflict))
+                    check = CheckSolve.invocation(check.engine(), site, "12", "35");
+                }));
+    assertTrue(proposal.canUndoSolve());
+    var reopened = Proposal.open(root, site);
+    assertTrue(reopened.canUndoSolve());
+    reopened.undoSolve();
+    assertFalse(Files.exists(site.resolve("data/solved/first.answer")));
+    assertFalse(Files.exists(site.resolve("data/solved/second.answer")));
+  }
+
+  @Test
+  void anApprovedGuardReplacesThePreviousUndoOnlyAtCommit() throws IOException {
+    var prior = offer("first", "a", false);
+    var next = offer("second", "b", true);
+    var root = temp.resolve("checkpoints");
+    proposal = Proposal.open(root, site);
+    acceptance.accept(prior, this);
+    acceptance.accept(next, this);
+    var reopened = Proposal.open(root, site);
+    assertTrue(reopened.canUndoSolve());
+    reopened.undoSolve();
+    assertTrue(Files.exists(site.resolve("data/solved/first.answer")));
+    assertFalse(Files.exists(site.resolve("data/solved/second.answer")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "data/stores/test.component/ground",
+        "ae.lock",
+        ".ae/registry/34.json",
+        ".ae/snapshots/12.json",
+        "data/solved/other.answer",
+        ".ae/jobs/evidence"
+      })
+  void aChangedInputAtPublicationRefusesTheWholeReview(String name) throws IOException {
+    var request = offer("first", "a", true);
+    var input =
+        site.resolve(
+            name.equals(".ae/jobs/evidence")
+                ? ".ae/jobs/" + request.job() + "/evidence.json"
+                : name);
+    Files.createDirectories(input.getParent());
+    Files.writeString(input, "before");
+    assertThrows(
+        IOException.class,
+        () ->
+            acceptance.accept(
+                request,
+                this,
+                step -> {
+                  if (step.equals("staged")) Files.writeString(input, "other writer");
+                }));
+    assertEquals("other writer", Files.readString(input));
+    assertEquals(0, accepted);
+    assertFalse(Files.exists(site.resolve("data/solved/first.answer")));
+    assertFalse(Files.exists(site.resolve(SolverAcceptance.PENDING)));
   }
 
   @Test
