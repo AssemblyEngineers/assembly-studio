@@ -34,6 +34,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -272,7 +273,7 @@ class ShellScreenshotTest {
 
   /// Only a window has a docking host, which is what says that a pane was closed.
   @org.junit.jupiter.api.Test
-  void closingThePlanPaneInAWindowLeavesAPlanStillBeingRead(@TempDir Path temporary)
+  void closingThePlanPaneInAWindowStopsAReadThatOpeningItAgainStarts(@TempDir Path temporary)
       throws Exception {
     assumeFalse(GraphicsEnvironment.isHeadless());
     var site = temporary.toRealPath();
@@ -280,6 +281,7 @@ class ShellScreenshotTest {
     var plans = List.of(BoxPlan.of(8, 1, 8).write(site), BoxPlan.of(8, 2, 8).write(site));
     var view = new WorkspaceView[1];
     var frame = new JFrame[1];
+    var chosen = new String[1];
     try {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(Theme.DARK);
@@ -293,12 +295,20 @@ class ShellScreenshotTest {
       edt(() -> {
         view[0].stopWatchingSiteForTest();
         // The plan that is not on show, so choosing it starts a read.
-        var next = plans.get(plans.getFirst().equals(view[0].selectedPlanId()) ? 1 : 0);
-        view[0].selectStoredPlan(next);
-        assertEquals(next, view[0].selectedPlanId());
+        chosen[0] = plans.get(plans.getFirst().equals(view[0].selectedPlanId()) ? 1 : 0);
+        view[0].selectStoredPlan(chosen[0]);
         view[0].dockHost().closePane("plan");
       });
-      edt(() -> assertNull(view[0].selectedPlanId()));
+      // Long enough for a read that goes on to arrive.
+      Thread.sleep(1_000);
+      edt(() -> {
+        assertEquals(chosen[0], view[0].selectedPlanId(), "the choice is kept");
+        assertFalse(PlanTestHooks.readWhole(view[0].planPane(), chosen[0]), "the read stopped");
+        view[0].dockHost().showPane("plan");
+      });
+      SwingTestSignals.awaitState(
+          () -> PlanTestHooks.readWhole(view[0].planPane(), chosen[0]),
+          "the plan, once the pane is open again");
     } finally {
       edt(() -> {
         if (view[0] != null) view[0].dispose();
