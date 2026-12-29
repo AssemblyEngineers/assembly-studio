@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
@@ -109,6 +110,19 @@ class DesignSliceTest {
         1,
         marks.roles() >> org.assemblyengine.studio.schematic.SchematicView.Role.TAKEN.ordinal()
             & 1);
+  }
+
+  @Test
+  void theKindsHeldFollowTheTilesAsTheyArriveAndLeave() {
+    var index = indexOf(List.of(write("a", 0, 1, 0, 2)));
+    assertEquals(Set.of(CellRun.Kind.WRITE), index.kinds());
+    var held = new Run(130, 1, 0, 1, Role.WRITE, List.of("b"), "minecraft:stone", true, false);
+    index.add(
+        new DesignCellsFile(
+            new Span(new Point(128, -512, 0), new Point(191, 511, 63)), List.of(held)));
+    assertEquals(Set.of(CellRun.Kind.WRITE, CellRun.Kind.HELD), index.kinds());
+    index.retain(0, 0, 2);
+    assertEquals(Set.of(CellRun.Kind.WRITE), index.kinds());
   }
 
   /// Serves the design index to the code that reads slices from a source.

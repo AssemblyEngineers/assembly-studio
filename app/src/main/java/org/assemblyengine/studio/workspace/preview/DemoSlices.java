@@ -4,7 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Collectors;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.schematic.Overlaps;
 import org.assemblyengine.studio.serve.Point;
@@ -22,6 +24,7 @@ public final class DemoSlices implements SliceSource {
   private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
   private volatile List<CellRun> runs = List.of();
   private volatile Optional<Extent> extent = Optional.empty();
+  private volatile Set<CellRun.Kind> kinds = Set.of();
 
   /// Replaces the cells with a new reading of the site and tells the listeners.
   public void set(Map<String, List<Run>> cells, Overlaps.Result overlaps) {
@@ -58,6 +61,7 @@ public final class DemoSlices implements SliceSource {
     }
     runs = List.copyOf(next);
     extent = boxOf(runs);
+    kinds = runs.stream().map(CellRun::kind).collect(Collectors.toUnmodifiableSet());
     for (var listener : listeners) listener.run();
   }
 
@@ -95,6 +99,11 @@ public final class DemoSlices implements SliceSource {
       found.add(run);
     }
     return new Slice(found, false);
+  }
+
+  @Override
+  public Set<CellRun.Kind> kinds() {
+    return kinds;
   }
 
   @Override

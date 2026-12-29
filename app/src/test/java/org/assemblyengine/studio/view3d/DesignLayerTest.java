@@ -126,6 +126,7 @@ class DesignLayerTest {
     layer.onChange(heard::incrementAndGet);
     assertTrue(layer.extent().isEmpty(), "nothing is held before the first tiles");
     layer.compile(Optional.of(ONE));
+    assertTrue(layer.kinds().isEmpty());
     layer.ensure(Optional.of(ONE), tiles(0, 0), 0, 0);
     await(() -> layer.idle() && layer.tilesHeld() == 1);
     assertTrue(heard.get() >= 1, "the arrival of cells is reported");
@@ -137,6 +138,7 @@ class DesignLayerTest {
     assertEquals(CellRun.Kind.CONFLICT, conflict.kind());
     assertEquals(List.of("floor", "wall"), conflict.elements());
     assertEquals(2, layer.extent().orElseThrow().maxY());
+    assertEquals(java.util.Set.of(CellRun.Kind.WRITE, CellRun.Kind.CONFLICT), layer.kinds());
 
     int before = heard.get();
     layer.compile(Optional.of(TWO));

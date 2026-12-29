@@ -354,6 +354,13 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
   }
 
   @Override
+  public Set<CellRun.Kind> kinds() {
+    synchronized (lock) {
+      return index.kinds();
+    }
+  }
+
+  @Override
   public Optional<Extent> extent() {
     synchronized (lock) {
       return index.extent();

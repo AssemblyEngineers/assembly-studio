@@ -3,6 +3,7 @@ package org.assemblyengine.studio.view3d;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +52,13 @@ final class DesignIndex {
   private final Map<Long, Column> columns = new HashMap<>();
   // Null until asked for after the columns change.
   private Set<String> names;
+  private Set<CellRun.Kind> kinds;
+
+  // Drops what was worked out from the columns, before they change.
+  private void forget() {
+    names = null;
+    kinds = null;
+  }
 
   private static long key(long tx, long tz) {
     return (tx << 32) ^ (tz & 0xffffffffL);
@@ -68,7 +76,7 @@ final class DesignIndex {
   /// Adds the tiles whose columns the file's region covers whole. A tile already held is kept as it
   /// is: the same compile gives the same cells.
   void add(DesignCellsFile file) {
-    names = null;
+    forget();
     var min = file.region().min();
     var max = file.region().max();
     long txMin = Math.floorDiv(min.x() + TILE - 1, (long) TILE);
@@ -128,14 +136,14 @@ final class DesignIndex {
 
   /// Merges already built columns without clipping or scanning their runs under the caller's lock.
   void mergePrepared(DesignIndex ready) {
-    names = null;
+    forget();
     ready.columns.forEach(columns::putIfAbsent);
   }
 
   /// Drops the tiles farthest from the camera until at most `keep` remain.
   void retain(double cameraX, double cameraZ, int keep) {
     if (columns.size() <= keep) return;
-    names = null;
+    forget();
     var order = new ArrayList<>(columns.values());
     order.sort(
         Comparator.comparingDouble(
@@ -306,5 +314,15 @@ final class DesignIndex {
     for (var column : columns.values()) for (var run : column.runs()) found.addAll(run.elements());
     names = Collections.unmodifiableSet(found);
     return names;
+  }
+
+  /// The kinds of cell among those held, kept as the names are.
+  Set<CellRun.Kind> kinds() {
+    if (kinds != null) return kinds;
+    var found = EnumSet.noneOf(CellRun.Kind.class);
+    for (var column : columns.values())
+      for (var run : column.runs()) found.add(CellRun.of(run).kind());
+    kinds = Collections.unmodifiableSet(found);
+    return kinds;
   }
 }

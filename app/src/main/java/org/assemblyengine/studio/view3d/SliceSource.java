@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /// Where the plan and elevation modes get their cells: one slice at a time, so a site with more
 /// cells than a screen can hold is never copied whole into the view.
@@ -39,6 +40,12 @@ public interface SliceSource {
 
   /// The occupied coordinate nearest the midpoint, with the lower one winning ties.
   int nearest(Plane plane, int midpoint);
+
+  /// The kinds of cell the source has anywhere, so that a view can offer to show a kind the slice
+  /// on show lacks. A source that reads its cells in parts answers for the parts it has read.
+  default Set<CellRun.Kind> kinds() {
+    return Set.of();
+  }
 
   /// True while a replacement reading of the design is outstanding.
   default boolean loading() {
