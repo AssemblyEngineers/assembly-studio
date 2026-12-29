@@ -3,6 +3,7 @@ package org.assemblyengine.studio.diff;
 import javax.swing.text.Segment;
 import org.fife.ui.rsyntaxtextarea.Token;
 import org.fife.ui.rsyntaxtextarea.TokenMakerBase;
+import org.jspecify.annotations.Nullable;
 
 /// The diff's token maker for files with no syntax coloring, which leaves each line as plain text.
 public final class PlainDiffTokenMaker extends DiffTokenMaker {
@@ -17,7 +18,7 @@ public final class PlainDiffTokenMaker extends DiffTokenMaker {
   /// One identifier token for the whole line.
   private static final class Plain extends TokenMakerBase {
     @Override
-    public String[] getLineCommentStartAndEnd(int languageIndex) {
+    public String @Nullable [] getLineCommentStartAndEnd(int languageIndex) {
       return null;
     }
 

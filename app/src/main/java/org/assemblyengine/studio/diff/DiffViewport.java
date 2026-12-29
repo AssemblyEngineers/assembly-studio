@@ -7,6 +7,7 @@ import javax.swing.JViewport;
 import javax.swing.text.BadLocationException;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.ConfigurableCaret;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps a diff's reading position across layout changes. All positions are in the unwrapped text
 /// area's coordinates, which the row header shares.
@@ -15,7 +16,7 @@ final class DiffViewport extends JViewport {
   private final Supplier<Anchor> anchor;
   private final ReadingCaret caret = new ReadingCaret();
   // ScrollPaneLayout has already assigned the new extent when the viewport lays out its view.
-  private Layout laidOut;
+  private @Nullable Layout laidOut;
 
   DiffViewport(RSyntaxTextArea area, Supplier<Anchor> anchor) {
     this.area = area;

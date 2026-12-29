@@ -3,6 +3,7 @@ package org.assemblyengine.studio.diff;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /// Myers' O(ND) difference over two sequences of ids, in linear space.
 ///
@@ -118,7 +119,7 @@ final class Myers {
     }
 
     /// An absolute point on a shortest edit path, or null when the ranges share no element.
-    Point split() {
+    @Nullable Point split() {
       // An odd difference in lengths meets on the forward step, with one extra edit in front.
       boolean odd = delta % 2 != 0;
       for (int d = 0; d < maxD; d++) {
@@ -148,7 +149,7 @@ final class Myers {
         furthest[maxD + 1] = 0;
       }
 
-      Point advance(int d, Frontier opposite, boolean checkOverlap) {
+      @Nullable Point advance(int d, Frontier opposite, boolean checkOverlap) {
         for (int k = -d + startTrim; k <= d - endTrim; k += 2) {
           int index = maxD + k;
           int x = afterEdit(d, k, index);
@@ -180,7 +181,7 @@ final class Myers {
         return x;
       }
 
-      private Point overlap(int k, int x, Frontier opposite) {
+      private @Nullable Point overlap(int k, int x, Frontier opposite) {
         int otherK = delta - k;
         int otherIndex = maxD + otherK;
         if (otherIndex < 0 || otherIndex >= opposite.furthest.length) return null;

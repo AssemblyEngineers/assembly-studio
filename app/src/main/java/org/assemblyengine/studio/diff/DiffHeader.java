@@ -5,6 +5,7 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.util.Objects;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.Icon;
@@ -19,6 +20,7 @@ import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The file summary and change navigation above a comparison.
 final class DiffHeader extends StudioPanel {
@@ -47,9 +49,9 @@ final class DiffHeader extends StudioPanel {
   private final JPanel counts = Ui.row(smallGap);
   private final NavigationButton previous;
   private final NavigationButton next;
-  private Chip status;
-  private String fullStatus;
-  private String compactStatus;
+  private @Nullable Chip status;
+  private String fullStatus = "";
+  private String compactStatus = "";
 
   DiffHeader(String fileName, Runnable movePrevious, Runnable moveNext) {
     super(null);
@@ -74,8 +76,8 @@ final class DiffHeader extends StudioPanel {
     status = chip;
     fullStatus = chip.getText();
     compactStatus = shortStatus;
-    status.getAccessibleContext().setAccessibleName(fullStatus);
-    add(status, 1);
+    chip.getAccessibleContext().setAccessibleName(fullStatus);
+    add(chip, 1);
     counts.removeAll();
     if (added > 0) counts.add(codeLabel("+" + added, "success-text"));
     if (added > 0 && removed > 0) counts.add(Box.createHorizontalStrut(smallGap));
@@ -88,6 +90,11 @@ final class DiffHeader extends StudioPanel {
     position.setText(text);
     previous.button().setEnabled(canGoBack);
     next.button().setEnabled(canGoForward);
+  }
+
+  /// DiffView sets the summary as soon as it has built the header, before anything measures it.
+  private Chip shownStatus() {
+    return Objects.requireNonNull(status);
   }
 
   private static JLabel codeLabel(String text, String color) {
@@ -124,7 +131,7 @@ final class DiffHeader extends StudioPanel {
   private Layout layoutFor(int inner) {
     int minimumPath = Math.min(preferredWidth(path), StudioTheme.px("control-height"));
     String statusText = statusTextFor(inner - minimumPath - gap - countsWithGap());
-    int statusWidth = textWidth(status, statusText);
+    int statusWidth = textWidth(shownStatus(), statusText);
     var summary = summaryRows(inner, minimumPath, statusWidth);
     int positionWidth = preferredWidth(position) + gap;
     int navigationWidth = positionWidth + previous.textWidth() + smallGap + next.textWidth();
@@ -138,8 +145,8 @@ final class DiffHeader extends StudioPanel {
 
   /// The path identifies the file, so the state can omit its noun when that saves a reading row.
   private String statusTextFor(int available) {
-    if (textWidth(status, fullStatus) > available
-        && textWidth(status, compactStatus) <= available) {
+    if (textWidth(shownStatus(), fullStatus) > available
+        && textWidth(shownStatus(), compactStatus) <= available) {
       return compactStatus;
     }
     return fullStatus;
@@ -151,7 +158,7 @@ final class DiffHeader extends StudioPanel {
 
   /// Each of these groups can have a row of its own, so only the widest sets the width floor.
   private int minimumInnerWidth() {
-    int summaryWidth = Math.max(textWidth(status, fullStatus), preferredWidth(counts));
+    int summaryWidth = Math.max(textWidth(shownStatus(), fullStatus), preferredWidth(counts));
     int navigationWidth = Math.max(preferredWidth(position), compactButtonsWidth());
     return Math.max(summaryWidth, navigationWidth);
   }
@@ -202,13 +209,14 @@ final class DiffHeader extends StudioPanel {
   }
 
   private void showStatus(String text) {
+    var status = shownStatus();
     if (text.equals(status.getText())) return;
     status.setText(text);
     status.setToolTipText(text.equals(fullStatus) ? null : fullStatus);
   }
 
   private void layoutSummary(SummaryRows rows, int left, int inner) {
-    int statusWidth = preferredWidth(status);
+    int statusWidth = preferredWidth(shownStatus());
     int pathRoom = inner;
     if (rows.statusRow == 0) pathRoom -= gap + statusWidth;
     if (rows.countsRow == 0) pathRoom -= countsWithGap();
@@ -216,7 +224,7 @@ final class DiffHeader extends StudioPanel {
     int statusLeft = rows.statusRow == 0 ? left + pathWidth + gap : left;
     int countsLeft = rows.countsRow == rows.statusRow ? statusLeft + statusWidth + gap : left;
     place(path, left, 0, pathWidth);
-    place(status, statusLeft, rows.statusRow, statusWidth);
+    place(shownStatus(), statusLeft, rows.statusRow, statusWidth);
     place(counts, countsLeft, rows.countsRow, preferredWidth(counts));
   }
 
@@ -261,7 +269,7 @@ final class DiffHeader extends StudioPanel {
       return DiffHeader.textWidth(button, text);
     }
 
-    void present(Icon icon) {
+    void present(@Nullable Icon icon) {
       if (button.getIcon() == icon) return;
       button.setText(icon == null ? text : null);
       button.setIcon(icon);

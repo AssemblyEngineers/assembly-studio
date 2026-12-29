@@ -6,11 +6,13 @@ import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.util.Objects;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.jspecify.annotations.Nullable;
 
 /// The strip left of a diff's text: the line number in each version, a + or - sign for a changed
 /// line, and a bar beside the change the reader is on.
@@ -34,7 +36,7 @@ final class DiffGutter extends JComponent {
   /// @param kind whether a row is shared, added or removed; null for a fold or a note
   /// @param beforeNumber the row's line number in the old text, or 0
   /// @param afterNumber the row's line number in the new text, or 0
-  record Entry(Type type, TextDiff.Kind kind, int beforeNumber, int afterNumber) {}
+  record Entry(Type type, TextDiff.@Nullable Kind kind, int beforeNumber, int afterNumber) {}
 
   private static final int BAR_WIDTH = 3;
 
@@ -135,12 +137,13 @@ final class DiffGutter extends JComponent {
     g2.dispose();
   }
 
-  private static Color ground(Entry entry) {
+  private static @Nullable Color ground(Entry entry) {
     return switch (entry.type()) {
       case FOLD -> StudioTheme.color("surface-header");
       case NOTE -> null;
       case ROW ->
-          switch (entry.kind()) {
+          // A row always has a kind.
+          switch (Objects.requireNonNull(entry.kind())) {
             case ADDED -> StudioTheme.color("diff-added-bg");
             case REMOVED -> StudioTheme.color("diff-removed-bg");
             case CONTEXT -> null;

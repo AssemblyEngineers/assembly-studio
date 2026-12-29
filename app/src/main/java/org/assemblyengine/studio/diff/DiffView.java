@@ -40,6 +40,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.fife.ui.rsyntaxtextarea.AbstractTokenMakerFactory;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.TokenMakerFactory;
+import org.jspecify.annotations.Nullable;
 
 /// A unified diff of one file: what its text was and what it is now.
 ///
@@ -140,7 +141,7 @@ public final class DiffView extends StudioPanel {
   /// @param before the file's text before, or null if the file did not exist
   /// @param after the file's text after, or null if the file no longer exists
   /// @throws IllegalArgumentException if both texts are null
-  public DiffView(String fileName, String before, String after) {
+  public DiffView(String fileName, @Nullable String before, @Nullable String after) {
     super(new BorderLayout());
     this.fileName = fileName;
     this.designFile = fileName.endsWith(AE_EXTENSION);
@@ -222,7 +223,7 @@ public final class DiffView extends StudioPanel {
   /// Shows a different pair of texts for the same file, with every fold closed again.
   ///
   /// @throws IllegalArgumentException if both texts are null
-  public void setTexts(String before, String after) {
+  public void setTexts(@Nullable String before, @Nullable String after) {
     if (before == null && after == null) {
       throw new IllegalArgumentException("a diff needs a text before or after");
     }
@@ -366,7 +367,7 @@ public final class DiffView extends StudioPanel {
   }
 
   /// The view that has keyboard focus, or null when focus is not in a diff.
-  public static DiffView focused() {
+  public static @Nullable DiffView focused() {
     var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
     return owner == null
         ? null
@@ -635,7 +636,7 @@ public final class DiffView extends StudioPanel {
     return StudioTheme.color(token);
   }
 
-  private DiffViewport.Anchor readingAnchor() {
+  private DiffViewport.@Nullable Anchor readingAnchor() {
     int line = position();
     if (line < 0) {
       return null;
