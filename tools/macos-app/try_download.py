@@ -48,9 +48,11 @@ notarized() {
 }
 notarized --type open --context context:primary-signature studio.dmg
 open studio.dmg > /tmp/open.log 2>&1 &
-for i in {1..40}; do [ -d "/Volumes/Assembly Studio" ] && break; sleep 1; done
-[ -d "/Volumes/Assembly Studio" ] || { echo "macOS did not open the disk image."; cat /tmp/open.log; exit 1; }
-cp -R "/Volumes/Assembly Studio/Assembly Studio.app" /Applications/
+# The folder is there a moment before the image is mounted on it, so this looks for the app.
+image="/Volumes/Assembly Studio/Assembly Studio.app"
+for i in {1..40}; do [ -d "$image" ] && break; sleep 1; done
+[ -d "$image" ] || { echo "macOS did not open the disk image."; cat /tmp/open.log; exit 1; }
+cp -R "$image" /Applications/
 notarized --type execute "$app"
 "$app/Contents/app/engine/ae" --version
 """
