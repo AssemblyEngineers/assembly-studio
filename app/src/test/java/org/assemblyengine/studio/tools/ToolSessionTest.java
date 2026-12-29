@@ -1287,6 +1287,47 @@ class ToolSessionTest {
     });
   }
 
+  @ParameterizedTest(name = "Generation changes: {0}, host reports it before refusal: {1}")
+  @CsvSource({"true, true", "true, false", "false, true"})
+  void aRefusedEditorApplyRechecksPreviewSupportBeforeReopening(
+      boolean generationChanges, boolean hostReports) throws Exception {
+    edt(() -> {
+      beginSequence();
+      session.addCell(POINT);
+      session.addCell(POINT);
+      session.choosePointHeight(1, POINT.y());
+      host.hold = true;
+      session.commit();
+      channel.reply("ae/tool/gesture", preview(session.session(), POINT));
+      channel.reply("ae/tool/commit", COMMITTED);
+      if (generationChanges) channel.generation++;
+      if (hostReports) session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+      host.completion.accept("Edit refused by workspace.");
+
+      session.retry();
+      assertEquals(1, channel.count("ae/tool/list"));
+      if (!hostReports) session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+      channel.reply("ae/tool/list", sequenceDeclaration(false));
+      assertEquals(1, channel.count("ae/tool/begin"));
+      assertEquals(1, channel.count(PREVIEW_SEQUENCE));
+      assertEquals(1, channel.count("ae/tool/gesture"));
+      assertEquals(1, channel.count("ae/tool/commit"));
+      assertNull(session.session());
+      assertTrue(session.canRetry());
+      assertTrue(session.drawingError().contains("explicit heights"));
+      assertEquals(List.of(POINT, POINT), session.drawing());
+
+      channel.reply(PREVIEW_SEQUENCE, preview("Old connection"));
+      session.retry();
+      channel.reply("ae/tool/list", sequenceDeclaration(true));
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals(
+          List.of(1L),
+          Json.object(channel.pending(PREVIEW_SEQUENCE).params().get("gesture"))
+              .get("explicitHeights"));
+    });
+  }
+
   @Test
   void aDrawingFinishListenerCanStartOnTheReplacementWithTheOldContextStillAvailable()
       throws Exception {

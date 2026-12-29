@@ -116,7 +116,7 @@ public final class ToolSession implements AutoCloseable {
   private final SequencePreviews previews =
       new SequencePreviews(this::ownsWorker, this::changed, this::previewFailed);
   private Point tentativePoint;
-  private long declarationLifetime;
+  private boolean verifyDeclarationOnReopen;
   // A drawing the host writes, or null for a worker tool or none.
   private @Nullable HostDrawing hostDrawing;
   private @Nullable Reopen reopen;
@@ -960,8 +960,7 @@ public final class ToolSession implements AutoCloseable {
   /// capability that lets us send its explicit height choices.
   private CompletableFuture<ToolClient.Session> openDraft(long owner, ToolClient client) {
     var opening = Objects.requireNonNull(reopen);
-    if (!previewsSequence() || declarationLifetime == link.lifetime())
-      return opening.open(owner, client);
+    if (!previewsSequence() || !verifyDeclarationOnReopen) return opening.open(owner, client);
     return client
         .list()
         .thenComposeAsync(
@@ -972,7 +971,7 @@ public final class ToolSession implements AutoCloseable {
                 throw new ReopenRefused(
                     "The drawing tool changed on this connection. Your draft is still here. "
                         + "Retry with a tool that supports sequence previews and explicit heights.");
-              declarationLifetime = link.lifetime();
+              verifyDeclarationOnReopen = false;
               return opening.open(owner, client);
             },
             ToolSession::onEdt);
@@ -1351,7 +1350,7 @@ public final class ToolSession implements AutoCloseable {
   private long start(ToolClient.ToolInfo info, String file, String text, boolean existing) {
     long owner = ++ownership;
     link.rebind(channel.generation());
-    declarationLifetime = link.lifetime();
+    verifyDeclarationOnReopen = false;
     hostDrawing = null;
     tool = info;
     bound = existing;
@@ -2171,7 +2170,8 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private void keepDisconnectedDraft(@Nullable String refusal) {
-    // A retry reopens the drawing on the connection there is now.
+    // A refused editor handoff can discover the replacement before the host reports it.
+    verifyDeclarationOnReopen = true;
     link.rebind(channel.generation());
     keepDraft(DRAFT_KEPT, refusal);
   }
