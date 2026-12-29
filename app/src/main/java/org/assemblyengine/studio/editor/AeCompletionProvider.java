@@ -15,6 +15,7 @@ import org.assemblyengine.studio.ui.Html;
 import org.fife.ui.autocomplete.BasicCompletion;
 import org.fife.ui.autocomplete.Completion;
 import org.fife.ui.autocomplete.DefaultCompletionProvider;
+import org.jspecify.annotations.Nullable;
 
 /// Completion from the language server.
 ///
@@ -24,7 +25,7 @@ import org.fife.ui.autocomplete.DefaultCompletionProvider;
 final class AeCompletionProvider extends DefaultCompletionProvider {
   private final LanguageServer lsp;
   private final Path file;
-  private LanguageServer.Completions supplied;
+  private LanguageServer.@Nullable Completions supplied;
 
   AeCompletionProvider(LanguageServer lsp, Path file) {
     this.lsp = lsp;

@@ -300,7 +300,7 @@ public interface LanguageServer extends AutoCloseable {
     }
 
     /// Uses the repair range only in the same source text it was checked against.
-    public SourceRange displayRange(String text) {
+    public SourceRange displayRange(@Nullable String text) {
       return repairLocation != null && repairLocation.matches(text)
           ? repairLocation.range()
           : primaryRange();

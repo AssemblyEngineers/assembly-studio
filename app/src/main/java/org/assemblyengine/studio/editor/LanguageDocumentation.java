@@ -2,10 +2,11 @@ package org.assemblyengine.studio.editor;
 
 import java.util.Map;
 import org.assemblyengine.studio.ui.Markdown;
+import org.jspecify.annotations.Nullable;
 
 /// The contents of an Engine hover. Plain text has no markup, even when it contains backticks.
 record LanguageDocumentation(String text, boolean markdown) {
-  static LanguageDocumentation read(Object reply) {
+  static @Nullable LanguageDocumentation read(@Nullable Object reply) {
     if (!(reply instanceof Map<?, ?> hover)) return null;
     Object contents = hover.get("contents");
     if (contents instanceof Map<?, ?> markup) {
@@ -14,7 +15,7 @@ record LanguageDocumentation(String text, boolean markdown) {
     return read(contents, false);
   }
 
-  private static LanguageDocumentation read(Object value, boolean markdown) {
+  private static @Nullable LanguageDocumentation read(@Nullable Object value, boolean markdown) {
     return value instanceof String text && !text.isBlank()
         ? new LanguageDocumentation(text, markdown)
         : null;

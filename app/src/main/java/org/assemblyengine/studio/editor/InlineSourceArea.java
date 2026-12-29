@@ -18,6 +18,7 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.Rectangle2D;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import javax.accessibility.Accessible;
@@ -57,6 +58,7 @@ import org.fife.ui.rtextarea.RTextArea;
 import org.fife.ui.rtextarea.RTextAreaUI;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.fife.ui.rtextarea.RUndoManager;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps a single component between two source lines without inserting text or splitting the
 /// buffer.
@@ -81,16 +83,16 @@ class InlineSourceArea extends OffscreenTextArea {
   private Map<Integer, FindingMark> findingMarks = Map.of();
   private int selectedFirst = -1;
   private int selectedLast = -1;
-  private List<JLabel> accessibleMarks;
-  private JComponent card;
+  private @Nullable List<JLabel> accessibleMarks;
+  private @Nullable JComponent card;
   // The card is pinned to the visible left edge. Layout alone placed it only when something else
   // relaid the editor, so a horizontal scroll moved it one way and left it behind the other way.
   private final ChangeListener viewMoved = event -> pinCard();
-  private JViewport scrolledBy;
-  private Position anchor;
+  private @Nullable JViewport scrolledBy;
+  private @Nullable Position anchor;
   private int cardHeight;
   private Runnable layoutChanged = () -> {};
-  private BiFunction<Integer, Point, JPopupMenu> contextMenu;
+  private @Nullable BiFunction<Integer, Point, JPopupMenu> contextMenu;
   private boolean locked;
   private BiPredicate<Boolean, Runnable> deferredHistory = (redo, step) -> false;
 
@@ -105,7 +107,7 @@ class InlineSourceArea extends OffscreenTextArea {
     super.setEditable(editable && !locked);
   }
 
-  FindingMark findingMarkAt(int line) {
+  @Nullable FindingMark findingMarkAt(int line) {
     return findingMarks.get(line);
   }
 
@@ -113,7 +115,7 @@ class InlineSourceArea extends OffscreenTextArea {
     this.contextMenu = contextMenu;
   }
 
-  JPopupMenu prepareContextMenu(Point point) {
+  @Nullable JPopupMenu prepareContextMenu(Point point) {
     int offset = viewToModel2D(point);
     if (offset < 0 || contextMenu == null) return null;
     int character = characterAt(point);
@@ -396,7 +398,7 @@ class InlineSourceArea extends OffscreenTextArea {
     }
 
     @Override
-    public Accessible getAccessibleChild(int index) {
+    public @Nullable Accessible getAccessibleChild(int index) {
       int children = super.getAccessibleChildrenCount();
       if (index < children) return super.getAccessibleChild(index);
       int marker = index - children;
@@ -474,7 +476,7 @@ class InlineSourceArea extends OffscreenTextArea {
         : "<html>" + org.assemblyengine.studio.ui.Html.escape(mark.description()) + "</html>";
   }
 
-  private FindingMark titleAt(Point point) {
+  private @Nullable FindingMark titleAt(Point point) {
     if (findingMarks.isEmpty()) return null;
     int line = lineAt(point.y);
     var mark = findingMarks.get(line);
@@ -483,7 +485,7 @@ class InlineSourceArea extends OffscreenTextArea {
     return bounds != null && bounds.contains(point) ? mark : null;
   }
 
-  private Rectangle titleBounds(int line, FindingMark mark, FontMetrics metrics) {
+  private @Nullable Rectangle titleBounds(int line, FindingMark mark, FontMetrics metrics) {
     try {
       int end = Math.min(getDocument().getLength(), getLineEndOffset(line) - 1);
       var caret = modelToView2D(end);
@@ -561,6 +563,8 @@ class InlineSourceArea extends OffscreenTextArea {
   }
 
   private int gapLine() {
+    // Only asked while a card shows, and the card and its anchor are set and cleared together.
+    var anchor = Objects.requireNonNull(this.anchor);
     return getDocument().getDefaultRootElement().getElementIndex(anchor.getOffset());
   }
 
@@ -648,7 +652,7 @@ class InlineSourceArea extends OffscreenTextArea {
     }
 
     @Override
-    public Shape modelToView(int pos, Shape allocation, Position.Bias bias)
+    public @Nullable Shape modelToView(int pos, Shape allocation, Position.Bias bias)
         throws BadLocationException {
       var shape = super.modelToView(pos, allocation, bias);
       if (shape == null) return null;
@@ -1005,7 +1009,7 @@ class InlineSourceArea extends OffscreenTextArea {
       return mark == null ? super.getToolTipText(event) : mark.description();
     }
 
-    private FindingMark markAt(int y) {
+    private @Nullable FindingMark markAt(int y) {
       int line = area.lineAt(y);
       var mark = area.findingMarks.get(line);
       if (mark == null) return null;
@@ -1021,7 +1025,7 @@ class InlineSourceArea extends OffscreenTextArea {
       }
     }
 
-    private Icon iconAt(int line) {
+    private @Nullable Icon iconAt(int line) {
       var mark = area.findingMarks.get(line);
       if (mark != null) return mark.icon();
       try {

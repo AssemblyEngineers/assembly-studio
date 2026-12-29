@@ -4,6 +4,7 @@ import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic.SourceRange;
+import org.jspecify.annotations.Nullable;
 
 /// A related range checked against the same source as the finding. The text is kept privately so a
 /// disk finding can be used after opening its file, provided the editor receives those bytes.
@@ -25,7 +26,7 @@ public final class RepairLocation {
     return checkedText.length();
   }
 
-  public boolean matches(String text) {
+  public boolean matches(@Nullable String text) {
     return checkedText.equals(text);
   }
 

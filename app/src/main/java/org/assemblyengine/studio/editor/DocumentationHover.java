@@ -32,6 +32,7 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.Document;
 import org.assemblyengine.studio.editor.AeEditor.HoverRequest;
 import org.fife.ui.rsyntaxtextarea.Token;
+import org.jspecify.annotations.Nullable;
 
 /// Owns one documentation interaction on the event thread, from the first request to dismissal.
 /// Incidental pointer movement can replace a preview, but cannot take over a details command.
@@ -43,7 +44,7 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
 
   @FunctionalInterface
   interface Presentation {
-    Runnable show(
+    @Nullable Runnable show(
         LanguageDocumentation content, Rectangle anchor, Mode mode, BooleanSupplier dismiss);
   }
 
@@ -77,11 +78,11 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
         }
       };
 
-  private IntFunction<HoverRequest> request;
-  private HoverRequest pending;
-  private MouseEvent pointer;
-  private Mode mode;
-  private VisiblePopup visible;
+  private @Nullable IntFunction<@Nullable HoverRequest> request;
+  private @Nullable HoverRequest pending;
+  private @Nullable MouseEvent pointer;
+  private @Nullable Mode mode;
+  private @Nullable VisiblePopup visible;
   private Rectangle view;
   private boolean watching;
   private boolean disposed;
@@ -118,7 +119,7 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
     viewport.addChangeListener(viewportChanged);
   }
 
-  void requests(IntFunction<CompletableFuture<Object>> request) {
+  void requests(@Nullable IntFunction<@Nullable CompletableFuture<Object>> request) {
     guardedRequests(
         request == null
             ? null
@@ -128,7 +129,7 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
             });
   }
 
-  void guardedRequests(IntFunction<HoverRequest> request) {
+  void guardedRequests(@Nullable IntFunction<@Nullable HoverRequest> request) {
     this.request = request;
   }
 
@@ -163,7 +164,7 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
     }
   }
 
-  void askDetails(int offset, Supplier<HoverRequest> request) {
+  void askDetails(int offset, @Nullable Supplier<@Nullable HoverRequest> request) {
     // A scroll to reveal the command's caret belongs before the request, which scrolling cancels.
     if (area.isShowing()) {
       var caret = caretBounds(offset);
@@ -176,11 +177,12 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
     present(reply, pointBounds(point), Mode.DETAILS);
   }
 
-  private HoverRequest query(int offset) {
+  private @Nullable HoverRequest query(int offset) {
     return request == null ? null : request.apply(offset);
   }
 
-  private void ask(Mode mode, Supplier<Rectangle> anchor, Supplier<HoverRequest> query) {
+  private void ask(
+      Mode mode, Supplier<@Nullable Rectangle> anchor, Supplier<@Nullable HoverRequest> query) {
     dismiss();
     if (disposed) return;
     var document = area.getDocument();
@@ -205,7 +207,7 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
             }));
   }
 
-  private void present(Object value, Rectangle anchor, Mode mode) {
+  private void present(@Nullable Object value, @Nullable Rectangle anchor, Mode mode) {
     dismiss();
     if (disposed || anchor == null || menuOpen()) return;
     var content = LanguageDocumentation.read(value);
@@ -220,7 +222,7 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
   }
 
   private final class VisiblePopup {
-    private Runnable hide;
+    private @Nullable Runnable hide;
 
     boolean dismissIfCurrent() {
       // A close signal queued by a replaced popup must not close or take focus from its successor.
@@ -234,7 +236,7 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
     }
   }
 
-  private Rectangle caretBounds(int offset) {
+  private @Nullable Rectangle caretBounds(int offset) {
     try {
       var shape = area.modelToView2D(offset);
       if (shape == null) return null;

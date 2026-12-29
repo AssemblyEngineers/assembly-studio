@@ -7,6 +7,7 @@ import java.awt.Point;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
@@ -38,6 +39,7 @@ import org.fife.ui.rsyntaxtextarea.parser.DefaultParserNotice;
 import org.fife.ui.rsyntaxtextarea.parser.ParseResult;
 import org.fife.ui.rsyntaxtextarea.parser.ParserNotice;
 import org.fife.ui.rtextarea.RTextScrollPane;
+import org.jspecify.annotations.Nullable;
 
 /// An `.ae` editor on one file.
 ///
@@ -57,16 +59,16 @@ public final class AeEditor {
   }
 
   private final Path file;
-  private final LanguageServer lsp;
+  private final @Nullable LanguageServer lsp;
   private final InlineSourceArea area;
   private final EditorScrollPane scroll;
-  private final DocumentationHover documentation;
+  private final @Nullable DocumentationHover documentation;
   private final java.util.BitSet errorLines = new java.util.BitSet();
   private final String diskText;
   private final Runnable removeThemeListener;
-  private AutoCompletion completion;
-  private AeCompletionProvider completionProvider;
-  private ServerParser parser;
+  private @Nullable AutoCompletion completion;
+  private @Nullable AeCompletionProvider completionProvider;
+  private @Nullable ServerParser parser;
   // Whether the server is to hold the buffer of an editor built to work with one.
   private boolean served = true;
 
@@ -85,7 +87,7 @@ public final class AeEditor {
     return new AeEditor(file, diskText, null, false);
   }
 
-  private AeEditor(Path file, String diskText, LanguageServer lsp, boolean designFile) {
+  private AeEditor(Path file, String diskText, @Nullable LanguageServer lsp, boolean designFile) {
     this.file = file;
     this.lsp = lsp;
     this.diskText = diskText;
@@ -99,7 +101,7 @@ public final class AeEditor {
     scroll.setBorder(BorderFactory.createEmptyBorder());
     documentation =
         designFile
-            ? new DocumentationHover(area, scroll.getViewport(), lsp::connectionGeneration)
+            ? new DocumentationHover(area, scroll.getViewport(), server()::connectionGeneration)
             : null;
     if (designFile) installDesignTools();
 
@@ -125,11 +127,11 @@ public final class AeEditor {
     area.setSyntaxEditingStyle(taken ? AeTokenMaker.STYLE : SyntaxConstants.SYNTAX_STYLE_NONE);
     area.getAccessibleContext().setAccessibleName(kind(file, taken) + file);
     scroll.setIconRowHeaderEnabled(taken);
-    completion.setAutoCompleteEnabled(taken);
+    completion().setAutoCompleteEnabled(taken);
     if (taken) area.addParser(parser);
     else {
       documentation.dismiss();
-      completion.hideChildWindows();
+      completion().hideChildWindows();
       hideCard();
       findingMarks(Map.of());
       area.removeParser(parser);
@@ -145,10 +147,21 @@ public final class AeEditor {
     return file.toString().endsWith(".aekit") ? "Kit file " : "Design file ";
   }
 
+  // A design file has its server and its completion popup from the constructor on. Plain text has
+  // neither, and nothing asks it for them.
+  private LanguageServer server() {
+    return Objects.requireNonNull(lsp);
+  }
+
+  private AutoCompletion completion() {
+    return Objects.requireNonNull(completion);
+  }
+
   private void installDesignTools() {
     installCompletion();
     // The popup only measures its anchor on opening. Reopen without completing a single choice.
     area.onGapChanged(() -> {
+      var completion = completion();
       if (completion.isPopupVisible()) {
         completion.hideChildWindows();
         boolean insert = completion.getAutoCompleteSingleChoices();
@@ -178,7 +191,7 @@ public final class AeEditor {
   }
 
   /// An active input method draft makes this tab's linked Redo unavailable to the workspace.
-  public Object linkedEdit(boolean redo) {
+  public @Nullable Object linkedEdit(boolean redo) {
     return area.linkedUndo().linkedEdit(redo);
   }
 
@@ -234,7 +247,7 @@ public final class AeEditor {
     area.linkedUndo().discardRedoAfter(step, count);
   }
 
-  public String historyName(boolean redo) {
+  public @Nullable String historyName(boolean redo) {
     return area.linkedUndo().name(redo);
   }
 
@@ -302,8 +315,8 @@ public final class AeEditor {
     });
   }
 
-  public void hoverRequests(IntFunction<CompletableFuture<Object>> request) {
-    documentation.requests(request);
+  public void hoverRequests(IntFunction<@Nullable CompletableFuture<Object>> request) {
+    Objects.requireNonNull(documentation).requests(request);
   }
 
   /// The guard is checked when the reply is about to be shown, on the event thread.
@@ -311,12 +324,12 @@ public final class AeEditor {
 
   /// Takes what answers a hover. An editor built as plain text has none. One built for the server
   /// keeps it while the server does not hold its buffer, and is then given no request to make.
-  public void guardedHoverRequests(IntFunction<HoverRequest> request) {
+  public void guardedHoverRequests(@Nullable IntFunction<@Nullable HoverRequest> request) {
     if (documentation == null) return;
     documentation.guardedRequests(
         request == null
             ? null
-            : offset -> completion.isPopupVisible() ? null : request.apply(offset));
+            : offset -> completion().isPopupVisible() ? null : request.apply(offset));
   }
 
   public void showDocumentation(int offset) {
@@ -324,14 +337,14 @@ public final class AeEditor {
   }
 
   /// Reads help at the command's captured source position.
-  public void showDocumentation(int offset, Supplier<HoverRequest> request) {
-    completion.hideChildWindows();
-    documentation.askDetails(offset, request);
+  public void showDocumentation(int offset, @Nullable Supplier<@Nullable HoverRequest> request) {
+    completion().hideChildWindows();
+    Objects.requireNonNull(documentation).askDetails(offset, request);
   }
 
   public void showDocumentation(Object reply, Point point) {
-    completion.hideChildWindows();
-    documentation.showDetails(reply, point);
+    completion().hideChildWindows();
+    Objects.requireNonNull(documentation).showDetails(reply, point);
   }
 
   public static boolean hasDocumentation(Object reply) {
@@ -402,7 +415,7 @@ public final class AeEditor {
     removeThemeListener.run();
     if (documentation != null) {
       documentation.dispose();
-      completion.uninstall();
+      completion().uninstall();
       area.removeParser(parser);
     }
   }
@@ -429,45 +442,48 @@ public final class AeEditor {
   }
 
   private void installCompletion() {
-    completionProvider = new AeCompletionProvider(lsp, file);
-    completion = new AutoCompletion(completionProvider);
+    var provider = new AeCompletionProvider(server(), file);
+    var completion = new AutoCompletion(provider);
+    completionProvider = provider;
+    this.completion = completion;
     completion.setDescWindowVisibility(DescWindowVisibility.ALWAYS);
     completion.setAutoActivationEnabled(true);
     completion.setAutoActivationDelay(COMPLETION_DELAY_MILLIS);
     completion.setListCellRenderer(new AeCompletionProvider.Renderer());
     completion.addAutoCompletionListener(event -> {
-      if (event.getEventType() == AutoCompletionEvent.Type.POPUP_SHOWN) documentation.dismiss();
+      if (event.getEventType() == AutoCompletionEvent.Type.POPUP_SHOWN)
+        Objects.requireNonNull(documentation).dismiss();
     });
     completion.install(area);
-    area.addCaretListener(event -> completionProvider.invalidate());
+    area.addCaretListener(event -> provider.invalidate());
     area.getDocument()
         .addDocumentListener(
             new javax.swing.event.DocumentListener() {
               public void insertUpdate(javax.swing.event.DocumentEvent event) {
-                completionProvider.invalidate();
+                provider.invalidate();
               }
 
               public void removeUpdate(javax.swing.event.DocumentEvent event) {
-                completionProvider.invalidate();
+                provider.invalidate();
               }
 
               public void changedUpdate(javax.swing.event.DocumentEvent event) {
-                completionProvider.invalidate();
+                provider.invalidate();
               }
             });
   }
 
   public void setAutomaticCompletion(boolean enabled) {
-    completion.setAutoActivationEnabled(enabled);
+    completion().setAutoActivationEnabled(enabled);
   }
 
-  AeCompletionProvider completionProviderForTest() {
+  @Nullable AeCompletionProvider completionProviderForTest() {
     return completionProvider;
   }
 
   public void showCompletions(LanguageServer.Completions result) {
-    completionProvider.supplied(result);
-    completion.doCompletion();
+    Objects.requireNonNull(completionProvider).supplied(result);
+    completion().doCompletion();
   }
 
   /// Applies the current theme's colors and the server's current diagnostics.
@@ -483,8 +499,8 @@ public final class AeEditor {
     gutter.removeAllTrackingIcons();
     var marked = new java.util.BitSet();
     errorLines.clear();
-    var elements = lsp.elements();
-    var diagnostics = lsp.diagnostics();
+    var elements = server().elements();
+    var diagnostics = server().diagnostics();
     var text = repairText(diagnostics);
     for (var diagnostic : diagnostics) {
       if (!org.assemblyengine.studio.lsp.SolveStanding.sourceError(diagnostic)
@@ -629,7 +645,7 @@ public final class AeEditor {
     return diagnostic.file().equals(file.toString());
   }
 
-  private String repairText(List<Diagnostic> diagnostics) {
+  private @Nullable String repairText(List<Diagnostic> diagnostics) {
     int length = area.getDocument().getLength();
     for (var diagnostic : diagnostics) {
       var repair = diagnostic.repairLocation();
@@ -690,7 +706,7 @@ public final class AeEditor {
     public ParseResult parse(RSyntaxDocument doc, String style) {
       var result = new DefaultParseResult(this);
       var root = doc.getDefaultRootElement();
-      var diagnostics = lsp.diagnostics();
+      var diagnostics = server().diagnostics();
       var text = repairText(diagnostics);
 
       for (var diagnostic : diagnostics) {
@@ -718,7 +734,7 @@ public final class AeEditor {
           new DefaultParserNotice(this, HoverCard.headline(diagnostic), line, offset, length);
       notice.setLevel(diagnostic.error() ? ParserNotice.Level.ERROR : ParserNotice.Level.WARNING);
       notice.setColor(StudioTheme.color(diagnostic.error() ? "danger-text" : "warning-text"));
-      notice.setToolTipText(HoverCard.html(diagnostic, lsp.catalog(diagnostic.code()), file));
+      notice.setToolTipText(HoverCard.html(diagnostic, server().catalog(diagnostic.code()), file));
       return notice;
     }
   }

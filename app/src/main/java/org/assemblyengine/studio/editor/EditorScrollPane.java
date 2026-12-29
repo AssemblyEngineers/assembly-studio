@@ -5,6 +5,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.HierarchyListener;
+import java.util.Objects;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.event.CaretListener;
@@ -14,6 +15,7 @@ import javax.swing.text.DefaultCaret;
 import javax.swing.text.Document;
 import javax.swing.text.Position;
 import org.fife.ui.rtextarea.RTextScrollPane;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps a visible caret row in view when the editor loses space.
 final class EditorScrollPane extends RTextScrollPane {
@@ -36,9 +38,9 @@ final class EditorScrollPane extends RTextScrollPane {
   private static final class SourceViewport extends JViewport {
     private final CaretListener caretMoved = event -> caretBeforeResize = null;
     private final HierarchyListener showingChanged = this::showingChanged;
-    private InlineSourceArea area;
-    private Dimension laidOutExtent;
-    private CaretAnchor caretBeforeResize;
+    private @Nullable InlineSourceArea area;
+    private @Nullable Dimension laidOutExtent;
+    private @Nullable CaretAnchor caretBeforeResize;
 
     void watch(InlineSourceArea source) {
       area = source;
@@ -97,9 +99,10 @@ final class EditorScrollPane extends RTextScrollPane {
       }
     }
 
-    private CaretAnchor visibleCaret() {
+    private @Nullable CaretAnchor visibleCaret() {
       if (!showingSource()) return null;
       var visible = getViewRect();
+      var area = shown();
       var caret = area.getCaret();
       var row = caretRow(caret);
       return row != null && visible.contains(row)
@@ -115,10 +118,16 @@ final class EditorScrollPane extends RTextScrollPane {
       // origin, so distinguish that adjustment from a scroll made before it starts.
       boolean sameOrigin = anchor != null && anchor.origin().equals(getViewPosition());
       super.doLayout();
-      laidOutExtent = showingSource() ? getExtentSize() : null;
-      if (sameOrigin && shrank(previous, laidOutExtent) && current(anchor)) {
+      var extent = showingSource() ? getExtentSize() : null;
+      laidOutExtent = extent;
+      if (anchor != null
+          && sameOrigin
+          && previous != null
+          && extent != null
+          && shrank(previous, extent)
+          && current(anchor)) {
         // The inline card can change the positions of rows below it when its text wraps.
-        if (previous.width != laidOutExtent.width && area.hasCard()) area.doLayout();
+        if (previous.width != extent.width && shown().hasCard()) shown().doLayout();
         if (current(anchor)) reveal(anchor);
       }
       caretBeforeResize = null;
@@ -131,19 +140,23 @@ final class EditorScrollPane extends RTextScrollPane {
     private boolean current(CaretAnchor anchor) {
       return caretBeforeResize == anchor
           && showingSource()
-          && anchor.document() == area.getDocument()
-          && anchor.caret() == area.getCaret();
+          && anchor.document() == shown().getDocument()
+          && anchor.caret() == shown().getCaret();
     }
 
     private static boolean shrank(Dimension before, Dimension after) {
-      return before != null
-          && after != null
-          && after.width > 0
+      return after.width > 0
           && after.height > 0
           && (after.width < before.width || after.height < before.height);
     }
 
-    private Rectangle caretRow(Caret caret) {
+    // For use once showingSource() has said that the source is there.
+    private InlineSourceArea shown() {
+      return Objects.requireNonNull(area);
+    }
+
+    private @Nullable Rectangle caretRow(Caret caret) {
+      var area = shown();
       if (caret == null || area.getWidth() <= 0 || area.getHeight() <= 0) return null;
       var bias = caret instanceof DefaultCaret swing ? swing.getDotBias() : Position.Bias.Forward;
       try {
@@ -162,6 +175,7 @@ final class EditorScrollPane extends RTextScrollPane {
       var row = caretRow(anchor.caret());
       var visible = getViewRect();
       if (row == null || visible.contains(row)) return;
+      var area = shown();
       if (row.y + row.height > area.getHeight()) {
         // ViewportLayout measures the preferred height before assigning the width. If reflow put
         // the caret past that height, measure at the new width before clamping the scroll.

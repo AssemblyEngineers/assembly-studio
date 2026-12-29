@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
@@ -19,6 +20,7 @@ import org.assemblyengine.studio.editor.AeEditor.AcceptanceMark;
 import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 import org.assemblyengine.studio.editor.SourceTextEdit.Composition;
 import org.fife.ui.rtextarea.RUndoManager;
+import org.jspecify.annotations.Nullable;
 
 /// Stores native typing and workspace links in the same chronological history. The workspace
 /// advances its links after moving the files, and can rewind the typing above a link first.
@@ -27,15 +29,15 @@ final class LinkedUndo extends RUndoManager {
 
   private final InlineSourceArea area;
   private boolean suppress;
-  private Group typing;
-  private DraftHistory draftHistory;
+  private @Nullable Group typing;
+  private @Nullable DraftHistory draftHistory;
   private int lastCaret;
   private int atomicDepth;
   private final Set<Boundary> draftBoundaries = Collections.newSetFromMap(new WeakHashMap<>());
   private WeakReference<Admission> pendingAdmission = new WeakReference<>(null);
   Runnable typed = () -> {};
   // The name of the group being recorded, or null for typing.
-  private String naming;
+  private @Nullable String naming;
 
   private static final class Step extends AbstractUndoableEdit {
     private final Link link;
@@ -56,9 +58,9 @@ final class LinkedUndo extends RUndoManager {
   // we can check their offsets in replay order before changing either the cursor or the text.
   private static final class Group extends CompoundEdit {
     private boolean changesCommittedSource;
-    private final String name;
+    private final @Nullable String name;
 
-    Group(String name) {
+    Group(@Nullable String name) {
       this.name = name;
     }
 
@@ -123,7 +125,7 @@ final class LinkedUndo extends RUndoManager {
       this.draft = draft;
     }
 
-    Group target(boolean redo) {
+    @Nullable Group target(boolean redo) {
       for (var group : redo ? groups : groups.reversed()) {
         if (group.canUndo() != redo) return group;
       }
@@ -230,6 +232,7 @@ final class LinkedUndo extends RUndoManager {
     lastCaret = caret;
     boolean newGroup = typing == null;
     if (newGroup) typing = new Group(naming);
+    var typing = Objects.requireNonNull(this.typing);
     boolean wasCommitted = typing.changesCommittedSource;
     typing.record(edit, changesSource);
     if (atomicDepth == 0 && (newGroup || !wasCommitted && typing.changesCommittedSource)) {
@@ -452,12 +455,12 @@ final class LinkedUndo extends RUndoManager {
     if (changesSource) typed.run();
   }
 
-  private Link linkAt(boolean redo) {
+  private @Nullable Link linkAt(boolean redo) {
     var edit = redo ? editToBeRedone() : editToBeUndone();
     return edit instanceof Step step ? step.link : null;
   }
 
-  String name(boolean redo) {
+  @Nullable String name(boolean redo) {
     if (provisionalTarget(redo) != null) return "Typing";
     var edit = redo ? editToBeRedone() : editToBeUndone();
     if (edit instanceof Group group && group.name != null) return group.name;
@@ -474,7 +477,7 @@ final class LinkedUndo extends RUndoManager {
     }
   }
 
-  Object linkedEdit(boolean redo) {
+  @Nullable Object linkedEdit(boolean redo) {
     if (redo ? composing() : provisionalTarget(false) != null) return null;
     var link = linkAt(redo);
     return link == null ? null : link.key();
@@ -609,7 +612,7 @@ final class LinkedUndo extends RUndoManager {
         || provisionalTarget(false) == null && editToBeRedone() != null;
   }
 
-  private Group provisionalTarget(boolean redo) {
+  private @Nullable Group provisionalTarget(boolean redo) {
     var target = draftHistory == null ? null : draftHistory.target(redo);
     return target == null || target.changesCommittedSource ? null : target;
   }
@@ -656,7 +659,7 @@ final class LinkedUndo extends RUndoManager {
     return area.getDocument() instanceof SourceDocument source && source.isComposing();
   }
 
-  private Composition composition() {
+  private @Nullable Composition composition() {
     return area.getDocument() instanceof SourceDocument source ? source.composition() : null;
   }
 }

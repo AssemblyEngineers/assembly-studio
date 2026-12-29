@@ -39,6 +39,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The focusable reader and the transient preview share placement, but only the reader can take
 /// focus or scroll. The reader owns its viewport, while the editor owns its lifetime.
@@ -131,7 +132,7 @@ final class DocumentationPopup {
     return place(screen, anchor, new Dimension(width, height));
   }
 
-  static Runnable show(
+  static @Nullable Runnable show(
       InlineSourceArea area,
       LanguageDocumentation content,
       Rectangle anchor,
@@ -204,7 +205,7 @@ final class DocumentationPopup {
     };
   }
 
-  private static Runnable showPreview(
+  private static @Nullable Runnable showPreview(
       JComponent owner, LanguageDocumentation documentation, Rectangle screen, Rectangle anchor) {
     var preview = preview(documentation, screen.width);
     var bounds = place(screen, anchor, preview.getPreferredSize());

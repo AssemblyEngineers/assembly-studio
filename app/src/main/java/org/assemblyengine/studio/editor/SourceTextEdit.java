@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.editor;
 
+import java.util.Objects;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent.EventType;
 import javax.swing.text.AbstractDocument.DefaultDocumentEvent;
@@ -11,6 +12,7 @@ import javax.swing.text.Position;
 import javax.swing.text.Segment;
 import javax.swing.undo.AbstractUndoableEdit;
 import javax.swing.undo.UndoableEdit;
+import org.jspecify.annotations.Nullable;
 
 /// Shared history can restore the same source with new line elements. Store the text and offset so
 /// replay uses the current document structure. The history cursor determines which exact revision
@@ -56,12 +58,12 @@ final class SourceTextEdit extends AbstractUndoableEdit {
     }
   }
 
-  record Change(Text original, Text committed, Composition composition) {
-    Change(int offset, String value, Composition composition) {
+  record Change(Text original, Text committed, @Nullable Composition composition) {
+    Change(int offset, String value, @Nullable Composition composition) {
       this(new Text(offset, value), composition);
     }
 
-    private Change(Text original, Composition composition) {
+    private Change(Text original, @Nullable Composition composition) {
       this(
           original,
           composition == null ? original : composition.committedPart(original),
@@ -75,7 +77,7 @@ final class SourceTextEdit extends AbstractUndoableEdit {
   private final Document document;
   private final EventType type;
   private final Text committed;
-  private DraftEdit draft;
+  private @Nullable DraftEdit draft;
 
   SourceTextEdit(JTextComponent area, DefaultDocumentEvent event, Change change) {
     this.area = area;
@@ -83,7 +85,8 @@ final class SourceTextEdit extends AbstractUndoableEdit {
     type = event.getType();
     committed = change.committed();
     if (committed.value().length() != change.original().value().length()) {
-      draft = new DraftEdit(change.composition(), event, change.original());
+      // Only a composition makes the committed part differ from the original.
+      draft = new DraftEdit(Objects.requireNonNull(change.composition()), event, change.original());
     }
   }
 
@@ -125,17 +128,20 @@ final class SourceTextEdit extends AbstractUndoableEdit {
     return redo == (type == EventType.INSERT);
   }
 
-  private boolean usesDraft() {
-    return draft != null && draft.composition().active;
+  /// The draft while its composition is still open, which this edit stands for until then.
+  private @Nullable DraftEdit liveDraft() {
+    return draft != null && draft.composition().active ? draft : null;
   }
 
   private Text text() {
-    return usesDraft() ? draft.original() : committed;
+    var draft = liveDraft();
+    return draft != null ? draft.original() : committed;
   }
 
   boolean canReplay(boolean redo, boolean composing) {
     if (document != area.getDocument()) return false;
-    if (usesDraft()) return redo ? draft.swingEdit().canRedo() : draft.swingEdit().canUndo();
+    var draft = liveDraft();
+    if (draft != null) return redo ? draft.swingEdit().canRedo() : draft.swingEdit().canUndo();
     // Let the input method finish the draft. Asking it to end here can commit new typing and
     // change the very history target the builder selected.
     return !composing || isDraftOnly();
@@ -172,7 +178,8 @@ final class SourceTextEdit extends AbstractUndoableEdit {
   }
 
   private void apply(boolean redo) {
-    if (usesDraft()) {
+    var draft = liveDraft();
+    if (draft != null) {
       if (redo) draft.swingEdit().redo();
       else draft.swingEdit().undo();
       return;
