@@ -5,6 +5,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// What the namespace clients need of a connection to `ae serve`: requests, the one kind of
 /// notification a client sends, and the notifications it receives.
@@ -17,7 +18,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 public interface ServeChannel {
   /// Sends a request. The future holds the JSON result as [org.assemblyengine.studio.json.Json]
   /// reads it, or fails with a [org.assemblyengine.studio.lsp.ServeRefusal] for an error reply.
-  CompletableFuture<Object> request(String method, Map<String, Object> params);
+  CompletableFuture<Object> request(String method, @Nullable Map<String, Object> params);
 
   /// Sends a notification, replacing an unsent one that has the same `coalesceKey`. Returns false
   /// when nothing was queued.
@@ -43,7 +44,7 @@ public interface ServeChannel {
   /// Sends a request only on connection `generation`, and fails it unsent with
   /// [LanguageServer.EngineRestartedException] on any other.
   default CompletableFuture<Object> request(
-      String method, Map<String, Object> params, long generation) {
+      String method, @Nullable Map<String, Object> params, long generation) {
     return generation() == generation
         ? request(method, params)
         : CompletableFuture.failedFuture(new LanguageServer.EngineRestartedException());
@@ -69,7 +70,8 @@ public interface ServeChannel {
       }
 
       @Override
-      public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+      public CompletableFuture<Object> request(
+          String method, @Nullable Map<String, Object> params) {
         if (channel.generation() != generation) return refused();
         var sent = channel.request(method, params, generation);
         var result =
@@ -130,7 +132,8 @@ public interface ServeChannel {
   private static ServeChannel over(LanguageServer server, boolean background) {
     return new ServeChannel() {
       @Override
-      public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+      public CompletableFuture<Object> request(
+          String method, @Nullable Map<String, Object> params) {
         return background
             ? server.backgroundRequest(method, params)
             : server.request(method, params);
@@ -149,7 +152,7 @@ public interface ServeChannel {
 
       @Override
       public CompletableFuture<Object> request(
-          String method, Map<String, Object> params, long generation) {
+          String method, @Nullable Map<String, Object> params, long generation) {
         return server.request(method, params, generation);
       }
 

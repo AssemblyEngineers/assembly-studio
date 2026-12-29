@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.contracts.FindingCells;
+import org.jspecify.annotations.Nullable;
 
 /// Studio's language-service model for recorded and live services.
 ///
@@ -76,7 +77,7 @@ public interface LanguageServer extends AutoCloseable {
   default void closeDocument(Path file) {}
 
   /// Issues an asynchronous protocol request.
-  default CompletableFuture<Object> request(String method, Map<String, Object> params) {
+  default CompletableFuture<Object> request(String method, @Nullable Map<String, Object> params) {
     return CompletableFuture.failedFuture(new UnsupportedOperationException(method));
   }
 
@@ -84,14 +85,15 @@ public interface LanguageServer extends AutoCloseable {
   /// the tiles and cells of the 3D view. The stream may hold only some of the connection's places
   /// for unanswered requests, so a request someone waits on, such as the cells a checkpoint keeps,
   /// always finds one.
-  default CompletableFuture<Object> backgroundRequest(String method, Map<String, Object> params) {
+  default CompletableFuture<Object> backgroundRequest(
+      String method, @Nullable Map<String, Object> params) {
     return request(method, params);
   }
 
   /// Issues a request only on the connection previously identified by [#connectionGeneration].
   /// Implementations that can replace a connection must check while capturing its transport.
   default CompletableFuture<Object> request(
-      String method, Map<String, Object> params, long expectedGeneration) {
+      String method, @Nullable Map<String, Object> params, long expectedGeneration) {
     return connectionGeneration() == expectedGeneration
         ? request(method, params)
         : CompletableFuture.failedFuture(new EngineRestartedException());

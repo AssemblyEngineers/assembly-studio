@@ -4,9 +4,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The events of `ae --json solve --stale`, checked against the vendored `solve-events` schema and
 /// against each other: the review set must hold one result for each job the run announced, in the
@@ -51,7 +53,8 @@ public final class StaleSolveEvents {
 
   /// Folds one more event of a run into where it is, or returns `now` for an event that does not
   /// move it. Events are checked in full only once the run ends, by [#parse].
-  public static Progress progress(Progress now, java.util.Map<String, Object> event) {
+  public static @Nullable Progress progress(
+      @Nullable Progress now, java.util.@Nullable Map<String, @Nullable Object> event) {
     if (event == null) return now;
     return switch (String.valueOf(event.get("event"))) {
       case "job" ->
@@ -71,20 +74,19 @@ public final class StaleSolveEvents {
   }
 
   /// Reads the jobs a run had started from the output it gave before it was stopped.
-  public static List<Job> started(String stdout) {
+  public static List<Job> started(@Nullable String stdout) {
     var jobs = new ArrayList<Job>();
     if (stdout == null) return jobs;
     for (var line : stdout.split("\n")) {
       try {
-        var event = Json.object(Json.parse(line));
-        if ("job".equals(event.get("event")))
-          jobs.add(
-              new Job(
-                  (String) event.get("element"),
-                  (String) event.get("component"),
-                  (String) event.get("solver"),
-                  (String) event.get("job"),
-                  Optional.empty()));
+        var event = Json.object(Objects.requireNonNull(Json.parse(line)));
+        // Nothing checked these lines against the schema, so one that lacks a member is skipped.
+        if ("job".equals(event.get("event"))
+            && event.get("element") instanceof String element
+            && event.get("component") instanceof String component
+            && event.get("solver") instanceof String solver
+            && event.get("job") instanceof String id)
+          jobs.add(new Job(element, component, solver, id, Optional.empty()));
       } catch (IllegalArgumentException | ClassCastException partial) {
         // The last line of a stopped run can be cut short; the lines before it still count.
       }
@@ -140,15 +142,15 @@ public final class StaleSolveEvents {
   public record Invalid(String reason) implements Outcome {}
 
   /// Reads the complete standard output and exit status of one run.
-  public static Outcome parse(String stdout, int exit) {
+  public static Outcome parse(@Nullable String stdout, int exit) {
     try {
       if (stdout == null || !stdout.endsWith("\n")) throw bad("the output does not end a line");
       var lines = stdout.substring(0, stdout.length() - 1).split("\n", -1);
-      var events = new ArrayList<Map<String, Object>>();
+      var events = new ArrayList<Map<String, @Nullable Object>>();
       for (var line : lines) {
         Object event = Json.parse(line);
         SCHEMA.validate(event);
-        events.add(Json.object(event));
+        events.add(Json.object(Objects.requireNonNull(event)));
       }
       if (events.size() < 2
           || !"started".equals(events.getFirst().get("event"))
@@ -156,14 +158,14 @@ public final class StaleSolveEvents {
         throw bad("the run did not start a solve of out of date elements");
       var jobs = new ArrayList<Job>();
       for (var event : events.subList(1, events.size() - 1)) {
-        switch ((String) event.get("event")) {
+        switch (Wire.string(event, "event")) {
           case "job" ->
               jobs.add(
                   new Job(
-                      (String) event.get("element"),
-                      (String) event.get("component"),
-                      (String) event.get("solver"),
-                      (String) event.get("job"),
+                      Wire.string(event, "element"),
+                      Wire.string(event, "component"),
+                      Wire.string(event, "solver"),
+                      Wire.string(event, "job"),
                       Optional.empty()));
           case "progress" -> {
             if (jobs.isEmpty()) throw bad("progress came before a job");
@@ -172,10 +174,10 @@ public final class StaleSolveEvents {
         }
       }
       var last = events.getLast();
-      return switch ((String) last.get("event")) {
+      return switch (Wire.string(last, "event")) {
         case "finished" -> {
           if (exit != 0) throw bad("a finished run exited " + exit);
-          var review = Json.array(last.get("review"));
+          var review = Wire.array(last, "review");
           if (review.size() != jobs.size())
             throw bad("the review set does not hold one result for each job");
           var set = new ArrayList<Job>();
@@ -193,7 +195,7 @@ public final class StaleSolveEvents {
         case "refused" -> {
           if (exit != 1) throw bad("a refused run exited " + exit);
           var findings = new ArrayList<EngineFinding>();
-          for (var finding : Json.array(last.get("findings")))
+          for (var finding : Wire.array(last, "findings"))
             findings.add(EngineFinding.parse(Json.object(finding)));
           if (last.get("result") != null) {
             var result = JobClient.Result.ofStandalone(last.get("result"));
@@ -205,29 +207,27 @@ public final class StaleSolveEvents {
         }
         case "failed" -> {
           if (exit != 3 && exit != 4) throw bad("a failed run exited " + exit);
-          var fault = Json.object(last.get("fault"));
-          yield new Failed((String) fault.get("message"));
+          yield new Failed(Wire.string(Wire.object(last, "fault"), "message"));
         }
         default -> throw bad("the run did not end");
       };
     } catch (IllegalArgumentException | ClassCastException e) {
-      return new Invalid(e.getMessage());
+      return new Invalid(String.valueOf(e.getMessage()));
     }
   }
 
-  private static List<Deferred> deferred(Map<String, Object> last, List<Job> jobs) {
+  private static List<Deferred> deferred(Map<String, @Nullable Object> last, List<Job> jobs) {
     if (!last.containsKey("deferred")) return List.of();
     if (jobs.isEmpty()) throw bad("the run deferred jobs without a proposal");
-    var pending = new HashSet<>(Json.array(last.get("pending")));
+    var pending = new HashSet<>(Wire.array(last, "pending"));
     // A started job can itself need another solve, but it cannot have been skipped.
     var started = new HashSet<String>();
     for (var job : jobs) started.add(job.element());
     var skipped = new HashSet<String>();
     var waiting = new ArrayList<Deferred>();
-    for (var row : Json.array(last.get("deferred"))) {
-      var entry = Json.object(row);
-      var element = (String) entry.get("element");
-      var blockedBy = (String) entry.get("blockedBy");
+    for (var row : Wire.array(last, "deferred")) {
+      var element = Wire.string(row, "element");
+      var blockedBy = Wire.string(row, "blockedBy");
       if (!pending.contains(element))
         throw bad("the deferred job for " + element + " is not pending");
       if (started.contains(element) || !skipped.add(element))

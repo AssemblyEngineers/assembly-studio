@@ -10,6 +10,7 @@ import java.util.concurrent.CompletionException;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The `ae/workspace/` namespace of `ae serve`: the members of an element and of the settings
 /// groups, and the text a value prints as with the edit that writes it.
@@ -142,11 +143,12 @@ public final class WorkspaceClient {
       words = List.copyOf(words);
     }
 
-    public boolean matches(MemberValue value) {
+    public boolean matches(@Nullable MemberValue value) {
       return value instanceof MemberValue.TextValue choice && words.contains(choice.text());
     }
 
-    private static Optional<ChoiceCondition> read(Map<String, Object> declaration, String key) {
+    private static Optional<ChoiceCondition> read(
+        Map<String, @Nullable Object> declaration, String key) {
       var value = declaration.get(key);
       if (value == null) return Optional.empty();
       return Optional.of(
@@ -195,7 +197,7 @@ public final class WorkspaceClient {
       fields = Map.copyOf(fields);
     }
 
-    private static MemberFacts read(Object declaration) {
+    private static @Nullable MemberFacts read(Object declaration) {
       var json = Json.object(declaration);
       var fields = readFields(json);
       if (!fields.isEmpty()) return of(json, fields);
@@ -203,7 +205,7 @@ public final class WorkspaceClient {
       return null;
     }
 
-    private static Map<String, MemberFacts> readFields(Map<String, Object> json) {
+    private static Map<String, MemberFacts> readFields(Map<String, @Nullable Object> json) {
       Map<String, MemberFacts> fields = Map.of();
       if (json.get("fields") instanceof List<?> declarations)
         for (var declaration : declarations) {
@@ -216,7 +218,8 @@ public final class WorkspaceClient {
       return fields;
     }
 
-    private static MemberFacts of(Map<String, Object> json, Map<String, MemberFacts> fields) {
+    private static MemberFacts of(
+        Map<String, @Nullable Object> json, Map<String, MemberFacts> fields) {
       var type = MemberType.of(Wire.string(json, "type"));
       var choices =
           json.containsKey("choices")
@@ -242,7 +245,7 @@ public final class WorkspaceClient {
     }
 
     private static Optional<MemberValue> scalar(
-        Map<String, Object> json, MemberType type, String fact) {
+        Map<String, @Nullable Object> json, MemberType type, String fact) {
       var value = json.get(fact);
       // A bound of an integers member is a bound of each entry, so it is one integer.
       var factType = type == MemberType.INTEGERS ? MemberType.INTEGER : type;
@@ -308,7 +311,7 @@ public final class WorkspaceClient {
               : Optional.of(
                   new SettingsBlock(
                       Wire.string(block, "path"),
-                      WorkspaceEdit.Range.of(Json.object(block).get("range")))),
+                      WorkspaceEdit.Range.of(Wire.value(block, "range")))),
           declarations.presentation(),
           readGroups(json),
           values,
@@ -323,11 +326,12 @@ public final class WorkspaceClient {
   }
 
   public record SettingValue(Optional<MemberValue> value, ValueSource source) {
-    private static boolean hasEffectiveFacts(Map<String, Object> json) {
+    private static boolean hasEffectiveFacts(Map<String, @Nullable Object> json) {
       return json.containsKey("effectiveValue") && json.containsKey("valueSource");
     }
 
-    private static SettingValue of(Map<String, Object> fields, Member member, MemberFacts facts) {
+    private static SettingValue of(
+        Map<String, @Nullable Object> fields, Member member, @Nullable MemberFacts facts) {
       if (hasEffectiveFacts(fields)) {
         var raw = fields.get("effectiveValue");
         return new SettingValue(
@@ -457,7 +461,7 @@ public final class WorkspaceClient {
     }
   }
 
-  private static WorkspaceEdit readPrintEdit(Map<String, Object> edit) {
+  private static WorkspaceEdit readPrintEdit(Map<String, @Nullable Object> edit) {
     var documents = Wire.array(edit, "documentChanges");
     if (documents.size() == 1) return WorkspaceEdit.of(edit);
     var create = documents.getFirst();
@@ -490,7 +494,7 @@ public final class WorkspaceClient {
   /// As above for one snapshot, which is refused as `Content modified` once it is not the retained
   /// one.
   public CompletableFuture<Members> members(
-      String path, WorkspaceEdit.Position start, String snapshot) {
+      String path, WorkspaceEdit.Position start, @Nullable String snapshot) {
     var params = new LinkedHashMap<String, Object>();
     params.put("path", path);
     params.put("start", position(start));
@@ -506,7 +510,7 @@ public final class WorkspaceClient {
 
   /// As above for one snapshot. An older engine that refuses the protections option is asked once
   /// for effective settings alone.
-  public CompletableFuture<Settings> settings(String snapshot) {
+  public CompletableFuture<Settings> settings(@Nullable String snapshot) {
     var plain = new LinkedHashMap<String, Object>();
     plain.put("effective", true);
     if (snapshot != null) plain.put("snapshot", snapshot);

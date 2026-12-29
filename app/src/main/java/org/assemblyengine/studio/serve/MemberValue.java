@@ -5,7 +5,9 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// A member's value as encoded for its declared type.
 ///
@@ -14,7 +16,7 @@ import org.assemblyengine.studio.json.Json;
 /// back. Studio does not canonicalize it, so it is exactly what the engine said.
 public sealed interface MemberValue {
   /// The JSON the protocol carries for this value.
-  Object toJson();
+  @Nullable Object toJson();
 
   /// An `INTEGER`.
   record IntegerValue(long value) implements MemberValue {
@@ -105,9 +107,9 @@ public sealed interface MemberValue {
   }
 
   /// The value of an [MemberType#UNSUPPORTED] member, kept as the engine sent it.
-  record UnsupportedValue(Object json) implements MemberValue {
+  record UnsupportedValue(@Nullable Object json) implements MemberValue {
     @Override
-    public Object toJson() {
+    public @Nullable Object toJson() {
       return json;
     }
   }
@@ -151,25 +153,26 @@ public sealed interface MemberValue {
   /// @param fields the declared fields, which a `RECORDS` value needs to type its entries
   /// @throws IllegalArgumentException if the JSON is not the form the type gives, such as a JSON
   ///   number for a `NUMBER`
-  static MemberValue of(MemberType type, List<Member.Field> fields, Object json) {
+  static MemberValue of(MemberType type, List<Member.Field> fields, @Nullable Object json) {
     return switch (type) {
       case INTEGER -> new IntegerValue(integer(json));
       case NUMBER -> new NumberValue(string(json, type));
       case RESOURCE_ID, ELEMENT, DATA_FILE, CHOICE, SLOT -> new TextValue(string(json, type));
-      case BOX -> new BoxValue(Span.of(json));
-      case POSITIONS -> new PositionsValue(Json.array(json).stream().map(Point::of).toList());
+      case BOX -> new BoxValue(Span.of(Objects.requireNonNull(json)));
+      case POSITIONS ->
+          new PositionsValue(
+              items(json).stream().map(item -> Point.of(Objects.requireNonNull(item))).toList());
       case ELEMENTS ->
           new ElementsValue(
-              Json.array(json).stream().map(item -> string(item, MemberType.ELEMENT)).toList());
+              items(json).stream().map(item -> string(item, MemberType.ELEMENT)).toList());
       case RECORDS -> records(fields, json);
-      case INTEGERS ->
-          new IntegersValue(Json.array(json).stream().map(MemberValue::integer).toList());
+      case INTEGERS -> new IntegersValue(items(json).stream().map(MemberValue::integer).toList());
       case PROPERTIES -> properties(json);
       case UNSUPPORTED -> new UnsupportedValue(json);
     };
   }
 
-  private static MemberValue properties(Object json) {
+  private static MemberValue properties(@Nullable Object json) {
     if (!(json instanceof Map<?, ?>))
       throw new IllegalArgumentException("A PROPERTIES is a JSON object of strings");
     var entries = new LinkedHashMap<String, String>();
@@ -178,10 +181,10 @@ public sealed interface MemberValue {
     return new PropertiesValue(entries);
   }
 
-  private static MemberValue records(List<Member.Field> fields, Object json) {
+  private static MemberValue records(List<Member.Field> fields, @Nullable Object json) {
     var rows = new ArrayList<Map<String, MemberValue>>();
-    for (Object item : Json.array(json)) {
-      var object = Json.object(item);
+    for (Object item : items(json)) {
+      var object = Json.object(Objects.requireNonNull(item));
       var row = new LinkedHashMap<String, MemberValue>();
       for (var field : fields) {
         if (!object.containsKey(field.name())) {
@@ -198,12 +201,16 @@ public sealed interface MemberValue {
     return new RecordsValue(rows);
   }
 
-  private static long integer(Object json) {
+  private static List<@Nullable Object> items(@Nullable Object json) {
+    return Json.array(Objects.requireNonNull(json));
+  }
+
+  private static long integer(@Nullable Object json) {
     if (json instanceof Long n) return n;
     throw new IllegalArgumentException("An INTEGER is a JSON integer");
   }
 
-  private static String string(Object json, MemberType type) {
+  private static String string(@Nullable Object json, MemberType type) {
     if (json instanceof String s) return s;
     throw new IllegalArgumentException(
         "A "

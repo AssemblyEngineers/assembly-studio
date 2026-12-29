@@ -3,7 +3,9 @@ package org.assemblyengine.studio.serve;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The check uses the wire results, not a reconstruction from the files shown in Review.
 public final class GuardedReview {
@@ -30,7 +32,9 @@ public final class GuardedReview {
     var offers =
         results.stream()
             .map(result -> {
-              var value = Json.parse(result.guardedResult());
+              var value =
+                  Objects.requireNonNull(
+                      Json.parse(Objects.requireNonNull(result.guardedResult())));
               if (!JobClient.Result.ofStandalone(value).equals(result)) throw invalid();
               return value;
             })
@@ -41,7 +45,7 @@ public final class GuardedReview {
   }
 
   /// A refusal names the first failed condition. Only one complete, matching approval can commit.
-  public static String refusal(String stdout, int exit, String fingerprint) {
+  public static @Nullable String refusal(String stdout, int exit, String fingerprint) {
     if (!stdout.endsWith("\n") || stdout.indexOf('\n') != stdout.length() - 1) throw invalid();
     var value = Json.parse(stdout);
     if (!(value instanceof Map<?, ?>)) throw invalid();

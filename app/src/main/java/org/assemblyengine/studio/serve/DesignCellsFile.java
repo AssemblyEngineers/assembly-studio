@@ -8,8 +8,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// A design cells file of the scene store: the cells the elements of the retained compile plan to
 /// set in a box, as runs along X.
@@ -100,7 +102,7 @@ public record DesignCellsFile(Span region, List<Run> runs) {
     }
 
     /// The same cells cut to x from `from` through `to`, or null when none of them lie there.
-    public Run clipped(int from, int to) {
+    public @Nullable Run clipped(int from, int to) {
       int low = Math.max(x, from);
       int high = Math.min(lastX(), to);
       if (low > high) return null;
@@ -136,9 +138,10 @@ public record DesignCellsFile(Span region, List<Run> runs) {
     try {
       var json = Json.read(file);
       SCHEMA.validate(json);
+      Objects.requireNonNull(json);
       var runs = new ArrayList<Run>();
       for (Object item : Wire.array(json, "runs")) runs.add(run(item));
-      return new DesignCellsFile(Span.of(Json.object(json).get("region")), runs);
+      return new DesignCellsFile(Span.of(Wire.value(json, "region")), runs);
     } catch (RuntimeException bad) {
       throw new MalformedReply("design cells file", bad);
     }
@@ -147,7 +150,7 @@ public record DesignCellsFile(Span region, List<Run> runs) {
   private static Map<String, String> properties(Object json) {
     var properties = new LinkedHashMap<String, String>();
     for (var entry : Json.object(json).entrySet())
-      properties.put(entry.getKey(), (String) entry.getValue());
+      properties.put(entry.getKey(), (String) Objects.requireNonNull(entry.getValue()));
     return properties;
   }
 
@@ -165,6 +168,6 @@ public record DesignCellsFile(Span region, List<Run> runs) {
         conflict ? "" : Wire.string(json, "block"),
         !conflict && Wire.flag(json, "held"),
         !conflict && Wire.flag(json, "in_place"),
-        conflict ? Map.of() : properties(run.get("properties")));
+        conflict ? Map.of() : properties(Wire.value(json, "properties")));
   }
 }

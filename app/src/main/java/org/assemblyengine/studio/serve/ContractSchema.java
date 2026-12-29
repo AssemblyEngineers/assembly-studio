@@ -8,10 +8,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// A schema the Engine publishes for `ae serve`, vendored under `serve/schemas` in the resources,
 /// and the check of a parsed JSON value against one of its definitions.
@@ -71,9 +73,9 @@ final class ContractSchema {
   private static final Map<String, Pattern> PATTERNS = new ConcurrentHashMap<>();
 
   private final String name;
-  private final Map<String, Object> root;
+  private final Map<String, @Nullable Object> root;
 
-  private ContractSchema(String name, Map<String, Object> root) {
+  private ContractSchema(String name, Map<String, @Nullable Object> root) {
     this.name = name;
     this.root = root;
   }
@@ -88,7 +90,7 @@ final class ContractSchema {
     try (InputStream in = ContractSchema.class.getResourceAsStream(resource)) {
       if (in == null) throw new IllegalStateException("Missing vendored schema " + resource);
       var text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-      var root = Json.object(Json.parse(text));
+      var root = Json.object(Objects.requireNonNull(Json.parse(text)));
       vet(file, root);
       return new ContractSchema(file, root);
     } catch (IOException e) {
@@ -99,17 +101,18 @@ final class ContractSchema {
   /// Fails on any keyword in the schema, in any subschema, that the check does not understand, so a
   /// vendored update that adds one is found when the schema loads and not by a value it should have
   /// refused.
-  private static void vet(String file, Object schema) {
+  private static void vet(String file, @Nullable Object schema) {
     if (!(schema instanceof Map<?, ?>)) return;
     for (var entry : Json.object(schema).entrySet()) {
       String keyword = entry.getKey();
-      Object value = entry.getValue();
+      var value = entry.getValue();
       if (!ANNOTATIONS.contains(keyword) && !ASSERTIONS.contains(keyword))
         throw new IllegalStateException(file + " uses the unsupported keyword " + keyword);
       switch (keyword) {
-        case "properties", "$defs" -> Json.object(value).values().forEach(s -> vet(file, s));
+        case "properties", "$defs" ->
+            Json.object(Objects.requireNonNull(value)).values().forEach(s -> vet(file, s));
         case "prefixItems", "allOf", "anyOf", "oneOf" ->
-            Json.array(value).forEach(s -> vet(file, s));
+            Json.array(Objects.requireNonNull(value)).forEach(s -> vet(file, s));
         case "items",
             "contains",
             "additionalProperties",
@@ -127,7 +130,7 @@ final class ContractSchema {
   /// Checks `value` against the whole schema.
   ///
   /// @throws Violation if the value does not satisfy it
-  void validate(Object value) {
+  void validate(@Nullable Object value) {
     String failure = check(root, value, "");
     if (failure != null) throw new Violation(name + ": " + failure);
   }
@@ -135,8 +138,8 @@ final class ContractSchema {
   /// Checks `value` against one entry of the schema's `$defs`.
   ///
   /// @throws Violation if the value does not satisfy it
-  void validate(Object value, String definition) {
-    var defs = Json.object(root.get("$defs"));
+  void validate(@Nullable Object value, String definition) {
+    var defs = Json.object(Objects.requireNonNull(root.get("$defs")));
     if (!defs.containsKey(definition))
       throw new IllegalStateException(name + " has no definition " + definition);
     String failure = check(defs.get(definition), value, "");
@@ -145,9 +148,9 @@ final class ContractSchema {
 
   /// The first reason `value` fails `schema`, or null when it satisfies it. `at` says where the
   /// value is, as a JSON pointer.
-  private String check(Object schema, Object value, String at) {
+  private @Nullable String check(@Nullable Object schema, @Nullable Object value, String at) {
     if (schema instanceof Boolean allowed) return allowed ? null : at + " is not allowed";
-    var rules = Json.object(schema);
+    var rules = Json.object(Objects.requireNonNull(schema));
     // A reference and its sibling assertions all apply. Report the first failure in that order.
     String failure = checkValueRules(rules, value, at);
     if (failure != null) return failure;
@@ -160,38 +163,42 @@ final class ContractSchema {
     return checkCombinations(rules, value, at);
   }
 
-  private String checkValueRules(Map<String, Object> rules, Object value, String at) {
+  private @Nullable String checkValueRules(
+      Map<String, @Nullable Object> rules, @Nullable Object value, String at) {
     if (rules.get("$ref") instanceof String ref) {
       String failure = check(resolve(ref), value, at);
       if (failure != null) return failure;
     }
     if (rules.containsKey("type") && !typeMatches(rules.get("type"), value))
       return at + " is not of type " + rules.get("type");
-    if (rules.containsKey("enum") && !Json.array(rules.get("enum")).contains(value))
+    if (rules.containsKey("enum")
+        && !Json.array(Objects.requireNonNull(rules.get("enum"))).contains(value))
       return at + " is not one of " + rules.get("enum");
-    if (rules.containsKey("const") && !rules.get("const").equals(value))
+    if (rules.containsKey("const") && !Objects.equals(rules.get("const"), value))
       return at + " is not " + rules.get("const");
     return null;
   }
 
-  private String checkNumber(Map<String, Object> rules, Object value, String at) {
+  private @Nullable String checkNumber(
+      Map<String, @Nullable Object> rules, @Nullable Object value, String at) {
     if (!(value instanceof Long) && !(value instanceof BigDecimal)) return null;
     var number = new BigDecimal(value.toString());
     if (rules.containsKey("minimum")
-        && number.compareTo(new BigDecimal(rules.get("minimum").toString())) < 0)
-      return at + " is below " + rules.get("minimum");
+        && number.compareTo(new BigDecimal(Objects.requireNonNull(rules.get("minimum")).toString()))
+            < 0) return at + " is below " + rules.get("minimum");
     if (rules.containsKey("maximum")
-        && number.compareTo(new BigDecimal(rules.get("maximum").toString())) > 0)
-      return at + " is above " + rules.get("maximum");
+        && number.compareTo(new BigDecimal(Objects.requireNonNull(rules.get("maximum")).toString()))
+            > 0) return at + " is above " + rules.get("maximum");
     return null;
   }
 
-  private String checkString(Map<String, Object> rules, Object value, String at) {
+  private @Nullable String checkString(
+      Map<String, @Nullable Object> rules, @Nullable Object value, String at) {
     if (!(value instanceof String text)) return null;
     int length = text.codePointCount(0, text.length());
-    if (rules.containsKey("minLength") && length < (Long) rules.get("minLength"))
+    if (rules.containsKey("minLength") && length < count(rules, "minLength"))
       return at + " is shorter than " + rules.get("minLength");
-    if (rules.containsKey("maxLength") && length > (Long) rules.get("maxLength"))
+    if (rules.containsKey("maxLength") && length > count(rules, "maxLength"))
       return at + " is longer than " + rules.get("maxLength");
     if (rules.get("pattern") instanceof String pattern
         && !PATTERNS.computeIfAbsent(pattern, ContractSchema::compilePattern).matcher(text).find())
@@ -217,18 +224,19 @@ final class ContractSchema {
     return Pattern.compile(translated.toString());
   }
 
-  private String checkObject(Map<String, Object> rules, Map<String, Object> object, String at) {
+  private @Nullable String checkObject(
+      Map<String, @Nullable Object> rules, Map<String, @Nullable Object> object, String at) {
     String shapeFailure = checkObjectShape(rules, object, at);
     if (shapeFailure != null) return shapeFailure;
     var properties =
-        rules.get("properties") instanceof Map<?, ?> ? Json.object(rules.get("properties")) : null;
+        rules.get("properties") instanceof Map<?, ?> declared ? Json.object(declared) : null;
     for (var member : object.entrySet()) {
       String path = at + "/" + member.getKey();
       if (rules.containsKey("propertyNames")) {
         String failure = check(rules.get("propertyNames"), member.getKey(), path + " (name)");
         if (failure != null) return failure;
       }
-      Object schema;
+      @Nullable Object schema;
       if (properties != null && properties.containsKey(member.getKey()))
         schema = properties.get(member.getKey());
       else if (rules.containsKey("additionalProperties"))
@@ -240,11 +248,11 @@ final class ContractSchema {
     return null;
   }
 
-  private static String checkObjectShape(
-      Map<String, Object> rules, Map<String, Object> object, String at) {
-    if (rules.containsKey("minProperties") && object.size() < (Long) rules.get("minProperties"))
+  private static @Nullable String checkObjectShape(
+      Map<String, @Nullable Object> rules, Map<String, @Nullable Object> object, String at) {
+    if (rules.containsKey("minProperties") && object.size() < count(rules, "minProperties"))
       return at + " has fewer than " + rules.get("minProperties") + " members";
-    if (rules.containsKey("maxProperties") && object.size() > (Long) rules.get("maxProperties"))
+    if (rules.containsKey("maxProperties") && object.size() > count(rules, "maxProperties"))
       return at + " has more than " + rules.get("maxProperties") + " members";
     // Explicit null satisfies presence; the member schema decides whether null is a valid value.
     if (rules.get("required") instanceof List<?> required)
@@ -252,7 +260,7 @@ final class ContractSchema {
     if (rules.get("dependentRequired") instanceof Map<?, ?> dependencies) {
       for (var dependency : dependencies.entrySet()) {
         if (!object.containsKey(dependency.getKey())) continue;
-        for (var key : Json.array(dependency.getValue()))
+        for (var key : Json.array(Objects.requireNonNull(dependency.getValue())))
           if (!object.containsKey(key))
             return at + " lacks " + key + " required by " + dependency.getKey();
       }
@@ -260,10 +268,11 @@ final class ContractSchema {
     return null;
   }
 
-  private String checkArray(Map<String, Object> rules, List<?> list, String at) {
-    if (rules.containsKey("minItems") && list.size() < (Long) rules.get("minItems"))
+  private @Nullable String checkArray(
+      Map<String, @Nullable Object> rules, List<?> list, String at) {
+    if (rules.containsKey("minItems") && list.size() < count(rules, "minItems"))
       return at + " has fewer than " + rules.get("minItems") + " items";
-    if (rules.containsKey("maxItems") && list.size() > (Long) rules.get("maxItems"))
+    if (rules.containsKey("maxItems") && list.size() > count(rules, "maxItems"))
       return at + " has more than " + rules.get("maxItems") + " items";
     if (Boolean.TRUE.equals(rules.get("uniqueItems")) && new HashSet<>(list).size() != list.size())
       return at + " repeats an item";
@@ -271,7 +280,7 @@ final class ContractSchema {
     if (counted != null) return counted;
     var prefix = rules.get("prefixItems") instanceof List<?> p ? p : List.of();
     for (int i = 0; i < list.size(); i++) {
-      Object schema;
+      @Nullable Object schema;
       if (i < prefix.size()) schema = prefix.get(i);
       else if (rules.containsKey("items")) schema = rules.get("items");
       else continue;
@@ -283,18 +292,20 @@ final class ContractSchema {
 
   /// `minContains` and `maxContains` count the items that satisfy `contains`, and mean nothing
   /// without it. At least one has to unless `minContains` says otherwise.
-  private String checkContains(Map<String, Object> rules, List<?> list, String at) {
+  private @Nullable String checkContains(
+      Map<String, @Nullable Object> rules, List<?> list, String at) {
     if (!rules.containsKey("contains")) return null;
     var wanted = rules.get("contains");
     long matching = list.stream().filter(item -> check(wanted, item, at) == null).count();
-    if (matching < (Long) rules.getOrDefault("minContains", 1L))
+    if (matching < (rules.containsKey("minContains") ? count(rules, "minContains") : 1L))
       return at + " has too few items of the kind it must contain";
-    if (rules.containsKey("maxContains") && matching > (Long) rules.get("maxContains"))
+    if (rules.containsKey("maxContains") && matching > count(rules, "maxContains"))
       return at + " has too many items of the kind it may contain";
     return null;
   }
 
-  private String checkCombinations(Map<String, Object> rules, Object value, String at) {
+  private @Nullable String checkCombinations(
+      Map<String, @Nullable Object> rules, @Nullable Object value, String at) {
     if (rules.get("allOf") instanceof List<?> all)
       for (Object schema : all) {
         String failure = check(schema, value, at);
@@ -317,7 +328,7 @@ final class ContractSchema {
     return null;
   }
 
-  private Object resolve(String ref) {
+  private @Nullable Object resolve(String ref) {
     if (!ref.startsWith("#/")) throw new IllegalStateException("Unsupported reference " + ref);
     Object target = root;
     for (String step : ref.substring(2).split("/")) {
@@ -328,10 +339,15 @@ final class ContractSchema {
     return target;
   }
 
-  private static boolean typeMatches(Object type, Object value) {
+  /// The value of a keyword that counts something.
+  private static long count(Map<String, @Nullable Object> rules, String keyword) {
+    return (Long) Objects.requireNonNull(rules.get(keyword));
+  }
+
+  private static boolean typeMatches(@Nullable Object type, @Nullable Object value) {
     if (type instanceof List<?> alternatives)
       return alternatives.stream().anyMatch(t -> typeMatches(t, value));
-    return switch ((String) type) {
+    return switch ((String) Objects.requireNonNull(type)) {
       case "object" -> value instanceof Map<?, ?>;
       case "array" -> value instanceof List<?>;
       case "string" -> value instanceof String;

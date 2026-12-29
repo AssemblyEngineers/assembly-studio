@@ -10,8 +10,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Reads a tile file from a stream without holding its text or a tree of boxed numbers.
 ///
@@ -49,7 +51,7 @@ final class TileReader {
       IntColumn shades,
       IntColumn textures,
       IntColumn tints,
-      IntColumn translucent,
+      @Nullable IntColumn translucent,
       IntColumn vertices) {}
 
   /// A tile file's head, which satisfies the schema once the arrays are left out, and its arrays.
@@ -103,7 +105,8 @@ final class TileReader {
     var checked = new LinkedHashMap<>(head);
     if (quads != null) checked.put("quads", skeleton);
     SceneTile.SCHEMA.validate(checked);
-    return new Parsed(head, quads);
+    // The schema requires the member, so the arrays were read.
+    return new Parsed(head, Objects.requireNonNull(quads));
   }
 
   private Quads quads(Map<String, Object> head, Map<String, Object> skeleton) throws IOException {
@@ -208,7 +211,8 @@ final class TileReader {
   private String string() throws IOException {
     var raw = new ByteArrayOutputStream();
     captureString(raw);
-    return (String) Json.parse(strict(raw.toByteArray()));
+    // The text is a string literal, so it reads as one.
+    return (String) Objects.requireNonNull(Json.parse(strict(raw.toByteArray())));
   }
 
   /// The bytes of the next value, to be read by [Json].

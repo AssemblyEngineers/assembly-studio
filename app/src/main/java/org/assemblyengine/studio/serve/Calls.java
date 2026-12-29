@@ -9,6 +9,7 @@ import java.util.function.Function;
 import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.lsp.UnreadReply;
+import org.jspecify.annotations.Nullable;
 
 /// The request path every namespace client shares: send, type a refusal, check the reply against
 /// its schema, and only then build a model from it.
@@ -23,9 +24,9 @@ final class Calls {
   static <T> CompletableFuture<T> request(
       ServeChannel channel,
       String method,
-      Map<String, Object> params,
+      @Nullable Map<String, Object> params,
       ContractSchema schema,
-      String definition,
+      @Nullable String definition,
       Function<Object, T> parse) {
     return request(
         channel,
@@ -40,9 +41,9 @@ final class Calls {
   static <T> CompletableFuture<T> request(
       ServeChannel channel,
       String method,
-      Map<String, Object> params,
+      @Nullable Map<String, Object> params,
       ContractSchema schema,
-      String definition,
+      @Nullable String definition,
       Function<Object, T> parse,
       BiFunction<Object, RuntimeException, MalformedReply> malformed) {
     Function<Object, T> read =

@@ -15,6 +15,7 @@ import org.assemblyengine.studio.serve.RollbackComparison.Query;
 import org.assemblyengine.studio.serve.RollbackComparison.Reason;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 import org.assemblyengine.studio.serve.RollbackComparison.Unavailable;
+import org.jspecify.annotations.Nullable;
 
 /// Read-only comparison of saved rollback evidence through `ae serve`.
 public final class ReceiptClient {
@@ -168,7 +169,7 @@ public final class ReceiptClient {
     throw new IllegalArgumentException("Expected a string for " + name);
   }
 
-  private static long integer(Object value, String name) {
+  private static long integer(@Nullable Object value, String name) {
     if (value instanceof Long integer) return integer;
     throw new IllegalArgumentException("Expected an integer for " + name);
   }

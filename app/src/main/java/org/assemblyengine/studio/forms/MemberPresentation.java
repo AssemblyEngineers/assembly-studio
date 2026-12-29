@@ -235,6 +235,6 @@ public record MemberPresentation(
     if (value instanceof MemberValue.BoxValue || value instanceof MemberValue.PositionsValue)
       return ShapeNumbers.summary(value);
     if (value instanceof MemberValue.PropertiesValue properties) return properties.text();
-    return value.toJson().toString();
+    return String.valueOf(value.toJson());
   }
 }

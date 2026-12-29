@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The `ae/tool/` namespace of `ae serve`: the tools a site offers and a session that holds one
 /// element while the user drags its handles.
@@ -229,8 +230,7 @@ public final class ToolClient {
           return switch (Wire.string(mark, "type")) {
             case "line" -> (OverlayMark) new OverlayLine(points(mark, "points"), style);
             case "outline" ->
-                new OverlayOutline(
-                    points(mark, "points"), (Boolean) Json.object(mark).get("closed"), style);
+                new OverlayOutline(points(mark, "points"), Wire.flag(mark, "closed"), style);
             case "column" ->
                 new OverlayColumn(
                     Wire.integer(mark, "x"),
@@ -318,7 +318,7 @@ public final class ToolClient {
       return new HandlePoint(
           Wire.string(json, "name"),
           Wire.integer(json, "index"),
-          Point.of(object.get("position")),
+          Point.of(Wire.value(json, "position")),
           range);
     }
 
@@ -461,7 +461,12 @@ public final class ToolClient {
 
   /// As above for one snapshot.
   public CompletableFuture<Session> scratch(
-      String component, String tool, String path, String kind, String name, String snapshot) {
+      String component,
+      String tool,
+      String path,
+      String kind,
+      String name,
+      @Nullable String snapshot) {
     var params = new LinkedHashMap<String, Object>();
     params.put("component", component);
     params.put("tool", tool);

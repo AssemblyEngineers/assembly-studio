@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// A tile file of the scene store: the quads of one 64 by 64 column of cells in one layer, which a
 /// renderer draws with the asset archive and nothing else.
@@ -81,7 +82,7 @@ public record SceneTile(
     private final IntColumn shades;
     private final IntColumn textures;
     private final IntColumn tints;
-    private final IntColumn translucent;
+    private final @Nullable IntColumn translucent;
     private final IntColumn vertices;
 
     private Quads(
@@ -89,7 +90,7 @@ public record SceneTile(
         IntColumn shades,
         IntColumn textures,
         IntColumn tints,
-        IntColumn translucent,
+        @Nullable IntColumn translucent,
         IntColumn vertices) {
       this.count = marks.length();
       this.marks = marks;

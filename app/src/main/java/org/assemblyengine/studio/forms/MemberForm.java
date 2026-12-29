@@ -1411,7 +1411,7 @@ public final class MemberForm extends StudioPanel {
 
   private String blockText(Member member) {
     var current = value(member);
-    return current == null ? "" : current.toJson().toString();
+    return current == null ? "" : String.valueOf(current.toJson());
   }
 
   private JComponent scalarEditor(MemberInputs.Field field, @Nullable ChoiceRepair repair) {

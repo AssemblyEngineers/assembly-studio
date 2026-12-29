@@ -14,6 +14,7 @@ import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The `ae/job/` namespace of `ae serve`: the solvers a site offers and the long work they do in
 /// the worker. A job's files go to a directory of its own under `.ae/jobs/`, and nothing changes in
@@ -77,8 +78,8 @@ public final class JobClient {
       boolean required,
       List<String> words,
       String label,
-      Object minimum,
-      Object maximum) {
+      @Nullable Object minimum,
+      @Nullable Object maximum) {
     public Setting {
       words = List.copyOf(words);
     }
@@ -219,10 +220,11 @@ public final class JobClient {
 
     private static Stop of(Object value) {
       var stop = Json.object(value);
-      return new Stop(Wire.string(stop, "reason"), Span.of(stop.get("box")), subjectOf(stop));
+      return new Stop(
+          Wire.string(stop, "reason"), Span.of(Wire.value(value, "box")), subjectOf(stop));
     }
 
-    private static Optional<Jobs.Subject> subjectOf(Map<String, Object> stop) {
+    private static Optional<Jobs.Subject> subjectOf(Map<String, @Nullable Object> stop) {
       if (stop.get("subject") == null) return Optional.empty();
       var subject = Wire.object(stop, "subject");
       var row = Wire.optionalInteger(subject, "row");
@@ -259,7 +261,7 @@ public final class JobClient {
       Report report,
       Optional<WorkspaceEdit> edit,
       Optional<Refusal> refused,
-      String guardedResult) {
+      @Nullable String guardedResult) {
     public Result(
         String job,
         Outcome outcome,

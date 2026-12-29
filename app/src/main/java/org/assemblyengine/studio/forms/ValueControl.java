@@ -108,7 +108,7 @@ public final class ValueControl {
   static String text(@Nullable MemberValue value) {
     if (value == null) return "";
     if (value instanceof MemberValue.PropertiesValue properties) return properties.text();
-    return value.toJson().toString();
+    return String.valueOf(value.toJson());
   }
 
   private static void validate(

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.serve;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.ServeRefusal;
@@ -23,7 +24,7 @@ public sealed class ServeError extends IOException {
   /// Types the refusal by its code and message.
   public static ServeError of(ServeRefusal refusal) {
     long code = refusal.code();
-    String message = refusal.getMessage();
+    String message = Objects.requireNonNull(refusal.getMessage());
     if (refusal.contentModified()) return new ContentModified(refusal);
     if (code == -32803)
       return switch (message) {
@@ -194,7 +195,7 @@ public sealed class ServeError extends IOException {
 
     /// What kind of thing is unknown, as the message says it, such as `element` or `session`.
     public String subject() {
-      return getMessage().substring("Unknown ".length());
+      return Objects.requireNonNull(getMessage()).substring("Unknown ".length());
     }
 
     /// The name the engine gave back in `data`, such as the tool or the session id, if it did.

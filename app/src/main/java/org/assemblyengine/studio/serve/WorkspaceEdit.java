@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The edit `ae serve` offers: what to write to the site's files for a printed value, a committed
 /// tool session or an accepted job. Studio shows it and applies it as a local document change; it
@@ -32,8 +33,8 @@ public record WorkspaceEdit(List<Change> changes) {
   /// The text from `start` up to, not including, `end`.
   public record Range(Position start, Position end) {
     static Range of(Object json) {
-      var range = Json.object(json);
-      return new Range(Position.of(range.get("start")), Position.of(range.get("end")));
+      return new Range(
+          Position.of(Wire.value(json, "start")), Position.of(Wire.value(json, "end")));
     }
   }
 
@@ -58,9 +59,9 @@ public record WorkspaceEdit(List<Change> changes) {
       String oldUri,
       String newUri,
       String designUri,
-      Long version,
+      @Nullable Long version,
       String designFingerprint,
-      String previousFingerprint,
+      @Nullable String previousFingerprint,
       String solutionFingerprint)
       implements Change {}
 
@@ -83,7 +84,8 @@ public record WorkspaceEdit(List<Change> changes) {
   /// @param uri the file's `file:` URI
   /// @param version the version of the open buffer the edit was made for, or null when the file is
   ///   not open, so the edit is for the text on disk
-  public record FileEdit(String uri, Long version, List<TextEdit> edits) implements Change {
+  public record FileEdit(String uri, @Nullable Long version, List<TextEdit> edits)
+      implements Change {
     public FileEdit {
       edits = List.copyOf(edits);
     }
@@ -95,7 +97,8 @@ public record WorkspaceEdit(List<Change> changes) {
   /// @param version the version of the open buffer, or null when the file was not open
   /// @param fingerprint the digest of the text the edits apply to, or null for a file to create,
   ///   whose one edit then inserts the whole text
-  public record DesignFile(String uri, Long version, String fingerprint, List<TextEdit> edits)
+  public record DesignFile(
+      String uri, @Nullable Long version, @Nullable String fingerprint, List<TextEdit> edits)
       implements Change {
     public DesignFile {
       edits = List.copyOf(edits);
@@ -150,7 +153,11 @@ public record WorkspaceEdit(List<Change> changes) {
   /// original text means create; null replacement text means delete. For an open document,
   /// `version` and `expectedText` identify its buffer and `diskText` identifies the saved file.
   public record LocalFile(
-      String uri, Long version, String expectedText, String diskText, String text)
+      String uri,
+      @Nullable Long version,
+      @Nullable String expectedText,
+      @Nullable String diskText,
+      @Nullable String text)
       implements Change {}
 
   static WorkspaceEdit of(Object json) {
@@ -175,7 +182,7 @@ public record WorkspaceEdit(List<Change> changes) {
     };
   }
 
-  private static SolveGuard guard(Map<String, Object> change) {
+  private static SolveGuard guard(Map<String, @Nullable Object> change) {
     var job = Wire.string(change, "job");
     var fingerprint = Wire.string(change, "fingerprint");
     if (change.size() != 4
@@ -187,34 +194,33 @@ public record WorkspaceEdit(List<Change> changes) {
     return new SolveGuard(job, fingerprint);
   }
 
-  private static DesignFile designFile(Map<String, Object> change) {
+  private static DesignFile designFile(Map<String, @Nullable Object> change) {
     return new DesignFile(
         Wire.string(change, "uri"),
-        (Long) change.get("version"),
-        (String) change.get("fingerprint"),
+        (@Nullable Long) change.get("version"),
+        (@Nullable String) change.get("fingerprint"),
         textEdits(change));
   }
 
-  private static List<TextEdit> textEdits(Map<String, Object> change) {
+  private static List<TextEdit> textEdits(Map<String, @Nullable Object> change) {
     var edits = new ArrayList<TextEdit>();
     for (Object edit : Wire.array(change, "edits"))
-      edits.add(
-          new TextEdit(Range.of(Json.object(edit).get("range")), Wire.string(edit, "newText")));
+      edits.add(new TextEdit(Range.of(Wire.value(edit, "range")), Wire.string(edit, "newText")));
     return edits;
   }
 
-  private static SolvedFile solvedFile(Map<String, Object> change) {
+  private static SolvedFile solvedFile(Map<String, @Nullable Object> change) {
     return new SolvedFile(
         Wire.string(change, "oldUri"),
         Wire.string(change, "newUri"),
         Wire.string(change, "designUri"),
-        (Long) change.get("version"),
+        (@Nullable Long) change.get("version"),
         Wire.string(change, "designFingerprint"),
-        (String) change.get("previousFingerprint"),
+        (@Nullable String) change.get("previousFingerprint"),
         Wire.string(change, "solutionFingerprint"));
   }
 
-  private static SolverStore solverStore(Map<String, Object> change) {
+  private static SolverStore solverStore(Map<String, @Nullable Object> change) {
     return new SolverStore(
         Wire.string(change, "directory"),
         Wire.string(change, "fingerprint"),
@@ -230,9 +236,9 @@ public record WorkspaceEdit(List<Change> changes) {
             .toList());
   }
 
-  private static FileEdit fileEdit(Map<String, Object> change) {
+  private static FileEdit fileEdit(Map<String, @Nullable Object> change) {
     var document = Wire.object(change, "textDocument");
     return new FileEdit(
-        Wire.string(document, "uri"), (Long) document.get("version"), textEdits(change));
+        Wire.string(document, "uri"), (@Nullable Long) document.get("version"), textEdits(change));
   }
 }

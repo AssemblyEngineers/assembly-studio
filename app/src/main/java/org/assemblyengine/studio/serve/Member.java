@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// A member an element's kind or a settings group declares, with the value the site gives it.
 ///
@@ -42,8 +43,9 @@ public record Member(
 
   /// A value in the site's text.
   ///
-  /// @param range from the first character of the value to the character after its last
-  public record Written(MemberValue value, WorkspaceEdit.Range range) {}
+  /// @param range from the first character of the value to the character after its last, or null in
+  ///   a declaration a form made for a value the design does not write yet
+  public record Written(MemberValue value, WorkspaceEdit.@Nullable Range range) {}
 
   static Member of(Object json) {
     var type = MemberType.of(Wire.string(json, "type"));
@@ -61,8 +63,8 @@ public record Member(
       written =
           Optional.of(
               new Written(
-                  MemberValue.of(type, fields, Json.object(json).get("value")),
-                  WorkspaceEdit.Range.of(Json.object(json).get("range"))));
+                  MemberValue.of(type, fields, Wire.value(json, "value")),
+                  WorkspaceEdit.Range.of(Wire.value(json, "range"))));
     return new Member(
         Wire.string(json, "name"),
         type,
