@@ -83,6 +83,13 @@ class ElementSnapshotTest {
     assertEquals("Duplicate identity", failure.getMessage());
   }
 
+  @Test
+  void refusesAFreshEmptySnapshotThatLeavesOutItsMembers() {
+    Map<String, Object> reply = Map.of("stale", false);
+    var failure = assertThrows(IllegalArgumentException.class, () -> ElementSnapshot.decode(reply));
+    assertEquals("Invalid empty snapshot", failure.getMessage());
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {

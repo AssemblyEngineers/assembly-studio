@@ -42,10 +42,12 @@ final class ElementSnapshot {
     var snapshot = snapshot(root.get("snapshot"));
     if (!(root.get("stale") instanceof Boolean stale))
       throw new IllegalArgumentException("Invalid snapshot");
+    // Refused before the other members are asked for, which an empty reply like this may leave out.
+    if (snapshot == null && !stale) throw new IllegalArgumentException("Invalid empty snapshot");
     var rows = Json.array(Objects.requireNonNull(root.get("elements"), "Missing member"));
     var versions = Json.object(Objects.requireNonNull(root.get("versions"), "Missing member"));
     if (snapshot == null) {
-      if (!stale || !rows.isEmpty() || !versions.isEmpty())
+      if (!rows.isEmpty() || !versions.isEmpty())
         throw new IllegalArgumentException("Invalid empty snapshot");
       return EMPTY;
     }
