@@ -11,6 +11,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.json.Json;
 
 /// Identifies the files used by a managed Engine launch. Called by filesystem checks off the EDT.
@@ -24,7 +25,8 @@ final class EngineFingerprint {
   private EngineFingerprint() {}
 
   static byte[] capture(Path executable, byte[] launcher) throws IOException {
-    var root = executable.getParent();
+    // The program is a file named by an absolute path, so a folder holds it.
+    var root = Objects.requireNonNull(executable.getParent());
     boolean released = released(launcher);
     // The installer and candidate builder use this launcher layout. An external launcher may
     // have an unrelated candidate.json or lib directory beside it.
@@ -44,7 +46,7 @@ final class EngineFingerprint {
     var jdk = root.resolve("jdk");
     requireDirectory(jdk);
     var java = jdk.resolve("bin/java");
-    requireDirectory(java.getParent());
+    requireDirectory(Objects.requireNonNull(java.getParent()));
     if (!Files.isExecutable(java)) throw new IOException("Engine Java launcher is unavailable.");
     inventory.file(java);
     var javaLib = jdk.resolve("lib");
@@ -73,7 +75,7 @@ final class EngineFingerprint {
     }
     // A marker alone only identifies the install's standard entry point.
     return executable.getFileName().toString().equals(Engine.EXECUTABLE)
-        && installedMarker(executable.getParent().resolve(INSTALLED));
+        && installedMarker(Objects.requireNonNull(executable.getParent()).resolve(INSTALLED));
   }
 
   private static boolean installedMarker(Path marker) throws IOException {

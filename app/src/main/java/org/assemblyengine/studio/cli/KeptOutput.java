@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.cli;
 
 import java.util.Arrays;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /// What a settled run keeps of a command's output. Studio reads the report once, while the run
 /// settles, and a run stays in the history for the rest of the session.
@@ -10,7 +12,7 @@ final class KeptOutput {
 
   private KeptOutput() {}
 
-  static boolean cuts(ProcessRunner.Result result) {
+  static boolean cuts(ProcessRunner.@Nullable Result result) {
     return switch (result) {
       case null -> false;
       case ProcessRunner.Completed done -> longer(done.stdout()) || longer(done.stderr());
@@ -22,9 +24,10 @@ final class KeptOutput {
     };
   }
 
-  static ProcessRunner.Result of(ProcessRunner.Result result) {
+  static ProcessRunner.@Nullable Result of(ProcessRunner.@Nullable Result result) {
     if (!cuts(result)) return result;
-    return switch (result) {
+    // Nothing is cut from a result that is not there.
+    return switch (Objects.requireNonNull(result)) {
       case ProcessRunner.Completed done ->
           new ProcessRunner.Completed(first(done.stdout()), first(done.stderr()), done.lifecycle());
       case ProcessRunner.Nonzero done ->

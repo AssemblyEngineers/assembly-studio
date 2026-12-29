@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /** Validates the pinned Engine JSON stream for plan, without accepting the resulting artifact. */
 public final class PlanEvents {
@@ -28,7 +29,8 @@ public final class PlanEvents {
 
   /// @param releases whether the plan's manifest releases an element the site no longer has, or
   ///   null when it was not read
-  public record Finished(String planId, String path, List<EngineFinding> findings, Boolean releases)
+  public record Finished(
+      String planId, String path, List<EngineFinding> findings, @Nullable Boolean releases)
       implements Result {
     public Finished {
       findings = List.copyOf(findings);
@@ -39,7 +41,7 @@ public final class PlanEvents {
     }
 
     /// The same result, with what the plan's manifest says of releases.
-    public Finished released(Boolean releases) {
+    public Finished released(@Nullable Boolean releases) {
       return new Finished(planId, path, findings, releases);
     }
 
@@ -153,14 +155,14 @@ public final class PlanEvents {
       requireLines(stdout);
       String[] lines = stdout.split("\n", -1);
       if (lines.length != 3) throw bad("expected start and terminal event");
-      Map<String, Object> start = object(Json.parse(lines[0]));
+      Map<String, @Nullable Object> start = object(Json.parse(lines[0]));
       keys(start, Set.of("event", "command", "snapshot", "registry"), Set.of());
       if (!"started".equals(start.get("event")) || !"plan".equals(start.get("command")))
         throw bad("unexpected start");
       if (!digest(string(start, "snapshot"), false).equals(expectedSnapshot)
           || !digest(string(start, "registry"), false).equals(expectedRegistry))
         throw bad("start does not match request");
-      Map<String, Object> terminal = object(Json.parse(lines[1]));
+      Map<String, @Nullable Object> terminal = object(Json.parse(lines[1]));
       return switch (string(terminal, "event")) {
         case "finished" -> {
           keys(terminal, Set.of("event", "plan_id", "path", "findings"), Set.of());
@@ -180,7 +182,7 @@ public final class PlanEvents {
         }
         case "failed" -> {
           keys(terminal, Set.of("event", "fault"), Set.of());
-          Map<String, Object> fault = object(terminal.get("fault"));
+          Map<String, @Nullable Object> fault = object(terminal.get("fault"));
           yield switch (string(fault, "kind")) {
             case "engine" -> {
               keys(fault, Set.of("kind", "message", "invariant"), Set.of());
@@ -198,7 +200,7 @@ public final class PlanEvents {
         default -> throw bad("unexpected terminal event");
       };
     } catch (IllegalArgumentException e) {
-      return new Invalid(e.getMessage());
+      return new Invalid(CommandSupport.message(e));
     }
   }
 
@@ -209,7 +211,8 @@ public final class PlanEvents {
     return digits;
   }
 
-  private static List<EngineFinding> findings(Map<String, Object> event, boolean needsSolve) {
+  private static List<EngineFinding> findings(
+      Map<String, @Nullable Object> event, boolean needsSolve) {
     if (!(event.get("findings") instanceof List<?> values)) throw bad("invalid findings");
     var findings = new ArrayList<EngineFinding>();
     for (Object value : values) {

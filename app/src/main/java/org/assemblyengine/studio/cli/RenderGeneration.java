@@ -8,6 +8,7 @@ import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
+import org.jspecify.annotations.Nullable;
 
 /** Runs the requested local render command through the bounded process adapter. */
 public final class RenderGeneration {
@@ -44,7 +45,7 @@ public final class RenderGeneration {
       String assets,
       String view,
       String image,
-      Camera camera) {
+      @Nullable Camera camera) {
     validateRequest(plan, assets, view, image);
     var args =
         new ArrayList<>(
@@ -66,7 +67,7 @@ public final class RenderGeneration {
   }
 
   /// Reads the camera back out of validated render arguments. The default shape has none.
-  static Camera cameraOf(List<String> args) {
+  static @Nullable Camera cameraOf(List<String> args) {
     return args.size() == DEFAULT_ARGUMENTS ? null : parseCamera(args);
   }
 
@@ -144,7 +145,11 @@ public final class RenderGeneration {
   }
 
   static Outcome outcome(
-      ProcessRunner.Result result, String plan, String view, String image, Camera camera) {
+      ProcessRunner.Result result,
+      String plan,
+      String view,
+      String image,
+      @Nullable Camera camera) {
     boolean rendered =
         result instanceof ProcessRunner.Completed completed
             && !result.lifecycle().releaseBlocked()
@@ -158,7 +163,11 @@ public final class RenderGeneration {
   }
 
   static CommandReport report(
-      ProcessRunner.Result result, String plan, String view, String image, Camera camera) {
+      ProcessRunner.Result result,
+      String plan,
+      String view,
+      String image,
+      @Nullable Camera camera) {
     var report =
         CommandSupport.report(
             result, (stdout, exit) -> fromEvents(stdout, exit, plan, view, image, camera));
@@ -170,7 +179,7 @@ public final class RenderGeneration {
   }
 
   private static CommandReport fromEvents(
-      String stdout, int exit, String plan, String view, String image, Camera camera) {
+      String stdout, int exit, String plan, String view, String image, @Nullable Camera camera) {
     var parsed = RenderEvents.parse(stdout, exit, plan, view, image, camera);
     String summary;
     if (parsed instanceof RenderEvents.Rendered rendered)
@@ -215,7 +224,7 @@ public final class RenderGeneration {
         : CommandSupport.uncertainWrites(report, UNCERTAIN);
   }
 
-  private static CommandReport invalid(String message) {
+  private static CommandReport invalid(@Nullable String message) {
     return new CommandReport("Invalid: " + message, "", "");
   }
 

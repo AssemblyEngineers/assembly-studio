@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.assemblyengine.studio.artifacts.RecordLimits;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
+import org.jspecify.annotations.Nullable;
 
 /// Historical claims for a stopped mutation whose result could not be established. The capture
 /// status stays fixed even if Studio only confirmed exit later.
@@ -22,15 +23,15 @@ public record MutationRecovery(
     MutationReview.Mode mode,
     String server,
     String plan,
-    String reviewedReceipt,
-    String reportedReceipt,
+    @Nullable String reviewedReceipt,
+    @Nullable String reportedReceipt,
     MutationOutcome.Status capturedStatus,
     List<Stage> stages) {
   // A captured event stream can contain at most this many validated stage lines. A stage holds a
   // number of cells the builder chose, so their count follows the cells.
   static final int MAX_STAGES = RecordLimits.DEFAULT.stages();
 
-  public record Stage(long index, String receipt, String reverses, long cells) {
+  public record Stage(long index, String receipt, @Nullable String reverses, long cells) {
     public Stage {
       if (index < 0
           || index > Integer.MAX_VALUE
@@ -56,8 +57,8 @@ public record MutationRecovery(
 
   private static void validateReport(
       MutationReview.Mode mode,
-      String reviewedReceipt,
-      String reportedReceipt,
+      @Nullable String reviewedReceipt,
+      @Nullable String reportedReceipt,
       MutationOutcome.Status status,
       List<Stage> stages) {
     boolean apply = mode == MutationReview.Mode.APPLY;
@@ -87,7 +88,7 @@ public record MutationRecovery(
     }
   }
 
-  private static boolean isReceipt(String id) {
+  private static boolean isReceipt(@Nullable String id) {
     return id != null && id.matches("r-[0-9]{12}");
   }
 
@@ -96,7 +97,9 @@ public record MutationRecovery(
       case REVIEW_REFUSED, STARTUP_FAILURE -> false;
       case REPORTED_SUCCESS -> evidence.status() != MutationEvidence.Status.CONSISTENT;
       // A refusal after a stage leaves the outcome of the whole operation uncertain.
-      case REPORTED_REFUSAL -> !outcome.reportedEvents().reportedStages().isEmpty();
+      // The status comes from the events that reported the refusal.
+      case REPORTED_REFUSAL ->
+          !Objects.requireNonNull(outcome.reportedEvents()).reportedStages().isEmpty();
       default -> true;
     };
   }

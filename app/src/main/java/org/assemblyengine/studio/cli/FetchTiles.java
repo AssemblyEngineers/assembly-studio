@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// Runs the fetches a new site starts with: `ae fetch snapshot --region`, which stores the tiles of
 /// a region and the manifest that lists them, and `ae fetch registry`.
@@ -130,7 +131,7 @@ public final class FetchTiles {
 
   /// The digest a stored path names, such as the 64 digits of `.ae/manifests/<digest>.json`, or
   /// null for a path that is not one.
-  public static String digest(String storedPath) {
+  public static @Nullable String digest(String storedPath) {
     var match = STORED.matcher(storedPath);
     return match.matches() ? match.group(1) : null;
   }

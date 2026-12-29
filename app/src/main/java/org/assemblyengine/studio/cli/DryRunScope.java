@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.jspecify.annotations.Nullable;
 
 /// What a passed dry run covered. The pinned engine rehearses only the first pending stage of a
 /// staged plan and returns the unit count of the whole plan, and it does not report how many
@@ -45,7 +46,7 @@ public sealed interface DryRunScope {
   }
 
   /// Reads the plan and the receipt store of `site`. Not for the event thread.
-  static DryRunScope of(Path site, String plan, String server) {
+  static DryRunScope of(Path site, @Nullable String plan, String server) {
     if (site == null || plan == null) return new Unknown();
     var inspected = MutationArtifactInspection.plan(site, plan);
     if (!inspected.available()) return new Unknown();

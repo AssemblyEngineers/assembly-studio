@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /** Runs a local check against stored evidence through the bounded process adapter. */
 public final class CheckEvidence {
@@ -117,7 +118,7 @@ public final class CheckEvidence {
             : " The server may have changed since this world snapshot was fetched.");
   }
 
-  private static CommandReport invalid(String message) {
+  private static CommandReport invalid(@Nullable String message) {
     return new CommandReport("Invalid: " + message, "", "");
   }
 }

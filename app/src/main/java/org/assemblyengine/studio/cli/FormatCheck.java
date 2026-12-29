@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /** Runs the requested local formatting check through the bounded process adapter. */
 public final class FormatCheck {
@@ -133,7 +134,7 @@ public final class FormatCheck {
     return count == 1 ? "1 saved file" : count + " saved files";
   }
 
-  private static String validate(Invocation invocation) {
+  private static @Nullable String validate(Invocation invocation) {
     if (invocation == null) return "Choose a command before running.";
     if (!ARGUMENTS.equals(invocation.arguments()))
       return "arguments must be exactly --json fmt --check.";

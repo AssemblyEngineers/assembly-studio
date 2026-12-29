@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /** Runs a bounded receipt note command through the process adapter. */
 public final class ReceiptNote {
@@ -127,7 +128,7 @@ public final class ReceiptNote {
         : CommandSupport.uncertainWrites(report, UNCERTAIN);
   }
 
-  private static CommandReport invalid(String message) {
+  private static CommandReport invalid(@Nullable String message) {
     return new CommandReport("Invalid: " + message, "", "");
   }
 

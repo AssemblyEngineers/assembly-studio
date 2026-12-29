@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
+import org.jspecify.annotations.Nullable;
 
 /// Runs `ae --json solve --stale`, which solves every element that is out of date in the order of
 /// their digest reads and saves the results as one review set. It writes only under `.ae/jobs/`;
@@ -23,7 +24,7 @@ public final class StaleSolve {
   /// @param snapshot the selected snapshot's digest, or null for none
   /// @param registry the selected block list's digest, or null for none
   public static Invocation invocation(
-      Path executable, Path site, String snapshot, String registry) {
+      Path executable, Path site, @Nullable String snapshot, @Nullable String registry) {
     var args = new ArrayList<>(List.of("--json", "solve", "--stale"));
     addInputs(args, snapshot, registry);
     return new Invocation(executable, site, args);
@@ -66,7 +67,7 @@ public final class StaleSolve {
       return new StaleSolveEvents.Invalid("the command is not a solve of out of date elements");
     var listener =
         new StreamingRunner.Listener() {
-          private StaleSolveEvents.Progress now;
+          private StaleSolveEvents.@Nullable Progress now;
 
           @Override
           public void event(StreamingRunner.Event event) {
@@ -129,7 +130,7 @@ public final class StaleSolve {
   }
 
   /// Adds the flags for the selected world snapshot and block list, which every solve takes.
-  static void addInputs(List<String> args, String snapshot, String registry) {
+  static void addInputs(List<String> args, @Nullable String snapshot, @Nullable String registry) {
     if (snapshot != null) {
       args.add("--snapshot");
       args.add(digest(snapshot));

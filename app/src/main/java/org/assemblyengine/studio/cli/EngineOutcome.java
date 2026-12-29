@@ -2,6 +2,7 @@ package org.assemblyengine.studio.cli;
 
 import java.util.List;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.jspecify.annotations.Nullable;
 
 /// How an `ae` command that streams its events ended, with what a finished one produced.
 ///
@@ -32,7 +33,7 @@ public sealed interface EngineOutcome<T> {
   record Failed<T>(String kind, String detail, String message) implements EngineOutcome<T> {}
 
   /// Studio could not run the command to completion or confirm how it ended.
-  record NotRun<T>(String problem, String details) implements EngineOutcome<T> {
+  record NotRun<T>(String problem, @Nullable String details) implements EngineOutcome<T> {
     public NotRun(String problem) {
       this(problem, null);
     }
@@ -55,7 +56,7 @@ public sealed interface EngineOutcome<T> {
     }
 
     /// The exit code and standard error, one under the other.
-    public String details() {
+    public @Nullable String details() {
       return CommandSupport.exitDetails(exitCode, stderr);
     }
   }
@@ -64,7 +65,7 @@ public sealed interface EngineOutcome<T> {
   ///
   /// @param reason what was wrong with the events
   /// @param details the exit code and standard error of the command, or null when there is neither
-  record Invalid<T>(String reason, String details) implements EngineOutcome<T> {
+  record Invalid<T>(String reason, @Nullable String details) implements EngineOutcome<T> {
     public Invalid(String reason) {
       this(reason, null);
     }

@@ -8,6 +8,7 @@ import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// The two reads that bring a world into a site: the snapshot of a region, then the registry. Both
 /// reach the server and write only into the site's `.ae` folder, and the second is not started when
@@ -25,7 +26,7 @@ public final class FetchWorld {
   }
 
   // A runner serves one process, so each fetch gets its own and a cancel reaches the current one.
-  private StreamingRunner runner;
+  private @Nullable StreamingRunner runner;
   private final List<Invocation> invocations;
   private boolean cancelled;
   private boolean started;
@@ -140,7 +141,7 @@ public final class FetchWorld {
     return observe(registry, null);
   }
 
-  public RenderBatch.Result run(Progress progress) {
+  public RenderBatch.Result run(@Nullable Progress progress) {
     synchronized (this) {
       if (started) throw new IllegalStateException("Fetch already started.");
       started = true;
@@ -172,7 +173,7 @@ public final class FetchWorld {
     return new RenderBatch.Result(children, wasCancelled, false);
   }
 
-  private CommandReport observe(Invocation invocation, Progress progress) {
+  private CommandReport observe(Invocation invocation, @Nullable Progress progress) {
     if (SwingUtilities.isEventDispatchThread())
       return new CommandReport(
           "Invalid: run must not execute on the event dispatch thread.", "", "");
@@ -196,6 +197,7 @@ public final class FetchWorld {
             snapshot
                 ? event -> {
                   if ("progress".equals(event.name())
+                      && event.fields() != null
                       && Boolean.TRUE.equals(event.fields().get("reused"))) reusedTile.set(true);
                   if (progress != null) reportTiles(event, progress);
                 }
@@ -280,8 +282,8 @@ public final class FetchWorld {
   }
 
   private static void reportTiles(StreamingRunner.Event event, Progress progress) {
-    if (!"progress".equals(event.name())) return;
     var fields = event.fields();
+    if (fields == null || !"progress".equals(event.name())) return;
     if (fields.get("done") instanceof Long done
         && fields.get("total") instanceof Long total
         && done >= 0

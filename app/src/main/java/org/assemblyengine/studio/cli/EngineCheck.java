@@ -3,9 +3,13 @@ package org.assemblyengine.studio.cli;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Asks an engine whether it runs, without touching a site or a world.
 ///
@@ -26,7 +30,12 @@ public final class EngineCheck {
   /// @param problem what is wrong, in a sentence, or null when the engine is ready
   /// @param fix what to do about it, in a sentence, or null when the engine is ready
   /// @param details the exact output or error behind the problem, or null
-  public record Result(boolean ready, String version, String problem, String fix, String details) {}
+  public record Result(
+      boolean ready,
+      @Nullable String version,
+      @Nullable String problem,
+      @Nullable String fix,
+      @Nullable String details) {}
 
   /// Checks the engine. Runs the engine, so never on the event thread.
   public static Result run(Engine engine) {
@@ -76,7 +85,7 @@ public final class EngineCheck {
   }
 
   /// The version a released engine gives, or null for an engine too old to have the option.
-  private static String stated(Engine engine, Duration limit) {
+  private static @Nullable String stated(Engine engine, Duration limit) {
     return ask(engine, limit, "--version") instanceof ProcessRunner.Completed done
             && done.stdout().strip().matches("ae \\S+")
         ? done.stdout().strip().substring("ae ".length())
@@ -85,9 +94,9 @@ public final class EngineCheck {
 
   private static ProcessRunner.Result ask(Engine engine, Duration limit, String option) {
     var runner = new ProcessRunner(64 * 1024);
-    var invocation =
-        new Invocation(
-            engine.executable(), engine.executable().getParent(), List.of(option), engine);
+    // The engine is a file named by an absolute path, so a folder holds it.
+    var folder = Objects.requireNonNull(engine.executable().getParent());
+    var invocation = new Invocation(engine.executable(), folder, List.of(option), engine);
     var watchdog =
         Thread.ofVirtual()
             .name("studio-check-engine-deadline")
@@ -106,7 +115,8 @@ public final class EngineCheck {
     }
   }
 
-  private static Result problem(String version, String problem, String details) {
+  private static Result problem(
+      @Nullable String version, String problem, @Nullable String details) {
     return new Result(
         false,
         version,
@@ -118,7 +128,7 @@ public final class EngineCheck {
   /// What the engine's folder says it is: the source revision of a build, or the first line of a
   /// `VERSION` file. The folder is the one that holds `lib`, which is the program's folder or, for
   /// an install with a `bin` folder, the folder above it.
-  static String version(Engine engine) {
+  static @Nullable String version(Engine engine) {
     var folder = engine.executable().getParent();
     if (folder == null) return null;
     var roots =
@@ -138,19 +148,27 @@ public final class EngineCheck {
       }
       var candidate = root.resolve("candidate.json");
       if (Files.isRegularFile(candidate)) {
-        try {
-          var json = Json.object(Json.read(candidate));
-          if (json.get("source_revision") instanceof String revision && !revision.isBlank()) {
-            var text = "Build " + revision.substring(0, Math.min(9, revision.length()));
-            return json.get("status") instanceof String status
-                    && status.startsWith("local integration build")
-                ? text + ", local integration build"
-                : text;
-          }
-        } catch (RuntimeException unreadable) {
-          // A file that is not the build's record says nothing.
-        }
+        var build = built(candidate);
+        if (build != null) return build;
       }
+    }
+    return null;
+  }
+
+  /// The build a candidate's record names, or null when the file is not that record.
+  private static @Nullable String built(Path candidate) {
+    try {
+      if (Json.read(candidate) instanceof Map<?, ?> build
+          && build.get("source_revision") instanceof String revision
+          && !revision.isBlank()) {
+        var text = "Build " + revision.substring(0, Math.min(9, revision.length()));
+        return build.get("status") instanceof String status
+                && status.startsWith("local integration build")
+            ? text + ", local integration build"
+            : text;
+      }
+    } catch (RuntimeException unreadable) {
+      // A file that is not the build's record says nothing.
     }
     return null;
   }

@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// Runs the fixed snapshot fetch command through the bounded process adapter, handing its events to
 /// a listener as they arrive when it is given one.
@@ -73,7 +74,7 @@ public final class FetchSnapshot {
   /// whole stream once the command ends.
   ///
   /// @param listener told of each event line on the event thread, or null
-  public CommandReport run(Invocation invocation, StreamingRunner.Listener listener) {
+  public CommandReport run(Invocation invocation, StreamingRunner.@Nullable Listener listener) {
     String error = validateInvocation(invocation);
     if (error != null) return invalid(error);
     String server = invocation.arguments().get(14);
@@ -81,7 +82,7 @@ public final class FetchSnapshot {
         runner.run(invocation, listener), (stdout, exit) -> reportEvents(stdout, exit, server));
   }
 
-  private static String validateInvocation(Invocation invocation) {
+  private static @Nullable String validateInvocation(Invocation invocation) {
     if (SwingUtilities.isEventDispatchThread())
       return "run must not execute on the event dispatch thread.";
     if (invocation == null) return "Choose a command before running.";

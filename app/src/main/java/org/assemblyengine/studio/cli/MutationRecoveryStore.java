@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
+import org.jspecify.annotations.Nullable;
 
 /// One journal per preferences folder, shared across sites and bounded by count and bytes.
 final class MutationRecoveryStore {
@@ -221,7 +222,7 @@ final class MutationRecoveryStore {
     return List.copyOf(decoded);
   }
 
-  private static Map<String, Object> encodeRecord(MutationRecovery record) {
+  private static Map<String, @Nullable Object> encodeRecord(MutationRecovery record) {
     return Map.of(
         "invocation", record.invocationId().toString(),
         "site", record.siteKey(),
@@ -235,7 +236,7 @@ final class MutationRecoveryStore {
         "stages", record.stages().stream().map(MutationRecoveryStore::encodeStage).toList());
   }
 
-  private static MutationRecovery decodeRecord(Map<String, Object> record) {
+  private static MutationRecovery decodeRecord(Map<String, @Nullable Object> record) {
     keys(record, RECORD_FIELDS, Set.of());
     var invocation = string(record, "invocation");
     var id = UUID.fromString(invocation);
@@ -275,11 +276,11 @@ final class MutationRecoveryStore {
     return new MutationRecovery.Stage(index, receipt, absentId(reverses), cells);
   }
 
-  private static String optionalId(String id) {
+  private static String optionalId(@Nullable String id) {
     return id == null ? "" : id;
   }
 
-  private static String absentId(String id) {
+  private static @Nullable String absentId(String id) {
     return id.isEmpty() ? null : id;
   }
 }

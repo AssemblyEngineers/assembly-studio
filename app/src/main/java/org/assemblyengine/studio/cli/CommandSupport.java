@@ -8,11 +8,12 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.function.BiFunction;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.jspecify.annotations.Nullable;
 
 final class CommandSupport {
   private CommandSupport() {}
 
-  static String validatePaths(Invocation invocation) {
+  static @Nullable String validatePaths(Invocation invocation) {
     Path executable = invocation.executable();
     if (!executable.isAbsolute()
         || !Files.isRegularFile(executable)
@@ -43,7 +44,7 @@ final class CommandSupport {
 
   /// The exit code and standard error of a command as details show them, one under the other, or
   /// null when there is neither. An exit code of 0 is not shown.
-  static String exitDetails(int exit, String stderr) {
+  static @Nullable String exitDetails(int exit, String stderr) {
     var text = new StringBuilder();
     if (exit != 0) text.append("Exit code ").append(exit);
     if (stderr != null && !stderr.isBlank()) {

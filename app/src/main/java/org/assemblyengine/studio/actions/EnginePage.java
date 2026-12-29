@@ -292,7 +292,8 @@ final class EnginePage {
           engine.executable().toString(),
           true,
           versionText,
-          outcome.problem(),
+          // A check that is not ready says what is wrong.
+          Objects.requireNonNull(outcome.problem()),
           "danger-text",
           outcome.fix(),
           outcome.details());

@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /** Coordinates command ownership for one Studio session. */
 public final class SiteCommandOwnership {
@@ -47,7 +48,7 @@ public final class SiteCommandOwnership {
     return resolved;
   }
 
-  public Lease acquire(Path path) {
+  public @Nullable Lease acquire(Path path) {
     Lease lease;
     synchronized (this) {
       if (quitting || leases.containsKey(path)) return null;
@@ -59,7 +60,7 @@ public final class SiteCommandOwnership {
   }
 
   /** Checks that a retained reservation still owns this canonical site. */
-  public synchronized boolean owns(Lease lease, Path canonical) {
+  public synchronized boolean owns(@Nullable Lease lease, @Nullable Path canonical) {
     return lease != null && leases.get(canonical) == lease;
   }
 

@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /** Validates the pinned Engine JSON stream for formatting. */
 public final class FmtEvents {
@@ -54,7 +55,7 @@ public final class FmtEvents {
       requireLines(stdout);
       String[] lines = stdout.split("\n", -1);
       if (lines.length < 3) throw bad("missing terminal event");
-      Map<String, Object> started = object(Json.parse(lines[0]));
+      Map<String, @Nullable Object> started = object(Json.parse(lines[0]));
       keys(started, Set.of("event", "command", "mode"), Set.of());
       if (!"started".equals(started.get("event"))
           || !"fmt".equals(started.get("command"))
@@ -63,7 +64,7 @@ public final class FmtEvents {
       Result terminal = null;
       for (int i = 1; i < lines.length - 1; i++) {
         if (terminal != null) throw bad("event after terminal");
-        Map<String, Object> event = object(Json.parse(lines[i]));
+        Map<String, @Nullable Object> event = object(Json.parse(lines[i]));
         String kind = string(event, "event");
         switch (kind) {
           case "progress" -> {
@@ -95,7 +96,7 @@ public final class FmtEvents {
           }
           case "failed" -> {
             keys(event, Set.of("event", "fault"), Set.of());
-            Map<String, Object> fault = object(event.get("fault"));
+            Map<String, @Nullable Object> fault = object(event.get("fault"));
             String type = string(fault, "kind");
 
             if (type.equals("engine")) {
@@ -114,7 +115,7 @@ public final class FmtEvents {
       if (terminal == null) throw bad("missing terminal event");
       return terminal;
     } catch (IllegalArgumentException e) {
-      return new Invalid(e.getMessage());
+      return new Invalid(CommandSupport.message(e));
     }
   }
 }

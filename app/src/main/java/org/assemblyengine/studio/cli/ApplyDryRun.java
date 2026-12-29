@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.jspecify.annotations.Nullable;
 
 /** Runs only the fixed apply dry-run command; it does not authorize apply. */
 public final class ApplyDryRun {
@@ -51,7 +52,7 @@ public final class ApplyDryRun {
     return CommandSupport.report(runner.run(invocation), observation::report);
   }
 
-  private static String validateInvocation(Invocation invocation) {
+  private static @Nullable String validateInvocation(Invocation invocation) {
     if (SwingUtilities.isEventDispatchThread())
       return "run must not execute on the event dispatch thread.";
     if (invocation == null) return "Choose a command before running.";
@@ -74,14 +75,18 @@ public final class ApplyDryRun {
   }
 
   private record DryRunObservation(
-      Path site, String server, String requestedPlan, String reviewedPlan, DryRunScope scope) {
+      Path site,
+      String server,
+      String requestedPlan,
+      @Nullable String reviewedPlan,
+      DryRunScope scope) {
     static DryRunObservation before(Path site, String server, String requestedPlan) {
       String plan = resolvePlan(site, requestedPlan);
       return new DryRunObservation(
           site, server, requestedPlan, plan, DryRunScope.of(site, plan, server));
     }
 
-    private static String resolvePlan(Path site, String requested) {
+    private static @Nullable String resolvePlan(Path site, String requested) {
       if (requested.length() >= 18) return requested;
       var matches =
           PlanInspection.discover(site).planIds().stream()
@@ -171,7 +176,8 @@ public final class ApplyDryRun {
         + ". Check that the server is running and its address in your servers file, then retry.";
   }
 
-  private static CommandReport.DryRunFailure connectionFailure(ApplyDryRunEvents.Result result) {
+  private static CommandReport.@Nullable DryRunFailure connectionFailure(
+      ApplyDryRunEvents.Result result) {
     if (!(result instanceof ApplyDryRunEvents.Failure failure) || !failure.kind().equals("io"))
       return null;
     return switch (failure.message()) {

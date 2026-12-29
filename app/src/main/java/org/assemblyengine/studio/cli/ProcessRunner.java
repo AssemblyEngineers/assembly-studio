@@ -22,6 +22,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Owns one invocation. Run on a background thread; cancellation may come from another thread.
@@ -199,7 +200,7 @@ public final class ProcessRunner {
     }
   }
 
-  private record Capture(IOException error, boolean exceeded) {}
+  private record Capture(@Nullable IOException error, boolean exceeded) {}
 
   private record CapturedStreams(Capture out, Capture err) {}
 
@@ -210,8 +211,8 @@ public final class ProcessRunner {
   private final int limit;
   private final Bytes stdout = new Bytes();
   private final Bytes stderr = new Bytes();
-  private Process process;
-  private ChildProcesses.CommandTracking tracking;
+  private @Nullable Process process;
+  private ChildProcesses.@Nullable CommandTracking tracking;
   private boolean cancelled;
   private boolean started;
   private volatile boolean directObservationFailed;
@@ -278,7 +279,7 @@ public final class ProcessRunner {
   }
 
   private void terminate() {
-    ChildProcesses.CommandTracking current;
+    ChildProcesses.@Nullable CommandTracking current;
     synchronized (this) {
       observeDescendants();
       current = tracking;
@@ -288,7 +289,8 @@ public final class ProcessRunner {
 
   private synchronized Lifecycle lifecycle(boolean includeConfirmation) {
     if (process == null) return Lifecycle.notLaunched();
-    var tree = tracking.liveness();
+    var tracked = Objects.requireNonNull(tracking);
+    var tree = tracked.liveness();
     boolean directUnknown = directObservationFailed || tree.directUnknown();
     boolean descendantUnknown = tree.descendantsUnknown();
     boolean canConfirm =
@@ -305,7 +307,7 @@ public final class ProcessRunner {
             ? Descendants.OBSERVED_ALIVE_OR_UNKNOWN
             : tree.trackedDescendants() ? Descendants.OBSERVED_EXITED : Descendants.NONE_OBSERVED,
         true,
-        canConfirm ? Optional.of(tracking.termination()) : Optional.empty());
+        canConfirm ? Optional.of(tracked.termination()) : Optional.empty());
   }
 
   /** Runs once, draining both streams concurrently with a separate byte limit for each. */
@@ -318,7 +320,7 @@ public final class ProcessRunner {
    * on the drain thread. The tap must not block or throw, and sees only bytes kept within the
    * limit, so what it has seen is a prefix of the captured stdout.
    */
-  Result run(Invocation invocation, Consumer<byte[]> stdoutTap) {
+  Result run(Invocation invocation, @Nullable Consumer<byte[]> stdoutTap) {
     return run(invocation, stdoutTap, null);
   }
 
@@ -328,7 +330,8 @@ public final class ProcessRunner {
     return run(invocation, null, Objects.requireNonNull(input));
   }
 
-  private Result run(Invocation invocation, Consumer<byte[]> stdoutTap, byte[] input) {
+  private Result run(
+      Invocation invocation, @Nullable Consumer<byte[]> stdoutTap, byte @Nullable [] input) {
     if (!claimRun()) return new Cancelled(evidence(OptionalInt.empty()), Lifecycle.notLaunched());
     var engine = invocation.engine();
     IOException setupFailure;
@@ -350,9 +353,10 @@ public final class ProcessRunner {
               thread.setDaemon(true);
               return thread;
             });
-    Future<Capture> out = threads.submit(() -> read(process.getInputStream(), stdout, stdoutTap));
-    Future<Capture> err = threads.submit(() -> read(process.getErrorStream(), stderr, null));
-    var writer = input == null ? null : threads.submit(() -> send(input));
+    var launched = process();
+    Future<Capture> out = threads.submit(() -> read(launched.getInputStream(), stdout, stdoutTap));
+    Future<Capture> err = threads.submit(() -> read(launched.getErrorStream(), stderr, null));
+    var writer = input == null ? null : threads.<@Nullable IOException>submit(() -> send(input));
     var wait = new ProcessWait(input != null);
     try {
       var result = observeProcess(setupFailure, out, err, wait);
@@ -368,8 +372,8 @@ public final class ProcessRunner {
     }
   }
 
-  private IOException send(byte[] input) {
-    try (var stream = process.getOutputStream()) {
+  private @Nullable IOException send(byte[] input) {
+    try (var stream = process().getOutputStream()) {
       stream.write(input);
       return null;
     } catch (IOException failure) {
@@ -378,7 +382,7 @@ public final class ProcessRunner {
     }
   }
 
-  private Result afterInput(Future<IOException> writer, Result result, ProcessWait wait) {
+  private Result afterInput(Future<@Nullable IOException> writer, Result result, ProcessWait wait) {
     try {
       var failure = writer.get(DRAIN_SECONDS, TimeUnit.SECONDS);
       if (failure == null) return result;
@@ -397,7 +401,7 @@ public final class ProcessRunner {
     return !cancelled;
   }
 
-  private void startProcess(Invocation invocation, Engine engine) throws IOException {
+  private void startProcess(Invocation invocation, @Nullable Engine engine) throws IOException {
     var command = new ArrayList<String>();
     command.add(invocation.executable().toString());
     command.addAll(invocation.arguments());
@@ -412,9 +416,14 @@ public final class ProcessRunner {
             String.valueOf(invocation.executable().getFileName()), process, DESCENDANT_LIMIT);
   }
 
-  private IOException closeStdin() {
+  /// The process of this run, which exists from the moment the launcher returned it.
+  private Process process() {
+    return Objects.requireNonNull(process);
+  }
+
+  private @Nullable IOException closeStdin() {
     try {
-      process.getOutputStream().close();
+      process().getOutputStream().close();
       return null;
     } catch (IOException e) {
       return e;
@@ -422,14 +431,17 @@ public final class ProcessRunner {
   }
 
   private Result observeProcess(
-      IOException setupFailure, Future<Capture> out, Future<Capture> err, ProcessWait wait) {
+      @Nullable IOException setupFailure,
+      Future<Capture> out,
+      Future<Capture> err,
+      ProcessWait wait) {
     Exception failure = setupFailure;
     if (setupFailure == null) failure = wait.awaitExit();
     else terminate();
     if (stopping() || failure != null) wait.awaitTermination();
     observeDescendants();
     var exit = observedExit();
-    CapturedStreams captures = null;
+    @Nullable CapturedStreams captures = null;
     boolean drainTimeout = false;
     try {
       captures = awaitDrains(out, err);
@@ -452,7 +464,8 @@ public final class ProcessRunner {
 
   private OptionalInt observedExit() {
     try {
-      if (!process.isAlive()) return OptionalInt.of(process.exitValue());
+      var launched = process();
+      if (!launched.isAlive()) return OptionalInt.of(launched.exitValue());
     } catch (RuntimeException e) {
       directObservationFailed = true;
     }
@@ -469,7 +482,10 @@ public final class ProcessRunner {
   }
 
   private Result capturedResult(
-      OptionalInt exit, Exception failure, boolean drainTimeout, CapturedStreams captures) {
+      OptionalInt exit,
+      @Nullable Exception failure,
+      boolean drainTimeout,
+      @Nullable CapturedStreams captures) {
     observeDescendants();
     Lifecycle lifecycle = lifecycle(true);
     try {
@@ -486,9 +502,9 @@ public final class ProcessRunner {
   private Result capturedResult(
       OptionalInt exit,
       Lifecycle lifecycle,
-      Exception failure,
+      @Nullable Exception failure,
       boolean drainTimeout,
-      CapturedStreams captures) {
+      @Nullable CapturedStreams captures) {
     Evidence evidence = evidence(exit);
     // Interruption can leave either drain unobserved. Cancellation wins before using its result.
     synchronized (this) {
@@ -498,12 +514,14 @@ public final class ProcessRunner {
     }
     if (failure != null) return new IoFailure(failure, evidence, lifecycle);
     if (drainTimeout) return new DrainTimeout(evidence, lifecycle);
-    if (captures.out().exceeded() || captures.err().exceeded())
+    // Each way of leaving the drains unread has been answered above.
+    var streams = Objects.requireNonNull(captures);
+    if (streams.out().exceeded() || streams.err().exceeded())
       return new LimitExceeded(evidence, lifecycle);
-    if (captures.out().error() != null)
-      return new IoFailure(captures.out().error(), evidence, lifecycle);
-    if (captures.err().error() != null)
-      return new IoFailure(captures.err().error(), evidence, lifecycle);
+    var outFailure = streams.out().error();
+    if (outFailure != null) return new IoFailure(outFailure, evidence, lifecycle);
+    var errFailure = streams.err().error();
+    if (errFailure != null) return new IoFailure(errFailure, evidence, lifecycle);
     try {
       String textOut = decoder.decode(evidence.stdout());
       String textErr = decoder.decode(evidence.stderr());
@@ -525,7 +543,7 @@ public final class ProcessRunner {
       this.checking = checking;
     }
 
-    private RuntimeException awaitExit() {
+    private @Nullable RuntimeException awaitExit() {
       while (!stopping()) {
         // A hung read-only check must release the editor reservation, even if the engine
         // never reads the request. Ordinary commands have their own cancellation policy.
@@ -538,7 +556,7 @@ public final class ProcessRunner {
         observeDescendants();
         if (stopping()) break;
         try {
-          if (process.waitFor(EXIT_POLL_MILLIS, TimeUnit.MILLISECONDS)) break;
+          if (process().waitFor(EXIT_POLL_MILLIS, TimeUnit.MILLISECONDS)) break;
         } catch (RuntimeException e) {
           directObservationFailed = true;
           return e;
@@ -555,7 +573,7 @@ public final class ProcessRunner {
       do {
         terminate();
         try {
-          process.waitFor(EXIT_POLL_MILLIS, TimeUnit.MILLISECONDS);
+          process().waitFor(EXIT_POLL_MILLIS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
           interrupted = true;
         } catch (RuntimeException e) {
@@ -577,7 +595,7 @@ public final class ProcessRunner {
     }
   }
 
-  private Capture read(InputStream input, Bytes bytes, Consumer<byte[]> tap) {
+  private Capture read(InputStream input, Bytes bytes, @Nullable Consumer<byte[]> tap) {
     try (input) {
       byte[] buffer = new byte[8192];
       while (!Thread.currentThread().isInterrupted()) {
@@ -593,7 +611,7 @@ public final class ProcessRunner {
             return new Capture(null, true);
           }
           if (tap != null) tap.accept(Arrays.copyOf(buffer, count));
-        } else if (!process.isAlive()) {
+        } else if (!process().isAlive()) {
           // Recheck after observing exit: the process may have written since the first check.
           if (input.available() == 0) break;
         } else {

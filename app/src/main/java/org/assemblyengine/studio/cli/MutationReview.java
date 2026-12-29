@@ -14,6 +14,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import javax.swing.SwingUtilities;
@@ -24,6 +25,7 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.artifacts.RecordLimits;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.jspecify.annotations.Nullable;
 
 /** Captures bounded change-detection evidence; it neither confirms nor launches a mutation. */
 public final class MutationReview {
@@ -129,12 +131,12 @@ public final class MutationReview {
   private record Snapshot(byte[] engine, byte[] config, Map<String, byte[]> site) {}
 
   private record Artifacts(
-      MutationArtifactInspection.Plan plan,
-      MutationArtifactInspection.Receipt receipt,
+      MutationArtifactInspection.@Nullable Plan plan,
+      MutationArtifactInspection.@Nullable Receipt receipt,
       ReceiptStoreInspection.Result store,
       OwnershipIndexInspection.Result index) {}
 
-  private final Engine engine;
+  private final @Nullable Engine engine;
   private final Mode mode;
   private final Path executable, site, config;
   private final String server, artifact;
@@ -142,13 +144,13 @@ public final class MutationReview {
   private final Snapshot snapshot;
   private final Artifacts artifacts;
   private final Limits limits;
-  private final RollbackScope scope;
+  private final @Nullable RollbackScope scope;
   private final boolean rollbackBeyondLimits;
   private final ApplyRequestSize.Result requestSize;
   private boolean consumed;
 
   private MutationReview(
-      Engine engine,
+      @Nullable Engine engine,
       Mode mode,
       Path executable,
       Path site,
@@ -177,10 +179,17 @@ public final class MutationReview {
     this.scope =
         switch (mode) {
           case APPLY -> null;
-          case ROLLBACK -> RollbackScope.single(artifact, artifacts.receipt());
+          case ROLLBACK -> RollbackScope.single(artifact, reviewed(artifacts.receipt()));
           case ROLLBACK_STAGED ->
-              RollbackScope.staged(site, artifact, artifacts.receipt(), artifacts.store());
+              RollbackScope.staged(
+                  site, artifact, reviewed(artifacts.receipt()), artifacts.store());
         };
+  }
+
+  /// A rollback review is only built from artifacts that include the receipt it names.
+  private static MutationArtifactInspection.Receipt reviewed(
+      MutationArtifactInspection.@Nullable Receipt receipt) {
+    return Objects.requireNonNull(receipt);
   }
 
   public Mode mode() {
@@ -369,7 +378,7 @@ public final class MutationReview {
       Path config,
       String server,
       String artifact,
-      Engine engine,
+      @Nullable Engine engine,
       Limits limits)
       throws ReviewException {
     validateCaptureInputs(mode, executable, site, config, server, artifact);
@@ -380,8 +389,11 @@ public final class MutationReview {
     var captured = captureFiles(executable, site, config, plan, limits);
     var selected = selectServer(mode, server, captured.configBytes);
     var artifacts = inspectArtifacts(mode, site, artifact);
+    // Only an Apply names a plan, and inspecting its artifacts has read that plan.
     var requestSize =
-        plan == null ? ApplyRequestSize.Result.FITS : fits(site, plan, artifacts.plan(), limits);
+        plan == null
+            ? ApplyRequestSize.Result.FITS
+            : fits(site, plan, Objects.requireNonNull(artifacts.plan()), limits);
     var afterInspection = captureFiles(executable, site, config, plan, limits).snapshot;
     if (!sameSnapshot(captured.snapshot, afterInspection))
       throw new ReviewException(Failure.CHANGED);
@@ -457,7 +469,7 @@ public final class MutationReview {
       throws ReviewException {
     try {
       long planBytes = size(site.resolve(".ae/plans").resolve(plan));
-      int records = Math.max(1, artifacts.plan().stageUnits().size());
+      int records = Math.max(1, Objects.requireNonNull(artifacts.plan()).stageUnits().size());
       // A record is a folder of three files.
       return artifacts.store().receipts().size() + records > limits.records()
           || captured.snapshot.site.size() + 4L * records > limits.entries()
@@ -528,7 +540,7 @@ public final class MutationReview {
     // Engine may settle older work before the requested operation. That scope needs its own review.
     if (store.pendingIndex() || !store.reconciliation().isEmpty())
       throw new ReviewException(Failure.RECONCILIATION_REQUIRED);
-    if (!applying) validateRollbackAgainstStore(mode, artifact, receiptMetadata, store);
+    if (!applying) validateRollbackAgainstStore(mode, artifact, reviewed(receiptMetadata), store);
     var index = OwnershipIndexInspection.inspect(site, store.acceptedReceipts().orElseThrow());
     if (index.status() != OwnershipIndexInspection.Status.ABSENT
         && index.status() != OwnershipIndexInspection.Status.RECORDED) {
@@ -596,7 +608,7 @@ public final class MutationReview {
   public synchronized void revalidate() throws ReviewException {
     if (consumed) throw new ReviewException(Failure.ALREADY_USED);
     consumed = true;
-    if (mode == Mode.ROLLBACK_STAGED && !scope.complete())
+    if (mode == Mode.ROLLBACK_STAGED && !Objects.requireNonNull(scope).complete())
       throw new ReviewException(Failure.INCOMPLETE_ROLLBACK);
     checkInputs();
   }
@@ -618,7 +630,7 @@ public final class MutationReview {
   /// not for the event thread.
   ///
   /// @throws ReviewException if the files can no longer be read as a review reads them
-  public Part changed() throws ReviewException {
+  public @Nullable Part changed() throws ReviewException {
     var current =
         captureFiles(executable, site, config, mode == Mode.APPLY ? artifact : null, limits)
             .snapshot;
@@ -658,7 +670,8 @@ public final class MutationReview {
   private record Captured(Snapshot snapshot, byte[] configBytes, long bytes) {}
 
   private static Captured captureFiles(
-      Path executable, Path site, Path config, String plan, Limits limits) throws ReviewException {
+      Path executable, Path site, Path config, @Nullable String plan, Limits limits)
+      throws ReviewException {
     requireBackground();
     try {
       checkAncestors(executable);
@@ -713,7 +726,7 @@ public final class MutationReview {
   ///   Apply review as a change to the site.
   ///
   /// @param plan the plan an apply names, or null for a rollback
-  static boolean unread(String name, String plan) {
+  static boolean unread(String name, @Nullable String plan) {
     if (SitePath.scratch(name)) return true;
     if (name.equals(".git") || name.equals(".claude") || name.equals(".ae/fetches")) return true;
     for (String store : CONTENT_NAMED) if (name.equals(store)) return true;
@@ -728,7 +741,7 @@ public final class MutationReview {
   private static void inventory(
       Path root,
       Path dir,
-      String plan,
+      @Nullable String plan,
       Limits limits,
       Map<String, byte[]> entries,
       long[] total,

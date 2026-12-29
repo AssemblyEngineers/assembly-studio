@@ -10,10 +10,12 @@ import static org.assemblyengine.studio.cli.EventFields.string;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /** Validates the pinned local check command's event stream. */
 public final class CheckEvents {
@@ -29,14 +31,15 @@ public final class CheckEvents {
     NONE
   }
 
-  public record Landed(String planId, Long cellsClaimed, Long cellsJudged) implements Result {
+  public record Landed(String planId, @Nullable Long cellsClaimed, @Nullable Long cellsJudged)
+      implements Result {
     /**
      * Engine supplies both counts only when a later scoped claim excludes writes. With no counts
      * the whole write scope was covered, including receipts that recorded no writes.
      */
     public Coverage coverage() {
       if (cellsClaimed == null) return Coverage.FULL;
-      return cellsJudged == 0 ? Coverage.NONE : Coverage.PARTIAL;
+      return Objects.requireNonNull(cellsJudged) == 0 ? Coverage.NONE : Coverage.PARTIAL;
     }
   }
 
@@ -91,11 +94,11 @@ public final class CheckEvents {
         default -> throw bad("unknown verdict");
       };
     } catch (IllegalArgumentException e) {
-      return new Invalid(e.getMessage());
+      return new Invalid(CommandSupport.message(e));
     }
   }
 
-  private static Result landed(Map<String, Object> terminal) {
+  private static Result landed(Map<String, @Nullable Object> terminal) {
     keys(
         terminal,
         Set.of("event", "receipt_id", "verdict", "plan_id", "not_checked"),
@@ -110,7 +113,7 @@ public final class CheckEvents {
     return new Landed(plan, count, integer(terminal, "cells_judged"));
   }
 
-  private static Result differs(Map<String, Object> terminal) {
+  private static Result differs(Map<String, @Nullable Object> terminal) {
     keys(
         terminal,
         Set.of("event", "receipt_id", "verdict", "plan_id"),
@@ -124,13 +127,13 @@ public final class CheckEvents {
     return new Differs(plan(terminal), measure, count);
   }
 
-  private static String plan(Map<String, Object> terminal) {
+  private static String plan(Map<String, @Nullable Object> terminal) {
     String value = string(terminal, "plan_id");
     if (!value.matches("p-[0-9a-f]{16}")) throw bad("invalid plan id");
     return value;
   }
 
-  private static Result failure(Map<String, Object> terminal, int exit) {
+  private static Result failure(Map<String, @Nullable Object> terminal, int exit) {
     keys(terminal, Set.of("event", "fault"), Set.of());
     var fault = object(terminal.get("fault"));
     return switch (string(fault, "kind")) {
@@ -148,7 +151,7 @@ public final class CheckEvents {
     };
   }
 
-  private static List<EngineFinding> findings(Map<String, Object> event, String key) {
+  private static List<EngineFinding> findings(Map<String, @Nullable Object> event, String key) {
     if (!(event.get(key) instanceof List<?> values)) throw bad("invalid findings");
     var result = new ArrayList<EngineFinding>();
     for (Object value : values) result.add(EngineFinding.parse(object(value)));

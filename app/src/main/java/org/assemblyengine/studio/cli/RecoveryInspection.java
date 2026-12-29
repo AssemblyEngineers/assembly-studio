@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Optional;
 import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.jspecify.annotations.Nullable;
 
 /** A timestamped, read-only observation of local recovery records. */
 public final class RecoveryInspection {
@@ -14,14 +15,14 @@ public final class RecoveryInspection {
    */
   public record Result(
       Instant observedAt,
-      Path site,
+      @Nullable Path site,
       ReceiptStoreInspection.Result store,
       Optional<OwnershipIndexInspection.Result> index) {}
 
   private RecoveryInspection() {}
 
   /** Inspects the site receipt store and, when accepted receipt evidence exists, its index. */
-  public static Result inspect(Path site) {
+  public static Result inspect(@Nullable Path site) {
     Instant observedAt = Instant.now();
     Path normalizedSite = site == null ? null : site.toAbsolutePath().normalize();
     ReceiptStoreInspection.Result store = ReceiptStoreInspection.inspect(normalizedSite);

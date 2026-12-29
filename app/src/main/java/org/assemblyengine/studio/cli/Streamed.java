@@ -14,6 +14,7 @@ import java.util.function.BiFunction;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// What the commands that stream their events share: running one off the event thread and reading
 /// its last event, which is a refusal or a failure for each of them.
@@ -91,9 +92,9 @@ final class Streamed {
   /// event.
   ///
   /// @throws IllegalArgumentException when the stream is not LF-terminated lines of JSON objects
-  static List<Map<String, Object>> events(String stdout) {
+  static List<Map<String, @Nullable Object>> events(String stdout) {
     requireLines(stdout);
-    var events = new ArrayList<Map<String, Object>>();
+    var events = new ArrayList<Map<String, @Nullable Object>>();
     for (var line : stdout.split("\n", -1)) {
       if (!line.isEmpty()) events.add(object(Json.parse(line)));
     }
@@ -105,7 +106,7 @@ final class Streamed {
   ///
   /// @return null when the event is neither
   /// @throws IllegalArgumentException when it is one of them and breaks its shape
-  static <T> EngineOutcome<T> ended(Map<String, Object> terminal, int exit) {
+  static <T> @Nullable EngineOutcome<T> ended(Map<String, @Nullable Object> terminal, int exit) {
     return switch (string(terminal, "event")) {
       case "refused" -> {
         keys(terminal, Set.of("event", "findings"), Set.of());

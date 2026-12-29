@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Runs one invocation like [ProcessRunner] and hands each line of standard output to a listener as
 /// it arrives, so a long command shows its progress before it exits.
@@ -30,7 +31,7 @@ public final class StreamingRunner {
   /// @param line the line as text, without its line feed
   /// @param fields the members of the line when it is a JSON object, or null when it is not, in
   ///   which case the line is all there is to show
-  public record Event(String line, Map<String, Object> fields) {
+  public record Event(String line, @Nullable Map<String, @Nullable Object> fields) {
     public Event {
       java.util.Objects.requireNonNull(line);
       if (fields != null) fields = Collections.unmodifiableMap(new LinkedHashMap<>(fields));
@@ -42,7 +43,7 @@ public final class StreamingRunner {
     }
 
     /// The line's `event` member, or null when it has none.
-    public String name() {
+    public @Nullable String name() {
       return fields != null && fields.get("event") instanceof String name ? name : null;
     }
   }
@@ -80,7 +81,7 @@ public final class StreamingRunner {
   /// lines and the result when this returns.
   ///
   /// @param listener who is told, or null to run exactly as [ProcessRunner] does
-  public ProcessRunner.Result run(Invocation invocation, Listener listener) {
+  public ProcessRunner.Result run(Invocation invocation, @Nullable Listener listener) {
     if (listener == null) return runner.run(invocation);
     var dispatch = new Dispatch(listener);
     var lines = new Lines(dispatch::event);
@@ -157,7 +158,7 @@ public final class StreamingRunner {
       post(() -> listener.event(event));
     }
 
-    void finished(ProcessRunner.Result result) {
+    void finished(ProcessRunner.@Nullable Result result) {
       if (result != null) post(() -> listener.finished(result));
     }
 

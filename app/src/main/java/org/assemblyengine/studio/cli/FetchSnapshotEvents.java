@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /** Validates events emitted by the pinned snapshot fetch implementation. */
 public final class FetchSnapshotEvents {
@@ -92,7 +93,7 @@ public final class FetchSnapshotEvents {
   }
 
   /// A progress event carries a count of work done and, when the command knows it, the total.
-  private static void progress(Map<String, Object> event, boolean tiled) {
+  private static void progress(Map<String, @Nullable Object> event, boolean tiled) {
     if (!"progress".equals(event.get("event"))) throw bad("expected a progress event");
     // A tile's progress also says which box it is, where it was stored and whether it was reused.
     keys(

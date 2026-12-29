@@ -5,6 +5,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.OptionalInt;
+import org.jspecify.annotations.Nullable;
 
 /** A safe interpretation of local mutation-run evidence, never confirmation of world state. */
 public final class MutationOutcome {
@@ -38,7 +39,7 @@ public final class MutationOutcome {
       Status status,
       Completeness completeness,
       String summary,
-      MutationEvents.Evidence reportedEvents) {
+      MutationEvents.@Nullable Evidence reportedEvents) {
     /// What a settled run keeps of this reading.
     Result kept() {
       return reportedEvents == null
@@ -57,7 +58,7 @@ public final class MutationOutcome {
   }
 
   public static Result interpret(
-      MutationRuns.Observation observation,
+      MutationRuns.@Nullable Observation observation,
       MutationReview.Mode mode,
       String inputFullId,
       String server) {
@@ -178,7 +179,7 @@ public final class MutationOutcome {
           + " original block states at recorded rollback positions.";
 
   private static Result result(
-      Status status, Completeness completeness, MutationEvents.Evidence events) {
+      Status status, Completeness completeness, MutationEvents.@Nullable Evidence events) {
     String summary =
         switch (status) {
           case REVIEW_REFUSED -> "Local review refused the run; no process was launched.";

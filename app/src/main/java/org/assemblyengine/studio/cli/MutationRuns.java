@@ -25,6 +25,7 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.RecordLimits;
+import org.jspecify.annotations.Nullable;
 
 /** Retains bounded local process observations independently of any workspace view. */
 public final class MutationRuns {
@@ -52,8 +53,8 @@ public final class MutationRuns {
 
   /** A process observation is not independent confirmation of a world or receipt outcome. */
   public record Observation(
-      ProcessRunner.Result process,
-      MutationReview.Failure reviewFailure,
+      ProcessRunner.@Nullable Result process,
+      MutationReview.@Nullable Failure reviewFailure,
       boolean cancellationRequested,
       boolean deadlineReached,
       boolean unexpectedFailure) {
@@ -65,8 +66,8 @@ public final class MutationRuns {
   }
 
   private record Execution(
-      ProcessRunner.Result process,
-      MutationReview.Failure reviewFailure,
+      ProcessRunner.@Nullable Result process,
+      MutationReview.@Nullable Failure reviewFailure,
       boolean unexpectedFailure) {
     private static Execution refused(MutationReview.Failure reason) {
       return new Execution(null, reason, false);
@@ -80,21 +81,21 @@ public final class MutationRuns {
     private final CompletableFuture<Void> validated = new CompletableFuture<>();
     private final AtomicBoolean cancellation = new AtomicBoolean();
     private final AtomicBoolean deadline = new AtomicBoolean();
-    private volatile Command command;
+    private volatile @Nullable Command command;
     private final AtomicBoolean cancellationDelivered = new AtomicBoolean();
-    private volatile Observation finalObservation;
+    private volatile @Nullable Observation finalObservation;
     private long settlementOrder;
-    private volatile MutationEvidence.Result evidence;
-    private volatile MutationOutcome.Result outcome;
+    private volatile MutationEvidence.@Nullable Result evidence;
+    private volatile MutationOutcome.@Nullable Result outcome;
     private volatile boolean outputCut;
     private volatile boolean reportRead = true;
     private volatile boolean outputTooLarge;
     private volatile boolean collectingEvidence;
     private volatile boolean ownershipRetired;
-    private volatile SiteCommandOwnership.Lease lease;
-    private volatile Path canonicalSite;
-    private volatile UUID recoveryId;
-    private final StageProgress stages;
+    private volatile SiteCommandOwnership.@Nullable Lease lease;
+    private volatile @Nullable Path canonicalSite;
+    private volatile @Nullable UUID recoveryId;
+    private final @Nullable StageProgress stages;
 
     public int lastReportedStage() {
       return stages == null ? 0 : stages.finished();
@@ -157,7 +158,8 @@ public final class MutationRuns {
     /// settled, and holds counts and a few cells, so it can be asked for anywhere.
     public MutationOutcome.Result outcome() {
       if (finalObservation == null) throw new IllegalStateException("The run has not settled.");
-      return outcome;
+      // The report is read, or marked unread, before the observation is published.
+      return Objects.requireNonNull(outcome);
     }
 
     /// Whether the command printed more than [#observation] still holds.
@@ -277,10 +279,11 @@ public final class MutationRuns {
           timer.schedule(
               () -> requestCancellation(true), timeout.toMillis(), TimeUnit.MILLISECONDS);
       try {
+        var entered = Objects.requireNonNull(command);
         var process =
             stages == null
-                ? command.run(review.invocation())
-                : command.run(review.invocation(), stages);
+                ? entered.run(review.invocation())
+                : entered.run(review.invocation(), stages);
         return new Execution(Objects.requireNonNull(process), null, false);
       } catch (Throwable e) {
         // Once the command is entered, no failure of the executor says whether a process began or
@@ -386,7 +389,9 @@ public final class MutationRuns {
     private void retireLateOwnership(Observation observation) {
       retireOwnership(observation);
       // This changes admission and what can be read from disk. The captured result stays settled.
-      lateExitListeners.publish(canonicalSite, listener -> listener.accept(this));
+      // Only a run that leased its site can have kept it.
+      lateExitListeners.publish(
+          Objects.requireNonNull(canonicalSite), listener -> listener.accept(this));
     }
 
     private void retireOwnership(Observation observation) {
@@ -404,15 +409,17 @@ public final class MutationRuns {
     private void rememberRecovery(Observation observation) {
       var process = observation.process();
       if (process == null || process.lifecycle().launch() != ProcessRunner.Launch.LAUNCHED) return;
+      var journal = Objects.requireNonNull(recovery);
       try {
-        if (!MutationRecovery.uncertain(outcome, evidence)) return;
-        var record = MutationRecovery.from(canonicalSite, review, outcome);
+        var settled = Objects.requireNonNull(outcome);
+        if (!MutationRecovery.uncertain(settled, Objects.requireNonNull(evidence))) return;
+        var record = MutationRecovery.from(Objects.requireNonNull(canonicalSite), review, settled);
         recoveryId = record.invocationId();
         // Close and Quit can take their disk barriers as soon as the lease is released.
-        recovery.remember(record);
+        journal.remember(record);
       } catch (Throwable failure) {
         // The lease is released after this, whatever happened here.
-        recovery.reportSaveFailure();
+        journal.reportSaveFailure();
       }
     }
 
@@ -432,7 +439,7 @@ public final class MutationRuns {
   private final SiteCommandOwnership ownership;
   private final Supplier<Command> commands;
   private final Duration timeout;
-  private final MutationRecoveryStore recovery;
+  private final @Nullable MutationRecoveryStore recovery;
   private final BiFunction<MutationReview, MutationOutcome.Result, MutationEvidence.Result>
       inspections;
   // Tests replace it, to make the reading of a report fail.
@@ -450,7 +457,7 @@ public final class MutationRuns {
   }
 
   /// Adds local recovery in the preferences folder. Opening the owner does no journal I/O.
-  public MutationRuns(SiteCommandOwnership ownership, Path preferencesDirectory) {
+  public MutationRuns(SiteCommandOwnership ownership, @Nullable Path preferencesDirectory) {
     this(
         ownership,
         () -> {
@@ -499,7 +506,7 @@ public final class MutationRuns {
       Supplier<Command> commands,
       Duration timeout,
       BiFunction<MutationReview, MutationOutcome.Result, MutationEvidence.Result> inspections,
-      Path preferencesDirectory) {
+      @Nullable Path preferencesDirectory) {
     this.ownership = Objects.requireNonNull(ownership);
     this.inspections = Objects.requireNonNull(inspections);
     this.commands = Objects.requireNonNull(commands);
@@ -565,7 +572,7 @@ public final class MutationRuns {
         .anyMatch(run -> site.equals(run.review.site()) || site.equals(run.canonicalSite));
   }
 
-  private void finishHandoff(Run run, Throwable failure) {
+  private void finishHandoff(Run run, @Nullable Throwable failure) {
     synchronized (this) {
       awaitingHandoff.remove(run);
     }
@@ -588,7 +595,7 @@ public final class MutationRuns {
     return recovery
         .readForSite(canonicalSite)
         .thenApply(records -> {
-          var current = new HashSet<UUID>();
+          var current = new HashSet<@Nullable UUID>();
           for (var run : historyForCanonical(canonicalSite)) current.add(run.recoveryId);
           return records.stream()
               .filter(record -> !current.contains(record.invocationId()))

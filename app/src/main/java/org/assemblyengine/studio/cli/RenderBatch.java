@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /** Sequential render observations. The caller must own the site for the entire run. */
 public final class RenderBatch {
@@ -21,7 +22,7 @@ public final class RenderBatch {
   @FunctionalInterface
   public interface Progress {
     /// Reports finished views, and the invocation currently rendering, if any.
-    void update(int completed, Invocation current);
+    void update(int completed, @Nullable Invocation current);
   }
 
   public enum Status {
@@ -30,7 +31,7 @@ public final class RenderBatch {
     NOT_STARTED
   }
 
-  public record Child(Invocation invocation, Status status, CommandReport report) {}
+  public record Child(Invocation invocation, Status status, @Nullable CommandReport report) {}
 
   public record Result(List<Child> children, boolean cancelled, boolean evidenceTruncated) {
     public Result {
@@ -47,7 +48,7 @@ public final class RenderBatch {
   private final Supplier<? extends Renderer> factory;
   private boolean cancelled;
   private boolean started;
-  private Renderer current;
+  private @Nullable Renderer current;
 
   public RenderBatch(List<Invocation> invocations) {
     this(
@@ -110,7 +111,7 @@ public final class RenderBatch {
     return run(null);
   }
 
-  public Result run(Progress progress) {
+  public Result run(@Nullable Progress progress) {
     claimRun();
     var children = new ArrayList<Child>();
     var budget = new ReportBudget();
@@ -141,13 +142,13 @@ public final class RenderBatch {
     started = true;
   }
 
-  private synchronized Renderer createRenderer() {
+  private synchronized @Nullable Renderer createRenderer() {
     if (cancelled) return null;
     current = Objects.requireNonNull(factory.get());
     return current;
   }
 
-  private Child renderChild(Invocation invocation, Progress progress, int completed) {
+  private Child renderChild(Invocation invocation, @Nullable Progress progress, int completed) {
     Renderer renderer;
     try {
       renderer = createRenderer();

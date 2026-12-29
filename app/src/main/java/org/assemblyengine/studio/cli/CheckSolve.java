@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.serve.GuardedReview;
 import org.assemblyengine.studio.serve.JobClient;
+import org.jspecify.annotations.Nullable;
 
 /// The Engine's read-only check runs on the acceptance file thread with the site lock held.
 public final class CheckSolve {
@@ -15,14 +16,15 @@ public final class CheckSolve {
 
   private CheckSolve() {}
 
-  public static Invocation invocation(Engine engine, Path site, String snapshot, String registry) {
+  public static Invocation invocation(
+      Engine engine, Path site, @Nullable String snapshot, @Nullable String registry) {
     var args = new ArrayList<>(List.of("--json", "check-solve"));
     StaleSolve.addInputs(args, snapshot, registry);
     return new Invocation(engine.executable(), site, args, engine);
   }
 
   /// Keep the selectors the standalone command actually used, including an omitted selection.
-  public static Invocation forBatch(Invocation solve) {
+  public static @Nullable Invocation forBatch(Invocation solve) {
     var args = solve.arguments();
     if (solve.engine() == null
         || args.size() < 3
@@ -33,7 +35,7 @@ public final class CheckSolve {
   }
 
   /// A null return means the Engine approved this exact review. Every uncertain outcome refuses.
-  public static String refusal(
+  public static @Nullable String refusal(
       Invocation invocation, List<JobClient.Result> results, Map<String, ?> open) {
     try {
       var expected = GuardedReview.fingerprint(results);

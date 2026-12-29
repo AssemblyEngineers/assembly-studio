@@ -18,6 +18,7 @@ import org.assemblyengine.studio.artifacts.RecordLimits;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.contracts.RollbackLeft;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /** Parses reported mutation events without asserting artifact integrity or world state. */
 public final class MutationEvents {
@@ -82,8 +83,8 @@ public final class MutationEvents {
       long stage,
       String receiptId,
       String path,
-      String planId,
-      String rollsBack,
+      @Nullable String planId,
+      @Nullable String rollsBack,
       long cells,
       Left left) {
     public Stage {
@@ -91,7 +92,12 @@ public final class MutationEvents {
     }
 
     public Stage(
-        long stage, String receiptId, String path, String planId, String rollsBack, long cells) {
+        long stage,
+        String receiptId,
+        String path,
+        @Nullable String planId,
+        @Nullable String rollsBack,
+        long cells) {
       this(stage, receiptId, path, planId, rollsBack, cells, Left.NONE);
     }
   }
@@ -100,15 +106,15 @@ public final class MutationEvents {
   /// cells.
   public record Terminal(
       String event,
-      String receiptId,
-      String path,
-      String planId,
-      String rollsBack,
-      Long cells,
+      @Nullable String receiptId,
+      @Nullable String path,
+      @Nullable String planId,
+      @Nullable String rollsBack,
+      @Nullable Long cells,
       List<EngineFinding> findings,
-      String faultKind,
-      String faultDetail,
-      String faultMessage,
+      @Nullable String faultKind,
+      @Nullable String faultDetail,
+      @Nullable String faultMessage,
       Left left) {
     public Terminal {
       findings = List.copyOf(findings);
@@ -117,15 +123,15 @@ public final class MutationEvents {
 
     public Terminal(
         String event,
-        String receiptId,
-        String path,
-        String planId,
-        String rollsBack,
-        Long cells,
+        @Nullable String receiptId,
+        @Nullable String path,
+        @Nullable String planId,
+        @Nullable String rollsBack,
+        @Nullable Long cells,
         List<EngineFinding> findings,
-        String faultKind,
-        String faultDetail,
-        String faultMessage) {
+        @Nullable String faultKind,
+        @Nullable String faultDetail,
+        @Nullable String faultMessage) {
       this(
           event,
           receiptId,
@@ -148,7 +154,7 @@ public final class MutationEvents {
       Status status,
       List<EngineFinding> warnings,
       List<Stage> reportedStages,
-      Terminal reportedTerminal,
+      @Nullable Terminal reportedTerminal,
       String reason,
       int omittedFindings) {
     public Evidence {
@@ -214,7 +220,9 @@ public final class MutationEvents {
     public boolean onlyEarlierCellsLeft() {
       return status == Status.REFUSED
           && reportedStages.isEmpty()
-          && reportedTerminal.findings().stream().allMatch(EngineFinding::notPutBack);
+          // Only a terminal line reports a refusal.
+          && Objects.requireNonNull(reportedTerminal).findings().stream()
+              .allMatch(EngineFinding::notPutBack);
     }
   }
 
@@ -258,7 +266,7 @@ public final class MutationEvents {
     private List<EngineFinding> warnings = List.of();
     private long sum;
     private long previous;
-    private Terminal terminal;
+    private @Nullable Terminal terminal;
 
     Report(MutationReview.Mode mode, String inputFullId) {
       this.mode = mode;
@@ -283,7 +291,7 @@ public final class MutationEvents {
       if (!lines[lines.length - 1].isEmpty()) throw bad("truncated line");
     }
 
-    private void start(Map<String, Object> start, String server) {
+    private void start(Map<String, @Nullable Object> start, String server) {
       String idKey = apply ? "plan_id" : "receipt_id";
       keys(start, Set.of("event", "command", "server", idKey), Set.of());
       if (!"started".equals(string(start, "event"))
@@ -292,7 +300,7 @@ public final class MutationEvents {
           || !inputFullId.equals(string(start, idKey))) throw bad("start mismatch");
     }
 
-    private void accept(Map<String, Object> event, boolean afterStart) {
+    private void accept(Map<String, @Nullable Object> event, boolean afterStart) {
       switch (string(event, "event")) {
         case "warned" -> warned(event, afterStart);
         case "stage_finished" -> stageFinished(event);
@@ -304,13 +312,13 @@ public final class MutationEvents {
     }
 
     /// Only an apply warns, once, directly after it starts.
-    private void warned(Map<String, Object> event, boolean afterStart) {
+    private void warned(Map<String, @Nullable Object> event, boolean afterStart) {
       if (!apply || !afterStart) throw bad("unexpected warning");
       warnings = findings(event);
     }
 
     /// Apply reports increasing stage numbers. Staged rollback unwinds them in reverse.
-    private void stageFinished(Map<String, Object> event) {
+    private void stageFinished(Map<String, @Nullable Object> event) {
       if (mode == MutationReview.Mode.ROLLBACK) throw bad("unexpected stage");
       if (stages.size() == MutationRecovery.MAX_STAGES) throw bad("too many stages");
       Stage stage = readStage(event);
@@ -327,7 +335,7 @@ public final class MutationEvents {
       previous = stage.stage();
     }
 
-    private Stage readStage(Map<String, Object> event) {
+    private Stage readStage(Map<String, @Nullable Object> event) {
       keys(
           event,
           apply
@@ -346,7 +354,7 @@ public final class MutationEvents {
       return new Stage(stage, receipt, path, plan, original, cells, left);
     }
 
-    private Terminal finished(Map<String, Object> event) {
+    private Terminal finished(Map<String, @Nullable Object> event) {
       long cells = integer(event, "cells");
       return switch (mode) {
         case APPLY -> applied(event, cells);
@@ -355,7 +363,7 @@ public final class MutationEvents {
       };
     }
 
-    private Terminal applied(Map<String, Object> event, long cells) {
+    private Terminal applied(Map<String, @Nullable Object> event, long cells) {
       String plan = string(event, "plan_id");
       if (!inputFullId.equals(plan)) throw bad("terminal plan mismatch");
       if (event.containsKey("receipt_id")) {
@@ -370,7 +378,7 @@ public final class MutationEvents {
       return new Terminal("finished", null, null, plan, null, cells, List.of(), null, null, null);
     }
 
-    private Terminal rolledBack(Map<String, Object> event, long cells) {
+    private Terminal rolledBack(Map<String, @Nullable Object> event, long cells) {
       keys(event, Set.of("event", "receipt_id", "rolls_back", "path", "cells"), Set.of("left"));
       String id = receipt(event, "receipt_id");
       if (!inputFullId.equals(receipt(event, "rolls_back")))
@@ -389,7 +397,7 @@ public final class MutationEvents {
           Left.of(RollbackLeft.fromJson(event)));
     }
 
-    private Terminal stagesRolledBack(Map<String, Object> event, long cells) {
+    private Terminal stagesRolledBack(Map<String, @Nullable Object> event, long cells) {
       keys(event, Set.of("event", "rolls_back", "cells"), Set.of());
       if (!inputFullId.equals(receipt(event, "rolls_back")) || sum != cells)
         throw bad("rollback aggregate mismatch");
@@ -403,7 +411,7 @@ public final class MutationEvents {
         case "finished" -> verifiedExit(exit, 0, Status.COMPLETE_SUCCESS);
         case "refused" -> verifiedExit(exit, 1, Status.REFUSED);
         case "failed" ->
-            verifiedExit(exit, terminal.faultKind().equals("engine") ? 3 : 4, Status.FAULT);
+            verifiedExit(exit, "engine".equals(terminal.faultKind()) ? 3 : 4, Status.FAULT);
         default -> throw bad("unexpected terminal");
       };
     }
@@ -430,12 +438,12 @@ public final class MutationEvents {
     }
   }
 
-  private static Terminal refused(Map<String, Object> event) {
+  private static Terminal refused(Map<String, @Nullable Object> event) {
     return new Terminal("refused", null, null, null, null, null, findings(event), null, null, null);
   }
 
   /// The findings of a `refused` or `warned` event, which holds nothing else.
-  private static List<EngineFinding> findings(Map<String, Object> event) {
+  private static List<EngineFinding> findings(Map<String, @Nullable Object> event) {
     keys(event, Set.of("event", "findings"), Set.of());
     if (!(event.get("findings") instanceof List<?> findings) || findings.isEmpty())
       throw bad("invalid findings");
@@ -444,7 +452,7 @@ public final class MutationEvents {
     return parsed;
   }
 
-  private static Terminal failed(Map<String, Object> event) {
+  private static Terminal failed(Map<String, @Nullable Object> event) {
     keys(event, Set.of("event", "fault"), Set.of());
     var fault = object(event.get("fault"));
     String faultKind = string(fault, "kind");
@@ -468,13 +476,13 @@ public final class MutationEvents {
         string(fault, "message"));
   }
 
-  private static String receipt(Map<String, Object> event, String key) {
+  private static String receipt(Map<String, @Nullable Object> event, String key) {
     String id = string(event, key);
     if (!id.matches("r-[0-9]{12}")) throw bad("invalid receipt");
     return id;
   }
 
-  private static String path(Map<String, Object> event, String receipt) {
+  private static String path(Map<String, @Nullable Object> event, String receipt) {
     String value = string(event, "path");
     if (!value.equals("receipts/" + receipt)) throw bad("invalid receipt path");
     return value;

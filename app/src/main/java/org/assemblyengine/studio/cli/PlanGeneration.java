@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /** Runs the requested local plan command through the bounded process adapter. */
 public final class PlanGeneration {
@@ -65,7 +66,10 @@ public final class PlanGeneration {
   /// @param site the site the plan was made in, whose manifest says whether the plan releases an
   ///   element, or null when it is not to be read
   static CommandReport report(
-      ProcessRunner.Result result, String snapshot, String registry, java.nio.file.Path site) {
+      ProcessRunner.Result result,
+      String snapshot,
+      String registry,
+      java.nio.file.@Nullable Path site) {
     var report =
         CommandSupport.report(
             result, (stdout, exit) -> fromEvents(stdout, exit, snapshot, registry, site));
@@ -77,7 +81,11 @@ public final class PlanGeneration {
   }
 
   private static CommandReport fromEvents(
-      String stdout, int exit, String snapshot, String registry, java.nio.file.Path site) {
+      String stdout,
+      int exit,
+      String snapshot,
+      String registry,
+      java.nio.file.@Nullable Path site) {
     var parsed = PlanEvents.parse(stdout, exit, snapshot, registry);
     // Whether an element already in the world is a result or a warning to read depends on whether
     // the plan releases an element, which only its manifest says.
@@ -123,7 +131,7 @@ public final class PlanGeneration {
         : CommandSupport.uncertainWrites(report, UNCERTAIN);
   }
 
-  private static CommandReport invalid(String message) {
+  private static CommandReport invalid(@Nullable String message) {
     return new CommandReport("Invalid: " + message, "", "");
   }
 

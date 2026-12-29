@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.TreeMap;
+import org.jspecify.annotations.Nullable;
 
 /// An executable, its working directory and its arguments.
 ///
@@ -14,9 +15,10 @@ public record Invocation(
     Path executable,
     Path directory,
     List<String> arguments,
-    Engine engine,
-    MutationReview.ReadTarget readTarget) {
-  public Invocation(Path executable, Path directory, List<String> arguments, Engine engine) {
+    @Nullable Engine engine,
+    MutationReview.@Nullable ReadTarget readTarget) {
+  public Invocation(
+      Path executable, Path directory, List<String> arguments, @Nullable Engine engine) {
     this(executable, directory, arguments, engine, null);
   }
 

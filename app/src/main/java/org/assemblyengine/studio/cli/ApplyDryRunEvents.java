@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /** Validates events emitted by the pinned apply dry run implementation. */
 public final class ApplyDryRunEvents {
@@ -106,7 +107,7 @@ public final class ApplyDryRunEvents {
   }
 
   /// The findings of a `refused` or `warned` event, which holds nothing else.
-  private static List<EngineFinding> findings(Map<String, Object> event) {
+  private static List<EngineFinding> findings(Map<String, @Nullable Object> event) {
     keys(event, Set.of("event", "findings"), Set.of());
     if (!(event.get("findings") instanceof List<?> list) || list.isEmpty())
       throw bad("invalid findings");

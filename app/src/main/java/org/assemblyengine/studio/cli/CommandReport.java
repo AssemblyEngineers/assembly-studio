@@ -3,6 +3,7 @@ package org.assemblyengine.studio.cli;
 import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.jspecify.annotations.Nullable;
 
 /** Summary and bounded process evidence for a local command. */
 public record CommandReport(
@@ -10,7 +11,7 @@ public record CommandReport(
     String stdout,
     String stderr,
     ProcessRunner.Lifecycle lifecycle,
-    Observation observation,
+    @Nullable Observation observation,
     String headline) {
   public sealed interface Observation
       permits Plan, Check, Fetch, Render, DryRun, DryRunFailure, Stopped {}
@@ -56,7 +57,7 @@ public record CommandReport(
 
   /// Whether a fetch stored its file, and if so its path relative to the site, such as
   /// `.ae/manifests/<digest>.json`, so what was fetched can be put to use.
-  public record Fetch(String path) implements Observation {
+  public record Fetch(@Nullable String path) implements Observation {
     private static final java.util.regex.Pattern STORED =
         java.util.regex.Pattern.compile("\\.ae/(snapshots|manifests|registry)/[0-9a-f]{64}\\.json");
     public static final Fetch NOT_STORED = new Fetch(null);
@@ -81,7 +82,7 @@ public record CommandReport(
       String stdout,
       String stderr,
       ProcessRunner.Lifecycle lifecycle,
-      Observation observation) {
+      @Nullable Observation observation) {
     this(summary, stdout, stderr, lifecycle, observation, firstLine(summary));
   }
 

@@ -13,6 +13,7 @@ import java.util.Set;
 import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /** Validates render events without accepting the resulting artifact. */
 public final class RenderEvents {
@@ -44,21 +45,26 @@ public final class RenderEvents {
   /// Parses a render stream. A moved camera renders into its own slot, so the finished path must
   /// name `<view>.<image>.camera.png`. A null or default camera expects the default image.
   public static Result parse(
-      String stdout, int exitCode, String plan, String view, String image, Camera camera) {
+      String stdout,
+      int exitCode,
+      String plan,
+      String view,
+      String image,
+      @Nullable Camera camera) {
     String slot = camera == null || camera.isDefault() ? "" : ".camera";
     try {
       RenderGeneration.validateRequest(plan, "assets.zip", view, image);
       requireLines(stdout);
       String[] lines = stdout.split("\n", -1);
       if (lines.length != 3) throw bad("expected start and terminal event");
-      Map<String, Object> start = object(Json.parse(lines[0]));
+      Map<String, @Nullable Object> start = object(Json.parse(lines[0]));
       keys(start, Set.of("event", "command", "plan_id", "view", "image"), Set.of());
       if (!"started".equals(start.get("event"))
           || !"render".equals(start.get("command"))
           || !plan.equals(string(start, "plan_id"))
           || !view.equals(string(start, "view"))
           || !image.equals(string(start, "image"))) throw bad("start does not match request");
-      Map<String, Object> terminal = object(Json.parse(lines[1]));
+      Map<String, @Nullable Object> terminal = object(Json.parse(lines[1]));
       return switch (string(terminal, "event")) {
         case "finished" -> {
           keys(terminal, Set.of("event", "findings"), Set.of("path"));
@@ -82,7 +88,7 @@ public final class RenderEvents {
         }
         case "failed" -> {
           keys(terminal, Set.of("event", "fault"), Set.of());
-          Map<String, Object> fault = object(terminal.get("fault"));
+          Map<String, @Nullable Object> fault = object(terminal.get("fault"));
           yield switch (string(fault, "kind")) {
             case "engine" -> {
               keys(fault, Set.of("kind", "message", "invariant"), Set.of());
@@ -100,11 +106,11 @@ public final class RenderEvents {
         default -> throw bad("unexpected terminal event");
       };
     } catch (IllegalArgumentException e) {
-      return new Invalid(e.getMessage());
+      return new Invalid(CommandSupport.message(e));
     }
   }
 
-  private static List<EngineFinding> findings(Map<String, Object> event) {
+  private static List<EngineFinding> findings(Map<String, @Nullable Object> event) {
     if (!(event.get("findings") instanceof List<?> values)) throw bad("invalid findings");
     var findings = new ArrayList<EngineFinding>();
     for (Object value : values) findings.add(EngineFinding.parse(object(value)));

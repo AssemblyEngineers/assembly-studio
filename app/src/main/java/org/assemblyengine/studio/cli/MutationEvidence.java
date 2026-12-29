@@ -25,6 +25,7 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.artifacts.RecordLimits;
 import org.assemblyengine.studio.contracts.RollbackLeft;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
+import org.jspecify.annotations.Nullable;
 
 /** A frozen local observation, not proof of provenance, server identity, or world state. */
 public final class MutationEvidence {
@@ -46,8 +47,8 @@ public final class MutationEvidence {
       Instant observedAt,
       Status status,
       String reason,
-      ReceiptStoreInspection.Result store,
-      OwnershipIndexInspection.Result index,
+      ReceiptStoreInspection.@Nullable Result store,
+      OwnershipIndexInspection.@Nullable Result index,
       List<Match> events,
       List<String> newReceipts,
       List<String> changedReceipts,
@@ -57,8 +58,8 @@ public final class MutationEvidence {
         Instant observedAt,
         Status status,
         String reason,
-        ReceiptStoreInspection.Result store,
-        OwnershipIndexInspection.Result index,
+        ReceiptStoreInspection.@Nullable Result store,
+        OwnershipIndexInspection.@Nullable Result index,
         List<Match> events,
         List<String> newReceipts,
         List<String> changedReceipts) {
@@ -78,8 +79,8 @@ public final class MutationEvidence {
         Instant observedAt,
         Status status,
         String reason,
-        ReceiptStoreInspection.Result store,
-        OwnershipIndexInspection.Result index,
+        ReceiptStoreInspection.@Nullable Result store,
+        OwnershipIndexInspection.@Nullable Result index,
         List<Match> events,
         List<String> newReceipts,
         List<String> changedReceipts,
@@ -159,7 +160,7 @@ public final class MutationEvidence {
 
   // Only a record that this command wrote: it can also report on an earlier change.
   private static Optional<ReceiptInspection.Blocked> blocked(
-      MutationReview review, MutationEvents.Evidence events, ReceiptChanges changes) {
+      MutationReview review, MutationEvents.@Nullable Evidence events, ReceiptChanges changes) {
     if (review.mode() != MutationReview.Mode.APPLY
         || events == null
         || events.reportedTerminal() == null) return Optional.empty();
@@ -223,7 +224,7 @@ public final class MutationEvidence {
   }
 
   private record SavedReceipts(
-      ReceiptStoreInspection.Result store, OwnershipIndexInspection.Result index) {
+      ReceiptStoreInspection.Result store, OwnershipIndexInspection.@Nullable Result index) {
     static SavedReceipts read(Path site) {
       var store = ReceiptStoreInspection.inspect(site);
       var index =
@@ -257,7 +258,7 @@ public final class MutationEvidence {
   }
 
   private static List<Match> matchEvents(
-      MutationReview review, SavedReceipts saved, MutationEvents.Evidence events) {
+      MutationReview review, SavedReceipts saved, MutationEvents.@Nullable Evidence events) {
     if (events == null) return List.of();
     var matcher =
         new ReceiptMatcher(
@@ -344,8 +345,12 @@ public final class MutationEvidence {
   }
 
   private record ReceiptEvent(
-      String id, String original, Long stage, Long cells, RollbackLeft left) {
-    boolean agreesWithStage(ReceiptStoreInspection.Receipt stagedApply) {
+      String id,
+      @Nullable String original,
+      @Nullable Long stage,
+      @Nullable Long cells,
+      RollbackLeft left) {
+    boolean agreesWithStage(ReceiptStoreInspection.@Nullable Receipt stagedApply) {
       return stage == null
           || (stagedApply != null
               && stagedApply.stage().isPresent()
@@ -366,7 +371,7 @@ public final class MutationEvidence {
           false, receipt.planId(), review.server().name(), receipt.dimension());
     }
 
-    boolean agreesWith(ReceiptStoreInspection.Receipt receipt, String original) {
+    boolean agreesWith(ReceiptStoreInspection.Receipt receipt, @Nullable String original) {
       return receipt.kind().equals(apply ? "apply" : "rollback")
           && receipt.state().equals("done")
           && receipt.hasIndex()
@@ -392,7 +397,9 @@ public final class MutationEvidence {
       var expected = ReceiptExpectation.of(review);
       if (!expected.agreesWith(receipt, event.original()))
         return new Match(id, Status.MISMATCH, "Record differs from the event or review");
-      var original = expected.apply() ? null : current.get(event.original());
+      // A rollback record names what it reverses, and the event has just agreed with it.
+      var original =
+          expected.apply() ? null : current.get(Objects.requireNonNull(event.original()));
       if (!event.agreesWithStage(expected.apply() ? receipt : original))
         return new Match(id, Status.MISMATCH, "Stage differs from the recorded apply");
       if (!expected.apply() && !isReversed(original))
@@ -405,7 +412,7 @@ public final class MutationEvidence {
       return matchCellEvidence(event, receipt, inspected.receipt());
     }
 
-    private static boolean isReversed(ReceiptStoreInspection.Receipt original) {
+    private static boolean isReversed(ReceiptStoreInspection.@Nullable Receipt original) {
       return original != null && original.state().equals("rolled_back") && original.hasIndex();
     }
   }

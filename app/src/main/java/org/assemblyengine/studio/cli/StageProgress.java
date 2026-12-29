@@ -4,13 +4,14 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.OptionalInt;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 /** Observes complete reported stage lines only. The terminal outcome still uses the full stream. */
 final class StageProgress implements Consumer<byte[]> {
   private final String plan, server;
   private final int total;
   private ByteArrayOutputStream line = new ByteArrayOutputStream();
-  private String start;
+  private @Nullable String start;
   private boolean ended;
   // Whether the next line is the one directly after the start, where a warning can be.
   private boolean afterStart = true;
