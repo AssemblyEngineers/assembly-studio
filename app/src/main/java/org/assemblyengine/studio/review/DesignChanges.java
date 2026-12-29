@@ -13,6 +13,7 @@ import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
+import org.jspecify.annotations.Nullable;
 
 /// What changed between two design cells files, by element and by cell.
 ///
@@ -243,8 +244,10 @@ public record DesignChanges(
   }
 
   /// The change to one element, or null when none of its cells differ.
-  private static ElementChange element(
-      String name, TreeMap<Row, List<Segment>> before, TreeMap<Row, List<Segment>> after) {
+  private static @Nullable ElementChange element(
+      String name,
+      @Nullable TreeMap<Row, List<Segment>> before,
+      @Nullable TreeMap<Row, List<Segment>> after) {
     var none = new TreeMap<Row, List<Segment>>();
     var was = before == null ? none : before;
     var is = after == null ? none : after;
@@ -262,7 +265,7 @@ public record DesignChanges(
                 cell.kind(), cell.y(), cell.x(), cell.length(), cell.before(), cell.after());
         var index = open.get(same);
         var box = index == null ? null : cells.get(index);
-        if (box != null && box.z() + box.depth() == cell.z()) {
+        if (index != null && box != null && box.z() + box.depth() == cell.z()) {
           cells.set(
               index,
               new CellChange(
@@ -358,7 +361,7 @@ public record DesignChanges(
     return out;
   }
 
-  private static Kind kind(CellState was, CellState is) {
+  private static @Nullable Kind kind(@Nullable CellState was, @Nullable CellState is) {
     if (was == null) return is == null ? null : Kind.ADDED;
     if (is == null) return Kind.REMOVED;
     return was.equals(is) ? null : Kind.CHANGED;
@@ -366,7 +369,7 @@ public record DesignChanges(
 
   /// The state of the cell at `x` in a row sorted by where its stretches start, or null when the
   /// element has no cell there.
-  private static CellState stateAt(List<Segment> row, long x) {
+  private static @Nullable CellState stateAt(List<Segment> row, long x) {
     int low = 0;
     int high = row.size() - 1;
     while (low <= high) {

@@ -22,6 +22,7 @@ import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The changes of a review, one row for each, said by element and address ("Area 1 moved 1 block
 /// east (min 4 → 5, max 10 → 11)"). A row wraps rather than cuts its sentence, shows the element it
@@ -66,7 +67,7 @@ public final class AddressList extends StudioPanel {
   }
 
   /// The change selected, or null.
-  public Change selected() {
+  public @Nullable Change selected() {
     return selected < 0 ? null : rows.get(selected).change;
   }
 
@@ -82,7 +83,7 @@ public final class AddressList extends StudioPanel {
   }
 
   /// The row component of a change, for tests.
-  public JComponent row(Change change) {
+  public @Nullable JComponent row(Change change) {
     for (var row : rows) if (row.change.equals(change)) return row;
     return null;
   }

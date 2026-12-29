@@ -44,6 +44,7 @@ import org.assemblyengine.studio.ui.AccessibleRowTree;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The design changes of a review as a tree: a row for each element that changed, with how many
 /// cells it gained, lost and changed, and under it the cells that differ, with what each held
@@ -232,7 +233,7 @@ public final class ChangeTree extends StudioPanel {
 
   /// Shows a comparison, or what stops one when `changes` is null or says nothing was compared.
   /// Rows that were open stay open for an element that is still listed.
-  public void setChanges(DesignChanges changes) {
+  public void setChanges(@Nullable DesignChanges changes) {
     var open = new ArrayList<String>();
     for (int i = 0; i < root.getChildCount(); i++) {
       var node = (DefaultMutableTreeNode) root.getChildAt(i);
