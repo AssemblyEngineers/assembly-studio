@@ -115,7 +115,7 @@ public final class ToolSession implements AutoCloseable {
   private final DrawingDraft drawingDraft = new DrawingDraft(this::draftKind);
   private final SequencePreviews previews =
       new SequencePreviews(this::ownsWorker, this::changed, this::previewFailed);
-  private Point tentativePoint;
+  private @Nullable Point tentativePoint;
   private boolean verifyDeclarationOnReopen;
   // A drawing the host writes, or null for a worker tool or none.
   private @Nullable HostDrawing hostDrawing;
@@ -565,7 +565,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   /// The pointer contributes an automatic point to a preview only. It never enters the draft.
-  public void previewPoint(Point point) {
+  public void previewPoint(@Nullable Point point) {
     requireEdt();
     if (phase != Phase.ACTIVE || live() == null) return;
     if (!previewsSequence() || Objects.equals(tentativePoint, point)) return;
@@ -573,7 +573,7 @@ public final class ToolSession implements AutoCloseable {
     changed();
   }
 
-  public Point tentativePoint() {
+  public @Nullable Point tentativePoint() {
     requireEdt();
     return tentativePoint;
   }
@@ -594,7 +594,7 @@ public final class ToolSession implements AutoCloseable {
       previews.update(null, null, drawingDraft, null);
       return;
     }
-    var sequence = (ToolClient.Sequence) placement();
+    var sequence = (ToolClient.Sequence) Objects.requireNonNull(placement());
     if (drawing().size() >= sequence.max()) tentativePoint = null;
     previews.update(live(), sequence, drawingDraft, tentativePoint);
   }

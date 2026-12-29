@@ -8,6 +8,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.ToolClient;
+import org.jspecify.annotations.Nullable;
 
 /// One request per live session. A draft's identity is its revision, so returning to the same
 /// coordinates after an intervening change cannot revive an earlier reply.
@@ -22,10 +23,10 @@ final class SequencePreviews {
   private final Predicate<LiveToolSession> owns;
   private final Runnable changed;
   private final Consumer<Throwable> failed;
-  private Draft latest;
-  private Draft flight;
-  private ToolClient.SequencePreview accepted;
-  private String refusal;
+  private @Nullable Draft latest;
+  private @Nullable Draft flight;
+  private ToolClient.@Nullable SequencePreview accepted;
+  private @Nullable String refusal;
   private boolean previous;
 
   SequencePreviews(Predicate<LiveToolSession> owns, Runnable changed, Consumer<Throwable> failed) {
@@ -35,14 +36,17 @@ final class SequencePreviews {
   }
 
   void update(
-      LiveToolSession worker, ToolClient.Sequence sequence, DrawingDraft drawing, Point hover) {
+      @Nullable LiveToolSession worker,
+      ToolClient.@Nullable Sequence sequence,
+      DrawingDraft drawing,
+      @Nullable Point hover) {
     if (worker == null || sequence == null || drawing.points().isEmpty() && hover == null) {
       clear();
       return;
     }
     var points = new ArrayList<>(drawing.points());
     boolean tentative = hover != null && points.size() < sequence.max();
-    if (tentative) points.add(hover);
+    if (hover != null && tentative) points.add(hover);
     var next =
         new Draft(worker, sequence, List.copyOf(points), drawing.explicitHeights(), tentative);
     if (next.equals(latest)) return;
@@ -71,7 +75,8 @@ final class SequencePreviews {
             (answer, failure) -> receive(draft, answer, failure), SwingUtilities::invokeLater);
   }
 
-  private void receive(Draft draft, ToolClient.SequencePreview answer, Throwable failure) {
+  private void receive(
+      Draft draft, ToolClient.@Nullable SequencePreview answer, @Nullable Throwable failure) {
     if (flight != draft) return;
     flight = null;
     if (!owns.test(draft.worker())) return;

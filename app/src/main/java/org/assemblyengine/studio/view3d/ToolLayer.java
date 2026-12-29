@@ -816,7 +816,7 @@ public final class ToolLayer {
     if (session.adjustableHeight()) adjustDrawingHeight(points, top, place);
     else trackDrawingCell(points, top, place);
     if (session.previewsSequence()) {
-      if (place || points.size() >= session.placement().max()) hover = null;
+      if (place || points.size() >= Objects.requireNonNull(session.placement()).max()) hover = null;
       session.previewPoint(hover);
     }
     refreshPlacementPointer(e);
@@ -1807,7 +1807,10 @@ public final class ToolLayer {
   }
 
   private void paintOverlay(
-      Graphics2D g, float[] matrix, Projection slice, List<ToolClient.OverlayMark> marks) {
+      Graphics2D g,
+      float @Nullable [] matrix,
+      @Nullable Projection slice,
+      List<ToolClient.OverlayMark> marks) {
     int width = StudioTheme.px("stroke-selection");
     if (overlayStroke == null || overlayStroke.getLineWidth() != width)
       overlayStroke = new BasicStroke(width);
@@ -1840,7 +1843,8 @@ public final class ToolLayer {
     }
   }
 
-  private void overlayPoints(float[] matrix, Projection slice, List<Point> points, boolean closed) {
+  private void overlayPoints(
+      float @Nullable [] matrix, @Nullable Projection slice, List<Point> points, boolean closed) {
     for (int i = 1; i < points.size(); i++) {
       var from = points.get(i - 1);
       var to = points.get(i);
@@ -1854,12 +1858,19 @@ public final class ToolLayer {
   }
 
   private void overlaySegment(
-      float[] matrix, Projection slice, long x, long y, long z, long toX, long toY, long toZ) {
+      float @Nullable [] matrix,
+      @Nullable Projection slice,
+      long x,
+      long y,
+      long z,
+      long toX,
+      long toY,
+      long toZ) {
     if (slice != null) {
       sliceSegment(slice.pixel(x, y, z), slice.pixel(toX, toY, toZ));
       return;
     }
-    projectSegment(matrix, x, y, z, toX, toY, toZ);
+    projectSegment(Objects.requireNonNull(matrix), x, y, z, toX, toY, toZ);
   }
 
   // Convert before multiplication. A float matrix times a long cell otherwise rounds the cell
@@ -1892,7 +1903,7 @@ public final class ToolLayer {
         (1 - segment[5] / segment[7]) * pane.getHeight() / 2);
   }
 
-  private void sliceSegment(double[] from, double[] to) {
+  private void sliceSegment(double @Nullable [] from, double @Nullable [] to) {
     if (from == null || to == null) return;
     overlayPath.moveTo(from[0], from[1]);
     overlayPath.lineTo(to[0], to[1]);

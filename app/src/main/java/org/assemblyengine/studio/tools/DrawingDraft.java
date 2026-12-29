@@ -463,7 +463,7 @@ final class DrawingDraft {
   }
 
   DraftChange insertPoint(int index, Point point) {
-    if (points.size() >= kind.get().placement().max())
+    if (points.size() >= Objects.requireNonNull(kind.get().placement()).max())
       return new DraftChange.Full("Remove a point before adding another.");
     for (int i = points.size(); i > index; i--) chosenHeights.set(i, chosenHeights.get(i - 1));
     chosenHeights.clear(index);
