@@ -288,7 +288,9 @@ final class GlScene {
       // inside the face, where the pixel's center would read the atlas past the face's own texture.
       centroid out vec2 vUv;
       flat out uint vFlags;
-      out vec4 vTint;
+      // Flat, because a quad's corners share one tint, and blending it across a face can round a
+      // channel off 1.0, which the missing-model magenta is compared with exactly.
+      flat out vec4 vTint;
       void main() {
         vec3 local = aPosition / 64.0;
         vec3 world = local + uOrigin;
@@ -314,7 +316,7 @@ final class GlScene {
       in vec3 vLocal;
       centroid in vec2 vUv;
       flat in uint vFlags;
-      in vec4 vTint;
+      flat in vec4 vTint;
       uniform vec3 uOrigin;
       uniform sampler2D uAtlas;
       // The box that is not drawn, from its low corner to its high one, in blocks.
