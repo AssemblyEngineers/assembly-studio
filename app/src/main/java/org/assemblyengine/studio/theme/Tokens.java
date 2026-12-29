@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The design system's tokens, read from the `tokens.json` the Assembly Studio design system
 /// publishes.
@@ -73,7 +74,8 @@ public final class Tokens {
       throw new IllegalArgumentException("no color token " + name);
     }
 
-    return values.getOrDefault(theme, values.get(Theme.DARK));
+    // Every color in the bundled file has a dark value.
+    return Objects.requireNonNull(values.getOrDefault(theme, values.get(Theme.DARK)), name);
   }
 
   /// A spacing, size, radius or stroke token in pixels at 100% scale.
@@ -102,11 +104,18 @@ public final class Tokens {
 
   /// The elevation treatment in the given theme, including a spread-only outline if specified.
   public Shadow shadow(String name, Theme theme) {
-    return shadows.get(name).get(theme);
+    // Loading gives each shadow a value for every theme.
+    var byTheme = Objects.requireNonNull(shadows.get(name), () -> "no shadow token " + name);
+    return Objects.requireNonNull(byTheme.get(theme), name);
+  }
+
+  // The bundled file has these. A build whose file lacks one fails as the class loads.
+  private static Object required(Map<String, @Nullable Object> fields, String key) {
+    return Objects.requireNonNull(fields.get(key), () -> "tokens.json has no " + key);
   }
 
   private static Tokens load() {
-    var root = Json.object(Json.parse(resource("tokens.json")));
+    var root = Json.object(Objects.requireNonNull(Json.parse(resource("tokens.json"))));
 
     return new Tokens(
         Map.copyOf(loadColors(root)),
@@ -117,11 +126,11 @@ public final class Tokens {
         Map.copyOf(loadShadows(root)));
   }
 
-  private static Map<String, Integer> loadDurations(Map<String, Object> root) {
+  private static Map<String, Integer> loadDurations(Map<String, @Nullable Object> root) {
     var durations = new HashMap<String, Integer>();
-    for (var token : Json.array(Json.object(root.get("motion")).get("tokens"))) {
-      var fields = Json.object(token);
-      var value = (String) fields.get("value");
+    for (var token : Json.array(required(Json.object(required(root, "motion")), "tokens"))) {
+      var fields = Json.object(Objects.requireNonNull(token));
+      var value = (String) required(fields, "value");
       if (!value.endsWith("ms")) throw new IllegalArgumentException("Invalid duration " + value);
       durations.put(
           (String) fields.get("name"), Integer.parseInt(value.substring(0, value.length() - 2)));
@@ -130,13 +139,13 @@ public final class Tokens {
   }
 
   // A curve is written as CSS writes one, so the design exports and Studio read the same value.
-  private static Map<String, float[]> loadCurves(Map<String, Object> root) {
+  private static Map<String, float[]> loadCurves(Map<String, @Nullable Object> root) {
     var curves = new HashMap<String, float[]>();
-    var motion = Json.object(root.get("motion"));
+    var motion = Json.object(required(root, "motion"));
     if (!motion.containsKey("curves")) return curves;
-    for (var token : Json.array(motion.get("curves"))) {
-      var fields = Json.object(token);
-      var value = ((String) fields.get("value")).strip();
+    for (var token : Json.array(required(motion, "curves"))) {
+      var fields = Json.object(Objects.requireNonNull(token));
+      var value = ((String) required(fields, "value")).strip();
       if (!value.startsWith("cubic-bezier(") || !value.endsWith(")"))
         throw new IllegalArgumentException("Invalid curve " + value);
       var parts = value.substring("cubic-bezier(".length(), value.length() - 1).split(",");
@@ -148,30 +157,30 @@ public final class Tokens {
     return curves;
   }
 
-  private static Map<String, TypeStyle> loadTypes(Map<String, Object> root) {
+  private static Map<String, TypeStyle> loadTypes(Map<String, @Nullable Object> root) {
     var styles = new HashMap<String, TypeStyle>();
-    for (var group : Json.array(Json.object(root.get("type")).get("groups"))) {
-      var fields = Json.object(group);
-      for (var style : Json.array(fields.get("styles"))) {
-        var entry = Json.object(style);
-        var size = (String) entry.get("fontSize");
+    for (var group : Json.array(required(Json.object(required(root, "type")), "groups"))) {
+      var fields = Json.object(Objects.requireNonNull(group));
+      for (var style : Json.array(required(fields, "styles"))) {
+        var entry = Json.object(Objects.requireNonNull(style));
+        var size = (String) required(entry, "fontSize");
         styles.put(
             (String) entry.get("name"),
             new TypeStyle(
-                (String) fields.get("family"),
+                (String) required(fields, "family"),
                 Integer.parseInt(size.replace("px", "")),
-                ((Number) entry.get("fontWeight")).intValue()));
+                ((Number) required(entry, "fontWeight")).intValue()));
       }
     }
     return styles;
   }
 
-  private static Map<String, Map<Theme, Color>> loadColors(Map<String, Object> root) {
+  private static Map<String, Map<Theme, Color>> loadColors(Map<String, @Nullable Object> root) {
     var colors = new HashMap<String, Map<Theme, Color>>();
 
-    for (var token : Json.array(Json.object(root.get("color")).get("tokens"))) {
-      var fields = Json.object(token);
-      var values = Json.object(fields.get("value"));
+    for (var token : Json.array(required(Json.object(required(root, "color")), "tokens"))) {
+      var fields = Json.object(Objects.requireNonNull(token));
+      var values = Json.object(required(fields, "value"));
       var byTheme = new HashMap<Theme, Color>();
 
       for (var theme : Theme.values()) {
@@ -187,13 +196,13 @@ public final class Tokens {
     return colors;
   }
 
-  private static Map<String, Integer> loadPixels(Map<String, Object> root) {
+  private static Map<String, Integer> loadPixels(Map<String, @Nullable Object> root) {
     var pixels = new HashMap<String, Integer>();
 
     for (var group : PIXEL_GROUPS) {
-      for (var token : Json.array(Json.object(root.get(group)).get("tokens"))) {
-        var fields = Json.object(token);
-        var value = (String) fields.get("value");
+      for (var token : Json.array(required(Json.object(required(root, group)), "tokens"))) {
+        var fields = Json.object(Objects.requireNonNull(token));
+        var value = (String) required(fields, "value");
         pixels.put((String) fields.get("name"), Integer.parseInt(value.replace("px", "")));
       }
     }
@@ -201,14 +210,14 @@ public final class Tokens {
     return pixels;
   }
 
-  private static Map<String, Map<Theme, Shadow>> loadShadows(Map<String, Object> root) {
+  private static Map<String, Map<Theme, Shadow>> loadShadows(Map<String, @Nullable Object> root) {
     var shadows = new HashMap<String, Map<Theme, Shadow>>();
-    for (var token : Json.array(Json.object(root.get("shadow")).get("tokens"))) {
-      var fields = Json.object(token);
-      var values = Json.object(fields.get("value"));
+    for (var token : Json.array(required(Json.object(required(root, "shadow")), "tokens"))) {
+      var fields = Json.object(Objects.requireNonNull(token));
+      var values = Json.object(required(fields, "value"));
       var byTheme = new HashMap<Theme, Shadow>();
       for (var theme : Theme.values()) {
-        byTheme.put(theme, parseShadow((String) values.get(theme.id())));
+        byTheme.put(theme, parseShadow((String) required(values, theme.id())));
       }
       shadows.put((String) fields.get("name"), Map.copyOf(byTheme));
     }

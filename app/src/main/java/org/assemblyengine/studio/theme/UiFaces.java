@@ -3,6 +3,7 @@ package org.assemblyengine.studio.theme;
 import java.awt.Font;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.jspecify.annotations.Nullable;
 
 /// Finds a face between regular and bold for the interface font's titles.
 ///
@@ -18,7 +19,7 @@ final class UiFaces {
   private UiFaces() {}
 
   /// The medium face at the size of `regular`, or null when its family has none here.
-  static Font semibold(Font regular) {
+  static @Nullable Font semibold(Font regular) {
     var name = MEDIUM.get(regular.getFamily());
     if (name == null || !INSTALLED.computeIfAbsent(name, UiFaces::installed)) return null;
     return new Font(name, Font.PLAIN, regular.getSize()).deriveFont(regular.getSize2D());

@@ -14,12 +14,13 @@ import javax.swing.Popup;
 import javax.swing.PopupFactory;
 import javax.swing.Timer;
 import javax.swing.ToolTipManager;
+import org.jspecify.annotations.Nullable;
 
 /// Swing supplies hover tips. Keyboard traversal needs the same text without moving the pointer.
 final class FocusTips {
   private static boolean installed;
-  private Popup popup;
-  private JComponent owner;
+  private @Nullable Popup popup;
+  private @Nullable JComponent owner;
   // Whether a key was pressed since the last mouse press or the last time any window gained focus.
   // One flag serves every window: keys go to the window that has focus, and activating another
   // clears it, so a key it records was pressed in the window focus is now changing in.
@@ -86,7 +87,7 @@ final class FocusTips {
   }
 
   /// The control whose tip is waiting to show, or null, for tests.
-  JComponent scheduled() {
+  @Nullable JComponent scheduled() {
     return delay.isRunning() ? owner : null;
   }
 
