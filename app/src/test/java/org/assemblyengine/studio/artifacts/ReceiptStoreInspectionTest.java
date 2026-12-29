@@ -66,6 +66,19 @@ class ReceiptStoreInspectionTest {
   }
 
   @Test
+  void readsARollbackThatExpectedTurnedSoil() throws Exception {
+    copy("rolled-back-turned-soil");
+    String id = "r-000000000002";
+    var rollback = ReceiptInspection.inspect(temp, id);
+    assertEquals(ReceiptInspection.Status.UNVERIFIED, rollback.status(), rollback.reason());
+    var store = ReceiptStoreInspection.inspect(temp);
+    assertEquals(ReceiptStoreInspection.Status.RECORDED, store.status(), store.reason());
+    var mutation = MutationArtifactInspection.receipt(temp, id);
+    assertTrue(mutation.available(), mutation.refusal());
+    assertEquals(8, mutation.metadata().cells().orElseThrow());
+  }
+
+  @Test
   void roleRunningWaterMustBeTrueWhenPresent() throws Exception {
     copyWeirSite();
     String planId = "p-7d70b115172b632d";

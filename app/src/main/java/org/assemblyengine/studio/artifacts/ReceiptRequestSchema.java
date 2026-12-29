@@ -16,6 +16,8 @@ final class ReceiptRequestSchema {
   }
 
   static final int MAX_UNIT_CELLS = 4096;
+  private static final Set<String> TURNING_SOILS =
+      Set.of("minecraft:dirt", "minecraft:grass_block", "minecraft:mycelium");
 
   private ReceiptRequestSchema() {}
 
@@ -81,6 +83,15 @@ final class ReceiptRequestSchema {
         && properties.size() == 1
         && properties.get("level") instanceof String level
         && level.matches("[1-9]|1[0-5]");
+  }
+
+  /// Grass, mycelium and dirt turn into one another in a running world, so a rollback may expect
+  /// any of them where its apply wrote one.
+  static boolean turningSoil(Map<?, ?> content) {
+    return !content.containsKey("payload")
+        && content.get("block") instanceof String block
+        && TURNING_SOILS.contains(block)
+        && Set.of("snowy").containsAll(map(content.get("properties")).keySet());
   }
 
   private static void content(Map<?, ?> content) {

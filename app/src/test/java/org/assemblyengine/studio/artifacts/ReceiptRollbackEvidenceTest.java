@@ -143,6 +143,89 @@ class ReceiptRollbackEvidenceTest {
   }
 
   @Test
+  void takesGrassMyceliumAndDirtForOneAnotherWhereTheApplyWroteOneOfThem() throws IOException {
+    var grass = content("grass_block", Map.of("snowy", "false"));
+    var dirt = content("dirt", Map.of());
+    var turned =
+        List.of(
+            dirt,
+            content("mycelium", Map.of("snowy", "false")),
+            content("grass_block", Map.of("snowy", "true")));
+    for (var written : List.of(grass, dirt)) {
+      save(APPLY, "apply", Map.of(), List.of(List.of(cell(BANK, BANK_BLOCK, written))));
+      for (var found : turned) {
+        saveRollback(Map.of(), List.of(List.of(cell(BANK, found, BANK_BLOCK))));
+        assertRecorded();
+      }
+    }
+  }
+
+  @Test
+  void refusesEveryOtherExpectationAroundTurnedSoil() throws IOException {
+    var grass = content("grass_block", Map.of("snowy", "false"));
+    var dirt = content("dirt", Map.of());
+    var payload = Map.of("block", "minecraft:dirt", "properties", Map.of(), "payload", "AAAA");
+    for (var found :
+        List.of(
+            content("coarse_dirt", Map.of()),
+            content("podzol", Map.of("snowy", "false")),
+            content("stone", Map.of()),
+            AIR,
+            content("water", Map.of("level", "1")),
+            content("dirt", Map.of("moisture", "0")),
+            payload)) {
+      assertRefused(grass, found);
+    }
+    // What the apply wrote is held to the same limits as what the cell holds now.
+    assertRefused(BANK_BLOCK, dirt);
+    assertRefused(content("coarse_dirt", Map.of()), dirt);
+    assertRefused(content("grass_block", Map.of("moisture", "0")), dirt);
+    assertRefused(payload, grass);
+  }
+
+  private void assertRefused(Map<String, Object> written, Map<String, Object> found)
+      throws IOException {
+    save(APPLY, "apply", Map.of(), List.of(List.of(cell(BANK, BANK_BLOCK, written))));
+    saveRollback(Map.of(), List.of(List.of(cell(BANK, found, BANK_BLOCK))));
+    assertMalformed("Invalid rollback request");
+  }
+
+  @Test
+  void readsAHistoryThatGoesOnAfterARollbackOfTurnedSoil() throws IOException {
+    var grass = content("grass_block", Map.of("snowy", "false"));
+    var dirt = content("dirt", Map.of());
+    var apply = List.of(List.of(cell(BANK, BANK_BLOCK, grass)));
+    var rollback = List.of(List.of(cell(BANK, dirt, BANK_BLOCK)));
+    save(APPLY, "apply", Map.of("state", "rolled_back"), apply);
+    saveRollback(Map.of(), rollback);
+    save("r-000000000003", "apply", Map.of("state", "rolled_back"), apply);
+    save("r-000000000004", "rollback", Map.of("rolls_back", "r-000000000003"), rollback);
+    save("r-000000000005", "apply", Map.of(), apply);
+    assertRecorded();
+  }
+
+  @Test
+  void readsRunningWaterAndTurnedSoilInOneRollback() throws IOException {
+    var grass = content("grass_block", Map.of("snowy", "false"));
+    var dirt = content("dirt", Map.of());
+    var flowing = content("water", Map.of("level", "1"));
+    var units =
+        List.of(List.of(cell(BANK, BANK_BLOCK, grass)), List.of(cell(SAND, SAND_BLOCK, AIR)));
+    save(APPLY, "apply", Map.of("running_water", List.of(1L)), units);
+    var water = cell(SAND, flowing, SAND_BLOCK);
+    saveRollback(Map.of(), List.of(List.of(water), List.of(cell(BANK, dirt, BANK_BLOCK))));
+    assertRecorded();
+
+    // A request that names the apply's transaction holds the apply's exact writes, and the mod
+    // admits the water there, so it has to leave turned soil where it is.
+    var proven = inverse(SAND, AIR, SAND_BLOCK);
+    saveRollback(Map.of("left", List.of(left(BANK, "changed"))), List.of(List.of(proven)));
+    assertRecorded();
+    saveRollback(Map.of(), List.of(List.of(proven), List.of(cell(BANK, dirt, BANK_BLOCK))));
+    assertMalformed("Invalid rollback request");
+  }
+
+  @Test
   void refusesInverseReferencesOnAppliesOrToAnotherTransaction() throws IOException {
     var inverse = inverse(BANK, AIR, BANK_BLOCK);
     save(APPLY, "apply", Map.of(), List.of(List.of(inverse)));

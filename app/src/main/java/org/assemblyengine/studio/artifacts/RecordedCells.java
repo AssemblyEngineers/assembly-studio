@@ -100,13 +100,15 @@ final class RecordedCells implements RecordReader.Cells {
       int to = rollback.ends[theirs] - 1 - i;
       if (!Arrays.equals(positions, 3 * from, 3 * from + 3, rollback.positions, 3 * to, 3 * to + 3)
           || !blocks[2 * from].equals(rollback.blocks[2 * to + 1])) return false;
-      var expect = rollback.blocks[2 * to];
-      if (blocks[2 * from + 1].equals(expect)) continue;
-      // Older rollbacks can record the observed water at a marked air write. A request
-      // naming the original transaction must use its exact writes throughout.
-      if (rollback.referencesOriginal
-          || !runningWater.get(from)
-          || !ReceiptRequestSchema.runningWater((Map<?, ?>) expect)) return false;
+      var expect = (Map<?, ?>) rollback.blocks[2 * to];
+      var written = (Map<?, ?>) blocks[2 * from + 1];
+      if (written.equals(expect)) continue;
+      // A request naming the original transaction must use its exact writes throughout.
+      if (rollback.referencesOriginal) return false;
+      if (ReceiptRequestSchema.turningSoil(written) && ReceiptRequestSchema.turningSoil(expect))
+        continue;
+      // Older rollbacks can record the observed water at a marked air write.
+      if (!runningWater.get(from) || !ReceiptRequestSchema.runningWater(expect)) return false;
     }
     return true;
   }
