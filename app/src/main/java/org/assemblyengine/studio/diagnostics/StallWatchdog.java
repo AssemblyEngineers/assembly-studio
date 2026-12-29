@@ -146,7 +146,7 @@ final class StallWatchdog {
     log.accept(message.toString());
   }
 
-  private static void append(StringBuilder log, ThreadInfo stack) {
+  private static void append(StringBuilder log, @Nullable ThreadInfo stack) {
     if (stack == null) return;
     log.append("\n\"")
         .append(stack.getThreadName())

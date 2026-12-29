@@ -43,7 +43,7 @@ public final class InspectionRecordInspection {
   private InspectionRecordInspection() {}
 
   /// The manifest snapshot is an observed value, not proof that the plan is current.
-  public static Result inspect(Path site, String planId, String manifestSnapshot) {
+  public static Result inspect(Path site, String planId, @Nullable String manifestSnapshot) {
     if (planId == null || !planId.matches("p-[0-9a-f]{16}"))
       return result(Status.REFUSED, "Invalid plan ID");
     try {
@@ -112,7 +112,7 @@ public final class InspectionRecordInspection {
     return new RecordFields(by, snapshot, entries);
   }
 
-  private static void checkSnapshot(String saved, String manifest) throws Failure {
+  private static void checkSnapshot(String saved, @Nullable String manifest) throws Failure {
     if (manifest == null) throw new Failure(Status.PARTIAL, "Plan world snapshot is unavailable");
     if (!saved.equals(manifest))
       throw new Failure(Status.MALFORMED, "The inspection’s world snapshot differs from the plan");

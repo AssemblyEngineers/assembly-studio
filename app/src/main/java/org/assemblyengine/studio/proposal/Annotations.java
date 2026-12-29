@@ -690,7 +690,7 @@ public final class Annotations {
   ///
   /// @return the ids of the notes that moved, in file order
   public static List<String> renameElement(
-      Path site, String declarationFile, String from, String to, Collection<String> only)
+      Path site, String declarationFile, String from, String to, @Nullable Collection<String> only)
       throws IOException {
     return update(
         site,

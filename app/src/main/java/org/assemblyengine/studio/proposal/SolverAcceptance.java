@@ -370,7 +370,7 @@ public final class SolverAcceptance {
     }
 
     /// Whether `text` is what an edit that can't be shown was made for.
-    public boolean madeFrom(String text) {
+    public boolean madeFrom(@Nullable String text) {
       return text != null
           && madeFor != null
           && StoreDisk.hash(text.getBytes(StandardCharsets.UTF_8)).equals(madeFor);
