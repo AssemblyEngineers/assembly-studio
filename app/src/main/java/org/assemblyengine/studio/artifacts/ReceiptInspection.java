@@ -290,7 +290,9 @@ public final class ReceiptInspection {
       return Read.refused(result(Status.UNREADABLE, "Receipt request is not a regular file"));
     try {
       return checkRequest(
-          header, RecordReader.request(requestFile, limits, RecordReader.Cells.NONE));
+          header,
+          RecordReader.request(
+              requestFile, limits, RecordReader.Cells.NONE, header.runningWater()));
     } catch (ArtifactJson.LimitException past) {
       if (RecordReader.changed(past, requestFile, receipt.get("request"), limits))
         return Read.refused(mismatch());

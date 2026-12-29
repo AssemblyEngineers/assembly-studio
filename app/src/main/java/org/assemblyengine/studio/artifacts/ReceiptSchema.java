@@ -72,6 +72,16 @@ final class ReceiptSchema {
     return value -> position(value, 3, false);
   }
 
+  /// A transaction has at most two million cells. Bound the ordinal before growing the bit set.
+  static Entries runningWater(BitSet marks) {
+    return value -> {
+      integer(value, 0, MAX_ORDER - 1);
+      int ordinal = ((Long) value).intValue();
+      require(ordinal >= marks.length());
+      marks.set(ordinal);
+    };
+  }
+
   /// Checks the members of a receipt, whose long arrays are either whole or the [Listed] count of
   /// entries a [RecordReader] checked.
   static void validate(Map<?, ?> receipt) {
@@ -94,6 +104,7 @@ final class ReceiptSchema {
             "supports",
             "left",
             "rollback_order",
+            "running_water",
             "index"));
     validateIdentity(receipt);
     validateCoordinates(receipt);
@@ -143,6 +154,8 @@ final class ReceiptSchema {
     if (receipt.containsKey("rollback_order")) {
       require(listed(receipt.get("rollback_order"), order()) <= MAX_ORDER);
     }
+    if (receipt.containsKey("running_water"))
+      require(listed(receipt.get("running_water"), runningWater(new BitSet())) > 0);
   }
 
   private static int listed(Object value, Entries check) {
@@ -179,7 +192,7 @@ final class ReceiptSchema {
     if (request) absent(receipt, "dimension");
     else {
       present(receipt, "dimension");
-      absent(receipt, "result", "stage", "supports", "rollback_order");
+      absent(receipt, "result", "stage", "supports", "rollback_order", "running_water");
       choice(state, "prepared", "done", "rolled_back");
     }
     if (state.equals("prepared")) absent(receipt, "result", "index");

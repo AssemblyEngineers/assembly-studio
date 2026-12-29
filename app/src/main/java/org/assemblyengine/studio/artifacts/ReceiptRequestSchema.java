@@ -61,6 +61,15 @@ final class ReceiptRequestSchema {
     content(map(cell.get("write")));
   }
 
+  static boolean runningWater(Map<?, ?> expect) {
+    if (expect.containsKey("payload")) return false;
+    var properties = map(expect.get("properties"));
+    return "minecraft:water".equals(expect.get("block"))
+        && properties.size() == 1
+        && properties.get("level") instanceof String level
+        && level.matches("[1-9]|1[0-5]");
+  }
+
   private static void content(Map<?, ?> content) {
     object(content, Set.of("block", "properties"), Set.of("block", "properties", "payload"));
     resource(content.get("block"));

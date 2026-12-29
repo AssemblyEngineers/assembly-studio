@@ -12,6 +12,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -39,7 +40,12 @@ final class RecordReader {
   /// @param members its members, with each long array replaced by the [ReceiptSchema.Listed] count
   ///   of its entries, which were checked as they were read
   /// @param rollbackOrder the order the Apply's units are undone in, or null when none is recorded
-  record Header(Map<?, ?> members, RollbackLeft left, int[] rollbackOrder, String fingerprint) {}
+  record Header(
+      Map<?, ?> members,
+      RollbackLeft left,
+      int[] rollbackOrder,
+      BitSet runningWater,
+      String fingerprint) {}
 
   /// What `request.json` says of its cells, without the cells.
   ///
@@ -77,19 +83,27 @@ final class RecordReader {
           header.members,
           header.left.isEmpty() ? RollbackLeft.NONE : new RollbackLeft(header.left),
           header.order,
+          header.runningWater,
           hex(digest));
     }
   }
 
   static Request request(Path file, RecordLimits limits, Cells cells) throws IOException {
+    return request(file, limits, cells, new BitSet());
+  }
+
+  static Request request(Path file, RecordLimits limits, Cells cells, BitSet runningWater)
+      throws IOException {
     var digest = sha256();
     try (var input = open(file, "request.json", limits.requestBytes())) {
       var stream = stream(input, digest, "request.json", limits.requestBytes(), limits);
       requireObject(stream, "Receipt request must be an object");
-      var request = new RequestRead(stream, limits, cells);
+      var request = new RequestRead(stream, limits, cells, runningWater);
       stream.object(request::member);
       stream.end();
       ReceiptRequestSchema.validate(request.members);
+      if (runningWater.length() > request.cells)
+        throw new Malformed("Invalid running water ordinal");
       return new Request(
           (String) request.members.get("dimension"),
           (String) request.members.get("key"),
@@ -168,6 +182,7 @@ final class RecordReader {
     private final PlanJsonStream stream;
     final Map<String, Object> members = new LinkedHashMap<>();
     final List<RollbackLeft.Cell> left = new ArrayList<>();
+    final BitSet runningWater = new BitSet();
     int[] order;
 
     HeaderRead(PlanJsonStream stream) {
@@ -180,6 +195,7 @@ final class RecordReader {
             members.put(name, listed(ReceiptSchema.chunks()));
         case "supports" -> members.put(name, listed(ReceiptSchema.supports()));
         case "rollback_order" -> members.put(name, order());
+        case "running_water" -> members.put(name, listed(ReceiptSchema.runningWater(runningWater)));
         case "left" -> members.put(name, left());
         case "result" -> members.put(name, result());
         default -> members.put(name, value(stream, "receipt"));
@@ -238,16 +254,18 @@ final class RecordReader {
     private final PlanJsonStream stream;
     private final RecordLimits limits;
     private final Cells sink;
+    private final BitSet runningWater;
     final Map<String, Object> members = new LinkedHashMap<>();
     final Set<Object> overThemselves = new HashSet<>();
     int units;
     long cells;
     long clears;
 
-    RequestRead(PlanJsonStream stream, RecordLimits limits, Cells sink) {
+    RequestRead(PlanJsonStream stream, RecordLimits limits, Cells sink, BitSet runningWater) {
       this.stream = stream;
       this.limits = limits;
       this.sink = sink;
+      this.runningWater = runningWater;
     }
 
     void member(String name) throws IOException {
@@ -275,6 +293,8 @@ final class RecordReader {
       ReceiptRequestSchema.cell(cell);
       var written = ((Map<?, ?>) cell.get("write")).get("block");
       if ("minecraft:air".equals(written)) clears++;
+      else if (runningWater.get((int) cells - 1))
+        throw new Malformed("Running water must mark a write of minecraft:air");
       if (written.equals(((Map<?, ?>) cell.get("expect")).get("block")))
         overThemselves.add(written);
       sink.cell(cell);

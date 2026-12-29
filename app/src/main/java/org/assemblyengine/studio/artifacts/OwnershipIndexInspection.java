@@ -172,7 +172,11 @@ public final class OwnershipIndexInspection {
     Map<Integer, Role> roleIds = new HashMap<>();
     for (var e : roles.entrySet()) {
       resource(e.getKey());
-      Map<?, ?> value = object(e.getValue(), "class", "id", "scoped");
+      Map<?, ?> value = map(e.getValue());
+      if (value.containsKey("running_water")) {
+        object(value, "class", "id", "scoped", "running_water");
+        if (!Boolean.TRUE.equals(value.get("running_water"))) throw bad("Invalid role");
+      } else object(value, "class", "id", "scoped");
       if (!Set.of("earth", "envelope", "body", "surface", "overlay", "edge", "fixture")
               .contains(string(value.get("class")))
           || !(value.get("scoped") instanceof Boolean scoped)) throw bad("Invalid role");

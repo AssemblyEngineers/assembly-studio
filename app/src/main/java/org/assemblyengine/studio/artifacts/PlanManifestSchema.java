@@ -70,7 +70,9 @@ final class PlanManifestSchema {
     for (Map.Entry<?, ?> entry : roles.entrySet()) {
       resourceId(entry.getKey());
       Map<?, ?> role = map(entry.getValue());
-      object(role, Set.of("class", "scoped"), Set.of("class", "scoped"));
+      object(role, Set.of("class", "scoped"), Set.of("class", "scoped", "running_water"));
+      if (role.containsKey("running_water"))
+        require(Boolean.TRUE.equals(role.get("running_water")));
       require(CLASSES.contains(role.get("class")) && role.get("scoped") instanceof Boolean);
     }
     Map<?, ?> files = map(manifest.get("files"));

@@ -67,6 +67,85 @@ class ReceiptRollbackEvidenceTest {
   private final Map<String, Object> masks = new HashMap<>();
 
   @Test
+  void readsMarkedAirWritesOnBothReceipts() throws IOException {
+    var flowing = content("water", Map.of("level", "15"));
+    save(
+        APPLY,
+        "apply",
+        Map.of("state", "rolled_back", "running_water", List.of(0L)),
+        List.of(
+            List.of(
+                cell(BANK, BANK_BLOCK, AIR),
+                cell(SAND, SAND_BLOCK, flowing),
+                cell(WATER, AIR, WATER_BLOCK))));
+    saveRollback(
+        Map.of("running_water", List.of(0L)),
+        List.of(
+            List.of(
+                cell(WATER, WATER_BLOCK, AIR),
+                cell(SAND, flowing, SAND_BLOCK),
+                cell(BANK, AIR, BANK_BLOCK))));
+    assertEquals(
+        ReceiptInspection.Status.UNVERIFIED, ReceiptInspection.inspect(site(), ROLLBACK).status());
+    assertRecorded();
+    var outcome = MutationArtifactInspection.receipt(site(), ROLLBACK);
+    assertTrue(outcome.available(), outcome.refusal());
+    assertEquals(3, outcome.metadata().cells().orElseThrow());
+    assertEquals(1, outcome.metadata().clearedCells().orElseThrow());
+  }
+
+  @Test
+  void checksRunningWaterOrdinalsAcrossUnitsAndWithinThem() throws IOException {
+    saveApply(Map.of("running_water", List.of(0L, 2L, 4L)));
+    assertRecorded();
+    for (Object invalid :
+        List.of(
+            List.of(),
+            List.of(-1L),
+            List.of(0L, 0L),
+            List.of(2L, 1L),
+            List.of(5L),
+            List.of(Long.MAX_VALUE),
+            List.of("1"),
+            "0")) {
+      saveApply(Map.of("running_water", invalid));
+      assertMalformedRequest(APPLY);
+    }
+    save(APPLY, "apply", Map.of("running_water", List.of(0L)), List.of());
+    assertMalformedRequest(APPLY);
+    save(
+        APPLY,
+        "apply",
+        Map.of("running_water", List.of(1L)),
+        List.of(List.of(cell(BANK, BANK_BLOCK, AIR)), List.of(cell(SAND, AIR, SAND_BLOCK))));
+    assertMalformedRequest(APPLY);
+    saveApply(Map.of());
+    saveRollback(
+        Map.of("running_water", List.of(0L)),
+        List.of(RESTORE_WATER, RESTORE_BANK, RESTORE_STRUCTURE));
+    assertMalformedRequest(ROLLBACK);
+  }
+
+  @Test
+  void onlyMarkedWritesCanSubstituteFlowingWater() throws IOException {
+    var units = List.of(List.of(cell(BANK, BANK_BLOCK, AIR), cell(SAND, SAND_BLOCK, AIR)));
+    var water = cell(SAND, content("water", Map.of("level", "1")), SAND_BLOCK);
+    var cells = List.of(List.of(water, cell(BANK, AIR, BANK_BLOCK)));
+    save(APPLY, "apply", Map.of("running_water", List.of(1L)), units);
+    saveRollback(Map.of(), cells);
+    assertRecorded();
+
+    save(APPLY, "apply", Map.of("running_water", List.of(0L)), units);
+    assertMalformed("Invalid rollback request");
+  }
+
+  private void assertMalformedRequest(String id) throws IOException {
+    assertEquals(
+        ReceiptInspection.Status.MALFORMED, ReceiptInspection.inspect(site(), id).status());
+    assertEquals(Status.MALFORMED, ReceiptStoreInspection.inspect(site()).status());
+  }
+
+  @Test
   void usesRecordedUnitOrderAndReversesCellsWithinUnits() throws IOException {
     saveApply(Map.of("rollback_order", ORDER));
     saveRollback(Map.of(), List.of(RESTORE_BANK, RESTORE_STRUCTURE, RESTORE_WATER));

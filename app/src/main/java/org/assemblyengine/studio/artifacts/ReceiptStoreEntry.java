@@ -151,12 +151,14 @@ record ReceiptStoreEntry(
       int units,
       long cellCount,
       Set<Object> overThemselves,
+      BitSet runningWater,
       int[] rollbackOrder) {
     private static Request read(
         RecordReader.Header header, Path file, RecordLimits limits, RecordedCells kept)
         throws IOException, Failure {
       Map<?, ?> receipt = header.members();
-      var json = readRequest(file, limits, kept, (String) receipt.get("request"));
+      var json =
+          readRequest(file, limits, kept, (String) receipt.get("request"), header.runningWater());
       String key = receipt.get("plan_id") + ":" + receipt.get("receipt_id");
       if (!key.equals(json.key())) throw malformed("Request identity mismatch");
       if (!ReceiptSchema.rollbackOrderMatchesUnits(header.rollbackOrder(), json.units()))
@@ -172,16 +174,22 @@ record ReceiptStoreEntry(
           json.units(),
           json.cells(),
           json.overThemselves(),
+          header.runningWater(),
           header.rollbackOrder());
     }
 
     /// A file that is not the one its receipt names says so, whatever else is wrong with it.
     private static RecordReader.Request readRequest(
-        Path file, RecordLimits limits, RecordReader.Cells cells, String fingerprint)
+        Path file,
+        RecordLimits limits,
+        RecordReader.Cells cells,
+        String fingerprint,
+        BitSet runningWater)
         throws IOException, Failure {
       try {
         var request =
-            RecordReader.request(file, limits, cells == null ? RecordReader.Cells.NONE : cells);
+            RecordReader.request(
+                file, limits, cells == null ? RecordReader.Cells.NONE : cells, runningWater);
         if (!request.fingerprint().equals(fingerprint))
           throw malformed("Request fingerprint mismatch");
         return request;
@@ -213,7 +221,7 @@ record ReceiptStoreEntry(
     /// Reads the file again, refusing one that is no longer what was checked.
     void cells(RecordReader.Cells cells) throws IOException, Failure {
       try {
-        readRequest(file, limits, cells, fingerprint);
+        readRequest(file, limits, cells, fingerprint, runningWater);
       } catch (IOException failure) {
         throw unreadable(file.getParent().getFileName().toString(), "request.json", failure);
       }
@@ -245,7 +253,7 @@ record ReceiptStoreEntry(
       for (int i = 0; i < theirs.units(); i++) {
         int index = original.rollbackUnitIndex(i);
         if (unitsLeft.get(index)) continue;
-        if (!theirs.reversedBy(index, mine, next++)) return false;
+        if (!theirs.reversedBy(index, mine, next++, original.runningWater())) return false;
       }
       return true;
     }

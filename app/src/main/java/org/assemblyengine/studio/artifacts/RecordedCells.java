@@ -87,7 +87,7 @@ final class RecordedCells implements RecordReader.Cells {
 
   /// Whether unit `theirs` of `rollback` puts back what unit `unit` of this request wrote, last
   /// cell first.
-  boolean reversedBy(int unit, RecordedCells rollback, int theirs) {
+  boolean reversedBy(int unit, RecordedCells rollback, int theirs, BitSet runningWater) {
     int first = start(unit);
     int count = ends[unit] - first;
     if (rollback.ends[theirs] - rollback.start(theirs) != count) return false;
@@ -95,8 +95,12 @@ final class RecordedCells implements RecordReader.Cells {
       int from = first + i;
       int to = rollback.ends[theirs] - 1 - i;
       if (!Arrays.equals(positions, 3 * from, 3 * from + 3, rollback.positions, 3 * to, 3 * to + 3)
-          || !blocks[2 * from].equals(rollback.blocks[2 * to + 1])
-          || !blocks[2 * from + 1].equals(rollback.blocks[2 * to])) return false;
+          || !blocks[2 * from].equals(rollback.blocks[2 * to + 1])) return false;
+      var expect = rollback.blocks[2 * to];
+      if (blocks[2 * from + 1].equals(expect)) continue;
+      // A rollback can record the observed water at a marked air write.
+      if (!runningWater.get(from) || !ReceiptRequestSchema.runningWater((Map<?, ?>) expect))
+        return false;
     }
     return true;
   }

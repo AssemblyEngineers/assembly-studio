@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.zip.ZipInputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +31,63 @@ class ReceiptStoreInspectionTest {
         if (Files.isDirectory(file)) Files.createDirectories(target);
         else Files.copy(file, target);
       }
+    }
+  }
+
+  /// Unmodified plan, receipt, request and index from ae 0.5.0 (3065746e), applying a weir plan.
+  private void copyWeirSite() throws Exception {
+    try (var zip =
+        new ZipInputStream(Files.newInputStream(FIXTURES.resolve("ae-050-running-water.zip")))) {
+      for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+        Path file = temp.resolve(entry.getName()).normalize();
+        assertTrue(file.startsWith(temp));
+        Files.createDirectories(file.getParent());
+        Files.copy(zip, file);
+      }
+    }
+  }
+
+  @Test
+  void readsMarkedAirWritesRecordedByAe050() throws Exception {
+    copyWeirSite();
+    String id = "r-000000000001";
+    var receipt = ReceiptInspection.inspect(temp, id);
+    assertEquals(ReceiptInspection.Status.UNVERIFIED, receipt.status(), receipt.reason());
+    assertEquals(655L, receipt.receipt().cells());
+    var store = ReceiptStoreInspection.inspect(temp);
+    assertEquals(ReceiptStoreInspection.Status.RECORDED, store.status(), store.reason());
+    var mutation = MutationArtifactInspection.receipt(temp, id);
+    assertTrue(mutation.available(), mutation.refusal());
+    assertEquals(655, mutation.metadata().cells().orElseThrow());
+    var plan = PlanInspection.inspect(temp, "p-7d70b115172b632d");
+    assertEquals(PlanInspection.Status.UNVERIFIED, plan.status(), plan.reason());
+    var index = OwnershipIndexInspection.inspect(temp, store.acceptedReceipts().orElseThrow());
+    assertEquals(OwnershipIndexInspection.Status.RECORDED, index.status(), index.reason());
+  }
+
+  @Test
+  void roleRunningWaterMustBeTrueWhenPresent() throws Exception {
+    copyWeirSite();
+    String planId = "p-7d70b115172b632d";
+    Path plan = temp.resolve(".ae/plans").resolve(planId).resolve("manifest.json");
+    Path index = temp.resolve("index/manifest.json");
+    Path receipt = temp.resolve("receipts/r-000000000001/receipt.json");
+    String planText = Files.readString(plan);
+    String indexText = Files.readString(index);
+    String receiptText = Files.readString(receipt);
+    String marker = "\"running_water\":true,";
+    for (String invalid : java.util.List.of("false", "1", "\"true\"", "null")) {
+      String replacement = "\"running_water\":" + invalid + ",";
+      Files.writeString(plan, planText.replace(marker, replacement));
+      assertEquals(PlanInspection.Status.MALFORMED, PlanInspection.inspect(temp, planId).status());
+      // Keep the index fingerprint valid so the refusal comes from the role itself.
+      String changed = indexText.replace(marker, replacement);
+      Files.writeString(index, changed);
+      Files.writeString(receipt, receiptText.replace(hash(indexText), hash(changed)));
+      var store = ReceiptStoreInspection.inspect(temp);
+      var result = OwnershipIndexInspection.inspect(temp, store.acceptedReceipts().orElseThrow());
+      assertEquals(OwnershipIndexInspection.Status.REFUSED, result.status());
+      assertEquals("Invalid role", result.reason());
     }
   }
 
