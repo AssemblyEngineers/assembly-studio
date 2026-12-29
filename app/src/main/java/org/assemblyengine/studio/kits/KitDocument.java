@@ -166,10 +166,13 @@ public final class KitDocument implements AutoCloseable {
   private final List<Runnable> closing = new CopyOnWriteArrayList<>();
   private final ArrayDeque<Waiting> queue = new ArrayDeque<>();
   private final Runnable unsubscribe;
-  // The last answer about a text, and that text, or both null before the first.
+  // What a text last read as, and that text, or both null before the first. A failed read keeps
+  // both, so a grid made meanwhile has the text that goes with its cells.
   private EngineKits.@Nullable Reading reading;
   private @Nullable String readText;
-  // Why reading `readText` failed, or null when it did not.
+  // The text the engine last answered about, read or not, or null when one is due.
+  private @Nullable String answeredText;
+  // Why reading `answeredText` failed, or null when it did not.
   private @Nullable String failure;
   // Whether `failure` is Studio's own, met reading the engine's reply.
   private boolean unreadReply;
@@ -255,19 +258,19 @@ public final class KitDocument implements AutoCloseable {
         : Optional.empty();
   }
 
-  /// The text that [#reading] was read from, or null before the engine has answered.
+  /// The text that [#reading] was read from, or null before a text has been read.
   @Nullable String readText() {
     return readText;
   }
 
   /// Whether [#reading] is of the text as it is now.
   public boolean current() {
-    return readText != null && failure == null && readText.equals(text.text());
+    return answeredText != null && failure == null && answeredText.equals(text.text());
   }
 
   /// Why the engine could not read the text as it is now, or null when it did or has yet to.
   public @Nullable String failure() {
-    return failure != null && text.text().equals(readText) ? failure : null;
+    return failure != null && text.text().equals(answeredText) ? failure : null;
   }
 
   /// Whether [#failure] is Studio's own, met reading the engine's reply, and no fault of the
@@ -309,7 +312,7 @@ public final class KitDocument implements AutoCloseable {
   /// Reads again a text the engine could not read.
   public void retry() {
     failure = null;
-    readText = null;
+    answeredText = null;
     read();
     changed();
   }
@@ -477,6 +480,7 @@ public final class KitDocument implements AutoCloseable {
     }
     reading = grids;
     readText = after;
+    answeredText = after;
     failure = null;
     refusal = null;
     writing = true;
@@ -542,7 +546,7 @@ public final class KitDocument implements AutoCloseable {
       // What a text reads as stays, but a text this connection has not been asked about is due.
       if (failure != null) {
         failure = null;
-        readText = null;
+        answeredText = null;
       }
     }
     if (!listeners.isEmpty() || pending()) read();
@@ -552,7 +556,7 @@ public final class KitDocument implements AutoCloseable {
   private void read() {
     if (closed || asked != 0 || unready() != null) return;
     var now = text.text();
-    if (now.equals(readText)) return;
+    if (now.equals(answeredText)) return;
     long ask = ++requests;
     asked = ask;
     kits.read(now).whenComplete((answer, failed) -> answered(ask, now, answer, failed));
@@ -562,10 +566,11 @@ public final class KitDocument implements AutoCloseable {
       long ask, String sent, EngineKits.@Nullable Reading answer, @Nullable Throwable failed) {
     if (closed || asked != ask) return;
     asked = 0;
-    readText = sent;
+    answeredText = sent;
     if (failed == null) {
       // A question that didn't fail was answered.
       reading = Objects.requireNonNull(answer);
+      readText = sent;
       failure = null;
     } else {
       failure = EngineKits.reason(failed);
@@ -604,7 +609,7 @@ public final class KitDocument implements AutoCloseable {
   /// @return whether it was dealt with, so the next can be taken
   private boolean send(Stroke stroke) {
     var now = text.text();
-    if (!now.equals(readText)) {
+    if (!now.equals(answeredText)) {
       if (unready() == null) {
         read();
         return false;
@@ -680,6 +685,7 @@ public final class KitDocument implements AutoCloseable {
       var edits = Objects.requireNonNull(painted.edits());
       reading = new EngineKits.Grids(kit, details);
       readText = painted.text();
+      answeredText = readText;
       failure = null;
       writing = true;
       try {

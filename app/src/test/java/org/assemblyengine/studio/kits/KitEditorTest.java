@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +22,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.KeyStroke;
@@ -378,6 +380,77 @@ class KitEditorTest {
       assertEquals(shown, grid.editor.text());
       return null;
     });
+  }
+
+  @Test
+  void aGridOpenedOnAFailedReadShowsItsLastReadingWhileTryAgainReads() throws Exception {
+    var engine = new FakeKitEngine();
+    var view = openedOnAFailedRead(engine);
+    onEdt(() -> {
+      ((JButton) named(view, "kitRetry")).doClick();
+      assertEquals(WALL, view.editor().text());
+      return null;
+    });
+  }
+
+  @Test
+  void aGridOpenedOnAFailedReadShowsItsLastReadingWhileANewConnectionReads() throws Exception {
+    var engine = new FakeKitEngine();
+    var view = openedOnAFailedRead(engine);
+    onEdt(() -> {
+      engine.restart();
+      assertEquals(WALL, view.editor().text());
+      return null;
+    });
+  }
+
+  // A grid pane closed and opened again after a read failed: the document keeps its last reading,
+  // and the new view has no grid yet. The engine holds its replies from here on.
+  private KitView openedOnAFailedRead(FakeKitEngine engine) throws Exception {
+    var file = temporary.resolve("wall.aekit");
+    Files.writeString(file, WALL);
+    var grid = TextGrid.document(engine.server(), file, WALL);
+    // The document reads its text while anyone listens, as it did for the pane's first view.
+    onEdt(() -> grid.kit.onChange(() -> {}));
+    await(() -> grid.kit.reading() != null);
+    engine.unreadable("ae/workspace/kit", new StackOverflowError());
+    onEdt(() -> {
+      grid.text.area().insert("# more\n", 0);
+      return null;
+    });
+    await(() -> grid.kit.failure() != null);
+    return onEdt(() -> {
+      var view = new KitView(grid.kit, file, "wall.aekit", null, engine.server(), idle());
+      view.start();
+      assertNull(view.editor());
+      engine.hold();
+      return view;
+    });
+  }
+
+  /// A workspace that offers every action and does none of them.
+  private static KitView.Host idle() {
+    return new KitView.Host() {
+      @Override
+      public String unavailableReason(String actionId) {
+        return null;
+      }
+
+      @Override
+      public void run(String actionId) {}
+
+      @Override
+      public void openAsText(int line, int column) {}
+
+      @Override
+      public void openAsText(KitDocument.InText painted, EngineKits.Cell cell) {}
+
+      @Override
+      public void opened(KitEditor grid) {}
+
+      @Override
+      public void save() {}
+    };
   }
 
   private static Kit.Section section(int cells, int bay) {

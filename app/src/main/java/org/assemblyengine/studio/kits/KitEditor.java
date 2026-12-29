@@ -141,7 +141,7 @@ public final class KitEditor extends StudioPanel {
     this.readOnly = readOnly;
     this.details = grids.details();
     this.letters = new KitLetters(letters, details, this::showLetters);
-    // The grid is made as soon as a reading arrives, which comes with the text it was read from.
+    // A grid is made only from a reading, which the document keeps with the text it was read from.
     this.original = Objects.requireNonNull(text.readText());
     var kit = grids.kit();
     if (kit.sections().isEmpty())
@@ -178,8 +178,7 @@ public final class KitEditor extends StudioPanel {
     boolean repainted =
         !next.fills().equals(fills) || !grids.details().paints().equals(details.paints());
     details = grids.details();
-    // A retry forgets the text until it is read again, and the grid still shows the last one.
-    original = Objects.requireNonNullElse(text.readText(), original);
+    original = Objects.requireNonNull(text.readText());
     fills = next.fills();
     sections = new ArrayList<>(next.sections());
     cells.clear();
