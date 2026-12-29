@@ -389,6 +389,9 @@ class PinnedInspectorSolveTest {
       return null;
     });
     until("the elements", () -> engine.elements().size() == 2);
+    // The elements can arrive first, and an element of a file with no tab is selected only once the
+    // file is read.
+    until("the open file", () -> view.editorPanel().hasTab(Path.of("piece.ae")));
   }
 
   private void close() throws Exception {
