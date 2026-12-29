@@ -50,6 +50,22 @@ class TestQueueTest {
     }
   }
 
+  // A test that needs a window is named this way, and runs without one unless the queue leaves it
+  // out.
+  @Test
+  void aPatternEndingInAStarLeavesOutEveryNameThatGoesOnFromThere(@TempDir Path folder)
+      throws Exception {
+    var before = System.getProperty("studio.queue.without");
+    System.setProperty("studio.queue.without", "*TestQueueTest$Sample.tw*");
+    try {
+      assertEquals(
+          "tests=\"1\" skipped=\"0\" failures=\"0\"", counts(result(Sample.class, folder)));
+    } finally {
+      if (before == null) System.clearProperty("studio.queue.without");
+      else System.setProperty("studio.queue.without", before);
+    }
+  }
+
   // The task takes a class without a result for one whose process ended before it did.
   @Test
   void aClassWithoutTestsStillLeavesAResult(@TempDir Path folder) throws Exception {

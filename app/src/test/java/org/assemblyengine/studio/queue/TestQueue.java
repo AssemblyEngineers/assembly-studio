@@ -91,16 +91,19 @@ public final class TestQueue {
     report.write(results.resolve("TEST-" + name + ".xml"));
   }
 
-  /// Leaves out what `studio.queue.without` names, each as `*Class` or `*Class.method`.
+  /// Leaves out what `studio.queue.without` names, each as `*Class` or `*Class.method`. A `*` at
+  /// the end takes every name that goes on from there, as in Gradle's filter.
   private static FilterResult wanted(TestDescriptor test) {
     if (!(test.getSource().orElse(null) instanceof MethodSource method))
       return FilterResult.included("not a method");
     var type = method.getClassName();
     var name = type + "." + method.getMethodName();
     for (var pattern : System.getProperty("studio.queue.without", "").split(",")) {
-      var end = pattern.replaceFirst("^\\*", "");
-      if (!end.isEmpty() && (type.endsWith(end) || name.endsWith(end)))
-        return FilterResult.excluded(pattern);
+      var part = pattern.replaceAll("^\\*|\\*$", "");
+      if (part.isEmpty()) continue;
+      boolean named =
+          pattern.endsWith("*") ? name.contains(part) : type.endsWith(part) || name.endsWith(part);
+      if (named) return FilterResult.excluded(pattern);
     }
     return FilterResult.included("wanted");
   }
