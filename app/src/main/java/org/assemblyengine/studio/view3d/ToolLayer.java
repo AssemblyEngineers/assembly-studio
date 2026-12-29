@@ -202,6 +202,11 @@ public final class ToolLayer {
     updatePathDraft();
     stations.sync();
     if (!session.adjustableHeight()) trackingHeight = false;
+    if (session.previewsSequence() && !Objects.equals(hover, session.tentativePoint())) {
+      hover = session.tentativePoint();
+      measurementPointer = hover != null;
+      pane.drawingPointer(hover);
+    }
     if (!takesPoints() || session.drawing().isEmpty() && session.busy()) {
       sampledCorner = sampledOpposite = terrainLevel = null;
       hover = null;
@@ -1854,6 +1859,13 @@ public final class ToolLayer {
       sliceSegment(slice.pixel(x, y, z), slice.pixel(toX, toY, toZ));
       return;
     }
+    projectSegment(matrix, x, y, z, toX, toY, toZ);
+  }
+
+  // Convert before multiplication. A float matrix times a long cell otherwise rounds the cell
+  // to float precision, collapsing adjacent points far from the origin.
+  private void projectSegment(
+      float[] matrix, double x, double y, double z, double toX, double toY, double toZ) {
     for (int row = 0; row < 4; row++) {
       segment[row] = matrix[row] * x + matrix[row + 4] * y + matrix[row + 8] * z + matrix[row + 12];
       segment[row + 4] =

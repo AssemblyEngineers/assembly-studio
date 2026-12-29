@@ -207,6 +207,8 @@ public final class LineWorker implements ServeChannel {
         reply.put("session", "1");
         yield CompletableFuture.completedFuture(reply);
       }
+      case "ae/tool/preview-sequence" ->
+          CompletableFuture.completedFuture(Map.of("session", "1", "overlay", List.of()));
       case "ae/tool/gesture" -> {
         gestures.add(params.get("gesture"));
         if (gestureFailure != null) yield CompletableFuture.failedFuture(gestureFailure);

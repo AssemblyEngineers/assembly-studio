@@ -525,6 +525,49 @@ class TwoFormToolTest {
   }
 
   @Test
+  void typingWhileHoveringRemovesTheTentativePointFromTheCanvasAndDraft() throws Exception {
+    try (var bench = added(LineWorker.twoForms(new ToolClient.Sequence(2, 16, false, true)))) {
+      bench.click(FIRST);
+      bench.move(SECOND);
+      assertEquals(SECOND, onEdt(() -> bench.ui.panel.session().tentativePoint()));
+      type(bench, "4 7 0");
+      assertNull(onEdt(() -> bench.ui.panel.session().tentativePoint()));
+      assertEquals(
+          List.of(FIRST, new Point(4, 7, 0)), onEdt(() -> bench.ui.panel.session().drawing()));
+    }
+  }
+
+  @Test
+  void typedRemovalOfTheLastPointReopensAfterAnUnansweredGesture() throws Exception {
+    var tool = LineWorker.twoForms(new ToolClient.Sequence(2, 16, false, true), "span");
+    for (boolean existing : new boolean[] {false, true}) {
+      try (var bench = bench()) {
+        if (existing) bench.begin(tool);
+        else add(bench, tool);
+        bench.worker.gestureFailure = ServeError.of(-32803, "Response too large", Map.of());
+        bench.click(FIRST);
+        bench.click(SECOND);
+        bench.press(KeyEvent.VK_ENTER);
+        type(bench, "remove 1");
+        assertEquals(1, opened(bench));
+        bench.edt(() -> {
+          var session = bench.ui.panel.session();
+          session.onChange(() -> {
+            if (session.drawing().isEmpty()
+                && !session.busy()
+                && bench.worker.count("ae/tool/cancel") == 0) session.commit();
+          });
+        });
+        type(bench, "remove 1");
+        assertEquals(2, opened(bench));
+        assertEquals(1, bench.worker.count("ae/tool/cancel"));
+        assertEquals(existing ? null : EITHER, refusal(bench, "tools.commit"));
+        assertEquals(0, bench.commits());
+      }
+    }
+  }
+
+  @Test
   void aCommitWithAnAnswerTooLargeToSendSaysThatNothingWasSaved() throws Exception {
     for (var tool : List.of(ROUTE, LineWorker.drawn(PATH))) {
       try (var bench = bench()) {

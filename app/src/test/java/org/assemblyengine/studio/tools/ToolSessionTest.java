@@ -93,17 +93,44 @@ class ToolSessionTest {
   private int changes;
 
   private void beginSequence() {
-    var tool =
-        new ToolClient.ToolInfo(
-            "fixture",
-            "draw",
-            List.of("piece"),
-            List.of(),
-            List.of(),
-            List.of(),
-            Optional.of(new ToolClient.Sequence(2, 4, false, true)));
-    session.begin(tool, TARGET);
+    session.begin(sequenceTool(), TARGET);
     channel.reply("ae/tool/begin", BEGUN);
+  }
+
+  private static ToolClient.ToolInfo sequenceTool() {
+    return new ToolClient.ToolInfo(
+        "fixture",
+        "draw",
+        List.of("piece"),
+        List.of(),
+        List.of(),
+        List.of(),
+        Optional.of(new ToolClient.Sequence(2, 4, false, true)));
+  }
+
+  private static Object sequenceDeclaration(boolean preview) {
+    var gesture =
+        new LinkedHashMap<String, Object>(
+            Map.of("type", "sequence", "min", 2L, "max", 4L, "closed", false));
+    if (preview) gesture.put("preview", true);
+    return Map.of(
+        "tools",
+        List.of(
+            Map.of(
+                "component",
+                "fixture",
+                "name",
+                "draw",
+                "kinds",
+                List.of("piece"),
+                "handles",
+                List.of(),
+                "picks",
+                List.of(),
+                "ranges",
+                List.of(),
+                "gesture",
+                gesture)));
   }
 
   private static Map<String, Object> preview(String text) {
@@ -341,6 +368,7 @@ class ToolSessionTest {
       channel.generation++;
       session.connectionChanged("Disconnected");
       session.retry();
+      channel.reply("ae/tool/list", sequenceDeclaration(true));
       channel.reply("ae/tool/begin", BEGUN);
       assertEquals(List.of(POINT), session.drawing());
       assertEquals(
@@ -352,6 +380,61 @@ class ToolSessionTest {
       assertTrue(session.sequenceMarks().isEmpty());
       assertEquals("", session.sequenceExplanation());
       assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
+  void aReplacementWithoutPreviewCannotReceiveAReplayedDraft() throws Exception {
+    edt(() -> {
+      beginSequence();
+      session.addCell(POINT);
+      session.addCell(POINT);
+      session.choosePointHeight(1, 7);
+      channel.generation++;
+      session.connectionChanged("Disconnected");
+      session.retry();
+      channel.reply("ae/tool/list", sequenceDeclaration(false));
+      assertTrue(session.drawingError().contains("explicit heights"));
+      assertTrue(session.canRetry());
+      assertNull(session.session());
+      session.commit();
+      channel.reply("ae/tool/list", sequenceDeclaration(false));
+      assertEquals(1, channel.count("ae/tool/begin"));
+      assertEquals(1, channel.count(PREVIEW_SEQUENCE));
+      assertEquals(0, channel.count("ae/tool/gesture"));
+      assertEquals(0, channel.count("ae/tool/commit"));
+      assertEquals(List.of(POINT, POINT), session.drawing());
+      channel.reply(PREVIEW_SEQUENCE, preview("Disconnected"));
+      session.retry();
+      channel.reply("ae/tool/list", sequenceDeclaration(true));
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals(
+          List.of(1L),
+          Json.object(channel.pending(PREVIEW_SEQUENCE).params().get("gesture"))
+              .get("explicitHeights"));
+    });
+  }
+
+  @Test
+  void aReplacedConnectionCannotOpenScratchAfterALateDeclaration() throws Exception {
+    edt(() -> {
+      session.scratch(sequenceTool(), "ends.ae", "piece", "new_piece", null);
+      channel.reply("ae/tool/scratch", BEGUN);
+      session.addCell(POINT);
+      session.addCell(POINT);
+      session.choosePointHeight(0, 7);
+      session.connectionChanged("Disconnected");
+      session.retry();
+      var late = channel.pending("ae/tool/list");
+      session.connectionChanged("Disconnected again");
+      late.reply().complete(sequenceDeclaration(true));
+      assertEquals(1, channel.count("ae/tool/scratch"));
+      session.commit();
+      channel.reply("ae/tool/list", sequenceDeclaration(false));
+      assertEquals(1, channel.count("ae/tool/scratch"));
+      assertEquals(0, channel.count("ae/tool/gesture"));
+      assertEquals(List.of(POINT, POINT), session.drawing());
+      assertTrue(session.canRetry());
     });
   }
 

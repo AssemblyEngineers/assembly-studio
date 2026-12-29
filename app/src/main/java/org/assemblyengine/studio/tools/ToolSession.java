@@ -116,6 +116,7 @@ public final class ToolSession implements AutoCloseable {
   private final SequencePreviews previews =
       new SequencePreviews(this::ownsWorker, this::changed, this::previewFailed);
   private Point tentativePoint;
+  private long declarationLifetime;
   // A drawing the host writes, or null for a worker tool or none.
   private @Nullable HostDrawing hostDrawing;
   private @Nullable Reopen reopen;
@@ -566,9 +567,15 @@ public final class ToolSession implements AutoCloseable {
   /// The pointer contributes an automatic point to a preview only. It never enters the draft.
   public void previewPoint(Point point) {
     requireEdt();
+    if (phase != Phase.ACTIVE || live() == null) return;
     if (!previewsSequence() || Objects.equals(tentativePoint, point)) return;
     tentativePoint = point;
     changed();
+  }
+
+  public Point tentativePoint() {
+    requireEdt();
+    return tentativePoint;
   }
 
   public List<ToolClient.OverlayMark> sequenceMarks() {
@@ -587,7 +594,9 @@ public final class ToolSession implements AutoCloseable {
       previews.update(null, null, drawingDraft, null);
       return;
     }
-    previews.update(live(), (ToolClient.Sequence) placement(), drawingDraft, tentativePoint);
+    var sequence = (ToolClient.Sequence) placement();
+    if (drawing().size() >= sequence.max()) tentativePoint = null;
+    previews.update(live(), sequence, drawingDraft, tentativePoint);
   }
 
   private void previewFailed(Throwable failure) {
@@ -620,7 +629,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public void removeDraftPoint(int index) {
-    if (canEditPoint(index)) show(drawingDraft.removePoint(index));
+    if (canEditPoint(index)) removedPoint(drawingDraft.removePoint(index));
   }
 
   private boolean canEditPoint(int index) {
@@ -837,8 +846,13 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     levelCheck.clear();
-    show(drawingDraft.removeLast());
+    removedPoint(drawingDraft.removeLast());
+  }
+
+  private void removedPoint(DrawingDraft.DraftChange change) {
+    // Do not publish an empty drawing while its old session may still commit the removed gesture.
     if (needsNewSession()) rebase(false);
+    else show(change);
   }
 
   private void finishDrawing(boolean retried) {
@@ -912,8 +926,7 @@ public final class ToolSession implements AutoCloseable {
     }
     var settled = new CompletableFuture<Void>();
     earlierStart = new EarlierStart(connection, settled);
-    Objects.requireNonNull(reopen)
-        .open(owner, client)
+    openDraft(owner, client)
         .whenCompleteAsync(
             (fresh, failure) -> {
               if (!ownsWorker(owner)) {
@@ -939,6 +952,28 @@ public final class ToolSession implements AutoCloseable {
                 phase = Phase.ACTIVE;
                 say(lost == null ? "" : lost);
               }
+            },
+            ToolSession::onEdt);
+  }
+
+  /// A draft outlives its connection. A replacement may advertise the same name without the
+  /// capability that lets us send its explicit height choices.
+  private CompletableFuture<ToolClient.Session> openDraft(long owner, ToolClient client) {
+    var opening = Objects.requireNonNull(reopen);
+    if (!previewsSequence() || declarationLifetime == link.lifetime())
+      return opening.open(owner, client);
+    return client
+        .list()
+        .thenComposeAsync(
+            tools -> {
+              if (!ownsWorker(owner))
+                return CompletableFuture.failedFuture(new CancellationException());
+              if (!tools.contains(tool))
+                throw new ReopenRefused(
+                    "The drawing tool changed on this connection. Your draft is still here. "
+                        + "Retry with a tool that supports sequence previews and explicit heights.");
+              declarationLifetime = link.lifetime();
+              return opening.open(owner, client);
             },
             ToolSession::onEdt);
   }
@@ -1316,6 +1351,7 @@ public final class ToolSession implements AutoCloseable {
   private long start(ToolClient.ToolInfo info, String file, String text, boolean existing) {
     long owner = ++ownership;
     link.rebind(channel.generation());
+    declarationLifetime = link.lifetime();
     hostDrawing = null;
     tool = info;
     bound = existing;

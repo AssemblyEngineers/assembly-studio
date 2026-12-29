@@ -162,6 +162,44 @@ class ToolLayerTest {
     });
   }
 
+  @Test
+  void adjacentCellsBeyondFloatPrecisionRemainDistinctInAnOrdinaryOverlay() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      long x = 16_777_216L;
+      var pane =
+          new View3dPane(
+              new TestScene(),
+              text -> {},
+              new Camera(x, 2, 2, Math.toRadians(145), Math.toRadians(30), 24));
+      pane.setSize(800, 520);
+      var fixture =
+          new OverlayCase(
+              "adjacent cells",
+              List.of(
+                  Map.of(
+                      "type",
+                      "line",
+                      "style",
+                      "guide",
+                      "points",
+                      List.of(List.of(x, 2L, 2L), List.of(x + 1, 2L, 2L)))));
+      try (var session = overlaySession(fixture.overlay())) {
+        var layer = new ToolLayer(pane, session);
+        beginOverlay(session);
+        var expected = expectedOverlay(pane, fixture).getRGB(0, 0, 800, 520, null, 0, 800);
+        assertTrue(java.util.Arrays.stream(expected).anyMatch(pixel -> pixel != 0));
+        var actual = new BufferedImage(800, 520, BufferedImage.TYPE_INT_ARGB);
+        var graphics = actual.createGraphics();
+        layer.paint(graphics);
+        graphics.dispose();
+        assertArrayEquals(expected, actual.getRGB(0, 0, 800, 520, null, 0, 800));
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
   record OverlayCase(String id, List<Object> overlay) {
     @Override
     public String toString() {
@@ -344,13 +382,35 @@ class ToolLayerTest {
         assertEquals("", sessions[0].sequenceExplanation());
         replies.getLast().complete(Map.of("session", "1", "overlay", List.of(), "text", "Placed"));
       });
-      SwingUtilities.invokeAndWait(() -> assertEquals("Placed", sessions[0].sequenceExplanation()));
+      SwingUtilities.invokeAndWait(() -> {
+        var session = sessions[0];
+        assertEquals("Placed", session.sequenceExplanation());
+        var slice = panes[0].sliceView();
+        var bounds = slice.drawingBounds();
+        int x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+        InspectorViewTest.mouse(slice, MouseEvent.MOUSE_MOVED, x + 10, y);
+        assertNotNull(session.tentativePoint());
+        session.addCell(new Point(4, 7, 0));
+        assertNull(session.tentativePoint());
+        var afterTyping = paintedSlice(slice);
+        InspectorViewTest.mouse(slice, MouseEvent.MOUSE_EXITED, x + 10, y);
+        assertArrayEquals(afterTyping, paintedSlice(slice), "Typing must clear the hover segment.");
+      });
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         sessions[0].close();
         panes[0].close();
       });
     }
+  }
+
+  private static int[] paintedSlice(Component slice) {
+    int width = slice.getWidth(), height = slice.getHeight();
+    var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    slice.paint(graphics);
+    graphics.dispose();
+    return image.getRGB(0, 0, width, height, null, 0, width);
   }
 
   @Test
