@@ -9,7 +9,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /// What Studio remembers about one site between windows: the servers file and the server it was
 /// made from or last ran a command with, the region last fetched or chosen, where the 3D view
@@ -37,16 +39,16 @@ import java.util.Set;
 ///   engine writes it again, as a roll back does to the receipt it undoes.
 /// @param hiddenOverlays the ids of the module overlay layers switched off in the key
 public record SiteState(
-    Path serversFile,
-    String server,
-    ServerFacts serverFacts,
-    Region region,
+    @Nullable Path serversFile,
+    @Nullable String server,
+    @Nullable ServerFacts serverFacts,
+    @Nullable Region region,
     Map<String, Region> regions,
-    View view,
+    @Nullable View view,
     Layers layers,
     Tabs tabs,
-    Planned planned,
-    Window window,
+    @Nullable Planned planned,
+    @Nullable Window window,
     Map<String, Dated> dates,
     Set<String> hiddenOverlays) {
   /// The most regions kept under a name.
@@ -83,7 +85,11 @@ public record SiteState(
   /// @param inPlaceManifest the exact manifest whose elements the run found already in place, or
   ///   null. The run used the snapshot and block list named by that manifest.
   public record Dated(
-      long at, DateSource source, String receipt, boolean inPlace, String inPlaceManifest) {
+      long at,
+      DateSource source,
+      String receipt,
+      boolean inPlace,
+      @Nullable String inPlaceManifest) {
     public Dated {
       if (at < 0 || source == null || receipt == null)
         throw new IllegalArgumentException("Invalid date");
@@ -104,16 +110,16 @@ public record SiteState(
   }
 
   public SiteState(
-      Path serversFile,
-      String server,
-      ServerFacts serverFacts,
-      Region region,
+      @Nullable Path serversFile,
+      @Nullable String server,
+      @Nullable ServerFacts serverFacts,
+      @Nullable Region region,
       Map<String, Region> regions,
-      View view,
+      @Nullable View view,
       Layers layers,
       Tabs tabs,
-      Planned planned,
-      Window window) {
+      @Nullable Planned planned,
+      @Nullable Window window) {
     this(
         serversFile,
         server,
@@ -196,12 +202,12 @@ public record SiteState(
   ///   first. Each key identifies the manifest observed for its own run.
   public record Planned(
       String planId,
-      String designFingerprint,
+      @Nullable String designFingerprint,
       long createdAt,
-      String snapshot,
-      String registry,
-      String manifestFingerprint,
-      StageChoice stageChoice,
+      @Nullable String snapshot,
+      @Nullable String registry,
+      @Nullable String manifestFingerprint,
+      @Nullable StageChoice stageChoice,
       List<StageVariant> alternatives) {
     public static final int MAX_ALTERNATIVES = 8;
 
@@ -227,11 +233,11 @@ public record SiteState(
 
     public Planned(
         String planId,
-        String designFingerprint,
+        @Nullable String designFingerprint,
         long createdAt,
-        String snapshot,
-        String registry,
-        String manifestFingerprint) {
+        @Nullable String snapshot,
+        @Nullable String registry,
+        @Nullable String manifestFingerprint) {
       this(
           planId,
           designFingerprint,
@@ -244,7 +250,11 @@ public record SiteState(
     }
 
     public Planned(
-        String planId, String designFingerprint, long createdAt, String snapshot, String registry) {
+        String planId,
+        String designFingerprint,
+        long createdAt,
+        @Nullable String snapshot,
+        @Nullable String registry) {
       this(planId, designFingerprint, createdAt, snapshot, registry, null);
     }
 
@@ -252,7 +262,7 @@ public record SiteState(
       this(planId, designFingerprint, createdAt, null, null);
     }
 
-    public Integer stageLimit() {
+    public @Nullable Integer stageLimit() {
       return stageChoice == null ? null : stageChoice.limit();
     }
 
@@ -263,7 +273,7 @@ public record SiteState(
           && manifestFingerprint != null;
     }
 
-    public Planned withStage(StageChoice choice, List<StageVariant> saved) {
+    public Planned withStage(@Nullable StageChoice choice, List<StageVariant> saved) {
       return new Planned(
           planId,
           designFingerprint,
@@ -315,13 +325,15 @@ public record SiteState(
       return stageLimit() != null
           && other != null
           && other.stageLimit() != null
-          && designFingerprint.equals(other.designFingerprint)
-          && snapshot.equals(other.snapshot)
-          && registry.equals(other.registry);
+          && Objects.equals(designFingerprint, other.designFingerprint)
+          && Objects.equals(snapshot, other.snapshot)
+          && Objects.equals(registry, other.registry);
     }
 
     private StageVariant stageKey() {
-      return new StageVariant(planId, manifestFingerprint, createdAt, stageChoice.limit());
+      // Only a plan that shares stage inputs is keyed, and sharing them takes a stage limit.
+      int limit = Objects.requireNonNull(stageLimit());
+      return new StageVariant(planId, manifestFingerprint, createdAt, limit);
     }
 
     private static List<StageVariant> bounded(
@@ -342,7 +354,7 @@ public record SiteState(
 
   /// Zero records a plan made as a single stage. An unverified choice is distinct from a legacy
   /// confirmation that predates stage evidence.
-  public record StageChoice(Integer limit) {
+  public record StageChoice(@Nullable Integer limit) {
     public static final StageChoice UNKNOWN = new StageChoice(null);
 
     public StageChoice {
@@ -353,7 +365,7 @@ public record SiteState(
 
   /// A key for another confirmed generation under the enclosing plan's exact input identity.
   public record StageVariant(
-      String planId, String manifestFingerprint, long createdAt, int stageLimit) {
+      String planId, @Nullable String manifestFingerprint, long createdAt, int stageLimit) {
     public StageVariant {
       if (!validId(planId)
           || !validManifest(manifestFingerprint)
@@ -367,11 +379,11 @@ public record SiteState(
     return planId != null && planId.matches("p-[0-9a-f]{16}");
   }
 
-  private static boolean validManifest(String fingerprint) {
+  private static boolean validManifest(@Nullable String fingerprint) {
     return fingerprint != null && fingerprint.matches("sha256:[0-9a-f]{64}");
   }
 
-  private static boolean optionalDigest(String digest) {
+  private static boolean optionalDigest(@Nullable String digest) {
     return digest == null || digest.matches("[0-9a-f]{64}");
   }
 
@@ -431,16 +443,16 @@ public record SiteState(
   /// @param selection the current element and address, independent of the source caret
   /// @param seeThroughElement the element the user chose to see through to, or null
   public record View(
-      Camera camera,
-      Integer framingGeneration,
+      @Nullable Camera camera,
+      @Nullable Integer framingGeneration,
       String mode,
       boolean seeThrough,
-      Integer cutHeight,
-      Slice top,
-      Slice side,
-      Selection selection,
-      CutBox cutRegion,
-      String seeThroughElement) {
+      @Nullable Integer cutHeight,
+      @Nullable Slice top,
+      @Nullable Slice side,
+      @Nullable Selection selection,
+      @Nullable CutBox cutRegion,
+      @Nullable String seeThroughElement) {
     /// Design-first, surface-height framing. Earlier automatic poses must not pin a new window.
     public static final int FRAMING_GENERATION = 2;
 
@@ -465,7 +477,7 @@ public record SiteState(
         Slice top,
         Slice side,
         Selection selection,
-        CutBox cutRegion) {
+        @Nullable CutBox cutRegion) {
       this(
           camera,
           framingGeneration,
@@ -490,16 +502,16 @@ public record SiteState(
   /// A cut region as saved. A bound that is null is open, and `active` names the face that Raise
   /// and Lower move.
   public record CutBox(
-      Integer minX,
-      Integer maxX,
-      Integer minY,
-      Integer maxY,
-      Integer minZ,
-      Integer maxZ,
+      @Nullable Integer minX,
+      @Nullable Integer maxX,
+      @Nullable Integer minY,
+      @Nullable Integer maxY,
+      @Nullable Integer minZ,
+      @Nullable Integer maxZ,
       String active) {}
 
   /// A remembered layer or section and the last frame the builder looked through.
-  public record Slice(int at, SliceFrame frame) {}
+  public record Slice(int at, @Nullable SliceFrame frame) {}
 
   public record SliceFrame(
       long minX,
@@ -526,7 +538,8 @@ public record SiteState(
   }
 
   /// The element is identified with its file so similarly named declarations stay distinct.
-  public record Selection(String file, String element, String member, int row, String field) {
+  public record Selection(
+      String file, String element, @Nullable String member, int row, @Nullable String field) {
     public Selection {
       if (!OpenTab.relative(file)
           || element == null
@@ -579,7 +592,7 @@ public record SiteState(
   ///
   /// @param open the tabs
   /// @param active the file of the selected tab, which is one of the open tabs, or null
-  public record Tabs(List<OpenTab> open, String active) {
+  public record Tabs(List<OpenTab> open, @Nullable String active) {
     /// No tab open.
     public static final Tabs NONE = new Tabs(List.of(), null);
 
@@ -625,7 +638,7 @@ public record SiteState(
   /// The file and the entry go together: a name means nothing without the file that lists it.
   ///
   /// @param facts what the file says of the server now, or null when the caller has not read it
-  public SiteState withServers(Path file, String name, ServerFacts facts) {
+  public SiteState withServers(Path file, String name, @Nullable ServerFacts facts) {
     return new SiteState(
         file.toAbsolutePath().normalize(),
         name,
@@ -690,7 +703,7 @@ public record SiteState(
         hiddenOverlays);
   }
 
-  public SiteState withView(View shown) {
+  public SiteState withView(@Nullable View shown) {
     return new SiteState(
         serversFile,
         server,

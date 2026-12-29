@@ -24,6 +24,7 @@ import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
+import org.jspecify.annotations.Nullable;
 
 /// Where one site's remembered state lives: a JSON file in Studio's configuration folder, never in
 /// the site.
@@ -190,14 +191,14 @@ public final class SiteStateStore {
 
   // ---- reading ----
 
-  private static SiteState.Window window(Object value) {
+  private static SiteState.@Nullable Window window(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map)) return null;
     var bounds = bounds(map);
     var screen = map.get("screen") instanceof Map<?, ?> shown ? bounds(shown) : null;
     return bounds == null || screen == null ? null : new SiteState.Window(bounds, screen);
   }
 
-  private static SiteState.Bounds bounds(Map<?, ?> map) {
+  private static SiteState.@Nullable Bounds bounds(Map<?, ?> map) {
     var x = integer(map.get("x"));
     var y = integer(map.get("y"));
     var width = integer(map.get("width"));
@@ -210,7 +211,7 @@ public final class SiteStateStore {
     }
   }
 
-  private static Set<String> hiddenOverlays(Object value) {
+  private static Set<String> hiddenOverlays(@Nullable Object value) {
     if (!(value instanceof List<?> ids)) return Set.of();
     return ids.stream()
         .filter(id -> id instanceof String text && !text.isBlank() && text.length() <= MAX_PATH)
@@ -218,7 +219,7 @@ public final class SiteStateStore {
         .collect(Collectors.toSet());
   }
 
-  private static Map<String, SiteState.Dated> dates(Object value) {
+  private static Map<String, SiteState.Dated> dates(@Nullable Object value) {
     var found = new java.util.LinkedHashMap<String, SiteState.Dated>();
     if (!(value instanceof Map<?, ?> map)) return found;
     for (var entry : map.entrySet()) {
@@ -247,7 +248,7 @@ public final class SiteStateStore {
     return found;
   }
 
-  private static SiteState.Planned planned(Object value) {
+  private static SiteState.@Nullable Planned planned(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map)
         || !(map.get("planId") instanceof String id)
         || (map.containsKey("designFingerprint")
@@ -283,7 +284,7 @@ public final class SiteStateStore {
     return confirmation.withStage(SiteState.StageChoice.UNKNOWN, List.of());
   }
 
-  private static List<SiteState.StageVariant> stageVariants(Object value) {
+  private static List<SiteState.StageVariant> stageVariants(@Nullable Object value) {
     if (!(value instanceof List<?> entries)) return List.of();
     var variants = new ArrayList<SiteState.StageVariant>();
     for (var entry :
@@ -304,7 +305,7 @@ public final class SiteStateStore {
 
   /// Only an absolute path is kept: a relative one would mean a different file in each folder
   /// Studio happened to start in.
-  private static Path serversFile(Object value) {
+  private static @Nullable Path serversFile(@Nullable Object value) {
     if (!(value instanceof String text) || text.isBlank() || text.length() > MAX_PATH) return null;
     try {
       var path = Path.of(text);
@@ -315,7 +316,8 @@ public final class SiteStateStore {
   }
 
   /// Both or neither: half of what a server was cannot be compared with what it is.
-  private static SiteState.ServerFacts serverFacts(Object sandbox, Object port) {
+  private static SiteState.@Nullable ServerFacts serverFacts(
+      @Nullable Object sandbox, @Nullable Object port) {
     if (!(sandbox instanceof Boolean marked) || !(port instanceof Long number)) return null;
     try {
       return new SiteState.ServerFacts(marked, number);
@@ -324,11 +326,11 @@ public final class SiteStateStore {
     }
   }
 
-  private static String server(Object value) {
+  private static @Nullable String server(@Nullable Object value) {
     return value instanceof String name && ServerConfiguration.validName(name) ? name : null;
   }
 
-  private static SiteState.Region region(Object value) {
+  private static SiteState.@Nullable Region region(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map)) return null;
     var dimension = map.get("dimension");
     var chunkX = integer(map.get("chunkX"));
@@ -350,7 +352,7 @@ public final class SiteStateStore {
     }
   }
 
-  private static Map<String, SiteState.Region> regions(Object value) {
+  private static Map<String, SiteState.Region> regions(@Nullable Object value) {
     var saved = new LinkedHashMap<String, SiteState.Region>();
     if (!(value instanceof Map<?, ?> map)) return saved;
     for (var entry : map.entrySet()) {
@@ -368,7 +370,7 @@ public final class SiteStateStore {
         && name.chars().noneMatch(Character::isISOControl);
   }
 
-  private static SiteState.View view(Object value) {
+  private static SiteState.@Nullable View view(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map)) return null;
     if (!(map.get("mode") instanceof String mode) || mode.isBlank() || mode.length() > MAX_MODE) {
       return null;
@@ -390,11 +392,11 @@ public final class SiteStateStore {
         elementName(map.get("seeThroughElement")));
   }
 
-  private static String elementName(Object value) {
+  private static @Nullable String elementName(@Nullable Object value) {
     return value instanceof String name && plainName(name) ? name : null;
   }
 
-  private static SiteState.CutBox cutBox(Object value) {
+  private static SiteState.@Nullable CutBox cutBox(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map) || !(map.get("active") instanceof String active))
       return null;
     return new SiteState.CutBox(
@@ -419,17 +421,17 @@ public final class SiteStateStore {
     return map;
   }
 
-  private static void putBound(Map<String, Object> map, String key, Integer bound) {
+  private static void putBound(Map<String, Object> map, String key, @Nullable Integer bound) {
     if (bound != null) map.put(key, (long) bound);
   }
 
-  private static SiteState.Slice slice(Object value) {
+  private static SiteState.@Nullable Slice slice(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map)) return null;
     var at = integer(map.get("at"));
     return at == null ? null : new SiteState.Slice(at, sliceFrame(map.get("frame")));
   }
 
-  private static SiteState.SliceFrame sliceFrame(Object value) {
+  private static SiteState.@Nullable SliceFrame sliceFrame(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map)
         || !(map.get("bounds") instanceof List<?> bounds)
         || bounds.size() != 6) return null;
@@ -463,7 +465,7 @@ public final class SiteStateStore {
     }
   }
 
-  private static SiteState.Selection selection(Object value) {
+  private static SiteState.@Nullable Selection selection(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map)
         || !(map.get("file") instanceof String file)
         || !(map.get("element") instanceof String element)) return null;
@@ -480,7 +482,7 @@ public final class SiteStateStore {
     }
   }
 
-  private static SiteState.Camera camera(Object value) {
+  private static SiteState.@Nullable Camera camera(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map)) return null;
     var numbers = new double[6];
     var keys = new String[] {"x", "y", "z", "yaw", "pitch", "distance"};
@@ -493,7 +495,7 @@ public final class SiteStateStore {
         numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5]);
   }
 
-  private static SiteState.Layers layers(Object value) {
+  private static SiteState.Layers layers(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map)) return SiteState.Layers.ALL;
     // A layer missing or malformed is shown, as it is in a new window.
     return new SiteState.Layers(
@@ -504,22 +506,19 @@ public final class SiteStateStore {
         !Boolean.FALSE.equals(map.get("review")));
   }
 
-  private static SiteState.Tabs tabs(Object value) {
+  private static SiteState.Tabs tabs(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> map) || !(map.get("open") instanceof List<?> list)) {
       return SiteState.Tabs.NONE;
     }
     var open = new ArrayList<SiteState.OpenTab>();
     for (var item : list) {
       if (open.size() >= SiteState.MAX_TABS) break;
-      if (!(item instanceof Map<?, ?> tab)) continue;
+      if (!(item instanceof Map<?, ?> tab) || !(tab.get("file") instanceof String file)) continue;
       var line = integer(tab.get("line"));
       var column = integer(tab.get("column"));
       try {
         var opened =
-            new SiteState.OpenTab(
-                tab.get("file") instanceof String file ? file : null,
-                line == null ? 1 : line,
-                column == null ? 1 : column);
+            new SiteState.OpenTab(file, line == null ? 1 : line, column == null ? 1 : column);
         if (open.stream().noneMatch(seen -> seen.file().equals(opened.file()))) open.add(opened);
       } catch (IllegalArgumentException invalid) {
         // One tab that cannot be restored does not cost the others.
@@ -528,7 +527,7 @@ public final class SiteStateStore {
     return new SiteState.Tabs(open, map.get("active") instanceof String active ? active : null);
   }
 
-  private static Integer integer(Object value) {
+  private static @Nullable Integer integer(@Nullable Object value) {
     return value instanceof Long number
             && number >= Integer.MIN_VALUE
             && number <= Integer.MAX_VALUE
@@ -536,7 +535,7 @@ public final class SiteStateStore {
         : null;
   }
 
-  private static Double number(Object value) {
+  private static @Nullable Double number(@Nullable Object value) {
     double number;
     if (value instanceof Long whole) number = whole;
     else if (value instanceof BigDecimal decimal) number = decimal.doubleValue();

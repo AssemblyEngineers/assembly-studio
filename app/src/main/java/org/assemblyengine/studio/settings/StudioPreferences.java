@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
@@ -25,6 +26,7 @@ import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
+import org.jspecify.annotations.Nullable;
 
 /// Stores local Studio preferences without coupling callers to a platform-specific location.
 public final class StudioPreferences {
@@ -111,7 +113,8 @@ public final class StudioPreferences {
   /// The folder that holds the preferences file, which is also where Studio keeps its other
   /// per-user files, such as saved pane layouts.
   public Path directory() {
-    return file.getParent();
+    // The preferences file is a file, made absolute, so it has a folder.
+    return Objects.requireNonNull(file.getParent());
   }
 
   /// The folder beside the preferences where an installed engine is looked for, one folder each.
@@ -148,7 +151,8 @@ public final class StudioPreferences {
   }
 
   /// Records the time the site opened, and replaces its old recent entry after a successful Locate.
-  public void recordSuccessfulOpen(Path site, Instant openedAt, boolean demo, Path previousLocation)
+  public void recordSuccessfulOpen(
+      Path site, Instant openedAt, boolean demo, @Nullable Path previousLocation)
       throws IOException {
     var normalized = normalize(site);
     var replaced = previousLocation == null ? null : normalize(previousLocation);
@@ -197,7 +201,7 @@ public final class StudioPreferences {
   }
 
   /// Saves the selected theme identifier; null clears the preference.
-  public void setSelectedTheme(String theme) throws IOException {
+  public void setSelectedTheme(@Nullable String theme) throws IOException {
     if (theme != null && theme.isBlank()) {
       throw new IllegalArgumentException("theme must not be blank");
     }
@@ -315,7 +319,7 @@ public final class StudioPreferences {
   }
 
   /// Saves a command line for any ACP agent; null clears it and restores discovery.
-  public void setAgentCommand(String command) throws IOException {
+  public void setAgentCommand(@Nullable String command) throws IOException {
     if (command != null && command.isBlank())
       throw new IllegalArgumentException("agent command must not be blank");
     change(stored -> stored.withAgentCommand(command));
@@ -384,13 +388,13 @@ public final class StudioPreferences {
   }
 
   /// Remembers the engine; null forgets it.
-  public void setEnginePath(Path engine) throws IOException {
+  public void setEnginePath(@Nullable Path engine) throws IOException {
     var normalized = engine == null ? null : normalize(engine);
     change(stored -> stored.withEnginePath(normalized));
   }
 
   /// Remembers the engine immediately and reports when the disk write finishes.
-  public CompletableFuture<Void> setEnginePathObserved(Path engine) {
+  public CompletableFuture<Void> setEnginePathObserved(@Nullable Path engine) {
     var normalized = engine == null ? null : normalize(engine);
     return queueChange(stored -> stored.withEnginePath(normalized), false, false);
   }
@@ -410,7 +414,7 @@ public final class StudioPreferences {
   ///
   /// @param snapshot the digest of the snapshot or manifest
   /// @param registry the digest of the registry dump
-  public record SiteContext(String snapshot, String registry) {
+  public record SiteContext(@Nullable String snapshot, @Nullable String registry) {
     private boolean empty() {
       return snapshot == null && registry == null;
     }
@@ -466,7 +470,8 @@ public final class StudioPreferences {
   /// Remembers the stored files chosen for a site. A null digest forgets that input.
   ///
   /// @throws IllegalArgumentException if a digest is not 64 lower-case hexadecimal digits
-  public void setSiteContext(Path site, String snapshot, String registry) throws IOException {
+  public void setSiteContext(Path site, @Nullable String snapshot, @Nullable String registry)
+      throws IOException {
     change(siteContextEdit(site, snapshot, registry));
   }
 
@@ -477,7 +482,7 @@ public final class StudioPreferences {
   }
 
   private static UnaryOperator<StoredPreferences> siteContextEdit(
-      Path site, String snapshot, String registry) {
+      Path site, @Nullable String snapshot, @Nullable String registry) {
     if ((snapshot != null && !DIGEST.matcher(snapshot).matches())
         || (registry != null && !DIGEST.matcher(registry).matches())) {
       throw new IllegalArgumentException("A stored file is named by its 64-digit digest.");
@@ -781,7 +786,7 @@ public final class StudioPreferences {
     return List.copyOf(sites.values());
   }
 
-  private static ServerSelection readServerSelection(Properties properties) {
+  private static @Nullable ServerSelection readServerSelection(Properties properties) {
     var name = properties.getProperty("server.name");
     if (!ServerConfiguration.validName(name)) return null;
     var path = absolute(properties.getProperty("server.configuration"));
@@ -806,7 +811,7 @@ public final class StudioPreferences {
     return new Startup(reopen, List.copyOf(sites));
   }
 
-  private static Instant openedAt(String value) {
+  private static @Nullable Instant openedAt(@Nullable String value) {
     if (value == null) return null;
     try {
       return Instant.parse(value);
@@ -852,15 +857,15 @@ public final class StudioPreferences {
 
   /// Older installations remembered the folder holding `ae`. Read it only when the new key is
   /// absent, so a cleared or invalid new choice does not resurrect an old engine.
-  private static Path enginePath(Properties properties) {
+  private static @Nullable Path enginePath(Properties properties) {
     return absolute(properties.getProperty("engine.path", properties.getProperty("runtime.last")));
   }
 
-  private static String digest(String value) {
+  private static @Nullable String digest(@Nullable String value) {
     return value != null && DIGEST.matcher(value).matches() ? value : null;
   }
 
-  private static Path absolute(String value) {
+  private static @Nullable Path absolute(@Nullable String value) {
     if (value == null || value.isBlank()) {
       return null;
     }
@@ -886,17 +891,17 @@ public final class StudioPreferences {
   public record ServerSelection(Path configuration, String serverName) {}
 
   /// The mode and moment of a successful open. Dates are unknown in older preferences.
-  public record RecentSite(Path path, Instant lastOpened, boolean demo) {}
+  public record RecentSite(Path path, @Nullable Instant lastOpened, boolean demo) {}
 
   private record Startup(boolean reopen, List<RecentSite> sites) {}
 
   private record StoredPreferences(
       List<RecentSite> recentSites,
-      String selectedTheme,
-      ServerSelection serverSelection,
-      Path enginePath,
+      @Nullable String selectedTheme,
+      @Nullable ServerSelection serverSelection,
+      @Nullable Path enginePath,
       Map<Path, SiteSettings> sites,
-      String agentCommand,
+      @Nullable String agentCommand,
       Map<AgentOption, List<String>> agentChoices,
       Startup startup,
       boolean viewControlsUsed,
@@ -960,7 +965,7 @@ public final class StudioPreferences {
           skipSolvePreview);
     }
 
-    private StoredPreferences withSelectedTheme(String updated) {
+    private StoredPreferences withSelectedTheme(@Nullable String updated) {
       return new StoredPreferences(
           recentSites,
           updated,
@@ -977,7 +982,7 @@ public final class StudioPreferences {
           skipSolvePreview);
     }
 
-    private StoredPreferences withServerSelection(ServerSelection updated) {
+    private StoredPreferences withServerSelection(@Nullable ServerSelection updated) {
       return new StoredPreferences(
           recentSites,
           selectedTheme,
@@ -994,7 +999,7 @@ public final class StudioPreferences {
           skipSolvePreview);
     }
 
-    private StoredPreferences withEnginePath(Path updated) {
+    private StoredPreferences withEnginePath(@Nullable Path updated) {
       return new StoredPreferences(
           recentSites,
           selectedTheme,
@@ -1028,7 +1033,7 @@ public final class StudioPreferences {
           skipSolvePreview);
     }
 
-    private StoredPreferences withAgentCommand(String updated) {
+    private StoredPreferences withAgentCommand(@Nullable String updated) {
       return new StoredPreferences(
           recentSites,
           selectedTheme,
