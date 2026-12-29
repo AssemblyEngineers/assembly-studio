@@ -35,6 +35,8 @@ java {
 }
 
 dependencies {
+    // The marks that the desktop module's null check reads. The check of app comes later.
+    compileOnly(libs.jspecify)
     implementation(project(":studio-api"))
     implementation(libs.flatlaf.core)
     implementation(libs.flatlaf.extras)

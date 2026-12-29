@@ -14,6 +14,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
+import org.jspecify.annotations.Nullable;
 
 /// Holds the completed write apart from its follow-up reads. Opening a saved result is read-only.
 final class OperationStrip extends StudioPanel {
@@ -21,7 +22,7 @@ final class OperationStrip extends StudioPanel {
   private final Prose title = Prose.small("", "text-primary");
   private final Command retry, details;
   private final List<OperationFollowThrough.State> history = new ArrayList<>();
-  private OperationResults openResults;
+  private @Nullable OperationResults openResults;
 
   OperationStrip(WorkspaceView owner) {
     super(new BorderLayout());

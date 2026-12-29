@@ -17,6 +17,7 @@ import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.ToolTipManager;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// One row look for lists and pickers: the tree's.
 ///
@@ -43,21 +44,21 @@ public final class ListRows {
   ///   reason here, since the primary and trailing text are already in the name.
   public record Cell(
       String text,
-      String detail,
-      Icon icon,
+      @Nullable String detail,
+      @Nullable Icon icon,
       boolean dimmed,
-      String tooltip,
-      String secondLine,
+      @Nullable String tooltip,
+      @Nullable String secondLine,
       boolean monoDetail,
       boolean wordTruncateTitle,
-      String unavailableReason) {
+      @Nullable String unavailableReason) {
     public Cell(
         String text,
-        String detail,
-        Icon icon,
+        @Nullable String detail,
+        @Nullable Icon icon,
         boolean dimmed,
-        String tooltip,
-        String secondLine,
+        @Nullable String tooltip,
+        @Nullable String secondLine,
         boolean monoDetail,
         boolean wordTruncateTitle) {
       this(text, detail, icon, dimmed, tooltip, secondLine, monoDetail, wordTruncateTitle, null);
@@ -65,32 +66,42 @@ public final class ListRows {
 
     public Cell(
         String text,
-        String detail,
-        Icon icon,
+        @Nullable String detail,
+        @Nullable Icon icon,
         boolean dimmed,
-        String tooltip,
-        String secondLine,
+        @Nullable String tooltip,
+        @Nullable String secondLine,
         boolean monoDetail) {
       this(text, detail, icon, dimmed, tooltip, secondLine, monoDetail, false);
     }
 
-    public Cell(String text, String detail, Icon icon, boolean dimmed, String tooltip) {
+    public Cell(
+        String text,
+        @Nullable String detail,
+        @Nullable Icon icon,
+        boolean dimmed,
+        @Nullable String tooltip) {
       this(text, detail, icon, dimmed, tooltip, null, false, false);
     }
 
     public Cell(
-        String text, String detail, Icon icon, boolean dimmed, String tooltip, String secondLine) {
+        String text,
+        @Nullable String detail,
+        @Nullable Icon icon,
+        boolean dimmed,
+        @Nullable String tooltip,
+        @Nullable String secondLine) {
       this(text, detail, icon, dimmed, tooltip, secondLine, false, false);
     }
 
     /// Dims the row when there is a reason it cannot be used.
     public Cell(
         String text,
-        String detail,
-        Icon icon,
-        String unavailableReason,
-        String tooltip,
-        String secondLine) {
+        @Nullable String detail,
+        @Nullable Icon icon,
+        @Nullable String unavailableReason,
+        @Nullable String tooltip,
+        @Nullable String secondLine) {
       this(
           text,
           detail,
@@ -103,7 +114,7 @@ public final class ListRows {
           unavailableReason);
     }
 
-    public Cell(String text, String detail) {
+    public Cell(String text, @Nullable String detail) {
       this(text, detail, null, false, null, null, false, false);
     }
   }

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 /// The label of Explore's fold, which holds the tools that cannot run now.
 ///
@@ -30,7 +31,8 @@ final class ExploreFold {
       if (shared == null) shared = cause;
       else if (!shared.equals(cause)) return MIXED;
     }
-    return shared;
+    // There is at least one reason, so the loop set it.
+    return Objects.requireNonNull(shared);
   }
 
   private static String causeOf(String reason) {

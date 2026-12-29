@@ -51,6 +51,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.BlockSwatches;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.jspecify.annotations.Nullable;
 
 final class CellEditor implements MemberForm.CellControls {
   private static final String CHOOSE = "studio.choose-block";
@@ -63,24 +64,28 @@ final class CellEditor implements MemberForm.CellControls {
   private static final Duration READ_LIMIT = Duration.ofSeconds(10);
   private final WorkspaceView owner;
   private final QuickPicker.Recents recent = new QuickPicker.Recents(12);
-  private final Path demoCatalogDirectory;
+  private final @Nullable Path demoCatalogDirectory;
   private final String browseLabel;
-  private BlockField current;
+  private @Nullable BlockField current;
   private Notice notice = Notice.READY;
-  private JDialog dialog;
+  private @Nullable JDialog dialog;
   private boolean disposed;
-  private CatalogRead loading;
-  private KnownProperties known;
-  private BackgroundRead<String> verifying;
+  private @Nullable CatalogRead loading;
+  private @Nullable KnownProperties known;
+  private @Nullable BackgroundRead<String> verifying;
   private BiFunction<QuickPicker<String>, JButton, JDialog> showPicker = QuickPicker::show;
   private final Map<String, Icon> swatches = new HashMap<>();
-  private Path archive;
-  private BrowseRequest activeBrowse;
+  private @Nullable Path archive;
+  private @Nullable BrowseRequest activeBrowse;
 
   private record Subject(ElementTarget target, String name) {}
 
   private record Version(
-      Integer file, String snapshot, Path registry, long edits, String written) {}
+      @Nullable Integer file,
+      @Nullable String snapshot,
+      @Nullable Path registry,
+      long edits,
+      String written) {}
 
   private record Draft(Version version, String text) {}
 
@@ -115,9 +120,9 @@ final class CellEditor implements MemberForm.CellControls {
     INVALID("Studio couldn’t verify the block list."),
     CHANGED("The setting or block list changed. Open the block list again.");
 
-    private final String message;
+    private final @Nullable String message;
 
-    Notice(String message) {
+    Notice(@Nullable String message) {
       this.message = message;
     }
 
@@ -148,7 +153,7 @@ final class CellEditor implements MemberForm.CellControls {
                 .availableWhen(() -> browsable(current) ? null : "Inspect a cells element first."));
   }
 
-  private static Path demoCatalogDirectory(Path site) {
+  private static @Nullable Path demoCatalogDirectory(Path site) {
     // This recording belongs to the demo, outside the site's store of current Engine inputs.
     var parent = site.getParent();
     var recordings = parent == null ? null : parent.getParent();
@@ -157,7 +162,7 @@ final class CellEditor implements MemberForm.CellControls {
         : recordings.resolve("block-lists").resolve(site.getFileName());
   }
 
-  private boolean browsable(BlockField field) {
+  private boolean browsable(@Nullable BlockField field) {
     if (disposed || field == null || field != current) return false;
     var inspector = owner.elementInspector();
     if (inspector.currentMembers() == null || !owner.dockHost().isOpen("inspector")) return false;
@@ -286,7 +291,7 @@ final class CellEditor implements MemberForm.CellControls {
     return Optional.empty();
   }
 
-  private void propertiesRead(Path source, Catalog catalog, Runnable ready) {
+  private void propertiesRead(Path source, @Nullable Catalog catalog, Runnable ready) {
     if (disposed || !source.equals(catalogSource())) return;
     known = new KnownProperties(source, catalog == null ? Map.of() : catalog.properties());
     if (catalog != null) ready.run();
@@ -338,12 +343,12 @@ final class CellEditor implements MemberForm.CellControls {
   }
 
   private void browse() {
-    if (!browsable(current)) return;
+    var field = current;
+    if (field == null || !browsable(field)) return;
     if (dialog != null && dialog.isDisplayable()) {
       dialog.toFront();
       return;
     }
-    var field = current;
     var source = catalogSource();
     if (source == null) {
       invalidateBrowse();
@@ -366,7 +371,7 @@ final class CellEditor implements MemberForm.CellControls {
             (blocks, error) -> catalogReady(target, blocks, error), SwingUtilities::invokeLater);
   }
 
-  private Path catalogSource() {
+  private @Nullable Path catalogSource() {
     return owner.demo() ? demoCatalogDirectory : owner.blockListFile();
   }
 
@@ -415,13 +420,16 @@ final class CellEditor implements MemberForm.CellControls {
         && Objects.equals(target.selection(), owner.elementInspector().currentMembers());
   }
 
-  private void catalogReady(BrowseRequest target, Catalog catalog, Throwable error) {
+  private void catalogReady(
+      BrowseRequest target, @Nullable Catalog catalog, @Nullable Throwable error) {
     if (!checkTarget(target)) return;
     if (error != null) {
       showNotice(target.field(), Notice.INVALID);
       return;
     }
     showNotice(target.field(), Notice.READY);
+    // A read that did not fail has the catalog that load returned.
+    Objects.requireNonNull(catalog);
     known = new KnownProperties(target.source(), catalog.properties());
     var scene = owner.localScene();
     var assets = scene == null ? null : scene.selectedArchive().orElse(null);
@@ -463,7 +471,7 @@ final class CellEditor implements MemberForm.CellControls {
         : Choice.CLOSE;
   }
 
-  private void applyChoice(BrowseRequest target, String id, Throwable error) {
+  private void applyChoice(BrowseRequest target, @Nullable String id, @Nullable Throwable error) {
     if (activeBrowse != target) return;
     verifying = null;
     if (!checkTarget(target)) return;
@@ -473,6 +481,8 @@ final class CellEditor implements MemberForm.CellControls {
       return;
     }
     showNotice(field, Notice.READY);
+    // A verification that did not fail returns the chosen ID.
+    Objects.requireNonNull(id);
     if (!field.editable()) return;
     // Replacing only the draft uses the document's text history and needs no design submission.
     boolean changesWritten = !id.equals(field.written().get());
@@ -502,7 +512,7 @@ final class CellEditor implements MemberForm.CellControls {
     return field.input().isEnabled() ? READ_ONLY : "This block setting can’t be edited right now.";
   }
 
-  private String noticeText(BlockField field, boolean canEdit) {
+  private @Nullable String noticeText(BlockField field, boolean canEdit) {
     if (notice == Notice.READY) {
       if (!canEdit && paneExplains(field)) return null;
       if (!canEdit) return readOnlyMessage(field);

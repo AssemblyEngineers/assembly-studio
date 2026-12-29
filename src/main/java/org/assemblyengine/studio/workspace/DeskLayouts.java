@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -28,6 +29,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the desktop arrangement, including its divider sizes. Shares the classic workspace's
 /// per-site key and write queue.
@@ -63,7 +65,8 @@ final class DeskLayouts {
   }
 
   private List<String> names() throws IOException {
-    var dir = base.file().getParent();
+    // A layout file is in a folder.
+    var dir = Objects.requireNonNull(base.file().getParent());
     if (!Files.isDirectory(dir)) return List.of();
     try (var files = Files.list(dir)) {
       var result = new ArrayList<String>();
@@ -118,7 +121,7 @@ final class DeskLayouts {
   }
 
   private sealed interface Reopening {
-    record Arrangement(Map<String, Object> fields) implements Reopening {}
+    record Arrangement(Map<String, @Nullable Object> fields) implements Reopening {}
 
     record SharedSizes(PaneLayout.Sizes sizes) implements Reopening {}
   }
@@ -225,7 +228,7 @@ final class DeskLayouts {
     return accepted[0] && !disposed;
   }
 
-  static LayoutStore.Layout encode(Map<String, Object> fields) {
+  static LayoutStore.Layout encode(Map<String, @Nullable Object> fields) {
     try {
       var output = new ByteArrayOutputStream();
       var xml = XMLOutputFactory.newFactory().createXMLStreamWriter(output, "UTF-8");
@@ -240,7 +243,7 @@ final class DeskLayouts {
     }
   }
 
-  static Map<String, Object> decode(LayoutStore.Layout data) throws IOException {
+  static Map<String, @Nullable Object> decode(LayoutStore.Layout data) throws IOException {
     var factory = XMLInputFactory.newFactory();
     factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
     factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
@@ -254,7 +257,7 @@ final class DeskLayouts {
         var parsed = Json.parse(xml.getElementText());
         if (!(parsed instanceof Map<?, ?> fields) || !(fields.get("preview") instanceof Boolean))
           throw new IOException("Invalid layout.");
-        return Json.object(fields);
+        return new LinkedHashMap<>(Json.object(fields));
       } finally {
         xml.close();
       }

@@ -23,6 +23,7 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 final class StudioKit {
   private StudioKit() {}
@@ -47,7 +48,7 @@ final class StudioKit {
     return pane;
   }
 
-  static JPanel surface(LayoutManager layout, String tone) {
+  static JPanel surface(@Nullable LayoutManager layout, String tone) {
     return StudioTheme.bg(new StudioPanel(layout), tone);
   }
 
@@ -110,7 +111,7 @@ final class StudioKit {
   /// action is [Availability.Hidden] here. The button shows only when both agree, so a surface
   /// cannot show an action that has no use in this site.
   static final class Command extends Buttons.WorkspaceButton {
-    private Supplier<Words> words;
+    private @Nullable Supplier<Words> words;
 
     private final String id;
     private final ActionContext owner;
@@ -119,7 +120,7 @@ final class StudioKit {
     private boolean ownAction;
     private boolean offered = true;
     private Availability availability = Availability.READY;
-    private Prose explanation;
+    private @Nullable Prose explanation;
     private boolean toggle;
     private BooleanSupplier relevant = () -> true;
 
@@ -209,7 +210,7 @@ final class StudioKit {
       // written, and a disabled button would hand the keyboard focus to something else.
       Buttons.block(this, reason);
       showHelp(reason == null ? hint : Html.literal(reason), reason == null ? hint : reason);
-      if (explanation != null) explain();
+      if (explanation != null) explain(explanation);
       return reason == null ? "" : reason;
     }
 
@@ -219,12 +220,12 @@ final class StudioKit {
       if (explanation == null) {
         explanation = copy("");
         explanation.setName(id + ".reason");
-        explain();
+        explain(explanation);
       }
       return explanation;
     }
 
-    private void explain() {
+    private void explain(Prose explanation) {
       boolean blocked = availability instanceof Availability.Blocked;
       var text = blocked ? availability.reason() : "";
       if (!text.equals(explanation.getText())) explanation.setText(text);
@@ -237,7 +238,7 @@ final class StudioKit {
       this.offered = offered;
       super.setVisible(
           offered && relevant.getAsBoolean() && !(availability instanceof Availability.Hidden));
-      if (explanation != null) explain();
+      if (explanation != null) explain(explanation);
     }
 
     void describe(String description) {

@@ -11,6 +11,7 @@ import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.SwingUtilities;
 import javax.swing.filechooser.FileNameExtensionFilter;
+import org.jspecify.annotations.Nullable;
 
 /// File and folder choices use the native macOS panel and Swing elsewhere.
 public final class FilePickers {
@@ -19,12 +20,13 @@ public final class FilePickers {
 
   private FilePickers() {}
 
-  public static Optional<Path> folder(Component parent, String title, String result, Path start) {
+  public static Optional<Path> folder(
+      Component parent, String title, String result, @Nullable Path start) {
     return choose(parent, title, result, start, true, new String[0]);
   }
 
   public static Optional<Path> file(
-      Component parent, String title, String result, Path start, String... extensions) {
+      Component parent, String title, String result, @Nullable Path start, String... extensions) {
     return choose(parent, title, result, start, false, extensions);
   }
 
@@ -32,7 +34,7 @@ public final class FilePickers {
       Component parent,
       String title,
       String result,
-      Path start,
+      @Nullable Path start,
       boolean folders,
       String[] extensions) {
     if (MAC) return nativeChoice(parent, title, start, folders, extensions);
@@ -41,7 +43,7 @@ public final class FilePickers {
   }
 
   private static Optional<Path> nativeChoice(
-      Component parent, String title, Path start, boolean folders, String[] extensions) {
+      Component parent, String title, @Nullable Path start, boolean folders, String[] extensions) {
     var owner = owner(parent);
     var picker =
         owner instanceof Dialog dialog
@@ -80,7 +82,7 @@ public final class FilePickers {
   }
 
   static JFileChooser swingPicker(
-      String title, String result, Path start, boolean folders, String... extensions) {
+      String title, String result, @Nullable Path start, boolean folders, String... extensions) {
     var chooser =
         new JFileChooser(start == null ? null : start.toFile()) {
           @Override

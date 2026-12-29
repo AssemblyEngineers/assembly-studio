@@ -3,6 +3,7 @@ package org.assemblyengine.studio;
 import java.net.URISyntaxException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Objects;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.ReduceMotion;
@@ -15,6 +16,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.AppIcon;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.workspace.StudioDesk;
+import org.jspecify.annotations.Nullable;
 
 /// Starts Studio.
 ///
@@ -29,7 +31,7 @@ public final class StudioMain {
     DEMO
   }
 
-  record Launch(Path site, Theme theme, SiteMode mode, boolean classic) {}
+  record Launch(@Nullable Path site, @Nullable Theme theme, SiteMode mode, boolean classic) {}
 
   /// Reads the command line and schedules the first window on the event dispatch thread.
   ///
@@ -84,8 +86,11 @@ public final class StudioMain {
     try {
       var location =
           Path.of(StudioMain.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-      if (location.getFileName().toString().endsWith(".jar"))
-        return location.getParent().getParent();
+      // The distribution has the jar in its lib folder, so both parents exist.
+      if (location.getFileName().toString().endsWith(".jar")) {
+        var lib = Objects.requireNonNull(location.getParent());
+        return Objects.requireNonNull(lib.getParent());
+      }
       return Path.of("").toAbsolutePath();
     } catch (URISyntaxException invalidLocation) {
       throw new IllegalStateException("Studio couldn’t locate its installation.", invalidLocation);

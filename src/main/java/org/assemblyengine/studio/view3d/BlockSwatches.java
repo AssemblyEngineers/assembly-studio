@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.zip.ZipFile;
 import org.assemblyengine.studio.serve.SceneTile;
+import org.jspecify.annotations.Nullable;
 
 public final class BlockSwatches implements AutoCloseable {
   private final ZipFile zip;
@@ -14,7 +15,7 @@ public final class BlockSwatches implements AutoCloseable {
     zip = new ZipFile(archive.toFile());
   }
 
-  public BufferedImage image(String name, int size) {
+  public @Nullable BufferedImage image(String name, int size) {
     int colon = name.indexOf(':');
     if (colon < 1) return null;
     String key = name.substring(0, colon + 1) + "block/" + name.substring(colon + 1);

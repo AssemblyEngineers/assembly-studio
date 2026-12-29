@@ -6,6 +6,7 @@ import java.awt.Toolkit;
 import java.util.ArrayList;
 import java.util.List;
 import org.assemblyengine.studio.settings.SiteState;
+import org.jspecify.annotations.Nullable;
 
 /// Where a site's window opens: where it last was, on the screen it was on, kept inside the part of
 /// that screen windows may use. A window whose screen is gone, or whose site never saved a place,
@@ -41,7 +42,7 @@ public final class WindowPlacement {
 
   /// The window as a site saves it, on the screen that holds most of it, or null when no screen
   /// holds any of it.
-  public static SiteState.Window remembered(Rectangle window, List<Screen> screens) {
+  public static SiteState.Window remembered(@Nullable Rectangle window, List<Screen> screens) {
     if (window == null || window.isEmpty()) return null;
     Screen holding = null;
     long most = 0;
@@ -71,7 +72,7 @@ public final class WindowPlacement {
   /// Where a window goes back to when only its bounds were kept, as a floating pane's are: on the
   /// screen that holds most of them, moved and shrunk as [#restored] does. Null when no screen
   /// holds any of them, for the default placement.
-  public static Rectangle returned(Rectangle window, List<Screen> screens) {
+  public static @Nullable Rectangle returned(@Nullable Rectangle window, List<Screen> screens) {
     return restored(remembered(window, screens), screens);
   }
 

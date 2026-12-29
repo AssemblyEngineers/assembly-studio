@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /// Runs `ae assets build`, which merges a game's client jar, a server's mods and any resource packs
 /// into the archive the 3D view draws with.
@@ -28,7 +29,7 @@ public final class AssetsBuild {
   /// The command that builds `out` for `game` from `client`, the client jar of that version, with
   /// the jars of `mods`, a folder, when it is given. It runs in `site`.
   public static Invocation invocation(
-      Path executable, Path site, String game, Path client, Path out, Path mods) {
+      Path executable, Path site, String game, Path client, Path out, @Nullable Path mods) {
     var arguments = new ArrayList<>(List.of("--json", "assets", "build"));
     arguments.addAll(List.of("--game", game, "--client", absolute(client, "client jar")));
     if (mods != null) arguments.addAll(List.of("--mods", absolute(mods, "mods folder")));
@@ -38,7 +39,7 @@ public final class AssetsBuild {
 
   /// The command, run by the engine.
   public static Invocation invocation(
-      Engine engine, Path site, String game, Path client, Path out, Path mods) {
+      Engine engine, Path site, String game, Path client, Path out, @Nullable Path mods) {
     var invocation = invocation(engine.executable(), site, game, client, out, mods);
     return invocation.with(engine);
   }

@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.zip.ZipFile;
 import org.assemblyengine.studio.cli.RenderGeneration;
+import org.jspecify.annotations.Nullable;
 
 /// Checks an archive against the consumer's inputs. Only a selection usable by the preview can
 /// become a site preference.
@@ -52,7 +53,7 @@ public final class ArchiveSelection {
     }
   }
 
-  public record BlockListGame(String version, boolean changed) {}
+  public record BlockListGame(@Nullable String version, boolean changed) {}
 
   private record Stamp(Object key, long size, FileTime modified) {
     static Stamp read(Path path) throws IOException {

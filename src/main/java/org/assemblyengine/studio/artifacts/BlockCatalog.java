@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import org.assemblyengine.studio.json.Json;
@@ -35,8 +36,8 @@ public final class BlockCatalog {
           Json.parse(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
       RegistrySchema.validate(root);
       var blocks = new TreeMap<String, BlockProperties>();
-      Json.object(Json.object(root).get("blocks"))
-          .forEach((id, family) -> blocks.put(id, states(Json.object(family).get("states"))));
+      Json.object(required(root, "blocks"))
+          .forEach((id, family) -> blocks.put(id, states(required(family, "states"))));
       return Collections.unmodifiableSortedMap(blocks);
     } catch (IllegalArgumentException failure) {
       throw new IOException("Cannot read this block list.", failure);
@@ -45,12 +46,17 @@ public final class BlockCatalog {
 
   private static BlockProperties states(Object states) {
     var values = new LinkedHashMap<String, List<String>>();
-    Json.object(Json.object(states).get("properties"))
+    Json.object(required(states, "properties"))
         .forEach((name, allowed) -> values.put(name, strings((List<?>) allowed)));
     var defaults = new LinkedHashMap<String, String>();
-    Json.object(Json.object(states).get("default"))
+    Json.object(required(states, "default"))
         .forEach((name, value) -> defaults.put(name, (String) value));
     return new BlockProperties(values, defaults);
+  }
+
+  /// A field that the schema requires, in an object that passed its validation.
+  private static Object required(Object object, String name) {
+    return Objects.requireNonNull(Json.object(object).get(name), name);
   }
 
   private static List<String> strings(List<?> values) {

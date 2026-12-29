@@ -85,6 +85,7 @@ import org.assemblyengine.studio.workspace.dock.WorkspaceFit;
 import org.assemblyengine.studio.workspace.dock.WorkspacePanes;
 import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
+import org.jspecify.annotations.Nullable;
 
 public final class StudioDesk extends StudioPanel
     implements DockHost, DeskHooks, PaneRegistry.Listener {
@@ -122,7 +123,10 @@ public final class StudioDesk extends StudioPanel
   private final JPanel warning;
   private final CellEditor cells;
   private boolean expanded, placing, disposed;
-  private String active = "site", pinned, output, document = "editor";
+  private @Nullable String active = "site";
+  private @Nullable String pinned;
+  private @Nullable String output;
+  private String document = "editor";
   private final Map<String, PaneRegion> moved = new HashMap<>();
   private final Map<String, FloatingPane> floating = new LinkedHashMap<>();
   private final Deque<String> closed = new ArrayDeque<>();
@@ -138,21 +142,24 @@ public final class StudioDesk extends StudioPanel
   private final KeyboardFocusManager keyboard =
       KeyboardFocusManager.getCurrentKeyboardFocusManager();
   private final PropertyChangeListener workFocus = this::rememberWorkFocus;
-  private String maximized, lastFocus, lastSurface = "editor";
+  private @Nullable String maximized;
+  private @Nullable String lastFocus;
+  private String lastSurface = "editor";
   private boolean automatic = true, previewOpen = true, previewOnly;
-  private VisiblePanes shown;
+  private @Nullable VisiblePanes shown;
   private Runnable arranged = () -> {};
-  private Map<String, Object> beforeInspect;
+  private @Nullable Map<String, @Nullable Object> beforeInspect;
   private long revision;
   private PaneLayout.Sizes saved = PaneLayout.Sizes.defaults();
   // The profile panel comes and goes with the module that supplies it, which loads after the
   // arrangement is restored. Where it was waits here until it is back.
-  private Place away;
+  private @Nullable Place away;
 
   /// Where a pane was: its region, whether it was the one in front there and whether it floated.
   ///
   /// @param bounds where its floating window was, or null when that is not known
-  private record Place(PaneRegion region, boolean front, boolean floating, Rectangle bounds) {}
+  private record Place(
+      PaneRegion region, boolean front, boolean floating, @Nullable Rectangle bounds) {}
 
   StudioDesk(PaneRegistry registry, WorkspaceView owner) {
     this(registry, owner, BackgroundRead.readers());
@@ -323,7 +330,7 @@ public final class StudioDesk extends StudioPanel
             .inMenu("View"));
   }
 
-  private String drawerResizeUnavailable() {
+  private @Nullable String drawerResizeUnavailable() {
     if (shown == null || shown.drawerMode() == DrawerMode.CLOSED)
       return "Open Run or Findings first.";
     if (shown.drawerMode().allowsResize()) return null;
@@ -450,7 +457,7 @@ public final class StudioDesk extends StudioPanel
     return StudioTheme.bg(new PaneCard(new CardLayout()), "surface-panel");
   }
 
-  private static void select(JPanel deck, String id) {
+  private static void select(JPanel deck, @Nullable String id) {
     deck.setVisible(id != null);
     if (id != null) ((CardLayout) deck.getLayout()).show(deck, id);
   }
@@ -569,9 +576,9 @@ public final class StudioDesk extends StudioPanel
   /// Inspector placement controls only apply while the page is part of the desk.
   private record PanePage(
       JComponent component,
-      JLabel name,
+      @Nullable JLabel name,
       List<Command> dockedControls,
-      DrawerControls drawerControls) {
+      @Nullable DrawerControls drawerControls) {
     void attach(JPanel deck, String id) {
       if (component.getParent() != deck) deck.add(component, id);
       dockedControls.forEach(control -> control.setVisible(true));
@@ -698,7 +705,7 @@ public final class StudioDesk extends StudioPanel
   }
 
   /// Where a saved arrangement had the profile panel, or null when it had it nowhere to speak of.
-  private static Place awayIn(Map<String, Object> fields, boolean reopening) {
+  private static @Nullable Place awayIn(Map<String, @Nullable Object> fields, boolean reopening) {
     var id = WorkspacePanes.PROFILE;
     var region = PaneRegion.BOTTOM;
     if (fields.get("locations") instanceof Map<?, ?> locations
@@ -807,7 +814,7 @@ public final class StudioDesk extends StudioPanel
     scheduleRefresh();
   }
 
-  private boolean allowed(String id) {
+  private boolean allowed(@Nullable String id) {
     return id != null && (maximized == null || id.equals(maximized));
   }
 
@@ -847,7 +854,7 @@ public final class StudioDesk extends StudioPanel
     if (!pairShown) work.holdPicture(pair);
   }
 
-  private void showDrawerResize(String id, DrawerMode mode) {
+  private void showDrawerResize(@Nullable String id, DrawerMode mode) {
     var page = pages.get(id);
     if (page != null && page.drawerControls() != null) page.drawerControls().show(mode);
   }
@@ -874,10 +881,15 @@ public final class StudioDesk extends StudioPanel
     return button;
   }
 
+  /// What is on screen. The constructor's first sync sets it.
+  private VisiblePanes shown() {
+    return Objects.requireNonNull(shown);
+  }
+
   private void rememberWorkFocus(PropertyChangeEvent event) {
     // Focus in the visible pair updates the next compact choice without moving the split.
     // Once collapsed, focus transfers caused by a switch must leave that choice intact.
-    var main = shown.surfaces();
+    var main = shown().surfaces();
     if (!main.source() || !main.preview() || !(event.getNewValue() instanceof Component focus))
       return;
     if (SwingUtilities.isDescendingFrom(focus, source)) lastSurface = document;
@@ -902,7 +914,7 @@ public final class StudioDesk extends StudioPanel
     }
   }
 
-  private void showRestore(String title) {
+  private void showRestore(@Nullable String title) {
     restore.setVisible(title != null);
     if (title != null && !title.equals(restore.getText())) {
       restore.setText(title);
@@ -1020,7 +1032,7 @@ public final class StudioDesk extends StudioPanel
   }
 
   @Override
-  public String focusedPane() {
+  public @Nullable String focusedPane() {
     var pane =
         paneContaining(
             KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner());
@@ -1029,7 +1041,7 @@ public final class StudioDesk extends StudioPanel
   }
 
   @Override
-  public String paneContaining(Component focus) {
+  public @Nullable String paneContaining(Component focus) {
     if (focus != null) {
       var window = SwingUtilities.getWindowAncestor(focus);
       for (var entry : floating.entrySet())
@@ -1055,12 +1067,12 @@ public final class StudioDesk extends StudioPanel
   }
 
   @Override
-  public String selectedTaskPane() {
+  public @Nullable String selectedTaskPane() {
     return left.isVisible() ? active : null;
   }
 
   @Override
-  public String selectedDrawerPane() {
+  public @Nullable String selectedDrawerPane() {
     return drawer.isVisible() ? output : null;
   }
 
@@ -1075,7 +1087,7 @@ public final class StudioDesk extends StudioPanel
   }
 
   @Override
-  public String arrangeUnavailable() {
+  public @Nullable String arrangeUnavailable() {
     return null;
   }
 
@@ -1090,7 +1102,7 @@ public final class StudioDesk extends StudioPanel
   }
 
   @Override
-  public String maximizedPane() {
+  public @Nullable String maximizedPane() {
     return maximized;
   }
 
@@ -1127,7 +1139,7 @@ public final class StudioDesk extends StudioPanel
       }
     } else if (output != null) {
       expanded = false;
-      if (shown.drawerMode() == DrawerMode.HEIGHT_LIMITED) hideDrawer();
+      if (shown().drawerMode() == DrawerMode.HEIGHT_LIMITED) hideDrawer();
     }
     sync();
     arranged.run();
@@ -1156,11 +1168,16 @@ public final class StudioDesk extends StudioPanel
     return deck(spec);
   }
 
+  /// The page of a registered pane. Every one of them is mounted.
+  private PanePage page(String id) {
+    return Objects.requireNonNull(pages.get(id), id);
+  }
+
   private void placePage(PaneSpec spec, PaneRegion region) {
     var id = spec.id();
     if (spec.region() == region) moved.remove(id);
     else moved.put(id, region);
-    pages.get(id).attach(home(spec), id);
+    page(id).attach(home(spec), id);
   }
 
   @Override
@@ -1177,7 +1194,7 @@ public final class StudioDesk extends StudioPanel
     var detached = floating.remove(id);
     if (detached == null) return;
     var spec = registry.find(id);
-    if (spec != null) pages.get(id).attach(home(spec), id);
+    if (spec != null) page(id).attach(home(spec), id);
     detached.dispose();
   }
 
@@ -1188,7 +1205,7 @@ public final class StudioDesk extends StudioPanel
 
   /// Moves a pane into its own window, at `bounds` when they are known and a screen still shows
   /// them. The window takes the keyboard only when `focus` is set.
-  private void floatPane(String id, Rectangle bounds, boolean focus) {
+  private void floatPane(String id, @Nullable Rectangle bounds, boolean focus) {
     var pane = registry.find(id);
     if (pane == null
         || !pane.floatable()
@@ -1196,7 +1213,7 @@ public final class StudioDesk extends StudioPanel
         || isFloating(id)
         || GraphicsEnvironment.isHeadless()) return;
     revision++;
-    var page = pages.get(id);
+    var page = page(id);
     var size = page.component().getSize();
     var detached = new FloatingPane(pane);
     var dialog = detached.window;
@@ -1288,8 +1305,8 @@ public final class StudioDesk extends StudioPanel
     return revision;
   }
 
-  Map<String, Object> snapshot(boolean includeView) {
-    var fields = new LinkedHashMap<String, Object>();
+  Map<String, @Nullable Object> snapshot(boolean includeView) {
+    var fields = new LinkedHashMap<String, @Nullable Object>();
     fields.put("active", active);
     fields.put("automatic", automatic);
     fields.put("output", output);
@@ -1306,13 +1323,14 @@ public final class StudioDesk extends StudioPanel
     fields.put("locations", locations);
     fields.put("floating", List.copyOf(floating.keySet()));
     if (includeView) fields.put("scene", owner.layoutView());
-    if (away != null) keepAway(fields, locations);
+    if (away != null) keepAway(away, fields, locations);
     return fields;
   }
 
   /// Keeps what was known of an absent pane, so that a window closed before it came back does not
   /// lose its place.
-  private void keepAway(Map<String, Object> fields, Map<String, String> locations) {
+  private void keepAway(
+      Place away, Map<String, @Nullable Object> fields, Map<String, String> locations) {
     var id = WorkspacePanes.PROFILE;
     if (away.region() != PaneRegion.BOTTOM) locations.put(id, away.region().name());
     if (away.front()) fields.put(slot(away.region()), id);
@@ -1323,7 +1341,8 @@ public final class StudioDesk extends StudioPanel
     }
   }
 
-  private String available(Object value, PaneRegion target, String fallback) {
+  private @Nullable String available(
+      @Nullable Object value, PaneRegion target, @Nullable String fallback) {
     if (value instanceof String id) {
       var spec = registry.find(id);
       if (spec != null && region(spec) == target && !id.equals("view3d")) return id;
@@ -1336,19 +1355,19 @@ public final class StudioDesk extends StudioPanel
     return null;
   }
 
-  private static int size(Object value, int fallback) {
+  private static int size(@Nullable Object value, int fallback) {
     return value instanceof Number n && n.longValue() > 0 && n.longValue() <= 10000
         ? n.intValue()
         : fallback;
   }
 
-  private static double fraction(Object value, double fallback) {
+  private static double fraction(@Nullable Object value, double fallback) {
     return value instanceof Number n && n.doubleValue() > 0 && n.doubleValue() < 1
         ? n.doubleValue()
         : fallback;
   }
 
-  void applySnapshot(Map<String, Object> fields, boolean reopening) {
+  void applySnapshot(Map<String, @Nullable Object> fields, boolean reopening) {
     resetLayout();
     restoreLocations(fields.get("locations"));
     automatic = Boolean.TRUE.equals(fields.get("automatic"));
@@ -1381,7 +1400,7 @@ public final class StudioDesk extends StudioPanel
     arranged.run();
   }
 
-  private void restoreLocations(Object value) {
+  private void restoreLocations(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> locations)) return;
     // A saved key only places an already registered pane. Old kit hashes cannot identify a file.
     for (var pane : registry.panes()) {
@@ -1512,7 +1531,7 @@ public final class StudioDesk extends StudioPanel
     }
     // The host can give the center its space back even when that requires closing the drawer.
     // The registered resize action is only available where it can keep the drawer open.
-    if (shown.drawerMode() == DrawerMode.HEIGHT_LIMITED) {
+    if (shown().drawerMode() == DrawerMode.HEIGHT_LIMITED) {
       hideDrawer();
       return false;
     }
@@ -1647,7 +1666,7 @@ public final class StudioDesk extends StudioPanel
       placing = false;
     }
     // A resize can change command availability without a command running.
-    if (previousDrawerMode != shown.drawerMode()) arranged.run();
+    if (previousDrawerMode != shown().drawerMode()) arranged.run();
   }
 
   private enum DrawerMode {
@@ -1663,12 +1682,12 @@ public final class StudioDesk extends StudioPanel
   }
 
   private record VisiblePanes(
-      String task,
-      String pinned,
-      String drawer,
+      @Nullable String task,
+      @Nullable String pinned,
+      @Nullable String drawer,
       String document,
       WorkSurfaces surfaces,
-      String restoreLabel,
+      @Nullable String restoreLabel,
       DrawerMode drawerMode) {}
 
   private record Columns(int rail, int body, int task, int work) {}
@@ -1708,7 +1727,7 @@ public final class StudioDesk extends StudioPanel
         new VisiblePanes(task, pin, openDrawer, document, main, restoreLabel, drawerMode));
   }
 
-  private DrawerMode drawerMode(String drawer, int height, int splitHeader) {
+  private DrawerMode drawerMode(@Nullable String drawer, int height, int splitHeader) {
     if (drawer == null) return DrawerMode.CLOSED;
     // Fit against the split header. A forced full-height drawer must not use its own restore
     // bar to delay the split, or overwrite the user's expansion choice while the split is absent.
@@ -1725,7 +1744,7 @@ public final class StudioDesk extends StudioPanel
     return Math.min(width, railSize.width + scrollbar + edge.left + edge.right);
   }
 
-  private Columns columns(int width, int railWidth, String task, String pin) {
+  private Columns columns(int width, int railWidth, @Nullable String task, @Nullable String pin) {
     // The cards keep the gap from the window's right edge that they keep from each other.
     int bodyWidth = Math.max(0, width - railWidth - px("pane-gap"));
     int taskWidth = task == null ? 0 : Math.min(bodyWidth / 2, requestedTaskWidth(task));

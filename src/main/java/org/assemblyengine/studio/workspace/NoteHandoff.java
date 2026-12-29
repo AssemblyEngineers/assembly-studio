@@ -11,6 +11,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
+import org.jspecify.annotations.Nullable;
 
 final class NoteHandoff extends StudioPanel {
   private final WorkspaceView owner;
@@ -18,7 +19,7 @@ final class NoteHandoff extends StudioPanel {
   private final Prose explanation = StudioKit.copy("");
   private final StudioKit.Command attach;
   private final Prose summary = Prose.of("", "text-primary");
-  private Annotation staged;
+  private @Nullable Annotation staged;
 
   NoteHandoff(WorkspaceView owner, AnnotationsPanel notes, Runnable showAgent) {
     super(new BorderLayout());

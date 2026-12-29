@@ -50,6 +50,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.drawing.ToolBlocker;
+import org.jspecify.annotations.Nullable;
 
 final class Explore extends StudioPanel {
   private static final String STUDIO = "Studio";
@@ -217,7 +218,7 @@ final class Explore extends StudioPanel {
   private Map<String, Result> visibleResults = Map.of();
   private List<Entry> catalog = List.of();
   private Map<String, Boolean> shownReadiness = Map.of();
-  private ExtensionSession session;
+  private @Nullable ExtensionSession session;
   private int extensionRows;
   private int availableRows;
   private final JScrollPane scroll =
@@ -630,9 +631,9 @@ final class Explore extends StudioPanel {
     private final StudioKit.Command command;
     private final Prose availability;
     private Entry entry;
-    private JLabel heading;
-    private JLabel contributor;
-    private Prose purpose;
+    private @Nullable JLabel heading;
+    private @Nullable JLabel contributor;
+    private @Nullable Prose purpose;
     private String reason = "";
 
     Result(Entry entry) {

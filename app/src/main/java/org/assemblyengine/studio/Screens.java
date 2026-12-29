@@ -71,6 +71,7 @@ import org.assemblyengine.studio.workspace.plan.PlanBrowser;
 import org.assemblyengine.studio.workspace.setup.StartFromServer;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// Builds the welcome and workspace screens.
 ///
@@ -543,7 +544,7 @@ public final class Screens {
 
   /// Opens a real site without blocking the UI thread. Closing the loading window abandons the
   /// result.
-  public void openWorkspace(Path site, JFrame previous) {
+  public void openWorkspace(Path site, @Nullable JFrame previous) {
     openWorkspace(new SiteSelection(site, false, null), previous);
   }
 

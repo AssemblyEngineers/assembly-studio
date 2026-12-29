@@ -37,17 +37,18 @@ import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.SceneAssets;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.setup.StartProblems;
+import org.jspecify.annotations.Nullable;
 
 /// Per-window texture setup. All archive reads and builds run away from the event thread.
 final class WorkspaceTextures {
   static final String BUILD = "studio.build-textures";
   private final WorkspaceView owner;
-  private final LocalScene scene;
+  private final @Nullable LocalScene scene;
   private final Runnable stopArchiveListener;
   private boolean disposed;
   private long generation;
-  private JDialog dialog;
-  private AssetsBuild running;
+  private @Nullable JDialog dialog;
+  private @Nullable AssetsBuild running;
 
   WorkspaceTextures(WorkspaceView owner) {
     this.owner = Objects.requireNonNull(owner);
@@ -65,7 +66,7 @@ final class WorkspaceTextures {
     }
   }
 
-  private String unavailable() {
+  private @Nullable String unavailable() {
     if (disposed) return "This site is closed.";
     if (scene == null || owner.workspacePreferences() == null) return "Open a local site first.";
     if (owner.engines().current().isEmpty()) return "Choose an engine before building textures.";
@@ -76,14 +77,16 @@ final class WorkspaceTextures {
 
   /// A block-list path is only accepted in the engine's stored registry layout.
   record Target(Path registry, Path site, String selector) {
-    static Target of(Path file) {
+    static @Nullable Target of(@Nullable Path file) {
       if (file == null) return null;
       var path = file.toAbsolutePath().normalize();
       var registry = path.getParent();
       var ae = registry == null ? null : registry.getParent();
       var site = ae == null ? null : ae.getParent();
       var name = path.getFileName().toString();
-      if (site == null
+      if (registry == null
+          || ae == null
+          || site == null
           || !registry.getFileName().toString().equals("registry")
           || !ae.getFileName().toString().equals(".ae")
           || !name.matches("[0-9a-f]{64}\\.json")) return null;
@@ -100,7 +103,7 @@ final class WorkspaceTextures {
   private record BuildRequest(
       Target target, Engine engine, Registry registry, long archiveRevision, long ticket) {}
 
-  static Registry registry(Target target) {
+  static @Nullable Registry registry(Target target) {
     try {
       var digest = MessageDigest.getInstance("SHA-256");
       byte[] before;
@@ -122,7 +125,7 @@ final class WorkspaceTextures {
     }
   }
 
-  static String archiveProblem(Path archive, String game) {
+  static @Nullable String archiveProblem(Path archive, @Nullable String game) {
     if (game == null || game.isBlank())
       return "Choose a readable block list before choosing textures.";
     var found = GameAssets.archiveGame(archive);
@@ -140,7 +143,7 @@ final class WorkspaceTextures {
         () -> !disposed && Objects.equals(target, Target.of(owner.blockListFile())));
   }
 
-  static BlockListGame readGame(Target target) {
+  static BlockListGame readGame(@Nullable Target target) {
     if (target == null) return new BlockListGame(null, false);
     var expected = registry(target);
     return new BlockListGame(
@@ -176,6 +179,11 @@ final class WorkspaceTextures {
     return current(ticket, target) && engine.equals(owner.engines().current().orElse(null));
   }
 
+  /// The site's preview. A build starts only where there is one.
+  private LocalScene preview() {
+    return Objects.requireNonNull(scene);
+  }
+
   private void build() {
     if (unavailable() != null) {
       owner.status(unavailable());
@@ -191,7 +199,7 @@ final class WorkspaceTextures {
       return;
     }
     var engine = owner.engines().current().orElseThrow();
-    long archiveRevision = scene.archiveChoices().revision();
+    long archiveRevision = preview().archiveChoices().revision();
     long ticket = ++generation;
     owner.status("Reading the block list…");
     CompletableFuture.supplyAsync(() -> registry(target))
@@ -226,7 +234,7 @@ final class WorkspaceTextures {
     private final JButton run;
     private final Path archiveRoot;
     private final Path output;
-    private Invocation shown;
+    private @Nullable Invocation shown;
 
     BuildDialog(BuildRequest request) {
       this.request = request;
@@ -350,30 +358,29 @@ final class WorkspaceTextures {
       }
     }
 
-    private String builtArchiveProblem() {
+    private @Nullable String builtArchiveProblem() {
       if (!request.registry().equals(registry(request.target())))
         return "The block list changed. Choose textures again.";
       return archiveProblem(output, request.registry().game());
     }
 
-    private void finishBuild(RunLog.Run entry, String problem) {
+    private void finishBuild(RunLog.Run entry, @Nullable String problem) {
       entry.settle("The texture build did not start.");
       running = null;
       if (disposed) return;
       boolean unchanged =
           current(request.ticket(), request.target(), request.engine())
-              && request.archiveRevision() == scene.archiveChoices().revision();
-      String resultText = problem;
-      if (problem == null) {
-        if (unchanged) {
-          scene.chooseArchive(output);
-          resultText = "Textures are ready for the preview and renders.";
-        } else
-          resultText =
-              "Saved textures to "
-                  + output
-                  + ". The site inputs changed, so your current textures were kept.";
-      }
+              && request.archiveRevision() == preview().archiveChoices().revision();
+      String resultText;
+      if (problem != null) resultText = problem;
+      else if (unchanged) {
+        preview().chooseArchive(output);
+        resultText = "Textures are ready for the preview and renders.";
+      } else
+        resultText =
+            "Saved textures to "
+                + output
+                + ". The site inputs changed, so your current textures were kept.";
       if (!form.dismissed()) {
         info.setText(resultText);
         info.getAccessibleContext().setAccessibleName(resultText);
@@ -381,8 +388,8 @@ final class WorkspaceTextures {
     }
   }
 
-  static Invocation invocation(
-      Engine engine, Path site, String game, String client, String mods, Path output) {
+  static @Nullable Invocation invocation(
+      Engine engine, Path site, String game, String client, String mods, @Nullable Path output) {
     try {
       if (output == null || client.isBlank()) return null;
       var jar = Path.of(client.strip());

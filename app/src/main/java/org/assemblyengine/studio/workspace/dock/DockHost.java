@@ -11,6 +11,7 @@ import javax.swing.JComponent;
 import javax.swing.LayoutFocusTraversalPolicy;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.CommandPalette;
+import org.jspecify.annotations.Nullable;
 
 /// What the workspace asks of whichever host places its panes: the split-pane [DockArea] with no
 /// display, or ModernDocking in a real window.
@@ -109,7 +110,7 @@ public interface DockHost {
   }
 
   /// The pane that owns a control, including controls in a detached pane.
-  default String paneContaining(Component control) {
+  default @Nullable String paneContaining(Component control) {
     return null;
   }
 
@@ -126,10 +127,10 @@ public interface DockHost {
   void showPane(String id);
 
   /// The pane in front of the task slot while the slot shows, independently of keyboard focus.
-  String selectedTaskPane();
+  @Nullable String selectedTaskPane();
 
   /// The pane in front of the drawer while it is open, or null.
-  default String selectedDrawerPane() {
+  default @Nullable String selectedDrawerPane() {
     return null;
   }
 
@@ -162,12 +163,12 @@ public interface DockHost {
 
   /// Why this host cannot move, float, close or save panes now, or null when it can. Focus and
   /// cycling work in every host, so they do not read this.
-  default String arrangeUnavailable() {
+  default @Nullable String arrangeUnavailable() {
     return "Pane arrangement is not available in this window.";
   }
 
   /// The id of the pane that has keyboard focus, or the one that last had it, or null.
-  default String focusedPane() {
+  default @Nullable String focusedPane() {
     return null;
   }
 
@@ -187,7 +188,7 @@ public interface DockHost {
   }
 
   /// The id of the pane that has its window's whole area to itself, or null.
-  default String maximizedPane() {
+  default @Nullable String maximizedPane() {
     return null;
   }
 

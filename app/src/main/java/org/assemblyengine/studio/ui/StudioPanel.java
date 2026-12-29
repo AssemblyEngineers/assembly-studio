@@ -5,6 +5,7 @@ import java.awt.LayoutManager;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.swing.JPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The panel the interface is built from: a [JPanel] whose accessible children are only the ones
 /// that show, so a hidden label, button or pane says nothing to a screen reader. See [Quiet].
@@ -13,7 +14,7 @@ public class StudioPanel extends JPanel {
     super();
   }
 
-  public StudioPanel(LayoutManager layout) {
+  public StudioPanel(@Nullable LayoutManager layout) {
     super(layout);
   }
 
