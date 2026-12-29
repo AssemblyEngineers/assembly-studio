@@ -35,7 +35,7 @@ public final class ExtensionSession implements AutoCloseable {
   private final Path stateDirectory;
   private ExtensionRecovery recovery;
   private ExtensionWatchdog watchdog;
-  // Given by start(Host); only the constructor Earthworks' host test still calls sets it early.
+  // Given by start(Host). The constructor that takes a host sets it early.
   private Host host;
   private final LoadPrompt prompt;
   private final Consumer<Notice> notice;
@@ -85,7 +85,7 @@ public final class ExtensionSession implements AutoCloseable {
         new ExtensionConsent(stateDirectory.resolve("extension-consent")));
   }
 
-  /// Kept, with `start()`, for Earthworks' host test until it moves to `start(Host)`.
+  /// Kept, with `start()`, for an extension's host test until it moves to `start(Host)`.
   public ExtensionSession(
       Path site,
       Path stateDirectory,
@@ -194,7 +194,7 @@ public final class ExtensionSession implements AutoCloseable {
     start();
   }
 
-  /// Starts with the host given to the constructor. Kept for Earthworks' host test.
+  /// Starts with the host given to the constructor. Kept for an extension's host test.
   public void start() {
     edt();
     if (host == null) throw new IllegalStateException("Start the extension session with its host");

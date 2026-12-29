@@ -196,7 +196,7 @@ public interface StudioContext extends AutoCloseable {
   /// coverage only.
   ///
   /// @param directory a canonical site-relative path with no trailing slash, such as
-  ///   `data/stores/earthworks` or `.ae/earthworks`. The `.ae/components` directory is excluded.
+  ///   `data/stores/meadow` or `.ae/meadow`. The `.ae/components` directory is excluded.
   /// @return a registration that removes this declaration from future checkpoints. Saved
   ///   checkpoints keep their original contents.
   /// @throws IllegalArgumentException if the path is outside the supported store locations or is
