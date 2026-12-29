@@ -3,11 +3,14 @@ package org.assemblyengine.studio.lsp;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -29,6 +32,9 @@ import org.jspecify.annotations.Nullable;
 /// the move succeeds, before the worker returns and the editor publishes it. It then reports the
 /// write and Studio reports it again: one redundant report, accepted so that Studio's report always
 /// follows the open tabs.
+///
+/// The same writers are dated for [#writtenAt], so that a late notice of a write is not taken for a
+/// change made when it arrives.
 public final class SavedDocumentWrites {
   static final SavedDocumentWrites UNTRACKED = new SavedDocumentWrites();
 
@@ -37,6 +43,12 @@ public final class SavedDocumentWrites {
 
   private final ReentrantLock disk = new ReentrantLock();
   private final Map<Path, byte[]> saved = new ConcurrentHashMap<>();
+
+  // Nothing ends these, unlike `saved`: every answer asks the file system again.
+  private final Map<Path, Written> dated = new ConcurrentHashMap<>();
+
+  /// What the file system said of a file Studio wrote, and the [System#nanoTime] just after.
+  private record Written(Map<String, Object> stamp, long at) {}
 
   SavedDocumentWrites() {}
 
@@ -62,6 +74,7 @@ public final class SavedDocumentWrites {
       if (!open || !disk.isHeldByCurrentThread())
         throw new IllegalStateException("Save recording is not held by this worker");
       remember(target, text);
+      date(target);
     }
 
     @Override
@@ -87,9 +100,43 @@ public final class SavedDocumentWrites {
       byte[] now = version(site, target);
       if (now == null) saved.remove(target);
       else saved.put(target, now);
+      date(target);
       return now;
     } finally {
       disk.unlock();
+    }
+  }
+
+  /// A time, by [System#nanoTime], at which `target` was already as it is now, for a file Studio
+  /// wrote. Empty when anything has written, replaced or touched it since, even with the same
+  /// bytes, and for any other file.
+  public OptionalLong writtenAt(Path target) {
+    var written = dated.get(target);
+    if (written == null || !written.stamp().equals(stamp(target))) return OptionalLong.empty();
+    return OptionalLong.of(written.at());
+  }
+
+  private void date(Path target) {
+    var stamp = stamp(target);
+    if (stamp == null) return;
+    var written = new Written(stamp, System.nanoTime());
+    // A second report of one write keeps the earlier time, which a solve may have started after.
+    dated.merge(target, written, (old, now) -> old.stamp().equals(stamp) ? old : now);
+  }
+
+  /// Equal only while nothing has written, replaced or touched the file at `target`: the change
+  /// time, unlike the other times, cannot be set back. Null when it is not a regular file, or where
+  /// the file system keeps no change time.
+  private static @Nullable Map<String, Object> stamp(Path target) {
+    try {
+      var seen =
+          Files.readAttributes(
+              target,
+              "unix:isRegularFile,ino,size,lastModifiedTime,ctime",
+              LinkOption.NOFOLLOW_LINKS);
+      return Boolean.TRUE.equals(seen.get("isRegularFile")) ? seen : null;
+    } catch (IOException | UnsupportedOperationException unknown) {
+      return null;
     }
   }
 
