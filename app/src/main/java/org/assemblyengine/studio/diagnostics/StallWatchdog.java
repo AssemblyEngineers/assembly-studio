@@ -10,6 +10,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import org.jspecify.annotations.Nullable;
 
 /// Samples the EDT without asking the EDT, AppKit or an engine worker to produce the report.
 final class StallWatchdog {
@@ -20,7 +21,7 @@ final class StallWatchdog {
   private final LongSupplier clock;
   private final Consumer<Runnable> post;
   private final Consumer<String> dump;
-  private Heartbeat outstanding;
+  private @Nullable Heartbeat outstanding;
   private long lastReport;
   private int reports;
   private volatile long edtId = -1;
@@ -38,7 +39,7 @@ final class StallWatchdog {
     this.log = log;
     this.clock = System::nanoTime;
     var ready = new Semaphore(0);
-    var next = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+    var next = new java.util.concurrent.atomic.AtomicReference<@Nullable Runnable>();
     this.post =
         heartbeat -> {
           next.set(heartbeat);
@@ -52,7 +53,9 @@ final class StallWatchdog {
           try {
             while (true) {
               ready.acquire();
-              EventQueue.invokeLater(next.getAndSet(null));
+              // Each permit follows a set, and the next one waits for this heartbeat to run.
+              var heartbeat = next.getAndSet(null);
+              if (heartbeat != null) EventQueue.invokeLater(heartbeat);
             }
           } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -62,7 +65,10 @@ final class StallWatchdog {
   }
 
   StallWatchdog(
-      Consumer<String> log, LongSupplier clock, Consumer<Runnable> post, Consumer<String> dump) {
+      Consumer<String> log,
+      LongSupplier clock,
+      Consumer<Runnable> post,
+      @Nullable Consumer<String> dump) {
     this.log = log;
     this.clock = clock;
     this.post = post;

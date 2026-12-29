@@ -8,6 +8,7 @@ import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
+import org.jspecify.annotations.Nullable;
 
 /// Times Swing dispatches, including repaint work, without inspecting event payloads or stacks.
 final class EdtLatency extends EventQueue {
@@ -15,16 +16,16 @@ final class EdtLatency extends EventQueue {
   private static final long QUIET = TimeUnit.MILLISECONDS.toNanos(500);
   private final Consumer<String> log;
   private final LongSupplier clock;
-  private Predicate<Throwable> failureHandler;
-  private LongConsumer measurement;
-  private Interaction active;
+  private @Nullable Predicate<Throwable> failureHandler;
+  private @Nullable LongConsumer measurement;
+  private @Nullable Interaction active;
   private long lastMark;
   private long worst;
   private int slow;
   private long serial;
   private boolean dispatching;
   private long dispatchStart;
-  private Interaction marked;
+  private @Nullable Interaction marked;
 
   EdtLatency(Consumer<String> log, LongSupplier clock) {
     this.log = log;

@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Predicate;
+import org.jspecify.annotations.Nullable;
 
 /// Diagnostics must not make a caller wait for a console, a pipe, or a filesystem.
 public final class StudioDiagnostics {
@@ -30,12 +31,12 @@ public final class StudioDiagnostics {
     SITE_SCROLL
   }
 
-  private static EdtLatency latency;
+  private static @Nullable EdtLatency latency;
 
   private static final long START = System.nanoTime();
   private static final ConcurrentLinkedQueue<String> REPORTS = new ConcurrentLinkedQueue<>();
   private static final AtomicInteger QUEUED = new AtomicInteger();
-  private static volatile Thread logger;
+  private static volatile @Nullable Thread logger;
   private static final AtomicBoolean RUNNING = new AtomicBoolean();
   private static final AtomicReference<Stage> STAGE =
       new AtomicReference<>(new Stage("entry", START));
@@ -133,7 +134,7 @@ public final class StudioDiagnostics {
     record("stage=" + name + " launchAgeMs=" + age(next.start(), START));
   }
 
-  public static void windowPipeline(GraphicsConfiguration configuration) {
+  public static void windowPipeline(@Nullable GraphicsConfiguration configuration) {
     if (configuration == null) return;
     // The active configuration reveals a fallback that the requested VM flags cannot.
     record("java2d=" + configuration.getClass().getName());
