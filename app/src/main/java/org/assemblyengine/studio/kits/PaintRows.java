@@ -22,6 +22,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The palette of a `.aekit` kit: the roles and then the braces, each with its swatch, name, block
 /// and legend letter, and last the empty cell. The headings are drawn by the first row of their
@@ -76,7 +77,7 @@ final class PaintRows implements ListCellRenderer<String> {
   }
 
   /// The name, then the block in what room is left, then the digit at the right, on one baseline.
-  private static Component line(String name, KitDetails.Paint paint, String key) {
+  private static Component line(String name, KitDetails.@Nullable Paint paint, String key) {
     var line = new StudioPanel(new GridBagLayout());
     line.setOpaque(false);
     line.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -93,7 +94,7 @@ final class PaintRows implements ListCellRenderer<String> {
   }
 
   /// The block of a paint as its row shows it, cut off with an ellipsis when it does not fit.
-  private static JLabel block(KitDetails.Paint paint) {
+  private static JLabel block(KitDetails.@Nullable Paint paint) {
     var block = paint == null ? Optional.of("") : paint.block();
     var shown = block.map(id -> id.startsWith(VANILLA) ? id.substring(VANILLA.length()) : id);
     var label = Ui.small(shown.orElse(SLOPED), "text-muted");
@@ -138,7 +139,7 @@ final class PaintRows implements ListCellRenderer<String> {
     cell.add(heading, BorderLayout.NORTH);
   }
 
-  private void speak(StudioPanel cell, String value, KitDetails.Paint paint, String key) {
+  private void speak(StudioPanel cell, String value, KitDetails.@Nullable Paint paint, String key) {
     var name = new StringBuilder(value);
     var description = "";
     var tip = "";
@@ -173,7 +174,7 @@ final class PaintRows implements ListCellRenderer<String> {
 
   /// A square for a role and a disc for a brace, as tall as a line and with the letter its cells
   /// show.
-  private Icon swatch(KitDetails.Paint paint, int index) {
+  private Icon swatch(KitDetails.@Nullable Paint paint, int index) {
     int size = StudioTheme.px("icon-md");
     var color =
         paint == null

@@ -361,6 +361,25 @@ class KitEditorTest {
     });
   }
 
+  @Test
+  void aGridKeepsTheTextItShowsWhileAFailedReadIsTriedAgain() throws Exception {
+    var engine = new FakeKitEngine();
+    var grid = wall(engine);
+    engine.unreadable("ae/workspace/kit", new StackOverflowError());
+    onEdt(() -> {
+      grid.text.area().insert("# more\n", 0);
+      return null;
+    });
+    await(() -> grid.kit.failure() != null);
+    engine.hold();
+    onEdt(() -> {
+      var shown = grid.editor.text();
+      grid.kit.retry();
+      assertEquals(shown, grid.editor.text());
+      return null;
+    });
+  }
+
   private static Kit.Section section(int cells, int bay) {
     return new Kit.Section("wall", cells, 1, bay, Collections.nCopies(cells, "stone"));
   }

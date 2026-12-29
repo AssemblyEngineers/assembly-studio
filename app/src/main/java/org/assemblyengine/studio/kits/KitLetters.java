@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 /// The legend letter of each paint of a `.aekit` kit, and for a paint with none the letter painting
 /// gives it. Studio asks the engine to paint the grids and reads the legend back, so it keeps no
@@ -32,11 +34,11 @@ final class KitLetters {
     ABSENT
   }
 
-  private final KitPainting painting;
+  private final @Nullable KitPainting painting;
   private final Runnable changed;
-  private String original;
+  private @Nullable String original;
   private KitDetails details;
-  private Kit kit;
+  private @Nullable Kit kit;
   private List<String> used = List.of();
   private final Map<String, String> answers = new HashMap<>();
   // Counts the questions, so only the latest one's answers are kept.
@@ -47,7 +49,7 @@ final class KitLetters {
   /// @param painting null for a kit that takes no painting
   /// @param read what the engine says of the kit as it was opened
   /// @param changed told each time a letter or a standing may have changed
-  KitLetters(KitPainting painting, KitDetails read, Runnable changed) {
+  KitLetters(@Nullable KitPainting painting, KitDetails read, Runnable changed) {
     this.painting = painting;
     this.details = read;
     this.changed = changed;
@@ -100,19 +102,26 @@ final class KitLetters {
     failed = false;
     int asked = ++question;
     if (painting == null || stopped) return;
-    var grids = new EngineKits.Grids(kit, details);
-    if (used.isEmpty()) askUnused(asked, original, grids, 0);
+    // Only follow and retry ask, and a retry comes after a question, so follow has set both.
+    var text = Objects.requireNonNull(original);
+    var grids = new EngineKits.Grids(Objects.requireNonNull(kit), details);
+    if (used.isEmpty()) askUnused(asked, text, grids, 0);
     else
       paint(
           asked,
-          original,
+          text,
           grids,
           painted -> {
-            for (var letter : painted.details().added(grids.details()))
+            // Painting that isn't refused holds the text and its details.
+            var read = Objects.requireNonNull(painted.details());
+            for (var letter : read.added(grids.details()))
               answers.put(letter.paint(), letter.letter());
             changed.run();
             askUnused(
-                asked, painted.text(), new EngineKits.Grids(grids.kit(), painted.details()), 0);
+                asked,
+                Objects.requireNonNull(painted.text()),
+                new EngineKits.Grids(grids.kit(), read),
+                0);
           });
   }
 
@@ -129,7 +138,9 @@ final class KitLetters {
           text,
           new EngineKits.Grids(probe(grids.kit(), name), grids.details()),
           painted -> {
-            painted.details().letter(name).ifPresent(letter -> answers.put(name, letter));
+            Objects.requireNonNull(painted.details())
+                .letter(name)
+                .ifPresent(letter -> answers.put(name, letter));
             changed.run();
             askUnused(asked, text, grids, next);
           });
@@ -139,7 +150,8 @@ final class KitLetters {
 
   private void paint(
       int asked, String text, EngineKits.Grids grids, Consumer<KitPainting.Painted> answered) {
-    painting
+    // ask stops short of here for a kit that takes no painting.
+    Objects.requireNonNull(painting)
         .paint(text, grids)
         .thenAccept(painted -> {
           if (asked != question) return;

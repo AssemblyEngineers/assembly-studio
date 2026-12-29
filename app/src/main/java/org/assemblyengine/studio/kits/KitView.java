@@ -24,6 +24,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The grid of a `.aekit` file's tab, or why there is none and what to do about it. It draws what
 /// the tab's text reads as, again after each change. While the text can't be read as a kit the
@@ -39,7 +40,7 @@ public final class KitView extends StudioPanel {
   /// What a kit view asks of its window.
   public interface Host {
     /// Why the action cannot run now, or null when it can.
-    String unavailableReason(String actionId);
+    @Nullable String unavailableReason(String actionId);
 
     void run(String actionId);
 
@@ -72,17 +73,17 @@ public final class KitView extends StudioPanel {
   private final KitDocument text;
   private final Path file;
   private final String shownPath;
-  private final String readOnly;
+  private final @Nullable String readOnly;
   private final LanguageServer engine;
   private final Host host;
   private Runnable unsubscribe = () -> {};
   // Kept while the findings stand in its place, with where the builder was in it.
-  private KitEditor editor;
+  private @Nullable KitEditor editor;
   // What the view now shows, so that a change that leaves it as it is leaves the focus alone.
-  private Object shown;
+  private @Nullable Object shown;
   private boolean closed;
   // Where to put the grid's cursor once there is a grid.
-  private EngineKits.Cell wanted;
+  private EngineKits.@Nullable Cell wanted;
   // The buttons of the grid's headings, each with its command.
   private final List<JButton> gridActions = new ArrayList<>();
   // The buttons of the page of a kit with no section, each with its command.
@@ -93,7 +94,7 @@ public final class KitView extends StudioPanel {
       KitDocument text,
       Path file,
       String shownPath,
-      String readOnly,
+      @Nullable String readOnly,
       LanguageServer engine,
       Host host) {
     super(new BorderLayout());
@@ -120,7 +121,7 @@ public final class KitView extends StudioPanel {
   }
 
   /// The grid, or null while there is none to paint.
-  public KitEditor editor() {
+  public @Nullable KitEditor editor() {
     return editor != null && editor.getParent() == this ? editor : null;
   }
 
@@ -159,7 +160,8 @@ public final class KitView extends StudioPanel {
   /// Asks for the text where the grid's cursor is, or at the first finding while there is no grid.
   public void showText() {
     var painted = text.inText();
-    if (editor() != null && painted.isPresent()) {
+    var editor = editor();
+    if (editor != null && painted.isPresent()) {
       var place = editor.place();
       var cell = new EngineKits.Cell(place.section(), place.column(), place.row());
       host.openAsText(painted.get(), cell);
@@ -171,7 +173,8 @@ public final class KitView extends StudioPanel {
 
   /// Puts the keyboard on the grid, or on the page that stands in its place.
   public void takeKeys() {
-    if (editor() != null) FocusReturn.request(editor.grid());
+    var editor = editor();
+    if (editor != null) FocusReturn.request(editor.grid());
     else if (getComponentCount() > 0) FocusReturn.request(getComponent(0));
   }
 
@@ -189,6 +192,8 @@ public final class KitView extends StudioPanel {
 
   private void goToWanted() {
     if (wanted == null) return;
+    // Both callers have the grid up.
+    var editor = Objects.requireNonNull(this.editor);
     editor.goTo(wanted.section(), wanted.column(), wanted.row());
     wanted = null;
   }
@@ -257,7 +262,7 @@ public final class KitView extends StudioPanel {
       return;
     }
     boolean first = editor == null;
-    if (first) {
+    if (editor == null) {
       editor =
           new KitEditor(
               text,
@@ -383,12 +388,17 @@ public final class KitView extends StudioPanel {
     return button;
   }
 
-  private void showState(Object state, String title, String message, JButton action) {
+  private void showState(
+      Object state, String title, @Nullable String message, @Nullable JButton action) {
     showState(state, title, message, action, List.of());
   }
 
   private void showState(
-      Object state, String title, String message, JButton action, List<JButton> header) {
+      Object state,
+      String title,
+      @Nullable String message,
+      @Nullable JButton action,
+      List<JButton> header) {
     if (state.equals(shown)) return;
     var explanation = message == null ? null : Ui.small(message, "text-secondary");
     var empty = new EmptyState("inspect", Ui.heading(title), explanation, action);

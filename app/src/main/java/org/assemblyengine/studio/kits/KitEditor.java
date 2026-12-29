@@ -49,6 +49,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.SceneSource;
+import org.jspecify.annotations.Nullable;
 
 /// Paints which fill takes each cell of a kit's sections, with one bay of the section drawn in 3D:
 /// with its blocks once it has a scene to take textures from, and until then as a flat drawing in
@@ -75,7 +76,7 @@ public final class KitEditor extends StudioPanel {
   private final Path file;
   private final String shownPath;
   // Why this kit takes no painting, or null.
-  private final String readOnly;
+  private final @Nullable String readOnly;
   // Set once the host has closed the editor, after which it takes no painting and starts no save.
   private boolean released;
   private List<Kit.Fill> fills;
@@ -101,7 +102,7 @@ public final class KitEditor extends StudioPanel {
   private final StudioPanel paintsHeading = new HeadingRow();
   private final JButton save = Buttons.primary("Save kit");
   // Why the kit is read-only, and what a host offers beside that.
-  private Prose readOnlyNote;
+  private @Nullable Prose readOnlyNote;
   private final StudioPanel readOnlyCommands =
       new StudioPanel(new FlowLayout(FlowLayout.TRAILING, 0, 0));
   private final StudioPanel commands =
@@ -111,7 +112,7 @@ public final class KitEditor extends StudioPanel {
   private int column;
   private int row;
   // The cells painted by the press or key now down, not yet given to the text.
-  private Gesture gesture;
+  private @Nullable Gesture gesture;
   private boolean pressed;
   // Set while the lists are refilled from a new reading, which is no choice of the builder's.
   private boolean refilling;
@@ -131,8 +132,8 @@ public final class KitEditor extends StudioPanel {
       EngineKits.Grids grids,
       Path file,
       String shownPath,
-      String readOnly,
-      KitPainting letters) {
+      @Nullable String readOnly,
+      @Nullable KitPainting letters) {
     super(new BorderLayout(StudioTheme.px("space-12"), StudioTheme.px("space-8")));
     this.text = Objects.requireNonNull(text);
     this.file = file;
@@ -140,7 +141,8 @@ public final class KitEditor extends StudioPanel {
     this.readOnly = readOnly;
     this.details = grids.details();
     this.letters = new KitLetters(letters, details, this::showLetters);
-    this.original = text.readText();
+    // The grid is made as soon as a reading arrives, which comes with the text it was read from.
+    this.original = Objects.requireNonNull(text.readText());
     var kit = grids.kit();
     if (kit.sections().isEmpty())
       throw new IllegalArgumentException(shownPath + " has no sections to paint.");
@@ -176,7 +178,8 @@ public final class KitEditor extends StudioPanel {
     boolean repainted =
         !next.fills().equals(fills) || !grids.details().paints().equals(details.paints());
     details = grids.details();
-    original = text.readText();
+    // A retry forgets the text until it is read again, and the grid still shows the last one.
+    original = Objects.requireNonNullElse(text.readText(), original);
     fills = next.fills();
     sections = new ArrayList<>(next.sections());
     cells.clear();
@@ -250,12 +253,16 @@ public final class KitEditor extends StudioPanel {
   ///
   /// @param blockList the site's block list, whose defaults complete the blocks a kit writes, or
   ///   null while it has none
-  public void previewWith(SceneSource world, Supplier<Path> blockList, LanguageServer engine) {
+  public void previewWith(
+      SceneSource world, Supplier<@Nullable Path> blockList, LanguageServer engine) {
     previewWith(world, blockList, engine, BUILDS);
   }
 
   void previewWith(
-      SceneSource world, Supplier<Path> blockList, LanguageServer engine, Executor builds) {
+      SceneSource world,
+      Supplier<@Nullable Path> blockList,
+      LanguageServer engine,
+      Executor builds) {
     if (released) return;
     blocks.draw3d(world, blockList, engine, builds);
   }
@@ -566,7 +573,7 @@ public final class KitEditor extends StudioPanel {
   }
 
   /// Why this kit takes no painting, or null when it does.
-  public String readOnlyReason() {
+  public @Nullable String readOnlyReason() {
     return readOnly;
   }
 
@@ -878,7 +885,7 @@ public final class KitEditor extends StudioPanel {
 
   /// What the header warns of: a stroke given up, or the file changed under the text. What the file
   /// did gives way while it is being saved or takes no painting.
-  private String warning() {
+  private @Nullable String warning() {
     var refusal = text.refusal();
     if (refusal != null) return refusal;
     return saving() || text.paintLocked() != null ? null : text.notice();
@@ -893,7 +900,7 @@ public final class KitEditor extends StudioPanel {
     return changed() ? "Not saved" : savedHere ? "Saved" : "";
   }
 
-  private Color fillColor(String id) {
+  private @Nullable Color fillColor(String id) {
     for (var fill : fills) if (fill.id().equals(id)) return StudioTheme.color(fill.colorToken());
     return null;
   }
@@ -1043,7 +1050,8 @@ public final class KitEditor extends StudioPanel {
         for (int x = 0; x < current.width(); x++) {
           var id = target[y * current.width() + x];
           if (id.isEmpty()) continue;
-          var color = fillColor(id);
+          // A painted cell holds a fill of this kit.
+          var color = Objects.requireNonNull(fillColor(id));
           int px = left() + x * size;
           int py = top() + y * size;
           letters.letter(id).ifPresent(letter -> PaintRows.letter(g, letter, color, px, py, size));
@@ -1051,7 +1059,10 @@ public final class KitEditor extends StudioPanel {
       }
       var spot = details.spots().get(section);
       var id = target[spot.row() * current.width() + spot.column()];
-      var ink = id.isEmpty() ? StudioTheme.color("text-primary") : KitColors.ink(fillColor(id));
+      var ink =
+          id.isEmpty()
+              ? StudioTheme.color("text-primary")
+              : KitColors.ink(Objects.requireNonNull(fillColor(id)));
       int mark = StudioTheme.px("space-8");
       PathMark.paint(
           g,

@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
@@ -16,6 +17,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.kit.PopupText;
 import org.assemblyengine.studio.view3d.KitPreviewCanvas;
 import org.assemblyengine.studio.view3d.SceneSource;
+import org.jspecify.annotations.Nullable;
 
 /// The preview of one bay: a kit's blocks in 3D, or a flat drawing in fill colors until they are
 /// drawn or where they can't be, with a note of what is shown that isn't the kit's blocks as the
@@ -30,13 +32,13 @@ final class KitBlocks extends StudioPanel {
   // Measures how much of it fits, without laying this panel out again.
   private final Prose measure = Prose.small("", "text-muted");
   // Why the drawing is flat, or null while there is nothing to say of it.
-  private String whyFlat;
+  private @Nullable String whyFlat;
   // What the renderer said when it couldn't draw, under the pointer with the note.
-  private String flatCause;
-  private KitPreviewCanvas canvas;
-  private Supplier<Path> blockList;
-  private KitStates states;
-  private KitStates.Question painted;
+  private @Nullable String flatCause;
+  private @Nullable KitPreviewCanvas canvas;
+  private @Nullable Supplier<@Nullable Path> blockList;
+  private @Nullable KitStates states;
+  private KitStates.@Nullable Question painted;
 
   /// @param flat the flat drawing, which shows until [#draw3d]
   KitBlocks(JComponent flat) {
@@ -86,7 +88,11 @@ final class KitBlocks extends StudioPanel {
   ///
   /// @param blockList the site's block list, or null while it has none
   /// @param builds runs each mesh build, away from the event thread
-  void draw3d(SceneSource world, Supplier<Path> blockList, LanguageServer engine, Executor builds) {
+  void draw3d(
+      SceneSource world,
+      Supplier<@Nullable Path> blockList,
+      LanguageServer engine,
+      Executor builds) {
     var before = drawing();
     close();
     this.blockList = blockList;
@@ -101,7 +107,8 @@ final class KitBlocks extends StudioPanel {
     painted = next;
     flat.repaint();
     if (canvas == null) return;
-    states.follow(next);
+    // The canvas and its states come and go together.
+    Objects.requireNonNull(states).follow(next);
     redraw();
   }
 
@@ -129,7 +136,7 @@ final class KitBlocks extends StudioPanel {
   /// Releases the renderer and drops every answer still to come.
   void close() {
     if (canvas == null) return;
-    states.stop();
+    Objects.requireNonNull(states).stop();
     canvas.close();
   }
 
@@ -141,9 +148,10 @@ final class KitBlocks extends StudioPanel {
   }
 
   private void cannotDraw(Throwable cause) {
-    states.stop();
+    // Only the canvas calls this.
+    Objects.requireNonNull(states).stop();
     states = null;
-    swap(canvas, flat);
+    swap(Objects.requireNonNull(canvas), flat);
     canvas = null;
     whyFlat = "Studio can’t draw 3D here, so this is a flat drawing in paint colors.";
     flatCause = cause.getMessage();
@@ -169,6 +177,8 @@ final class KitBlocks extends StudioPanel {
       var id = section.cells().get(at);
       if (id.isEmpty()) continue;
       int paint = ids.indexOf(id);
+      // Only a preview with a canvas redraws.
+      var states = Objects.requireNonNull(this.states);
       var block = states.block(section.name(), at, id);
       var blocks = paints.get(paint).blocks();
       var written = block != null && states.compiled() ? written(blocks, block.id()) : null;
@@ -184,13 +194,14 @@ final class KitBlocks extends StudioPanel {
               color.getRed() << 16 | color.getGreen() << 8 | color.getBlue(),
               written));
     }
-    canvas.show(
-        new KitPreviewCanvas.Bay(
-            section.width(),
-            section.height(),
-            KitEditor.repeatsDrawn(section),
-            cells,
-            blockList.get()));
+    Objects.requireNonNull(canvas)
+        .show(
+            new KitPreviewCanvas.Bay(
+                section.width(),
+                section.height(),
+                KitEditor.repeatsDrawn(section),
+                cells,
+                Objects.requireNonNull(blockList).get()));
   }
 
   /// The names of the properties the paint writes for the block `id`, which for a brace is one of

@@ -13,6 +13,7 @@ import org.assemblyengine.studio.kits.SourceBlocks.Member;
 import org.assemblyengine.studio.kits.SourceBlocks.Quoted;
 import org.assemblyengine.studio.kits.SourceBlocks.Scalar;
 import org.assemblyengine.studio.kits.SourceBlocks.Value;
+import org.jspecify.annotations.Nullable;
 
 /// The edits of a kit's text that the engine has no request for: a section added, copied, renamed
 /// or removed, and a role added. Each touches only what it changes, so comments, order and layout
@@ -255,7 +256,8 @@ final class KitSource {
     return subject.before() == null ? inOrder(had, has) : had.equals(has);
   }
 
-  private static List<String> others(String text, List<Block> blocks, String type, String subject) {
+  private static List<String> others(
+      String text, List<Block> blocks, String type, @Nullable String subject) {
     return blocks.stream()
         .filter(block -> !(block.type().equals(type) && block.name().equals(subject)))
         .map(block -> text.substring(block.start(), block.end()))

@@ -17,6 +17,7 @@ import javax.swing.Timer;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnreadReply;
+import org.jspecify.annotations.Nullable;
 
 /// The grid's side of a `.aekit` file that has an editor tab. The tab's text is the one document of
 /// the kit. This keeps no copy of it: it has the engine read the text each time it changes, and
@@ -37,7 +38,7 @@ public final class KitDocument implements AutoCloseable {
     String text();
 
     /// Why the text takes no edit now, or null when it does.
-    String locked();
+    @Nullable String locked();
 
     /// Makes the edits of a stroke, which are in ascending order and do not overlap, as one step of
     /// the text's history.
@@ -59,7 +60,7 @@ public final class KitDocument implements AutoCloseable {
     }
 
     /// What became of the file outside Studio while the text kept its own version, or null.
-    default String notice() {
+    default @Nullable String notice() {
       return null;
     }
   }
@@ -73,7 +74,7 @@ public final class KitDocument implements AutoCloseable {
     }
 
     /// `kit` with this stroke on it, or null when it no longer has what the stroke was painted on.
-    Kit over(Kit kit) {
+    @Nullable Kit over(Kit kit) {
       var sections = new ArrayList<>(kit.sections());
       for (int at = 0; at < sections.size(); at++) {
         var each = sections.get(at);
@@ -99,7 +100,7 @@ public final class KitDocument implements AutoCloseable {
 
   /// The one block of the text a change may touch: the block of `type` called `before`, which the
   /// changed text calls `after`. A null name is for the block a change adds or removes.
-  public record Subject(String type, String before, String after) {}
+  public record Subject(String type, @Nullable String before, @Nullable String after) {}
 
   /// A change to the kit other than painting, planned on the text as it is.
   ///
@@ -108,10 +109,10 @@ public final class KitDocument implements AutoCloseable {
   /// @param subject the block it changes. The text of every other block stays.
   /// @param refusal why there is no such change, and then the others are null
   public record Rewrite(
-      List<KitPainting.Edit> edits,
-      Predicate<EngineKits.Grids> meant,
-      Subject subject,
-      String refusal) {
+      @Nullable List<KitPainting.Edit> edits,
+      @Nullable Predicate<EngineKits.Grids> meant,
+      @Nullable Subject subject,
+      @Nullable String refusal) {
     static Rewrite of(
         List<KitPainting.Edit> edits, Predicate<EngineKits.Grids> meant, Subject subject) {
       return new Rewrite(List.copyOf(edits), meant, subject, null);
@@ -166,14 +167,14 @@ public final class KitDocument implements AutoCloseable {
   private final ArrayDeque<Waiting> queue = new ArrayDeque<>();
   private final Runnable unsubscribe;
   // The last answer about a text, and that text, or both null before the first.
-  private EngineKits.Reading reading;
-  private String readText;
+  private EngineKits.@Nullable Reading reading;
+  private @Nullable String readText;
   // Why reading `readText` failed, or null when it did not.
-  private String failure;
+  private @Nullable String failure;
   // Whether `failure` is Studio's own, met reading the engine's reply.
   private boolean unreadReply;
   // Why the last stroke was given up, until the next one or the next edit.
-  private String refusal;
+  private @Nullable String refusal;
   private long connection;
   // Numbers the requests, so only the answer to the one now awaited is taken. 0 for none.
   private long requests;
@@ -221,7 +222,7 @@ public final class KitDocument implements AutoCloseable {
 
   /// What the text last read as, with the strokes still on their way painted on it, or null before
   /// the engine has answered.
-  public EngineKits.Reading reading() {
+  public EngineKits.@Nullable Reading reading() {
     if (!(reading instanceof EngineKits.Grids grids)) return reading;
     var strokes = new ArrayList<Stroke>();
     var undone = new ArrayDeque<Stroke>();
@@ -249,12 +250,13 @@ public final class KitDocument implements AutoCloseable {
   /// the engine has not read it as a kit.
   public Optional<InText> inText() {
     return current() && reading instanceof EngineKits.Grids grids
-        ? Optional.of(new InText(readText, grids))
+        // Text that is current has been read.
+        ? Optional.of(new InText(Objects.requireNonNull(readText), grids))
         : Optional.empty();
   }
 
   /// The text that [#reading] was read from, or null before the engine has answered.
-  String readText() {
+  @Nullable String readText() {
     return readText;
   }
 
@@ -264,8 +266,8 @@ public final class KitDocument implements AutoCloseable {
   }
 
   /// Why the engine could not read the text as it is now, or null when it did or has yet to.
-  public String failure() {
-    return failure != null && readText.equals(text.text()) ? failure : null;
+  public @Nullable String failure() {
+    return failure != null && text.text().equals(readText) ? failure : null;
   }
 
   /// Whether [#failure] is Studio's own, met reading the engine's reply, and no fault of the
@@ -275,18 +277,18 @@ public final class KitDocument implements AutoCloseable {
   }
 
   /// Why the engine can't be asked now, or null when it can.
-  public String unready() {
+  public @Nullable String unready() {
     return EngineKits.unready(engine.state());
   }
 
   /// Why the kit takes no change now, painting or other, or null when it does.
-  public String locked() {
+  public @Nullable String locked() {
     var unready = unready();
     return unready != null ? unready : text.locked();
   }
 
   /// Why the last stroke was given up, or null once another is painted or the text is edited.
-  public String refusal() {
+  public @Nullable String refusal() {
     return refusal;
   }
 
@@ -300,7 +302,7 @@ public final class KitDocument implements AutoCloseable {
   }
 
   /// What became of the file outside Studio, or null. See [Text#notice].
-  public String notice() {
+  public @Nullable String notice() {
     return text.notice();
   }
 
@@ -318,7 +320,7 @@ public final class KitDocument implements AutoCloseable {
   }
 
   /// Why no stroke can be painted now, or null when one can.
-  public String paintLocked() {
+  public @Nullable String paintLocked() {
     var unready = unready();
     return unready != null ? unready + " Painting waits for it." : text.locked();
   }
@@ -435,7 +437,11 @@ public final class KitDocument implements AutoCloseable {
       changing.refuse(rewrite.refusal());
       return;
     }
-    var after = EngineKits.edited(before.text(), rewrite.edits());
+    // A rewrite that is no refusal holds the other three.
+    var edits = Objects.requireNonNull(rewrite.edits());
+    var meant = Objects.requireNonNull(rewrite.meant());
+    var subject = Objects.requireNonNull(rewrite.subject());
+    var after = EngineKits.edited(before.text(), edits);
     kits.read(after)
         .whenComplete((reading, failed) -> {
           if (failed != null) changing.refuse(EngineKits.reason(failed));
@@ -443,17 +449,20 @@ public final class KitDocument implements AutoCloseable {
             changing.refuse(
                 "The engine doesn’t read the changed kit: "
                     + findings.findings().getFirst().message());
-          else if (!(reading instanceof EngineKits.Grids grids) || !rewrite.meant().test(grids))
+          else if (!(reading instanceof EngineKits.Grids grids) || !meant.test(grids))
             changing.refuse("The engine reads the changed kit differently from the change.");
           // The reading says nothing of a part or a comment, so the text is compared for those.
-          else if (!KitSource.untouched(before.text(), after, rewrite.subject()))
-            changing.refuse(SPILLED);
-          else take(changing, before.text(), rewrite, after, grids);
+          else if (!KitSource.untouched(before.text(), after, subject)) changing.refuse(SPILLED);
+          else take(changing, before.text(), edits, after, grids);
         });
   }
 
   private void take(
-      Changing changing, String sent, Rewrite rewrite, String after, EngineKits.Grids grids) {
+      Changing changing,
+      String sent,
+      List<KitPainting.Edit> edits,
+      String after,
+      EngineKits.Grids grids) {
     // A stroke painted meanwhile goes first, and the change is planned again on its text.
     if (pending()) {
       begin(changing);
@@ -472,7 +481,7 @@ public final class KitDocument implements AutoCloseable {
     refusal = null;
     writing = true;
     try {
-      text.change(changing.step(), rewrite.edits());
+      text.change(changing.step(), edits);
     } finally {
       writing = false;
     }
@@ -549,12 +558,14 @@ public final class KitDocument implements AutoCloseable {
     kits.read(now).whenComplete((answer, failed) -> answered(ask, now, answer, failed));
   }
 
-  private void answered(long ask, String sent, EngineKits.Reading answer, Throwable failed) {
+  private void answered(
+      long ask, String sent, EngineKits.@Nullable Reading answer, @Nullable Throwable failed) {
     if (closed || asked != ask) return;
     asked = 0;
     readText = sent;
     if (failed == null) {
-      reading = answer;
+      // A question that didn't fail was answered.
+      reading = Objects.requireNonNull(answer);
       failure = null;
     } else {
       failure = EngineKits.reason(failed);
@@ -664,12 +675,15 @@ public final class KitDocument implements AutoCloseable {
       giveUp(text.locked());
     } else {
       queue.removeFirst();
-      reading = new EngineKits.Grids(kit, painted.details());
+      // An answer that is no refusal holds the text, its edits and its details.
+      var details = Objects.requireNonNull(painted.details());
+      var edits = Objects.requireNonNull(painted.edits());
+      reading = new EngineKits.Grids(kit, details);
       readText = painted.text();
       failure = null;
       writing = true;
       try {
-        text.paint(painted.edits());
+        text.paint(edits);
       } finally {
         writing = false;
       }

@@ -9,6 +9,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.lsp.UnreadReply;
+import org.jspecify.annotations.Nullable;
 
 /// The blocks of a section with the way they connect, as the engine says for the grid as painted.
 /// Studio has no rule of its own for how blocks connect, so until an answer comes, and for a cell
@@ -46,7 +47,7 @@ final class KitStates {
   ///
   /// @param compile the snapshot of the engine's last checked compile as Studio knows it, or null
   /// @param checked whether this connection has finished a check
-  private record Source(long connection, String compile, boolean checked) {
+  private record Source(long connection, @Nullable String compile, boolean checked) {
     static Source of(LanguageServer engine) {
       return new Source(
           engine.connectionGeneration(),
@@ -57,7 +58,7 @@ final class KitStates {
     /// Whether the engine may answer otherwise than it did when asked from here.
     ///
     /// @param answered the compile the answer came from, or null when it came from none
-    boolean outdated(Source now, String answered) {
+    boolean outdated(Source now, @Nullable String answered) {
       if (now.connection != connection) return true;
       // The answer can come from a compile Studio had not heard of yet when it asked.
       if (answered != null && answered.equals(now.compile)) return false;
@@ -71,18 +72,18 @@ final class KitStates {
   private final LanguageServer engine;
   private final EngineKits kits;
   private final Runnable changed;
-  private Question wanted;
+  private @Nullable Question wanted;
   // What was last asked and what the engine had then, so it is not asked twice.
-  private Key asked;
-  private Source askedOf;
+  private @Nullable Key asked;
+  private @Nullable Source askedOf;
   private boolean waiting;
   private boolean stopped;
-  private Answer answer;
+  private @Nullable Answer answer;
   // The connection whose engine said it doesn't know the request.
   private long unknownOn = -1;
   // Why the last question got no answer: the engine wasn't ready, or what failed it.
-  private String unready;
-  private String failed;
+  private @Nullable String unready;
+  private @Nullable String failed;
 
   /// @param changed told when an answer or the note may have changed
   KitStates(LanguageServer engine, Runnable changed) {
@@ -109,7 +110,7 @@ final class KitStates {
 
   /// The engine's block for the cell at `at` of the section named `section`, or null when the last
   /// answer doesn't speak for what is painted there now.
-  EngineKits.Block block(String section, int at, String paint) {
+  EngineKits.@Nullable Block block(String section, int at, String paint) {
     if (answer == null || !answer.section().equals(section)) return null;
     if (at >= answer.cells().size() || !answer.cells().get(at).equals(paint)) return null;
     return answer.shown().blocks().get(at);
@@ -122,7 +123,7 @@ final class KitStates {
 
   /// Why blocks on the screen may not be connected as the engine would place them, and what is
   /// drawn in their place, or null while there is nothing to say.
-  String note() {
+  @Nullable String note() {
     if (wanted == null) return null;
     var why = whyNot();
     if (why == null) return null;
@@ -134,7 +135,7 @@ final class KitStates {
   }
 
   /// Why the engine has not connected what is painted, or null when it has or is about to.
-  private String whyNot() {
+  private @Nullable String whyNot() {
     if (unready != null) return unready;
     if (engine.connectionGeneration() == unknownOn)
       return "This engine can’t say how blocks connect";
@@ -152,7 +153,8 @@ final class KitStates {
   /// Whether any cell on the screen is drawn as the engine connected it.
   private boolean showsConnected() {
     if (answer == null || answer.shown().snapshot() == null) return false;
-    var shown = wanted.shown();
+    // note() is the one caller, and has seen it.
+    var shown = Objects.requireNonNull(wanted).shown();
     return IntStream.range(0, shown.cells().size())
         .anyMatch(at ->
             !shown.cells().get(at).isEmpty()
@@ -174,7 +176,9 @@ final class KitStates {
     var key = wanted.key();
     if (key.equals(asked)) {
       var answered = answeredBy();
-      if (!askedOf.outdated(source, answered)) {
+      // Set together with what was asked.
+      var from = Objects.requireNonNull(askedOf);
+      if (!from.outdated(source, answered)) {
         // Studio has caught up with the compile that answered, so the next change is one from it.
         // The compile named when asking can come back under the same name, and would pass for none.
         if (answered != null && answered.equals(source.compile())) askedOf = source;
@@ -217,24 +221,29 @@ final class KitStates {
   }
 
   /// The compile the answer to the last question came from, or null.
-  private String answeredBy() {
-    return answer == null || failed != null || !answer.cells().equals(asked.cells())
+  private @Nullable String answeredBy() {
+    return answer == null
+            || failed != null
+            || !answer.cells().equals(Objects.requireNonNull(asked).cells())
         ? null
         : answer.shown().snapshot();
   }
 
-  private void settle(String nextUnready, String nextFailed) {
+  private void settle(@Nullable String nextUnready, @Nullable String nextFailed) {
     if (Objects.equals(unready, nextUnready) && Objects.equals(failed, nextFailed)) return;
     unready = nextUnready;
     failed = nextFailed;
     changed.run();
   }
 
-  private void answered(Question question, EngineKits.Shown shown, Throwable failure) {
+  private void answered(
+      Question question, EngineKits.@Nullable Shown shown, @Nullable Throwable failure) {
     waiting = false;
     if (stopped) return;
     var section = question.shown();
-    if (failure == null && shown.blocks().size() == section.cells().size()) {
+    // A question that didn't fail was answered.
+    if (failure == null
+        && Objects.requireNonNull(shown).blocks().size() == section.cells().size()) {
       answer = new Answer(section.name(), section.cells(), shown);
       failed = null;
     } else refused(failure);
@@ -242,12 +251,17 @@ final class KitStates {
     ask();
   }
 
-  private void refused(Throwable failure) {
-    var cause = EngineKits.cause(failure);
+  private void refused(@Nullable Throwable failure) {
+    // An answer of the wrong size is no failure, and is refused all the same.
+    var cause = failure == null ? null : EngineKits.cause(failure);
     if (cause instanceof ServeRefusal refusal && refusal.code() == METHOD_NOT_FOUND)
-      unknownOn = askedOf.connection();
-    else if (cause instanceof UnreadReply unread)
-      failed = unread.getMessage().substring(0, unread.getMessage().length() - 1);
+      // Only an answer gets here, and asking sets it.
+      unknownOn = Objects.requireNonNull(askedOf).connection();
+    else if (cause instanceof UnreadReply unread) {
+      // An unread reply always has a sentence.
+      var message = Objects.requireNonNull(unread.getMessage());
+      failed = message.substring(0, message.length() - 1);
+    }
     // A restart is no verdict on the blocks, and the connection that replaces this one is asked.
     else if (!(cause instanceof LanguageServer.EngineRestartedException))
       failed = "The engine couldn’t work out how these blocks connect";

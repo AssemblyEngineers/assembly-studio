@@ -17,6 +17,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.lsp.UnreadReply;
+import org.jspecify.annotations.Nullable;
 
 /// Reads and paints a kit through `ae serve`. Every request is given the text of the kit and no
 /// file, so they work on unsaved text and Studio needs no reader of the format. A reply from a
@@ -65,7 +66,7 @@ public final class EngineKits implements KitPainting {
   }
 
   /// Why a kit cannot be asked about in `state`, or null when it can.
-  public static String unready(LanguageServer.State state) {
+  public static @Nullable String unready(LanguageServer.State state) {
     return switch (state) {
       case READY, PAUSED -> null;
       case RELOADING -> "The engine is starting.";
@@ -89,7 +90,7 @@ public final class EngineKits implements KitPainting {
   ///   had none, and then each block is as the kit writes it
   /// @param blocks the block of each cell, row by row from the top left, and null for a cell that
   ///   sets none. One grid answers for every station of the bay.
-  record Shown(String snapshot, List<Block> blocks) {}
+  record Shown(@Nullable String snapshot, List<@Nullable Block> blocks) {}
 
   /// A cell of a section, counted from 0 at the top left.
   public record Cell(String section, int column, int row) {}
@@ -180,18 +181,18 @@ public final class EngineKits implements KitPainting {
 
   private static Shown connected(Object reply) {
     var result = Json.object(reply);
-    var blocks = new ArrayList<Block>();
-    for (var row : Json.array(result.get("rows")))
-      for (var cell : Json.array(row))
+    var blocks = new ArrayList<@Nullable Block>();
+    for (var row : Json.array(field(result, "rows")))
+      for (var cell : Json.array(Objects.requireNonNull(row)))
         blocks.add(cell == null ? null : connectedBlock(Json.object(cell)));
     return new Shown((String) result.get("snapshot"), Collections.unmodifiableList(blocks));
   }
 
-  private static Block connectedBlock(Map<String, Object> block) {
+  private static Block connectedBlock(Map<String, @Nullable Object> block) {
     var properties = new LinkedHashMap<String, String>();
-    Json.object(block.get("properties"))
+    Json.object(field(block, "properties"))
         .forEach((name, value) -> properties.put(name, String.valueOf(value)));
-    return new Block(Objects.requireNonNull((String) block.get("block")), properties);
+    return new Block((String) field(block, "block"), properties);
   }
 
   @Override
@@ -265,58 +266,58 @@ public final class EngineKits implements KitPainting {
     var result = Json.object(reply);
     if (result.get("kit") == null)
       return new Findings(
-          Json.array(result.get("findings")).stream().map(EngineKits::finding).toList());
-    var kit = Json.object(result.get("kit"));
-    var tooLong = tooLong(Json.array(kit.get("sections")));
+          Json.array(field(result, "findings")).stream().map(EngineKits::finding).toList());
+    var kit = Json.object(field(result, "kit"));
+    var tooLong = tooLong(Json.array(field(kit, "sections")));
     if (tooLong != null) return tooLong;
     var fills = new ArrayList<Kit.Fill>();
     var paints = new ArrayList<KitDetails.Paint>();
     for (var group : List.of("roles", "braces"))
-      for (var value : Json.array(kit.get(group))) {
-        var paint = paint(Json.object(value), group.equals("braces"));
+      for (var value : Json.array(field(kit, group))) {
+        var paint = paint(Json.object(Objects.requireNonNull(value)), group.equals("braces"));
         paints.add(paint);
         fills.add(new Kit.Fill(paint.name(), paint.name(), KitColors.token(fills.size())));
       }
-    var sections = Json.array(kit.get("sections"));
+    var sections = Json.array(field(kit, "sections"));
     return new Grids(
         new Kit(fills, sections.stream().map(EngineKits::section).toList()),
         new KitDetails(
             paints,
-            Json.array(kit.get("legend")).stream().map(EngineKits::letter).toList(),
+            Json.array(field(kit, "legend")).stream().map(EngineKits::letter).toList(),
             sections.stream().map(EngineKits::spot).toList()));
   }
 
-  private static KitDetails.Paint paint(Map<String, Object> paint, boolean brace) {
+  private static KitDetails.Paint paint(Map<String, @Nullable Object> paint, boolean brace) {
     var slopes = brace ? List.of("flat", "gentle", "diagonal", "steep") : List.of("block");
-    var blocks = slopes.stream().map(slope -> block(Json.object(paint.get(slope)))).toList();
-    return new KitDetails.Paint((String) paint.get("name"), brace, blocks);
+    var blocks = slopes.stream().map(slope -> block(Json.object(field(paint, slope)))).toList();
+    return new KitDetails.Paint((String) field(paint, "name"), brace, blocks);
   }
 
   /// A block as a kit file writes it, such as `minecraft:lantern[hanging=false]`.
-  private static String block(Map<String, Object> block) {
+  private static String block(Map<String, @Nullable Object> block) {
     var states =
-        Json.object(block.get("properties")).entrySet().stream()
+        Json.object(field(block, "properties")).entrySet().stream()
             .map(property -> property.getKey() + "=" + property.getValue())
             .collect(Collectors.joining(","));
-    var id = (String) block.get("id");
+    var id = (String) field(block, "id");
     return states.isEmpty() ? id : id + "[" + states + "]";
   }
 
-  private static KitDetails.Letter letter(Object value) {
-    var letter = Json.object(value);
-    return new KitDetails.Letter((String) letter.get("letter"), (String) letter.get("paint"));
+  private static KitDetails.Letter letter(@Nullable Object value) {
+    var letter = Json.object(Objects.requireNonNull(value));
+    return new KitDetails.Letter((String) field(letter, "letter"), (String) field(letter, "paint"));
   }
 
-  private static KitDetails.Spot spot(Object section) {
-    var at = Json.array(Json.object(section).get("at"));
+  private static KitDetails.Spot spot(@Nullable Object section) {
+    var at = Json.array(field(Json.object(Objects.requireNonNull(section)), "at"));
     return new KitDetails.Spot(number(at.get(0)), number(at.get(1)));
   }
 
   /// The engine sets no limit on a bay.
-  private static TooLarge tooLong(List<Object> sections) {
+  private static @Nullable TooLarge tooLong(List<@Nullable Object> sections) {
     for (var value : sections) {
-      var section = Json.object(value);
-      var bay = (Long) section.get("bay");
+      var section = Json.object(Objects.requireNonNull(value));
+      var bay = (Long) field(section, "bay");
       if (bay > Integer.MAX_VALUE)
         return new TooLarge(
             "The section "
@@ -328,31 +329,39 @@ public final class EngineKits implements KitPainting {
     return null;
   }
 
-  private static Finding finding(Object value) {
-    var finding = Json.object(value);
-    var start = Json.object(Json.object(finding.get("range")).get("start"));
+  private static Finding finding(@Nullable Object value) {
+    var finding = Json.object(Objects.requireNonNull(value));
+    var range = Json.object(field(finding, "range"));
+    var start = Json.object(field(range, "start"));
     return new Finding(
-        (String) finding.get("code"),
-        (String) finding.get("message"),
+        (String) field(finding, "code"),
+        (String) field(finding, "message"),
         number(start.get("line")) + 1,
         number(start.get("character")) + 1);
   }
 
-  private static Kit.Section section(Object value) {
-    var section = Json.object(value);
+  private static Kit.Section section(@Nullable Object value) {
+    var section = Json.object(Objects.requireNonNull(value));
     var cells = new ArrayList<String>();
-    for (var row : Json.array(section.get("cells")))
-      for (var cell : Json.array(row)) cells.add(cell == null ? "" : (String) cell);
+    for (var row : Json.array(field(section, "cells")))
+      for (var cell : Json.array(Objects.requireNonNull(row)))
+        cells.add(cell == null ? "" : (String) cell);
     return new Kit.Section(
-        (String) section.get("name"),
+        // A section refuses a missing name as it does a blank one.
+        Objects.requireNonNullElse((String) section.get("name"), ""),
         number(section.get("width")),
         number(section.get("height")),
         number(section.get("bay")),
         cells);
   }
 
-  private static int number(Object value) {
-    return Math.toIntExact((Long) value);
+  private static int number(@Nullable Object value) {
+    return Math.toIntExact((Long) Objects.requireNonNull(value));
+  }
+
+  /// A value of the engine's reply that its protocol never leaves out or null.
+  private static Object field(Map<String, @Nullable Object> reply, String name) {
+    return Objects.requireNonNull(reply.get(name));
   }
 
   /// Every section's whole grid. A cell that keeps its paint keeps its letter, so naming a section
@@ -382,14 +391,14 @@ public final class EngineKits implements KitPainting {
     var lines = lines(text);
     var edits = new ArrayList<KitPainting.Edit>();
     int at = 0;
-    for (var value : Json.array(Json.object(reply).get("edits"))) {
-      var edit = Json.object(value);
-      var range = Json.object(edit.get("range"));
-      int start = offset(lines, Json.object(range.get("start")));
-      int end = offset(lines, Json.object(range.get("end")));
+    for (var value : Json.array(field(Json.object(reply), "edits"))) {
+      var edit = Json.object(Objects.requireNonNull(value));
+      var range = Json.object(field(edit, "range"));
+      int start = offset(lines, Json.object(field(range, "start")));
+      int end = offset(lines, Json.object(field(range, "end")));
       if (start < at || end < start)
         throw new IllegalArgumentException("The edits overlap or run backwards.");
-      edits.add(new KitPainting.Edit(start, end, (String) edit.get("newText")));
+      edits.add(new KitPainting.Edit(start, end, (String) field(edit, "newText")));
       at = end;
     }
     return edits;
@@ -405,7 +414,7 @@ public final class EngineKits implements KitPainting {
     return result.toString();
   }
 
-  private static int offset(List<Line> lines, Map<String, Object> position) {
+  private static int offset(List<Line> lines, Map<String, @Nullable Object> position) {
     var line = lines.get(Objects.checkIndex(number(position.get("line")), lines.size()));
     int offset = line.start() + number(position.get("character"));
     if (offset < line.start() || offset > line.end())

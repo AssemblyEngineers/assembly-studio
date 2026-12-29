@@ -2,6 +2,7 @@ package org.assemblyengine.studio.kits;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import org.jspecify.annotations.Nullable;
 
 /// How painted grids become the new text of a kit file Studio reads itself.
 @FunctionalInterface
@@ -11,7 +12,11 @@ public interface KitPainting {
 
   /// The file's new text, the edits that make it and what the engine reads in it beyond the grids,
   /// or why there is none. Either `refusal` is null or the other three are.
-  record Painted(String text, List<Edit> edits, KitDetails details, String refusal) {
+  record Painted(
+      @Nullable String text,
+      @Nullable List<Edit> edits,
+      @Nullable KitDetails details,
+      @Nullable String refusal) {
     static Painted of(String text, List<Edit> edits, KitDetails details) {
       return new Painted(text, List.copyOf(edits), details, null);
     }
