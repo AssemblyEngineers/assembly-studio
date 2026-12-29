@@ -40,6 +40,11 @@ final class StartChannel implements ServeChannel {
   }
 
   @Override
+  public CompletableFuture<Void> dateDesigns() {
+    return delegate.dateDesigns();
+  }
+
+  @Override
   public CompletableFuture<Object> request(String method, Map<String, Object> params) {
     return delegate.request(method, params);
   }

@@ -81,7 +81,10 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.Target;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -110,6 +113,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -1925,6 +1929,66 @@ class JobResultWorkspaceTest {
     assertNull(reason(ProposalController.ACCEPT));
   }
 
+  // A save in another program and then Solve is ordinary use, however late the notice comes.
+  @ParameterizedTest
+  @ValueSource(strings = {"data/kits/spare.aekit", "plots/spare.ae"})
+  void aSaveInAnotherProgramBeforeSolveHeardLateLeavesTheSolveToAccept(String name)
+      throws Exception {
+    var file = site.resolve(name);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "# saved elsewhere\n");
+    startSolve();
+    hear(file);
+
+    preview(JobSite.DONE);
+
+    until(
+        "finish the design check",
+        () -> !EditorPanel.SOLVE_ADMISSION_WAIT.equals(reason(ProposalController.ACCEPT)));
+    assertNull(reason(ProposalController.ACCEPT));
+
+    Files.writeString(file, "# saved elsewhere again\n");
+    hear(file);
+    assertEquals(ReviewTestHooks.DESIGN_CHANGED, reason(ProposalController.ACCEPT));
+  }
+
+  // Each file keeps its stamp when its folder moves, so its date has to stay with its path.
+  @ParameterizedTest
+  @CsvSource({"data/kits/spare.aekit, data/aside/spare.aekit", "plots/east.ae, aside/east.ae"})
+  void aFolderSwappedAfterTheSolveStartedPutsItOutOfDate(String name, String aside)
+      throws Exception {
+    var file = site.resolve(name);
+    var other = site.resolve(aside);
+    for (var made : List.of(file, other)) {
+      Files.createDirectories(made.getParent());
+      Files.writeString(made, "# " + made.getParent().getFileName() + "\n");
+    }
+    startSolve();
+    var held = site.resolve("held");
+    Files.move(file.getParent(), held);
+    Files.move(other.getParent(), file.getParent());
+    Files.move(held, other.getParent());
+    hear(file);
+
+    preview(JobSite.DONE);
+
+    assertEquals(ReviewTestHooks.DESIGN_CHANGED, reason(ProposalController.ACCEPT));
+  }
+
+  /// Asks a connected engine for a single solve, as a Solve button does, and gives the window the
+  /// start of the job.
+  private void startSolve() throws Exception {
+    ScriptedSolveEngine.connect(model.lsp(), site, temp);
+    var start =
+        new JobClient(ServeChannel.over(model.lsp()))
+            .startForReview(
+                "fixture.test", "link", Target.of("decks.ae", new WorkspaceEdit.Position(0, 0)))
+            .get(20, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING, start.requestedAt()));
+  }
+
   // The engine reads the design before it answers that the job started.
   @Test
   void aChangeHeardWhileTheJobIsBeingStartedPutsTheSolveOutOfDate() throws Exception {
@@ -2510,6 +2574,7 @@ class JobResultWorkspaceTest {
                             ? InvocationHandler.invokeDefault(owner, method, args)
                             : request((String) args[0], args[1]);
                     case "subscribe" -> subscribeProgress((String) args[0]);
+                    case "dateDesigns" -> CompletableFuture.completedFuture(null);
                     default -> throw new AssertionError(method);
                   });
     }

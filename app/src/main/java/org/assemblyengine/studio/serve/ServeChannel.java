@@ -41,6 +41,12 @@ public interface ServeChannel {
     return 0;
   }
 
+  /// As [LanguageServer#dateDesigns], for a run about to be asked of the engine. A channel with no
+  /// site completes at once.
+  default CompletableFuture<Void> dateDesigns() {
+    return CompletableFuture.completedFuture(null);
+  }
+
   /// Sends a request only on connection `generation`, and fails it unsent with
   /// [LanguageServer.EngineRestartedException] on any other.
   default CompletableFuture<Object> request(
@@ -105,6 +111,11 @@ public interface ServeChannel {
       }
 
       @Override
+      public CompletableFuture<Void> dateDesigns() {
+        return channel.dateDesigns();
+      }
+
+      @Override
       public Runnable subscribe(String method, Consumer<Map<String, @Nullable Object>> listener) {
         return channel.subscribe(method, listener);
       }
@@ -142,6 +153,11 @@ public interface ServeChannel {
       @Override
       public long generation() {
         return server.connectionGeneration();
+      }
+
+      @Override
+      public CompletableFuture<Void> dateDesigns() {
+        return server.dateDesigns();
       }
 
       @Override

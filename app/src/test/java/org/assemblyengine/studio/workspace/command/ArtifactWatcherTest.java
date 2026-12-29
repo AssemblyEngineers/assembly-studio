@@ -367,13 +367,13 @@ class ArtifactWatcherTest {
   /// name starts with a dot, such as the agent runtime's `.claude`.
   @Test
   void aDotAeFileUnderADotFolderIsNoDesignChange() {
-    assertTrue(ArtifactWatcher.designFile(Path.of("site.ae")));
-    assertTrue(ArtifactWatcher.designFile(Path.of("plots/east.ae")));
-    assertFalse(ArtifactWatcher.designFile(Path.of(".claude/.cc-writes/platform.ae")));
-    assertFalse(ArtifactWatcher.designFile(Path.of("plots/.hidden/east.ae")));
-    assertFalse(ArtifactWatcher.designFile(Path.of(".ae/plans/p/x.ae")));
-    assertFalse(ArtifactWatcher.designFile(Path.of("data/notes.json")));
-    assertTrue(ArtifactWatcher.designFile(Path.of("data/kits/wall.aekit")));
-    assertFalse(ArtifactWatcher.designFile(Path.of(".ae/libraries/a/data/kits/wall.aekit")));
+    assertTrue(SavedDocumentWrites.designFile(Path.of("site.ae")));
+    assertTrue(SavedDocumentWrites.designFile(Path.of("plots/east.ae")));
+    assertFalse(SavedDocumentWrites.designFile(Path.of(".claude/.cc-writes/platform.ae")));
+    assertFalse(SavedDocumentWrites.designFile(Path.of("plots/.hidden/east.ae")));
+    assertFalse(SavedDocumentWrites.designFile(Path.of(".ae/plans/p/x.ae")));
+    assertFalse(SavedDocumentWrites.designFile(Path.of("data/notes.json")));
+    assertTrue(SavedDocumentWrites.designFile(Path.of("data/kits/wall.aekit")));
+    assertFalse(SavedDocumentWrites.designFile(Path.of(".ae/libraries/a/data/kits/wall.aekit")));
   }
 }

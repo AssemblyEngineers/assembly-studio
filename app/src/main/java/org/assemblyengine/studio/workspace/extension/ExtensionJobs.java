@@ -1152,6 +1152,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                   }
 
                   @Override
+                  public CompletableFuture<Void> dateDesigns() {
+                    return lsp.dateDesigns();
+                  }
+
+                  @Override
                   public boolean notify(
                       String method, Map<String, Object> params, Object coalesceKey) {
                     throw new UnsupportedOperationException();

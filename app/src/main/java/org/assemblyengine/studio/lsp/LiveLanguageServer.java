@@ -1453,6 +1453,13 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   @Override
+  public CompletableFuture<Void> dateDesigns() {
+    return CompletableFuture.runAsync(
+        () -> written.dateDesigns(site),
+        task -> Thread.ofVirtual().name("site-design-dates").start(task));
+  }
+
+  @Override
   public void publishDocumentSave(Path file, String text) {
     Path p = path(file);
     // Only an open document has a didSave. The save's write record makes the watcher drop these

@@ -127,8 +127,8 @@ class SolveReviewsTest {
   void cancellationAfterPreparationRetiresTheWholeSet() {
     var member = member("bridge");
     var finished = new StaleSolveEvents.ReviewSet(List.of(member.job()));
-    var prepared = new SolveResults.PreparedSet(finished, List.of(member));
-    var run = new SolveResults.Run(new StaleSolve(), 7, 20);
+    var prepared = new SolveResults.PreparedSet(finished, List.of(member), 20);
+    var run = new SolveResults.Run(new StaleSolve(), 7);
 
     assertEquals(prepared, prepared.afterCancellation(run));
     run.command().cancel();

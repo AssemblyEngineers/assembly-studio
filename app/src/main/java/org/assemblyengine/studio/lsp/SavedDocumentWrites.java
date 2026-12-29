@@ -3,9 +3,12 @@ package org.assemblyengine.studio.lsp;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -108,10 +111,58 @@ public final class SavedDocumentWrites {
     }
   }
 
+  /// Whether a path under a site is one the engine reads as part of the design: a design file or a
+  /// kit file. One under any folder whose name starts with a dot is neither: the agent's runtime
+  /// writes under `.claude`, and such a file there marked an open review as needing another check.
+  public static boolean designFile(Path relative) {
+    var name = relative.toString();
+    if (!name.endsWith(".ae") && !name.endsWith(".aekit")) return false;
+    for (int i = 0; i < relative.getNameCount() - 1; i++)
+      if (relative.getName(i).toString().startsWith(".")) return false;
+    return true;
+  }
+
+  /// Dates every design file and kit of `site` as a run starts, whoever wrote it, so a late notice
+  /// of a save made before the run is not taken for a change since. A file or folder that cannot be
+  /// read gets no date. Walks the site, so call it off the event thread.
+  void dateDesigns(Path site) {
+    try {
+      Files.walkFileTree(
+          site,
+          new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path folder, BasicFileAttributes attributes) {
+              return !folder.equals(site) && folder.getFileName().toString().startsWith(".")
+                  ? FileVisitResult.SKIP_SUBTREE
+                  : FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+              if (designFile(site.relativize(file))) date(file);
+              return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException unreadable) {
+              return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(
+                Path folder, @Nullable IOException unreadable) {
+              return FileVisitResult.CONTINUE;
+            }
+          });
+    } catch (IOException undated) {
+      // A file the walk did not reach counts as changed when its notice arrives.
+    }
+  }
+
   /// A time, by [System#nanoTime], at which `target` was already as it is now, for a file Studio
-  /// wrote. Empty when anything has written, replaced or touched it since, even with the same
-  /// bytes, and for any other file. It waits for a save in progress: a watcher can hear of the
-  /// replacement before it is dated.
+  /// wrote or one dated as a run started. Empty when anything has written, replaced or touched it
+  /// since, even with the same bytes, and for any other file. It waits for a save in progress: a
+  /// watcher can hear of the replacement before it is dated.
   public OptionalLong writtenAt(Path target) {
     disk.lock();
     try {

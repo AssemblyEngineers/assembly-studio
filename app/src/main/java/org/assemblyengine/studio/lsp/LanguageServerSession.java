@@ -272,6 +272,11 @@ public final class LanguageServerSession implements LanguageServer {
   }
 
   @Override
+  public CompletableFuture<Void> dateDesigns() {
+    return delegate.dateDesigns();
+  }
+
+  @Override
   public synchronized void publishDocumentSave(Path file, String text) {
     delegate.publishDocumentSave(file, text);
   }

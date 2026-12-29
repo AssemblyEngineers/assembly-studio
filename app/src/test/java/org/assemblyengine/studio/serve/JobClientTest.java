@@ -91,6 +91,53 @@ class JobClientTest {
     assertTrue(asked.getFirst() - bound.requestedAt() >= 0);
   }
 
+  // The files are dated before the engine reads any, and the time is taken after, so no date is
+  // later than the run it belongs to. A tool starts its solve on a pinned channel.
+  @Test
+  void aSolveForReviewDatesTheDesignFilesBeforeTheEngineIsAsked() throws Exception {
+    var recorded = new ElementTarget("decks.ae", new Position(0, 0));
+    var members =
+        StubChannel.recorded("workspace.jsonl", "ae/workspace/members", recorded.toJson());
+    var dated = new CompletableFuture<Void>();
+    var asked = new ArrayList<String>();
+    var channel =
+        new ServeChannel() {
+          @Override
+          public CompletableFuture<Void> dateDesigns() {
+            return dated;
+          }
+
+          @Override
+          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+            asked.add(method);
+            return CompletableFuture.completedFuture(
+                method.equals("ae/job/start")
+                    ? Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/")
+                    : members);
+          }
+
+          @Override
+          public boolean notify(String method, Map<String, Object> params, Object coalesceKey) {
+            return false;
+          }
+
+          @Override
+          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+            return () -> {};
+          }
+        };
+
+    var started =
+        new JobClient(channel)
+            .onConnection(0)
+            .startForReview("fixture.gate", "profile", Target.of("decks.ae", new Position(0, 0)));
+    assertEquals(List.of(), asked);
+    long whileDating = System.nanoTime();
+    dated.complete(null);
+
+    assertTrue(get(started).requestedAt() - whileDating >= 0);
+  }
+
   @Test
   void startGivesTheJobAndItsDirectory() throws Exception {
     var started =

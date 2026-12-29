@@ -49,9 +49,11 @@ final class SolveResults {
 
   record PreviewResult(Fetched fetched, Jobs.Preview preview, boolean previewFailed) {}
 
-  record Run(StaleSolve command, long designGeneration, long started) {}
+  record Run(StaleSolve command, long designGeneration) {}
 
-  record PreparedSet(StaleSolveEvents.Outcome outcome, List<SolveReviews.Member> members) {
+  /// @param started the [System#nanoTime] before the engine read anything for the set
+  record PreparedSet(
+      StaleSolveEvents.Outcome outcome, List<SolveReviews.Member> members, long started) {
     PreparedSet {
       members = List.copyOf(members);
     }
@@ -59,7 +61,8 @@ final class SolveResults {
     /// A cancel after the command ends still retires the set, including while binding its jobs.
     PreparedSet afterCancellation(Run run) {
       if (run.command().cancelled() && outcome instanceof StaleSolveEvents.ReviewSet set)
-        return new PreparedSet(new StaleSolveEvents.Cancelled(set.jobs(), true), List.of());
+        return new PreparedSet(
+            new StaleSolveEvents.Cancelled(set.jobs(), true), List.of(), started);
       return this;
     }
   }
@@ -230,8 +233,8 @@ final class SolveResults {
     return CheckSolve.invocation(engine, site, snapshot, registry);
   }
 
-  Run startRun(long designGeneration, long started) {
-    running = new Run(new StaleSolve(), designGeneration, started);
+  Run startRun(long designGeneration) {
+    running = new Run(new StaleSolve(), designGeneration);
     return running;
   }
 
@@ -255,27 +258,33 @@ final class SolveResults {
       Invocation invocation,
       Consumer<StaleSolveEvents.Progress> progress)
       throws IOException, InterruptedException {
+    lsp.dateDesigns().join();
+    long started = System.nanoTime();
     var outcome =
         staleRunner != null
             ? staleRunner.apply(invocation)
             : run.command().run(invocation, progress);
-    return prepareSet(proposal, run, outcome, invocation);
+    return prepareSet(proposal, run, outcome, invocation, started);
   }
 
   /// Binds each result to its element and reads what accepting it would save. Runs off the event
   /// thread. Every offer is checked as it would be on Accept, so a set Studio could never accept
   /// does not open.
   private PreparedSet prepareSet(
-      Proposal proposal, Run run, StaleSolveEvents.Outcome outcome, Invocation invocation)
+      Proposal proposal,
+      Run run,
+      StaleSolveEvents.Outcome outcome,
+      Invocation invocation,
+      long started)
       throws IOException, InterruptedException {
     if (!(outcome instanceof StaleSolveEvents.ReviewSet set) || set.jobs().isEmpty())
-      return new PreparedSet(outcome, List.of());
+      return new PreparedSet(outcome, List.of(), started);
     var acceptance = new SolverAcceptance(site);
     var requests = new ArrayList<SolverOffer.Request>();
     var offers = new ArrayList<SolverOffer>();
     for (var job : set.jobs()) {
       // Matching asks the engine once per element; a cancel stops it here rather than at the end.
-      if (run.command().cancelled()) return new PreparedSet(outcome, List.of());
+      if (run.command().cancelled()) return new PreparedSet(outcome, List.of(), started);
       var result = job.result().orElseThrow();
       var bound = setBindings != null ? setBindings.apply(job.element()) : binding(job.element());
       var check =
@@ -284,7 +293,7 @@ final class SolveResults {
       requests.add(request);
       offers.add(acceptance.inspect(request, () -> true, proposal::checkpointRolledBack));
     }
-    return new PreparedSet(outcome, members(acceptance, set, requests, offers));
+    return new PreparedSet(outcome, members(acceptance, set, requests, offers), started);
   }
 
   /// Reads what Review shows of each offer. A later offer's design text is what it does to what the

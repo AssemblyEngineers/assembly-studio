@@ -71,7 +71,7 @@ final class StaleSolveRun {
       review.end();
     }
     stopOutline.remove();
-    var run = results.startRun(editor.designEditGeneration(), System.nanoTime());
+    var run = results.startRun(editor.designEditGeneration());
     solveView.clearAccepted();
     status.message("Checking what is out of date.");
     steps.background(
@@ -150,7 +150,8 @@ final class StaleSolveRun {
   private void showSet(
       SolveResults.PreparedSet prepared, SolveResults.Run run, StaleSolveEvents.ReviewSet set) {
     StudioDiagnostics.interaction(Interaction.SOLVE_REVIEW);
-    var batch = new SolveReviews.Batch(prepared.members(), run.designGeneration(), run.started());
+    var batch =
+        new SolveReviews.Batch(prepared.members(), run.designGeneration(), prepared.started());
     solves.show(batch, () -> putOnScreen(prepared, set), this::takeDownUnshown);
   }
 

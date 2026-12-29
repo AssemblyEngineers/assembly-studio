@@ -316,19 +316,42 @@ class SolveSetWorkspaceTest {
     assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));
   }
 
-  // A folder moved away and back leaves each file's stamp as it was, and some watch services
-  // report what stood there in between under the other folder's name.
+  // A save in another program and then Solve is ordinary use, however late the notice comes.
   @ParameterizedTest
-  @CsvSource({"data/kits/spare.aekit, data/aside/spare.aekit", "extra.ae, aside/extra.ae"})
-  void aNoticeOfAFileUnderAnotherNameEndsTheDateOfStudiosSave(String name, String aside)
-      throws Exception {
-    var file = designInTab(name);
-    saveTyped(file, "# saved\n");
-    closeTab(file);
-    notice(site.resolve(aside));
+  @ValueSource(strings = {"data/kits/spare.aekit", "extra.ae"})
+  void aSaveInAnotherProgramBeforeSolveHeardLateLeavesTheSetToAccept(String name) throws Exception {
+    var file = site.resolve(name);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "# saved elsewhere\n");
     solve(StaleSolveEvents.parse(set.stdout(), 0));
     assertEquals(null, settledAcceptReason(), "the set opens to be accepted");
 
+    notice(file);
+    assertEquals(null, settledAcceptReason());
+
+    Files.writeString(file, "# saved elsewhere again\n");
+    notice(file);
+    assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));
+  }
+
+  // Each file keeps its stamp when its folder moves, so its date has to stay with its path.
+  @ParameterizedTest
+  @CsvSource({"data/kits/spare.aekit, data/aside/spare.aekit", "plots/east.ae, aside/east.ae"})
+  void aFolderSwappedAfterTheSolveStartedAsksForANewSolve(String name, String aside)
+      throws Exception {
+    var file = site.resolve(name);
+    var other = site.resolve(aside);
+    for (var made : List.of(file, other)) {
+      Files.createDirectories(made.getParent());
+      Files.writeString(made, "# " + made.getParent().getFileName() + "\n");
+    }
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    assertEquals(null, settledAcceptReason(), "the set opens to be accepted");
+
+    var held = site.resolve("held");
+    Files.move(file.getParent(), held);
+    Files.move(other.getParent(), file.getParent());
+    Files.move(held, other.getParent());
     notice(file);
 
     assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));

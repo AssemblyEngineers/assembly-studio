@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +36,52 @@ class SavedDocumentWritesDatingTest {
     long after = System.nanoTime();
 
     assertTrue(writes.writtenAt(file).orElseThrow() - after <= 0);
+  }
+
+  @Test
+  void aWriteTheEngineReportsIsDated() throws Exception {
+    var changed = site.resolve("east.ae");
+    Files.writeString(changed, "# the engine's edit\n");
+
+    writes.recordWritten(site, changed);
+    long after = System.nanoTime();
+
+    assertTrue(writes.writtenAt(changed).orElseThrow() - after <= 0);
+  }
+
+  @Test
+  void aRunDatesEveryDesignFileAndKitOutsideDotFolders() throws Exception {
+    var saved = writes.writtenAt(file);
+    var kit = Files.createDirectories(site.resolve("data/kits")).resolve("wall.aekit");
+    var hidden = Files.createDirectories(site.resolve(".claude")).resolve("draft.ae");
+    var notes = site.resolve("notes.json");
+    for (var other : new Path[] {kit, hidden, notes}) Files.writeString(other, "# outside\n");
+
+    writes.dateDesigns(site);
+    long after = System.nanoTime();
+
+    assertTrue(writes.writtenAt(kit).orElseThrow() - after <= 0);
+    assertEquals(OptionalLong.empty(), writes.writtenAt(hidden));
+    assertEquals(OptionalLong.empty(), writes.writtenAt(notes));
+    assertEquals(saved, writes.writtenAt(file));
+  }
+
+  @Test
+  void aFolderThatCannotBeReadGetsNoDateAndTheRestStillDo() throws Exception {
+    var closed = Files.createDirectories(site.resolve("closed"));
+    Files.writeString(closed.resolve("in.ae"), "# outside\n");
+    var others = Files.createDirectories(site.resolve("plots")).resolve("east.ae");
+    Files.writeString(others, "# outside\n");
+    var permissions = Files.getPosixFilePermissions(closed);
+    Files.setPosixFilePermissions(closed, Set.of());
+    try {
+      writes.dateDesigns(site);
+    } finally {
+      Files.setPosixFilePermissions(closed, permissions);
+    }
+
+    assertTrue(writes.writtenAt(others).isPresent());
+    assertEquals(OptionalLong.empty(), writes.writtenAt(closed.resolve("in.ae")));
   }
 
   @Test

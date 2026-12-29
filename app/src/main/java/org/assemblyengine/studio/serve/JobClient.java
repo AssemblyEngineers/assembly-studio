@@ -410,17 +410,23 @@ public final class JobClient {
   /// Pin both requests to the same binding, so a result cannot authorize its own destination.
   public CompletableFuture<BoundStart> startForReview(
       String component, String solver, Target target) {
-    long requestedAt = System.nanoTime();
-    return new WorkspaceClient(channel)
-        .members(target.path(), target.start(), target.snapshot().orElse(null))
-        .thenCompose(members ->
-            start(component, solver, target.at(members.retained().snapshot()))
-                .thenApply(started ->
-                    new BoundStart(
-                        started,
-                        new Binding(
-                            target.path(), members.element().name(), members.solved().keySet()),
-                        requestedAt)));
+    return channel
+        .dateDesigns()
+        .thenCompose(dated -> {
+          long requestedAt = System.nanoTime();
+          return new WorkspaceClient(channel)
+              .members(target.path(), target.start(), target.snapshot().orElse(null))
+              .thenCompose(members ->
+                  start(component, solver, target.at(members.retained().snapshot()))
+                      .thenApply(started ->
+                          new BoundStart(
+                              started,
+                              new Binding(
+                                  target.path(),
+                                  members.element().name(),
+                                  members.solved().keySet()),
+                              requestedAt)));
+        });
   }
 
   /// The result of a job, once it has ended.

@@ -263,6 +263,7 @@ class ExtensionJobsTest {
     String snapshot = "de".repeat(32);
     var target = new LanguageServer.ElementKey("design.ae", 12, 7, snapshot);
     var binding = new AtomicReference<>(target);
+    var dated = new AtomicInteger();
     var service =
         (LanguageServer)
             java.lang.reflect.Proxy.newProxyInstance(
@@ -278,6 +279,10 @@ class ExtensionJobsTest {
                         yield java.util.Optional.ofNullable(binding.get());
                       }
                       case "request", "subscribe" -> protocolCall(owner, method, args);
+                      case "dateDesigns" -> {
+                        dated.incrementAndGet();
+                        yield CompletableFuture.completedFuture(null);
+                      }
                       default -> throw new AssertionError(method);
                     });
     ui(() -> {
@@ -308,6 +313,8 @@ class ExtensionJobsTest {
     binding.set(target);
     start(request);
     var call = listed();
+    // The solve that reached the engine had the site's design files dated first.
+    assertEquals(1, dated.get());
     assertEquals(
         Map.of(
             "path",
@@ -473,6 +480,7 @@ class ExtensionJobsTest {
                   case "retainedTarget" -> java.util.Optional.ofNullable(target);
                   case "elements" -> List.copyOf(elements);
                   case "request", "subscribe" -> protocolCall(owner, method, args);
+                  case "dateDesigns" -> CompletableFuture.completedFuture(null);
                   default -> throw new AssertionError(method);
                 });
   }
@@ -628,6 +636,7 @@ class ExtensionJobsTest {
                               ? java.util.Optional.empty()
                               : java.util.Optional.of(checked.get());
                       case "request", "subscribe" -> protocolCall(owner, method, args);
+                      case "dateDesigns" -> CompletableFuture.completedFuture(null);
                       default -> throw new AssertionError(method);
                     });
     ui(() -> {
@@ -704,6 +713,7 @@ class ExtensionJobsTest {
                               : java.util.Optional.of(
                                   new LanguageServer.ElementKey("pad.ae", 3, 0, snapshot.get()));
                       case "request", "subscribe" -> protocolCall(owner, method, args);
+                      case "dateDesigns" -> CompletableFuture.completedFuture(null);
                       default -> throw new AssertionError(method);
                     });
     ui(() -> {

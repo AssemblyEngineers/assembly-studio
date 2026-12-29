@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import org.assemblyengine.studio.lsp.SavedDocumentWrites;
 import org.assemblyengine.studio.lsp.SiteWatcher;
 
 /// Coalesces site file events and command completions into UI refreshes without an engine session.
@@ -190,15 +191,17 @@ public final class ArtifactWatcher implements AutoCloseable {
     long observed = System.nanoTime();
     var dates =
         paths.stream()
-            .filter(path -> path.startsWith(root) && designFile(root.relativize(path)))
+            .filter(path ->
+                path.startsWith(root) && SavedDocumentWrites.designFile(root.relativize(path)))
             .map(writtenAt)
             .toList();
     // A folder moved away and back leaves each file's stamp as it was, and what stood there in
     // between is reported under the other folder's name. So one design file without a date ends
     // them all.
     if (dates.stream().anyMatch(OptionalLong::isEmpty)) endDates.run();
-    // A notice can come long after its write. A file Studio wrote and nothing has touched since
-    // changed no later than that write. The latest change among the design files counts.
+    // A notice can come long after its write. A file nothing has touched since it was dated, as
+    // Studio wrote it or as a run started, changed no later than that. The latest change among the
+    // design files counts.
     var changed =
         dates.stream()
             .mapToLong(date -> date.orElse(observed))
@@ -250,16 +253,5 @@ public final class ArtifactWatcher implements AutoCloseable {
           } catch (IOException ignored) {
           }
         });
-  }
-
-  /// Whether a changed path is one the engine reads as part of the design: a design file or a kit
-  /// file. One under any folder whose name starts with a dot is neither: the agent's runtime writes
-  /// under `.claude`, and such a file there marked an open review as needing another check.
-  static boolean designFile(Path relative) {
-    var name = relative.toString();
-    if (!name.endsWith(".ae") && !name.endsWith(".aekit")) return false;
-    for (int i = 0; i < relative.getNameCount() - 1; i++)
-      if (relative.getName(i).toString().startsWith(".")) return false;
-    return true;
   }
 }
