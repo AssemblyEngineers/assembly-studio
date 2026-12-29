@@ -338,12 +338,22 @@ class MutationEvidenceTest {
 
   @Test
   void stagedAllLeftReceiptMatchesZeroRequestedCells() throws Exception {
+    checkStagedAllLeft(false);
+  }
+
+  @Test
+  void stagedRollbackWithRunningWaterReferenceMatchesOutcome() throws Exception {
+    checkStagedAllLeft(true);
+  }
+
+  private void checkStagedAllLeft(boolean runningWater) throws Exception {
     Path site = temp.toRealPath().resolve("site");
     var mode = MutationReview.Mode.ROLLBACK_STAGED;
     stagedFiles(site, "applied-staged", "merged-staged");
     var review = stagedReview(site, mode, ORIGINAL);
     Files.delete(site.resolve("index/minecraft/overworld/r.0.0/c.0.0.own"));
     stagedFiles(site, "staged-rolled-back", "unmerged-staged-all");
+    if (runningWater) nameOriginalTransaction(site);
     String left = "[{\"at\":[3,0,1],\"cause\":\"unit\"},{\"at\":[3,1,1],\"cause\":\"changed\"}]";
     leaveEntireStage(site.resolve("receipts/r-000000000004"), left);
 
@@ -369,6 +379,28 @@ class MutationEvidenceTest {
     assertEquals(
         MutationEvidence.Status.MISMATCH,
         MutationEvidence.inspect(review, reported(nonzero, mode, ORIGINAL)).status());
+  }
+
+  private static void nameOriginalTransaction(Path site) throws Exception {
+    Path original = site.resolve("receipts/r-000000000002/receipt.json");
+    var applied = new TreeMap<>(Json.object(Json.read(original)));
+    applied.put("running_water", List.of(0L));
+    Files.writeString(original, Json.encode(applied));
+    var transaction = Json.object(applied.get("result"));
+    Path directory = site.resolve("receipts/r-000000000003");
+    Path requestFile = directory.resolve("request.json");
+    var request = Json.object(Json.read(requestFile));
+    var unit = Json.array(Json.array(request.get("units")).getFirst());
+    var cell = new TreeMap<>(Json.object(unit.getFirst()));
+    cell.put("running_water_of", transaction.get("id"));
+    unit.set(0, cell);
+    Files.writeString(requestFile, Json.encode(request));
+    Path receipt = directory.resolve("receipt.json");
+    Files.writeString(
+        receipt,
+        Files.readString(receipt)
+            .replace(
+                (String) Json.object(Json.read(receipt)).get("request"), fingerprint(requestFile)));
   }
 
   private static void leaveEntireStage(Path directory, String left) throws Exception {

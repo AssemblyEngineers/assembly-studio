@@ -2,7 +2,6 @@ package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -151,14 +150,17 @@ record ReceiptStoreEntry(
       int units,
       long cellCount,
       Set<Object> overThemselves,
+      String originalTransaction,
       BitSet runningWater,
       int[] rollbackOrder) {
     private static Request read(
         RecordReader.Header header, Path file, RecordLimits limits, RecordedCells kept)
         throws IOException, Failure {
       Map<?, ?> receipt = header.members();
+      String original = header.originalTransaction();
       var json =
-          readRequest(file, limits, kept, (String) receipt.get("request"), header.runningWater());
+          readRequest(
+              file, limits, kept, (String) receipt.get("request"), original, header.runningWater());
       String key = receipt.get("plan_id") + ":" + receipt.get("receipt_id");
       if (!key.equals(json.key())) throw malformed("Request identity mismatch");
       if (!ReceiptSchema.rollbackOrderMatchesUnits(header.rollbackOrder(), json.units()))
@@ -174,6 +176,7 @@ record ReceiptStoreEntry(
           json.units(),
           json.cells(),
           json.overThemselves(),
+          original,
           header.runningWater(),
           header.rollbackOrder());
     }
@@ -184,12 +187,17 @@ record ReceiptStoreEntry(
         RecordLimits limits,
         RecordReader.Cells cells,
         String fingerprint,
+        String original,
         BitSet runningWater)
         throws IOException, Failure {
       try {
         var request =
             RecordReader.request(
-                file, limits, cells == null ? RecordReader.Cells.NONE : cells, runningWater);
+                file,
+                limits,
+                cells == null ? RecordReader.Cells.NONE : cells,
+                original,
+                runningWater);
         if (!request.fingerprint().equals(fingerprint))
           throw malformed("Request fingerprint mismatch");
         return request;
@@ -211,8 +219,7 @@ record ReceiptStoreEntry(
     private static void checkResult(
         Map<?, ?> result, String key, long cellCount, String fingerprint) throws Failure {
       if (!key.equals(result.get("key"))
-          || !("tx-" + ArtifactSha256.hexDigest(key.getBytes(StandardCharsets.UTF_8)))
-              .equals(result.get("id"))
+          || !RecordReader.transactionId(key).equals(result.get("id"))
           || !Long.valueOf(cellCount).equals(result.get("cells"))
           || (result.containsKey("request") && !fingerprint.equals(result.get("request"))))
         throw malformed("Receipt result mismatch");
@@ -221,7 +228,7 @@ record ReceiptStoreEntry(
     /// Reads the file again, refusing one that is no longer what was checked.
     void cells(RecordReader.Cells cells) throws IOException, Failure {
       try {
-        readRequest(file, limits, cells, fingerprint, runningWater);
+        readRequest(file, limits, cells, fingerprint, originalTransaction, runningWater);
       } catch (IOException failure) {
         throw unreadable(file.getParent().getFileName().toString(), "request.json", failure);
       }

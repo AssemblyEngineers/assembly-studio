@@ -16,9 +16,11 @@ final class RecordedCells implements RecordReader.Cells {
   private int size;
   private int units;
   private long bytes;
+  private boolean referencesOriginal;
 
   @Override
   public void cell(Map<?, ?> cell) {
+    referencesOriginal |= cell.containsKey("running_water_of");
     if (3 * size == positions.length) {
       positions = Arrays.copyOf(positions, 6 * size);
       blocks = Arrays.copyOf(blocks, 4 * size);
@@ -98,9 +100,11 @@ final class RecordedCells implements RecordReader.Cells {
           || !blocks[2 * from].equals(rollback.blocks[2 * to + 1])) return false;
       var expect = rollback.blocks[2 * to];
       if (blocks[2 * from + 1].equals(expect)) continue;
-      // A rollback can record the observed water at a marked air write.
-      if (!runningWater.get(from) || !ReceiptRequestSchema.runningWater((Map<?, ?>) expect))
-        return false;
+      // Older rollbacks can record the observed water at a marked air write. A request
+      // naming the original transaction must use its exact writes throughout.
+      if (rollback.referencesOriginal
+          || !runningWater.get(from)
+          || !ReceiptRequestSchema.runningWater((Map<?, ?>) expect)) return false;
     }
     return true;
   }

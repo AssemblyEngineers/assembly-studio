@@ -48,17 +48,29 @@ final class ReceiptRequestSchema {
     for (Object unit : units) {
       List<?> cells = list(unit);
       require(!cells.isEmpty() && cells.size() <= MAX_UNIT_CELLS);
-      for (Object cell : cells) cell(map(cell));
+      for (Object cell : cells) cell(map(cell), null);
     }
   }
 
-  static void cell(Map<?, ?> cell) {
-    object(cell, Set.of("at", "expect", "write"), Set.of("at", "expect", "write"));
+  static void cell(Map<?, ?> cell, String original) {
+    object(
+        cell, Set.of("at", "expect", "write"), Set.of("at", "expect", "write", "running_water_of"));
     List<?> position = list(cell.get("at"));
     require(position.size() == 3);
     for (Object coordinate : position) require(coordinate instanceof Long);
-    content(map(cell.get("expect")));
+    var expect = map(cell.get("expect"));
+    content(expect);
     content(map(cell.get("write")));
+    if (cell.containsKey("running_water_of")) {
+      require(original != null && original.equals(cell.get("running_water_of")));
+      require(airOrRunningWater(expect));
+    }
+  }
+
+  private static boolean airOrRunningWater(Map<?, ?> expect) {
+    if ("minecraft:air".equals(expect.get("block")))
+      return !expect.containsKey("payload") && map(expect.get("properties")).isEmpty();
+    return runningWater(expect);
   }
 
   static boolean runningWater(Map<?, ?> expect) {

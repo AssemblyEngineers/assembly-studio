@@ -2,14 +2,10 @@ package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -292,7 +288,11 @@ public final class ReceiptInspection {
       return checkRequest(
           header,
           RecordReader.request(
-              requestFile, limits, RecordReader.Cells.NONE, header.runningWater()));
+              requestFile,
+              limits,
+              RecordReader.Cells.NONE,
+              header.originalTransaction(),
+              header.runningWater()));
     } catch (ArtifactJson.LimitException past) {
       if (RecordReader.changed(past, requestFile, receipt.get("request"), limits))
         return Read.refused(mismatch());
@@ -317,7 +317,7 @@ public final class ReceiptInspection {
     if (!(receipt.get("result") instanceof Map<?, ?> answer))
       return new Read(readable(header, null), header, request);
     if (!key.equals(answer.get("key"))
-        || !("tx-" + digest(key)).equals(answer.get("id"))
+        || !RecordReader.transactionId(key).equals(answer.get("id"))
         || !Long.valueOf(request.cells()).equals(answer.get("cells"))
         || (answer.containsKey("request") && !receipt.get("request").equals(answer.get("request"))))
       return Read.refused(result(Status.MALFORMED, "Receipt result does not match its request"));
@@ -347,16 +347,6 @@ public final class ReceiptInspection {
         Status.UNVERIFIED,
         "Receipt and request read. They do not prove the receipt store is complete or what changed in the world.",
         receipt);
-  }
-
-  private static String digest(String text) {
-    try {
-      return HexFormat.of()
-          .formatHex(
-              MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is unavailable", e);
-    }
   }
 
   private static Result result(Status status, String reason) {

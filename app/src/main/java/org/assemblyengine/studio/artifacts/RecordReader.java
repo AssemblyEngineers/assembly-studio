@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -45,7 +46,17 @@ final class RecordReader {
       RollbackLeft left,
       int[] rollbackOrder,
       BitSet runningWater,
-      String fingerprint) {}
+      String fingerprint) {
+    /// The store also checks that this names an earlier completed Apply and reverses its cells.
+    String originalTransaction() {
+      if (!"rollback".equals(members.get("kind"))) return null;
+      return transactionId(members.get("plan_id") + ":" + members.get("rolls_back"));
+    }
+  }
+
+  static String transactionId(String key) {
+    return "tx-" + ArtifactSha256.hexDigest(key.getBytes(StandardCharsets.UTF_8));
+  }
 
   /// What `request.json` says of its cells, without the cells.
   ///
@@ -89,16 +100,17 @@ final class RecordReader {
   }
 
   static Request request(Path file, RecordLimits limits, Cells cells) throws IOException {
-    return request(file, limits, cells, new BitSet());
+    return request(file, limits, cells, null, new BitSet());
   }
 
-  static Request request(Path file, RecordLimits limits, Cells cells, BitSet runningWater)
+  static Request request(
+      Path file, RecordLimits limits, Cells cells, String original, BitSet runningWater)
       throws IOException {
     var digest = sha256();
     try (var input = open(file, "request.json", limits.requestBytes())) {
       var stream = stream(input, digest, "request.json", limits.requestBytes(), limits);
       requireObject(stream, "Receipt request must be an object");
-      var request = new RequestRead(stream, limits, cells, runningWater);
+      var request = new RequestRead(stream, limits, cells, original, runningWater);
       stream.object(request::member);
       stream.end();
       ReceiptRequestSchema.validate(request.members);
@@ -254,6 +266,7 @@ final class RecordReader {
     private final PlanJsonStream stream;
     private final RecordLimits limits;
     private final Cells sink;
+    private final String original;
     private final BitSet runningWater;
     final Map<String, Object> members = new LinkedHashMap<>();
     final Set<Object> overThemselves = new HashSet<>();
@@ -261,10 +274,16 @@ final class RecordReader {
     long cells;
     long clears;
 
-    RequestRead(PlanJsonStream stream, RecordLimits limits, Cells sink, BitSet runningWater) {
+    RequestRead(
+        PlanJsonStream stream,
+        RecordLimits limits,
+        Cells sink,
+        String original,
+        BitSet runningWater) {
       this.stream = stream;
       this.limits = limits;
       this.sink = sink;
+      this.original = original;
       this.runningWater = runningWater;
     }
 
@@ -290,7 +309,7 @@ final class RecordReader {
             "request.json has more than %,d cells, the most Studio reads.", limits.cells());
       if (!(value(stream, "request") instanceof Map<?, ?> cell))
         throw new Malformed("Invalid receipt request");
-      ReceiptRequestSchema.cell(cell);
+      ReceiptRequestSchema.cell(cell, original);
       var written = ((Map<?, ?>) cell.get("write")).get("block");
       if ("minecraft:air".equals(written)) clears++;
       else if (runningWater.get((int) cells - 1))

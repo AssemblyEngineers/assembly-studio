@@ -67,7 +67,7 @@ class ReceiptRollbackEvidenceTest {
   private final Map<String, Object> masks = new HashMap<>();
 
   @Test
-  void readsMarkedAirWritesOnBothReceipts() throws IOException {
+  void readsInverseAirAndFlowingWaterAlongsideOrdinaryCells() throws IOException {
     var flowing = content("water", Map.of("level", "15"));
     save(
         APPLY,
@@ -83,8 +83,8 @@ class ReceiptRollbackEvidenceTest {
         List.of(
             List.of(
                 cell(WATER, WATER_BLOCK, AIR),
-                cell(SAND, flowing, SAND_BLOCK),
-                cell(BANK, AIR, BANK_BLOCK))));
+                inverse(SAND, flowing, SAND_BLOCK),
+                inverse(BANK, AIR, BANK_BLOCK))));
     assertEquals(
         ReceiptInspection.Status.UNVERIFIED, ReceiptInspection.inspect(site(), ROLLBACK).status());
     assertRecorded();
@@ -127,7 +127,7 @@ class ReceiptRollbackEvidenceTest {
   }
 
   @Test
-  void onlyMarkedWritesCanSubstituteFlowingWater() throws IOException {
+  void onlyLegacyRollbacksCanSubstituteFlowingWaterAtMarkedWrites() throws IOException {
     var units = List.of(List.of(cell(BANK, BANK_BLOCK, AIR), cell(SAND, SAND_BLOCK, AIR)));
     var water = cell(SAND, content("water", Map.of("level", "1")), SAND_BLOCK);
     var cells = List.of(List.of(water, cell(BANK, AIR, BANK_BLOCK)));
@@ -135,14 +135,74 @@ class ReceiptRollbackEvidenceTest {
     saveRollback(Map.of(), cells);
     assertRecorded();
 
+    saveRollback(Map.of(), List.of(List.of(water, inverse(BANK, AIR, BANK_BLOCK))));
+    assertMalformed("Invalid rollback request");
+    saveRollback(Map.of(), cells);
     save(APPLY, "apply", Map.of("running_water", List.of(0L)), units);
     assertMalformed("Invalid rollback request");
+  }
+
+  @Test
+  void refusesInverseReferencesOnAppliesOrToAnotherTransaction() throws IOException {
+    var inverse = inverse(BANK, AIR, BANK_BLOCK);
+    save(APPLY, "apply", Map.of(), List.of(List.of(inverse)));
+    assertMalformedRequest(APPLY);
+
+    save(APPLY, "apply", Map.of(), List.of(List.of(cell(BANK, BANK_BLOCK, AIR))));
+    for (Object wrong : List.of("tx-" + "a".repeat(64), "bad", 1L)) {
+      inverse.put("running_water_of", wrong);
+      saveRollback(Map.of(), List.of(List.of(inverse)));
+      assertMalformedRequest(ROLLBACK);
+    }
+  }
+
+  @Test
+  void refusesIneligibleOrSubstitutedInverseExpectations() throws IOException {
+    for (var expect :
+        List.of(
+            WATER_BLOCK,
+            BANK_BLOCK,
+            content("water", Map.of("level", "16")),
+            content("water", Map.of("level", "01")),
+            content("water", Map.of("level", "1", "extra", "true")),
+            content("air", Map.of("extra", "true")),
+            Map.<String, Object>of(
+                "block", "minecraft:air", "properties", Map.of(), "payload", "AAAA"))) {
+      save(APPLY, "apply", Map.of(), List.of(List.of(cell(BANK, BANK_BLOCK, expect))));
+      saveRollback(Map.of(), List.of(List.of(inverse(BANK, expect, BANK_BLOCK))));
+      assertMalformedRequest(ROLLBACK);
+    }
+    save(APPLY, "apply", Map.of(), List.of(List.of(cell(BANK, BANK_BLOCK, AIR))));
+    saveRollback(
+        Map.of(),
+        List.of(List.of(inverse(BANK, content("water", Map.of("level", "1")), BANK_BLOCK))));
+    assertMalformed("Invalid rollback request");
+  }
+
+  @Test
+  void keepsUnknownInverseCellMembersUnsupported() throws IOException {
+    save(APPLY, "apply", Map.of(), List.of(List.of(cell(BANK, BANK_BLOCK, AIR))));
+    var inverse = inverse(BANK, AIR, BANK_BLOCK);
+    inverse.put("extra", true);
+    saveRollback(Map.of(), List.of(List.of(inverse)));
+    assertEquals(
+        ReceiptInspection.Status.UNSUPPORTED, ReceiptInspection.inspect(site(), ROLLBACK).status());
+    assertEquals(Status.UNSUPPORTED, ReceiptStoreInspection.inspect(site()).status());
   }
 
   private void assertMalformedRequest(String id) throws IOException {
     assertEquals(
         ReceiptInspection.Status.MALFORMED, ReceiptInspection.inspect(site(), id).status());
     assertEquals(Status.MALFORMED, ReceiptStoreInspection.inspect(site()).status());
+  }
+
+  private static Map<String, Object> inverse(
+      List<Long> at, Map<String, Object> expect, Map<String, Object> write) {
+    var inverse = new HashMap<>(cell(at, expect, write));
+    inverse.put(
+        "running_water_of",
+        "tx-" + ArtifactSha256.hexDigest((PLAN + ":" + APPLY).getBytes(StandardCharsets.UTF_8)));
+    return inverse;
   }
 
   @Test
