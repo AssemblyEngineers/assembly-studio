@@ -14,7 +14,7 @@ final class RefusalReason {
   /// The tool's reason for the failure, or `general` when it gave none that keeps the contract.
   static String or(Throwable failure, String general) {
     if (failure instanceof ServeError.Rejected refusal
-        && refusal.getMessage().equals("Input refused")) {
+        && "Input refused".equals(refusal.getMessage())) {
       return refusal
           .detail("text")
           .filter(RefusalReason::keepsContract)

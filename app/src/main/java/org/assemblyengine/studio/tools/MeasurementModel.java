@@ -5,6 +5,7 @@ import java.util.Objects;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.ui.kit.NumberField;
+import org.jspecify.annotations.Nullable;
 
 /// One value drives both the cursor measurement and the drawing prompt field.
 public final class MeasurementModel {
@@ -24,8 +25,8 @@ public final class MeasurementModel {
       Dimension dimension,
       String label,
       long value,
-      String typedText,
-      String error) {
+      @Nullable String typedText,
+      @Nullable String error) {
     public String displayValue() {
       return typedText == null ? Long.toString(value) : typedText;
     }
@@ -44,15 +45,15 @@ public final class MeasurementModel {
   private final ToolSession session;
   private final Runnable changed;
   private State state = new State(false, Dimension.NONE, "", 0, null, null);
-  private ToolSession.HostDraft draft;
-  private ToolClient.ToolInfo tool;
-  private Point pointer;
-  private Point first;
+  private ToolSession.@Nullable HostDraft draft;
+  private ToolClient.@Nullable ToolInfo tool;
+  private @Nullable Point pointer;
+  private @Nullable Point first;
   private int step;
   private long width = 1;
   private long length = 1;
-  private String typedText;
-  private String error;
+  private @Nullable String typedText;
+  private @Nullable String error;
   private boolean active;
 
   public MeasurementModel(ToolSession session, Runnable changed) {
@@ -69,7 +70,7 @@ public final class MeasurementModel {
   }
 
   /// A typed value belongs to the input until Enter applies it to the drawing.
-  public String finishRefusal() {
+  public @Nullable String finishRefusal() {
     if (typedText == null) return null;
     long value;
     try {
@@ -81,7 +82,7 @@ public final class MeasurementModel {
     return reason == null ? "Press Enter to accept the typed measurement." : reason;
   }
 
-  public void refresh(Point cursor) {
+  public void refresh(@Nullable Point cursor) {
     pointer = cursor;
     var placement = session.placement();
     if (!(placement instanceof ToolClient.Box)) {
@@ -113,11 +114,11 @@ public final class MeasurementModel {
     switch (step) {
       case 1 -> {
         if (points.size() == 1 && pointer != null && typedText == null)
-          width = blocks(first.x(), pointer.x());
+          width = blocks(points.getFirst().x(), pointer.x());
       }
       case 2 -> refreshLength(points);
       case 3 -> {
-        if (points.size() > 1) readPlacedFootprint(points.getLast());
+        if (points.size() > 1) readPlacedFootprint(points);
       }
       default -> {}
     }
@@ -125,25 +126,28 @@ public final class MeasurementModel {
 
   private void refreshLength(List<Point> points) {
     if (pointer == null || typedText != null) return;
-    length = blocks(first.z(), pointer.z());
+    var start = points.getFirst();
+    length = blocks(start.z(), pointer.z());
     error = session.boxDimensionsError(width, length);
     // Only a complete footprint can follow the cursor in the draft during length entry.
     if (error == null
         && points.size() == 2
-        && (resizes(points.getLast()) || session.refusesHeight()))
+        && (resizes(start, points.getLast()) || session.refusesHeight()))
       session.setBoxDimensions(width, length);
   }
 
   // The session's own changes refresh this too, as when a save starts or is refused. Asking then
   // for the box that is already drawn would be refused, or would clear why it wasn't saved. A
   // height that the pointer passed on its way is cleared by asking, since it isn't set here.
-  private boolean resizes(Point corner) {
-    return corner.x() != first.x() + width - 1 || corner.z() != first.z() + length - 1;
+  private boolean resizes(Point start, Point corner) {
+    return corner.x() != start.x() + width - 1 || corner.z() != start.z() + length - 1;
   }
 
-  private void readPlacedFootprint(Point last) {
-    width = blocks(first.x(), last.x());
-    length = blocks(first.z(), last.z());
+  private void readPlacedFootprint(List<Point> points) {
+    var start = points.getFirst();
+    var last = points.getLast();
+    width = blocks(start.x(), last.x());
+    length = blocks(start.z(), last.z());
   }
 
   public void typedText(String text) {
@@ -173,7 +177,7 @@ public final class MeasurementModel {
     }
   }
 
-  private String measurementError(long value) {
+  private @Nullable String measurementError(long value) {
     return switch (dimension()) {
       case WIDTH -> session.boxDimensionsError(value, currentLength());
       case LENGTH -> session.boxDimensionsError(width, value);
@@ -183,7 +187,7 @@ public final class MeasurementModel {
     };
   }
 
-  private String heightMeasurementError(long height) {
+  private @Nullable String heightMeasurementError(long height) {
     if (height < 1) return POSITIVE_HEIGHT;
     try {
       return session.typedHeightError(heightTop(height));
@@ -193,7 +197,12 @@ public final class MeasurementModel {
   }
 
   private long heightTop(long height) {
-    return Math.addExact(Math.min(first.y(), session.drawing().getLast().y()), height - 1);
+    return Math.addExact(Math.min(corner().y(), session.drawing().getLast().y()), height - 1);
+  }
+
+  /// The first corner is kept for as long as a step past the first is under way.
+  private Point corner() {
+    return Objects.requireNonNull(first);
   }
 
   public boolean backspace() {
@@ -269,7 +278,7 @@ public final class MeasurementModel {
     var points = session.drawing();
     if (points.size() > 1) {
       first = points.getFirst();
-      readPlacedFootprint(points.getLast());
+      readPlacedFootprint(points);
       step = 3;
       typedText = null;
       error = null;
@@ -297,7 +306,7 @@ public final class MeasurementModel {
       typedText = Long.toString(next);
       long top;
       try {
-        top = Math.addExact(Math.min(first.y(), session.drawing().getLast().y()), next - 1);
+        top = Math.addExact(Math.min(corner().y(), session.drawing().getLast().y()), next - 1);
       } catch (ArithmeticException overflow) {
         error = "Height is outside the coordinate range.";
         publish();
@@ -324,7 +333,7 @@ public final class MeasurementModel {
   private void acceptFinal(long value, Runnable finish) {
     typedText = null;
     if (dimension() == Dimension.LEVEL) {
-      session.addCell(new Point(first.x(), value, first.z()));
+      session.addCell(new Point(corner().x(), value, corner().z()));
     } else {
       session.setHeight(heightTop(value), true);
     }
@@ -343,7 +352,7 @@ public final class MeasurementModel {
     first = points.isEmpty() ? null : points.getFirst();
     step = points.isEmpty() ? 0 : points.size() > 1 ? 3 : 1;
     width = length = 1;
-    if (step == 3) readPlacedFootprint(points.getLast());
+    if (step == 3) readPlacedFootprint(points);
     typedText = null;
     error = null;
   }
@@ -385,10 +394,12 @@ public final class MeasurementModel {
 
   private long currentLevel() {
     try {
-      return Long.parseLong(session.footprintLevelText());
+      var text = session.footprintLevelText();
+      if (text != null) return Long.parseLong(text);
     } catch (RuntimeException missing) {
-      return pointer == null ? 0 : pointer.y();
+      // The pointer's height stands in, as when there is no level yet.
     }
+    return pointer == null ? 0 : pointer.y();
   }
 
   private void publish() {

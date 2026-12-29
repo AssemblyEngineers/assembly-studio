@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.serve.ToolClient;
+import org.jspecify.annotations.Nullable;
 
 /// The steps of pointing at a range's stations in the view: the element first, where the tool asks
 /// for one, then the two ends of the span on the line the session gives for the range.
@@ -37,9 +38,9 @@ public final class StationGesture {
   // The ranges that had a line when the session last changed. A line that appears starts the
   // gesture, and one that stayed does not start it again after the builder stepped out of it.
   private final Set<String> offered = new HashSet<>();
-  private String id;
+  private @Nullable String id;
   private Phase phase = Phase.IDLE;
-  private ToolClient.RangeLine line;
+  private ToolClient.@Nullable RangeLine line;
   // What the range held when pointing at it began.
   private Optional<ToolClient.RangeValue> valued = Optional.empty();
   private OptionalLong from = OptionalLong.empty();
@@ -158,9 +159,10 @@ public final class StationGesture {
       typed();
       return;
     }
-    var next = session.rangeLine(line.range()).orElse(null);
+    var range = held().range();
+    var next = session.rangeLine(range).orElse(null);
     // Stations typed while pointing are the answer, so the pointing is over.
-    if (next == null || !value(line.range()).equals(valued)) {
+    if (next == null || !value(range).equals(valued)) {
       stop();
       return;
     }
@@ -175,13 +177,20 @@ public final class StationGesture {
   // A tool with handles keeps the arrow keys for them until a pick or the command asks for
   // stations.
   private void startOnNewLine() {
-    if (session.needsDrawing() || !session.tool().handles().isEmpty()) return;
+    // A session is open here, so its tool is known.
+    if (session.needsDrawing() || !Objects.requireNonNull(session.tool()).handles().isEmpty())
+      return;
     beginFirst(range -> wanted(range) && !offered.contains(range.name()));
   }
 
   private boolean beginFirst(Predicate<ToolClient.RangeState> wanted) {
     for (var range : session.ranges()) if (wanted.test(range) && begin(range.name())) return true;
     return false;
+  }
+
+  /// A line is held from the first station until the tool answers.
+  private ToolClient.RangeLine held() {
+    return Objects.requireNonNull(line);
   }
 
   private boolean begin(String range) {
@@ -221,7 +230,7 @@ public final class StationGesture {
 
   /// Takes the answer of a click that is still reading which element is there. It counts only while
   /// the step it was made for is still on show: not after another step, session or pick editor.
-  public Consumer<String> elementClick() {
+  public Consumer<@Nullable String> elementClick() {
     int asked = step;
     return element -> {
       if (element != null && step == asked) choose(element);
@@ -236,11 +245,13 @@ public final class StationGesture {
   /// Picks the element clicked in the view, as the tool's only pick.
   public void choose(String element) {
     if (phase != Phase.ELEMENT || session.busy() || !allows.test("tools.pick")) return;
-    session.pick(session.tool().picks().getFirst().name(), List.of(element), this::picked);
+    // The element step is shown only while its tool is open.
+    var pick = Objects.requireNonNull(session.tool()).picks().getFirst();
+    session.pick(pick.name(), List.of(element), this::picked);
   }
 
   /// Why stations can't be pointed at on a line now, or null.
-  public String startRefusal() {
+  public @Nullable String startRefusal() {
     if (session.session() == null) return "No tool session is open.";
     if (session.needsDrawing())
       return session.takesEitherForm() && session.drawing().isEmpty()
@@ -271,10 +282,11 @@ public final class StationGesture {
   /// Moves the station under the keys by `by`. The first press puts it where the span begins.
   public void nudge(long by) {
     if (!pointing()) return;
-    long next = from.orElse(line.start());
+    var span = held();
+    long next = from.orElse(span.start());
     if (at.isPresent()) {
       long now = at.getAsLong();
-      next = now + Math.clamp(by, line.start() - now, line.end() - now);
+      next = now + Math.clamp(by, span.start() - now, span.end() - now);
     }
     keyed = true;
     if (!at.equals(OptionalLong.of(next))) move(OptionalLong.of(next));
@@ -287,7 +299,7 @@ public final class StationGesture {
   }
 
   /// Why Return can't set a station now, or null.
-  public String setRefusal() {
+  public @Nullable String setRefusal() {
     if (!pointing()) return "Nothing is waiting for a station.";
     if (at.isEmpty()) return "Point at the line, or press an arrow key.";
     return session.unavailableReason("range");
@@ -315,7 +327,7 @@ public final class StationGesture {
     long first = from.getAsLong(), second = to.getAsLong();
     boolean sent =
         session.range(
-            line.range(),
+            held().range(),
             Long.toString(Math.min(first, second)),
             Long.toString(Math.max(first, second)),
             accepted -> answered(asked, accepted));
@@ -326,8 +338,8 @@ public final class StationGesture {
     }
   }
 
-  private void answered(String asked, boolean accepted) {
-    if (!asked.equals(session.session()) || phase != Phase.SENDING) return;
+  private void answered(@Nullable String asked, boolean accepted) {
+    if (!Objects.equals(asked, session.session()) || phase != Phase.SENDING) return;
     if (!accepted) {
       to = OptionalLong.empty();
       to(Phase.TO);
@@ -385,6 +397,7 @@ public final class StationGesture {
   /// Whether a click in the view can answer the tool's pick. In a tool that draws, it places a
   /// point.
   private boolean asksForElement() {
-    return pickLeadsToStations() && session.tool().gesture().isEmpty();
+    var tool = session.tool();
+    return tool != null && pickLeadsToStations() && tool.gesture().isEmpty();
   }
 }

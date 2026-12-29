@@ -13,6 +13,7 @@ import java.awt.Insets;
 import java.awt.Point;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.swing.AbstractAction;
@@ -32,6 +33,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.ui.kit.NumberField;
+import org.jspecify.annotations.Nullable;
 
 /// The instructions belong to the drawing, not to the workspace status line. Wrap them when the
 /// preview shares a narrow dock with the editor.
@@ -57,7 +59,7 @@ public final class DrawingPrompt extends StudioPanel {
   private final JButton nextStep = Buttons.secondary("", Buttons.Height.COMPACT);
   private final JButton details = Buttons.quiet("Details", Buttons.Height.COMPACT);
   private final JButton dismiss = Buttons.quiet("Dismiss", Buttons.Height.COMPACT);
-  private ToolSession.Notice externalNotice;
+  private ToolSession.@Nullable Notice externalNotice;
   private final JButton finish = Buttons.primary("", Buttons.Height.COMPACT);
   private final JButton back = Buttons.quiet("Back", Buttons.Height.COMPACT);
   private final JButton cancel = Buttons.quiet("Cancel", Buttons.Height.COMPACT);
@@ -81,15 +83,15 @@ public final class DrawingPrompt extends StudioPanel {
   private boolean compact;
   private boolean defaultLevel;
   private boolean drawing;
-  private Point drawingPointer;
-  private String workerResult;
+  private @Nullable Point drawingPointer;
+  private @Nullable String workerResult;
   private String workerGuidance = "";
-  private Function<String, String> refusal;
-  private String title;
+  private @Nullable Function<String, @Nullable String> refusal;
+  private @Nullable String title;
   private boolean standaloneLevelPick;
-  private JComponent pickEditor;
-  private StationGesture stations;
-  private JComponent coordinateField;
+  private @Nullable JComponent pickEditor;
+  private @Nullable StationGesture stations;
+  private @Nullable JComponent coordinateField;
   private MeasurementModel.State measurementState =
       new MeasurementModel.State(false, MeasurementModel.Dimension.NONE, "", 0, null, null);
   private Consumer<String> measurementEdit = text -> {};
@@ -243,10 +245,10 @@ public final class DrawingPrompt extends StudioPanel {
     return area;
   }
 
-  public void throughPointer(Point next) {
+  public void throughPointer(@Nullable Point next) {
     if (next != null && (!drawing || !super.contains(next.x, next.y) || contains(next.x, next.y)))
       next = null;
-    if (java.util.Objects.equals(drawingPointer, next)) return;
+    if (Objects.equals(drawingPointer, next)) return;
     drawingPointer = next;
     repaint();
   }
@@ -271,7 +273,7 @@ public final class DrawingPrompt extends StudioPanel {
     if (pickEditor == null) footer.add(field, BorderLayout.NORTH);
   }
 
-  public void picking(JComponent editor) {
+  public void picking(@Nullable JComponent editor) {
     if (pickEditor == editor) return;
     var previous = activeEditor();
     if (previous != null) footer.remove(previous);
@@ -280,7 +282,7 @@ public final class DrawingPrompt extends StudioPanel {
     if (current != null) footer.add(current, BorderLayout.NORTH);
   }
 
-  private JComponent activeEditor() {
+  private @Nullable JComponent activeEditor() {
     return pickEditor == null ? coordinateField : pickEditor;
   }
 
@@ -308,7 +310,7 @@ public final class DrawingPrompt extends StudioPanel {
   }
 
   public void commands(
-      Function<String, String> unavailable, java.util.function.Consumer<String> run) {
+      Function<String, @Nullable String> unavailable, java.util.function.Consumer<String> run) {
     refusal = unavailable;
     bind(finish, "tools.commit", run);
     bind(back, "tools.draw-remove", run);
@@ -364,7 +366,7 @@ public final class DrawingPrompt extends StudioPanel {
     });
   }
 
-  private static String unavailable(JButton button) {
+  private static @Nullable String unavailable(JButton button) {
     return button.getClientProperty("studio.unavailableReason") instanceof String reason
         ? reason
         : null;
@@ -388,7 +390,7 @@ public final class DrawingPrompt extends StudioPanel {
         && unavailable(finish) == null) finish.doClick(0);
   }
 
-  public String finishLabel() {
+  public @Nullable String finishLabel() {
     return isVisible() && buttons.isVisible() && finish.isVisible() && pickEditor == null
         ? finish.getText()
         : null;
@@ -429,7 +431,7 @@ public final class DrawingPrompt extends StudioPanel {
     buttonState(cancel, "tools.cancel", "Esc", session.unavailableReason("cancel"));
   }
 
-  private void finishButton(ToolSession session, String reason) {
+  private void finishButton(ToolSession session, @Nullable String reason) {
     String label = finishLabel(session);
     finish.setVisible(true);
     finish.putClientProperty("studio.fullLabel", label);
@@ -463,13 +465,13 @@ public final class DrawingPrompt extends StudioPanel {
     return label;
   }
 
-  private void showReason(JLabel label, String reason, String prefix) {
+  private void showReason(JLabel label, @Nullable String reason, String prefix) {
     label.setText(reason == null ? "" : prefix + reason);
     label.setToolTipText(reason);
     label.setVisible(reason != null);
   }
 
-  private void showReason(JTextArea area, String reason, String prefix) {
+  private void showReason(JTextArea area, @Nullable String reason, String prefix) {
     area.setText(reason == null ? "" : prefix + reason);
     area.setToolTipText(reason);
     area.setVisible(reason != null);
@@ -515,11 +517,11 @@ public final class DrawingPrompt extends StudioPanel {
     actions.add(buttons);
   }
 
-  private String unavailableReason(String id, String fallback) {
+  private @Nullable String unavailableReason(String id, @Nullable String fallback) {
     return refusal == null ? fallback : refusal.apply(id);
   }
 
-  private void buttonState(JButton button, String id, String key, String reason) {
+  private void buttonState(JButton button, String id, String key, @Nullable String reason) {
     button.setActionCommand(id);
     button.putClientProperty("studio.actionId", id);
     String unavailable = unavailableReason(id, reason);
@@ -535,7 +537,7 @@ public final class DrawingPrompt extends StudioPanel {
     button.getAccessibleContext().setAccessibleDescription(button.getToolTipText());
   }
 
-  public void pointerLevel(Long level) {
+  public void pointerLevel(@Nullable Long level) {
     if (!standaloneLevelPick) return;
     getAccessibleContext()
         .setAccessibleDescription(
@@ -544,16 +546,16 @@ public final class DrawingPrompt extends StudioPanel {
                 + (level == null ? ". Esc cancels." : ". Y " + level + ". Esc cancels."));
   }
 
-  public void externalNotice(ToolSession.Notice next) {
+  public void externalNotice(ToolSession.@Nullable Notice next) {
     externalNotice = next;
   }
 
-  private static String noticeLabel(ToolSession.Notice notice) {
+  private static @Nullable String noticeLabel(ToolSession.@Nullable Notice notice) {
     if (notice == null) return null;
     return notice.actionLabel() != null ? notice.actionLabel() : noticeLabel(notice.actionId());
   }
 
-  private static String noticeLabel(String action) {
+  private static @Nullable String noticeLabel(@Nullable String action) {
     return switch (action == null ? "" : action) {
       case "tools.retry-drawing", "tools.retry-list" -> "Retry";
       case "tools.coordinates" -> "Move tool point with coordinates…";
@@ -565,10 +567,11 @@ public final class DrawingPrompt extends StudioPanel {
     };
   }
 
-  private void noticeControls(ToolSession session, ToolSession.Notice notice) {
+  private void noticeControls(ToolSession session, ToolSession.@Nullable Notice notice) {
     String action = notice == null ? null : notice.actionId();
     String label = noticeLabel(notice);
-    String reason = label == null || refusal == null ? null : refusal.apply(action);
+    String reason =
+        label == null || action == null || refusal == null ? null : refusal.apply(action);
     nextStep.setVisible(label != null && reason == null);
     if (nextStep.isVisible()) {
       nextStep.setActionCommand(action);
@@ -673,7 +676,10 @@ public final class DrawingPrompt extends StudioPanel {
       return;
     }
     if (noticeOnly(session, notice, placement)) {
-      copy(notice.text(), dismiss.isVisible() ? "Esc dismisses the notice" : "", null);
+      copy(
+          Objects.requireNonNull(notice).text(),
+          dismiss.isVisible() ? "Esc dismisses the notice" : "",
+          null);
       return;
     }
     String title = name(session);
@@ -695,19 +701,21 @@ public final class DrawingPrompt extends StudioPanel {
 
   /// The drawing the prompt walks through. Without the need for one it reads as the prompt of a
   /// tool that takes no points.
-  private static ToolClient.Placement neededPlacement(ToolSession session) {
+  private static ToolClient.@Nullable Placement neededPlacement(ToolSession session) {
     return session.needsDrawing() ? session.placement() : null;
   }
 
   private static boolean noticeOnly(
-      ToolSession session, ToolSession.Notice notice, ToolClient.Placement placement) {
+      ToolSession session,
+      ToolSession.@Nullable Notice notice,
+      ToolClient.@Nullable Placement placement) {
     return notice != null && placement == null && session.tool() == null;
   }
 
   private boolean promptVisible(
       ToolSession session,
-      ToolSession.Notice notice,
-      ToolClient.Placement placement,
+      ToolSession.@Nullable Notice notice,
+      ToolClient.@Nullable Placement placement,
       boolean offerHeight) {
     return placement != null
         || session.tool() != null
@@ -720,15 +728,15 @@ public final class DrawingPrompt extends StudioPanel {
       ToolSession session,
       boolean appendingPoints,
       boolean side,
-      ToolSession.Notice notice,
-      ToolClient.Placement placement,
-      ToolSession.HostDraft draft,
+      ToolSession.@Nullable Notice notice,
+      ToolClient.@Nullable Placement placement,
+      ToolSession.@Nullable HostDraft draft,
       boolean pickLevel,
       String title) {
     int count = session.drawing().size();
     String next = sequenceInstruction(session, side, placement, draft, pickLevel, count);
     String hints = sequenceHints(session, placement, pickLevel, count);
-    if (appendingPoints) {
+    if (appendingPoints && draft != null && placement != null) {
       var existing = draft.ghost();
       if (count == 0 && !existing.isEmpty()) {
         var last = existing.getLast();
@@ -757,7 +765,7 @@ public final class DrawingPrompt extends StudioPanel {
     }
   }
 
-  private static boolean horizontalSequence(ToolSession.HostDraft draft) {
+  private static boolean horizontalSequence(ToolSession.@Nullable HostDraft draft) {
     return draft != null
         && draft.placement() instanceof ToolClient.Sequence
         && draft.footprint() != null;
@@ -779,7 +787,7 @@ public final class DrawingPrompt extends StudioPanel {
   }
 
   private String sequenceHints(
-      ToolSession session, ToolClient.Placement placement, boolean pickLevel, int count) {
+      ToolSession session, ToolClient.@Nullable Placement placement, boolean pickLevel, int count) {
     return pickLevel
         ? "Esc cancels"
         : placement == null
@@ -790,15 +798,17 @@ public final class DrawingPrompt extends StudioPanel {
   private String sequenceInstruction(
       ToolSession session,
       boolean side,
-      ToolClient.Placement placement,
-      ToolSession.HostDraft draft,
+      ToolClient.@Nullable Placement placement,
+      ToolSession.@Nullable HostDraft draft,
       boolean pickLevel,
       int count) {
     String next;
-    if (session.tool() == null && placement == null) next = session.drawingError();
-    else if (placement == null) next = session.message();
+    // Without a tool or a drawing, only an error brings the prompt up.
+    if (session.tool() == null && placement == null) {
+      next = Objects.requireNonNull(session.drawingError());
+    } else if (placement == null) next = session.message();
     else if (pickLevel) {
-      next = levelPickInstruction(session, side, draft);
+      next = levelPickInstruction(session, side, Objects.requireNonNull(draft));
     } else if (horizontalSequence(draft)) {
       next = horizontalSequenceInstruction(side, placement, count);
     } else if (count < placement.min()) {
@@ -832,7 +842,7 @@ public final class DrawingPrompt extends StudioPanel {
             side ? sidePickInstruction(draft.instructions()) : PICK_LEVEL);
   }
 
-  private void updatePickEditor(ToolSession session, ToolSession.Notice notice) {
+  private void updatePickEditor(ToolSession session, ToolSession.@Nullable Notice notice) {
     compact(false);
     setVisible(true);
     trailing.setVisible(false);
@@ -853,12 +863,12 @@ public final class DrawingPrompt extends StudioPanel {
   }
 
   /// The pick editor and station pointing each take the whole prompt while they run.
-  private boolean tookPrompt(ToolSession session, ToolSession.Notice notice) {
+  private boolean tookPrompt(ToolSession session, ToolSession.@Nullable Notice notice) {
     if (pickEditor != null) updatePickEditor(session, notice);
     else if (stations != null
         && stations.phase() != StationGesture.Phase.IDLE
         && session.tool() != null
-        && !session.needsDrawing()) updateStations(session, notice);
+        && !session.needsDrawing()) updateStations(session, stations, notice);
     else return false;
     return true;
   }
@@ -866,7 +876,8 @@ public final class DrawingPrompt extends StudioPanel {
   /// The steps of pointing at stations: the element where the tool asks for one, then From and To.
   /// Finish stays, since a tool need not be given every station. Back and Escape walk the steps in
   /// reverse, so neither Finish nor Cancel claims a key they use.
-  private void updateStations(ToolSession session, ToolSession.Notice notice) {
+  private void updateStations(
+      ToolSession session, StationGesture stations, ToolSession.@Nullable Notice notice) {
     var phase = stations.phase();
     compact(true);
     setVisible(true);
@@ -895,7 +906,10 @@ public final class DrawingPrompt extends StudioPanel {
           default -> step(total, total, "To station");
         };
     compactCopy(
-        heading, name(session), stationText(session), notice == null ? null : notice.text());
+        heading,
+        name(session),
+        stationText(session, stations),
+        notice == null ? null : notice.text());
     // Once the stations are numbers, Return and Escape mean Finish and Cancel again.
     if (phase == StationGesture.Phase.NUMBERS) return;
     // Return and Escape act on the steps, so the buttons must not claim them.
@@ -905,7 +919,7 @@ public final class DrawingPrompt extends StudioPanel {
   }
 
   /// The step in words, with the stations by number.
-  private String stationText(ToolSession session) {
+  private String stationText(ToolSession session, StationGesture stations) {
     var at = stations.at();
     var from = stations.from();
     String keys = "Click the line, or use the arrow keys and press Enter.";
@@ -917,7 +931,8 @@ public final class DrawingPrompt extends StudioPanel {
       case IDLE -> "";
       case ELEMENT ->
           "Click a "
-              + String.join(" or ", session.tool().picks().getFirst().kinds())
+              + String.join(
+                  " or ", Objects.requireNonNull(session.tool()).picks().getFirst().kinds())
               + " in the view, or select it in Site and use Pick elements.\nEsc cancels";
       case FROM ->
           join(
@@ -977,7 +992,7 @@ public final class DrawingPrompt extends StudioPanel {
         measurementHints().isEmpty()
             ? keyHints(
                 session.backReason() == null,
-                points.size() >= session.placement().max()
+                points.size() >= Objects.requireNonNull(session.placement()).max()
                     ? ""
                     : session.drawingFootprint() ? "Type X, Z" : "Type X, Y, Z")
             : measurementHints();
@@ -991,7 +1006,8 @@ public final class DrawingPrompt extends StudioPanel {
   private record BoxInstructions(String heading, String directions, String facts) {}
 
   private BoxInstructions redrawBoxInstructions(ToolSession session, boolean firstCorner) {
-    var draft = session.hostDraft();
+    // Only a host drawing is redrawn.
+    var draft = Objects.requireNonNull(session.hostDraft());
     String heading = step(firstCorner ? 1 : 2, 2, firstCorner ? "First corner" : "Opposite corner");
     String directions =
         session.drawing().size() == 2
@@ -1029,8 +1045,8 @@ public final class DrawingPrompt extends StudioPanel {
     return new BoxInstructions(heading, directions, "");
   }
 
-  private void updateBoxLevel(ToolSession session, boolean side, String failure) {
-    var level = session.footprintLevel().name().toLowerCase(Locale.ROOT);
+  private void updateBoxLevel(ToolSession session, boolean side, @Nullable String failure) {
+    var level = Objects.requireNonNull(session.footprintLevel()).name().toLowerCase(Locale.ROOT);
     String directions =
         side
             ? sidePickInstruction(level)
@@ -1044,7 +1060,7 @@ public final class DrawingPrompt extends StudioPanel {
     if (session.needsFootprintLevelPick()) showInstruction(directions);
   }
 
-  private void updateBoxHeight(ToolSession session, String failure) {
+  private void updateBoxHeight(ToolSession session, @Nullable String failure) {
     var points = session.drawing();
     var name = name(session);
     var title = session.heightOnly() ? name : step(3, 3, "Change height");
@@ -1099,7 +1115,7 @@ public final class DrawingPrompt extends StudioPanel {
     return Character.toUpperCase(name.charAt(0)) + name.substring(1);
   }
 
-  private void compactCopy(String title, String suffix, String hints, String failure) {
+  private void compactCopy(String title, String suffix, String hints, @Nullable String failure) {
     compact(true);
     int separator = title.indexOf(" · ");
     stage.setText(separator < 0 ? suffix : title.substring(0, separator));
@@ -1118,7 +1134,7 @@ public final class DrawingPrompt extends StudioPanel {
     instruction.setVisible(!text.isEmpty());
   }
 
-  private void copy(String instructions, String hints, String failure) {
+  private void copy(String instructions, String hints, @Nullable String failure) {
     if (!compact && !instructions.equals(step.getText())) step.setText(instructions);
     render(instructions, hints, failure);
   }
@@ -1137,7 +1153,7 @@ public final class DrawingPrompt extends StudioPanel {
     finishKey.setVisible(compact && finish.isVisible() && unavailable(finish) == null);
   }
 
-  private void render(String name, String guidance, String failure) {
+  private void render(String name, String guidance, @Nullable String failure) {
     var sentence = new StringBuilder();
     var keyHints = new StringBuilder();
     for (var line : guidance.split("\\n")) {

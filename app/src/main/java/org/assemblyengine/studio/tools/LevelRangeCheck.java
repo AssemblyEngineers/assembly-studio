@@ -5,6 +5,7 @@ import java.util.function.Consumer;
 import javax.swing.Timer;
 import org.assemblyengine.studio.api.Contributions.Footprint;
 import org.assemblyengine.studio.api.Contributions.ReachableLevels;
+import org.jspecify.annotations.Nullable;
 
 /// One drawing's active level query. The provider may return an answer immediately or warm a
 /// background calculation. A late answer can refine the next pick, but cannot repeat a submission.
@@ -13,7 +14,7 @@ final class LevelRangeCheck {
 
   private final Timer retry = new Timer(80, event -> poll());
   private final Consumer<Optional<ReachableLevels>> completed;
-  private Query current;
+  private @Nullable Query current;
   private long deadline;
   private boolean expired;
 
@@ -23,7 +24,7 @@ final class LevelRangeCheck {
     this.completed = completed;
   }
 
-  void begin(ToolSession.LevelReach reach, Optional<Footprint> corners) {
+  void begin(ToolSession.@Nullable LevelReach reach, Optional<Footprint> corners) {
     clear();
     if (reach == null) return;
     current = new Query(reach, corners);

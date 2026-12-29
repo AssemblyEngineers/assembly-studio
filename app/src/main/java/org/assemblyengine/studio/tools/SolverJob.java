@@ -1,11 +1,13 @@
 package org.assemblyengine.studio.tools;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Target;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the session's solver work on the EDT. A start owns the worker slot before it has an id. A
 /// cancel acknowledgement releases the slot while the run waits for its report. A new solve,
@@ -14,7 +16,7 @@ final class SolverJob {
   sealed interface Update {
     record Status(String text) implements Update {}
 
-    record Failure(String text, Throwable cause, String action) implements Update {}
+    record Failure(String text, Throwable cause, @Nullable String action) implements Update {}
 
     record Started(JobClient.BoundStart start, JobClient.Solver solver) implements Update {}
 
@@ -37,7 +39,7 @@ final class SolverJob {
     final long generation;
     final long connectionLifetime;
     final JobClient client;
-    String id;
+    @Nullable String id;
     Cancellation cancellation = Cancellation.NONE;
     boolean unreadableResult;
     boolean resultReadFailed;
@@ -60,8 +62,8 @@ final class SolverJob {
 
   private final ServeChannel channel;
   private final Consumer<Update> publish;
-  private Run current;
-  private Completed completed;
+  private @Nullable Run current;
+  private @Nullable Completed completed;
   // A host disconnect also invalidates late ids on channels that cannot report a new generation.
   private long connectionLifetime;
 
@@ -70,21 +72,23 @@ final class SolverJob {
     this.publish = publish;
   }
 
-  String jobId() {
-    return pending() ? current.id : null;
+  @Nullable String jobId() {
+    var run = current;
+    return run != null && run.holdsWorker() ? run.id : null;
   }
 
   boolean pending() {
     return current != null && current.holdsWorker();
   }
 
-  JobClient.Result result() {
+  JobClient.@Nullable Result result() {
     return completed == null ? null : completed.result();
   }
 
-  String cancelUnavailableReason() {
-    if (!pending()) return "No tool job is running.";
-    return current.cancellation.inProgress() ? "Wait for the tool job to stop." : null;
+  @Nullable String cancelUnavailableReason() {
+    var run = current;
+    if (run == null || !run.holdsWorker()) return "No tool job is running.";
+    return run.cancellation.inProgress() ? "Wait for the tool job to stop." : null;
   }
 
   void start(JobClient.Solver solver, Target target) {
@@ -103,7 +107,10 @@ final class SolverJob {
   }
 
   private void startFinished(
-      Run run, JobClient.Solver solver, JobClient.BoundStart start, Throwable failure) {
+      Run run,
+      JobClient.Solver solver,
+      JobClient.@Nullable BoundStart start,
+      @Nullable Throwable failure) {
     if (!owns(run)) {
       if (start != null
           && run.connectionLifetime == connectionLifetime
@@ -118,8 +125,11 @@ final class SolverJob {
 
     // The binding listener can already cancel or retire this id. Publish the identity first and
     // let the listener's transitions stand when it returns.
-    run.id = start.started().job();
-    publish.accept(new Update.Started(start, solver));
+    // A start that did not fail has a value.
+    var started = Objects.requireNonNull(start);
+    var id = started.started().job();
+    run.id = id;
+    publish.accept(new Update.Started(started, solver));
     if (!owns(run)) return;
     if (run.cancellation == Cancellation.NONE) {
       status("Job running.");
@@ -129,13 +139,14 @@ final class SolverJob {
     }
     if (owns(run)) {
       run.client
-          .result(run.id)
+          .result(id)
           .whenCompleteAsync((result, failed) -> resultRead(run, result, failed), SolverJob::onEdt);
     }
   }
 
   void cancel() {
-    var run = current;
+    // Cancel is offered only while a run holds the worker.
+    var run = Objects.requireNonNull(current);
     run.cancellation = Cancellation.REQUESTED;
     status(CANCELLING);
     sendRequestedCancel(run);
@@ -149,7 +160,7 @@ final class SolverJob {
         .whenCompleteAsync((nothing, failure) -> cancelFinished(run, failure), SolverJob::onEdt);
   }
 
-  private void cancelFinished(Run run, Throwable failure) {
+  private void cancelFinished(Run run, @Nullable Throwable failure) {
     if (!owns(run)) return;
     if (run.unreadableResult) {
       finishUnreadableResult();
@@ -165,14 +176,14 @@ final class SolverJob {
     status("Job cancelled.");
   }
 
-  private void resultRead(Run run, JobClient.Result result, Throwable failure) {
+  private void resultRead(Run run, JobClient.@Nullable Result result, @Nullable Throwable failure) {
     if (!owns(run)) return;
-    if (JobClient.UnreadableResult.matches(failure)) {
+    if (failure != null && JobClient.UnreadableResult.matches(failure)) {
       if (run.cancellation == Cancellation.IN_FLIGHT) run.unreadableResult = true;
       else finishUnreadableResult();
       return;
     }
-    if (failure == null && !run.id.equals(result.job()))
+    if (failure == null && !Objects.requireNonNull(result).job().equals(run.id))
       failure = new IllegalArgumentException("The engine returned a result for a different job.");
     if (failure != null) {
       run.resultReadFailed = true;
@@ -184,9 +195,10 @@ final class SolverJob {
               CANCEL_ACTION));
       return;
     }
-    completed = new Completed(run.generation, result);
+    var answered = Objects.requireNonNull(result);
+    completed = new Completed(run.generation, answered);
     current = null;
-    status(resultMessage(result));
+    status(resultMessage(answered));
   }
 
   private void finishUnreadableResult() {
@@ -207,8 +219,9 @@ final class SolverJob {
 
   /// Before a start returns its id there is no way to match the worker's stop list.
   boolean workerStopped(long generation, List<?> ids) {
-    if (!pending() || current.generation != generation) return false;
-    if (current.id != null && !ids.contains(current.id)) return false;
+    var run = current;
+    if (run == null || !run.holdsWorker() || run.generation != generation) return false;
+    if (run.id != null && !ids.contains(run.id)) return false;
     current = null;
     return true;
   }

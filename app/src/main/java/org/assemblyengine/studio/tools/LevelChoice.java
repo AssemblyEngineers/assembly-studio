@@ -4,18 +4,19 @@ import java.util.Objects;
 import java.util.function.BiFunction;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
+import org.jspecify.annotations.Nullable;
 
 /// The level a footprint is written at. A level the person picked wins, then the setting's default,
 /// then the ground under the footprint's centre. A footprint with none of them has no level yet.
 final class LevelChoice {
-  private BiFunction<Point, Point, Point> groundAt = (a, b) -> null;
-  private MemberValue picked;
-  private Point pickedAt;
-  private MemberValue ground;
+  private BiFunction<Point, Point, @Nullable Point> groundAt = (a, b) -> null;
+  private @Nullable MemberValue picked;
+  private @Nullable Point pickedAt;
+  private @Nullable MemberValue ground;
 
   /// Reads the top solid block under the centre of the footprint with corners `a` and `b`, or null
   /// where no ground is loaded.
-  void groundAt(BiFunction<Point, Point, Point> sample) {
+  void groundAt(BiFunction<Point, Point, @Nullable Point> sample) {
     groundAt = sample;
   }
 
@@ -34,7 +35,7 @@ final class LevelChoice {
     return true;
   }
 
-  private MemberValue groundUnder(ToolSession.FootprintLevel level, Point a, Point b) {
+  private @Nullable MemberValue groundUnder(ToolSession.FootprintLevel level, Point a, Point b) {
     var top = groundAt.apply(a, b);
     return top == null ? null : level.at(top.y());
   }
@@ -55,13 +56,13 @@ final class LevelChoice {
     ground = null;
   }
 
-  MemberValue value(ToolSession.FootprintLevel level) {
+  @Nullable MemberValue value(ToolSession.FootprintLevel level) {
     if (picked != null) return picked;
     if (level.initial() != null) return level.initial();
     return ground;
   }
 
-  Point pickedAt() {
+  @Nullable Point pickedAt() {
     return pickedAt;
   }
 

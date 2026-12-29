@@ -9,6 +9,7 @@ import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.MalformedReply;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ToolClient;
+import org.jspecify.annotations.Nullable;
 
 /// The tool session's three engine subscriptions, and the gate that drops what an ended connection
 /// sent.
@@ -54,7 +55,7 @@ final class WorkerNotifications {
       return Optional.of(new WorkerStop(reason, sessions, jobs));
     }
 
-    private static List<String> ids(Object value) {
+    private static @Nullable List<String> ids(@Nullable Object value) {
       if (!(value instanceof List<?> list)) return null;
       if (!list.stream().allMatch(id -> id instanceof String)) return null;
       return list.stream().map(String.class::cast).toList();

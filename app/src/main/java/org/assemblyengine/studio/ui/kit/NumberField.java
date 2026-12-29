@@ -221,7 +221,7 @@ public final class NumberField extends StudioPanel implements Refusable {
     repaint();
   }
 
-  public void setDraftInvalidMessage(String message) {
+  public void setDraftInvalidMessage(@Nullable String message) {
     setInvalidMessage(message);
   }
 

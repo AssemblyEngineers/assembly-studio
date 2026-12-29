@@ -43,8 +43,12 @@ import org.jspecify.annotations.Nullable;
 public final class ToolSession implements AutoCloseable {
   /// `actionLabel` names the action where its registry name would describe a different job, as when
   /// Cancel tool job stops a module's solve. Null uses the strip's usual label.
-  public record Notice(String text, String details, String actionId, String actionLabel) {
-    public Notice(String text, String details, String actionId) {
+  public record Notice(
+      String text,
+      @Nullable String details,
+      @Nullable String actionId,
+      @Nullable String actionLabel) {
+    public Notice(String text, @Nullable String details, @Nullable String actionId) {
       this(text, details, actionId, null);
     }
   }
@@ -52,11 +56,11 @@ public final class ToolSession implements AutoCloseable {
   public interface Host {
     /// Resolves the original drawing's element in the current binding, or returns null while it has
     /// no safe address to reopen.
-    default Target currentTarget(Target original) {
+    default @Nullable Target currentTarget(Target original) {
       return Target.of(original.path(), original.start());
     }
 
-    String text(String path);
+    @Nullable String text(String path);
 
     /// Points-only tools may receive canonical replacement text even for an empty worker proposal.
     default boolean editsDesign() {
@@ -64,7 +68,7 @@ public final class ToolSession implements AutoCloseable {
     }
 
     /// Calls done with null on success, or the reason the edit was refused.
-    void apply(WorkspaceEdit edit, Consumer<String> done);
+    void apply(WorkspaceEdit edit, Consumer<@Nullable String> done);
   }
 
   private enum Phase {
@@ -101,21 +105,21 @@ public final class ToolSession implements AutoCloseable {
   private final WorkerLink link;
   private final WorkerNotifications notifications;
   private final LevelRangeCheck levelCheck = new LevelRangeCheck(this::levelChecked);
-  private Point pendingLevelPick;
+  private @Nullable Point pendingLevelPick;
   private Phase phase = Phase.IDLE;
-  private ToolClient.ToolInfo tool;
+  private ToolClient.@Nullable ToolInfo tool;
   // Whether the tool was opened on an existing element, which the design has a shape for already.
   private boolean bound;
   // Says that a pick ended with its engine session, until a new session is there to say it again.
-  private String lostPick;
+  private @Nullable String lostPick;
   private final DrawingDraft drawingDraft = new DrawingDraft(this::draftKind);
   // A drawing the host writes, or null for a worker tool or none.
-  private HostDrawing hostDrawing;
-  private Reopen reopen;
-  private Runnable retryStart;
-  private EarlierStart earlierStart;
-  private String fileToOpen;
-  private Notice notice;
+  private @Nullable HostDrawing hostDrawing;
+  private @Nullable Reopen reopen;
+  private @Nullable Runnable retryStart;
+  private @Nullable EarlierStart earlierStart;
+  private @Nullable String fileToOpen;
+  private @Nullable Notice notice;
   private BiConsumer<List<Point>, Boolean> finished = (points, edited) -> {};
 
   /// The last start sent, settled once it was answered and, if cancelled by then, closed.
@@ -136,7 +140,7 @@ public final class ToolSession implements AutoCloseable {
 
   @FunctionalInterface
   public interface HeightPrint {
-    void print(List<Point> footprint, List<Point> replacement, Consumer<String> done);
+    void print(List<Point> footprint, List<Point> replacement, Consumer<@Nullable String> done);
   }
 
   /// What the extension found for a level setting, asked for the corners of the footprint the level
@@ -150,8 +154,8 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public record FootprintLevel(
-      String name, MemberType type, MemberValue initial, LevelReach reach) {
-    public FootprintLevel(String name, MemberType type, MemberValue initial) {
+      String name, MemberType type, @Nullable MemberValue initial, @Nullable LevelReach reach) {
+    public FootprintLevel(String name, MemberType type, @Nullable MemberValue initial) {
       this(name, type, initial, null);
     }
 
@@ -170,15 +174,16 @@ public final class ToolSession implements AutoCloseable {
   ///
   /// @param heights the extent the design's other boxes of this kind have, or null for the whole
   ///   height of the site
-  public record Footprint(FootprintLevel level, Long redrawY, Heights heights) {
-    public Footprint(FootprintLevel level, Long redrawY) {
+  public record Footprint(
+      @Nullable FootprintLevel level, @Nullable Long redrawY, @Nullable Heights heights) {
+    public Footprint(@Nullable FootprintLevel level, @Nullable Long redrawY) {
       this(level, redrawY, null);
     }
   }
 
   @FunctionalInterface
   public interface DraftPrint {
-    void write(List<Point> points, MemberValue level, Consumer<String> done);
+    void write(List<Point> points, @Nullable MemberValue level, Consumer<@Nullable String> done);
   }
 
   public record HostDraft(
@@ -188,10 +193,10 @@ public final class ToolSession implements AutoCloseable {
       ToolClient.Placement placement,
       List<Point> ghost,
       DraftPrint print,
-      HeightPrint heightPrint,
+      @Nullable HeightPrint heightPrint,
       String finishLabel,
-      Footprint footprint,
-      LevelReach reach) {
+      @Nullable Footprint footprint,
+      @Nullable LevelReach reach) {
     public HostDraft {
       ghost = List.copyOf(ghost);
       if (placement instanceof ToolClient.Sequence
@@ -209,9 +214,9 @@ public final class ToolSession implements AutoCloseable {
         ToolClient.Placement placement,
         List<Point> ghost,
         DraftPrint print,
-        HeightPrint heightPrint,
+        @Nullable HeightPrint heightPrint,
         String finishLabel,
-        Footprint footprint) {
+        @Nullable Footprint footprint) {
       this(
           title,
           instructions,
@@ -231,8 +236,8 @@ public final class ToolSession implements AutoCloseable {
         boolean pickLevel,
         ToolClient.Placement placement,
         List<Point> ghost,
-        BiConsumer<List<Point>, Consumer<String>> print,
-        HeightPrint heightPrint,
+        BiConsumer<List<Point>, Consumer<@Nullable String>> print,
+        @Nullable HeightPrint heightPrint,
         String finishLabel) {
       this(
           title,
@@ -252,8 +257,8 @@ public final class ToolSession implements AutoCloseable {
         boolean pickLevel,
         ToolClient.Placement placement,
         List<Point> ghost,
-        BiConsumer<List<Point>, Consumer<String>> print,
-        HeightPrint heightPrint) {
+        BiConsumer<List<Point>, Consumer<@Nullable String>> print,
+        @Nullable HeightPrint heightPrint) {
       this(title, instructions, pickLevel, placement, ghost, print, heightPrint, title);
     }
 
@@ -263,7 +268,7 @@ public final class ToolSession implements AutoCloseable {
         boolean pickLevel,
         ToolClient.Placement placement,
         List<Point> ghost,
-        BiConsumer<List<Point>, Consumer<String>> print) {
+        BiConsumer<List<Point>, Consumer<@Nullable String>> print) {
       this(title, instructions, pickLevel, placement, ghost, print, null);
     }
 
@@ -271,12 +276,12 @@ public final class ToolSession implements AutoCloseable {
         String title,
         ToolClient.Placement placement,
         List<Point> ghost,
-        BiConsumer<List<Point>, Consumer<String>> print) {
+        BiConsumer<List<Point>, Consumer<@Nullable String>> print) {
       this(title, "", false, placement, ghost, print);
     }
   }
 
-  public HostDraft hostDraft() {
+  public @Nullable HostDraft hostDraft() {
     var open = openHostDrawing();
     return open == null ? null : open.draft();
   }
@@ -299,7 +304,8 @@ public final class ToolSession implements AutoCloseable {
         new Contributions.Footprint(
             Math.min(first.x(), last.x()), Math.min(first.z(), last.z()),
             Math.max(first.x(), last.x()), Math.max(first.z(), last.z()));
-    levelCheck.begin(footprintLevel().reach(), Optional.of(corners));
+    // Only the level step asks, and a drawing at that step has a level setting.
+    levelCheck.begin(Objects.requireNonNull(footprintLevel()).reach(), Optional.of(corners));
   }
 
   boolean checkingLevelRange() {
@@ -320,12 +326,12 @@ public final class ToolSession implements AutoCloseable {
 
   /// "Reachable levels: -61 to -59" or "No level is reachable here: …", or null when the extension
   /// has not checked.
-  public String levelRangeText() {
+  public @Nullable String levelRangeText() {
     return levelRange().map(LevelValidation::text).orElse(null);
   }
 
   /// Why a level cannot be picked, naming what can be, or null when it can.
-  public String levelError(long y) {
+  public @Nullable String levelError(long y) {
     return LevelValidation.refusal(y, levelRange().orElse(null));
   }
 
@@ -341,7 +347,7 @@ public final class ToolSession implements AutoCloseable {
     return draftKind().footprint();
   }
 
-  public FootprintLevel footprintLevel() {
+  public @Nullable FootprintLevel footprintLevel() {
     return draftKind().footprintLevel();
   }
 
@@ -349,7 +355,7 @@ public final class ToolSession implements AutoCloseable {
     return drawingDraft.footprintLevelStep();
   }
 
-  public void footprintGroundAt(BiFunction<Point, Point, Point> sample) {
+  public void footprintGroundAt(BiFunction<Point, Point, @Nullable Point> sample) {
     drawingDraft.groundAt(sample);
   }
 
@@ -357,11 +363,11 @@ public final class ToolSession implements AutoCloseable {
     if (drawingDraft.resampleGround()) changed();
   }
 
-  private MemberValue levelValue() {
+  private @Nullable MemberValue levelValue() {
     return drawingDraft.levelValue();
   }
 
-  public Point levelPick() {
+  public @Nullable Point levelPick() {
     return drawingDraft.levelPick();
   }
 
@@ -373,7 +379,7 @@ public final class ToolSession implements AutoCloseable {
     return drawingDraft.usesGroundLevel();
   }
 
-  public String footprintLevelText() {
+  public @Nullable String footprintLevelText() {
     return levelText(levelValue());
   }
 
@@ -381,7 +387,7 @@ public final class ToolSession implements AutoCloseable {
     return drawingDraft.usesDefaultLevel();
   }
 
-  public static String levelText(MemberValue level) {
+  public static @Nullable String levelText(@Nullable MemberValue level) {
     return switch (level) {
       case MemberValue.IntegerValue integer -> Long.toString(integer.value());
       case MemberValue.NumberValue number -> number.spelling();
@@ -406,12 +412,13 @@ public final class ToolSession implements AutoCloseable {
     return open != null && open.heightOnly();
   }
 
-  private HostDrawing.Open openHostDrawing() {
+  private HostDrawing.@Nullable Open openHostDrawing() {
     return hostDrawing == null ? null : hostDrawing.open();
   }
 
-  public String backReason() {
-    if (drawing().isEmpty() || heightOnly() && openHostDrawing().returnTo() == null)
+  public @Nullable String backReason() {
+    var open = openHostDrawing();
+    if (drawing().isEmpty() || open != null && open.heightOnly() && open.returnTo() == null)
       return "There is no earlier drawing step.";
     return unavailableReason("place");
   }
@@ -425,12 +432,13 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public String redrawHeightFacts() {
-    return ((HostDrawing.HeightOffer) hostDrawing).facts();
+    // Asked only while there is an offer.
+    return Objects.requireNonNull((HostDrawing.HeightOffer) hostDrawing).facts();
   }
 
   public void changeHeight() {
     if (!hasRedrawHeightOffer() || !available("begin")) return;
-    var redraw = (HostDrawing.HeightOffer) hostDrawing;
+    var redraw = Objects.requireNonNull((HostDrawing.HeightOffer) hostDrawing);
     startHeight(redraw.changeHeightDraft(), redraw.footprint(), redraw);
   }
 
@@ -439,7 +447,8 @@ public final class ToolSession implements AutoCloseable {
     startHeight(draft, box, null);
   }
 
-  private void startHeight(HostDraft draft, List<Point> box, HostDrawing.HeightOffer returnTo) {
+  private void startHeight(
+      HostDraft draft, List<Point> box, HostDrawing.@Nullable HeightOffer returnTo) {
     ownership++;
     hostDrawing = new HostDrawing.Open(draft, box, returnTo);
     phase = Phase.ACTIVE;
@@ -448,7 +457,8 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private void returnToRedrawnFootprint() {
-    var redraw = openHostDrawing().returnTo();
+    // Only a height change goes back to an offer.
+    var redraw = Objects.requireNonNull(openHostDrawing()).returnTo();
     endTool();
     hostDrawing = redraw;
     say("Height change cancelled. The redrawn footprint is kept.");
@@ -465,25 +475,25 @@ public final class ToolSession implements AutoCloseable {
     changed();
   }
 
-  public Point groundCorner() {
+  public @Nullable Point groundCorner() {
     return drawingDraft.groundCorner();
   }
 
-  public void siteBounds(Span value) {
+  public void siteBounds(@Nullable Span value) {
     show(drawingDraft.siteBounds(value));
   }
 
-  public String typedPointError(Point point) {
+  public @Nullable String typedPointError(Point point) {
     return drawingDraft.typedPointError(point);
   }
 
-  public String typedHeightError(long y) {
+  public @Nullable String typedHeightError(long y) {
     String reason = drawingDraft.typedHeightError(y);
     boolean level = footprintLevelStep() || hostDraft() != null && hostDraft().pickLevel();
     return reason == null && level ? levelError(y) : reason;
   }
 
-  public String drawingError() {
+  public @Nullable String drawingError() {
     return drawingDraft.error();
   }
 
@@ -513,16 +523,17 @@ public final class ToolSession implements AutoCloseable {
         && (drawingError() != null || notice != null);
   }
 
-  public Notice notice() {
+  public @Nullable Notice notice() {
     return notice;
   }
 
-  public String fileToOpen() {
+  public @Nullable String fileToOpen() {
     return notice != null && "tools.open-design-file".equals(notice.actionId()) ? fileToOpen : null;
   }
 
   public void designFileOpened() {
-    if (fileToOpen() == null || host.text(fileToOpen) == null) return;
+    var file = fileToOpen();
+    if (file == null || host.text(file) == null) return;
     fileToOpen = null;
     drawingDraft.clearError();
     say("");
@@ -545,7 +556,7 @@ public final class ToolSession implements AutoCloseable {
     return drawingDraft.points();
   }
 
-  public ToolClient.Placement placement() {
+  public ToolClient.@Nullable Placement placement() {
     if (hostDraft() != null) return hostDraft().placement();
     return tool == null ? null : tool.gesture().orElse(null);
   }
@@ -559,7 +570,10 @@ public final class ToolSession implements AutoCloseable {
   public boolean needsDrawing() {
     requireEdt();
     if (placement() == null) return false;
-    if (hostDraft() != null || !drawing().isEmpty() || tool.picks().isEmpty()) return true;
+    // A placement that no host drawing gives is the tool's.
+    if (hostDraft() != null
+        || !drawing().isEmpty()
+        || Objects.requireNonNull(tool).picks().isEmpty()) return true;
     boolean kept = bound && (live() == null || !live().pickUnknown());
     return !kept && picks().stream().allMatch(pick -> pick.elements().isEmpty());
   }
@@ -571,7 +585,7 @@ public final class ToolSession implements AutoCloseable {
 
   /// Why a tool of either form can't be picked for or finished: its engine session has ended and
   /// nothing is drawn that Finish could begin a new one for. Null otherwise.
-  public String lostSessionReason() {
+  public @Nullable String lostSessionReason() {
     requireEdt();
     if (!takesEitherForm() || live() != null || !drawing().isEmpty() || phase != Phase.ACTIVE)
       return null;
@@ -592,7 +606,7 @@ public final class ToolSession implements AutoCloseable {
 
   // A tool takes its gesture or its elements, not both, and it sees the gesture only at Finish. So
   // points over a held pick stop here, whatever the tool would have made of them.
-  private String heldPickReason() {
+  private @Nullable String heldPickReason() {
     if (drawing().isEmpty() || heldPicks().isEmpty()) return null;
     var needed = heldPicks().stream().filter(pick -> pick.min() > 0).findFirst();
     var pick = needed.orElseGet(() -> heldPicks().getFirst());
@@ -610,7 +624,7 @@ public final class ToolSession implements AutoCloseable {
     return takesEitherForm() && drawing().isEmpty() && (worker == null || worker.gestureUnknown());
   }
 
-  private void submitLevelPick(Point point, Contributions.ReachableLevels range) {
+  private void submitLevelPick(Point point, Contributions.@Nullable ReachableLevels range) {
     var reason = LevelValidation.refusal(point.y(), range);
     if (reason != null) {
       refuseDrawing(reason);
@@ -721,7 +735,7 @@ public final class ToolSession implements AutoCloseable {
     return drawingDraft.refusesHeight();
   }
 
-  public String boxDimensionsError(long width, long length) {
+  public @Nullable String boxDimensionsError(long width, long length) {
     return drawingDraft.boxDimensionsError(width, length);
   }
 
@@ -754,14 +768,14 @@ public final class ToolSession implements AutoCloseable {
 
   private void finishDrawing(boolean retried) {
     var worker = live();
-    if (worker == null || !Objects.equals(baseline, host.text(path))) {
+    if (worker == null || !Objects.equals(baseline, host.text(path()))) {
       rebase(true);
       return;
     }
     phase = Phase.CHANGING;
     drawingDraft.clearError();
     var points = drawingDraft.gesturePoints();
-    var shape = placement();
+    var shape = Objects.requireNonNull(placement());
     changed();
     if (!ownsWorker(worker)) return;
     worker
@@ -776,7 +790,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private void refusedDrawing(Throwable failure, boolean retried) {
-    if (!Objects.equals(baseline, host.text(path))
+    if (!Objects.equals(baseline, host.text(path()))
         || (!retried && unwrap(failure) instanceof ServeError.ContentModified)) {
       rebase(true);
     } else {
@@ -808,21 +822,22 @@ public final class ToolSession implements AutoCloseable {
 
   private void reopenDrawing(long owner, long connection, ToolClient client, boolean finish) {
     if (!ownsWorker(owner)) return;
-    var current = host.text(path);
+    var file = path();
+    var current = host.text(file);
     if (!ownsWorker(owner)) return;
     baseline = current;
     if (baseline == null) {
       phase = Phase.ACTIVE;
-      fileToOpen = path;
+      fileToOpen = file;
       problem(
-          "The drawing can’t be saved while " + path + " is closed.",
+          "The drawing can’t be saved while " + file + " is closed.",
           null,
           "tools.open-design-file");
       return;
     }
     var settled = new CompletableFuture<Void>();
     earlierStart = new EarlierStart(connection, settled);
-    reopen
+    Objects.requireNonNull(reopen)
         .open(owner, client)
         .whenCompleteAsync(
             (fresh, failure) -> {
@@ -855,7 +870,7 @@ public final class ToolSession implements AutoCloseable {
 
   private void reopenFailed(String fallback, Throwable failure) {
     if (unwrap(failure) instanceof ReopenRefused refusal) {
-      problem(refusal.getMessage(), null, "tools.retry-drawing");
+      problem(Objects.requireNonNull(refusal.getMessage()), null, "tools.retry-drawing");
     } else {
       fail(fallback, failure, "tools.retry-drawing");
     }
@@ -869,13 +884,13 @@ public final class ToolSession implements AutoCloseable {
     }
   }
 
-  private String path;
-  private String baseline;
+  private @Nullable String path;
+  private @Nullable String baseline;
   private String message = "";
   private boolean closed;
   private long ownership;
   // The editor owns the result and the drawing stays reserved until the callback claims it.
-  private LocalApply localApply;
+  private @Nullable LocalApply localApply;
   private final List<Runnable> listeners = new ArrayList<>();
   // Set while the listeners are being told of a change.
   private boolean telling;
@@ -946,12 +961,12 @@ public final class ToolSession implements AutoCloseable {
     listeners.add(Objects.requireNonNull(listener));
   }
 
-  public ToolClient.ToolInfo tool() {
+  public ToolClient.@Nullable ToolInfo tool() {
     requireEdt();
     return tool;
   }
 
-  public String session() {
+  public @Nullable String session() {
     requireEdt();
     return live() == null ? null : live().id();
   }
@@ -1022,7 +1037,7 @@ public final class ToolSession implements AutoCloseable {
     return (phase != Phase.IDLE && phase != Phase.ACTIVE) || solverJob.pending();
   }
 
-  public String job() {
+  public @Nullable String job() {
     requireEdt();
     return solverJob.jobId();
   }
@@ -1032,13 +1047,13 @@ public final class ToolSession implements AutoCloseable {
     return solverJob.pending();
   }
 
-  public JobClient.Result jobResult() {
+  public JobClient.@Nullable Result jobResult() {
     requireEdt();
     return solverJob.result();
   }
 
   /// Null means available. A pending start also owns the single worker slot.
-  public String unavailableReason(String operation) {
+  public @Nullable String unavailableReason(String operation) {
     requireEdt();
     if (closed) return "This tool is closed.";
     if (operation.equals("cancel-job")) return solverJob.cancelUnavailableReason();
@@ -1070,18 +1085,19 @@ public final class ToolSession implements AutoCloseable {
     };
   }
 
-  private String workerPointUnavailable() {
+  private @Nullable String workerPointUnavailable() {
     String reason = unavailableReason("move");
     if (reason != null) return reason;
     return live() == null ? "Select a point in an extension tool first." : null;
   }
 
-  private String commitUnavailable() {
+  private @Nullable String commitUnavailable() {
     if (footprintLevelStep() && checkingLevelRange()) return "Wait for the level check to finish.";
     String stopped = lostSessionReason();
     if (stopped == null) stopped = heldPickReason();
     if (stopped != null) return stopped;
-    if (needsDrawing() && drawing().size() < placement().min()) return missingPoints();
+    if (needsDrawing() && drawing().size() < Objects.requireNonNull(placement()).min())
+      return missingPoints();
     if (footprintLevelStep() && levelValue() == null) {
       return "No ground is loaded at the centre of this footprint.";
     }
@@ -1089,7 +1105,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private String missingPoints() {
-    int minimum = placement().min();
+    int minimum = Objects.requireNonNull(placement()).min();
     String points = minimum == 1 ? "Place a point" : "Place at least " + minimum + " points";
     // Once a point is placed, only the drawing can finish the tool.
     boolean eitherWay = drawing().isEmpty() && tool != null && !tool.picks().isEmpty();
@@ -1097,12 +1113,12 @@ public final class ToolSession implements AutoCloseable {
   }
 
   /// Checks the applied drawing. The workspace checks any unsubmitted input first.
-  public String finishRefusal() {
+  public @Nullable String finishRefusal() {
     String reason = unavailableReason("commit");
     return reason != null ? reason : drawingCommitError();
   }
 
-  private String drawingCommitError() {
+  private @Nullable String drawingCommitError() {
     if (needsDrawing() && placement() instanceof ToolClient.Box) {
       String reason = drawingDraft.finishError();
       if (reason != null) return reason;
@@ -1133,14 +1149,15 @@ public final class ToolSession implements AutoCloseable {
     var client = new ToolClient(pinned(link.generation()));
     Runnable restart = () -> begin(info, target, true, () -> {});
     retryStart = restart;
-    reopen = (attempt, pinnedClient) -> beginCurrent(attempt, pinnedClient, info, target);
+    Reopen current = (attempt, pinnedClient) -> beginCurrent(attempt, pinnedClient, info, target);
+    reopen = current;
     begun(
         owner,
         link.lifetime(),
         client,
         () ->
             refresh
-                ? reopen.open(owner, client)
+                ? current.open(owner, client)
                 : client.begin(info.component(), info.name(), target),
         restart,
         false,
@@ -1263,7 +1280,7 @@ public final class ToolSession implements AutoCloseable {
             var cause = unwrap(failure);
             if (scratch
                 && cause instanceof ServeError error
-                && error.getMessage().equals("Invalid params")) {
+                && "Invalid params".equals(error.getMessage())) {
               fail("The tool couldn’t start on a new element.", cause, "go.element");
             } else {
               retryStart = restart;
@@ -1305,13 +1322,13 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private CompletableFuture<Void> cancelLateStart(
-      long connection, ToolClient client, ToolClient.Session opened) {
+      long connection, ToolClient client, ToolClient.@Nullable Session opened) {
     return opened != null && connection == link.lifetime()
         ? client.cancel(opened.session())
         : CompletableFuture.completedFuture(null);
   }
 
-  public String drawingProgress(String title) {
+  public @Nullable String drawingProgress(String title) {
     return switch (phase) {
       case STARTING -> drawing().isEmpty() ? "Starting " + title + "…" : "Reopening the drawing…";
       case COMMITTING ->
@@ -1327,7 +1344,7 @@ public final class ToolSession implements AutoCloseable {
     var worker = live();
     var current = worker == null ? null : worker.point(handle, index);
     var spec = current == null ? null : spec(handle);
-    if (current == null || spec == null) {
+    if (worker == null || current == null || spec == null) {
       refuseInput("That point is no longer available. Select another point.", null);
       return;
     }
@@ -1340,7 +1357,7 @@ public final class ToolSession implements AutoCloseable {
     changed();
   }
 
-  private boolean flushMoves(LiveToolSession worker) {
+  private boolean flushMoves(@Nullable LiveToolSession worker) {
     if (worker == null) return true;
     if (worker != live()) return false;
     if (worker.flushMoves()) return worker == live();
@@ -1352,7 +1369,7 @@ public final class ToolSession implements AutoCloseable {
 
   public void insert(String handle, long index, Point position) {
     if (!available("insert")) return;
-    var worker = live();
+    var worker = Objects.requireNonNull(live());
     if (!flushMoves(worker)) return;
     phase = Phase.CHANGING;
     handled(
@@ -1366,7 +1383,7 @@ public final class ToolSession implements AutoCloseable {
 
   public void remove(String handle, long index) {
     if (!available("remove")) return;
-    var worker = live();
+    var worker = Objects.requireNonNull(live());
     if (!flushMoves(worker)) return;
     phase = Phase.CHANGING;
     handled(
@@ -1382,7 +1399,7 @@ public final class ToolSession implements AutoCloseable {
     pick(name, elements, null);
   }
 
-  public void pick(String name, List<String> elements, Runnable accepted) {
+  public void pick(String name, List<String> elements, @Nullable Runnable accepted) {
     if (!available("pick")) return;
     if (name == null
         || !name.matches("[a-z][a-z0-9_]*")
@@ -1393,7 +1410,6 @@ public final class ToolSession implements AutoCloseable {
           "The tool couldn’t use that selection. Select the elements again.", "Invalid params");
       return;
     }
-    var worker = live();
     var spec = picks().stream().filter(pick -> pick.name().equals(name)).findFirst();
     if (spec.isEmpty()) {
       refuseInput("The tool no longer offers " + name + ". Choose another selection.", null);
@@ -1412,6 +1428,8 @@ public final class ToolSession implements AutoCloseable {
         return;
       }
     }
+    // Only a live worker offers picks.
+    var worker = Objects.requireNonNull(live());
     if (!flushMoves(worker)) return;
     phase = Phase.CHANGING;
     var kinds = spec.get().kinds();
@@ -1431,7 +1449,7 @@ public final class ToolSession implements AutoCloseable {
 
   private static String pickRefusal(String pick, List<String> kinds, Throwable failure) {
     if (failure instanceof ServeError refusal
-        && refusal.getMessage().equals("Wrong kind")
+        && "Wrong kind".equals(refusal.getMessage())
         && refusal.data().get("element") instanceof String element
         && refusal.data().get("kind") instanceof String kind)
       return "The element %s has the kind %s, and the %s pick takes %s."
@@ -1448,9 +1466,8 @@ public final class ToolSession implements AutoCloseable {
   /// on the event thread, unless the request was not sent or the session ended first.
   ///
   /// @return whether the request was sent
-  boolean range(String name, String from, String to, Consumer<Boolean> answered) {
+  boolean range(String name, String from, String to, @Nullable Consumer<Boolean> answered) {
     if (!available("range")) return false;
-    var worker = live();
     if (name == null || !name.matches("[a-z][a-z0-9_]*") || from == null || to == null) {
       refuseInput("The tool couldn’t use that range. Enter both endpoints.", "Invalid params");
       return false;
@@ -1477,6 +1494,8 @@ public final class ToolSession implements AutoCloseable {
       refuseInput("In " + name + ", enter a To value at or above From.", null);
       return false;
     }
+    // Only a live worker offers ranges.
+    var worker = Objects.requireNonNull(live());
     if (!flushMoves(worker)) return false;
     phase = Phase.CHANGING;
     handled(
@@ -1502,15 +1521,16 @@ public final class ToolSession implements AutoCloseable {
       CompletableFuture<ToolClient.State> request,
       Function<Throwable, String> refusal,
       Effects effects,
-      Runnable accepted,
-      Runnable refused) {
+      @Nullable Runnable accepted,
+      @Nullable Runnable refused) {
     // A request refused because its connection was replaced has already ended the tool and said
     // why, which clearing the message here would hide.
     if (!ownsWorker(worker)) return;
     notice = null;
     message = "";
     // A refusal from an earlier selection must not greet the drawing when the pick is cleared.
-    if (drawing().isEmpty() && !tool.picks().isEmpty()) drawingDraft.clearError();
+    if (drawing().isEmpty() && !Objects.requireNonNull(tool).picks().isEmpty())
+      drawingDraft.clearError();
     changed();
     request.whenCompleteAsync(
         (state, failure) -> {
@@ -1533,9 +1553,10 @@ public final class ToolSession implements AutoCloseable {
 
   /// Says why a request changed nothing that Studio can see. After an answer too large to send, the
   /// input may have been taken and the range lines are unknown, so the stations are typed.
-  private void refused(LiveToolSession worker, String refusal, Throwable failure) {
+  private void refused(@Nullable LiveToolSession worker, String refusal, Throwable failure) {
     if (unwrap(failure) instanceof ServeError.ResponseTooLarge && !ranges().isEmpty()) {
-      worker.forgetLines();
+      // Only a live worker offers ranges.
+      Objects.requireNonNull(worker).forgetLines();
       fail(
           "The answer was too large to send, so the range lines are unknown. Enter the stations"
               + " as numbers.",
@@ -1568,19 +1589,20 @@ public final class ToolSession implements AutoCloseable {
       if (flushMoves(live())) finishDrawing(false);
       return;
     }
-    if (!Objects.equals(baseline, host.text(path))) {
+    if (!Objects.equals(baseline, host.text(path()))) {
       cancelTool(EDIT_NOT_APPLIED);
       return;
     }
     var worker = live();
     if (!flushMoves(worker)) return;
-    commitWorker(worker, List.of(), false);
+    // With nothing drawn, a lost session has already refused the commit.
+    commitWorker(Objects.requireNonNull(worker), List.of(), false);
   }
 
   private void commitHostDraft() {
     var level = footprintLevelStep() ? levelValue() : null;
     var points = drawingDraft.gesturePoints();
-    var open = (HostDrawing.Open) hostDrawing;
+    var open = (HostDrawing.Open) Objects.requireNonNull(hostDrawing);
     if (open.unchanged(points)) {
       endTool();
       say("Drawing finished.");
@@ -1615,7 +1637,7 @@ public final class ToolSession implements AutoCloseable {
 
   private void commitWorker(LiveToolSession worker, List<Point> points, boolean retried) {
     phase = Phase.COMMITTING;
-    say(drawingProgress("the tool"));
+    say(Objects.requireNonNull(drawingProgress("the tool")));
     if (!ownsWorker(worker)) return;
     worker
         .commit()
@@ -1632,7 +1654,7 @@ public final class ToolSession implements AutoCloseable {
   private void applyWorkerEdit(WorkspaceEdit edit, List<Point> points) {
     phase = Phase.APPLYING;
     long owner = ownership;
-    say(drawingProgress("the tool"));
+    say(Objects.requireNonNull(drawingProgress("the tool")));
     if (!owns(owner)) return;
     boolean writes = !edit.changes().isEmpty() && host.editsDesign();
     if (!ownsWorker(owner)) return;
@@ -1651,7 +1673,7 @@ public final class ToolSession implements AutoCloseable {
     }
   }
 
-  private void finishWorkerApply(LocalApply apply, String refusal) {
+  private void finishWorkerApply(LocalApply apply, @Nullable String refusal) {
     if (localApply != apply) return;
     localApply = null;
     if (refusal != null) {
@@ -1668,7 +1690,7 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     long owner = ownership;
-    String currentText = host.text(path);
+    String currentText = host.text(path());
     if (!owns(owner)) return;
     if (apply.connectionLifetime() != link.lifetime()
         || link.generation() != channel.generation()) {
@@ -1686,7 +1708,7 @@ public final class ToolSession implements AutoCloseable {
     phase = Phase.FINISHING;
     long owner = ownership;
     try {
-      String appliedText = applied ? host.text(path) : null;
+      String appliedText = applied ? host.text(path()) : null;
       if (!owns(owner)) return;
       boolean edited = appliedText != null && !Objects.equals(baseline, appliedText);
       // The listener runs inside the editor callback so it can join the open undo step.
@@ -1712,7 +1734,7 @@ public final class ToolSession implements AutoCloseable {
       else fail("The edit wasn’t saved to the design file.", failure, null);
       return false;
     }
-    if (!Objects.equals(baseline, host.text(path))) {
+    if (!Objects.equals(baseline, host.text(path()))) {
       if (!points.isEmpty()) {
         rebase(true);
         return false;
@@ -1750,7 +1772,7 @@ public final class ToolSession implements AutoCloseable {
     cancelTool(reason, null);
   }
 
-  private void cancelTool(String reason, Runnable activate) {
+  private void cancelTool(String reason, @Nullable Runnable activate) {
     long beforeFlush = ownership;
     flushMoves(live());
     if (!owns(beforeFlush)) return;
@@ -1850,8 +1872,9 @@ public final class ToolSession implements AutoCloseable {
     if (!closed) fail("Studio couldn’t read an update from the engine.", failure, null);
   }
 
-  private HandleSpec spec(String handle) {
-    for (var spec : tool.handles()) if (spec.name().equals(handle)) return spec;
+  private @Nullable HandleSpec spec(String handle) {
+    for (var spec : Objects.requireNonNull(tool).handles())
+      if (spec.name().equals(handle)) return spec;
     return null;
   }
 
@@ -1873,7 +1896,7 @@ public final class ToolSession implements AutoCloseable {
     if (!telling) drawingError(reason);
   }
 
-  private void refuseInput(String text, String details) {
+  private void refuseInput(String text, @Nullable String details) {
     if (!telling) problem(text, details, null);
   }
 
@@ -1885,7 +1908,7 @@ public final class ToolSession implements AutoCloseable {
     return owns(owner) && onWorkerConnection();
   }
 
-  private boolean ownsWorker(LiveToolSession worker) {
+  private boolean ownsWorker(@Nullable LiveToolSession worker) {
     return !closed && worker != null && worker == live() && onWorkerConnection();
   }
 
@@ -1896,16 +1919,21 @@ public final class ToolSession implements AutoCloseable {
     return false;
   }
 
-  private LiveToolSession live() {
+  private @Nullable LiveToolSession live() {
     return link.live();
   }
 
-  private LiveToolSession retireWorker() {
+  private @Nullable LiveToolSession retireWorker() {
     return link.retire();
   }
 
   private boolean hostSaveOrphaned() {
     return hostDrawing instanceof HostDrawing.Saving saving && saving.orphanedBy(link.lifetime());
+  }
+
+  /// The design file of the current tool, which has one from its start to [#endTool].
+  private String path() {
+    return Objects.requireNonNull(path);
   }
 
   private void endTool() {
@@ -1949,19 +1977,25 @@ public final class ToolSession implements AutoCloseable {
     return failure;
   }
 
-  private void problem(String text, String details, String action) {
+  private void problem(String text, @Nullable String details, @Nullable String action) {
     notice = new Notice(text, details, action);
     message = text;
     if (placement() != null) drawingDraft.error(text);
     changed();
   }
 
-  private void fail(String text, Throwable failure, String action) {
+  private void fail(String text, Throwable failure, @Nullable String action) {
     var cause = unwrap(failure);
     var detail =
         cause instanceof ServeError error
             ? Json.encode(
-                Map.of("code", error.code(), "message", error.getMessage(), "data", error.data()))
+                Map.of(
+                    "code",
+                    error.code(),
+                    "message",
+                    Objects.requireNonNull(error.getMessage()),
+                    "data",
+                    error.data()))
             : cause.toString();
     problem(text, detail, action);
   }
@@ -2020,11 +2054,11 @@ public final class ToolSession implements AutoCloseable {
   private void keepHostDrawing() {
     link.rebind(channel.generation());
     levelCheck.refresh();
-    var kept = hostDrawing.keptNotice();
+    var kept = Objects.requireNonNull(hostDrawing).keptNotice();
     if (kept != null) say(kept);
   }
 
-  private void keepDisconnectedDraft(String refusal) {
+  private void keepDisconnectedDraft(@Nullable String refusal) {
     // A retry reopens the drawing on the connection there is now.
     link.rebind(channel.generation());
     keepDraft(DRAFT_KEPT, refusal);
@@ -2039,7 +2073,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   /// Ends the engine session of a drawing but keeps its points, and offers to reopen it.
-  private void keepDraft(String text, String details) {
+  private void keepDraft(String text, @Nullable String details) {
     // The points stay here, but what was picked is the engine session's.
     if (!heldPicks().isEmpty())
       lostPick = "The %s pick wasn’t kept.".formatted(heldPicks().getFirst().name());

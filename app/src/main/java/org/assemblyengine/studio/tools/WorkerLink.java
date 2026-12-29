@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.tools;
 
+import org.jspecify.annotations.Nullable;
+
 /// What a tool session holds of the engine connection, apart from the drawing it serves.
 ///
 /// Worker ids, the live worker and the cancellation guard belong to one connection and die with it.
@@ -8,7 +10,7 @@ package org.assemblyengine.studio.tools;
 final class WorkerLink {
   private long generation;
   private long lifetime;
-  private LiveToolSession live;
+  private @Nullable LiveToolSession live;
   // The connection the host last reported, and whether the channel has ever reported a change.
   private long reported;
   private boolean reportedAny;
@@ -28,7 +30,7 @@ final class WorkerLink {
     return lifetime;
   }
 
-  LiveToolSession live() {
+  @Nullable LiveToolSession live() {
     return live;
   }
 
@@ -37,7 +39,7 @@ final class WorkerLink {
   }
 
   /// Drops the worker's local state. Only its cancellation may still use the retired id.
-  LiveToolSession retire() {
+  @Nullable LiveToolSession retire() {
     var retired = live;
     live = null;
     if (retired != null) retired.retire();

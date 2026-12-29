@@ -3,6 +3,7 @@ package org.assemblyengine.studio.tools;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -10,6 +11,7 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.shapes.ElementShapes;
+import org.jspecify.annotations.Nullable;
 
 /// The points of a drawing in progress, the site they must fit and why they cannot be finished yet.
 ///
@@ -34,7 +36,10 @@ final class DrawingDraft {
   /// @param placement the gesture's shape, or null when it takes no points
   /// @param host the drawing the host writes, or null for a worker tool
   /// @param heightOnly whether only the height of an existing box is changing
-  record Kind(ToolClient.Placement placement, ToolSession.HostDraft host, boolean heightOnly) {
+  record Kind(
+      ToolClient.@Nullable Placement placement,
+      ToolSession.@Nullable HostDraft host,
+      boolean heightOnly) {
     boolean box() {
       return placement instanceof ToolClient.Box;
     }
@@ -46,11 +51,16 @@ final class DrawingDraft {
 
     /// A box whose height comes from a level or the design, not from a third click.
     boolean footprint() {
-      return host != null && host.placement() instanceof ToolClient.Box && host.footprint() != null;
+      return boxFootprint() != null;
     }
 
-    ToolSession.FootprintLevel footprintLevel() {
-      return footprint() ? host.footprint().level() : null;
+    ToolSession.@Nullable FootprintLevel footprintLevel() {
+      var footprint = boxFootprint();
+      return footprint == null ? null : footprint.level();
+    }
+
+    private ToolSession.@Nullable Footprint boxFootprint() {
+      return host != null && host.placement() instanceof ToolClient.Box ? host.footprint() : null;
     }
 
     /// Whether the host takes the drawing's height from elsewhere, so a typed Y is not checked.
@@ -82,10 +92,10 @@ final class DrawingDraft {
   private final List<Point> points = new ArrayList<>();
   private final List<Point> view = Collections.unmodifiableList(points);
   private SiteLimits limits = SiteLimits.UNKNOWN;
-  private Point groundCorner;
+  private @Nullable Point groundCorner;
   private boolean heightFixed;
   private boolean refusedHeight;
-  private String error;
+  private @Nullable String error;
   private final LevelChoice levelChoice = new LevelChoice();
 
   DrawingDraft(Supplier<Kind> kind) {
@@ -96,7 +106,7 @@ final class DrawingDraft {
     return view;
   }
 
-  Point groundCorner() {
+  @Nullable Point groundCorner() {
     return groundCorner;
   }
 
@@ -105,7 +115,7 @@ final class DrawingDraft {
   }
 
   /// Why these points cannot be finished, or null.
-  String error() {
+  @Nullable String error() {
     return error;
   }
 
@@ -132,33 +142,38 @@ final class DrawingDraft {
     return kind.get().footprintLevel() != null && points.size() == 2;
   }
 
-  void groundAt(BiFunction<Point, Point, Point> sample) {
+  void groundAt(BiFunction<Point, Point, @Nullable Point> sample) {
     levelChoice.groundAt(sample);
   }
 
   /// Reads the ground under the footprint again and returns whether the level shown changed.
   boolean resampleGround() {
-    return footprintLevelStep()
-        && levelChoice.resample(kind.get().footprintLevel(), points.getFirst(), points.getLast());
+    var level = kind.get().footprintLevel();
+    return level != null
+        && points.size() == 2
+        && levelChoice.resample(level, points.getFirst(), points.getLast());
   }
 
   /// A footprint resized at its level step asks for its level again.
   private void footprintResized() {
-    if (!footprintLevelStep()) return;
+    var level = kind.get().footprintLevel();
+    if (level == null || points.size() != 2) return;
     levelChoice.unpick();
-    levelChoice.sample(kind.get().footprintLevel(), points.getFirst(), points.getLast());
+    levelChoice.sample(level, points.getFirst(), points.getLast());
   }
 
   void pickLevel(Point at) {
-    levelChoice.pick(kind.get().footprintLevel(), at);
+    // A level is picked at the level step, which a drawing with a level setting alone has.
+    levelChoice.pick(Objects.requireNonNull(kind.get().footprintLevel()), at);
   }
 
   /// The level the footprint is written at, or null while it has none.
-  MemberValue levelValue() {
-    return levelChoice.value(kind.get().footprintLevel());
+  @Nullable MemberValue levelValue() {
+    var level = kind.get().footprintLevel();
+    return level == null ? null : levelChoice.value(level);
   }
 
-  Point levelPick() {
+  @Nullable Point levelPick() {
     return levelChoice.pickedAt();
   }
 
@@ -167,17 +182,20 @@ final class DrawingDraft {
   }
 
   boolean usesGroundLevel() {
-    return levelChoice.fromGround(kind.get().footprintLevel());
+    var level = kind.get().footprintLevel();
+    return level != null && levelChoice.fromGround(level);
   }
 
   boolean usesDefaultLevel() {
-    return levelChoice.fromDefault(kind.get().footprintLevel());
+    var level = kind.get().footprintLevel();
+    return level != null && levelChoice.fromDefault(level);
   }
 
   /// The Y a footprint is shown at: a redrawn box's, else its level's, else the ground's.
   long footprintY() {
     var now = kind.get();
-    var redrawY = now.host().footprint().redrawY();
+    // Only a footprint drawing asks for its Y.
+    var redrawY = Objects.requireNonNull(host().footprint()).redrawY();
     if (redrawY != null) return redrawY;
     if (now.footprintLevel() != null) {
       var value = levelValue();
@@ -199,7 +217,7 @@ final class DrawingDraft {
     points.add(point);
   }
 
-  String heightError(long y) {
+  @Nullable String heightError(long y) {
     return limits.heightError(y);
   }
 
@@ -209,7 +227,7 @@ final class DrawingDraft {
     return now.box() && points.size() == 2 && !now.redrawingBox() && !now.footprint();
   }
 
-  DraftChange siteBounds(Span value) {
+  DraftChange siteBounds(@Nullable Span value) {
     var next = new SiteLimits(value);
     if (limits.equals(next)) return new DraftChange.Same();
     limits = next;
@@ -219,7 +237,7 @@ final class DrawingDraft {
   }
 
   /// Why the two corners do not make a box that fits the site, or null.
-  String boxError() {
+  @Nullable String boxError() {
     var now = kind.get();
     var first = points.getFirst();
     var last = points.getLast();
@@ -234,21 +252,22 @@ final class DrawingDraft {
   }
 
   /// Why a finished box cannot be written: a refused height wins over the corners.
-  String finishError() {
+  @Nullable String finishError() {
     return refusedHeight ? error : boxError();
   }
 
-  String typedPointError(Point point) {
+  @Nullable String typedPointError(Point point) {
     return limits.typedPointError(point, !kind.get().hostFootprint());
   }
 
-  String typedHeightError(long y) {
+  @Nullable String typedHeightError(long y) {
     return limits.typedHeightError(y);
   }
 
   DraftChange append(Point point) {
     var now = kind.get();
-    if (points.size() >= now.placement().max())
+    // A point is added only to a gesture that takes points.
+    if (points.size() >= Objects.requireNonNull(now.placement()).max())
       return new DraftChange.Full("Remove a point before adding another.");
     if (now.box()) {
       String reason = now.footprint() ? null : limits.heightError(point.y());
@@ -312,7 +331,7 @@ final class DrawingDraft {
 
   /// A corner of a redrawn box. It keeps the old box's bottom and top.
   DraftChange redrawCorner(Point point) {
-    var old = kind.get().host().ghost();
+    var old = host().ghost();
     if (points.isEmpty()) {
       groundCorner = point;
       error = null;
@@ -328,7 +347,7 @@ final class DrawingDraft {
   }
 
   /// Why `point` cannot be the opposite corner of the first one, or null.
-  String oppositeCornerError(Point point) {
+  @Nullable String oppositeCornerError(Point point) {
     String reason = limits.footprintError(points.getFirst(), point);
     if (reason == null && !kind.get().footprint()) reason = limits.heightError(point.y());
     return reason;
@@ -364,7 +383,7 @@ final class DrawingDraft {
     return new DraftChange.Moved(true);
   }
 
-  String boxDimensionsError(long width, long length) {
+  @Nullable String boxDimensionsError(long width, long length) {
     if (width < 1) return "Width must be at least 1 block.";
     if (length < 1) return "Length must be at least 1 block.";
     if (!kind.get().box() || points.isEmpty())
@@ -414,6 +433,11 @@ final class DrawingDraft {
     return new DraftChange.Placed("Last point removed.");
   }
 
+  /// The drawing the host writes, for what only such a drawing does.
+  private ToolSession.HostDraft host() {
+    return Objects.requireNonNull(kind.get().host());
+  }
+
   /// The points the gesture sends: a box as its lowest and highest corners.
   List<Point> gesturePoints() {
     var now = kind.get();
@@ -429,8 +453,8 @@ final class DrawingDraft {
 
   /// The Y extent of the box a footprint writes: the one the design's boxes of this kind already
   /// have, else the whole height of the site; null when neither is known.
-  private ToolSession.Heights footprintHeights() {
-    var heights = kind.get().host().footprint().heights();
+  private ToolSession.@Nullable Heights footprintHeights() {
+    var heights = Objects.requireNonNull(host().footprint()).heights();
     if (heights != null) return heights;
     return limits.wholeHeight();
   }

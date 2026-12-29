@@ -17,6 +17,7 @@ import org.assemblyengine.studio.serve.ToolClient.OverlayMark;
 import org.assemblyengine.studio.serve.ToolClient.PickState;
 import org.assemblyengine.studio.serve.ToolClient.RangeState;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.jspecify.annotations.Nullable;
 
 /// EDT-owned state for one worker id. It uses the same pinned client that opened the id, including
 /// the client's move coalescing barriers. After retirement only cancellation may use that pair.
@@ -141,7 +142,7 @@ final class LiveToolSession {
     return known || !before.equals(lines);
   }
 
-  HandlePoint point(String handle, long index) {
+  @Nullable HandlePoint point(String handle, long index) {
     for (var point : handles)
       if (point.handle().equals(handle) && point.index() == index) return point;
     return null;
