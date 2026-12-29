@@ -17,6 +17,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer.CatalogEntry;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.jspecify.annotations.Nullable;
 
 /// Findings from one source, in the engine's order, filtered and grouped for the findings list.
 ///
@@ -72,11 +73,11 @@ public final class Findings {
       String severity,
       String code,
       String name,
-      String cause,
+      @Nullable String cause,
       String message,
       String place,
-      Diagnostic diagnostic,
-      EngineFinding engineFinding,
+      @Nullable Diagnostic diagnostic,
+      @Nullable EngineFinding engineFinding,
       FindingCells cells) {
     public Finding {
       name = name == null ? "" : name;
@@ -88,17 +89,17 @@ public final class Findings {
         String group,
         String severity,
         String code,
-        String name,
-        String cause,
+        @Nullable String name,
+        @Nullable String cause,
         String message,
         String place,
-        Diagnostic diagnostic,
-        EngineFinding engineFinding) {
+        @Nullable Diagnostic diagnostic,
+        @Nullable EngineFinding engineFinding) {
       this(
           group,
           severity,
           code,
-          name,
+          name == null ? "" : name,
           cause,
           message,
           place,
@@ -113,15 +114,15 @@ public final class Findings {
         String group,
         String severity,
         String code,
-        String name,
-        String cause,
+        @Nullable String name,
+        @Nullable String cause,
         String message,
         String place,
-        Diagnostic diagnostic) {
+        @Nullable Diagnostic diagnostic) {
       this(group, severity, code, name, cause, message, place, diagnostic, null);
     }
 
-    public SourceLocation sourceLocation() {
+    public @Nullable SourceLocation sourceLocation() {
       return SourceLocation.from(engineFinding);
     }
 
@@ -140,21 +141,21 @@ public final class Findings {
   /// A position supplied by an event, after syntactic path and coordinate validation. The editor
   /// must still check containment, symlinks and bounds against the current document.
   public record SourceLocation(Path path, int line, int column) {
-    private static SourceLocation from(EngineFinding finding) {
-      if (finding == null
-          || !editorCoordinate(finding.line())
-          || !editorCoordinate(finding.column())) return null;
+    private static @Nullable SourceLocation from(@Nullable EngineFinding finding) {
+      if (finding == null) return null;
+      Long line = finding.line();
+      Long column = finding.column();
+      if (line == null || column == null || !editorCoordinate(line) || !editorCoordinate(column))
+        return null;
       var path = relativeSourcePath(finding.path());
-      return path == null
-          ? null
-          : new SourceLocation(path, finding.line().intValue(), finding.column().intValue());
+      return path == null ? null : new SourceLocation(path, line.intValue(), column.intValue());
     }
 
-    private static boolean editorCoordinate(Long coordinate) {
-      return coordinate != null && coordinate >= 1 && coordinate <= Integer.MAX_VALUE;
+    private static boolean editorCoordinate(long coordinate) {
+      return coordinate >= 1 && coordinate <= Integer.MAX_VALUE;
     }
 
-    private static Path relativeSourcePath(String source) {
+    private static @Nullable Path relativeSourcePath(@Nullable String source) {
       // A finding must name the same relative path on every host.
       if (source == null || source.contains("\\") || source.matches("^[A-Za-z]:.*")) return null;
       try {
