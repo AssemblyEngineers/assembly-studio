@@ -110,7 +110,7 @@ class ApiContractTest {
   @Test
   void levelOnePublishesNoWorldOrRawEngineCapabilities() throws Exception {
     assertEquals(2, StudioModule.API_LEVEL);
-    assertEquals("2.2.1", StudioModule.API_VERSION);
+    assertEquals("2.3.0", StudioModule.API_VERSION);
     List<Class<?>> published = publishedTypes();
     assertFalse(published.isEmpty());
     Set<String> forbidden =

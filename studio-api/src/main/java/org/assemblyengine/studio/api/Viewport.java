@@ -138,6 +138,8 @@ public interface Viewport {
     /// with the accepted picks, which the builder can edit. Canceling, switching tools or closing
     /// the registration abandons any remaining picks.
     ///
+    /// A module that calls this declares Studio API 2.3.0 or later.
+    ///
     /// @param picks element IDs by the worker's pick field names
     /// @throws NullPointerException if the map, a key, a list or an element ID is null
     /// @throws IllegalStateException if the registration is closed or the caller is off the EDT
