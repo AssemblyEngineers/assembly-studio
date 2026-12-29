@@ -3,6 +3,7 @@ package org.assemblyengine.studio.lifecycle;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.Optional;
 
 /// The Mac app that people download, when Studio runs from it. `tools/macos-app/package.py` lays it
@@ -25,7 +26,9 @@ public record MacApp(Path bundle) {
   static Optional<MacApp> holding(Path library) {
     var folder = library.getParent();
     if (folder == null || !folder.endsWith(CONTENTS.resolve("lib"))) return Optional.empty();
-    var bundle = folder.getParent().getParent().getParent();
+    // A folder that ends in Contents/app/lib has the two folders above lib.
+    var contents = Objects.requireNonNull(Objects.requireNonNull(folder.getParent()).getParent());
+    var bundle = contents.getParent();
     return bundle != null && Files.isRegularFile(bundle.resolve("Contents/Info.plist"))
         ? Optional.of(new MacApp(bundle))
         : Optional.empty();

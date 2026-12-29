@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import org.jspecify.annotations.Nullable;
 
 /// Owns every child process Studio starts and ends them when Studio quits.
 ///
@@ -69,8 +70,8 @@ public final class ChildProcesses {
     final String label;
     final Process process;
     final StopStrategy strategy;
-    final CompletableFuture<Void> exitWritten;
-    final ProcessHandle parent;
+    final @Nullable CompletableFuture<Void> exitWritten;
+    final @Nullable ProcessHandle parent;
     final AtomicReference<List<ProcessHandle>> descendants = new AtomicReference<>(List.of());
     // Serializes concurrent stops of one process, so a second caller returns only once the first
     // has finished and the graceful step runs once.
@@ -90,7 +91,7 @@ public final class ChildProcesses {
         String label,
         Process process,
         StopStrategy strategy,
-        CompletableFuture<Void> exitWritten,
+        @Nullable CompletableFuture<Void> exitWritten,
         int descendantLimit) {
       this.label = label;
       this.process = process;
@@ -187,7 +188,10 @@ public final class ChildProcesses {
 
   /// Tracks a process that can finish cleaning up after Studio has sent its protocol exit.
   public Runnable register(
-      String label, Process process, StopStrategy strategy, CompletableFuture<Void> exitWritten) {
+      String label,
+      Process process,
+      StopStrategy strategy,
+      @Nullable CompletableFuture<Void> exitWritten) {
     var entry =
         new Entry(
             Objects.requireNonNull(label),
@@ -265,7 +269,7 @@ public final class ChildProcesses {
         });
   }
 
-  private Entry find(Process process) {
+  private @Nullable Entry find(Process process) {
     return registry.get().entries().stream()
         .filter(e -> e.process == process)
         .findFirst()
@@ -547,7 +551,7 @@ public final class ChildProcesses {
     for (var handle : entry.descendants.get()) signal(handle, forcibly);
   }
 
-  private static void signal(ProcessHandle handle, boolean forcibly) {
+  private static void signal(@Nullable ProcessHandle handle, boolean forcibly) {
     if (handle == null) return;
     try {
       if (forcibly) handle.destroyForcibly();
@@ -566,7 +570,7 @@ public final class ChildProcesses {
     return entry.parent == null ? entry.process.isAlive() : entry.parent.isAlive();
   }
 
-  private static ProcessHandle processHandle(Process process) {
+  private static @Nullable ProcessHandle processHandle(Process process) {
     try {
       return process.toHandle();
     } catch (UnsupportedOperationException unsupported) {

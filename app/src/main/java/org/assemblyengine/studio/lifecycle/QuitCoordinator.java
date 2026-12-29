@@ -18,6 +18,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.jspecify.annotations.Nullable;
 
 /// Coordinates quit requests on the event dispatch thread.
 public final class QuitCoordinator {
@@ -33,7 +34,7 @@ public final class QuitCoordinator {
   /// A participant prepares a close, or returns null to cancel quit.
   @FunctionalInterface
   public interface Participant {
-    void prepareClose(Consumer<PreparedClose> completed);
+    void prepareClose(Consumer<@Nullable PreparedClose> completed);
   }
 
   /// Both callbacks run on the EDT without opening a nested event loop. Validation must be
@@ -47,7 +48,7 @@ public final class QuitCoordinator {
       Runnable cancelled,
       Runnable afterWindowsClose,
       Consumer<Runnable> cleanup,
-      Runnable hardExit) {}
+      @Nullable Runnable hardExit) {}
 
   private final ChildProcesses children;
   private final Executor background;
@@ -55,8 +56,8 @@ public final class QuitCoordinator {
   private final List<Participant> participants = new ArrayList<>();
   private final Deadline deadline;
   private boolean quitting;
-  private Participant awaiting;
-  private Runnable awaitingRemoval;
+  private @Nullable Participant awaiting;
+  private @Nullable Runnable awaitingRemoval;
 
   public QuitCoordinator() {
     this(
@@ -115,7 +116,10 @@ public final class QuitCoordinator {
 
   /// A process owner can supply a signal-only final exit that does not depend on EDT or logging.
   public void requestQuit(
-      Runnable completed, Runnable cancelled, Consumer<Runnable> cleanup, Runnable hardExit) {
+      Runnable completed,
+      Runnable cancelled,
+      Consumer<Runnable> cleanup,
+      @Nullable Runnable hardExit) {
     requestQuit(completed, cancelled, () -> {}, cleanup, hardExit);
   }
 
@@ -125,7 +129,7 @@ public final class QuitCoordinator {
       Runnable cancelled,
       Runnable afterWindowsClose,
       Consumer<Runnable> cleanup,
-      Runnable hardExit) {
+      @Nullable Runnable hardExit) {
     if (quitting) {
       cancelled.run();
       return;
