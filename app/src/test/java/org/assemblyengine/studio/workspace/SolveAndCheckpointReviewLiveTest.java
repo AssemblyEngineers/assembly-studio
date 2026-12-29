@@ -195,11 +195,8 @@ class SolveAndCheckpointReviewLiveTest {
   @Test
   void checkpointReviewDoesNotCallAnUnsolvedGradeRemoved() throws Exception {
     open(Theme.DARK);
-    runWhenAvailable(SOLVE);
-    SolvePreviewSteps.start(view);
-    await(
-        () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
-        () -> "Solve did not open Review: " + state());
+    // A pad at the ground's own level would leave no solved cells for the checkpoint to hold.
+    solveIntoReview("min = [6, -64, 6]", "min = [7, -64, 6]");
     runWhenAvailable(ProposalController.ACCEPT);
     await(
         () -> edt(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy()),
@@ -870,11 +867,16 @@ class SolveAndCheckpointReviewLiveTest {
 
   /// Changes the design so the solve has something to propose, solves and waits for Review.
   private void solveIntoReview() throws Exception {
+    solveIntoReview("level = -60", "level = -61");
+  }
+
+  /// Makes one edit first, because solving a design that is already solved opens no Review.
+  private void solveIntoReview(String before, String after) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var source = ExtensionUiFixture.currentEditor(view.editorPanel());
-      int at = source.getText().indexOf("level = -60");
+      int at = source.getText().indexOf(before);
       assertTrue(at >= 0);
-      source.replaceRange("level = -61", at, at + "level = -60".length());
+      source.replaceRange(after, at, at + before.length());
       view.reveal("grade");
     });
     await(
