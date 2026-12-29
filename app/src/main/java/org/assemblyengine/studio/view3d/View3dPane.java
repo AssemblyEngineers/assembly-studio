@@ -3205,7 +3205,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     refreshOutOfView();
   }
 
-  public void siteBounds(Span bounds) {
+  public void siteBounds(@Nullable Span bounds) {
     selection.siteBounds(bounds);
     outlines.siteBounds(bounds);
     framing.groundedExtentChanged(outlines::groundedFramingExtent);

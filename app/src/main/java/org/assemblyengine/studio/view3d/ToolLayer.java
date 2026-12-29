@@ -590,7 +590,7 @@ public final class ToolLayer {
     session.refreshFootprintGround();
   }
 
-  public void siteBounds(Span bounds) {
+  public void siteBounds(@Nullable Span bounds) {
     session.siteBounds(bounds);
   }
 

@@ -68,7 +68,7 @@ final class OutlineLayer {
   private final Map<Shape, OutlinePath> paths = new IdentityHashMap<>();
   private @Nullable CutRegion cut;
 
-  void siteBounds(Span bounds) {
+  void siteBounds(@Nullable Span bounds) {
     siteBounds = bounds;
     rebuild();
   }
