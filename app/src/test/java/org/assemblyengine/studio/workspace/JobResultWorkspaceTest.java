@@ -1886,6 +1886,79 @@ class JobResultWorkspaceTest {
     assertComparisonCleared();
   }
 
+  // A change can be heard while the job runs, when there is no Review to mark.
+  @ParameterizedTest
+  @ValueSource(strings = {"data/kits/spare.aekit", "plots/spare.ae"})
+  void anOutsideChangeHeardBeforeTheReviewOpensPutsTheSolveOutOfDate(String name) throws Exception {
+    var file = site.resolve(name);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "# somebody else's\n");
+    hear(file);
+
+    preview(JobSite.DONE);
+
+    assertEquals(ReviewTestHooks.DESIGN_CHANGED, reason(ProposalController.ACCEPT));
+    // Review says so itself, before anybody presses Accept.
+    var pane = ui(() -> proposals(view.proposals()).pane().component());
+    assertNotNull(ui(() -> component(pane, JComponent.class, "reviewSolveOutOfDate")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"data/kits/spare.aekit", "plots/spare.ae"})
+  void aNoticeOfStudiosOwnSaveHeardBeforeTheReviewOpensLeavesTheSolveToAccept(String name)
+      throws Exception {
+    var file = site.resolve(name);
+    Files.createDirectories(file.getParent());
+    try (var recording = model.lsp().savedDocumentWrites().beginWrite(file)) {
+      Files.writeString(file, "# saved\n");
+      recording.saved("# saved\n");
+    }
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING));
+    hear(file);
+
+    preview(JobSite.DONE);
+
+    until(
+        "finish the design check",
+        () -> !EditorPanel.SOLVE_ADMISSION_WAIT.equals(reason(ProposalController.ACCEPT)));
+    assertNull(reason(ProposalController.ACCEPT));
+  }
+
+  // The engine reads the design before it answers that the job started.
+  @Test
+  void aChangeHeardWhileTheJobIsBeingStartedPutsTheSolveOutOfDate() throws Exception {
+    long requestedAt = System.nanoTime();
+    SwingUtilities.invokeAndWait(() -> {
+      view.proposals().designFileChanged(System.nanoTime());
+      view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING, requestedAt);
+    });
+
+    preview(JobSite.DONE);
+
+    assertEquals(ReviewTestHooks.DESIGN_CHANGED, reason(ProposalController.ACCEPT));
+  }
+
+  // Review is not marked while an Accept waits, so the Accept itself has to refuse.
+  @Test
+  void aDesignChangeHeardWhileAnAcceptWaitsRefusesIt() throws Exception {
+    preview(JobSite.DONE);
+
+    whileDesignCheckRuns(() -> {
+      queueSolveAccept();
+      view.proposals().designFileChanged(System.nanoTime());
+    });
+
+    awaitStatus("This proposal is out of date: the design changed. Solve again.");
+    assertUnacceptedSolve();
+  }
+
+  /// Sends the watcher a notice of `file` now.
+  private void hear(Path file) throws Exception {
+    until("watch the site", () -> ui(() -> view.siteNoticeForTest(List.of(file))));
+    SwingUtilities.invokeAndWait(() -> {});
+  }
+
   private JobPreviews.Data offerComparison(JobClient.Result result) {
     var data =
         view.proposals()

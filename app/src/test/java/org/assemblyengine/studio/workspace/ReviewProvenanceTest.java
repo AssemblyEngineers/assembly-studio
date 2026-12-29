@@ -494,6 +494,34 @@ class ReviewProvenanceTest {
         20);
   }
 
+  // A notice is dated by the write it tells of, so two notices of one earlier write have the same
+  // time, with a change heard between them.
+  @Test
+  void aChangeHeardBetweenTwoNoticesOfAnEarlierWriteWithholdsTheAddresses() throws Exception {
+    makeSiteWithCheckpointCells();
+    open(null);
+    openFile(DESIGN);
+    var replies = new AddressReplies(engine);
+    long number = onEdt(() -> proposals(view.proposals()).proposal().nextNumber());
+    long earlier = System.nanoTime();
+    SwingUtilities.invokeAndWait(() -> {
+      proposals(view.proposals()).addressesForTest(replies);
+      replies.checking = true;
+      view.proposals().designFileChanged(earlier);
+      view.run(ProposalController.SAVE_CHECKPOINT);
+    });
+    awaitState(() -> !proposals(view.proposals()).busy(), "saving while the original files bind");
+
+    SwingUtilities.invokeAndWait(() -> {
+      view.proposals().designFileChanged(System.nanoTime());
+      view.proposals().designFileChanged(earlier);
+      replies.checking = false;
+      view.proposals().languageChanged();
+      // A capture still wanted would now ask the engine and end later.
+      assertTrue(proposals(view.proposals()).addressesCapturedForTest(number));
+    });
+  }
+
   @Test
   void anUnsavedDependencyRetiresAnAddressAnswerEvenAfterItsTextIsRestored() throws Exception {
     makeSiteWithCheckpointCells();

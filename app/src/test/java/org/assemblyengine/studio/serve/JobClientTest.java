@@ -14,8 +14,10 @@ import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.serve.WorkspaceClient.ElementTarget;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.junit.jupiter.api.Test;
 
@@ -49,6 +51,44 @@ class JobClientTest {
                         Json.parse(
                             "{\"jobs\":[{\"component\":\"c\",\"name\":\"Bad\",\"kinds\":[\"k\"]}]}")))
                 .list()));
+  }
+
+  // A change heard while the engine is asked is later than the solve, so the time is taken first.
+  @Test
+  void aSolveForReviewIsTimedBeforeTheEngineIsAsked() throws Exception {
+    var recorded = new ElementTarget("decks.ae", new Position(0, 0));
+    var members =
+        StubChannel.recorded("workspace.jsonl", "ae/workspace/members", recorded.toJson());
+    var asked = new ArrayList<Long>();
+    var channel =
+        new ServeChannel() {
+          @Override
+          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+            asked.add(System.nanoTime());
+            return CompletableFuture.completedFuture(
+                method.equals("ae/job/start")
+                    ? Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/")
+                    : members);
+          }
+
+          @Override
+          public boolean notify(String method, Map<String, Object> params, Object coalesceKey) {
+            return false;
+          }
+
+          @Override
+          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+            return () -> {};
+          }
+        };
+
+    var bound =
+        get(
+            new JobClient(channel)
+                .startForReview(
+                    "fixture.gate", "profile", Target.of("decks.ae", new Position(0, 0))));
+
+    assertTrue(asked.getFirst() - bound.requestedAt() >= 0);
   }
 
   @Test

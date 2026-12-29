@@ -31,12 +31,14 @@ public final class JobPreviews {
 
   /// @param binding the element a solve answers for, or null for a survey
   /// @param survey the survey's name, or null for a solve
+  /// @param since the [System#nanoTime] from which a change of the design is later than the job
   record Origin(
       String component,
       long generation,
       Proposal.NamedSource source,
       JobClient.Binding binding,
-      String survey) {
+      String survey,
+      long since) {
     /// What a sentence about this job's result calls it.
     String kind() {
       return survey == null ? "solve" : "survey";
@@ -55,14 +57,20 @@ public final class JobPreviews {
   private final java.util.Map<String, Receipt> receipts = new java.util.HashMap<>();
 
   public void started(String job, String component, long generation, JobClient.Binding binding) {
+    started(job, component, generation, binding, System.nanoTime());
+  }
+
+  /// @param requestedAt the [System#nanoTime] before the engine was asked for the solve
+  public void started(
+      String job, String component, long generation, JobClient.Binding binding, long requestedAt) {
     var source = new Proposal.NamedSource("Solve " + binding.element(), name(component));
-    bind(job, new Origin(component, generation, source, binding, null));
+    bind(job, new Origin(component, generation, source, binding, null, requestedAt));
   }
 
   /// A survey's job, which answers for no element.
   public void surveyStarted(String job, String component, long generation, String survey) {
     var source = new Proposal.NamedSource("Survey " + name(survey), name(component));
-    bind(job, new Origin(component, generation, source, null, survey));
+    bind(job, new Origin(component, generation, source, null, survey, System.nanoTime()));
   }
 
   private void bind(String job, Origin origin) {

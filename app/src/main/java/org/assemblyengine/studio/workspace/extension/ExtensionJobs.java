@@ -717,7 +717,13 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                   var job = bound.started().job();
                   return new Begun(
                       job,
-                      () -> previews.started(job, componentId, handle.generation, bound.binding()));
+                      () ->
+                          previews.started(
+                              job,
+                              componentId,
+                              handle.generation,
+                              bound.binding(),
+                              bound.requestedAt()));
                 }));
       }
     };

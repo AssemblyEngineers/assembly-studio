@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.review;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
@@ -99,6 +100,8 @@ final class SolveReviews {
   // invalidation together on the editor's I/O thread.
   private volatile Active active;
   private Deferred deferred;
+  // The latest time a design file is known to have changed, by System.nanoTime.
+  private OptionalLong designChanged = OptionalLong.empty();
 
   boolean open() {
     return active != null;
@@ -155,6 +158,22 @@ final class SolveReviews {
     return !(expected instanceof Single single) || owns.test(single);
   }
 
+  /// Keeps the time, whatever is under review: a change after a solve started counts against its
+  /// result, also when that result has yet to open.
+  void heardDesignChange(long observedAt) {
+    if (designChanged.isEmpty() || observedAt - designChanged.getAsLong() >= 0)
+      designChanged = OptionalLong.of(observedAt);
+  }
+
+  private boolean changedSince(long start) {
+    return designChanged.isPresent() && designChanged.getAsLong() - start >= 0;
+  }
+
+  /// A survey answers for no element, so a later change leaves what it found.
+  boolean changedSinceStart(Single review) {
+    return designChanged.isPresent() && !review.survey() && changedSince(review.origin().since());
+  }
+
   boolean designFileChanged(long observedAt) {
     var batch = batch();
     if (batch == null || observedAt - batch.started() < 0) return false;
@@ -163,7 +182,7 @@ final class SolveReviews {
   }
 
   boolean outOfDate(Batch batch, long designGeneration) {
-    return needsRerun() || designGeneration != batch.generation();
+    return needsRerun() || designGeneration != batch.generation() || changedSince(batch.started());
   }
 
   Block batchBlock(
@@ -190,8 +209,9 @@ final class SolveReviews {
   private Admission admit(Single review, long pressedGeneration, AcceptanceFacts facts) {
     if (review == null || review != single()) return Admission.REPLACED_REVIEW;
     // Opening or closing a design can change its version without advancing the edit generation.
-    if (pressedGeneration != facts.designGeneration() || review.designChanged(facts.openVersion()))
-      return Admission.STALE_DESIGN;
+    if (pressedGeneration != facts.designGeneration()
+        || review.designChanged(facts.openVersion())
+        || changedSinceStart(review)) return Admission.STALE_DESIGN;
     if (!facts.ownsJob()) return Admission.REPLACED_REVIEW;
     if (needsRerun()) return Admission.STALE_REVIEW;
     if (deferred != null) return Admission.ALREADY_QUEUED;

@@ -404,11 +404,13 @@ public final class JobClient {
     }
   }
 
-  public record BoundStart(Started started, Binding binding) {}
+  /// @param requestedAt the [System#nanoTime] before the engine read anything for the job
+  public record BoundStart(Started started, Binding binding, long requestedAt) {}
 
   /// Pin both requests to the same binding, so a result cannot authorize its own destination.
   public CompletableFuture<BoundStart> startForReview(
       String component, String solver, Target target) {
+    long requestedAt = System.nanoTime();
     return new WorkspaceClient(channel)
         .members(target.path(), target.start(), target.snapshot().orElse(null))
         .thenCompose(members ->
@@ -417,7 +419,8 @@ public final class JobClient {
                     new BoundStart(
                         started,
                         new Binding(
-                            target.path(), members.element().name(), members.solved().keySet()))));
+                            target.path(), members.element().name(), members.solved().keySet()),
+                        requestedAt)));
   }
 
   /// The result of a job, once it has ended.

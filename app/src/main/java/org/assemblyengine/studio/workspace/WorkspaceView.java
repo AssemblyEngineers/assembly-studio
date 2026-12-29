@@ -1937,7 +1937,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     tools
         .session()
         .onJobStarted((start, solver) ->
-            proposals.jobStarted(start.started().job(), solver.component(), start.binding()));
+            proposals.jobStarted(
+                start.started().job(), solver.component(), start.binding(), start.requestedAt()));
   }
 
   private AgentPanel createAgent(WorkspaceToolbar.Mode mode) {

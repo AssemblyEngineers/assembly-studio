@@ -238,7 +238,9 @@ public final class ProposalController
   private final Timer refreshTimer;
   private BiPredicate<Rejection, List<Path>> undoConfirmation;
   private final JobPreviews previews;
-  private long lastDesignChange;
+  // How many notices of design changes were heard. Their times can go back, to that of an earlier
+  // write, so the times can't say whether one was heard in between.
+  private long designChanges;
   private int solveStarts;
 
   private final OpenReview open;
@@ -367,7 +369,7 @@ public final class ProposalController
     return Arrays.asList(
         status.standingProblem(),
         editor.designEditGeneration(),
-        lastDesignChange,
+        designChanges,
         solveStarts,
         links.siteState());
   }
@@ -493,8 +495,13 @@ public final class ProposalController
   }
 
   public void jobStarted(String id, String component, JobClient.Binding binding) {
+    jobStarted(id, component, binding, System.nanoTime());
+  }
+
+  /// @param requestedAt the [System#nanoTime] before the engine was asked for the solve
+  public void jobStarted(String id, String component, JobClient.Binding binding, long requestedAt) {
     solveStarted();
-    previews.started(id, component, lsp.connectionGeneration(), binding);
+    previews.started(id, component, lsp.connectionGeneration(), binding, requestedAt);
   }
 
   /// Records a survey's job, so that its result can be reviewed.
@@ -510,9 +517,12 @@ public final class ProposalController
 
   public void designFileChanged(long observedAt) {
     if (open.closed()) return;
-    lastDesignChange = observedAt;
+    designChanges++;
     solveView.designFileChanged(observedAt);
+    // Kept whatever is under review: a set whose solves are still running has yet to open.
+    solves.heardDesignChange(observedAt);
     if (!steps.changingFiles() && solves.designFileChanged(observedAt)) staleRun.noteChanged();
+    noteDesignChangedAfterSolve();
   }
 
   @Override
@@ -1224,7 +1234,7 @@ public final class ProposalController
   private void saveReviewCheckpoint() {
     var boundaries = editor.historyBoundaries();
     var tabs = TabRevisions.capture(editor.openTabs());
-    long observed = lastDesignChange;
+    long observed = designChanges;
     steps.checkpointStep(
         () -> checkpoints.save(proposal()),
         idSaved -> {
@@ -1233,7 +1243,7 @@ public final class ProposalController
               .captureWhenCurrent(
                   idSaved,
                   () ->
-                      observed == lastDesignChange
+                      observed == designChanges
                           && !editor.dirty()
                           && tabs.matchesOpenTabs(editor.openTabs()))
               .thenRun(() -> {
@@ -1519,7 +1529,8 @@ public final class ProposalController
         || steps.changingFiles()
         || solveAcceptanceDeferred()
         || review.survey()
-        || !review.designChanged(editor.openVersion(review.offer().design()))) return;
+        || !review.designChanged(editor.openVersion(review.offer().design()))
+            && !solves.changedSinceStart(review)) return;
     pane.solveOutOfDate(DESIGN_CHANGED);
     if (solves.needsRerun()) return;
     solves.requireRerun(review);

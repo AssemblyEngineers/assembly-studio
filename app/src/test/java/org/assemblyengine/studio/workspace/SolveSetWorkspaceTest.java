@@ -54,8 +54,10 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// Solving everything out of date in a window on a local site: the run's proposals open as one
@@ -235,11 +237,11 @@ class SolveSetWorkspaceTest {
     saveTyped(file, "# saved\n");
     closeTab(file);
     solve(StaleSolveEvents.parse(set.stdout(), 0));
-    assertEquals(null, reason("proposal.accept"), "the set opens to be accepted");
+    assertEquals(null, settledAcceptReason(), "the set opens to be accepted");
 
     notice(file);
 
-    assertEquals(null, reason("proposal.accept"));
+    assertEquals(null, settledAcceptReason());
   }
 
   @Test
@@ -251,7 +253,7 @@ class SolveSetWorkspaceTest {
 
     notice(file);
 
-    assertEquals(null, reason("proposal.accept"));
+    assertEquals(null, settledAcceptReason());
   }
 
   @Test
@@ -312,6 +314,100 @@ class SolveSetWorkspaceTest {
     notice(file);
 
     assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));
+  }
+
+  // A folder moved away and back leaves each file's stamp as it was, and some watch services
+  // report what stood there in between under the other folder's name.
+  @ParameterizedTest
+  @CsvSource({"data/kits/spare.aekit, data/aside/spare.aekit", "extra.ae, aside/extra.ae"})
+  void aNoticeOfAFileUnderAnotherNameEndsTheDateOfStudiosSave(String name, String aside)
+      throws Exception {
+    var file = designInTab(name);
+    saveTyped(file, "# saved\n");
+    closeTab(file);
+    notice(site.resolve(aside));
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    assertEquals(null, settledAcceptReason(), "the set opens to be accepted");
+
+    notice(file);
+
+    assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));
+  }
+
+  // No set is open to mark while its solves run and their results are matched.
+  @ParameterizedTest
+  @ValueSource(strings = {"data/kits/spare.aekit", "extra.ae"})
+  void anOutsideChangeHeardWhileTheSetIsSolvedAsksForANewSolve(String name) throws Throwable {
+    var file = site.resolve(name);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "# before\n");
+
+    solveDoing(() -> {
+      Files.writeString(file, "# somebody else's\n");
+      notice(file);
+    });
+
+    assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"data/kits/spare.aekit", "extra.ae"})
+  void aNoticeOfStudiosOwnSaveHeardWhileTheSetIsSolvedLeavesItToAccept(String name)
+      throws Throwable {
+    var file = designInTab(name);
+    saveTyped(file, "# saved\n");
+    closeTab(file);
+
+    solveDoing(() -> notice(file));
+
+    assertEquals(null, settledAcceptReason());
+  }
+
+  // Notices of two writes can come in the other order, and the later write is the one that counts.
+  @Test
+  void aSaveDuringTheRunHeardBeforeAnEarlierOneStillAsksForANewSolve() throws Throwable {
+    var earlier = designInTab("extra.ae");
+    saveTyped(earlier, "# saved\n");
+    closeTab(earlier);
+    var later = site.resolve("other.ae");
+
+    solveDoing(() -> {
+      try (var recording = model.lsp().savedDocumentWrites().beginWrite(later)) {
+        Files.writeString(later, "# written since\n");
+        recording.saved("# written since\n");
+      }
+      notice(later);
+      notice(earlier);
+    });
+
+    assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));
+  }
+
+  /// Solves, with `meanwhile` happening after the run started and before its set opens.
+  private void solveDoing(Executable meanwhile) throws Throwable {
+    var matching = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        proposals(view.proposals())
+            .setBindingsForTest(element -> {
+              matching.countDown();
+              try {
+                release.await();
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return new JobClient.Binding("design.ae", element, Set.of("solved"));
+            }));
+    runs.add(StaleSolveEvents.parse(set.stdout(), 0));
+    startSolve();
+    assertTrue(matching.await(20, java.util.concurrent.TimeUnit.SECONDS));
+    try {
+      meanwhile.execute();
+    } finally {
+      release.countDown();
+    }
+    until("finish the solve", () -> runs.isEmpty() && settled());
+    assertTrue(ui(() -> view.proposals().isOpen()), statusText());
   }
 
   /// Makes `name` in the site and opens it in a tab.
@@ -1017,6 +1113,15 @@ class SolveSetWorkspaceTest {
     var out = new AtomicReference<T>();
     SwingUtilities.invokeAndWait(() -> out.set(read.get()));
     return out.get();
+  }
+
+  /// Why Accept is off once no design check runs: one that is still running turns it off for a
+  /// moment, which is not what these tests ask about.
+  private String settledAcceptReason() throws Exception {
+    until(
+        "finish the design check",
+        () -> !EditorPanel.SOLVE_ADMISSION_WAIT.equals(reason(ProposalController.ACCEPT)));
+    return reason(ProposalController.ACCEPT);
   }
 
   private String reason(String id) throws Exception {
