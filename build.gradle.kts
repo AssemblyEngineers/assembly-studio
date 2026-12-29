@@ -1,6 +1,9 @@
+import net.ltgt.gradle.errorprone.errorprone
+
 plugins {
     application
     alias(libs.plugins.spotless)
+    alias(libs.plugins.errorprone) apply false
 }
 
 java {
@@ -33,6 +36,36 @@ application {
             // again. The default is the heap size, which is smaller than that on a small machine.
             "-XX:MaxDirectMemorySize=1g",
         )
+}
+
+// Main source fails to build on a null mistake. Everything in Studio's own packages is non-null
+// unless marked @Nullable. Tests and test fixtures are exempt.
+configure(listOf(project(":studio-api"))) {
+    apply(plugin = "net.ltgt.errorprone")
+    // A module applies its Java plugin after this script runs.
+    pluginManager.withPlugin("java") {
+        dependencies {
+            "errorprone"(rootProject.libs.errorprone.core)
+            "errorprone"(rootProject.libs.nullaway)
+            // Compile time only: a JVM and a consumer's compiler do without the annotation classes.
+            "compileOnly"(rootProject.libs.jspecify)
+        }
+    }
+    tasks.withType<JavaCompile>().configureEach {
+        val compile = name
+        options.errorprone {
+            enabled = compile == "compileJava"
+            // Error Prone only hosts NullAway here. With -Werror, each of its own default
+            // warnings would fail the build.
+            disableAllChecks = true
+            error("NullAway")
+            option("NullAway:AnnotatedPackages", "org.assemblyengine.studio")
+            option("NullAway:JSpecifyMode", "true")
+            option("NullAway:CheckOptionalEmptiness", "true")
+            option("NullAway:CheckContracts", "true")
+            option("NullAway:ExhaustiveOverride", "true")
+        }
+    }
 }
 
 // Share the exact public file inventory with the example opener. In particular, the optional

@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// Drawing tools run by Studio and vector overlays drawn in world coordinates.
 ///
@@ -47,7 +48,7 @@ public interface Viewport {
       String actionId,
       Supplier<Optional<String>> unavailableReason,
       boolean editsDesign,
-      String resultLabel) {
+      @Nullable String resultLabel) {
     /// Declares a tool using Studio's default finish button label.
     ///
     /// @param id the module-local tool ID

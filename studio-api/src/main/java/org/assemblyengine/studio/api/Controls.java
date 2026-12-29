@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import java.util.function.Predicate;
 import javax.swing.JComponent;
+import org.jspecify.annotations.Nullable;
 
 /// Theme-aware Swing controls for extension panes and forms. Obtain the kit from
 /// [StudioContext#controls()] and use the kit, its controls and their callbacks on the Swing event
@@ -24,7 +25,7 @@ public interface Controls {
   /// @param value initial accepted number
   /// @param unit suffix beside the number, or null or empty for none
   /// @return an editor ready to place in a form
-  NumberField number(String name, long value, String unit);
+  NumberField number(String name, long value, @Nullable String unit);
 
   /// Creates an exact-number editor for rise over run.
   ///
@@ -34,7 +35,7 @@ public interface Controls {
   ///   `rise/run`
   /// @return an editor ready to place in a form
   /// @throws IllegalArgumentException if the spelling or magnitude is invalid
-  RatioField ratio(String name, String value, String unit);
+  RatioField ratio(String name, String value, @Nullable String unit);
 
   /// Creates a whole-number editor for each axis.
   ///
@@ -161,18 +162,18 @@ public interface Controls {
     /// Shows feedback for a refused edit.
     ///
     /// @param message explanation for the builder, or null to clear validation
-    void setInvalidMessage(String message);
+    void setInvalidMessage(@Nullable String message);
 
     /// {@return the current parse, range or owner-supplied error, or null when clear}
-    String invalidMessage();
+    @Nullable String invalidMessage();
 
     /// Controls whether the input is enabled independently of its pending state.
     ///
     /// @param reason explanation for making the field unavailable, or null to enable it
-    void setDisabledReason(String reason);
+    void setDisabledReason(@Nullable String reason);
 
     /// {@return the supplied explanation, or null when no disabled reason is set}
-    String disabledReason();
+    @Nullable String disabledReason();
 
     /// Shows save progress and blocks edits and submissions while a save is pending.
     ///
@@ -217,18 +218,18 @@ public interface Controls {
     /// Shows feedback for a refused edit. The same text can then be committed again.
     ///
     /// @param message explanation for the builder, or null to clear validation
-    void setInvalidMessage(String message);
+    void setInvalidMessage(@Nullable String message);
 
     /// {@return the owner-supplied error, or null when clear}
-    String invalidMessage();
+    @Nullable String invalidMessage();
 
     /// Controls whether the input is enabled.
     ///
     /// @param reason explanation for making the field unavailable, or null to enable it
-    void setDisabledReason(String reason);
+    void setDisabledReason(@Nullable String reason);
 
     /// {@return the supplied explanation, or null when no disabled reason is set}
-    String disabledReason();
+    @Nullable String disabledReason();
   }
 
   /// A rise/run editor with the same draft and submission lifecycle as [NumberField]. Values use
@@ -278,18 +279,18 @@ public interface Controls {
     /// Shows feedback for a refused edit.
     ///
     /// @param message explanation for the builder, or null to clear validation
-    void setInvalidMessage(String message);
+    void setInvalidMessage(@Nullable String message);
 
     /// {@return the current parse, range or owner-supplied error, or null when clear}
-    String invalidMessage();
+    @Nullable String invalidMessage();
 
     /// Controls whether the input is enabled independently of its pending state.
     ///
     /// @param reason explanation for making the field unavailable, or null to enable it
-    void setDisabledReason(String reason);
+    void setDisabledReason(@Nullable String reason);
 
     /// {@return the supplied explanation, or null when no disabled reason is set}
-    String disabledReason();
+    @Nullable String disabledReason();
 
     /// Shows save progress and blocks edits and submissions while a save is pending.
     ///
@@ -342,7 +343,7 @@ public interface Controls {
     /// Sets the disabled reason on all three axes.
     ///
     /// @param reason explanation shown while editing is unavailable, or null to clear it
-    void setDisabledReason(String reason);
+    void setDisabledReason(@Nullable String reason);
 
     /// Sets the save state on all three axes.
     ///
@@ -386,7 +387,7 @@ public interface Controls {
     /// Makes both corners unavailable while a disabled reason is present, preserving drafts.
     ///
     /// @param reason explanation shown while editing is unavailable, or null to clear it
-    void setDisabledReason(String reason);
+    void setDisabledReason(@Nullable String reason);
 
     /// Blocks submissions for both corners while saving, preserving drafts.
     ///
@@ -402,7 +403,7 @@ public interface Controls {
     /// Shows feedback that applies to the box as a whole.
     ///
     /// @param message explanation for the builder, or null or empty to hide it
-    void setInvalidMessage(String message);
+    void setInvalidMessage(@Nullable String message);
   }
 
   /// Marks a field as inherited from the site, set here, or mixed across a selection. Numeric
@@ -424,7 +425,7 @@ public interface Controls {
     /// Adds site value details to the reset tooltip and its accessible name.
     ///
     /// @param value formatted site value, or null or empty to restore the generic reset label
-    void setSiteValueDescription(String value);
+    void setSiteValueDescription(@Nullable String value);
 
     /// Controls the reset action while the indicator shows a local override.
     ///
@@ -441,7 +442,7 @@ public interface Controls {
     JComponent component();
 
     /// {@return the selected option's value, or null when the selection is unset or mixed}
-    T value();
+    @Nullable T value();
 
     /// Installs the listener for user selections.
     ///
@@ -461,7 +462,7 @@ public interface Controls {
     /// Makes the segments unavailable while a disabled reason is present.
     ///
     /// @param reason explanation for the builder, or null to clear it
-    void setDisabledReason(String reason);
+    void setDisabledReason(@Nullable String reason);
 
     /// Shows save progress and prevents committing a choice while pending.
     ///
@@ -488,7 +489,7 @@ public interface Controls {
     JComponent component();
 
     /// {@return the selected option's value, or null when the selection is unset or mixed}
-    T value();
+    @Nullable T value();
 
     /// Installs the listener for user selections.
     ///
@@ -513,7 +514,7 @@ public interface Controls {
     /// Makes the menu unavailable while a disabled reason is present and closes any open popup.
     ///
     /// @param reason explanation for the builder, or null to clear it
-    void setDisabledReason(String reason);
+    void setDisabledReason(@Nullable String reason);
 
     /// Shows save progress, closes any open popup and prevents further choices while pending.
     ///
@@ -533,7 +534,7 @@ public interface Controls {
     /// Shows feedback below the menu for a refused edit.
     ///
     /// @param message explanation for the builder, or null to clear validation
-    void setInvalidMessage(String message);
+    void setInvalidMessage(@Nullable String message);
   }
 
   /// A list of named elements with search, removal and viewport picking. A commit contains the
@@ -603,19 +604,19 @@ public interface Controls {
     /// Shows validation feedback below the list.
     ///
     /// @param message explanation for the builder, or null or empty to hide it
-    void setInvalidMessage(String message);
+    void setInvalidMessage(@Nullable String message);
 
     /// Makes add, remove and pick controls unavailable while a reason is present. Closes any open
     /// search popup and ends an active pick.
     ///
     /// @param reason explanation for the builder, or null to clear it
-    void setDisabledReason(String reason);
+    void setDisabledReason(@Nullable String reason);
 
     /// Makes viewport picking unavailable independently of adding and removing references. Ends an
     /// active pick when given a reason.
     ///
     /// @param reason explanation for the builder, or null to clear it
-    void setPickDisabledReason(String reason);
+    void setPickDisabledReason(@Nullable String reason);
 
     /// Shows save progress and blocks edits while pending. Closes any open search popup and ends an
     /// active pick.
@@ -633,12 +634,12 @@ public interface Controls {
     /// range display.
     ///
     /// @param component annotation or source indicator to mount, or null to clear the slot
-    void setMeta(JComponent component);
+    void setMeta(@Nullable JComponent component);
 
     /// Shows a message below the field. For numeric rows, subsequent field feedback can replace it.
     ///
     /// @param message text to show, or null or empty to hide it
-    void setMessage(String message);
+    void setMessage(@Nullable String message);
   }
 
   /// A viewport pick supplied by a reference list to the host. Studio ends the pick on acceptance
