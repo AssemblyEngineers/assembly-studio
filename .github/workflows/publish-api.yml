@@ -12,6 +12,7 @@ on:
           - studio-testkit
 
 permissions:
+  actions: read
   contents: read
   packages: write
 
@@ -27,6 +28,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      # The module's own tests below are only a small part of what Verify runs.
+      - name: Require a successful Verify run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow verify.yml \
+            --commit "$GITHUB_SHA" --status success --json databaseId --jq length)"
+          if [ "$passed" -eq 0 ]; then
+            echo "Verify has not passed on $GITHUB_SHA." >&2
+            exit 1
+          fi
       - name: Check API and stage artifacts
         working-directory: .
         env:
