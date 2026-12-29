@@ -1141,10 +1141,15 @@ class SolveSetWorkspaceTest {
   /// Why Accept is off once no design check runs: one that is still running turns it off for a
   /// moment, which is not what these tests ask about.
   private String settledAcceptReason() throws Exception {
+    var settled = new AtomicReference<String>();
+    // Keeps the reading that ended the wait: another check can start before a second one.
     until(
         "finish the design check",
-        () -> !EditorPanel.SOLVE_ADMISSION_WAIT.equals(reason(ProposalController.ACCEPT)));
-    return reason(ProposalController.ACCEPT);
+        () -> {
+          settled.set(reason(ProposalController.ACCEPT));
+          return !EditorPanel.SOLVE_ADMISSION_WAIT.equals(settled.get());
+        });
+    return settled.get();
   }
 
   private String reason(String id) throws Exception {
