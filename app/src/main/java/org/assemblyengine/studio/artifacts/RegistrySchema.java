@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /** Validation against the pinned engine stored registry schema. */
 final class RegistrySchema {
@@ -18,7 +19,7 @@ final class RegistrySchema {
 
   private RegistrySchema() {}
 
-  static void validate(Object value) {
+  static void validate(@Nullable Object value) {
     Map<?, ?> registry = map(value);
     object(registry, Set.of("game", "mods", "blocks"), Set.of("game", "mods", "blocks", "biomes"));
     nonempty(registry.get("game"));
@@ -143,7 +144,7 @@ final class RegistrySchema {
     throw invalid();
   }
 
-  private static Map<?, ?> map(Object value) {
+  private static Map<?, ?> map(@Nullable Object value) {
     if (value instanceof Map<?, ?> m) return m;
     throw invalid();
   }

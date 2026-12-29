@@ -11,6 +11,7 @@ import org.assemblyengine.studio.workspace.dock.WindowPlacement;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.preview.PreviewPresentation;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the view portion of one site's remembered state on the event thread. SiteMemory merges it
 /// with server and command choices and queues the resulting snapshots in order.
@@ -103,7 +104,7 @@ final class WorkspacePresentation {
     return SiteStateStore.layoutView(preview.snapshot(SiteState.empty(), null));
   }
 
-  void applyLayoutView(Map<String, Object> state) {
+  void applyLayoutView(Map<String, @Nullable Object> state) {
     // Named layouts can carry the preview, but never the target of source or Inspector actions.
     var saved = SiteStateStore.readLayoutView(state);
     if (saved.view() != null) {

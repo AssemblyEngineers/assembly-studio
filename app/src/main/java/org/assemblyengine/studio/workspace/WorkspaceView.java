@@ -239,6 +239,7 @@ import org.assemblyengine.studio.workspace.worldchange.OperationVerificationComm
 import org.assemblyengine.studio.workspace.worldchange.PendingOperationStore;
 import org.assemblyengine.studio.workspace.worldchange.RecoveryPanel;
 import org.assemblyengine.studio.workspace.worldchange.SiteOperationVerification;
+import org.jspecify.annotations.Nullable;
 
 /// The workspace of one site: toolbar, docked tool windows around the editor, status bar.
 ///
@@ -4696,7 +4697,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return presentation.layoutView();
   }
 
-  void applyLayoutView(Map<String, Object> state) {
+  void applyLayoutView(Map<String, @Nullable Object> state) {
     presentation.applyLayoutView(state);
   }
 

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /// A small JSON reader that produces plain Java values.
 ///
@@ -41,7 +42,7 @@ public final class Json {
   ///
   /// @throws IllegalArgumentException if the text is not a single well-formed value; the message
   ///   gives the offset where parsing stopped
-  public static Object parse(String text) {
+  public static @Nullable Object parse(String text) {
     var json = new Json(text);
 
     json.skipSpace();
@@ -58,7 +59,7 @@ public final class Json {
   ///
   /// @throws UncheckedIOException if the file cannot be read
   /// @throws IllegalArgumentException if the file's text is not a single well-formed value
-  public static Object read(Path file) {
+  public static @Nullable Object read(Path file) {
     try {
       return parse(Files.readString(file, StandardCharsets.UTF_8));
     } catch (IOException e) {
@@ -68,18 +69,18 @@ public final class Json {
 
   /// Narrows a parsed value to a JSON object.
   @SuppressWarnings("unchecked")
-  public static Map<String, Object> object(Object value) {
-    return (Map<String, Object>) value;
+  public static Map<String, @Nullable Object> object(Object value) {
+    return (Map<String, @Nullable Object>) value;
   }
 
   /// Narrows a parsed value to a JSON array.
   @SuppressWarnings("unchecked")
-  public static List<Object> array(Object value) {
-    return (List<Object>) value;
+  public static List<@Nullable Object> array(Object value) {
+    return (List<@Nullable Object>) value;
   }
 
   /// Encodes the plain Java values accepted by the protocol clients.
-  public static String encode(Object v) {
+  public static String encode(@Nullable Object v) {
     if (v == null) return "null";
     if (v instanceof String s) {
       var b = new StringBuilder("\"");
@@ -128,7 +129,7 @@ public final class Json {
     throw new IllegalArgumentException("Unsupported JSON value");
   }
 
-  private Object value(int nesting) {
+  private @Nullable Object value(int nesting) {
     if (at >= text.length()) {
       throw error("a value");
     }
@@ -149,8 +150,8 @@ public final class Json {
     };
   }
 
-  private Map<String, Object> objectValue(int nesting) {
-    var map = new LinkedHashMap<String, Object>();
+  private Map<String, @Nullable Object> objectValue(int nesting) {
+    var map = new LinkedHashMap<String, @Nullable Object>();
     at++;
     skipSpace();
     if (peek('}')) {
@@ -180,8 +181,8 @@ public final class Json {
     }
   }
 
-  private List<Object> arrayValue(int nesting) {
-    var list = new ArrayList<Object>();
+  private List<@Nullable Object> arrayValue(int nesting) {
+    var list = new ArrayList<@Nullable Object>();
     at++;
     skipSpace();
     if (peek(']')) {
@@ -329,7 +330,7 @@ public final class Json {
     return -1;
   }
 
-  private Object literal(String word, Object value) {
+  private @Nullable Object literal(String word, @Nullable Object value) {
     if (!text.startsWith(word, at)) {
       throw error(word);
     }

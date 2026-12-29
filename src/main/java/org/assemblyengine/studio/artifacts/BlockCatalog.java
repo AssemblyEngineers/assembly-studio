@@ -36,7 +36,8 @@ public final class BlockCatalog {
           Json.parse(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
       RegistrySchema.validate(root);
       var blocks = new TreeMap<String, BlockProperties>();
-      Json.object(required(root, "blocks"))
+      // validate refuses anything that is not an object.
+      Json.object(required(Objects.requireNonNull(root), "blocks"))
           .forEach((id, family) -> blocks.put(id, states(required(family, "states"))));
       return Collections.unmodifiableSortedMap(blocks);
     } catch (IllegalArgumentException failure) {
