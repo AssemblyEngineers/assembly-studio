@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -295,6 +296,7 @@ public final class SchematicView extends JComponent {
 
   private Function<Role, String> roleActionName = Role::inSentence;
   private Supplier<Set<Role>> rolesBeyondSlice = Set::of;
+  private BooleanSupplier sliceWhole = () -> true;
 
   public void onRoleActionName(Function<Role, String> names) {
     roleActionName = Objects.requireNonNull(names);
@@ -307,6 +309,16 @@ public final class SchematicView extends JComponent {
   /// Names the roles the design has outside the layer and section this view holds.
   public void onRolesBeyondSlice(Supplier<Set<Role>> roles) {
     rolesBeyondSlice = Objects.requireNonNull(roles);
+  }
+
+  /// Asks whether this view holds every cell of its layer or section. While it doesn't, a role it
+  /// has no cell of may still have some there.
+  public void onSliceWhole(BooleanSupplier whole) {
+    sliceWhole = Objects.requireNonNull(whole);
+  }
+
+  boolean sliceWhole() {
+    return sliceWhole.getAsBoolean();
   }
 
   // The roles the design has cells of, in the order the enum lists them.

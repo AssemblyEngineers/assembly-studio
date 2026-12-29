@@ -200,6 +200,7 @@ final class SlicePane extends StudioPanel {
   private boolean sliceHasCells;
   private boolean findingHere;
   private int sliceRoles;
+  private boolean sliceTruncated;
   private int shownRoles;
   private final NavigableMap<Integer, Integer> planLayers = new TreeMap<>();
   private final NavigableMap<Integer, Integer> planSections = new TreeMap<>();
@@ -290,6 +291,7 @@ final class SlicePane extends StudioPanel {
     addFilter(choices, outlinesBox);
     view.onRoleActionName(this::roleActionName);
     view.onRolesBeyondSlice(this::rolesBeyondSlice);
+    view.onSliceWhole(this::sliceWhole);
     for (var role : Role.values()) {
       if (role == Role.CONFLICT) addFilter(choices, new JSeparator());
       String label = roleName(role);
@@ -1152,6 +1154,12 @@ final class SlicePane extends StudioPanel {
     return roles;
   }
 
+  // Whether the view holds all cells of the layer or section on show, and not only the first ones
+  // or those read so far. A plan is shown whole or not at all.
+  private boolean sliceWhole() {
+    return planShowing || !sliceTruncated && !takenTruncated && !waitingForSource();
+  }
+
   private String roleName(Role role) {
     var contributed = contributedName(role);
     return contributed == null ? role.displayName() : contributed;
@@ -1258,6 +1266,7 @@ final class SlicePane extends StudioPanel {
     installedCut = cut;
     sliceHasCells = !slice.primary().runs().isEmpty();
     sliceRoles = marks.roles();
+    sliceTruncated = slice.primary().truncated();
     findingHere = marks.findingHere();
     installSlice(extent, cut, marks.runs(), keepFrame, fitDesign);
     syncControls();
@@ -1265,7 +1274,7 @@ final class SlicePane extends StudioPanel {
     nearestDesignLayer = recoveryCut(sourceExtent, cut);
     updateCellNotice();
     note.accept(
-        slice.primary().truncated()
+        sliceTruncated
             ? String.format(
                 Locale.ROOT,
                 "This %s holds more than %,d runs. Showing the first %,d.",
@@ -1327,6 +1336,7 @@ final class SlicePane extends StudioPanel {
   private void clearMissingSlice() {
     sliceHasCells = false;
     sliceRoles = 0;
+    sliceTruncated = false;
     findingHere = false;
     installedCut = null;
     compiledSlice = null;

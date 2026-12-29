@@ -66,10 +66,18 @@ class SlicePaneControlsTest {
 
   /// A design with blocks to place in the slice and held cells somewhere else.
   private static SliceSource placingOnlyHere() {
+    return placingOnlyHere(false, false);
+  }
+
+  private static SliceSource placingOnlyHere(boolean truncated, boolean loading) {
     return new SliceSource() {
+      public boolean loading() {
+        return loading;
+      }
+
       public Slice slice(Plane plane, int at, int limit) {
         var run = new CellRun(0, 8, 3, 4, CellRun.Kind.WRITE, List.of("floor"), "stone");
-        return new Slice(List.of(run), false);
+        return new Slice(List.of(run), truncated);
       }
 
       public Set<CellRun.Kind> kinds() {
@@ -132,6 +140,34 @@ class SlicePaneControlsTest {
         // A plan's cells are all held by the view, so the design behind it adds no role.
         pane.showPlan(List.of());
         assertEquals(List.of(), roleItems(pane));
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void theMenuSaysNoneOnlyOfALayerItHoldsWhole() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var unknown = List.of("Show blocks to place", "Show cells the engine left alone");
+      var pane = new SlicePane(ignored -> {}, ignored -> {});
+      try {
+        pane.useSource(placingOnlyHere(true, false));
+        pane.enter(Mode.PLAN, 8, 3);
+        assertEquals(unknown, roleItems(pane), "a layer cut off at the limit");
+
+        pane.useSource(placingOnlyHere(false, true));
+        pane.enter(Mode.PLAN, 8, 3);
+        assertEquals(unknown, roleItems(pane), "a layer still being read");
+
+        pane.useSource(placingOnlyHere());
+        pane.enter(Mode.PLAN, 8, 3);
+        assertEquals(
+            "Show cells the engine left alone (none in this layer)", roleItems(pane).get(1));
+
+        pane.useTaken(List.of(), true);
+        assertEquals(unknown, roleItems(pane), "lost cells cut off at their limit");
       } finally {
         pane.close();
       }

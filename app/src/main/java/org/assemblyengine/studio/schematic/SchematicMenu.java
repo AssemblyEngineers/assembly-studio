@@ -79,7 +79,10 @@ final class SchematicMenu {
   // that the click which hides a role leaves the way back in the same place.
   private List<JMenuItem> roleItems() {
     var here = view.sliceRoles();
-    return view.designRoles().stream().map(role -> roleItem(role, here.contains(role))).toList();
+    boolean whole = view.sliceWhole();
+    return view.designRoles().stream()
+        .map(role -> roleItem(role, whole && !here.contains(role)))
+        .toList();
   }
 
   // The position is copied as a design file writes one, so it pastes into a box or a point as it
@@ -92,10 +95,10 @@ final class SchematicMenu {
     return List.of(item(Actions.get("element.copy-name").name(), () -> copy(name)), copyPosition);
   }
 
-  private JMenuItem roleItem(Role role, boolean here) {
+  private JMenuItem roleItem(Role role, boolean absent) {
     var text = "Show " + view.roleActionName(role);
     // Without this, checking a role the slice lacks would look as if it had failed.
-    if (!here)
+    if (absent)
       text += view.mode() == Mode.PLAN ? " (none in this layer)" : " (none in this section)";
     var item = new JCheckBoxMenuItem(text, view.isShown(role));
     item.addActionListener(e -> view.setShown(role, item.isSelected()));
