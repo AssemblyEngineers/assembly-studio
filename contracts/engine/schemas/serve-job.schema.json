@@ -64,12 +64,25 @@
         "fingerprint": {"$ref": "#/$defs/storeFingerprint"}
       }
     },
+    "solveGuard": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "version", "job", "fingerprint"],
+      "properties": {
+        "kind": {"const": "solveGuard"},
+        "version": {"const": 1},
+        "job": {"$ref": "#/$defs/job"},
+        "fingerprint": {"$ref": "#/$defs/storeFingerprint"}
+      }
+    },
     "solveChanges": {
-      "description": "What a solve offers, in this order: a solved file for each member it answers for, one entry with its store files if it has any, then the design files it edits.",
+      "description": "A solved file for each member, the optional solver store, the edited designs and, for a guarded offer, a required final solveGuard for the entire review set.",
       "type": "array", "minItems": 1,
       "prefixItems": [{"$ref": "#/$defs/solvedFile"}],
-      "items": {"oneOf": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}]},
-      "contains": {"$ref": "#/$defs/solverStore"}, "minContains": 0, "maxContains": 1
+      "items": {"oneOf": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}, {"$ref": "#/$defs/solveGuard"}]},
+      "allOf": [
+        {"contains": {"$ref": "#/$defs/solverStore"}, "minContains": 0, "maxContains": 1},
+        {"contains": {"$ref": "#/$defs/solveGuard"}, "minContains": 0, "maxContains": 1}
+      ]
     },
     "surveyChanges": {
       "description": "What a survey offers: its new data files in code point order of path, then the design files it edits.",

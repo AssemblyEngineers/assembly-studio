@@ -1,19 +1,19 @@
 {
-  "source_revision": "3065746e057dc471004a91a263f7be1edbefc003",
+  "source_revision": "bea7cefe98e1d346822006459ff35d2e0f31daa5",
   "launcher_sha256": "38d07cc50a1c1eee01fe8e0e2201b60910bafbea596f010de3a6ed3bfc5ff69d",
   "jdk_feature": "25",
   "runtime_sha256": {
-    "authoring-api.jar": "d8d2349158e275b99ed0ed9ba2f36f11613c6e9fefdbef9f4dcb086fa0814044",
-    "authoring.jar": "0cee57483805962a70e14470c27a2f406e0554677ed47eed86b769eb00f3ae41",
+    "authoring-api.jar": "04840042ea051b9ee21d172ecd1c93146655105993419f67933debe27c6cf1ba",
+    "authoring.jar": "1a48aaf231b81b3670e425c0bf097ed86cebed0635d73fb76b90588f77b4110b",
     "canonical-json.jar": "9d084d53a2ffadac0ccba14e5328f6573e23d40b6ed25c6200d861482095b897",
-    "cli.jar": "47c03ed8ba6c7819239ee1b6d3a305ec49953b1dd9120ec27be7abfe3f542c69",
-    "engine.jar": "b53c23834dd3267dcdfcbcf5a409db13967d43cf5fbab042f7e91bd788b90785",
-    "extension-api.jar": "c2a8c90b3decbf5af87ddd4a62fdb1d37e9a5e15af4817f9b5391f894f6bf9ad",
-    "lsp.jar": "78326350f98fe3dd273125135ad9c0a6212f5d71323a283e6534331c50d1c569",
+    "cli.jar": "823f1bbef385d40a1c99fa0334153e082cb343923c4ac7f7825534bfbe02b0c8",
+    "engine.jar": "7c7e4232a9668946400a4be6c59204b644ba2c4abc94d5b858076e400d4312ec",
+    "extension-api.jar": "1e721ca096119fb17d9cf7011faf272001d39bb05c552da16b19cec44c2edc22",
+    "lsp.jar": "e66bd00f40772355a43cb96429e260b5595f2411dac88207b90202b737fdb6df",
     "picocli-4.7.7.jar": "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8",
-    "serve.jar": "16bc0ed16ff1a610056f9323c29fe007f6239fccaac9852f3af86c02b3c80338",
-    "sync-protocol.jar": "399a8c4911ec0c99accbc2021af90288ec3065f543eb5ad69a9d037741a4a878",
-    "workspace.jar": "210e2e681a837d6d3a308ab1685c39e5a0b13c2ba148a250463f774d87d53e46",
-    "world.jar": "31f68d55966912d52ef38be557fafdae81227024a90cc3f2d1bc8dba50fea65e"
+    "serve.jar": "b135befafe04bb52bf9866f42fc6000631085963e33d97ee1566be61a4f17628",
+    "sync-protocol.jar": "6fd1d0315b4b9d21bf5eea0a92febc731cb26a7edd24d9aee8d7a664f5bdf6a1",
+    "workspace.jar": "91971bb05309cc12cb9f3b0b4d9a378117d069308aa303c273c50cc4d85c92ad",
+    "world.jar": "0560da1f0dcf5972a49227ffb05f21cb23b8ef6484aee0df3a587d7b553c3719"
   }
 }

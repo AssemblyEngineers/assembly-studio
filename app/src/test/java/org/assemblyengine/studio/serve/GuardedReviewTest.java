@@ -43,15 +43,13 @@ class GuardedReviewTest {
   }
 
   @Test
-  void aServedGuardPreservesTheWholeResultAndThePinnedReaderRefusesIt() throws Exception {
+  void aServedGuardPreservesTheWholeResultAndThePinnedReaderTakesIt() throws Exception {
     var raw = StubChannel.recorded("job.jsonl", "ae/job/result", Map.of("job", JOB));
     var guarded = guard(raw, 1);
     var result = new JobClient(StubChannel.answering(guarded)).result(JOB).get(5, TimeUnit.SECONDS);
     assertEquals(FINGERPRINT, result.guard().orElseThrow().fingerprint());
     assertEquals(guarded, Json.parse(result.guardedResult()));
-    assertThrows(
-        ContractSchema.Violation.class,
-        () -> ContractSchema.named("serve-job").validate(guarded, "result"));
+    ContractSchema.named("serve-job").validate(guarded, "result");
     var invalid = new JobClient(StubChannel.answering(guard(raw, 2))).result(JOB);
     var error = assertThrows(ExecutionException.class, () -> invalid.get(5, TimeUnit.SECONDS));
     assertInstanceOf(MalformedReply.class, error.getCause());
@@ -155,9 +153,7 @@ class GuardedReviewTest {
         set.jobs().stream()
             .map(job -> Json.object(Json.parse(job.result().orElseThrow().guardedResult())))
             .toList());
-    assertThrows(
-        ContractSchema.Violation.class,
-        () -> ContractSchema.named("solve-events").validate(ending));
+    ContractSchema.named("solve-events").validate(ending);
     for (int i = 0; i < offers.size(); i++) {
       var partial = new ArrayList<>(offers);
       partial.set(i, all.get(i));

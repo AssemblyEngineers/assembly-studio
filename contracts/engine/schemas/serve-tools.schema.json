@@ -49,7 +49,8 @@
             "type": {"const": "sequence"},
             "min": {"type": "integer", "minimum": 1, "maximum": 4096},
             "max": {"type": "integer", "minimum": 1, "maximum": 4096},
-            "closed": {"type": "boolean"}
+            "closed": {"type": "boolean"},
+            "preview": {"const": true, "description": "This sequence accepts ae/tool/preview-sequence and explicitHeights on both preview and gesture. Absence disables both."}
           },
           "if": {"properties": {"closed": {"const": true}}},
           "then": {"properties": {"min": {"minimum": 3}}}

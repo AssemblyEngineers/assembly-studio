@@ -1,26 +1,37 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ae serve tool session messages",
-  "description": "What a tool session gives: the result of ae/tool/begin and ae/tool/scratch, ae/tool/insert and ae/tool/remove, ae/tool/pick and ae/tool/range, ae/tool/gesture when Tool placement is in force, and ae/tool/commit; also the params of an ae/tool/preview notification.",
+  "description": "What a tool session gives: the result of ae/tool/begin and ae/tool/scratch, ae/tool/insert and ae/tool/remove, ae/tool/pick and ae/tool/range, ae/tool/gesture, ae/tool/preview-sequence and ae/tool/commit; also the params of an ae/tool/preview notification.",
   "oneOf": [
     {"$ref": "#/$defs/begun"},
     {"$ref": "#/$defs/handled"},
     {"$ref": "#/$defs/inputChanged"},
     {"$ref": "#/$defs/preview"},
+    {"$ref": "#/$defs/sequencePreview"},
     {"$ref": "#/$defs/committed"}
   ],
   "$defs": {
     "session": {"type": "string", "pattern": "^[1-9][0-9]*$"},
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "explanation": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\n\\r]*(?![\\s\\S])"},
+    "sequencePreview": {
+      "description": "The read-only result of ae/tool/preview-sequence. Show text as plain text. The marks and explanation apply to the requested draft only.",
+      "type": "object", "additionalProperties": false, "required": ["session", "overlay"],
+      "properties": {
+        "session": {"$ref": "#/$defs/session"},
+        "overlay": {"$ref": "#/$defs/overlay"},
+        "text": {"$ref": "#/$defs/explanation"}
+      }
+    },
     "refusedInput": {
-      "description": "The data of the error -32602 \"Input refused\", with which the tool refuses an ae/tool/pick, ae/tool/range or ae/tool/gesture request. One of pick, range and gesture names the input. text is there only when the tool gave a reason. It is the tool's own words, at most 200 code points on one line, and a client shows it as plain text, never as markup.",
+      "description": "The data of the error -32602 \"Input refused\", with which the tool refuses an ae/tool/pick, ae/tool/range, ae/tool/gesture or ae/tool/preview-sequence request. One of pick, range and gesture names the input. A refused sequence preview names gesture sequence. text is there only when the tool gave a reason. It is the tool's own words, at most 200 code points on one line, and a client shows it as plain text, never as markup.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "pick": {"$ref": "#/$defs/name"},
         "range": {"$ref": "#/$defs/name"},
         "gesture": {"enum": ["box", "sequence"]},
-        "text": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\n\\r]*(?![\\s\\S])"}
+        "text": {"$ref": "#/$defs/explanation"}
       },
       "oneOf": [{"required": ["pick"]}, {"required": ["range"]}, {"required": ["gesture"]}]
     },
