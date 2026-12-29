@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Shared resource limits for inspection, not Engine validity rules.
 final class ArtifactJson {
@@ -66,13 +67,13 @@ final class ArtifactJson {
 
   // Artifact fingerprints identify exact bytes, so accepting a repaired value would hide
   // corruption.
-  static Object parse(String text) {
+  static @Nullable Object parse(String text) {
     Object value = Json.parse(text);
     CanonicalJson.requireCanonical(text, value);
     return value;
   }
 
-  static boolean hasNull(Object value) {
+  static boolean hasNull(@Nullable Object value) {
     if (value == null) return true;
     if (value instanceof Map<?, ?> map)
       return map.values().stream().anyMatch(ArtifactJson::hasNull);

@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.jspecify.annotations.Nullable;
 
 /// The manifest identifies a generation of a plan and names the data that generation read. Its
 /// model hash describes the compiled model. It is a separate piece of evidence.
@@ -20,7 +21,7 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
 
   /// A cold start on a filesystem without change time can prepare from one existing manifest. The
   /// plan directory has a discovery limit, and only the selected manifest is read.
-  public static String newestPlan(Path site) {
+  public static @Nullable String newestPlan(Path site) {
     return PlanInspection.discover(site).planIds().stream()
         .max(
             Comparator.<String, Instant>comparing(id -> SiteArtifacts.planModified(site, id))
@@ -35,7 +36,7 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
   }
 
   /// Rechecks the selected plan folder and manifest when loading a saved render.
-  public static PlanDesignInputs readManifest(SitePath.Observation file, String planId)
+  public static PlanDesignInputs readManifest(SitePath.@Nullable Observation file, String planId)
       throws IOException {
     return readManifest(file, planId, PlanDesignInputs::fromManifest);
   }
@@ -54,14 +55,15 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
                 !names.isEmpty() && names.equals(Set.copyOf((List<?>) map.get("elements")))));
   }
 
-  private static SitePath.Observation manifestFile(Path site, String planId) throws IOException {
+  private static SitePath.@Nullable Observation manifestFile(Path site, String planId)
+      throws IOException {
     if (!planId.matches("p-[0-9a-f]{16}")) throw new IOException("Invalid plan ID.");
     var path = Path.of(".ae", "plans", planId, "manifest.json");
     return SitePath.observe(site, path);
   }
 
   private static <T> T readManifest(
-      SitePath.Observation file, String planId, BiFunction<String, Map<?, ?>, T> decode)
+      SitePath.@Nullable Observation file, String planId, BiFunction<String, Map<?, ?>, T> decode)
       throws IOException {
     if (file == null) throw new IOException("The plan manifest is missing.");
     return file.read(input -> {

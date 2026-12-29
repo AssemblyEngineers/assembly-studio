@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.jspecify.annotations.Nullable;
 
 /// Inspects a selected plan's render index, without verifying the plan or images.
 public final class RenderInspection {
@@ -75,7 +76,7 @@ public final class RenderInspection {
     String image();
 
     /// The moved camera of this entry, or null for the view's default slot.
-    Camera camera();
+    @Nullable Camera camera();
 
     default String filename() {
       return view() + "." + image() + (camera() == null ? "" : ".camera") + ".png";
@@ -83,7 +84,12 @@ public final class RenderInspection {
   }
 
   public record Rendered(
-      String view, String image, Provenance provenance, Frame frame, Counts counts, Camera camera)
+      String view,
+      String image,
+      Provenance provenance,
+      Frame frame,
+      Counts counts,
+      @Nullable Camera camera)
       implements Entry {
     public Rendered {
       Objects.requireNonNull(view);
@@ -98,7 +104,7 @@ public final class RenderInspection {
     }
   }
 
-  public record Failed(String view, String image, EngineFinding finding, Camera camera)
+  public record Failed(String view, String image, EngineFinding finding, @Nullable Camera camera)
       implements Entry {
     public Failed {
       Objects.requireNonNull(view);
@@ -133,10 +139,12 @@ public final class RenderInspection {
   public static Result inspectDirectory(Path directory, String planId) {
     Path selected = selectedPlanDirectory(directory, planId);
     if (selected == null) return result(Status.REFUSED, "Invalid plan folder");
-    return inspect(selected.getParent(), planId, List.of(planId, "renders"));
+    // A folder that has a name has a parent.
+    return inspect(
+        Objects.requireNonNull(selected.getParent()), planId, List.of(planId, "renders"));
   }
 
-  static Path selectedPlanDirectory(Path directory, String planId) {
+  static @Nullable Path selectedPlanDirectory(Path directory, String planId) {
     if (directory == null || !validPlanId(planId)) return null;
     Path selected = directory.toAbsolutePath().normalize();
     return selected.getFileName() != null && planId.equals(selected.getFileName().toString())
@@ -171,9 +179,9 @@ public final class RenderInspection {
           "Render list read. Images have not been checked; the list does not prove who created them.",
           entries);
     } catch (Failure e) {
-      return result(e.status, e.getMessage());
+      return result(e.status, Objects.requireNonNull(e.getMessage()));
     } catch (ArtifactJson.LimitException e) {
-      return result(Status.REFUSED, e.getMessage());
+      return result(Status.REFUSED, Objects.requireNonNull(e.getMessage()));
     } catch (CharacterCodingException e) {
       return result(Status.MALFORMED, "Render index is not UTF-8");
     } catch (IOException | SecurityException | DirectoryIteratorException e) {

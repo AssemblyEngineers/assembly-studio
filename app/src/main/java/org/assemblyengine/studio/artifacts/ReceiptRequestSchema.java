@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /** Validation against the pinned engine receipt-request schema. */
 final class ReceiptRequestSchema {
@@ -37,7 +38,7 @@ final class ReceiptRequestSchema {
     units(request.get("units"));
   }
 
-  private static void units(Object value) {
+  private static void units(@Nullable Object value) {
     // The reader checked each cell and each unit's count as it read them.
     if (value instanceof ReceiptSchema.Listed listed) {
       require(listed.count() > 0);
@@ -52,7 +53,7 @@ final class ReceiptRequestSchema {
     }
   }
 
-  static void cell(Map<?, ?> cell, String original) {
+  static void cell(Map<?, ?> cell, @Nullable String original) {
     object(
         cell, Set.of("at", "expect", "write"), Set.of("at", "expect", "write", "running_water_of"));
     List<?> position = list(cell.get("at"));
@@ -135,29 +136,29 @@ final class ReceiptRequestSchema {
   }
 
   /// Left out when there is none, and naming none of the owned properties.
-  private static void predicted(Object value, List<?> properties) {
+  private static void predicted(@Nullable Object value, List<?> properties) {
     List<?> predicted = unique(value);
     require(!predicted.isEmpty() && Collections.disjoint(predicted, properties));
     for (Object property : predicted) name(property);
   }
 
-  private static List<?> unique(Object value) {
+  private static List<?> unique(@Nullable Object value) {
     List<?> list = list(value);
     require(new HashSet<>(list).size() == list.size());
     return list;
   }
 
-  private static void resource(Object value) {
+  private static void resource(@Nullable Object value) {
     String s = string(value);
     require(s.length() <= 256 && s.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"));
   }
 
-  private static void name(Object value) {
+  private static void name(@Nullable Object value) {
     String s = string(value);
     require(s.length() <= 64 && s.matches("[a-z0-9_]+"));
   }
 
-  private static void match(Object value, String regex) {
+  private static void match(@Nullable Object value, String regex) {
     require(string(value).matches(regex));
   }
 
@@ -166,17 +167,17 @@ final class ReceiptRequestSchema {
     if (!allowed.containsAll(value.keySet())) throw new Unsupported();
   }
 
-  private static String string(Object value) {
+  private static String string(@Nullable Object value) {
     if (value instanceof String s) return s;
     throw invalid();
   }
 
-  private static Map<?, ?> map(Object value) {
+  private static Map<?, ?> map(@Nullable Object value) {
     if (value instanceof Map<?, ?> m) return m;
     throw invalid();
   }
 
-  private static List<?> list(Object value) {
+  private static List<?> list(@Nullable Object value) {
     if (value instanceof List<?> l) return l;
     throw invalid();
   }

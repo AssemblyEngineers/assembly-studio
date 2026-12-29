@@ -15,9 +15,11 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /** Reads recorded index integrity against a receipt store already accepted by its reader. */
 public final class OwnershipIndexInspection {
@@ -34,7 +36,8 @@ public final class OwnershipIndexInspection {
     UNREADABLE
   }
 
-  public record Result(Status status, String reason, String receipt, int chunks, int acceptances) {}
+  public record Result(
+      Status status, String reason, @Nullable String receipt, int chunks, int acceptances) {}
 
   private record Role(int id, boolean scoped) {}
 
@@ -50,12 +53,13 @@ public final class OwnershipIndexInspection {
 
   private OwnershipIndexInspection() {}
 
-  public static Result inspect(Path site, ReceiptStoreInspection.AcceptedReceipts accepted) {
+  public static Result inspect(
+      @Nullable Path site, ReceiptStoreInspection.AcceptedReceipts accepted) {
     return inspect(site, accepted, RecordLimits.DEFAULT);
   }
 
   static Result inspect(
-      Path site, ReceiptStoreInspection.AcceptedReceipts accepted, RecordLimits limits) {
+      @Nullable Path site, ReceiptStoreInspection.AcceptedReceipts accepted, RecordLimits limits) {
     if (site == null || accepted == null)
       return fail(Status.REFUSED, "Accepted receipts folder required");
     Path root = site.toAbsolutePath().normalize(),
@@ -116,14 +120,19 @@ public final class OwnershipIndexInspection {
           chunks.size(),
           acceptances.size());
     } catch (ArtifactJson.LimitException e) {
-      return fail(Status.REFUSED, e.getMessage());
+      return fail(Status.REFUSED, said(e));
     } catch (Refusal e) {
-      return fail(Status.REFUSED, e.getMessage());
+      return fail(Status.REFUSED, said(e));
     } catch (IllegalArgumentException | PlanJsonStream.Mismatch e) {
       return fail(Status.REFUSED, "Ownership index file is invalid");
     } catch (IOException | java.io.UncheckedIOException | SecurityException e) {
       return fail(Status.UNREADABLE, "Unable to read index");
     }
+  }
+
+  /// Every refusal and limit is raised with a message.
+  private static String said(Exception e) {
+    return Objects.requireNonNull(e.getMessage());
   }
 
   private static void checkIndexPaths(Path root, Path pending) throws IOException, Refusal {
@@ -212,7 +221,7 @@ public final class OwnershipIndexInspection {
     }
   }
 
-  private static String checkAcceptances(
+  private static @Nullable String checkAcceptances(
       Map<String, Path> acceptances,
       Map<String, ReceiptStoreInspection.IndexReceipt> receipts,
       String receipt,
@@ -273,12 +282,14 @@ public final class OwnershipIndexInspection {
     }
     if (refused[0] != null) throw refused[0];
     Map<?, ?> a = object(members, "after", "dimension", "receipt", "records", "snapshot", "tick");
-    if (a.get("records").equals(0)) throw bad("Empty acceptance record");
+    if (Integer.valueOf(0).equals(a.get("records"))) throw bad("Empty acceptance record");
     return a;
   }
 
   private static void checkManifestHash(
-      ReceiptStoreInspection.IndexReceipt reference, String manifestHash, String latestAfter)
+      ReceiptStoreInspection.@Nullable IndexReceipt reference,
+      String manifestHash,
+      @Nullable String latestAfter)
       throws Refusal {
     if (latestAfter == null) {
       if (reference == null
@@ -351,7 +362,8 @@ public final class OwnershipIndexInspection {
           cellZ = r.z;
           scoped = false;
         }
-        if (r.until == 0 && roles.get(r.role).scoped) {
+        // checkChunkRecord refused a role that the manifest does not list.
+        if (r.until == 0 && Objects.requireNonNull(roles.get(r.role)).scoped) {
           if (scoped) throw bad("Cell has multiple active scoped roles");
           scoped = true;
         }
@@ -375,7 +387,7 @@ public final class OwnershipIndexInspection {
       Coordinates c,
       Set<Integer> elements,
       Map<Integer, Role> roles,
-      Record prev,
+      @Nullable Record prev,
       Record r)
       throws Refusal {
     int owners = b.getInt();
@@ -394,7 +406,7 @@ public final class OwnershipIndexInspection {
     }
   }
 
-  private static void checkReceiptRange(Record prev, Record r) throws Refusal {
+  private static void checkReceiptRange(@Nullable Record prev, Record r) throws Refusal {
     if (r.since < 1
         || r.since > 999999999999L
         || r.until < 0
@@ -426,7 +438,7 @@ public final class OwnershipIndexInspection {
         || r.indexAfter().isEmpty()) throw bad("Invalid Apply receipt reference in chunk");
   }
 
-  private static void acceptanceRecord(Object v) throws Refusal {
+  private static void acceptanceRecord(@Nullable Object v) throws Refusal {
     Map<?, ?> r = object(v, "at", "co_owners", "element", "expected", "found", "role", "since");
     List<?> at = list(r.get("at"));
     if (at.size() != 3) throw bad("Invalid position");
@@ -439,7 +451,7 @@ public final class OwnershipIndexInspection {
     content(r.get("found"));
   }
 
-  private static void content(Object v) throws Refusal {
+  private static void content(@Nullable Object v) throws Refusal {
     Map<?, ?> m = map(v);
     if (!m.keySet().equals(Set.of("block", "properties"))
         && !m.keySet().equals(Set.of("block", "properties", "payload")))
@@ -474,7 +486,7 @@ public final class OwnershipIndexInspection {
     return true;
   }
 
-  private static void name(Object v) throws Refusal {
+  private static void name(@Nullable Object v) throws Refusal {
     String s = string(v);
     if (s.length() > 64 || !s.matches("[a-z0-9_]+")) throw bad("Invalid property");
   }
@@ -507,39 +519,39 @@ public final class OwnershipIndexInspection {
       if (Files.isSymbolicLink(x)) throw bad("Linked pending path");
   }
 
-  private static Map<?, ?> object(Object o, String... keys) throws Refusal {
+  private static Map<?, ?> object(@Nullable Object o, String... keys) throws Refusal {
     Map<?, ?> m = map(o);
     if (!m.keySet().equals(Set.of(keys))) throw bad("Invalid members");
     return m;
   }
 
-  private static Map<?, ?> map(Object o) throws Refusal {
+  private static Map<?, ?> map(@Nullable Object o) throws Refusal {
     if (o instanceof Map<?, ?> m) return m;
     throw bad("Expected object");
   }
 
-  private static List<?> list(Object o) throws Refusal {
+  private static List<?> list(@Nullable Object o) throws Refusal {
     if (o instanceof List<?> l) return l;
     throw bad("Expected array");
   }
 
-  private static String string(Object o) throws Refusal {
+  private static String string(@Nullable Object o) throws Refusal {
     if (o instanceof String s) return s;
     throw bad("Expected string");
   }
 
-  private static String matching(Object o, String pattern) throws Refusal {
+  private static String matching(@Nullable Object o, String pattern) throws Refusal {
     String s = string(o);
     if (!s.matches(pattern)) throw bad("Invalid string");
     return s;
   }
 
-  private static void resource(Object o) throws Refusal {
+  private static void resource(@Nullable Object o) throws Refusal {
     String s = matching(o, RESOURCE);
     if (s.length() > 256) throw bad("Resource ID too long");
   }
 
-  private static long number(Object o, long min, long max) throws Refusal {
+  private static long number(@Nullable Object o, long min, long max) throws Refusal {
     if (!(o instanceof Long n) || n < min || n > max) throw bad("Invalid integer");
     return n;
   }

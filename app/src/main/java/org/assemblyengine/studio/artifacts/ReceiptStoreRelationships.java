@@ -6,12 +6,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.AppliedLookup;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Failure;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Receipt;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status;
+import org.jspecify.annotations.Nullable;
 
 /// Cross-receipt evidence is available only after every decoded entry has passed validation.
 final class ReceiptStoreRelationships {
@@ -30,9 +32,11 @@ final class ReceiptStoreRelationships {
     for (var entry : entries.values()) {
       Receipt receipt = entry.receipt();
       if (!receipt.kind().equals("rollback")) continue;
+      // The receipt schema requires rolls_back of a rollback.
       if (!receipt.state().equals("failed")
-          && activeRollbacks.putIfAbsent(receipt.rollsBack(), receipt.state()) != null)
-        throw malformed("Multiple active rollbacks");
+          && activeRollbacks.putIfAbsent(
+                  Objects.requireNonNull(receipt.rollsBack()), receipt.state())
+              != null) throw malformed("Multiple active rollbacks");
     }
     // The apply may still say done, but a claimed rolled-back state needs a completed rollback.
     for (var entry : entries.values()) {
@@ -53,9 +57,9 @@ final class ReceiptStoreRelationships {
   ///   a file that is no longer the one first read
   static void checkRollback(
       ReceiptStoreEntry rollback,
-      RecordedCells mine,
-      ReceiptStoreEntry target,
-      RecordedCells theirs)
+      @Nullable RecordedCells mine,
+      @Nullable ReceiptStoreEntry target,
+      @Nullable RecordedCells theirs)
       throws IOException, Failure {
     if (target == null || !namesEarlierApply(rollback.receipt(), target.receipt()))
       throw malformed("Invalid rollback relationship");
@@ -72,7 +76,9 @@ final class ReceiptStoreRelationships {
     if (reversal == null) {
       if (leftUnits.cardinality() != original.units())
         throw malformed("Index-only rollback must leave every apply cell");
-    } else if (!reversal.reverses(mine, original, theirs, leftUnits)) {
+    } else if (!reversal.reverses(
+        // A rollback's request keeps its cells unless it is too large, which returned above.
+        Objects.requireNonNull(mine), original, theirs, leftUnits)) {
       throw malformed("Invalid rollback request");
     }
   }

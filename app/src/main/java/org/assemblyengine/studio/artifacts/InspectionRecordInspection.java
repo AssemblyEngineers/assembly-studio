@@ -9,7 +9,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /// Reads a plan's inspection record without asserting who inspected it or source freshness.
 public final class InspectionRecordInspection {
@@ -36,7 +38,7 @@ public final class InspectionRecordInspection {
     }
   }
 
-  public record Result(Status status, String reason, Record record) {}
+  public record Result(Status status, String reason, @Nullable Record record) {}
 
   private InspectionRecordInspection() {}
 
@@ -55,11 +57,11 @@ public final class InspectionRecordInspection {
           "The saved render hashes match the files read. This does not prove that the plan is up to date, who created the files or who inspected them.",
           new Record(fields.by(), planId, fields.snapshot(), renders));
     } catch (Failure e) {
-      return result(e.status, e.getMessage());
+      return result(e.status, Objects.requireNonNull(e.getMessage()));
     } catch (InterruptedIOException e) {
       return result(Status.CANCELLED, "Inspection cancelled");
     } catch (ArtifactJson.LimitException e) {
-      return result(Status.REFUSED, e.getMessage());
+      return result(Status.REFUSED, Objects.requireNonNull(e.getMessage()));
     } catch (CharacterCodingException | IllegalArgumentException e) {
       return result(Status.MALFORMED, "Invalid canonical inspection record");
     } catch (IOException | SecurityException e) {

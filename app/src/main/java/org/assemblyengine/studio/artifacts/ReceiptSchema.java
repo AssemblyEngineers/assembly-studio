@@ -4,8 +4,10 @@ import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.RollbackLeft;
+import org.jspecify.annotations.Nullable;
 
 /** Validation of receipt.json against the pinned engine receipt schema. */
 final class ReceiptSchema {
@@ -25,7 +27,7 @@ final class ReceiptSchema {
 
   /// Checks a long array's entries one at a time, and then the array as a whole.
   interface Entries {
-    void entry(Object value);
+    void entry(@Nullable Object value);
 
     default void end() {}
   }
@@ -33,7 +35,7 @@ final class ReceiptSchema {
   private ReceiptSchema() {}
 
   static Entries chunks() {
-    var seen = new HashSet<Object>();
+    var seen = new HashSet<@Nullable Object>();
     return value -> {
       position(value, 2, true);
       require(seen.add(value));
@@ -45,9 +47,8 @@ final class ReceiptSchema {
     var seen = new PlanPositions();
     return new Entries() {
       @Override
-      public void entry(Object value) {
-        position(value, 3, false);
-        var at = (List<?>) value;
+      public void entry(@Nullable Object value) {
+        var at = position(value, 3, false);
         seen.add((Long) at.get(0), (Long) at.get(1), (Long) at.get(2));
       }
 
@@ -61,8 +62,7 @@ final class ReceiptSchema {
   static Entries order() {
     var seen = new BitSet();
     return value -> {
-      integer(value, 0, MAX_ORDER - 1);
-      int index = ((Long) value).intValue();
+      int index = (int) integer(value, 0, MAX_ORDER - 1);
       require(!seen.get(index));
       seen.set(index);
     };
@@ -75,8 +75,7 @@ final class ReceiptSchema {
   /// A transaction has at most two million cells. Bound the ordinal before growing the bit set.
   static Entries runningWater(BitSet marks) {
     return value -> {
-      integer(value, 0, MAX_ORDER - 1);
-      int ordinal = ((Long) value).intValue();
+      int ordinal = (int) integer(value, 0, MAX_ORDER - 1);
       require(ordinal >= marks.length());
       marks.set(ordinal);
     };
@@ -113,6 +112,11 @@ final class ReceiptSchema {
     validateOutcome(receipt);
   }
 
+  /// A string member that a checked receipt, or a checked part of one, is known to hold.
+  static String required(Map<?, ?> checked, String member) {
+    return (String) Objects.requireNonNull(checked.get(member));
+  }
+
   private static void validateIdentity(Map<?, ?> receipt) {
     pattern(receipt, "receipt_id", RECEIPT);
     pattern(receipt, "plan_id", "p-[0-9a-f]{16}");
@@ -128,7 +132,7 @@ final class ReceiptSchema {
   }
 
   private static void validateKind(Map<?, ?> receipt) {
-    if (receipt.get("kind").equals("rollback")) {
+    if ("rollback".equals(receipt.get("kind"))) {
       present(receipt, "rolls_back");
       absent(receipt, "confirm_chunks", "release_chunks", "stage", "supports", "rollback_order");
       if (!(receipt.get("left") instanceof Listed)) left(receipt);
@@ -158,7 +162,7 @@ final class ReceiptSchema {
       require(listed(receipt.get("running_water"), runningWater(new BitSet())) > 0);
   }
 
-  private static int listed(Object value, Entries check) {
+  private static int listed(@Nullable Object value, Entries check) {
     if (value instanceof Listed listed) return listed.count();
     var entries = list(value);
     entries.forEach(check::entry);
@@ -169,7 +173,7 @@ final class ReceiptSchema {
   /// After shape validation, uniqueness, size and bounds together establish a permutation.
   ///
   /// @param order the recorded order, or null when there is none
-  static boolean rollbackOrderMatchesUnits(int[] order, int unitCount) {
+  static boolean rollbackOrderMatchesUnits(int @Nullable [] order, int unitCount) {
     if (order == null) return true;
     if (order.length != unitCount) return false;
     for (int index : order) if (index >= unitCount) return false;
@@ -198,12 +202,12 @@ final class ReceiptSchema {
     if (state.equals("prepared")) absent(receipt, "result", "index");
     if (request && (state.equals("done") || state.equals("rolled_back"))) {
       present(receipt, "result");
-      require(map(receipt.get("result")).get("state").equals("done"));
+      require("done".equals(map(receipt.get("result")).get("state")));
     }
     if (state.equals("failed")) {
       absent(receipt, "index");
       if (receipt.containsKey("result"))
-        require(map(receipt.get("result")).get("state").equals("failed"));
+        require("failed".equals(map(receipt.get("result")).get("state")));
     }
   }
 
@@ -255,7 +259,7 @@ final class ReceiptSchema {
   private static void cleanup(Map<?, ?> cleanup) {
     object(cleanup, Set.of("state"), Set.of("state", "differing"));
     choice(cleanup.get("state"), "awaiting", "restoring", "restored");
-    if (cleanup.get("state").equals("restored")) {
+    if ("restored".equals(cleanup.get("state"))) {
       present(cleanup, "differing");
       positions(cleanup.get("differing"), 3, false);
     } else absent(cleanup, "differing");
@@ -291,17 +295,18 @@ final class ReceiptSchema {
     }
   }
 
-  private static List<?> positions(Object value, int length, boolean chunk) {
+  private static List<?> positions(@Nullable Object value, int length, boolean chunk) {
     List<?> items = list(value);
     for (Object item : items) position(item, length, chunk);
     return items;
   }
 
-  private static void position(Object value, int length, boolean chunk) {
+  private static List<?> position(@Nullable Object value, int length, boolean chunk) {
     List<?> coordinates = list(value);
     require(coordinates.size() == length);
     for (Object coordinate : coordinates)
       integer(coordinate, chunk ? -1875000 : Long.MIN_VALUE, chunk ? 1875000 : Long.MAX_VALUE);
+    return coordinates;
   }
 
   private static void object(Map<?, ?> value, Set<String> required, Set<String> allowed) {
@@ -321,27 +326,28 @@ final class ReceiptSchema {
     if (value.containsKey(key)) require(string(value.get(key)).matches(regex));
   }
 
-  private static void choice(Object value, String... choices) {
-    require(List.of(choices).contains(value));
+  private static void choice(@Nullable Object value, String... choices) {
+    require(value != null && List.of(choices).contains(value));
   }
 
-  private static String string(Object value) {
+  private static String string(@Nullable Object value) {
     if (value instanceof String s) return s;
     throw invalid();
   }
 
-  private static Map<?, ?> map(Object value) {
+  private static Map<?, ?> map(@Nullable Object value) {
     if (value instanceof Map<?, ?> m) return m;
     throw invalid();
   }
 
-  private static List<?> list(Object value) {
+  private static List<?> list(@Nullable Object value) {
     if (value instanceof List<?> l) return l;
     throw invalid();
   }
 
-  private static void integer(Object value, long min, long max) {
-    require(value instanceof Long && (Long) value >= min && (Long) value <= max);
+  private static long integer(@Nullable Object value, long min, long max) {
+    if (value instanceof Long number && number >= min && number <= max) return number;
+    throw invalid();
   }
 
   private static void require(boolean condition) {

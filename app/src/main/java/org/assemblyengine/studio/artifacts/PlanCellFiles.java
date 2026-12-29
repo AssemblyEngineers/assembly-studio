@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import org.assemblyengine.studio.artifacts.PlanCells.Content;
+import org.jspecify.annotations.Nullable;
 
 /// Reads the cells a plan changes straight from its cell files, for the 3D view.
 ///
@@ -53,7 +54,8 @@ public final class PlanCellFiles {
   /// @param from the block the world held when the plan was made, without its payload
   /// @param to the block the plan puts there, without its payload, or null when it clears the cell.
   ///   It equals `from` when only the payload changes.
-  public record Change(int x, int y, int z, String element, Content from, Content to) {
+  public record Change(
+      int x, int y, int z, @Nullable String element, Content from, @Nullable Content to) {
     public Change {
       Objects.requireNonNull(from);
     }
@@ -65,7 +67,7 @@ public final class PlanCellFiles {
   }
 
   /// How a cell changes from `from` to `to`, which is null for a cell the plan clears.
-  public static Kind kindOf(Content from, Content to) {
+  public static Kind kindOf(@Nullable Content from, @Nullable Content to) {
     if (to == null) return Kind.REMOVED;
     return from != null && isAir(from) ? Kind.ADDED : Kind.REPLACED;
   }
@@ -153,7 +155,7 @@ public final class PlanCellFiles {
   }
 
   /// Returns the first layout refusal. The caller reads the collected files only on success.
-  private static String collectCellFiles(Path cells, SortedSet<String> files, int maximum)
+  private static @Nullable String collectCellFiles(Path cells, SortedSet<String> files, int maximum)
       throws IOException {
     try (var children = Files.newDirectoryStream(cells)) {
       for (Path child : children) {
@@ -243,11 +245,10 @@ public final class PlanCellFiles {
       }
     }
 
-    private void add(Object value) {
-      PlanCellsSchema.validateCell(value);
+    private void add(@Nullable Object value) {
+      var cell = PlanCellsSchema.validateCell(value);
       if (!reading()) return;
-      var cell = (Map<?, ?>) value;
-      switch ((String) cell.get("kind")) {
+      switch (ReceiptSchema.required(cell, "kind")) {
         case "confirm" -> confirmed++;
         case "conflict" -> conflicts++;
         case "write", "clear" -> addChange(cell);
@@ -272,22 +273,23 @@ public final class PlanCellFiles {
               (int) pos.y(),
               (int) pos.z(),
               element((Map<?, ?>) cell.get("owner")),
-              content((Map<?, ?>) cell.get("from")),
+              // PlanCellsSchema holds a written or cleared cell to having this side.
+              Objects.requireNonNull(content((Map<?, ?>) cell.get("from"))),
               content((Map<?, ?>) cell.get("to"))));
     }
 
-    private String element(Map<?, ?> owner) {
-      return owner == null ? null : share((String) owner.get("element"));
+    private @Nullable String element(@Nullable Map<?, ?> owner) {
+      return owner == null ? null : share(ReceiptSchema.required(owner, "element"));
     }
 
     /// The block of a validated cell, or null for the side a cleared cell leaves out. A payload,
     /// such as what a chest holds, is not drawn and can be large, so it is left out.
-    private Content content(Map<?, ?> value) {
+    private @Nullable Content content(@Nullable Map<?, ?> value) {
       if (value == null) return null;
       var properties = new HashMap<String, String>();
-      ((Map<?, ?>) value.get("properties"))
+      ((Map<?, ?>) Objects.requireNonNull(value.get("properties")))
           .forEach((name, state) -> properties.put((String) name, (String) state));
-      var content = new Content((String) value.get("block"), properties, null);
+      var content = new Content(ReceiptSchema.required(value, "block"), properties, null);
       var known = (Content) shared.putIfAbsent(content, content);
       if (known != null) return known;
       held += ListedSize.of(content);

@@ -7,6 +7,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /// Looks at what is left of a plan too large to read, to say what the command line can do with it.
 final class PlanOversize {
@@ -28,8 +30,10 @@ final class PlanOversize {
   /// @param limits whose most cells and request bytes are also the most one apply takes
   static PlanInspection.CommandLine commandLine(
       Path directory, Map<?, ?> manifest, PlanLimits limits) {
-    if ((Boolean) manifest.get("blocking")) return PlanInspection.CommandLine.BLOCKED;
-    var files = (Map<?, ?>) manifest.get("files");
+    // The manifest schema requires blocking and files.
+    if ((Boolean) Objects.requireNonNull(manifest.get("blocking")))
+      return PlanInspection.CommandLine.BLOCKED;
+    var files = (Map<?, ?>) Objects.requireNonNull(manifest.get("files"));
     if (files.containsKey("stages.json")) return PlanInspection.CommandLine.APPLIES;
     try {
       // The order lists every cell the plan writes or clears, and nothing else.
@@ -101,7 +105,7 @@ final class PlanOversize {
   }
 
   /// The bytes of the request cell for this cell of a plan, or zero when the plan sends none.
-  static long requestBytes(Object value) throws PlanJsonStream.Mismatch {
+  static long requestBytes(@Nullable Object value) throws PlanJsonStream.Mismatch {
     if (!(value instanceof Map<?, ?> cell)) throw new PlanJsonStream.Mismatch();
     var kind = cell.get("kind");
     if (!"write".equals(kind) && !"clear".equals(kind)) return 0;
@@ -115,7 +119,7 @@ final class PlanOversize {
   }
 
   interface Values {
-    void take(Object value) throws IOException;
+    void take(@Nullable Object value) throws IOException;
   }
 
   private static final class Counted {

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.artifacts;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /// Checks the canonical representation of a value already read by Studio's JSON parser.
 final class CanonicalJson {
@@ -10,19 +11,19 @@ final class CanonicalJson {
 
   private CanonicalJson() {}
 
-  static void requireCanonical(String text, Object parsed) {
+  static void requireCanonical(String text, @Nullable Object parsed) {
     if (!encode(parsed).equals(text)) {
       throw new IllegalArgumentException("JSON is not canonical");
     }
   }
 
-  static String encode(Object value) {
+  static String encode(@Nullable Object value) {
     var output = new StringBuilder();
     write(value, output);
     return output.toString();
   }
 
-  private static void write(Object value, StringBuilder out) {
+  private static void write(@Nullable Object value, StringBuilder out) {
     if (value == null) {
       out.append("null");
     } else if (value instanceof Boolean || value instanceof Long) {

@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Whether a later snapshot is an earlier one with one plan built in it and nothing else changed.
 ///
@@ -31,7 +32,8 @@ public final class AppliedWorld {
 
   /// @param before the digest of the snapshot the plan was made from
   /// @param after the digest of the snapshot taken since
-  public static boolean holds(Path site, String planId, String before, String after) {
+  public static boolean holds(
+      Path site, String planId, @Nullable String before, @Nullable String after) {
     if (before == null || after == null || before.equals(after)) return false;
     var plan = PlanCellFiles.read(site.resolve(".ae").resolve("plans").resolve(planId));
     if (plan.status() != PlanCellFiles.Status.AVAILABLE || plan.truncated()) return false;
@@ -52,7 +54,8 @@ public final class AppliedWorld {
                 Collectors.toMap(c -> new Cell(c.x(), c.y(), c.z()), c -> c, (one, two) -> two));
     int built = 0;
     for (var chunk : after.chunks().entrySet()) {
-      var was = before.chunks().get(chunk.getKey());
+      // sameExtent found the same chunks in both.
+      var was = Objects.requireNonNull(before.chunks().get(chunk.getKey()));
       var is = chunk.getValue();
       var origin =
           new Cell(
@@ -117,15 +120,16 @@ public final class AppliedWorld {
     var to = change.to();
     if (to == null)
       return PlanCellFiles.isAir(
-          new PlanCells.Content((String) content.get("block"), Map.of(), null));
+          new PlanCells.Content(
+              (String) Objects.requireNonNull(content.get("block")), Map.of(), null));
     return to.block().equals(content.get("block"))
         && to.properties().equals(content.get("properties"));
   }
 
   /// The palette entry of each cell of a chunk, by y, then z, then x.
   private static Object[] cells(Map<?, ?> chunk, long height) {
-    var palette = (List<?>) chunk.get("palette");
-    var runs = (List<?>) chunk.get("runs");
+    var palette = (List<?>) Objects.requireNonNull(chunk.get("palette"));
+    var runs = (List<?>) Objects.requireNonNull(chunk.get("runs"));
     var cells = new Object[Math.toIntExact(height * SIDE * SIDE)];
     int at = 0;
     for (int i = 0; i + 1 < runs.size(); i += 2) {
@@ -147,7 +151,7 @@ public final class AppliedWorld {
     if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS))
       return volume(snapshot(store, digest, left), chunks);
     Volume volume = null;
-    for (var tile : (List<?>) json(manifest, left).get("tiles")) {
+    for (var tile : (List<?>) Objects.requireNonNull(json(manifest, left).get("tiles"))) {
       var name = SiteArtifacts.digest(((Map<?, ?>) tile).get("digest"));
       if (name == null) throw new IOException("A tile names no snapshot.");
       var next = volume(snapshot(store, name, left), chunks);
@@ -163,14 +167,15 @@ public final class AppliedWorld {
   }
 
   private static Volume volume(Map<?, ?> snapshot, Map<List<?>, Map<?, ?>> chunks) {
-    for (var item : (List<?>) snapshot.get("chunks")) {
+    // holds() takes the throw for a member left out as proving nothing.
+    for (var item : (List<?>) Objects.requireNonNull(snapshot.get("chunks"))) {
       var chunk = (Map<?, ?>) item;
       chunks.put((List<?>) chunk.get("chunk"), chunk);
     }
     return new Volume(
-        snapshot.get("dimension"),
-        (Long) snapshot.get("min_y"),
-        (Long) snapshot.get("height"),
+        Objects.requireNonNull(snapshot.get("dimension")),
+        (Long) Objects.requireNonNull(snapshot.get("min_y")),
+        (Long) Objects.requireNonNull(snapshot.get("height")),
         chunks);
   }
 
@@ -181,6 +186,6 @@ public final class AppliedWorld {
   private static Map<?, ?> json(Path file, int[] left) throws IOException {
     var text = ArtifactJson.read(file, left[0]);
     left[0] -= text.length();
-    return (Map<?, ?>) Json.parse(text);
+    return (Map<?, ?>) Objects.requireNonNull(Json.parse(text));
   }
 }

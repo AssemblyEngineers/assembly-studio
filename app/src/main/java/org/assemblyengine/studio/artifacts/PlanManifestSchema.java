@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /** Validation of manifest.json against the pinned engine plan manifest contract. */
 final class PlanManifestSchema {
@@ -93,7 +94,7 @@ final class PlanManifestSchema {
   }
 
   // The contract prose requires order and disjointness in addition to schema uniqueness.
-  private static List<?> sorted(Object value, boolean nonempty, boolean dataFiles) {
+  private static List<?> sorted(@Nullable Object value, boolean nonempty, boolean dataFiles) {
     if (!(value instanceof List<?> list)) throw invalid();
     require(!nonempty || !list.isEmpty());
     String previous = null;
@@ -194,25 +195,25 @@ final class PlanManifestSchema {
     return true;
   }
 
-  private static void resourceId(Object value) {
+  private static void resourceId(@Nullable Object value) {
     String id = string(value);
     require(id.length() <= 256 && id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"));
   }
 
-  private static void fingerprint(Object value) {
+  private static void fingerprint(@Nullable Object value) {
     require(string(value).matches(FP));
   }
 
-  private static void integer(Object value, long min, long max) {
+  private static void integer(@Nullable Object value, long min, long max) {
     require(value instanceof Long && (Long) value >= min && (Long) value <= max);
   }
 
-  private static String string(Object value) {
+  private static String string(@Nullable Object value) {
     if (value instanceof String s) return s;
     throw invalid();
   }
 
-  private static Map<?, ?> map(Object value) {
+  private static Map<?, ?> map(@Nullable Object value) {
     if (value instanceof Map<?, ?> m) return m;
     throw invalid();
   }

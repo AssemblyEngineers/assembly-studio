@@ -3,6 +3,7 @@ package org.assemblyengine.studio.artifacts;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /** A bounded snapshot of the selected plan's cells, not a current world or design. */
 public final class PlanCells {
@@ -29,7 +30,7 @@ public final class PlanCells {
     }
   }
 
-  public record Content(String block, Map<String, String> properties, String payload) {
+  public record Content(String block, Map<String, String> properties, @Nullable String payload) {
     public Content {
       Objects.requireNonNull(block);
       properties = Map.copyOf(properties);
@@ -44,11 +45,11 @@ public final class PlanCells {
       int y,
       int z,
       Kind kind,
-      Owner owner,
+      @Nullable Owner owner,
       List<String> coOwners,
       List<String> contenders,
-      Content from,
-      Content to) {
+      @Nullable Content from,
+      @Nullable Content to) {
     public Cell {
       Objects.requireNonNull(kind);
       coOwners = List.copyOf(coOwners);
@@ -92,14 +93,14 @@ public final class PlanCells {
   /// How many cells one element changes in each way.
   ///
   /// @param element the element, or null for cells the plan names no owner of
-  public record ElementTally(String element, long added, long replaced, long removed) {}
+  public record ElementTally(@Nullable String element, long added, long replaced, long removed) {}
 
   /// The cells of a plan, one by one and added up.
   ///
   /// @param status whether `cells` lists the plan's cells, and if not, why
   /// @param cells every cell of the plan when the status is AVAILABLE, and otherwise empty
   /// @param tally null when the plan's cells were not read, and otherwise whole whatever the status
-  public record Result(Status status, String reason, List<Cell> cells, Tally tally) {
+  public record Result(Status status, String reason, List<Cell> cells, @Nullable Tally tally) {
     public Result {
       Objects.requireNonNull(status);
       Objects.requireNonNull(reason);

@@ -23,7 +23,7 @@ public final class PlanChangeIndex {
   /// Cells of one element that touch.
   ///
   /// @param element the element that owns them, or null when the plan names none
-  public record Group(String element, SliceSource.Extent extent, int cells) {}
+  public record Group(@Nullable String element, SliceSource.Extent extent, int cells) {}
 
   /// A changed cell a ray meets, and how far along it, in lengths of the ray's direction.
   record Hit(Change change, double distance) {}
@@ -34,7 +34,7 @@ public final class PlanChangeIndex {
   private final List<Change> cells;
   private final List<Group> groups;
   // The pane asks about each of its rows, and there can be a group for every cell.
-  private final Set<String> elements = new HashSet<>();
+  private final Set<@Nullable String> elements = new HashSet<>();
   private final SliceSource.@Nullable Extent extent;
 
   private PlanChangeIndex(List<Change> cells) {
@@ -55,7 +55,7 @@ public final class PlanChangeIndex {
   }
 
   /// Whether a group is of this element, or of none for null.
-  boolean has(String element) {
+  boolean has(@Nullable String element) {
     return elements.contains(element);
   }
 

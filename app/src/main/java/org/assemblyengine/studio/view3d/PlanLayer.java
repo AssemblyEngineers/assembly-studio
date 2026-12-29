@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
@@ -175,7 +176,10 @@ public final class PlanLayer implements AutoCloseable {
     }
     return new ComparisonBuild.Compared(
         blocks(ordered.stream().filter(cell -> cell.kind() != Kind.ADDED).toList(), Change::from),
-        blocks(ordered.stream().filter(cell -> cell.kind() != Kind.REMOVED).toList(), Change::to),
+        // Only a removed cell has no block after.
+        blocks(
+            ordered.stream().filter(cell -> cell.kind() != Kind.REMOVED).toList(),
+            cell -> Objects.requireNonNull(cell.to())),
         changes,
         loaded.worldIsBefore(),
         false);

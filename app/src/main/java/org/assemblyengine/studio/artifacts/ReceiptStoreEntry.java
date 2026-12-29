@@ -8,6 +8,7 @@ import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -17,6 +18,7 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.IndexReceipt;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Receipt;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status;
 import org.assemblyengine.studio.contracts.RollbackLeft;
+import org.jspecify.annotations.Nullable;
 
 /// A decoded receipt with its own request and transaction result bound to its identity. A null
 /// request denotes an index-only receipt, whose dimension is on the receipt itself, or a request
@@ -24,7 +26,7 @@ import org.assemblyengine.studio.contracts.RollbackLeft;
 ///
 /// The cells of a request are not kept: a store holds every change ever applied.
 record ReceiptStoreEntry(
-    Receipt receipt, Request request, Optional<String> indexAfter, RollbackLeft left) {
+    Receipt receipt, @Nullable Request request, Optional<String> indexAfter, RollbackLeft left) {
   /// @param cells where the cells go as they are read, for a check against another receipt
   static ReceiptStoreEntry decode(String id, EntryFiles files, RecordLimits limits, Kept cells)
       throws IOException, Failure {
@@ -39,8 +41,10 @@ record ReceiptStoreEntry(
       try {
         request = Request.read(header, file, limits, kept);
       } catch (ArtifactJson.LimitException past) {
-        if (!past.getMessage().startsWith(RecordLimits.TOO_LARGE)) throw past;
-        tooLarge = past.getMessage();
+        // A limit is always raised with what to say about it.
+        String reason = Objects.requireNonNull(past.getMessage());
+        if (!reason.startsWith(RecordLimits.TOO_LARGE)) throw past;
+        tooLarge = reason;
         kept = null;
       } catch (IOException failure) {
         throw unreadable(id, "request.json", failure);
@@ -50,18 +54,20 @@ record ReceiptStoreEntry(
     if (request != null) dimension = request.dimension();
     else if (tooLarge != null) {
       try {
-        dimension = RecordReader.dimension(file, limits);
+        // Only a request file can be too large.
+        dimension = RecordReader.dimension(Objects.requireNonNull(file), limits);
       } catch (IOException failure) {
         throw unreadable(id, "request.json", failure);
       }
     }
     Optional<String> indexAfter =
         receipt.get("index") instanceof Map<?, ?> index
-            ? Optional.of((String) index.get("after"))
+            ? Optional.of(ReceiptSchema.required(index, "after"))
             : Optional.empty();
     cells.cells = kept;
     return new ReceiptStoreEntry(
-        summary(id, receipt, dimension, files.reviewPresent(), tooLarge),
+        // A receipt with no request file has to state its dimension.
+        summary(id, receipt, Objects.requireNonNull(dimension), files.reviewPresent(), tooLarge),
         request,
         indexAfter,
         header.left());
@@ -69,13 +75,13 @@ record ReceiptStoreEntry(
 
   /// The cells a decoded entry kept, or null.
   static final class Kept {
-    RecordedCells cells;
+    @Nullable RecordedCells cells;
   }
 
   /// A rollback is checked at once, and an Apply that says it was rolled back is checked by the
   /// rollback that comes after it. Any other Apply is read again if a rollback names it.
   private static boolean needsCells(Map<?, ?> receipt) {
-    return receipt.get("kind").equals("rollback") || receipt.get("state").equals("rolled_back");
+    return "rollback".equals(receipt.get("kind")) || "rolled_back".equals(receipt.get("state"));
   }
 
   private static RecordReader.Header header(EntryFiles files, RecordLimits limits, String id)
@@ -87,7 +93,7 @@ record ReceiptStoreEntry(
     } catch (ArtifactJson.LimitException past) {
       throw new Failure(Status.REFUSED, id + ": " + past.getMessage());
     } catch (RecordReader.Malformed wrong) {
-      throw malformed(wrong.getMessage());
+      throw malformed(Objects.requireNonNull(wrong.getMessage()));
     } catch (IOException failure) {
       throw unreadable(id, "receipt.json", failure);
     }
@@ -103,7 +109,8 @@ record ReceiptStoreEntry(
     return new Failure(Status.UNREADABLE, id + ": Studio can’t read its " + file);
   }
 
-  private static Path requestFile(String id, Map<?, ?> receipt, Path file) throws Failure {
+  private static @Nullable Path requestFile(String id, Map<?, ?> receipt, @Nullable Path file)
+      throws Failure {
     if (file == null) {
       if (receipt.containsKey("request"))
         throw new Failure(Status.PARTIAL, "Receipt " + id + " has no request file");
@@ -114,13 +121,17 @@ record ReceiptStoreEntry(
   }
 
   private static Receipt summary(
-      String id, Map<?, ?> receipt, String dimension, boolean hasReview, String tooLarge) {
+      String id,
+      Map<?, ?> receipt,
+      String dimension,
+      boolean hasReview,
+      @Nullable String tooLarge) {
     return new Receipt(
         id,
-        (String) receipt.get("kind"),
-        (String) receipt.get("state"),
-        (String) receipt.get("plan_id"),
-        (String) receipt.get("server"),
+        ReceiptSchema.required(receipt, "kind"),
+        ReceiptSchema.required(receipt, "state"),
+        ReceiptSchema.required(receipt, "plan_id"),
+        ReceiptSchema.required(receipt, "server"),
         dimension,
         receipt.get("stage") instanceof Long stage ? OptionalLong.of(stage) : OptionalLong.empty(),
         hasReview,
@@ -150,17 +161,22 @@ record ReceiptStoreEntry(
       int units,
       long cellCount,
       Set<Object> overThemselves,
-      String originalTransaction,
+      @Nullable String originalTransaction,
       BitSet runningWater,
-      int[] rollbackOrder) {
+      int @Nullable [] rollbackOrder) {
     private static Request read(
-        RecordReader.Header header, Path file, RecordLimits limits, RecordedCells kept)
+        RecordReader.Header header, Path file, RecordLimits limits, @Nullable RecordedCells kept)
         throws IOException, Failure {
       Map<?, ?> receipt = header.members();
       String original = header.originalTransaction();
       var json =
           readRequest(
-              file, limits, kept, (String) receipt.get("request"), original, header.runningWater());
+              file,
+              limits,
+              kept,
+              ReceiptSchema.required(receipt, "request"),
+              original,
+              header.runningWater());
       String key = receipt.get("plan_id") + ":" + receipt.get("receipt_id");
       if (!key.equals(json.key())) throw malformed("Request identity mismatch");
       if (!ReceiptSchema.rollbackOrderMatchesUnits(header.rollbackOrder(), json.units()))
@@ -185,9 +201,9 @@ record ReceiptStoreEntry(
     private static RecordReader.Request readRequest(
         Path file,
         RecordLimits limits,
-        RecordReader.Cells cells,
+        RecordReader.@Nullable Cells cells,
         String fingerprint,
-        String original,
+        @Nullable String original,
         BitSet runningWater)
         throws IOException, Failure {
       try {
@@ -209,7 +225,8 @@ record ReceiptStoreEntry(
         if (!RecordReader.wrongContent(failure)) throw failure;
         if (!RecordReader.fingerprint(file).equals(fingerprint))
           throw malformed("Request fingerprint mismatch");
-        if (failure instanceof RecordReader.Malformed wrong) throw malformed(wrong.getMessage());
+        if (failure instanceof RecordReader.Malformed wrong)
+          throw malformed(Objects.requireNonNull(wrong.getMessage()));
         if (failure instanceof PlanJsonStream.Mismatch)
           throw new IllegalArgumentException("JSON is not canonical");
         throw failure;
@@ -230,7 +247,9 @@ record ReceiptStoreEntry(
       try {
         readRequest(file, limits, cells, fingerprint, originalTransaction, runningWater);
       } catch (IOException failure) {
-        throw unreadable(file.getParent().getFileName().toString(), "request.json", failure);
+        // The file is in its record's folder.
+        Path record = Objects.requireNonNull(file.getParent());
+        throw unreadable(record.getFileName().toString(), "request.json", failure);
       }
     }
 
@@ -246,7 +265,8 @@ record ReceiptStoreEntry(
       cells(cell -> {
         if (!changes[0]
             && positions.contains(cell.get("at"))
-            && !cell.get("expect").equals(cell.get("write"))) changes[0] = true;
+            && !Objects.requireNonNull(cell.get("expect")).equals(cell.get("write")))
+          changes[0] = true;
       });
       return changes[0];
     }
@@ -276,9 +296,10 @@ record ReceiptStoreEntry(
       var sentOver = overThemselves();
       for (Object block : theirs.keySet()) {
         boolean over = appliedOver.contains(block);
+        // Both have the same blocks, and a checked request has a mask for each.
         if (!reversesMask(
-            (Map<?, ?>) theirs.get(block),
-            (Map<?, ?>) masks().get(block),
+            (Map<?, ?>) Objects.requireNonNull(theirs.get(block)),
+            (Map<?, ?>) Objects.requireNonNull(masks().get(block)),
             over,
             over && !sentOver.contains(block))) return false;
       }
@@ -293,10 +314,12 @@ record ReceiptStoreEntry(
     /// @param reopened whether it does and the rollback does not
     private static boolean reversesMask(
         Map<?, ?> apply, Map<?, ?> rollback, boolean over, boolean reopened) {
-      if (!apply.get("fields").equals(rollback.get("fields"))
-          || !apply.get("transition").equals(rollback.get("transition"))) return false;
-      List<?> owned = (List<?>) apply.get("properties");
-      List<?> sent = (List<?>) rollback.get("properties");
+      // The schema requires fields, transition and properties of every mask.
+      if (!Objects.requireNonNull(apply.get("fields")).equals(rollback.get("fields"))
+          || !Objects.requireNonNull(apply.get("transition")).equals(rollback.get("transition")))
+        return false;
+      List<?> owned = (List<?>) Objects.requireNonNull(apply.get("properties"));
+      List<?> sent = (List<?>) Objects.requireNonNull(rollback.get("properties"));
       List<?> predicted = predicted(apply);
       List<?> sentPredicted = predicted(rollback);
       // A server that takes no predicted properties has them back among the owned ones, unless a

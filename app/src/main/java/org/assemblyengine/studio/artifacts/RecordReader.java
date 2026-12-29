@@ -19,8 +19,10 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.RollbackLeft;
+import org.jspecify.annotations.Nullable;
 
 /// Reads the two files of a record an entry at a time, so that a read holds the facts it keeps and
 /// not the file. Every part of a file is checked against its schema and as canonical JSON, and the
@@ -44,11 +46,11 @@ final class RecordReader {
   record Header(
       Map<?, ?> members,
       RollbackLeft left,
-      int[] rollbackOrder,
+      int @Nullable [] rollbackOrder,
       BitSet runningWater,
       String fingerprint) {
     /// The store also checks that this names an earlier completed Apply and reverses its cells.
-    String originalTransaction() {
+    @Nullable String originalTransaction() {
       if (!"rollback".equals(members.get("kind"))) return null;
       return transactionId(members.get("plan_id") + ":" + members.get("rolls_back"));
     }
@@ -104,7 +106,7 @@ final class RecordReader {
   }
 
   static Request request(
-      Path file, RecordLimits limits, Cells cells, String original, BitSet runningWater)
+      Path file, RecordLimits limits, Cells cells, @Nullable String original, BitSet runningWater)
       throws IOException {
     var digest = sha256();
     try (var input = open(file, "request.json", limits.requestBytes())) {
@@ -116,10 +118,11 @@ final class RecordReader {
       ReceiptRequestSchema.validate(request.members);
       if (runningWater.length() > request.cells)
         throw new Malformed("Invalid running water ordinal");
+      // The schema check above requires these members.
       return new Request(
-          (String) request.members.get("dimension"),
-          (String) request.members.get("key"),
-          (Map<?, ?>) request.members.get("masks"),
+          (String) Objects.requireNonNull(request.members.get("dimension")),
+          (String) Objects.requireNonNull(request.members.get("key")),
+          (Map<?, ?>) Objects.requireNonNull(request.members.get("masks")),
           request.units,
           request.cells,
           request.clears,
@@ -155,9 +158,13 @@ final class RecordReader {
   /// such as a lost quote, can run one entry to the end of a file, so a file within the size Studio
   /// reads is only too large when its bytes are the ones recorded.
   static boolean changed(
-      ArtifactJson.LimitException past, Path file, Object fingerprint, RecordLimits limits)
+      ArtifactJson.LimitException past,
+      Path file,
+      @Nullable Object fingerprint,
+      RecordLimits limits)
       throws IOException {
-    return past.getMessage().startsWith(RecordLimits.TOO_LARGE)
+    // A limit is always raised with what to say about it.
+    return Objects.requireNonNull(past.getMessage()).startsWith(RecordLimits.TOO_LARGE)
         && Files.size(file) <= limits.requestBytes()
         && !fingerprint(file).equals(fingerprint);
   }
@@ -172,7 +179,11 @@ final class RecordReader {
   }
 
   private static PlanJsonStream stream(
-      InputStream input, MessageDigest digest, String name, long maximum, RecordLimits limits) {
+      InputStream input,
+      @Nullable MessageDigest digest,
+      String name,
+      long maximum,
+      RecordLimits limits) {
     return new PlanJsonStream(
         input, digest, name, maximum, limits.entryBytes(), RecordLimits::tooLarge);
   }
@@ -186,7 +197,8 @@ final class RecordReader {
 
   private static Object value(PlanJsonStream stream, String file) throws IOException {
     Object value = stream.value();
-    if (ArtifactJson.hasNull(value)) throw new Malformed("Null " + file + " value");
+    if (value == null || ArtifactJson.hasNull(value))
+      throw new Malformed("Null " + file + " value");
     return value;
   }
 
@@ -195,7 +207,7 @@ final class RecordReader {
     final Map<String, Object> members = new LinkedHashMap<>();
     final List<RollbackLeft.Cell> left = new ArrayList<>();
     final BitSet runningWater = new BitSet();
-    int[] order;
+    int @Nullable [] order;
 
     HeaderRead(PlanJsonStream stream) {
       this.stream = stream;
@@ -266,7 +278,7 @@ final class RecordReader {
     private final PlanJsonStream stream;
     private final RecordLimits limits;
     private final Cells sink;
-    private final String original;
+    private final @Nullable String original;
     private final BitSet runningWater;
     final Map<String, Object> members = new LinkedHashMap<>();
     final Set<Object> overThemselves = new HashSet<>();
@@ -278,7 +290,7 @@ final class RecordReader {
         PlanJsonStream stream,
         RecordLimits limits,
         Cells sink,
-        String original,
+        @Nullable String original,
         BitSet runningWater) {
       this.stream = stream;
       this.limits = limits;
@@ -310,11 +322,13 @@ final class RecordReader {
       if (!(value(stream, "request") instanceof Map<?, ?> cell))
         throw new Malformed("Invalid receipt request");
       ReceiptRequestSchema.cell(cell, original);
-      var written = ((Map<?, ?>) cell.get("write")).get("block");
+      // A checked cell has both contents, and each content names its block.
+      var write = (Map<?, ?>) Objects.requireNonNull(cell.get("write"));
+      var written = Objects.requireNonNull(write.get("block"));
       if ("minecraft:air".equals(written)) clears++;
       else if (runningWater.get((int) cells - 1))
         throw new Malformed("Running water must mark a write of minecraft:air");
-      if (written.equals(((Map<?, ?>) cell.get("expect")).get("block")))
+      if (written.equals(((Map<?, ?>) Objects.requireNonNull(cell.get("expect"))).get("block")))
         overThemselves.add(written);
       sink.cell(cell);
     }

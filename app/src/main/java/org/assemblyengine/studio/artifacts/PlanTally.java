@@ -3,13 +3,14 @@ package org.assemblyengine.studio.artifacts;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /// Adds up the cells of a plan as they are read, without keeping them.
 final class PlanTally {
   private final long[] changes = new long[PlanCellFiles.Kind.values().length];
   private final long[] kinds = new long[PlanCells.Kind.values().length];
   private final Map<String, Long> blocks = new HashMap<>();
-  private final Map<String, long[]> elements = new HashMap<>();
+  private final Map<@Nullable String, long[]> elements = new HashMap<>();
 
   static PlanCells.Tally of(List<PlanCells.Cell> cells) {
     var tally = new PlanTally();
@@ -26,7 +27,11 @@ final class PlanTally {
   /// @param element the element that owns the cell, or null when the plan names none
   /// @param from the block the world held, or null for a conflict
   /// @param to the block a write puts there, or null for any other kind
-  void add(PlanCells.Kind kind, String element, PlanCells.Content from, PlanCells.Content to) {
+  void add(
+      PlanCells.Kind kind,
+      @Nullable String element,
+      PlanCells.@Nullable Content from,
+      PlanCells.@Nullable Content to) {
     kinds[kind.ordinal()]++;
     if (kind != PlanCells.Kind.WRITE && kind != PlanCells.Kind.CLEAR) return;
     int change = PlanCellFiles.kindOf(from, to).ordinal();

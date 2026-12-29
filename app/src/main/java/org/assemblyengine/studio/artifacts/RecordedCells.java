@@ -5,6 +5,7 @@ import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /// The cells of one request in a few bytes each: a position, and what the cell must hold and what
 /// is written, each distinct content kept once.
@@ -25,10 +26,11 @@ final class RecordedCells implements RecordReader.Cells {
       positions = Arrays.copyOf(positions, 6 * size);
       blocks = Arrays.copyOf(blocks, 4 * size);
     }
-    var at = (List<?>) cell.get("at");
+    // The reader checks each cell before it hands it on.
+    var at = (List<?>) Objects.requireNonNull(cell.get("at"));
     for (int axis = 0; axis < 3; axis++) positions[3 * size + axis] = (Long) at.get(axis);
-    blocks[2 * size] = kept(cell.get("expect"));
-    blocks[2 * size + 1] = kept(cell.get("write"));
+    blocks[2 * size] = kept(Objects.requireNonNull(cell.get("expect")));
+    blocks[2 * size + 1] = kept(Objects.requireNonNull(cell.get("write")));
     size++;
     // Its position and two references, in arrays that double.
     bytes += 64;

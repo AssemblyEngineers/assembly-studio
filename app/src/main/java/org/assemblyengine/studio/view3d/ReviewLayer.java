@@ -41,7 +41,14 @@ public final class ReviewLayer implements AutoCloseable {
   /// @param index which of the element's changed boxes this is, or -1 for design cells
   /// @param kind how the cells changed, or null for design cells
   public record Box(
-      String element, int index, @Nullable Kind kind, int x, int y, int z, int length, int depth) {}
+      @Nullable String element,
+      int index,
+      @Nullable Kind kind,
+      int x,
+      int y,
+      int z,
+      int length,
+      int depth) {}
 
   /// The most boxes the layer draws, so the mesh is of bounded size however large the design is.
   static final int MAX_RUNS = 100_000;

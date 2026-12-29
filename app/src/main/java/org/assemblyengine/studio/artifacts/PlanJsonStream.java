@@ -9,6 +9,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import org.jspecify.annotations.Nullable;
 
 /// One canonical JSON file of a plan or of a record, read an entry at a time, so that a read holds
 /// one entry and not the file. The caller matches the text around the entries exactly and each
@@ -42,7 +43,7 @@ final class PlanJsonStream {
   }
 
   private final InputStream input;
-  private final MessageDigest digest;
+  private final @Nullable MessageDigest digest;
   private final String name;
   private final long maximum;
   private final int entryMaximum;
@@ -62,14 +63,18 @@ final class PlanJsonStream {
   /// @param maximum the most bytes the file may hold
   /// @param entryMaximum the most bytes one entry may hold
   PlanJsonStream(
-      InputStream input, MessageDigest digest, String name, long maximum, int entryMaximum) {
+      InputStream input,
+      @Nullable MessageDigest digest,
+      String name,
+      long maximum,
+      int entryMaximum) {
     this(input, digest, name, maximum, entryMaximum, PlanLimits::tooLarge);
   }
 
   /// As the other constructor, for a file with limits of another kind than a plan's.
   PlanJsonStream(
       InputStream input,
-      MessageDigest digest,
+      @Nullable MessageDigest digest,
       String name,
       long maximum,
       int entryMaximum,
@@ -141,7 +146,7 @@ final class PlanJsonStream {
   }
 
   /// The value that starts here, which ends before the comma or bracket that follows it.
-  Object value() throws IOException {
+  @Nullable Object value() throws IOException {
     int size = 0;
     int depth = 0;
     while (true) {
@@ -162,7 +167,7 @@ final class PlanJsonStream {
     return parsed(size);
   }
 
-  private Object parsed(int size) throws IOException {
+  private @Nullable Object parsed(int size) throws IOException {
     Long integer = integer(size);
     if (integer != null) return integer;
     return ArtifactJson.parse(decoder.decode(ByteBuffer.wrap(entry, 0, size)).toString());
@@ -170,7 +175,7 @@ final class PlanJsonStream {
 
   /// The kept bytes as a canonical integer, or null when they are anything else. A record lists a
   /// million of them on one line, which parsing each as a document would make slow.
-  private Long integer(int size) {
+  private @Nullable Long integer(int size) {
     int first = size > 0 && entry[0] == '-' ? 1 : 0;
     if (size == first || size - first > 18) return null;
     if (entry[first] == '0' && size > 1) return null;

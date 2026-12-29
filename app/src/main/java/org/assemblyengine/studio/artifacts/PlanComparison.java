@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
+import java.util.Objects;
+
 /// Compares recorded fields only; neither plan nor its freshness has been verified.
 public final class PlanComparison {
   private PlanComparison() {}
@@ -39,7 +41,7 @@ public final class PlanComparison {
     return switch (result.status()) {
       case ABSENT, PARTIAL -> "Saved plan is missing files.";
       case UNVERIFIED ->
-          id.equals(result.manifest().planId())
+          id.equals(Objects.requireNonNull(result.manifest()).planId())
               ? "Saved plan read."
               : "Saved plan no longer matches this ID.";
       default -> "Studio couldn’t read the saved plan.";

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
 import org.assemblyengine.studio.artifacts.RenderInspection.Counts;
@@ -17,6 +18,7 @@ import org.assemblyengine.studio.artifacts.RenderInspection.Rendered;
 import org.assemblyengine.studio.artifacts.RenderInspection.Status;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Decodes the canonical index and enforces Engine's ordering by view and image kind.
 final class RenderIndex {
@@ -55,13 +57,13 @@ final class RenderIndex {
       }
       return entries;
     } catch (EngineFinding.Unsupported e) {
-      throw new Failure(Status.UNSUPPORTED, e.getMessage());
+      throw new Failure(Status.UNSUPPORTED, Objects.requireNonNull(e.getMessage()));
     } catch (IllegalArgumentException e) {
       throw malformed("Invalid JSON: " + e.getMessage());
     }
   }
 
-  private static List<?> indexImages(Object value, String planId) throws Failure {
+  private static List<?> indexImages(@Nullable Object value, String planId) throws Failure {
     if (!(value instanceof Map<?, ?> map) || ArtifactJson.hasNull(value))
       throw malformed("Invalid render index object");
     if (!ROOT.containsAll(map.keySet()))
@@ -94,7 +96,7 @@ final class RenderIndex {
 
   /// Decodes a moved camera with the engine's ranges. The engine never writes the default camera,
   /// so an entry that spells it is malformed.
-  private static Camera camera(Object value) throws Failure {
+  private static Camera camera(@Nullable Object value) throws Failure {
     if (!(value instanceof Map<?, ?> map)) throw malformed("Invalid camera");
     // A future engine member is a format Studio does not know, not a corrupt list.
     if (!map.keySet().containsAll(CAMERA)) throw malformed("Invalid camera");
@@ -119,8 +121,8 @@ final class RenderIndex {
     }
   }
 
-  private static Rendered decodeRendered(Map<?, ?> image, String view, String kind, Camera camera)
-      throws Failure {
+  private static Rendered decodeRendered(
+      Map<?, ?> image, String view, String kind, @Nullable Camera camera) throws Failure {
     Provenance provenance = provenance(image);
     if (!(image.get("frame") instanceof Map<?, ?> frame)
         || !frame.keySet().equals(Set.of("min", "max"))) throw malformed("Invalid rendered fields");
@@ -154,12 +156,12 @@ final class RenderIndex {
         count(image.get("unknown_margin")));
   }
 
-  private static long count(Object value) throws Failure {
+  private static long count(@Nullable Object value) throws Failure {
     if (value instanceof Long n && n >= 0) return n;
     throw malformed("Invalid rendered fields");
   }
 
-  private static Position position(Object value) throws Failure {
+  private static Position position(@Nullable Object value) throws Failure {
     if (!(value instanceof List<?> p)
         || p.size() != 3
         || !(p.get(0) instanceof Long x)

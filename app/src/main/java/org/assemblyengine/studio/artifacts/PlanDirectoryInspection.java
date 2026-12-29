@@ -14,10 +14,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 /// Checks selected directory bytes and static relationships without establishing freshness.
 final class PlanDirectoryInspection {
@@ -44,7 +46,7 @@ final class PlanDirectoryInspection {
     }
   }
 
-  private static Failure unlistedFile(Path folder, String relative, EntryBudget entries)
+  private static @Nullable Failure unlistedFile(Path folder, String relative, EntryBudget entries)
       throws IOException {
     try (var children = Files.newDirectoryStream(folder)) {
       for (Path child : children) {
@@ -61,7 +63,7 @@ final class PlanDirectoryInspection {
     return null;
   }
 
-  static Failure inspect(Path directory, Map<?, ?> manifest) throws IOException {
+  static @Nullable Failure inspect(Path directory, Map<?, ?> manifest) throws IOException {
     return inspectContents(directory, manifest) instanceof Failure failure ? failure : null;
   }
 
@@ -70,18 +72,21 @@ final class PlanDirectoryInspection {
   }
 
   /// Callers validate the manifest schema first, which restricts every companion path.
-  static Result inspectContents(Path directory, Map<?, ?> manifest, Consumer<Map<?, ?>> changes)
+  static Result inspectContents(
+      Path directory, Map<?, ?> manifest, @Nullable Consumer<Map<?, ?>> changes)
       throws IOException {
     return inspectContents(directory, manifest, changes, PlanLimits.DEFAULT);
   }
 
   static Result inspectContents(
-      Path directory, Map<?, ?> manifest, Consumer<Map<?, ?>> changes, PlanLimits limits)
+      Path directory, Map<?, ?> manifest, @Nullable Consumer<Map<?, ?>> changes, PlanLimits limits)
       throws IOException {
     if (!matchesIdentity(manifest))
       return failure(PlanInspection.Status.MALFORMED, "Plan ID does not match manifest identity");
 
-    var files = new PlanFiles((Map<?, ?>) manifest.get("files"), limits.files());
+    // The caller has validated the schema, which requires a list of files.
+    var declared = Objects.requireNonNull((Map<?, ?>) manifest.get("files"));
+    var files = new PlanFiles(declared, limits.files());
     Failure layoutFailure = files.checkLayout(directory);
     if (layoutFailure != null) return layoutFailure;
 
@@ -100,12 +105,8 @@ final class PlanDirectoryInspection {
     var identity = new LinkedHashMap<Object, Object>(manifest);
     identity.remove("plan_id");
     identity.remove("info");
-    return manifest
-        .get("plan_id")
-        .equals(
-            "p-"
-                + digest(CanonicalJson.encode(identity).getBytes(StandardCharsets.UTF_8))
-                    .substring(0, 16));
+    var bytes = CanonicalJson.encode(identity).getBytes(StandardCharsets.UTF_8);
+    return ("p-" + digest(bytes).substring(0, 16)).equals(manifest.get("plan_id"));
   }
 
   /// Counts every enumerated entry, including folders inspected only to prove they are empty.
@@ -135,10 +136,10 @@ final class PlanDirectoryInspection {
     }
 
     String fingerprint(String relative) {
-      return (String) declared.get(relative);
+      return ReceiptSchema.required(declared, relative);
     }
 
-    Failure checkLayout(Path directory) throws IOException {
+    @Nullable Failure checkLayout(Path directory) throws IOException {
       try (var roots = Files.newDirectoryStream(directory)) {
         for (Path entry : roots) {
           entries.visit();
@@ -151,7 +152,7 @@ final class PlanDirectoryInspection {
       return null;
     }
 
-    private Failure checkRoot(Path entry) throws IOException {
+    private @Nullable Failure checkRoot(Path entry) throws IOException {
       if (Files.isSymbolicLink(entry))
         return failure(PlanInspection.Status.REFUSED, "Symbolic link in plan directory");
       String name = entry.getFileName().toString();
@@ -167,7 +168,7 @@ final class PlanDirectoryInspection {
       return checkFile(entry, name);
     }
 
-    private Failure checkGroup(Path group, String name) throws IOException {
+    private @Nullable Failure checkGroup(Path group, String name) throws IOException {
       if (!Files.isDirectory(group, LinkOption.NOFOLLOW_LINKS))
         return failure(PlanInspection.Status.UNREADABLE, "Plan file group is not a directory");
       try (var children = Files.newDirectoryStream(group)) {
@@ -186,7 +187,7 @@ final class PlanDirectoryInspection {
       return null;
     }
 
-    private Failure checkFile(Path file, String relative) {
+    private @Nullable Failure checkFile(Path file, String relative) {
       if (relative.endsWith(".gz"))
         return failure(PlanInspection.Status.MALFORMED, PlanManifestSchema.retiredLayout(relative));
       boolean isManifest = relative.equals("manifest.json");
@@ -202,23 +203,23 @@ final class PlanDirectoryInspection {
 
   private static final class Companions {
     private final PlanRelationships relationships;
-    private final Consumer<Map<?, ?>> changes;
+    private final @Nullable Consumer<Map<?, ?>> changes;
     private final PlanLimits limits;
-    private final SchematicCells schematic;
+    private final @Nullable SchematicCells schematic;
     // RenderInputs.views at the pinned contract adds these even without views.json.
     private final TreeSet<String> views = new TreeSet<>(List.of("iso", "top"));
     private long total;
     private int cells;
     private int floatingCells;
 
-    Companions(Map<?, ?> manifest, Consumer<Map<?, ?>> changes, PlanLimits limits) {
+    Companions(Map<?, ?> manifest, @Nullable Consumer<Map<?, ?>> changes, PlanLimits limits) {
       relationships = new PlanRelationships(manifest);
       this.changes = changes;
       this.limits = limits;
       schematic = changes == null ? new SchematicCells(limits) : null;
     }
 
-    Failure inspect(Path file, String relative, String fingerprint) throws IOException {
+    @Nullable Failure inspect(Path file, String relative, String fingerprint) throws IOException {
       long size = Files.size(file);
       if (size > limits.planBytes() - total)
         throw PlanLimits.tooLarge(
@@ -235,7 +236,7 @@ final class PlanDirectoryInspection {
       return document(file, relative, fingerprint, size);
     }
 
-    private Failure cells(Path file, String relative, String fingerprint, long size)
+    private @Nullable Failure cells(Path file, String relative, String fingerprint, long size)
         throws IOException {
       var related = relationships.cells(relative);
       return stream(
@@ -251,8 +252,7 @@ final class PlanDirectoryInspection {
                         relative, size, limits.cells());
                   Object value = stream.value();
                   problem.check(() -> {
-                    PlanCellsSchema.validateCell(value);
-                    var cell = (Map<?, ?>) value;
+                    var cell = PlanCellsSchema.validateCell(value);
                     related.accept(cell);
                     project(cell);
                   });
@@ -261,7 +261,8 @@ final class PlanDirectoryInspection {
           });
     }
 
-    private Failure order(Path file, String relative, String fingerprint) throws IOException {
+    private @Nullable Failure order(Path file, String relative, String fingerprint)
+        throws IOException {
       relationships.order();
       return stream(
           file,
@@ -272,8 +273,7 @@ final class PlanDirectoryInspection {
             stream.array(() -> {
               Object unit = stream.value();
               problem.check(() -> {
-                PlanCompanionSchema.unit(unit);
-                relationships.unit(unit);
+                relationships.unit(PlanCompanionSchema.unit(unit));
               });
             });
             stream.expect("}");
@@ -283,7 +283,7 @@ final class PlanDirectoryInspection {
     // `floating.json` is not split by chunk as the cell files are, and it lists every cell of each
     // thing the plan leaves in the air, written by the plan or not. A small change under a large
     // overhang can therefore make it far larger than any other plan file, so it is read by cell.
-    private Failure floating(Path file, String relative, String fingerprint, long size)
+    private @Nullable Failure floating(Path file, String relative, String fingerprint, long size)
         throws IOException {
       var floating = new PlanRelationships.Floating();
       return stream(
@@ -303,8 +303,7 @@ final class PlanDirectoryInspection {
                               relative, size, limits.cells());
                         Object at = stream.value();
                         problem.check(() -> {
-                          PlanCompanionSchema.position(at);
-                          floating.cell(at);
+                          floating.cell(PlanCompanionSchema.position(at));
                         });
                       });
                   problem.check(() -> {
@@ -324,8 +323,8 @@ final class PlanDirectoryInspection {
       void read(PlanJsonStream stream, Problem problem) throws IOException;
     }
 
-    private Failure stream(Path file, String relative, String fingerprint, Entries entries)
-        throws IOException {
+    private @Nullable Failure stream(
+        Path file, String relative, String fingerprint, Entries entries) throws IOException {
       var digest = sha256();
       var problem = new Problem();
       try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -353,7 +352,7 @@ final class PlanDirectoryInspection {
       return fingerprint.equals("sha256:" + HexFormat.of().formatHex(digest.digest()));
     }
 
-    private Failure document(Path file, String relative, String fingerprint, long size)
+    private @Nullable Failure document(Path file, String relative, String fingerprint, long size)
         throws IOException {
       boolean streamed =
           relative.startsWith("cells/") || Set.of("order.json", "floating.json").contains(relative);
@@ -381,7 +380,7 @@ final class PlanDirectoryInspection {
           relative.startsWith("cells/") ? "Invalid plan cells" : "Invalid plan companion metadata");
     }
 
-    private void validate(String relative, Object value) {
+    private void validate(String relative, @Nullable Object value) {
       switch (relative) {
         case "registry.json" -> RegistrySchema.validate(value);
         case "order.json" -> PlanCompanionSchema.order(value);
@@ -392,8 +391,10 @@ final class PlanDirectoryInspection {
         case "floating.json" -> PlanCompanionSchema.floating(value);
         case "views.json" -> {
           PlanCompanionSchema.views(value);
-          for (Object view : (List<?>) ((Map<?, ?>) value).get("views"))
-            views.add((String) ((Map<?, ?>) view).get("name"));
+          // The check above requires the list, and a name in each view.
+          var named = Objects.requireNonNull((Map<?, ?>) value).get("views");
+          for (Object view : Objects.requireNonNull((List<?>) named))
+            views.add(ReceiptSchema.required((Map<?, ?>) Objects.requireNonNull(view), "name"));
         }
         case "downgrades.json" -> PlanCompanionSchema.downgrades(value);
         default -> {
@@ -404,8 +405,9 @@ final class PlanDirectoryInspection {
 
     private void project(Map<?, ?> cell) {
       if (schematic != null) schematic.add(cell);
+      // There is no list of cells only when the caller takes the changes.
       else if ("write".equals(cell.get("kind")) || "clear".equals(cell.get("kind")))
-        changes.accept(cell);
+        Objects.requireNonNull(changes).accept(cell);
     }
 
     Accepted finish() {
@@ -420,7 +422,7 @@ final class PlanDirectoryInspection {
   /// The first thing wrong with what a file read by entry holds. It waits for the fingerprint,
   /// since bytes that have changed are the better account of both.
   private static final class Problem {
-    private IllegalArgumentException first;
+    private @Nullable IllegalArgumentException first;
 
     void check(Runnable check) {
       if (first != null) return;
@@ -455,7 +457,8 @@ final class PlanDirectoryInspection {
     }
 
     void add(Map<?, ?> cell) {
-      var kind = PlanCells.Kind.valueOf(((String) cell.get("kind")).toUpperCase(Locale.ROOT));
+      var named = ReceiptSchema.required(cell, "kind");
+      var kind = PlanCells.Kind.valueOf(named.toUpperCase(Locale.ROOT));
       var owner = keep(owner(cell.get("owner")));
       var from = keep(content(cell.get("from")));
       var to = keep(content(cell.get("to")));
@@ -488,7 +491,7 @@ final class PlanDirectoryInspection {
 
     /// The instance a listed cell keeps, counting what it adds to the memory the list takes.
     @SuppressWarnings("unchecked")
-    private <T> T keep(T value) {
+    private <T extends @Nullable Object> T keep(T value) {
       if (value == null || status != PlanCells.Status.AVAILABLE) return value;
       // A payload is mostly its cell's own, so there is nothing to share and much to hold.
       if (!(value instanceof PlanCells.Content content && content.payload() != null)) {
@@ -530,24 +533,26 @@ final class PlanDirectoryInspection {
     }
   }
 
-  private static PlanCells.Owner owner(Object value) {
+  private static PlanCells.@Nullable Owner owner(@Nullable Object value) {
     return value instanceof Map<?, ?> map
-        ? new PlanCells.Owner((String) map.get("element"), (String) map.get("role"))
+        ? new PlanCells.Owner(
+            ReceiptSchema.required(map, "element"), ReceiptSchema.required(map, "role"))
         : null;
   }
 
-  private static List<String> names(Object value) {
+  private static List<String> names(@Nullable Object value) {
     if (value == null) return List.of();
     return ((List<?>) value).stream().map(String.class::cast).toList();
   }
 
-  private static PlanCells.Content content(Object value) {
+  private static PlanCells.@Nullable Content content(@Nullable Object value) {
     if (value == null) return null;
     var map = (Map<?, ?>) value;
     var properties = new LinkedHashMap<String, String>();
-    ((Map<?, ?>) map.get("properties")).forEach((k, v) -> properties.put((String) k, (String) v));
+    Objects.requireNonNull((Map<?, ?>) map.get("properties"))
+        .forEach((k, v) -> properties.put((String) k, (String) v));
     return new PlanCells.Content(
-        (String) map.get("block"), properties, (String) map.get("payload"));
+        ReceiptSchema.required(map, "block"), properties, (String) map.get("payload"));
   }
 
   private static String digest(byte[] bytes) {

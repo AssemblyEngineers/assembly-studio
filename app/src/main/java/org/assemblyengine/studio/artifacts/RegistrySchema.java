@@ -67,7 +67,7 @@ final class RegistrySchema {
     require(id.length() <= 256 && id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"));
   }
 
-  private static void integer(Object value, long maximum) {
+  private static void integer(@Nullable Object value, long maximum) {
     require(value instanceof Long number && number >= 0 && number <= maximum);
   }
 
@@ -123,23 +123,23 @@ final class RegistrySchema {
     }
   }
 
-  private static void names(Object value) {
+  private static void names(@Nullable Object value) {
     for (Map.Entry<?, ?> entry : map(value).entrySet()) {
       name(entry.getKey());
       name(entry.getValue());
     }
   }
 
-  private static void name(Object value) {
+  private static void name(@Nullable Object value) {
     String name = string(value);
     require(name.length() <= 64 && name.matches("[a-z0-9_]+"));
   }
 
-  private static void nonempty(Object value) {
+  private static void nonempty(@Nullable Object value) {
     require(!string(value).isEmpty());
   }
 
-  private static String string(Object value) {
+  private static String string(@Nullable Object value) {
     if (value instanceof String s) return s;
     throw invalid();
   }
@@ -149,7 +149,7 @@ final class RegistrySchema {
     throw invalid();
   }
 
-  private static List<?> list(Object value, int minimum) {
+  private static List<?> list(@Nullable Object value, int minimum) {
     if (!(value instanceof List<?> list)) throw invalid();
     require(list.size() >= minimum);
     return list;

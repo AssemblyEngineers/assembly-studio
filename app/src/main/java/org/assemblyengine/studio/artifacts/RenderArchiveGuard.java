@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /// Says whether the site's render archive is the one a saved render was made with.
 ///
@@ -25,7 +26,7 @@ public final class RenderArchiveGuard {
 
   /// What the file system says about the archive, cheap to read. It differs when the archive was
   /// replaced or rewritten at the same path, and is empty when the file cannot be read.
-  public static String identity(Path archive) {
+  public static String identity(@Nullable Path archive) {
     if (archive == null) return "";
     try {
       var a = Files.readAttributes(archive, BasicFileAttributes.class);
@@ -35,10 +36,10 @@ public final class RenderArchiveGuard {
     }
   }
 
-  private record Stamp(Path path, Object key, long size, FileTime modified) {}
+  private record Stamp(Path path, @Nullable Object key, long size, FileTime modified) {}
 
-  private Stamp stamp;
-  private String hash;
+  private @Nullable Stamp stamp;
+  private @Nullable String hash;
 
   /// Compares the archive with the fingerprint a render recorded, as `sha256:` and 64 hex digits.
   /// Reads the archive when it changed, so call it off the event thread.

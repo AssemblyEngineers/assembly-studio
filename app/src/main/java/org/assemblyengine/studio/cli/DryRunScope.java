@@ -46,11 +46,11 @@ public sealed interface DryRunScope {
   }
 
   /// Reads the plan and the receipt store of `site`. Not for the event thread.
-  static DryRunScope of(Path site, @Nullable String plan, String server) {
+  static DryRunScope of(@Nullable Path site, @Nullable String plan, String server) {
     if (site == null || plan == null) return new Unknown();
-    var inspected = MutationArtifactInspection.plan(site, plan);
-    if (!inspected.available()) return new Unknown();
-    return of(inspected.metadata(), plan, server, ReceiptStoreInspection.inspect(site));
+    var metadata = MutationArtifactInspection.plan(site, plan).metadata();
+    if (metadata == null) return new Unknown();
+    return of(metadata, plan, server, ReceiptStoreInspection.inspect(site));
   }
 
   public static DryRunScope of(

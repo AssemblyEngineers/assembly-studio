@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.contracts.RollbackLeft;
+import org.jspecify.annotations.Nullable;
 
 /// Inspects a selected receipt and its request without verifying the receipt store.
 public final class ReceiptInspection {
@@ -55,11 +56,11 @@ public final class ReceiptInspection {
       String kind,
       String server,
       String state,
-      String requestFingerprint,
-      String rollsBack,
-      Long written,
-      Long cells,
-      Long clears,
+      @Nullable String requestFingerprint,
+      @Nullable String rollsBack,
+      @Nullable Long written,
+      @Nullable Long cells,
+      @Nullable Long clears,
       RollbackLeft left) {
     public Receipt {
       Objects.requireNonNull(left);
@@ -71,11 +72,11 @@ public final class ReceiptInspection {
         String kind,
         String server,
         String state,
-        String requestFingerprint,
-        String rollsBack,
-        Long written,
-        Long cells,
-        Long clears) {
+        @Nullable String requestFingerprint,
+        @Nullable String rollsBack,
+        @Nullable Long written,
+        @Nullable Long cells,
+        @Nullable Long clears) {
       this(
           receiptId,
           planId,
@@ -96,7 +97,7 @@ public final class ReceiptInspection {
         String kind,
         String server,
         String state,
-        String requestFingerprint) {
+        @Nullable String requestFingerprint) {
       this(receiptId, planId, kind, server, state, requestFingerprint, null, null, null, null);
     }
 
@@ -109,13 +110,14 @@ public final class ReceiptInspection {
   public record RecordedStatus(String kind, String state) {}
 
   /// The version fingerprints receipt.json. Its request fingerprint binds the accompanying bytes.
-  public record Result(Status status, String reason, Receipt receipt, String version) {
+  public record Result(
+      Status status, String reason, @Nullable Receipt receipt, @Nullable String version) {
     /// Whether the record was refused only for its size. The Engine reads such a record.
     public boolean tooLarge() {
       return status == Status.REFUSED && reason.startsWith(RecordLimits.TOO_LARGE);
     }
 
-    public Result(Status status, String reason, Receipt receipt) {
+    public Result(Status status, String reason, @Nullable Receipt receipt) {
       this(status, reason, receipt, null);
     }
 
@@ -139,28 +141,32 @@ public final class ReceiptInspection {
   /// and its request both say it. The server does not report what it found there.
   public static Optional<Blocked> blocked(Path site, String receiptId) {
     var read = read(site, receiptId, true, RecordLimits.DEFAULT);
-    if (read.request() == null
-        || !(read.header().members().get("result") instanceof Map<?, ?> transaction)
+    var header = read.header();
+    if (header == null
+        || read.request() == null
+        || !(header.members().get("result") instanceof Map<?, ?> transaction)
         || !(transaction.get("failure") instanceof Map<?, ?> failure)
         || !"expectation_failed".equals(failure.get("code"))) return Optional.empty();
+    // The receipt schema requires places and unlisted of a failure.
     var places =
-        ((List<?>) failure.get("places"))
+        ((List<?>) Objects.requireNonNull(failure.get("places")))
             .stream()
                 .map(place -> ((Map<?, ?>) place).get("cell"))
                 .filter(Objects::nonNull)
                 .toList();
     if (places.isEmpty()) return Optional.empty();
     var first = (List<?>) places.getFirst();
-    var expected = new String[1];
+    var expected = new @Nullable String[1];
     try {
       RecordReader.request(
           site.resolve("receipts").resolve(receiptId).resolve("request.json"),
           RecordLimits.DEFAULT,
           cell -> {
-            if (first.equals(cell.get("at"))) expected[0] = state((Map<?, ?>) cell.get("expect"));
+            if (first.equals(cell.get("at")))
+              expected[0] = state((Map<?, ?>) Objects.requireNonNull(cell.get("expect")));
           },
-          read.header().originalTransaction(),
-          read.header().runningWater());
+          header.originalTransaction(),
+          header.runningWater());
     } catch (IOException | IllegalArgumentException | SecurityException e) {
       return Optional.empty();
     }
@@ -171,14 +177,15 @@ public final class ReceiptInspection {
             (Long) first.get(1),
             (Long) first.get(2),
             expected[0],
-            places.size() - 1 + (Long) failure.get("unlisted")));
+            places.size() - 1 + (Long) Objects.requireNonNull(failure.get("unlisted"))));
   }
 
   private static String state(Map<?, ?> content) {
-    var properties = new TreeMap<String, Object>();
-    ((Map<?, ?>) content.get("properties"))
+    // The request schema requires both of a cell's content.
+    var properties = new TreeMap<String, @Nullable Object>();
+    ((Map<?, ?>) Objects.requireNonNull(content.get("properties")))
         .forEach((name, value) -> properties.put((String) name, value));
-    var block = (String) content.get("block");
+    var block = ReceiptSchema.required(content, "block");
     return properties.isEmpty()
         ? block
         : properties.entrySet().stream()
@@ -221,7 +228,8 @@ public final class ReceiptInspection {
   }
 
   /// A result with what the receipt and its request say that [Receipt] leaves out.
-  record Read(Result result, RecordReader.Header header, RecordReader.Request request) {
+  record Read(
+      Result result, RecordReader.@Nullable Header header, RecordReader.@Nullable Request request) {
     static Read refused(Result result) {
       return new Read(result, null, null);
     }
@@ -236,14 +244,14 @@ public final class ReceiptInspection {
   }
 
   /// Reads the saved kind without inspecting the request.
-  public static String recordedKind(Path site, String receiptId) {
+  public static @Nullable String recordedKind(Path site, String receiptId) {
     var status = recordedStatus(site, receiptId);
     return status == null ? null : status.kind();
   }
 
   /// Reads the validated header for a picker. A command targeting the receipt still inspects its
   /// request. The header has no dependency on the sequence or contents of other receipts.
-  public static RecordedStatus recordedStatus(Path site, String receiptId) {
+  public static @Nullable RecordedStatus recordedStatus(Path site, String receiptId) {
     var header = read(site, receiptId, false, RecordLimits.DEFAULT).result().receipt();
     return header == null ? null : header.recordedStatus();
   }
@@ -272,12 +280,17 @@ public final class ReceiptInspection {
     }
   }
 
+  /// The message of a failure that is always raised with one.
+  private static String said(Exception failure) {
+    return Objects.requireNonNull(failure.getMessage());
+  }
+
   private static Result failure(Exception failure) {
     return switch (failure) {
-      case ReceiptSchema.Unsupported e -> result(Status.UNSUPPORTED, e.getMessage());
-      case ReceiptRequestSchema.Unsupported e -> result(Status.UNSUPPORTED, e.getMessage());
-      case ArtifactJson.LimitException e -> result(Status.REFUSED, e.getMessage());
-      case RecordReader.Malformed e -> result(Status.MALFORMED, e.getMessage());
+      case ReceiptSchema.Unsupported e -> result(Status.UNSUPPORTED, said(e));
+      case ReceiptRequestSchema.Unsupported e -> result(Status.UNSUPPORTED, said(e));
+      case ArtifactJson.LimitException e -> result(Status.REFUSED, said(e));
+      case RecordReader.Malformed e -> result(Status.MALFORMED, said(e));
       case CharacterCodingException e -> result(Status.MALFORMED, "Receipt file is not UTF-8");
       case PlanJsonStream.Mismatch e ->
           result(Status.MALFORMED, "Invalid receipt: JSON is not canonical");
@@ -291,10 +304,11 @@ public final class ReceiptInspection {
       throws IOException {
     var header = RecordReader.header(file, limits);
     ReceiptSchema.validate(header.members());
-    if (!header.members().get("receipt_id").equals(receiptId))
+    if (!receiptId.equals(header.members().get("receipt_id")))
       return Read.refused(result(Status.MALFORMED, "Receipt ID does not match directory"));
     if (!withRequest) return new Read(readable(header, null), header, null);
-    var checked = inspectFiles(file.getParent(), header, limits);
+    // The file is in its record's folder.
+    var checked = inspectFiles(Objects.requireNonNull(file.getParent()), header, limits);
     var result = checked.result();
     if (result.receipt() == null) return checked;
     return new Read(
@@ -310,7 +324,7 @@ public final class ReceiptInspection {
     return inspectRequest(directory.resolve("request.json"), header, limits);
   }
 
-  private static Result checkDirectory(Path directory) throws IOException {
+  private static @Nullable Result checkDirectory(Path directory) throws IOException {
     try (var files = Files.newDirectoryStream(directory)) {
       int count = 0;
       for (Path file : files) {
@@ -366,7 +380,8 @@ public final class ReceiptInspection {
 
   private static Read checkRequest(RecordReader.Header header, RecordReader.Request request) {
     var receipt = header.members();
-    if (!receipt.get("request").equals(request.fingerprint())) return Read.refused(mismatch());
+    if (!Objects.equals(receipt.get("request"), request.fingerprint()))
+      return Read.refused(mismatch());
     String key = receipt.get("plan_id") + ":" + receipt.get("receipt_id");
     if (!key.equals(request.key()))
       return Read.refused(
@@ -379,7 +394,8 @@ public final class ReceiptInspection {
     if (!key.equals(answer.get("key"))
         || !RecordReader.transactionId(key).equals(answer.get("id"))
         || !Long.valueOf(request.cells()).equals(answer.get("cells"))
-        || (answer.containsKey("request") && !receipt.get("request").equals(answer.get("request"))))
+        || (answer.containsKey("request")
+            && !Objects.equals(receipt.get("request"), answer.get("request"))))
       return Read.refused(result(Status.MALFORMED, "Receipt result does not match its request"));
     // A partial outcome supplies a written count, but cannot establish which clears occurred.
     Long clears =
@@ -387,16 +403,16 @@ public final class ReceiptInspection {
     return new Read(readable(header, clears), header, request);
   }
 
-  private static Result readable(RecordReader.Header header, Long clears) {
+  private static Result readable(RecordReader.Header header, @Nullable Long clears) {
     var map = header.members();
     Map<?, ?> transaction = map.get("result") instanceof Map<?, ?> recorded ? recorded : null;
     var receipt =
         new Receipt(
-            (String) map.get("receipt_id"),
-            (String) map.get("plan_id"),
-            (String) map.get("kind"),
-            (String) map.get("server"),
-            (String) map.get("state"),
+            ReceiptSchema.required(map, "receipt_id"),
+            ReceiptSchema.required(map, "plan_id"),
+            ReceiptSchema.required(map, "kind"),
+            ReceiptSchema.required(map, "server"),
+            ReceiptSchema.required(map, "state"),
             (String) map.get("request"),
             (String) map.get("rolls_back"),
             transaction == null ? null : (Long) transaction.get("written"),

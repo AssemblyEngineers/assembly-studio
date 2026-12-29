@@ -76,8 +76,8 @@ public record RollbackScope(List<Stage> stages, boolean complete) {
         metadata,
         store.receipts(),
         id -> {
-          var inspected = MutationArtifactInspection.receipt(site, id);
-          return inspected.available() ? inspected.metadata().cells() : OptionalLong.empty();
+          var earlier = MutationArtifactInspection.receipt(site, id).metadata();
+          return earlier != null ? earlier.cells() : OptionalLong.empty();
         });
   }
 

@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 /// Inspects selected plan bytes without verifying cell semantics or freshness.
 public final class PlanInspection {
@@ -58,7 +59,8 @@ public final class PlanInspection {
   ///
   /// @param registry the fingerprint of the plan's `registry.json`, which holds the bytes of the
   ///   stored block list the compile read, or null when the manifest lists none
-  public record Provenance(String model, String snapshot, String engineBuild, String registry) {
+  public record Provenance(
+      String model, String snapshot, String engineBuild, @Nullable String registry) {
     public Provenance(String model, String snapshot, String engineBuild) {
       this(model, snapshot, engineBuild, null);
     }
@@ -113,16 +115,20 @@ public final class PlanInspection {
   public record Result(
       Status status,
       String reason,
-      Manifest manifest,
+      @Nullable Manifest manifest,
       PlanCells.Result cells,
-      String version,
+      @Nullable String version,
       CommandLine commandLine) {
     public Result(
-        Status status, String reason, Manifest manifest, PlanCells.Result cells, String version) {
+        Status status,
+        String reason,
+        @Nullable Manifest manifest,
+        PlanCells.Result cells,
+        @Nullable String version) {
       this(status, reason, manifest, cells, version, CommandLine.NOTHING);
     }
 
-    public Result(Status status, String reason, Manifest manifest) {
+    public Result(Status status, String reason, @Nullable Manifest manifest) {
       this(
           status,
           reason,
@@ -133,7 +139,8 @@ public final class PlanInspection {
           null);
     }
 
-    public Result(Status status, String reason, Manifest manifest, PlanCells.Result cells) {
+    public Result(
+        Status status, String reason, @Nullable Manifest manifest, PlanCells.Result cells) {
       this(status, reason, manifest, cells, null);
     }
 
@@ -258,7 +265,7 @@ public final class PlanInspection {
 
   /// Whether a plan releases an element the site no longer has, read from its manifest alone, or
   /// null when the manifest can't be read. Cheaper than [#inspect], which reads the whole plan.
-  public static Boolean releases(Path site, String planId) {
+  public static @Nullable Boolean releases(Path site, String planId) {
     if (planId == null || !planId.matches("p-[0-9a-f]{16}")) return null;
     Path current = site.toAbsolutePath().normalize();
     try {
@@ -285,7 +292,7 @@ public final class PlanInspection {
   }
 
   private static Result inspect(
-      Path site, String planId, Consumer<Map<?, ?>> changes, PlanLimits limits) {
+      Path site, String planId, @Nullable Consumer<Map<?, ?>> changes, PlanLimits limits) {
     if (planId == null || !planId.matches("p-[0-9a-f]{16}")) {
       return result(Status.REFUSED, "Invalid plan ID");
     }
@@ -301,7 +308,7 @@ public final class PlanInspection {
       }
       return inspectManifest(current, planId, changes, limits);
     } catch (ArtifactJson.LimitException e) {
-      return result(Status.REFUSED, e.getMessage());
+      return result(Status.REFUSED, said(e));
     } catch (CharacterCodingException e) {
       return result(Status.MALFORMED, "Plan JSON is not UTF-8");
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
@@ -320,8 +327,9 @@ public final class PlanInspection {
       if (Files.isSymbolicLink(selected))
         return result(Status.REFUSED, "Symbolic link in plan path");
       // The user selects the parent location, which may include system aliases such as /var.
-      if (Files.exists(selected.getParent()))
-        selected = selected.getParent().toRealPath().resolve(name);
+      // An absolute path that ends in a plan ID has a parent.
+      var parent = Objects.requireNonNull(selected.getParent());
+      if (Files.exists(parent)) selected = parent.toRealPath().resolve(name);
       if (Files.notExists(selected, LinkOption.NOFOLLOW_LINKS))
         return result(Status.ABSENT, "Plan directory is absent");
       if (!Files.isDirectory(selected, LinkOption.NOFOLLOW_LINKS))
@@ -333,7 +341,7 @@ public final class PlanInspection {
         return result(Status.ABSENT, "Plan or manifest is absent");
       return inspectManifest(manifest, name.toString(), null, PlanLimits.DEFAULT);
     } catch (ArtifactJson.LimitException e) {
-      return result(Status.REFUSED, e.getMessage());
+      return result(Status.REFUSED, said(e));
     } catch (CharacterCodingException e) {
       return result(Status.MALFORMED, "Plan JSON is not UTF-8");
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
@@ -342,17 +350,21 @@ public final class PlanInspection {
   }
 
   private static Result inspectManifest(
-      Path manifest, String planId, Consumer<Map<?, ?>> changes, PlanLimits limits)
+      Path manifest, String planId, @Nullable Consumer<Map<?, ?>> changes, PlanLimits limits)
       throws IOException {
     if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS))
       return result(Status.UNREADABLE, "Manifest is not a regular file");
     var bytes = limits.document(manifest, "manifest.json");
     var text = ArtifactJson.decode(bytes, limits.documentBytes());
-    return parse(text, planId, manifest.getParent(), changes, limits);
+    return parse(text, planId, Objects.requireNonNull(manifest.getParent()), changes, limits);
   }
 
   private static Result parse(
-      String text, String planId, Path directory, Consumer<Map<?, ?>> changes, PlanLimits limits)
+      String text,
+      String planId,
+      Path directory,
+      @Nullable Consumer<Map<?, ?>> changes,
+      PlanLimits limits)
       throws IOException {
     try {
       Object value = ArtifactJson.parse(text);
@@ -360,9 +372,10 @@ public final class PlanInspection {
         return result(Status.MALFORMED, "Manifest must be an object");
       if (ArtifactJson.hasNull(value)) return result(Status.MALFORMED, "Null manifest value");
       PlanManifestSchema.validate(map);
-      String id = (String) map.get("plan_id");
-      if (!id.equals(planId)) return result(Status.MALFORMED, "Plan ID does not match directory");
-      Map<?, ?> files = (Map<?, ?>) map.get("files");
+      if (!planId.equals(map.get("plan_id")))
+        return result(Status.MALFORMED, "Plan ID does not match directory");
+      // PlanManifestSchema holds the manifest to the members read from here on.
+      Map<?, ?> files = Objects.requireNonNull((Map<?, ?>) map.get("files"));
       if (files.size() > limits.files())
         throw PlanLimits.tooLarge(
             "manifest.json lists more than %,d files, the most Studio reads.", limits.files());
@@ -372,30 +385,30 @@ public final class PlanInspection {
       } catch (ArtifactJson.LimitException past) {
         return new Result(
             Status.REFUSED,
-            past.getMessage(),
+            said(past),
             null,
-            new PlanCells.Result(PlanCells.Status.UNAVAILABLE, past.getMessage(), List.of()),
+            new PlanCells.Result(PlanCells.Status.UNAVAILABLE, said(past), List.of()),
             null,
             PlanOversize.commandLine(directory, map, limits));
       }
       if (contents instanceof PlanDirectoryInspection.Failure refusal)
         return result(refusal.status(), refusal.reason());
       var accepted = (PlanDirectoryInspection.Accepted) contents;
-      boolean blocking = (Boolean) map.get("blocking");
-      List<?> elements = (List<?>) map.get("elements");
-      Map<?, ?> info = (Map<?, ?>) map.get("info");
-      Map<?, ?> engine = (Map<?, ?>) info.get("engine");
+      boolean blocking = (Boolean) Objects.requireNonNull(map.get("blocking"));
+      List<?> elements = Objects.requireNonNull((List<?>) map.get("elements"));
+      Map<?, ?> info = Objects.requireNonNull((Map<?, ?>) map.get("info"));
+      Map<?, ?> engine = Objects.requireNonNull((Map<?, ?>) info.get("engine"));
       var provenance =
           new Provenance(
-              (String) map.get("model"),
-              (String) info.get("snapshot"),
-              (String) engine.get("build"),
+              ReceiptSchema.required(map, "model"),
+              ReceiptSchema.required(info, "snapshot"),
+              ReceiptSchema.required(engine, "build"),
               files.get("registry.json") instanceof String registry ? registry : null);
       return new Result(
           Status.UNVERIFIED,
           "This saved plan may not match your current design or what’s in the world now.",
           new Manifest(
-              id,
+              planId,
               blocking,
               elements.size(),
               provenance,
@@ -408,12 +421,17 @@ public final class PlanInspection {
         | PlanCellsSchema.Unsupported
         | PlanCompanionSchema.Unsupported
         | RegistrySchema.Unsupported e) {
-      return result(Status.UNSUPPORTED, e.getMessage());
+      return result(Status.UNSUPPORTED, said(e));
     } catch (PlanManifestSchema.RetiredLayout e) {
-      return result(Status.MALFORMED, e.getMessage());
+      return result(Status.MALFORMED, said(e));
     } catch (IllegalArgumentException e) {
       return result(Status.MALFORMED, "Invalid plan: " + e.getMessage());
     }
+  }
+
+  /// Every limit and schema refusal is raised with a message.
+  private static String said(Exception e) {
+    return Objects.requireNonNull(e.getMessage());
   }
 
   private static Result result(Status status, String reason) {

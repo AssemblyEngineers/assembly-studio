@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /// Whether the requests an Apply of a plan sends fit what the server takes: a body of at most 64
 /// MiB (`R-SYNC-35`) and 2,000,000 cells (`R-SYNC-36`), for each stage of a staged plan.
@@ -114,7 +116,7 @@ public final class ApplyRequestSize {
       units = new long[count];
     }
 
-    void unit(Object value) throws IOException {
+    void unit(@Nullable Object value) throws IOException {
       if (!(value instanceof List<?> unit)) throw new PlanJsonStream.Mismatch();
       while (stage < stageUnits.size() - 1 && units[stage] == stageUnits.get(stage)) stage++;
       units[stage]++;
@@ -122,19 +124,20 @@ public final class ApplyRequestSize {
       for (Object at : unit) sentBy.put(position(at), stage);
     }
 
-    void cell(Object value) throws IOException {
+    void cell(@Nullable Object value) throws IOException {
       long size = PlanOversize.requestBytes(value);
       if (size == 0) return;
       Integer in =
           bytes.length == 1
               ? Integer.valueOf(0)
-              : sentBy.get(position(((Map<?, ?>) value).get("at")));
+              // Only a cell that is a map has a size.
+              : sentBy.get(position(((Map<?, ?>) Objects.requireNonNull(value)).get("at")));
       if (in == null) throw new PlanJsonStream.Mismatch();
       bytes[in] += size;
       cells[in]++;
     }
 
-    private static PlanCellPosition position(Object value) throws IOException {
+    private static PlanCellPosition position(@Nullable Object value) throws IOException {
       if (value instanceof List<?> at
           && at.size() == 3
           && at.get(0) instanceof Long x

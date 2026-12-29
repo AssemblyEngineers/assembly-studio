@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Failure;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status;
+import org.jspecify.annotations.Nullable;
 
 /// Discovers the store and the files of each record.
 final class ReceiptStoreFiles {
@@ -17,7 +18,7 @@ final class ReceiptStoreFiles {
   private static final Set<String> ENTRY_NAMES =
       Set.of("receipt.json", "request.json", "review.json");
 
-  record EntryFiles(Path receipt, Path request, boolean reviewPresent) {}
+  record EntryFiles(Path receipt, @Nullable Path request, boolean reviewPresent) {}
 
   static void checkStorePath(Path site, Path store) throws Failure {
     for (Path part = site; part != null; part = part.getParent()) {

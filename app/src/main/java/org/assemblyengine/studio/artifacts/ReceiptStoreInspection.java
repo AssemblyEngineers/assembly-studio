@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -26,6 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /// Inspects recorded store relationships, not the index, server, or world.
 public final class ReceiptStoreInspection {
@@ -53,8 +55,8 @@ public final class ReceiptStoreInspection {
       boolean liveReviewPresent,
       boolean hasRequest,
       boolean hasIndex,
-      String rollsBack,
-      String tooLarge) {
+      @Nullable String rollsBack,
+      @Nullable String tooLarge) {
     /// A record that was read whole.
     public Receipt(
         String id,
@@ -67,7 +69,7 @@ public final class ReceiptStoreInspection {
         boolean liveReviewPresent,
         boolean hasRequest,
         boolean hasIndex,
-        String rollsBack) {
+        @Nullable String rollsBack) {
       this(
           id,
           kind,
@@ -114,14 +116,14 @@ public final class ReceiptStoreInspection {
     private final String reason;
     private final List<Receipt> receipts;
     private final boolean pendingIndex;
-    private final AcceptedReceipts acceptedReceipts;
+    private final @Nullable AcceptedReceipts acceptedReceipts;
 
     private Result(
         Status status,
         String reason,
         List<Receipt> receipts,
         boolean pendingIndex,
-        AcceptedReceipts acceptedReceipts) {
+        @Nullable AcceptedReceipts acceptedReceipts) {
       this.status = status;
       this.reason = reason;
       this.receipts = List.copyOf(receipts);
@@ -139,7 +141,7 @@ public final class ReceiptStoreInspection {
 
     /// Why the store cannot support rollback, or null for a recorded store. This says nothing about
     /// the selected receipt, pending work, or the scope of a particular command.
-    public String rollbackStoreProblem() {
+    public @Nullable String rollbackStoreProblem() {
       return switch (status) {
         case RECORDED -> null;
         case ABSENT -> "The receipts folder is missing.";
@@ -214,12 +216,12 @@ public final class ReceiptStoreInspection {
     }
   }
 
-  private record Inspection(Result result, ReceiptStoreRelationships relationships) {}
+  private record Inspection(Result result, @Nullable ReceiptStoreRelationships relationships) {}
 
   private ReceiptStoreInspection() {}
 
   /// A known result without a receipt means no active apply changed the element.
-  public record AppliedLookup(Receipt receipt, boolean known) {}
+  public record AppliedLookup(@Nullable Receipt receipt, boolean known) {}
 
   /// Background only. A plan can list an element without changing it, and a staged apply may have
   /// written only some of its cells. Join the verified request to the validated plan.
@@ -234,15 +236,15 @@ public final class ReceiptStoreInspection {
     }
   }
 
-  public static Result inspect(Path site) {
+  public static Result inspect(@Nullable Path site) {
     return inspect(site, RecordLimits.DEFAULT);
   }
 
-  static Result inspect(Path site, RecordLimits limits) {
+  static Result inspect(@Nullable Path site, RecordLimits limits) {
     return inspectStore(site, limits).result();
   }
 
-  private static Inspection inspectStore(Path site, RecordLimits limits) {
+  private static Inspection inspectStore(@Nullable Path site, RecordLimits limits) {
     if (site == null) return failure(Status.REFUSED, "Invalid site");
     Path root = site.toAbsolutePath().normalize();
     Path dir = root.resolve("receipts");
@@ -253,7 +255,8 @@ public final class ReceiptStoreInspection {
       var entries = decodeEntries(ReceiptStoreFiles.receiptDirectories(dir), limits);
       return recorded(root, pending, ReceiptStoreRelationships.validate(entries));
     } catch (Failure e) {
-      return failure(e.status, e.getMessage());
+      // A Failure is always raised with its reason.
+      return failure(e.status, Objects.requireNonNull(e.getMessage()));
     } catch (ReceiptSchema.Unsupported | ReceiptRequestSchema.Unsupported e) {
       return failure(Status.UNSUPPORTED, "Unsupported receipt data");
     } catch (ArtifactJson.LimitException e) {
@@ -280,7 +283,8 @@ public final class ReceiptStoreInspection {
         var decoded = reads.next();
         var entry = decoded.entry();
         if (entry.receipt().kind().equals("rollback")) {
-          String target = entry.receipt().rollsBack();
+          // The receipt schema requires rolls_back of a rollback.
+          String target = Objects.requireNonNull(entry.receipt().rollsBack());
           ReceiptStoreRelationships.checkRollback(
               entry, decoded.cells(), entries.get(target), held.remove(target));
         } else if (decoded.cells() != null) held.keep(id, decoded.cells());
@@ -312,7 +316,7 @@ public final class ReceiptStoreInspection {
     }
 
     /// The cells held for this record, which are then let go, or null when they are not held.
-    RecordedCells remove(String id) {
+    @Nullable RecordedCells remove(String id) {
       var record = held.remove(id);
       if (record != null) {
         cells -= record.size();
@@ -322,7 +326,7 @@ public final class ReceiptStoreInspection {
     }
   }
 
-  private record Decoded(ReceiptStoreEntry entry, RecordedCells cells) {}
+  private record Decoded(ReceiptStoreEntry entry, @Nullable RecordedCells cells) {}
 
   /// Starts the name of each thread that reads records.
   static final String READER = "studio-receipt-reader-";
@@ -357,7 +361,8 @@ public final class ReceiptStoreInspection {
         Thread.currentThread().interrupt();
         throw new InterruptedIOException("Reading the receipts was stopped");
       } catch (ExecutionException failed) {
-        switch (failed.getCause()) {
+        // A task that failed always has its cause.
+        switch (Objects.requireNonNull(failed.getCause())) {
           case IOException cause -> throw cause;
           case Failure cause -> throw cause;
           case RuntimeException cause -> throw cause;

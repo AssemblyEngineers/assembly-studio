@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /// Lightweight disk catalog for navigation, not authorization to apply or roll back a plan. Dates
 /// are artifact file modification times because plan IDs do not encode chronology. Reads only
@@ -33,22 +35,22 @@ public final class SiteArtifacts {
       Instant modified,
       boolean applied,
       boolean clearOfBlockingFindings,
-      String snapshot,
-      String registry,
-      String dimension,
-      String model,
-      Integer stages,
-      PlanDesignInputs designInputs) {
+      @Nullable String snapshot,
+      @Nullable String registry,
+      @Nullable String dimension,
+      @Nullable String model,
+      @Nullable Integer stages,
+      @Nullable PlanDesignInputs designInputs) {
     public Plan(
         String id,
         Instant modified,
         boolean applied,
         boolean clearOfBlockingFindings,
-        String snapshot,
-        String registry,
-        String dimension,
-        String model,
-        Integer stages) {
+        @Nullable String snapshot,
+        @Nullable String registry,
+        @Nullable String dimension,
+        @Nullable String model,
+        @Nullable Integer stages) {
       this(
           id,
           modified,
@@ -71,10 +73,10 @@ public final class SiteArtifacts {
         Instant modified,
         boolean applied,
         boolean clearOfBlockingFindings,
-        String snapshot,
-        String registry,
-        String dimension,
-        String model) {
+        @Nullable String snapshot,
+        @Nullable String registry,
+        @Nullable String dimension,
+        @Nullable String model) {
       this(
           id,
           modified,
@@ -92,9 +94,9 @@ public final class SiteArtifacts {
         Instant modified,
         boolean applied,
         boolean clearOfBlockingFindings,
-        String snapshot,
-        String registry,
-        String dimension) {
+        @Nullable String snapshot,
+        @Nullable String registry,
+        @Nullable String dimension) {
       this(
           id,
           modified,
@@ -112,8 +114,8 @@ public final class SiteArtifacts {
         Instant modified,
         boolean applied,
         boolean clearOfBlockingFindings,
-        String snapshot,
-        String registry) {
+        @Nullable String snapshot,
+        @Nullable String registry) {
       this(id, modified, applied, clearOfBlockingFindings, snapshot, registry, null, null, null);
     }
   }
@@ -128,10 +130,10 @@ public final class SiteArtifacts {
       String state,
       String server,
       Instant modified,
-      Long changedTick,
-      String dimension,
-      Long stage,
-      String request) {
+      @Nullable Long changedTick,
+      @Nullable String dimension,
+      @Nullable Long stage,
+      @Nullable String request) {
     public Receipt(
         String id,
         String planId,
@@ -139,9 +141,9 @@ public final class SiteArtifacts {
         String state,
         String server,
         Instant modified,
-        Long changedTick,
-        String dimension,
-        Long stage) {
+        @Nullable Long changedTick,
+        @Nullable String dimension,
+        @Nullable Long stage) {
       this(id, planId, kind, state, server, modified, changedTick, dimension, stage, null);
     }
 
@@ -157,8 +159,8 @@ public final class SiteArtifacts {
         String state,
         String server,
         Instant modified,
-        Long changedTick,
-        String dimension) {
+        @Nullable Long changedTick,
+        @Nullable String dimension) {
       this(id, planId, kind, state, server, modified, changedTick, dimension, null);
     }
 
@@ -169,13 +171,13 @@ public final class SiteArtifacts {
         String state,
         String server,
         Instant modified,
-        Long changedTick) {
+        @Nullable Long changedTick) {
       this(id, planId, kind, state, server, modified, changedTick, null, null);
     }
   }
 
   /// @param server the server whose receipts say whether a plan is applied, or null for any server
-  public record Snapshot(List<Plan> plans, List<Receipt> receipts, String server) {
+  public record Snapshot(List<Plan> plans, List<Receipt> receipts, @Nullable String server) {
     public Snapshot {
       plans = List.copyOf(plans);
       receipts = List.copyOf(receipts);
@@ -195,7 +197,7 @@ public final class SiteArtifacts {
 
   /// As [#read(Path)], with a plan applied only by receipts of `server`, the server Studio applies
   /// to, or of any server when it is null.
-  public static Snapshot read(Path root, String server) {
+  public static Snapshot read(Path root, @Nullable String server) {
     var receipts = new ArrayList<Receipt>();
     for (var id : ReceiptInspection.discover(root).receiptIds()) {
       var file = root.resolve("receipts").resolve(id).resolve("receipt.json");
@@ -236,8 +238,8 @@ public final class SiteArtifacts {
   /// when the latest Apply receipt of the stage, the one with the highest id, is finished. Apply
   /// can resume a plan by sending the stages that have yet to finish. It is then held by the last
   /// stage's receipt.
-  public static String holdingApply(
-      List<Receipt> receipts, String plan, Integer stages, String server) {
+  public static @Nullable String holdingApply(
+      List<Receipt> receipts, String plan, @Nullable Integer stages, @Nullable String server) {
     if (stages == null || stages == 0) {
       String newest = null;
       for (var receipt : receipts)
@@ -248,20 +250,22 @@ public final class SiteArtifacts {
     }
     var latest = latestStages(receipts, plan, stages, server);
     for (var receipt : latest) if (receipt == null || !receipt.state().equals("done")) return null;
-    return latest[stages - 1].id();
+    // The loop above found each stage applied.
+    return Objects.requireNonNull(latest[stages - 1]).id();
   }
 
   /// How many stages of a staged plan are applied on `server`, by the rule of [#holdingApply].
-  public static int stagesApplied(List<Receipt> receipts, String plan, int stages, String server) {
+  public static int stagesApplied(
+      List<Receipt> receipts, String plan, int stages, @Nullable String server) {
     int applied = 0;
     for (var receipt : latestStages(receipts, plan, stages, server))
       if (receipt != null && receipt.state().equals("done")) applied++;
     return applied;
   }
 
-  private static Receipt[] latestStages(
-      List<Receipt> receipts, String plan, int stages, String server) {
-    var latest = new Receipt[stages];
+  private static @Nullable Receipt[] latestStages(
+      List<Receipt> receipts, String plan, int stages, @Nullable String server) {
+    @Nullable Receipt[] latest = new Receipt[stages];
     for (var receipt : receipts) {
       if (!applyTo(receipt, plan, server) || receipt.stage() == null) continue;
       long stage = receipt.stage();
@@ -297,7 +301,7 @@ public final class SiteArtifacts {
     return later;
   }
 
-  private static boolean applyTo(Receipt receipt, String plan, String server) {
+  private static boolean applyTo(Receipt receipt, String plan, @Nullable String server) {
     return receipt.planId().equals(plan)
         && receipt.kind().equals("apply")
         && (server == null || server.equals(receipt.server()));
@@ -339,7 +343,7 @@ public final class SiteArtifacts {
         designInputs(text, map));
   }
 
-  private static PlanDesignInputs designInputs(String text, Map<?, ?> map) {
+  private static @Nullable PlanDesignInputs designInputs(String text, Map<?, ?> map) {
     try {
       return PlanDesignInputs.fromManifest(text, map);
     } catch (IllegalArgumentException unsupported) {
@@ -349,7 +353,7 @@ public final class SiteArtifacts {
   }
 
   /// How many stages a plan's `stages.json` lists, or null when it can't be read.
-  private static Integer stages(Path file) {
+  private static @Nullable Integer stages(Path file) {
     try {
       if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
           && ArtifactJson.parse(ArtifactJson.read(file, PlanLimits.DEFAULT.documentBytes()))
@@ -376,7 +380,7 @@ public final class SiteArtifacts {
 
   /// The game tick of the stored world snapshot whose file the digest names, or null when Studio
   /// can't read it.
-  public static Long snapshotTick(Path root, String digest) {
+  public static @Nullable Long snapshotTick(Path root, String digest) {
     var facts = snapshotFacts(root, digest);
     return facts == null ? null : facts.tick();
   }
@@ -384,7 +388,7 @@ public final class SiteArtifacts {
   /// The tick and dimension of the stored world snapshot whose file the digest names, or null when
   /// Studio can't read them. A manifest of tiles gives its own; a snapshot ends with them, so only
   /// the end of a large file is read. Call off the event thread.
-  public static SnapshotFacts snapshotFacts(Path root, String digest) {
+  public static @Nullable SnapshotFacts snapshotFacts(Path root, @Nullable String digest) {
     if (digest == null || !isLowercaseHexDigest(digest, 0)) return null;
     var known = FACTS.get(digest);
     if (known != null) return known;
@@ -419,7 +423,7 @@ public final class SiteArtifacts {
 
   /// The 64 lowercase ASCII hex digits that name the stored file, or null for anything else. A
   /// fingerprint may start with the literal `sha256:` prefix.
-  public static String digest(Object fingerprint) {
+  public static @Nullable String digest(@Nullable Object fingerprint) {
     if (!(fingerprint instanceof String text)) return null;
     int start = text.startsWith(SHA256_PREFIX) ? SHA256_PREFIX.length() : 0;
     if (!isLowercaseHexDigest(text, start)) return null;
@@ -449,10 +453,10 @@ public final class SiteArtifacts {
         return new Receipt(id, "", "", "unavailable", "", modified);
       return new Receipt(
           id,
-          (String) map.get("plan_id"),
-          (String) map.get("kind"),
-          (String) map.get("state"),
-          (String) map.get("server"),
+          ReceiptSchema.required(map, "plan_id"),
+          ReceiptSchema.required(map, "kind"),
+          ReceiptSchema.required(map, "state"),
+          ReceiptSchema.required(map, "server"),
           modified,
           changedTick(map),
           map.get("dimension") instanceof String dimension ? dimension : null,
@@ -466,7 +470,7 @@ public final class SiteArtifacts {
   /// The tick by which the receipt's run had finished writing, [Long#MAX_VALUE] while it may still
   /// be writing, or null when it has written nothing. A prepared receipt with a request and no
   /// result is a run under way: its request may reach the server before the result is recorded.
-  private static Long changedTick(Map<?, ?> receipt) {
+  private static @Nullable Long changedTick(Map<?, ?> receipt) {
     if (receipt.get("result") instanceof Map<?, ?> run)
       return run.get("finished_tick") instanceof Long tick ? tick : Long.MAX_VALUE;
     if ("prepared".equals(receipt.get("state")) && receipt.get("request") != null)

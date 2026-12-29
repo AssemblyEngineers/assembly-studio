@@ -2,7 +2,9 @@ package org.assemblyengine.studio.artifacts;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /** Validation of the pinned plan companion file schemas. */
 final class PlanCompanionSchema {
@@ -14,27 +16,28 @@ final class PlanCompanionSchema {
 
   private PlanCompanionSchema() {}
 
-  static void order(Object value) {
+  static void order(@Nullable Object value) {
     Map<?, ?> object = map(value);
     object(object, Set.of("units"));
     for (Object unit : list(object.get("units"))) unit(unit);
   }
 
   /// One entry of `order.json`.
-  static void unit(Object value) {
+  static List<?> unit(@Nullable Object value) {
     List<?> cells = list(value);
     require(!cells.isEmpty() && cells.size() <= 4096);
     for (Object cell : cells) position(cell);
+    return cells;
   }
 
-  static void stages(Object value) {
+  static void stages(@Nullable Object value) {
     Map<?, ?> object = map(value);
     object(object, Set.of("max_cells", "stages"));
     integer(object.get("max_cells"), 1, 2_000_000);
     for (Object count : list(object.get("stages"))) integer(count, 1, Long.MAX_VALUE);
   }
 
-  static void floating(Object value) {
+  static void floating(@Nullable Object value) {
     Map<?, ?> object = map(value);
     object(object, Set.of("components"));
     List<?> components = list(object.get("components"));
@@ -46,7 +49,7 @@ final class PlanCompanionSchema {
     }
   }
 
-  static void views(Object value) {
+  static void views(@Nullable Object value) {
     Map<?, ?> object = map(value);
     object(object, Set.of("views"));
     List<?> views = list(object.get("views"));
@@ -67,7 +70,7 @@ final class PlanCompanionSchema {
     }
   }
 
-  static void downgrades(Object value) {
+  static void downgrades(@Nullable Object value) {
     Map<?, ?> object = map(value);
     object(object, Set.of("downgrades"));
     List<?> downgrades = list(object.get("downgrades"));
@@ -86,37 +89,40 @@ final class PlanCompanionSchema {
       require(
           previousElement == null
               || previousElement.compareTo(element) < 0
-              || previousElement.equals(element) && previousCode.compareTo(code) < 0);
+              // The entry before set both.
+              || previousElement.equals(element)
+                  && Objects.requireNonNull(previousCode).compareTo(code) < 0);
       previousElement = element;
       previousCode = code;
     }
   }
 
-  static void position(Object value) {
+  static List<?> position(@Nullable Object value) {
     List<?> position = list(value);
     require(position.size() == 3);
     for (Object coordinate : position) require(coordinate instanceof Long);
+    return position;
   }
 
   private static boolean name(String value) {
     return value.matches("[a-z][a-z0-9_]*");
   }
 
-  private static void integer(Object value, long min, long max) {
+  private static void integer(@Nullable Object value, long min, long max) {
     require(value instanceof Long number && number >= min && number <= max);
   }
 
-  private static String string(Object value) {
+  private static String string(@Nullable Object value) {
     if (value instanceof String string) return string;
     throw invalid();
   }
 
-  private static List<?> list(Object value) {
+  private static List<?> list(@Nullable Object value) {
     if (value instanceof List<?> list) return list;
     throw invalid();
   }
 
-  private static Map<?, ?> map(Object value) {
+  private static Map<?, ?> map(@Nullable Object value) {
     if (value instanceof Map<?, ?> map) return map;
     throw invalid();
   }

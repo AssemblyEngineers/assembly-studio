@@ -188,7 +188,8 @@ public final class MutationEvidence {
     for (var match : matches) {
       var reversal = candidates.remove(match.receiptId());
       if (reversal == null) return List.of();
-      String original = reversal.rollsBack();
+      // The receipt schema requires rolls_back of a rollback.
+      String original = Objects.requireNonNull(reversal.rollsBack());
       String originalRequest = requestPath(original);
       // The original receipt changes state on completion. Its request must keep the reviewed bytes.
       if (!Objects.equals(reviewedFiles.get(originalRequest), inventory.get(originalRequest)))

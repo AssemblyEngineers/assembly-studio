@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Semaphore;
+import org.jspecify.annotations.Nullable;
 
 /// Bounded decoding of one explicitly selected render. This does not verify render provenance.
 public final class RenderImage {
@@ -26,7 +27,7 @@ public final class RenderImage {
   }
 
   /// The decoded image is caller-owned and must not be shared as immutable data.
-  public record Result(Status status, String reason, BufferedImage image) {
+  public record Result(Status status, String reason, @Nullable BufferedImage image) {
     public Result {
       Objects.requireNonNull(status);
       Objects.requireNonNull(reason);
@@ -46,7 +47,8 @@ public final class RenderImage {
       Path directory, String planId, RenderInspection.Rendered entry) {
     Path selected = RenderInspection.selectedPlanDirectory(directory, planId);
     if (selected == null) return result(Status.REFUSED, "Invalid plan folder");
-    return read(selected.getParent(), List.of(), planId, entry);
+    // A folder that has a name has a parent.
+    return read(Objects.requireNonNull(selected.getParent()), List.of(), planId, entry);
   }
 
   private static Result read(
@@ -96,7 +98,7 @@ public final class RenderImage {
         && Set.of("after", "before", "change").contains(entry.image());
   }
 
-  private static Result checkComponent(Path path, boolean directory) {
+  private static @Nullable Result checkComponent(Path path, boolean directory) {
     if (Files.isSymbolicLink(path)) return result(Status.REFUSED, "Symbolic link in render path");
     if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
       return result(Status.ABSENT, "Render image is absent");
@@ -121,7 +123,9 @@ public final class RenderImage {
           "Image format and hash checked. This does not prove who created the render or what is in the world now.",
           image);
     } catch (RenderPng.Invalid e) {
-      return result(e.unsupported ? Status.UNSUPPORTED : Status.MALFORMED, e.getMessage());
+      return result(
+          e.unsupported ? Status.UNSUPPORTED : Status.MALFORMED,
+          Objects.requireNonNull(e.getMessage()));
     }
   }
 

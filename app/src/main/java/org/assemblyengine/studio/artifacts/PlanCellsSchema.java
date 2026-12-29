@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /** Validation against the pinned engine plan cells schema. */
 final class PlanCellsSchema {
@@ -21,15 +22,17 @@ final class PlanCellsSchema {
 
   private PlanCellsSchema() {}
 
-  static void validate(Object value) {
+  static void validate(@Nullable Object value) {
     List<?> cells = list(value);
     require(!cells.isEmpty());
     for (Object cell : cells) validateCell(cell);
   }
 
   /// One entry of a cell file.
-  static void validateCell(Object value) {
-    cell(map(value));
+  static Map<?, ?> validateCell(@Nullable Object value) {
+    var entry = map(value);
+    cell(entry);
+    return entry;
   }
 
   private static void cell(Map<?, ?> cell) {
@@ -71,7 +74,7 @@ final class PlanCellsSchema {
     if (cell.get("owner") != null || !nullableOwner) owner(map(cell.get("owner")));
   }
 
-  private static void position(Object value) {
+  private static void position(@Nullable Object value) {
     List<?> position = list(value);
     require(position.size() == 3);
     for (Object coordinate : position) require(coordinate instanceof Long);
@@ -113,22 +116,22 @@ final class PlanCellsSchema {
     resource(owner.get("role"));
   }
 
-  private static void elements(Object value, int minimum) {
+  private static void elements(@Nullable Object value, int minimum) {
     List<?> elements = list(value);
     require(elements.size() >= minimum && new HashSet<>(elements).size() == elements.size());
     for (Object element : elements) element(element);
   }
 
-  private static void element(Object value) {
+  private static void element(@Nullable Object value) {
     require(ELEMENT.matcher(string(value)).matches());
   }
 
-  private static void resource(Object value) {
+  private static void resource(@Nullable Object value) {
     String s = string(value);
     require(s.length() <= 256 && RESOURCE.matcher(s).matches());
   }
 
-  private static void name(Object value) {
+  private static void name(@Nullable Object value) {
     String s = string(value);
     require(s.length() <= 64 && NAME.matcher(s).matches());
   }
@@ -138,17 +141,17 @@ final class PlanCellsSchema {
     if (!allowed.containsAll(value.keySet())) throw new Unsupported();
   }
 
-  private static String string(Object value) {
+  private static String string(@Nullable Object value) {
     if (value instanceof String s) return s;
     throw invalid();
   }
 
-  private static Map<?, ?> map(Object value) {
+  private static Map<?, ?> map(@Nullable Object value) {
     if (value instanceof Map<?, ?> m) return m;
     throw invalid();
   }
 
-  private static List<?> list(Object value) {
+  private static List<?> list(@Nullable Object value) {
     if (value instanceof List<?> l) return l;
     throw invalid();
   }

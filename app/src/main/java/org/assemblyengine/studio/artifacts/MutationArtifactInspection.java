@@ -9,7 +9,9 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.OptionalLong;
+import org.jspecify.annotations.Nullable;
 
 /// Recorded metadata only. Neither result establishes freshness or store eligibility.
 public final class MutationArtifactInspection {
@@ -46,7 +48,7 @@ public final class MutationArtifactInspection {
     }
   }
 
-  public record Result<T>(T metadata, String refusal) {
+  public record Result<T>(@Nullable T metadata, @Nullable String refusal) {
     public boolean available() {
       return metadata != null;
     }
@@ -67,7 +69,8 @@ public final class MutationArtifactInspection {
       if (!id.equals(manifest.get("plan_id"))) return refused("Plan identity changed");
       if (PlanDirectoryInspection.inspect(dir, manifest) != null)
         return refused("Plan inspection changed");
-      Map<?, ?> files = (Map<?, ?>) manifest.get("files");
+      // PlanManifestSchema holds the manifest to the members read from here on.
+      Map<?, ?> files = Objects.requireNonNull((Map<?, ?>) manifest.get("files"));
       List<Long> stages = List.of();
       if (files.containsKey("stages.json")) {
         byte[] bytes = readBytes(dir.resolve("stages.json"), limits.documentBytes());
@@ -75,20 +78,23 @@ public final class MutationArtifactInspection {
           return refused("Plan stages changed");
         Object value = ArtifactJson.parse(ArtifactJson.decode(bytes, limits.documentBytes()));
         PlanCompanionSchema.stages(value);
-        stages = ((List<?>) object(value).get("stages")).stream().map(Long.class::cast).toList();
+        stages =
+            ((List<?>) Objects.requireNonNull(object(value).get("stages")))
+                .stream().map(Long.class::cast).toList();
       }
       // The order lists each written and cleared cell once, which the inspection checked.
-      var tally = inspected.cells().tally();
+      // A plan inspected without a change listener has its cells counted.
+      var tally = Objects.requireNonNull(inspected.cells().tally());
       long writes = tally.writes(), clears = tally.clears();
       long cells = writes + clears;
       return new Result<>(
           new Plan(
-              (String) manifest.get("dimension"),
+              ReceiptSchema.required(manifest, "dimension"),
               cells,
               stages,
-              (Boolean) manifest.get("blocking"),
+              (Boolean) Objects.requireNonNull(manifest.get("blocking")),
               files.containsKey("stages.json"),
-              inspected.manifest().provenance().snapshot(),
+              Objects.requireNonNull(inspected.manifest()).provenance().snapshot(),
               writes,
               clears),
           null);
@@ -105,10 +111,12 @@ public final class MutationArtifactInspection {
     var inspected = read.result();
     if (inspected.status() != ReceiptInspection.Status.UNVERIFIED)
       return refused(inspected.reason());
-    var receipt = read.header().members();
+    // An unverified receipt was read, header and all, and ReceiptSchema accepted it.
+    var receipt = Objects.requireNonNull(read.header()).members();
     var request = read.request();
     // Full receipt inspection checked that there was no request file without a fingerprint.
-    String dimension = request != null ? request.dimension() : (String) receipt.get("dimension");
+    String dimension =
+        request != null ? request.dimension() : ReceiptSchema.required(receipt, "dimension");
     var cells = OptionalLong.of(request != null ? request.cells() : 0);
     Path review =
         site.toAbsolutePath().normalize().resolve("receipts").resolve(id).resolve("review.json");
@@ -118,13 +126,13 @@ public final class MutationArtifactInspection {
         receipt.containsKey("stage")
             ? OptionalLong.of((Long) receipt.get("stage"))
             : OptionalLong.empty();
-    var clears = inspected.receipt().clears();
+    var clears = Objects.requireNonNull(inspected.receipt()).clears();
     return new Result<>(
         new Receipt(
-            (String) receipt.get("kind"),
-            (String) receipt.get("state"),
-            (String) receipt.get("server"),
-            (String) receipt.get("plan_id"),
+            ReceiptSchema.required(receipt, "kind"),
+            ReceiptSchema.required(receipt, "state"),
+            ReceiptSchema.required(receipt, "server"),
+            ReceiptSchema.required(receipt, "plan_id"),
             dimension,
             cells,
             clears == null ? OptionalLong.empty() : OptionalLong.of(clears),
@@ -133,7 +141,7 @@ public final class MutationArtifactInspection {
         null);
   }
 
-  private static Map<?, ?> object(Object value) {
+  private static Map<?, ?> object(@Nullable Object value) {
     if (value instanceof Map<?, ?> map) return map;
     throw new IllegalArgumentException();
   }

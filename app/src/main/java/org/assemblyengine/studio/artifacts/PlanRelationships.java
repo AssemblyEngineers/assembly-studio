@@ -3,16 +3,19 @@ package org.assemblyengine.studio.artifacts;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
+import org.jspecify.annotations.Nullable;
 
 /// Checks relationships only after each companion passes its schema.
 final class PlanRelationships {
   private record Position(long x, long y, long z) implements Comparable<Position> {
-    static Position of(Object value) {
-      List<?> at = (List<?>) value;
+    /// Only a position that its schema passed reaches here.
+    static Position of(@Nullable Object value) {
+      List<?> at = Objects.requireNonNull((List<?>) value);
       return new Position((Long) at.get(0), (Long) at.get(1), (Long) at.get(2));
     }
 
@@ -29,14 +32,14 @@ final class PlanRelationships {
   private final Set<Object> observedRoles = new HashSet<>();
   private final PlanPositions written = new PlanPositions();
   // The size of each unit of the order, which is all the stages need of it.
-  private IntStream.Builder unitSizes;
+  private IntStream.Builder unitSizes = IntStream.builder();
   private boolean ordered;
   private boolean strays;
-  private Map<?, ?> stages;
+  private @Nullable Map<?, ?> stages;
 
   PlanRelationships(Map<?, ?> manifest) {
     elements = new HashSet<>((List<?>) manifest.get("elements"));
-    roles = ((Map<?, ?>) manifest.get("roles")).keySet();
+    roles = Objects.requireNonNull((Map<?, ?>) manifest.get("roles")).keySet();
   }
 
   /// Checks one whole cell file.
@@ -73,9 +76,9 @@ final class PlanRelationships {
   }
 
   /// Checks the whole of `order.json`.
-  void order(Object value) {
+  void order(@Nullable Object value) {
     order();
-    for (Object unit : (List<?>) ((Map<?, ?>) value).get("units")) unit(unit);
+    for (Object unit : members(value, "units")) unit(Objects.requireNonNull(unit));
   }
 
   /// Begins `order.json`, which follows every cell file.
@@ -96,14 +99,14 @@ final class PlanRelationships {
     unitSizes.add(unit.size());
   }
 
-  void stages(Object value) {
+  void stages(@Nullable Object value) {
     stages = (Map<?, ?>) value;
   }
 
   /// Checks the whole of `floating.json`.
-  void floating(Object value) {
+  void floating(@Nullable Object value) {
     var floating = new Floating();
-    for (Object component : (List<?>) ((Map<?, ?>) value).get("components")) {
+    for (Object component : members(value, "components")) {
       floating.component();
       for (Object at : (List<?>) component) floating.cell(at);
       floating.endComponent();
@@ -115,9 +118,9 @@ final class PlanRelationships {
   /// blocks the plan leaves as they are, so its cells are not held to the written ones.
   static final class Floating {
     private final PlanPositions listed = new PlanPositions();
-    private Position lowest;
-    private Position first;
-    private Position previous;
+    private @Nullable Position lowest;
+    private @Nullable Position first;
+    private @Nullable Position previous;
 
     /// Begins a component.
     void component() {
@@ -136,8 +139,10 @@ final class PlanRelationships {
     }
 
     void endComponent() {
+      // Both readers refuse an empty component before they end it.
       require(
-          lowest == null || lowest.compareTo(first) < 0, "Floating components are out of order");
+          lowest == null || lowest.compareTo(Objects.requireNonNull(first)) < 0,
+          "Floating components are out of order");
       lowest = first;
     }
 
@@ -152,8 +157,8 @@ final class PlanRelationships {
     require(!strays, "Order repeats or names a non-written cell");
     require(written.allTaken(), "Order omits a written cell");
     if (stages == null) return Optional.empty();
-    var stageSizes = (List<?>) stages.get("stages");
-    long maxCells = (Long) stages.get("max_cells");
+    var stageSizes = members(stages, "stages");
+    long maxCells = (Long) Objects.requireNonNull(stages.get("max_cells"));
     int[] units = unitSizes.build().toArray();
     int offset = 0;
     // Stage sizes count units. The cell limit applies to the sum of their sizes.
@@ -171,7 +176,13 @@ final class PlanRelationships {
     return Optional.of(new PlanInspection.Staging(stageSizes.size(), (int) maxCells));
   }
 
-  private void element(Object name) {
+  /// A list that the file's schema requires.
+  private static List<?> members(@Nullable Object file, String member) {
+    var map = Objects.requireNonNull((Map<?, ?>) file);
+    return Objects.requireNonNull((List<?>) map.get(member));
+  }
+
+  private void element(@Nullable Object name) {
     require(elements.contains(name), "Cell names an unlisted element");
   }
 

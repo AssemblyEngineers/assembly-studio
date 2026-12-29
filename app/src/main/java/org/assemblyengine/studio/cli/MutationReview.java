@@ -554,21 +554,21 @@ public final class MutationReview {
 
   private static MutationArtifactInspection.Plan inspectApplyPlan(Path site, String artifact)
       throws ReviewException {
-    var inspection = MutationArtifactInspection.plan(site, artifact);
-    if (!inspection.available() || inspection.metadata().blocking())
+    var metadata = MutationArtifactInspection.plan(site, artifact).metadata();
+    if (metadata == null || metadata.blocking())
       throw new ReviewException(Failure.INVALID_ARTIFACT);
-    return inspection.metadata();
+    return metadata;
   }
 
   /// A failure reading this receipt takes precedence over a failure in its store.
   private static MutationArtifactInspection.Receipt inspectRollbackReceipt(
       Mode mode, Path site, String artifact) throws ReviewException {
     var inspection = MutationArtifactInspection.receipt(site, artifact);
-    if (!inspection.available())
+    var receipt = inspection.metadata();
+    if (receipt == null)
       throw new ReviewException(
           Failure.INVALID_ARTIFACT,
           "Studio couldn’t use the selected applied change. " + inspection.refusal() + ".");
-    var receipt = inspection.metadata();
     if (receipt.liveReviewPresent())
       throw new ReviewException(
           Failure.INVALID_ARTIFACT, "This applied change includes a live review file.");
