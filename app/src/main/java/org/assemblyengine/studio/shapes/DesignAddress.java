@@ -22,9 +22,7 @@ public record DesignAddress(String element, @Nullable ShapeId part) {
     String element = reply.element().name();
     if (range == null) return new DesignAddress(element, null);
     for (var member : reply.members()) {
-      var written = member.written().orElse(null);
-      if (written == null) continue;
-      var span = written.range();
+      var span = writtenRange(member);
       if (span == null || !contains(span, range)) continue;
       var part = new ShapeId(member.name(), -1, null);
       if (source != null
@@ -41,6 +39,12 @@ public record DesignAddress(String element, @Nullable ShapeId part) {
       return new DesignAddress(element, part);
     }
     return new DesignAddress(element, null);
+  }
+
+  // The engine may leave out the range of a written member, which then covers nothing.
+  private static @Nullable Range writtenRange(Member member) {
+    var written = member.written().orElse(null);
+    return written == null ? null : written.range();
   }
 
   private static boolean contains(Range outer, Range inner) {
