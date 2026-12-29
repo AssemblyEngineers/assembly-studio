@@ -1,15 +1,17 @@
 package org.assemblyengine.studio.testkit;
 
+import org.jspecify.annotations.Nullable;
+
 /// Keeps the first failure when every operation in a sequence must be attempted.
 final class Failures {
-  private final Throwable primary;
-  private Throwable failure;
+  private final @Nullable Throwable primary;
+  private @Nullable Throwable failure;
 
   Failures() {
     this(null);
   }
 
-  Failures(Throwable primary) {
+  Failures(@Nullable Throwable primary) {
     this.primary = primary;
     failure = primary;
   }

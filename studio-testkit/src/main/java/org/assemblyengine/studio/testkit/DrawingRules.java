@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
+import org.jspecify.annotations.Nullable;
 
 /// What Studio refuses when it draws an overlay or reads a profile. The records of `studio-api`
 /// check what they can by themselves. Geometry and token names are only checked by the host.
@@ -17,7 +18,7 @@ final class DrawingRules {
   private DrawingRules() {}
 
   /// One primitive to draw, with the pickable it is a part of, or null.
-  record Part(Viewport.Primitive primitive, Viewport.Pickable pickable) {}
+  record Part(Viewport.Primitive primitive, Viewport.@Nullable Pickable pickable) {}
 
   /// The primitives of an overlay in drawing order, with each pickable replaced by its parts.
   static List<Part> parts(Viewport.Overlay overlay) {

@@ -30,10 +30,10 @@ final class ThemeTokens implements Tokens {
     if (!THEMES.contains(theme)) throw new IllegalArgumentException("Unknown theme: " + theme);
     this.theme = theme;
     this.listeners = listeners;
-    for (var item : array(object(ROOT.get("color")).get("tokens"))) {
+    for (var item : array(field(object(field(ROOT, "color")), "tokens"))) {
       var token = object(item);
-      var values = object(token.get("value"));
-      var hex = (String) (values.containsKey(theme) ? values.get(theme) : values.get("dark"));
+      var values = object(field(token, "value"));
+      var hex = (String) field(values, values.containsKey(theme) ? theme : "dark");
       long value = Long.parseLong(hex.substring(1), 16);
       colors.put(
           (String) token.get("name"),
@@ -45,24 +45,29 @@ final class ThemeTokens implements Tokens {
                   (int) value & 255)
               : new Color((int) value));
     }
-    for (var item : array(object(ROOT.get("type")).get("groups"))) {
+    for (var item : array(field(object(field(ROOT, "type")), "groups"))) {
       var group = object(item);
-      for (var entry : array(group.get("styles"))) {
+      for (var entry : array(field(group, "styles"))) {
         var style = object(entry);
         types.put(
             (String) style.get("name"),
             new Font(
-                group.get("family").equals("mono") ? Font.MONOSPACED : Font.SANS_SERIF,
-                ((Number) style.get("fontWeight")).intValue() >= 600 ? Font.BOLD : Font.PLAIN,
-                pixels(style.get("fontSize"))));
+                field(group, "family").equals("mono") ? Font.MONOSPACED : Font.SANS_SERIF,
+                ((Number) field(style, "fontWeight")).intValue() >= 600 ? Font.BOLD : Font.PLAIN,
+                pixels(field(style, "fontSize"))));
       }
     }
     for (var group : List.of("spacing", "radius", "size", "stroke")) {
-      for (var item : array(object(ROOT.get(group)).get("tokens"))) {
+      for (var item : array(field(object(field(ROOT, group)), "tokens"))) {
         var token = object(item);
-        sizes.put((String) token.get("name"), pixels(token.get("value")));
+        sizes.put((String) token.get("name"), pixels(field(token, "value")));
       }
     }
+  }
+
+  // The token document ships with the testkit and has every field that is read here.
+  private static Object field(Map<?, ?> source, String name) {
+    return Objects.requireNonNull(source.get(name), name);
   }
 
   @Override

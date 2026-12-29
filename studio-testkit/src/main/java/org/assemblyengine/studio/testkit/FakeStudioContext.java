@@ -34,6 +34,7 @@ import org.assemblyengine.studio.api.StudioContext;
 import org.assemblyengine.studio.api.Tokens;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
+import org.jspecify.annotations.Nullable;
 
 /// A recording host for testing a module with supplied site and workspace state. Make UI calls and
 /// change fixtures on the Swing event dispatch thread (EDT). What a module calls, the fake refuses
@@ -129,15 +130,15 @@ public final class FakeStudioContext implements StudioContext {
 
   private record DataMember(String element, String member) {}
 
-  private final Listeners<Void> designListeners = new Listeners<>();
-  private final Listeners<Void> findingListeners = new Listeners<>();
+  private final Listeners<@Nullable Void> designListeners = new Listeners<>();
+  private final Listeners<@Nullable Void> findingListeners = new Listeners<>();
   private List<Workspace.Finding> findings = List.of();
-  private ViewportPick activePick;
-  private Asked asked;
+  private @Nullable ViewportPick activePick;
+  private @Nullable Asked asked;
   // Whether a question's refusal is running.
   private boolean refusing;
   private long pickSequence;
-  private final Listeners<Void> themeListeners = new Listeners<>();
+  private final Listeners<@Nullable Void> themeListeners = new Listeners<>();
   private ThemeTokens themeTokens;
   private final Tokens tokens =
       new Tokens() {
@@ -170,10 +171,10 @@ public final class FakeStudioContext implements StudioContext {
       new FakeControls(this::requireUi, this::isOpen, this::startPick, this::recheckQuestion);
   private final List<ProposedEdits.Proposal> proposals = new ArrayList<>();
   private int outOfDateSolves;
-  private String outOfDateSolveRefusal;
+  private @Nullable String outOfDateSolveRefusal;
   private final List<Jobs.Box> framedCells = new ArrayList<>();
   private final List<FakeSurvey> surveys = new ArrayList<>();
-  private Jobs.Box selectionBounds;
+  private Jobs.@Nullable Box selectionBounds;
   private int solvesRunning;
   private Workspace.Selected selected = new Workspace.Selected(List.of());
   private Workspace.CameraPlace place =
@@ -287,7 +288,7 @@ public final class FakeStudioContext implements StudioContext {
   ///
   /// @param file site-relative `.ae` path used for effective design reads
   /// @param text current editor contents, or `null` to remove the buffer and expose the fixture
-  public void setDesignBuffer(String file, String text) {
+  public void setDesignBuffer(String file, @Nullable String text) {
     requirePublisher("setDesignBuffer");
     if (text == null) buffers.remove(file);
     else buffers.put(file, text);
@@ -546,7 +547,7 @@ public final class FakeStudioContext implements StudioContext {
 
   // Studio reads `primary` as Meta on macOS and Ctrl elsewhere. It will not mount a module with a
   // keystroke the JDK cannot read, or one that two of its actions share on either system.
-  private Keys keys(Contributions.Action action) {
+  private @Nullable Keys keys(Contributions.Action action) {
     if (action.shortcut().isEmpty()) return null;
     var spec = action.shortcut().orElseThrow();
     var keys = new Keys(keystroke(spec, "meta", action.id()), keystroke(spec, "ctrl", action.id()));
@@ -766,11 +767,13 @@ public final class FakeStudioContext implements StudioContext {
   public void confirmQuestion() {
     var question = requireQuestion();
     requireNoInvalidField(question);
-    var open = asked;
+    // requireQuestion found it.
+    var open = Objects.requireNonNull(asked);
     if (open.answer != null) requireNoRefusal(open.answer);
     recheckQuestion();
     requireNoInvalidField(question);
-    requireNoRefusal(open.answer);
+    // recheckQuestion sets the answer.
+    requireNoRefusal(Objects.requireNonNull(open.answer));
     closeQuestion();
     question.confirmed().run();
   }
@@ -1572,7 +1575,7 @@ public final class FakeStudioContext implements StudioContext {
     requireUi();
     return new Background() {
       @Override
-      public <T> Registration submit(
+      public <T extends @Nullable Object> Registration submit(
           Callable<T> work, Consumer<T> success, Consumer<Throwable> failure) {
         requireUi();
         var task =
@@ -1615,7 +1618,7 @@ public final class FakeStudioContext implements StudioContext {
     return !closed;
   }
 
-  <T> Listeners<T> listeners() {
+  <T extends @Nullable Object> Listeners<T> listeners() {
     return new Listeners<>();
   }
 
@@ -1676,7 +1679,7 @@ public final class FakeStudioContext implements StudioContext {
     private final Contributions.Question question;
     private final Handle handle;
     // What the refusal last said, or null before it has been asked.
-    private Optional<String> answer;
+    private @Nullable Optional<String> answer;
 
     Asked(Contributions.Question question, Handle handle) {
       this.question = question;
@@ -1684,7 +1687,7 @@ public final class FakeStudioContext implements StudioContext {
     }
   }
 
-  private record DeclaredAction(Contributions.Action action, Keys keys, Handle handle) {}
+  private record DeclaredAction(Contributions.Action action, @Nullable Keys keys, Handle handle) {}
 
   // A refusal Studio shows the builder itself and never reports as the module's failure.
   private static final class Refusal extends IllegalStateException {
@@ -1719,12 +1722,12 @@ public final class FakeStudioContext implements StudioContext {
     }
   }
 
-  private final class BackgroundTask<T> implements Runnable {
+  private final class BackgroundTask<T extends @Nullable Object> implements Runnable {
     private final Handle handle;
     // The EDT owns the queued computation and callbacks. The caller borrows the computation.
-    private Callable<T> work;
-    private Consumer<T> success;
-    private Consumer<Throwable> failure;
+    private @Nullable Callable<T> work;
+    private @Nullable Consumer<T> success;
+    private @Nullable Consumer<Throwable> failure;
 
     BackgroundTask(Callable<T> work, Consumer<T> success, Consumer<Throwable> failure) {
       this.work = work;
@@ -1741,18 +1744,18 @@ public final class FakeStudioContext implements StudioContext {
       try {
         value = computation.call();
       } catch (Throwable error) {
-        deliver(null, error);
+        // A live handle has not run release(), which is all that clears the callbacks.
+        deliver(() -> Objects.requireNonNull(failure).accept(error));
         return;
       }
-      deliver(value, null);
+      deliver(() -> Objects.requireNonNull(success).accept(value));
     }
 
-    private void deliver(T value, Throwable error) {
+    private void deliver(Runnable callback) {
       Edt.call(() -> {
         if (handle.isLive()) {
           try {
-            if (error == null) success.accept(value);
-            else failure.accept(error);
+            callback.run();
           } finally {
             handle.close();
           }
@@ -1769,7 +1772,7 @@ public final class FakeStudioContext implements StudioContext {
     }
   }
 
-  final class Listeners<T> {
+  final class Listeners<T extends @Nullable Object> {
     private final List<Subscription> subscriptions = new ArrayList<>();
 
     Registration add(String description, Consumer<T> callback) {
@@ -1801,8 +1804,8 @@ public final class FakeStudioContext implements StudioContext {
   }
 
   private final class ProviderSlot<T> {
-    private T value;
-    private Handle handle;
+    private @Nullable T value;
+    private @Nullable Handle handle;
 
     Registration publish(String description, T source) {
       requireUi();
@@ -1821,7 +1824,7 @@ public final class FakeStudioContext implements StudioContext {
   }
 
   final class Handle implements Registration {
-    private Runnable release;
+    private @Nullable Runnable release;
 
     Handle(Runnable release) {
       this.release = release;

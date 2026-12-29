@@ -40,7 +40,7 @@ application {
 
 // Main source fails to build on a null mistake. Everything in Studio's own packages is non-null
 // unless marked @Nullable. Tests and test fixtures are exempt.
-configure(listOf(project(":studio-api"))) {
+configure(listOf(project(":studio-api"), project(":studio-testkit"))) {
     apply(plugin = "net.ltgt.errorprone")
     // A module applies its Java plugin after this script runs.
     pluginManager.withPlugin("java") {

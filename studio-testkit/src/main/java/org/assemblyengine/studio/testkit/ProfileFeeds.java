@@ -4,10 +4,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Workspace;
+import org.jspecify.annotations.Nullable;
 
 /// A context's profile sources, read when Studio would read them and followed to the selection as
 /// Studio's chart follows it.
@@ -20,7 +22,7 @@ final class ProfileFeeds {
   private final Map<String, Feed> feeds = new LinkedHashMap<>();
   private final Consumer<String> colorToken;
   // The element whose sources the chart shows.
-  private String followed;
+  private @Nullable String followed;
 
   /// @param colorToken refuses a name that is no color token
   ProfileFeeds(Consumer<String> colorToken) {
@@ -78,7 +80,7 @@ final class ProfileFeeds {
   Map<String, ProfileSnapshot> shown() {
     var shown = new LinkedHashMap<String, ProfileSnapshot>();
     for (var id : new ArrayList<>(feeds.keySet())) {
-      var snapshot = feeds.get(id).snapshot();
+      var snapshot = get(id).snapshot();
       boolean followedHere = snapshot.element().map(name -> name.equals(followed)).orElse(true);
       if (followedHere && snapshot.draws()) shown.put(id, snapshot);
     }
@@ -89,8 +91,8 @@ final class ProfileFeeds {
     private final ProfileSource source;
     // Set until the first read, and by the source from any thread after that.
     private final AtomicBoolean signalled = new AtomicBoolean(true);
-    private ProfileSnapshot snapshot;
-    private Throwable failure;
+    private @Nullable ProfileSnapshot snapshot;
+    private @Nullable Throwable failure;
 
     private Feed(ProfileSource source) {
       this.source = source;
@@ -133,7 +135,8 @@ final class ProfileFeeds {
     ProfileSnapshot snapshot() {
       if (failure instanceof RuntimeException thrown) throw thrown;
       if (failure instanceof Error thrown) throw thrown;
-      return snapshot;
+      // A read sets the snapshot or the failure, and every caller reads first.
+      return Objects.requireNonNull(snapshot);
     }
 
     private boolean names(String element) {

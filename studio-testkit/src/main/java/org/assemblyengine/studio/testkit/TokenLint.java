@@ -30,6 +30,7 @@ import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;
 import javax.tools.SimpleJavaFileObject;
 import javax.tools.ToolProvider;
+import org.jspecify.annotations.Nullable;
 
 /// Checks Java source for recognized uses of literal colors, sizes and font sizes, and checks
 /// literal token names against the bundled Studio catalog. Requires a full JDK. The check parses
@@ -339,7 +340,7 @@ public final class TokenLint {
     }
   }
 
-  private static String tokenProblem(String helper, Object value) {
+  private static @Nullable String tokenProblem(String helper, Object value) {
     if (value instanceof Number) {
       return switch (helper) {
         case "StudioTheme.px", "Tokens.size" -> "literal pixel size: use a token";
@@ -377,7 +378,7 @@ public final class TokenLint {
       this.lookup = lookup;
     }
 
-    String problem(String token) {
+    @Nullable String problem(String token) {
       try {
         lookup.accept(token);
         return null;

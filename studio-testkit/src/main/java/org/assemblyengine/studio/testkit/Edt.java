@@ -3,11 +3,12 @@ package org.assemblyengine.studio.testkit;
 import java.lang.reflect.InvocationTargetException;
 import java.util.concurrent.Callable;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 final class Edt {
   private Edt() {}
 
-  static <T> T call(Callable<T> work) {
+  static <T extends @Nullable Object> T call(Callable<T> work) {
     if (SwingUtilities.isEventDispatchThread()) return invoke(work);
     var result = new java.util.concurrent.atomic.AtomicReference<T>();
     try {

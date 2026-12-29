@@ -38,6 +38,7 @@ import javax.swing.plaf.basic.BasicComboPopup;
 import javax.swing.plaf.basic.ComboPopup;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.Registration;
+import org.jspecify.annotations.Nullable;
 
 /// A small Swing-backed implementation for extensions tested without the Studio application.
 final class FakeControls implements Controls {
@@ -76,7 +77,7 @@ final class FakeControls implements Controls {
     return Optional.empty();
   }
 
-  private void showInvalid(JComponent field, String message) {
+  private void showInvalid(JComponent field, @Nullable String message) {
     var before = field.getClientProperty(INVALID);
     field.putClientProperty(INVALID, message);
     if (!Objects.equals(before, message)) changed.run();
@@ -111,13 +112,13 @@ final class FakeControls implements Controls {
   }
 
   @Override
-  public Controls.NumberField number(String name, long value, String unit) {
+  public Controls.NumberField number(String name, long value, @Nullable String unit) {
     requireUi.run();
     return new WholeNumber(name, value, unit);
   }
 
   @Override
-  public Controls.RatioField ratio(String name, String value, String unit) {
+  public Controls.RatioField ratio(String name, String value, @Nullable String unit) {
     requireUi.run();
     return new RatioNumber(name, value, unit);
   }
@@ -176,15 +177,15 @@ final class FakeControls implements Controls {
 
   private abstract class NumericState {
     final JTextField input;
-    private String invalid;
-    private String disabled;
+    private @Nullable String invalid;
+    private @Nullable String disabled;
     private String rangeText = "";
     private boolean pending;
     private boolean mixed;
     private boolean unset;
-    private String submittedText;
+    private @Nullable String submittedText;
 
-    NumericState(String name, String unit) {
+    NumericState(String name, @Nullable String unit) {
       input = new JTextField();
       input.getAccessibleContext().setAccessibleName(name);
       if (unit != null && !unit.isEmpty()) input.setToolTipText(unit);
@@ -211,7 +212,7 @@ final class FakeControls implements Controls {
       input.putClientProperty("JTextField.placeholderText", "Not set");
     }
 
-    public void setInvalidMessage(String message) {
+    public void setInvalidMessage(@Nullable String message) {
       check();
       invalid = message;
       if (message != null) submittedText = null;
@@ -220,19 +221,19 @@ final class FakeControls implements Controls {
       showInvalid(input, message);
     }
 
-    public String invalidMessage() {
+    public @Nullable String invalidMessage() {
       check();
       return invalid;
     }
 
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       check();
       disabled = reason;
       input.setEnabled(reason == null);
       input.setToolTipText(reason);
     }
 
-    public String disabledReason() {
+    public @Nullable String disabledReason() {
       check();
       return disabled;
     }
@@ -320,11 +321,11 @@ final class FakeControls implements Controls {
 
   private final class WholeNumber extends NumericState implements Controls.NumberField {
     private long accepted;
-    private Long minimum;
-    private Long maximum;
+    private @Nullable Long minimum;
+    private @Nullable Long maximum;
     private LongConsumer commit = ignored -> {};
 
-    WholeNumber(String name, long value, String unit) {
+    WholeNumber(String name, long value, @Nullable String unit) {
       super(name, unit);
       accepted = value;
       accepted();
@@ -416,11 +417,11 @@ final class FakeControls implements Controls {
 
   private final class RatioNumber extends NumericState implements Controls.RatioField {
     private String accepted;
-    private Fraction minimum;
-    private Fraction maximum;
+    private @Nullable Fraction minimum;
+    private @Nullable Fraction maximum;
     private Consumer<String> commit = ignored -> {};
 
-    RatioNumber(String name, String value, String unit) {
+    RatioNumber(String name, String value, @Nullable String unit) {
       super(name, unit);
       Fraction.parse(value);
       accepted = value.strip();
@@ -529,7 +530,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       requireUi.run();
       for (var axis : axes) axis.setDisabledReason(reason);
     }
@@ -626,7 +627,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       requireUi.run();
       minimumField.setDisabledReason(reason);
       maximumField.setDisabledReason(reason);
@@ -652,7 +653,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setInvalidMessage(String message) {
+    public void setInvalidMessage(@Nullable String message) {
       requireUi.run();
       panel.putClientProperty("JComponent.outline", message == null ? null : "error");
       panel.getAccessibleContext().setAccessibleDescription(message);
@@ -716,7 +717,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setSiteValueDescription(String value) {
+    public void setSiteValueDescription(@Nullable String value) {
       requireUi.run();
       reset.setToolTipText(value == null || value.isEmpty() ? "Reset to site value" : value);
     }
@@ -740,7 +741,7 @@ final class FakeControls implements Controls {
     private final ButtonGroup group = new ButtonGroup();
     private Consumer<T> commit = ignored -> {};
     private T value;
-    private String disabled;
+    private @Nullable String disabled;
     private boolean mixed;
     private boolean pending;
 
@@ -766,7 +767,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public T value() {
+    public @Nullable T value() {
       requireUi.run();
       return mixed ? null : value;
     }
@@ -793,7 +794,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       requireUi.run();
       disabled = reason;
       updateEnabled();
@@ -849,7 +850,7 @@ final class FakeControls implements Controls {
     private Consumer<T> commit = ignored -> {};
     private boolean updating;
     private boolean pending;
-    private String disabled;
+    private @Nullable String disabled;
     private int beforeMixed = -1;
 
     Menu(String name, List<Controls.Option<T>> options, T value) {
@@ -878,7 +879,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public T value() {
+    public @Nullable T value() {
       requireUi.run();
       int index = combo.getSelectedIndex();
       return index < 0 ? null : combo.getItemAt(index).value();
@@ -916,7 +917,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       requireUi.run();
       disabled = reason;
       updateEnabled();
@@ -962,7 +963,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setInvalidMessage(String message) {
+    public void setInvalidMessage(@Nullable String message) {
       requireUi.run();
       panel.putClientProperty("JComponent.outline", message == null ? null : "error");
       panel.setToolTipText(message);
@@ -1067,10 +1068,10 @@ final class FakeControls implements Controls {
     private Consumer<Boolean> pickListener = ignored -> {};
     private Predicate<Controls.Reference> accepts = ignored -> true;
     private String prompt = "Pick an element. Use the arrow keys, then Enter.";
-    private String disabled;
-    private String pickDisabled;
+    private @Nullable String disabled;
+    private @Nullable String pickDisabled;
     private boolean pending;
-    private ViewPick viewPick;
+    private @Nullable ViewPick viewPick;
 
     ReferenceControl(String name) {
       list.getAccessibleContext().setAccessibleName(name);
@@ -1192,7 +1193,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setInvalidMessage(String message) {
+    public void setInvalidMessage(@Nullable String message) {
       requireUi.run();
       this.message.setText(message == null ? "" : message);
       this.message.setVisible(message != null);
@@ -1200,14 +1201,14 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       requireUi.run();
       disabled = reason;
       updateEnabled();
     }
 
     @Override
-    public void setPickDisabledReason(String reason) {
+    public void setPickDisabledReason(@Nullable String reason) {
       requireUi.run();
       pickDisabled = reason;
       updateEnabled();
@@ -1254,7 +1255,7 @@ final class FakeControls implements Controls {
     }
 
     private final class ViewPick {
-      private Registration registration;
+      private @Nullable Registration registration;
       private boolean announced;
       private boolean delivering;
 
@@ -1329,9 +1330,9 @@ final class FakeControls implements Controls {
   private final class Line implements Controls.TextField {
     private final JTextField input = new JTextField();
     private Consumer<String> commit = ignored -> {};
-    private String committed;
-    private String invalid;
-    private String disabled;
+    private @Nullable String committed;
+    private @Nullable String invalid;
+    private @Nullable String disabled;
 
     Line(String name, String value) {
       input.getAccessibleContext().setAccessibleName(name);
@@ -1375,7 +1376,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setInvalidMessage(String message) {
+    public void setInvalidMessage(@Nullable String message) {
       requireUi.run();
       invalid = message;
       if (message != null) committed = null;
@@ -1385,13 +1386,13 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public String invalidMessage() {
+    public @Nullable String invalidMessage() {
       requireUi.run();
       return invalid;
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       requireUi.run();
       disabled = reason;
       input.setEnabled(reason == null);
@@ -1399,7 +1400,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public String disabledReason() {
+    public @Nullable String disabledReason() {
       requireUi.run();
       return disabled;
     }
@@ -1409,7 +1410,7 @@ final class FakeControls implements Controls {
     private final JPanel panel = new JPanel(new java.awt.BorderLayout());
     private final JLabel label;
     private final JLabel message = new JLabel();
-    private JComponent meta;
+    private @Nullable JComponent meta;
 
     Row(String name, JComponent field) {
       label = new JLabel(name);
@@ -1426,7 +1427,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setMeta(JComponent component) {
+    public void setMeta(@Nullable JComponent component) {
       requireUi.run();
       if (meta != null) panel.remove(meta);
       meta = component;
@@ -1434,7 +1435,7 @@ final class FakeControls implements Controls {
     }
 
     @Override
-    public void setMessage(String message) {
+    public void setMessage(@Nullable String message) {
       requireUi.run();
       this.message.setText(message == null ? "" : message);
     }

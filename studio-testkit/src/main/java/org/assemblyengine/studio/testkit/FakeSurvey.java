@@ -12,6 +12,7 @@ import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
+import org.jspecify.annotations.Nullable;
 
 /// A survey a module started in [FakeStudioContext]: what it asked for, and the test's side of what
 /// the builder and the engine then do with it. Get it from [FakeStudioContext#startedSurveys()] and
@@ -33,14 +34,14 @@ public final class FakeSurvey {
   private final FakeStudioContext.Listeners<Jobs.Update> followers;
   private final FakeStudioContext.Listeners<String> decisions;
   private final Map<String, byte[]> files = new LinkedHashMap<>();
-  private Jobs.Box box;
+  private Jobs.@Nullable Box box;
   private Jobs.Update state;
-  private Proposal proposal;
-  private Jobs.Preview preview;
+  private @Nullable Proposal proposal;
+  private Jobs.@Nullable Preview preview;
   private boolean reviewing;
   private boolean closed;
 
-  FakeSurvey(FakeStudioContext context, Jobs.SurveyRequest request, Jobs.Box box) {
+  FakeSurvey(FakeStudioContext context, Jobs.SurveyRequest request, Jobs.@Nullable Box box) {
     this.context = context;
     this.request = request;
     this.box = box;
@@ -140,8 +141,7 @@ public final class FakeSurvey {
     context.requireUi();
     if (!DECISIONS.contains(decision))
       throw new IllegalArgumentException("A decision is accepted, rejected or discarded.");
-    requireUndecided();
-    proposal.undecided = false;
+    requireUndecided().undecided = false;
     decisions.publish(decision);
     decisions.close();
   }
@@ -150,9 +150,10 @@ public final class FakeSurvey {
     return Set.of("done", "failed", "stopped", "cancelled").contains(state.state());
   }
 
-  private void requireUndecided() {
+  private Proposal requireUndecided() {
     if (proposal == null || !proposal.undecided)
       throw new IllegalStateException("No proposal waits for a decision.");
+    return proposal;
   }
 
   /// Asks the survey to stop. One that has not started ends here, and one that runs ends when the
