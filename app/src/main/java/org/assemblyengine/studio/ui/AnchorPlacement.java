@@ -10,6 +10,7 @@ import java.awt.event.MouseEvent;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Where a popup goes so that it does not cover the component it belongs to: past the anchor's far
 /// edge when the screen has room there, otherwise before its near edge.
@@ -65,7 +66,7 @@ public final class AnchorPlacement {
 
   /// The tooltip's top left corner in `owner`'s coordinates, or null to leave it under the pointer
   /// when `owner` did not ask for a side or has no tooltip for this event.
-  public static Point tip(JComponent owner, MouseEvent event) {
+  public static @Nullable Point tip(JComponent owner, MouseEvent event) {
     if (!(owner.getClientProperty(TIP) instanceof Side side)) return null;
     String text = owner.getToolTipText(event);
     if (text == null || text.isEmpty()) return null;
@@ -85,7 +86,12 @@ public final class AnchorPlacement {
   /// @param origin the screen position of the component's top left corner
   /// @param gap the space kept between the component and the tip
   static Point tip(
-      Side side, Dimension anchor, Dimension size, Point origin, Rectangle screen, int gap) {
+      Side side,
+      Dimension anchor,
+      Dimension size,
+      Point origin,
+      @Nullable Rectangle screen,
+      int gap) {
     var bounds =
         screen == null ? new Rectangle(0, 0, Integer.MAX_VALUE, Integer.MAX_VALUE) : screen;
     if (side == Side.BELOW) {
@@ -101,7 +107,7 @@ public final class AnchorPlacement {
 
   /// The screen of `component` less its task bar and menu bar, or null when the component is not on
   /// a screen. Swing keeps popups off those bars too, so a popup that fits here stays put.
-  public static Rectangle usableScreen(Component component) {
+  public static @Nullable Rectangle usableScreen(Component component) {
     if (component == null || !component.isShowing()) return null;
     GraphicsConfiguration config = component.getGraphicsConfiguration();
     if (config == null) return null;

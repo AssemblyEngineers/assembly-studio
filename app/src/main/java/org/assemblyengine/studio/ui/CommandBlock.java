@@ -8,6 +8,7 @@ import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.FocusEvent;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
@@ -22,6 +23,7 @@ import javax.swing.JToggleButton;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.text.View;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// The exact `ae` command a dialog is about to run, shown recessed in the mono face with a Copy
 /// button.
@@ -66,7 +68,7 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
   private boolean reviewed;
   private boolean pinned;
   private String foldLabel = "command";
-  private String foldName;
+  private @Nullable String foldName;
   private int position = 1;
   private int count = 1;
   private final JButton expand = Buttons.quiet("Show full", Buttons.Height.COMPACT);
@@ -79,10 +81,10 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
               .getSystemClipboard()
               .setContents(new StringSelection(text), null);
   private String exact = "";
-  private WidthAware detailNote;
-  private JTextArea details;
-  private Disclosure disclosure;
-  private Component detailGap;
+  private @Nullable WidthAware detailNote;
+  private @Nullable JTextArea details;
+  private @Nullable Disclosure disclosure;
+  private @Nullable Component detailGap;
   private int widthHint;
 
   /// @param name the prefix of the component names the block gives its parts: `<name>Preview` for
@@ -175,7 +177,8 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
     expand.setVisible(unfolded && command && reviewed);
     boolean detailed = disclosure != null && unfolded && command && (!reviewed || full);
     if (disclosure != null) {
-      detailGap.setVisible(detailed);
+      // withDetails makes the gap with the disclosure.
+      Objects.requireNonNull(detailGap).setVisible(detailed);
       disclosure.setVisible(detailed);
     }
     nameFold();
@@ -253,7 +256,7 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
   }
 
   /// Adds the disclosure with an optional note before the full arguments.
-  public CommandBlock withDetails(String label, JComponent note) {
+  public CommandBlock withDetails(String label, @Nullable JComponent note) {
     if (disclosure != null) {
       throw new IllegalStateException("The block already has details.");
     }
@@ -391,12 +394,12 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
   }
 
   /// The full arguments text, or null without [#withDetails].
-  public JTextArea details() {
+  public @Nullable JTextArea details() {
     return details;
   }
 
   /// The disclosure of full arguments, or null without [#withDetails].
-  public Disclosure disclosure() {
+  public @Nullable Disclosure disclosure() {
     return disclosure;
   }
 

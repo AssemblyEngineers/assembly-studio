@@ -12,6 +12,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// Edits ordered corners. The accepted pair supplies both proposals and inclusive dimensions.
 public final class BoxField extends StudioPanel implements Refusable {
@@ -63,7 +64,7 @@ public final class BoxField extends StudioPanel implements Refusable {
   private final CoordinateField minimum;
   private final CoordinateField maximum;
   private final JLabel message = StudioTheme.fg(new JLabel(), "danger-text");
-  private String invalidMessage;
+  private @Nullable String invalidMessage;
   private BiConsumer<Point, Point> commit = (lo, hi) -> {};
 
   public BoxField(String name, Point min, Point max) {
@@ -141,11 +142,11 @@ public final class BoxField extends StudioPanel implements Refusable {
 
   /// The message about the box as a whole. Each corner's fields show their own.
   @Override
-  public String invalidMessage() {
+  public @Nullable String invalidMessage() {
     return invalidMessage;
   }
 
-  public void setInvalidMessage(String text) {
+  public void setInvalidMessage(@Nullable String text) {
     var previous = invalidMessage;
     invalidMessage = text;
     message.setText(text == null ? "" : Html.literal(text));

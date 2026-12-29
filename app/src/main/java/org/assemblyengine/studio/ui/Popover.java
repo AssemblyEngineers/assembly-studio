@@ -32,24 +32,31 @@ import javax.swing.UIManager;
 import javax.swing.border.EmptyBorder;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// A rounded floating surface anchored to a Studio control. It can be laid out and painted without
 /// a display; showing it uses the same modeless window as the quick picker.
 public final class Popover extends StudioPanel {
-  private final String widthToken;
-  private final String heightToken;
+  private final @Nullable String widthToken;
+  private final @Nullable String heightToken;
   private final RoundRectangle2D.Float contentClip = new RoundRectangle2D.Float();
+
+  // JPanel's constructor calls updateUI, which sets both.
+  @SuppressWarnings("NullAway.Init")
   private Tokens.Shadow elevation;
+
+  @SuppressWarnings("NullAway.Init")
   private LookAndFeel lookAndFeel;
-  private JDialog window;
-  private JComponent suppressedAnchor;
+
+  private @Nullable JDialog window;
+  private @Nullable JComponent suppressedAnchor;
   private final Motion.Value appear = new Motion.Value(this, Motion.FAST, 1f);
 
-  public Popover(String widthToken, JComponent content) {
+  public Popover(@Nullable String widthToken, JComponent content) {
     this(widthToken, null, content);
   }
 
-  public Popover(String widthToken, String heightToken, JComponent content) {
+  public Popover(@Nullable String widthToken, @Nullable String heightToken, JComponent content) {
     super(new BorderLayout());
     this.widthToken = widthToken;
     this.heightToken = heightToken;
@@ -95,7 +102,7 @@ public final class Popover extends StudioPanel {
   }
 
   /// Shows choices and gives the first control focus. Escape always returns to the anchor.
-  public void showAt(JComponent anchor, JComponent firstControl) {
+  public void showAt(JComponent anchor, @Nullable JComponent firstControl) {
     if (suppressedAnchor == anchor) return;
     dismiss();
     var owner = SwingUtilities.getWindowAncestor(anchor);
@@ -150,7 +157,11 @@ public final class Popover extends StudioPanel {
   }
 
   private void finishOnDismissal(
-      JDialog popup, JComponent anchor, Window owner, boolean choices, Component focus) {
+      JDialog popup,
+      JComponent anchor,
+      @Nullable Window owner,
+      boolean choices,
+      @Nullable Component focus) {
     var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
     var escape = dismissOnEscape(anchor, popup, popup::dispose);
     keys.addKeyEventDispatcher(escape);

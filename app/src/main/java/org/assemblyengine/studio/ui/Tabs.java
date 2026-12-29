@@ -19,6 +19,7 @@ import javax.swing.JTabbedPane;
 import javax.swing.JToggleButton;
 import javax.swing.UIManager;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// The one underlined tab style, for the dock's tabs, the tabs inside a pane and a row of modes.
 ///
@@ -190,8 +191,8 @@ public final class Tabs {
     private final List<JToggleButton> tabs = new ArrayList<>();
     private final IntConsumer onSelect;
     private final Motion.Value slide = new Motion.Value(this, Motion.STANDARD, 1f);
-    private Rectangle from;
-    private JToggleButton underlined;
+    private @Nullable Rectangle from;
+    private @Nullable JToggleButton underlined;
     private boolean quiet;
 
     private Strip(List<String> labels, int selected, IntConsumer onSelect) {
@@ -222,7 +223,7 @@ public final class Tabs {
 
     private void underline(JToggleButton tab) {
       // The group has already cleared the old tab, so its place comes from the last drawn state.
-      from = underlined == null ? null : sliding();
+      from = underlined == null ? null : sliding(underlined);
       underlined = tab;
       slide.jump(0f);
       slide.animateTo(1f);
@@ -230,13 +231,13 @@ public final class Tabs {
     }
 
     /// Where the underline is drawn now, between the tab it left and the one it is moving to.
-    private Rectangle underlineBounds() {
+    private @Nullable Rectangle underlineBounds() {
       if (underlined == null || !underlined.isSelected()) return null;
-      return sliding();
+      return sliding(underlined);
     }
 
-    private Rectangle sliding() {
-      var to = underlined.getBounds();
+    private Rectangle sliding(JToggleButton tab) {
+      var to = tab.getBounds();
       float progress = slide.get();
       if (from == null || progress >= 1f) return to;
       return new Rectangle(
@@ -249,10 +250,11 @@ public final class Tabs {
     @Override
     protected void paintChildren(Graphics graphics) {
       super.paintChildren(graphics);
+      var tab = underlined;
       var bounds = underlineBounds();
-      if (bounds == null || bounds.width <= 0) return;
+      if (tab == null || bounds == null || bounds.width <= 0) return;
       int thickness = UIScale.scale(StudioTheme.px("stroke-selection"));
-      graphics.setColor(StudioTheme.color(underlined.isEnabled() ? "accent" : "border-control"));
+      graphics.setColor(StudioTheme.color(tab.isEnabled() ? "accent" : "border-control"));
       graphics.fillRect(bounds.x, bounds.y + bounds.height - thickness, bounds.width, thickness);
     }
 

@@ -7,6 +7,7 @@ import java.awt.RenderingHints;
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// A small status label on a tinted ground: a state always carries a word, not color alone.
 ///
@@ -43,13 +44,13 @@ public final class Chip extends JLabel {
 
     private final String text;
     private final Kind kind;
-    private final String icon;
+    private final @Nullable String icon;
 
     State(String text, Kind kind) {
       this(text, kind, null);
     }
 
-    State(String text, Kind kind, String icon) {
+    State(String text, Kind kind, @Nullable String icon) {
       this.text = text;
       this.kind = kind;
       this.icon = icon;

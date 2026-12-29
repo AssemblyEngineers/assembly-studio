@@ -40,22 +40,23 @@ import org.assemblyengine.studio.artifacts.RenderCameraMoves;
 import org.assemblyengine.studio.artifacts.RenderImage;
 import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// A selected plan's stored renders, shared by the Plan pane and preview Render mode.
 public final class RenderPanel extends StudioPanel {
   public interface Backend {
     RenderInspection.Result inspect(String planId);
 
-    RenderImage.Result image(String planId, RenderInspection.Rendered entry);
+    RenderImage.Result image(@Nullable String planId, RenderInspection.Rendered entry);
 
     /// The look a view of the plan is drawn from, `top` or `iso`. A camera pan follows it.
-    default String look(String planId, String view) {
+    default String look(@Nullable String planId, String view) {
       return PlanViewLook.TOP.equals(view) ? PlanViewLook.TOP : PlanViewLook.ISO;
     }
   }
 
-  private Backend backend;
-  private Consumer<String> render;
+  private @Nullable Backend backend;
+  private @Nullable Consumer<String> render;
   private final boolean readOnly;
   private final JComboBox<String> views = new JComboBox<>();
   private final JComboBox<String> images = new JComboBox<>();
@@ -83,27 +84,27 @@ public final class RenderPanel extends StudioPanel {
   private static final String DETAILS = "scene.render-details";
   private final JButton retry = Buttons.secondary("Retry", Buttons.Height.COMPACT);
   private final JButton failureDetails = Buttons.quiet("Details", Buttons.Height.COMPACT);
-  private Runnable showPlanRequested;
+  private @Nullable Runnable showPlanRequested;
   private boolean savedPlanAvailable;
-  private String loadFailureDetails;
-  private Runnable retryLoad;
-  private Runnable planRequested;
-  private Runnable openSiteRequested;
-  private Runnable engineSettingsRequested;
-  private String engineSettingsLabel;
+  private @Nullable String loadFailureDetails;
+  private @Nullable Runnable retryLoad;
+  private @Nullable Runnable planRequested;
+  private @Nullable Runnable openSiteRequested;
+  private @Nullable Runnable engineSettingsRequested;
+  private @Nullable String engineSettingsLabel;
   private List<RenderInspection.Entry> entries = List.of();
-  private String planId;
-  private String requestedView, requestedImage;
+  private @Nullable String planId;
+  private @Nullable String requestedView, requestedImage;
   // A moved-camera entry shares its view and image with the default entry. These say which slot
   // the selection means, so opening a moved-camera tile shows that image.
   private boolean showMoved, requestedMoved;
-  private String renderUnavailableReason;
+  private @Nullable String renderUnavailableReason;
   private boolean updating;
   private boolean indexLoading;
-  private Runnable emptyStep;
+  private @Nullable Runnable emptyStep;
   private boolean closed;
   private long generation;
-  private SwingWorker<?, ?> worker;
+  private @Nullable SwingWorker<?, ?> worker;
   private CompletableFuture<Void> completion = CompletableFuture.completedFuture(null);
   private static final int DRAG_PIXELS_PER_DEGREE = 4;
   private JScrollPane viewport;
@@ -117,9 +118,9 @@ public final class RenderPanel extends StudioPanel {
       new StudioPanel(
           new WrapLayout(FlowLayout.LEFT, StudioTheme.px("space-4"), StudioTheme.px("space-2")));
   private final Map<String, JButton> cameraButtons = new LinkedHashMap<>();
-  private String lastCameraCommand;
+  private @Nullable String lastCameraCommand;
   // Says why the last move did nothing, until the next move or selection.
-  private String cameraNotice;
+  private @Nullable String cameraNotice;
   // Whether the image had focus when it was replaced and should have it back.
   private boolean viewHadFocus;
 
@@ -127,16 +128,17 @@ public final class RenderPanel extends StudioPanel {
     this((Backend) null, id -> {});
   }
 
-  public RenderPanel(Backend backend, Consumer<String> render) {
+  public RenderPanel(@Nullable Backend backend, @Nullable Consumer<String> render) {
     this(backend, render, false);
   }
 
   /// Presents saved images without offering to create a plan or run a render.
-  public static RenderPanel readOnly(Backend backend) {
+  public static RenderPanel readOnly(@Nullable Backend backend) {
     return new RenderPanel(backend, null, true);
   }
 
-  private RenderPanel(Backend backend, Consumer<String> render, boolean readOnly) {
+  private RenderPanel(
+      @Nullable Backend backend, @Nullable Consumer<String> render, boolean readOnly) {
     super(new BorderLayout());
     this.backend = backend;
     this.render = render;
@@ -144,6 +146,7 @@ public final class RenderPanel extends StudioPanel {
     StudioTheme.bg(this, "surface-panel");
     image = new ImageView();
     var pickers = renderPickers();
+    choices = pickers;
     actualSize.setName("renderImageSize");
     actualSize.addActionListener(e -> setFit(!image.fit));
     createPlan = Buttons.secondary("Create plan…", Buttons.Height.COMPACT);
@@ -158,7 +161,8 @@ public final class RenderPanel extends StudioPanel {
     add(top, BorderLayout.NORTH);
     changedPlan.setVisible(false);
     createPlan.setName("renderCreatePlan");
-    createPlan.addActionListener(e -> planRequested.run());
+    // The button stays disabled until onNextStep has given it something to run.
+    createPlan.addActionListener(e -> Objects.requireNonNull(planRequested).run());
     retry.setName("renderRetry");
     retry.putClientProperty("studio.actionId", RETRY);
     retry.addActionListener(event -> runRecovery(RETRY));
@@ -232,7 +236,7 @@ public final class RenderPanel extends StudioPanel {
   private void installDrag() {
     var drag =
         new MouseAdapter() {
-          private MouseEvent press;
+          private @Nullable MouseEvent press;
 
           @Override
           public void mousePressed(MouseEvent event) {
@@ -281,7 +285,6 @@ public final class RenderPanel extends StudioPanel {
     });
     pickers.add(picker("View", views));
     pickers.add(picker("Image", images));
-    choices = pickers;
     return pickers;
   }
 
@@ -359,7 +362,7 @@ public final class RenderPanel extends StudioPanel {
   private final class PreviewTop extends StudioPanel {
     private final PreviewHeader header;
     private Banner warning;
-    private Banner problem;
+    private @Nullable Banner problem;
 
     /// Replaces the warning, which a problem keeps covered while there is one.
     void warning(Banner next) {
@@ -381,7 +384,7 @@ public final class RenderPanel extends StudioPanel {
       add(warning);
     }
 
-    void problem(Banner next) {
+    void problem(@Nullable Banner next) {
       if (problem == next) return;
       remove(problem == null ? warning : problem);
       problem = next;
@@ -390,7 +393,7 @@ public final class RenderPanel extends StudioPanel {
       repaint();
     }
 
-    private Banner notice() {
+    private @Nullable Banner notice() {
       return problem != null ? problem : warning.isVisible() ? warning : null;
     }
 
@@ -484,7 +487,7 @@ public final class RenderPanel extends StudioPanel {
     }
   }
 
-  static Backend local(Path site) {
+  static @Nullable Backend local(@Nullable Path site) {
     if (site == null) return null;
     return new Backend() {
       public RenderInspection.Result inspect(String id) {
@@ -534,7 +537,7 @@ public final class RenderPanel extends StudioPanel {
     }
   }
 
-  public String recoveryUnavailable(String id) {
+  public @Nullable String recoveryUnavailable(String id) {
     return switch (id) {
       case RETRY -> retryLoad == null ? "There is no failed render load to retry." : null;
       case DETAILS -> loadFailureDetails == null ? "There are no render load details." : null;
@@ -544,11 +547,12 @@ public final class RenderPanel extends StudioPanel {
 
   public void runRecovery(String id) {
     if (recoveryUnavailable(id) != null) return;
-    if (RETRY.equals(id)) retryLoad.run();
+    // Retry is unavailable, above, without a load to run again.
+    if (RETRY.equals(id)) Objects.requireNonNull(retryLoad).run();
     else showLoadDetails();
   }
 
-  public void setRenderUnavailableReason(String reason) {
+  public void setRenderUnavailableReason(@Nullable String reason) {
     renderUnavailableReason = reason;
     updateRenderAction();
     // The same facts, such as a missing engine, decide whether the camera can move.
@@ -575,7 +579,8 @@ public final class RenderPanel extends StudioPanel {
       label = "Create plan…";
       id = "plan.again";
     } else if (renderUnavailableReason == null) {
-      emptyStep = () -> render.accept(planId);
+      // Only a read-only panel, ruled out above, is built without a way to render.
+      emptyStep = () -> Objects.requireNonNull(render).accept(planId);
       label = "Render…";
       id = "plan.render";
     } else {
@@ -590,7 +595,7 @@ public final class RenderPanel extends StudioPanel {
   }
 
   /// Keeps the warning above the image while the selected render still belongs to an older design.
-  public void designChanged(boolean changed, String unavailableReason) {
+  public void designChanged(boolean changed, @Nullable String unavailableReason) {
     planOutOfDate(changed ? DESIGN_CHANGED : null, unavailableReason);
   }
 
@@ -599,9 +604,9 @@ public final class RenderPanel extends StudioPanel {
   ///
   /// @param headline what changed since the plan was made, or null when nothing did
   /// @param unavailableReason why Create plan cannot run now, or null when it can
-  public void planOutOfDate(String headline, String unavailableReason) {
+  public void planOutOfDate(@Nullable String headline, @Nullable String unavailableReason) {
     boolean changed = headline != null;
-    if (changed && !headline.equals(changedPlanSays)) {
+    if (headline != null && !headline.equals(changedPlanSays)) {
       changedPlanSays = headline;
       changedPlan = outOfDate(headline);
       top.warning(changedPlan);
@@ -615,7 +620,7 @@ public final class RenderPanel extends StudioPanel {
     detailsScroll.setVisible(show);
   }
 
-  public String selectedPlanId() {
+  public @Nullable String selectedPlanId() {
     return planId;
   }
 
@@ -694,7 +699,8 @@ public final class RenderPanel extends StudioPanel {
     completion = new CompletableFuture<>();
     indexLoading = true;
     run(
-        () -> backend.inspect(id),
+        // Checked above, and a backend is only ever replaced by another.
+        () -> Objects.requireNonNull(backend).inspect(id),
         result -> {
           String issue =
               switch (result.status()) {
@@ -761,7 +767,7 @@ public final class RenderPanel extends StudioPanel {
     selectView(image);
   }
 
-  private void selectView(String retained) {
+  private void selectView(@Nullable String retained) {
     updating = true;
     images.removeAllItems();
     String view = (String) views.getSelectedItem();
@@ -841,7 +847,8 @@ public final class RenderPanel extends StudioPanel {
     emptyTitle.setText("Loading render");
     text("Loading render…");
     run(
-        () -> backend.image(id, rendered),
+        // The entry came from an inspection, so there is a backend to read it.
+        () -> Objects.requireNonNull(backend).image(id, rendered),
         result -> {
           setImage(result.image());
           camera.checkArchive();
@@ -940,7 +947,7 @@ public final class RenderPanel extends StudioPanel {
     actualSize.setVisible(any);
   }
 
-  private void setImage(BufferedImage value) {
+  private void setImage(@Nullable BufferedImage value) {
     // Swapping the card hides the focused image, and the window hands focus to its first button.
     // The image gets it back when the next one is shown, so the next camera key still lands.
     if (value == null) viewHadFocus |= holdsFocus();
@@ -1003,7 +1010,7 @@ public final class RenderPanel extends StudioPanel {
     cameraBar.revalidate();
   }
 
-  private RenderInspection.Camera recordedCamera() {
+  private RenderInspection.@Nullable Camera recordedCamera() {
     return entries.stream()
         .filter(e -> e.view().equals(views.getSelectedItem()))
         .filter(e -> e.image().equals(images.getSelectedItem()))
@@ -1033,13 +1040,13 @@ public final class RenderPanel extends StudioPanel {
   }
 
   /// Why a camera action cannot run now, or null when it can.
-  public String cameraUnavailable(String id) {
+  public @Nullable String cameraUnavailable(String id) {
     if (CameraActions.RESET.equals(id)) return resetUnavailable();
     if (!CameraActions.isMove(id)) throw new IllegalArgumentException(id);
     return readOnly ? "This panel only shows saved renders." : camera.unavailable();
   }
 
-  private String resetUnavailable() {
+  private @Nullable String resetUnavailable() {
     if (readOnly || !(selectedEntry().orElse(null) instanceof RenderInspection.Rendered))
       return "Select a rendered image first.";
     boolean moved = showMoved && recordedCamera() != null;
@@ -1080,19 +1087,19 @@ public final class RenderPanel extends StudioPanel {
     }
 
     @Override
-    public String plan() {
+    public @Nullable String plan() {
       return planId;
     }
 
     @Override
-    public RenderInspection.Rendered selected() {
+    public RenderInspection.@Nullable Rendered selected() {
       return selectedEntry().orElse(null) instanceof RenderInspection.Rendered rendered
           ? rendered
           : null;
     }
 
     @Override
-    public RenderInspection.Camera recorded() {
+    public RenderInspection.@Nullable Camera recorded() {
       return recordedCamera();
     }
 
@@ -1135,7 +1142,7 @@ public final class RenderPanel extends StudioPanel {
     actualSize.setText(fit ? "Actual size" : "Fit image");
   }
 
-  private void loadFailed(String headline, String diagnostic, Runnable recovery) {
+  private void loadFailed(String headline, String diagnostic, @Nullable Runnable recovery) {
     String detail = image.image == null ? null : "The displayed image may be out of date.";
     loadFailureDetails = diagnostic;
     retryLoad = recovery;
@@ -1199,7 +1206,7 @@ public final class RenderPanel extends StudioPanel {
   }
 
   private static final class ImageView extends StudioPanel implements Scrollable {
-    private BufferedImage image;
+    private @Nullable BufferedImage image;
     private boolean fit = true;
 
     ImageView() {

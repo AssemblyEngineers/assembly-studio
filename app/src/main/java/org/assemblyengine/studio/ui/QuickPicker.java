@@ -33,6 +33,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// The popup for finding one thing by typing: the command palette and Go to file are both this.
 ///
@@ -121,8 +122,8 @@ public final class QuickPicker<T> extends StudioPanel {
   private final java.util.function.Function<Boolean, String> emptyMessage;
   private Supplier<Runnable> start = () -> () -> {};
   private Runnable stop = () -> {};
-  private Popup popup;
-  private JDialog returnToAnchorFrom;
+  private @Nullable Popup popup;
+  private @Nullable JDialog returnToAnchorFrom;
 
   /// @param name the prefix of the names of the field (`Search`), the list (`List`) and the message
   ///   (`Message`)
@@ -513,7 +514,7 @@ public final class QuickPicker<T> extends StudioPanel {
         recentCount++;
   }
 
-  private void showMatches(List<T> ranked, T previous) {
+  private void showMatches(List<T> ranked, @Nullable T previous) {
     model.clear();
     model.addAll(ranked);
     if (model.isEmpty()) {
@@ -553,7 +554,7 @@ public final class QuickPicker<T> extends StudioPanel {
     }
   }
 
-  private void closePopup(Popup shown, Choice choice) {
+  private void closePopup(@Nullable Popup shown, Choice choice) {
     if (shown == null || popup != shown) return;
     var window = shown.window;
     if (choice == Choice.CLOSE_TO_ANCHOR && window.isFocused()) returnToAnchorFrom = window;

@@ -15,6 +15,7 @@ import java.lang.ref.WeakReference;
 import javax.swing.JRootPane;
 import javax.swing.RootPaneContainer;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// The window owns a held Space after the original button loses focus and disarms. The observer
 /// holds only a weak reference so an abandoned tree can be collected.
@@ -25,7 +26,7 @@ final class HeldSpace implements AWTEventListener, HierarchyListener {
     this.root = new WeakReference<>(root);
   }
 
-  static JRootPane rootOf(Component component) {
+  static @Nullable JRootPane rootOf(Component component) {
     if (component == null) return null;
     var window =
         component instanceof Window top ? top : SwingUtilities.getWindowAncestor(component);
@@ -34,11 +35,11 @@ final class HeldSpace implements AWTEventListener, HierarchyListener {
         : SwingUtilities.getRootPane(component);
   }
 
-  static boolean awaitingRelease(JRootPane root) {
+  static boolean awaitingRelease(@Nullable JRootPane root) {
     return root != null && root.getClientProperty(HeldSpace.class) != null;
   }
 
-  static void followFocus(JRootPane root, Component opposite) {
+  static void followFocus(@Nullable JRootPane root, @Nullable Component opposite) {
     if (root == null || awaitingRelease(root)) return;
     var window = SwingUtilities.getWindowAncestor(root);
     if (window != null
@@ -94,7 +95,7 @@ final class HeldSpace implements AWTEventListener, HierarchyListener {
         || (event.getChangeFlags() & HierarchyEvent.PARENT_CHANGED) != 0) stop(pane);
   }
 
-  private void stop(JRootPane pane) {
+  private void stop(@Nullable JRootPane pane) {
     Toolkit.getDefaultToolkit().removeAWTEventListener(this);
     if (pane == null) return;
     pane.removeHierarchyListener(this);

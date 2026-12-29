@@ -3,6 +3,7 @@ package org.assemblyengine.studio.ui;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps rapid camera moves (key repeat, a drag) down to one render running and one waiting.
 ///
@@ -16,8 +17,8 @@ import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
 final class CameraQueue {
   private final BiConsumer<Camera, Long> starter;
   private long ticket;
-  private Camera running;
-  private Camera pending;
+  private @Nullable Camera running;
+  private @Nullable Camera pending;
 
   /// @param starter begins one render of the camera under the given ticket
   CameraQueue(BiConsumer<Camera, Long> starter) {
@@ -29,7 +30,7 @@ final class CameraQueue {
   }
 
   /// The newest camera asked for, whether it is waiting, running or drawn, or null when none is.
-  Camera newest() {
+  @Nullable Camera newest() {
     return pending != null ? pending : running;
   }
 

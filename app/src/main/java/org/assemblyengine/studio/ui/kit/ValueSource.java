@@ -8,6 +8,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The site, local or mixed origin shown beside a field. Reset requests removal of the local value.
 public final class ValueSource extends StudioPanel {
@@ -24,7 +25,7 @@ public final class ValueSource extends StudioPanel {
       Buttons.quiet(Icons.get("reload"), "Reset to site value", Buttons.Height.COMPACT);
   private final JComponent field;
   private Source source;
-  private Source beforeEdit;
+  private @Nullable Source beforeEdit;
   private boolean resetEnabled = true;
 
   public ValueSource(JComponent field, Source source, Runnable resetAction) {
@@ -64,7 +65,8 @@ public final class ValueSource extends StudioPanel {
     } else if (field instanceof DescribedMenu<?> || field instanceof SegmentedChoice<?>) {
       field.addPropertyChangeListener("kit.edit", e -> showSource(Source.HERE));
     }
-    setSource(source);
+    this.source = source;
+    showSource(source);
   }
 
   public void setSiteValueDescription(String value) {

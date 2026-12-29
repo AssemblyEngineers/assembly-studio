@@ -29,6 +29,7 @@ import javax.swing.JRadioButton;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Every button in Studio, in three roles and two heights.
 ///
@@ -80,7 +81,7 @@ public final class Buttons {
   public abstract static class WorkspaceButton extends PushButton {
     private final boolean vertical;
     // Made by presentation, since a subclass is not yet built while this constructor runs.
-    private Motion.Value pointer;
+    private Motion.@Nullable Value pointer;
     private String selectedFill = "surface-selected";
 
     protected WorkspaceButton(boolean vertical) {
@@ -333,7 +334,7 @@ public final class Buttons {
   /// button made by this class.
   ///
   /// Code that asks whether a button would act asks [#acts], not `isEnabled()`.
-  public static void block(JButton button, String reason) {
+  public static void block(JButton button, @Nullable String reason) {
     boolean blocked = reason != null && !reason.isBlank();
     var accessible = button.getAccessibleContext();
     var own = button.getClientProperty(BLOCKED) instanceof Blocked was ? was.own() : null;
@@ -352,7 +353,7 @@ public final class Buttons {
   }
 
   /// What a blocked button says, and what it said before, to give back when it is unblocked.
-  private record Blocked(String reason, Own own) {}
+  private record Blocked(@Nullable String reason, Own own) {}
 
   private record Own(String tooltip, String description) {}
 
@@ -415,13 +416,13 @@ public final class Buttons {
   private abstract static class PushButton extends JButton {
     private final ButtonGesture gesture = new ButtonGesture();
 
-    PushButton(String text) {
+    PushButton(@Nullable String text) {
       super(text);
     }
 
     /// Under the pointer unless the button asked for a side with [AnchorPlacement#tipOn].
     @Override
-    public Point getToolTipLocation(MouseEvent event) {
+    public @Nullable Point getToolTipLocation(MouseEvent event) {
       return AnchorPlacement.tip(this, event);
     }
 
@@ -478,7 +479,7 @@ public final class Buttons {
   private abstract static class ToggleButton extends JToggleButton {
     private final ButtonGesture gesture = new ButtonGesture();
 
-    ToggleButton(String text) {
+    ToggleButton(@Nullable String text) {
       super(text);
     }
 
@@ -524,9 +525,9 @@ public final class Buttons {
   /// otherwise stretch a button to fill the strip it sits in.
   private static final class ControlButton extends PushButton implements QuietFill.Owner {
     private final int height;
-    private QuietFill fill;
+    private @Nullable QuietFill fill;
 
-    ControlButton(String text, Height height) {
+    ControlButton(@Nullable String text, Height height) {
       super(text);
       this.height = height.pixels();
       setMargin(inset(this.height));
@@ -632,13 +633,13 @@ public final class Buttons {
   /// A toggle button sized like [ControlButton].
   private static final class ControlToggle extends ToggleButton implements QuietFill.Owner {
     private final int height;
-    private QuietFill fill;
+    private @Nullable QuietFill fill;
 
-    ControlToggle(String text, Height height) {
+    ControlToggle(@Nullable String text, Height height) {
       this(text, height.pixels());
     }
 
-    ControlToggle(String text, int height) {
+    ControlToggle(@Nullable String text, int height) {
       super(text);
       this.height = height;
       setMargin(inset(this.height));

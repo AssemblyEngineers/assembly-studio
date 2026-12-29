@@ -12,6 +12,7 @@ import javax.swing.JComponent;
 import javax.swing.Timer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// Short transitions for a control answering the pointer, or a selection moving within one control.
 ///
@@ -37,7 +38,7 @@ public final class Motion {
   // Read on the event dispatch thread only, like every component this class animates.
   private static boolean enabled;
 
-  private static float[] curve;
+  private static float @Nullable [] curve;
 
   private Motion() {}
 

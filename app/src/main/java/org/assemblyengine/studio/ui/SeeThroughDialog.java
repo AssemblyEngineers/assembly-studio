@@ -5,6 +5,7 @@ import java.awt.Graphics;
 import java.awt.GraphicsConfiguration;
 import java.awt.Window;
 import javax.swing.JDialog;
+import org.jspecify.annotations.Nullable;
 
 /// A dialog that can be see-through without flashing what is behind it.
 ///
@@ -13,15 +14,15 @@ import javax.swing.JDialog;
 /// area with clear pixels on the screen itself. Until its content is drawn again, the person sees
 /// through that hole to the window behind, such as the colors of the 3D view.
 class SeeThroughDialog extends JDialog {
-  SeeThroughDialog(Window owner, String title, Dialog.ModalityType modality) {
+  SeeThroughDialog(@Nullable Window owner, String title, Dialog.ModalityType modality) {
     super(owner, title, modality);
   }
 
   SeeThroughDialog(
-      Window owner,
+      @Nullable Window owner,
       String title,
       Dialog.ModalityType modality,
-      GraphicsConfiguration configuration) {
+      @Nullable GraphicsConfiguration configuration) {
     super(owner, title, modality, configuration);
   }
 

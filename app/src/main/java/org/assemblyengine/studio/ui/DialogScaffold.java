@@ -52,6 +52,7 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// The one shape of a Studio dialog.
 ///
@@ -124,30 +125,30 @@ public class DialogScaffold extends StudioPanel {
   private final ButtonRow buttons = new ButtonRow();
   private final List<JButton> secondary = new ArrayList<>();
   private final JButton close = Buttons.secondary("Close");
-  private Prose heading;
-  private Prose intro;
-  private BodyHost host;
-  private Component fill;
+  private @Nullable Prose heading;
+  private @Nullable Prose intro;
+  private @Nullable BodyHost host;
+  private @Nullable Component fill;
   private int fillRows;
-  private Component command;
-  private JButton primary;
-  private JComponent acknowledgement;
-  private JComponent buttonNote;
-  private Component initialFocus;
+  private @Nullable Component command;
+  private @Nullable JButton primary;
+  private @Nullable JComponent acknowledgement;
+  private @Nullable JComponent buttonNote;
+  private @Nullable Component initialFocus;
   private boolean cancelByDefault;
   private boolean answersFromFields;
   private boolean safePrimary;
   private Runnable onDismiss = () -> {};
   private boolean dismissed;
-  private JDialog dialog;
+  private @Nullable JDialog dialog;
   // Whether this scaffold paints its own rounded card in a see-through window: a sheet, or a window
   // of its own opened with [#showCard].
   private boolean card;
   // Moves a card, which has no title bar, from its heading or its bare surface. Null for a window
   // with a title bar.
-  private CardDrag drag;
+  private @Nullable CardDrag drag;
   // Severity icon before the heading, or null.
-  private JLabel headingMark;
+  private @Nullable JLabel headingMark;
   private final RoundRectangle2D.Float cardClip = new RoundRectangle2D.Float();
 
   // The constructor calls Swing methods on the new panel only; a subclass sees a finished layout.
@@ -193,7 +194,7 @@ public class DialogScaffold extends StudioPanel {
   }
 
   /// Shows how serious the news in the heading is with an icon before it, or no icon for null.
-  public DialogScaffold headingKind(Banner.Kind kind) {
+  public DialogScaffold headingKind(Banner.@Nullable Kind kind) {
     if (headingMark != null) remove(headingMark);
     headingMark = kind == null ? null : Banner.severityIcon(kind);
     if (headingMark != null) {
@@ -229,7 +230,7 @@ public class DialogScaffold extends StudioPanel {
   }
 
   /// The intro paragraph, or null.
-  public Prose introText() {
+  public @Nullable Prose introText() {
     return intro;
   }
 
@@ -298,10 +299,11 @@ public class DialogScaffold extends StudioPanel {
   /// @return the button, for wiring its listener
   public JButton safePrimary(String text) {
     if (risk != Risk.LOCAL_DESTRUCTIVE) return primary(text);
-    primary = Buttons.primary(text);
+    var button = Buttons.primary(text);
+    primary = button;
     safePrimary = true;
     rebuildButtons();
-    return primary;
+    return button;
   }
 
   /// Adds actions beside the primary one, left of Close.
@@ -327,7 +329,7 @@ public class DialogScaffold extends StudioPanel {
   }
 
   /// The primary button, or null.
-  public JButton primaryButton() {
+  public @Nullable JButton primaryButton() {
     return primary;
   }
 
@@ -406,7 +408,7 @@ public class DialogScaffold extends StudioPanel {
   /// [#safePrimary] when it has one (Save), and otherwise Cancel, as in a macOS destructive alert,
   /// so Return never loses work. A dialog that reaches a world or a server has none: Return there
   /// must not dismiss what the builder typed.
-  public JButton defaultButton() {
+  public @Nullable JButton defaultButton() {
     return switch (risk) {
       case ORDINARY -> cancelByDefault || primary == null ? close : primary;
       case LOCAL_DESTRUCTIVE -> safePrimary && primary != null ? primary : close;
@@ -435,19 +437,19 @@ public class DialogScaffold extends StudioPanel {
   }
 
   /// The window that holds the scaffold, or null before [#show].
-  public JDialog dialog() {
+  public @Nullable JDialog dialog() {
     return dialog;
   }
 
   /// Queues a sheet and returns its prepared window so the caller can track ongoing work.
-  public JDialog show(Component parent, String title) {
+  public JDialog show(@Nullable Component parent, String title) {
     var window = prepareWindow(parent, title);
     SwingUtilities.invokeLater(() -> showPrepared(window));
     return window;
   }
 
   /// Opens a titled window of its own, which does not block the window that opened it.
-  public JDialog showWindow(Component parent, String title) {
+  public JDialog showWindow(@Nullable Component parent, String title) {
     var window = prepareWindow(parent, title, Kind.WINDOW);
     SwingUtilities.invokeLater(() -> showPrepared(window));
     return window;
@@ -458,7 +460,7 @@ public class DialogScaffold extends StudioPanel {
   /// stay out of the window list. The card has no title bar, so its heading names it and the
   /// heading may repeat the title, and dragging the heading moves it. Where the screen cannot show
   /// a see-through window it is an ordinary titled window, as [#showWindow] opens.
-  public JDialog showCard(Component parent, String title) {
+  public JDialog showCard(@Nullable Component parent, String title) {
     var window = prepareWindow(parent, title, Kind.CARD_WINDOW);
     SwingUtilities.invokeLater(() -> showPrepared(window));
     return window;
@@ -470,7 +472,7 @@ public class DialogScaffold extends StudioPanel {
   }
 
   /// Opens a sheet and returns when it closes. Only an unowned app-wide prompt blocks the app.
-  public JDialog showModal(Component parent, String title) {
+  public JDialog showModal(@Nullable Component parent, String title) {
     var window = prepareWindow(parent, title);
     showPrepared(window);
     return window;
@@ -532,11 +534,11 @@ public class DialogScaffold extends StudioPanel {
     CARD_WINDOW
   }
 
-  private JDialog prepareWindow(Component parent, String title) {
+  private JDialog prepareWindow(@Nullable Component parent, String title) {
     return prepareWindow(parent, title, Kind.SHEET);
   }
 
-  private JDialog prepareWindow(Component parent, String title, Kind kind) {
+  private JDialog prepareWindow(@Nullable Component parent, String title, Kind kind) {
     title = checkedTitle(title, kind);
     boolean sheet = kind == Kind.SHEET;
     var owner =
@@ -580,7 +582,7 @@ public class DialogScaffold extends StudioPanel {
     window.setFocusTraversalPolicy(
         new LayoutFocusTraversalPolicy() {
           @Override
-          public Component getInitialComponent(Window root) {
+          public @Nullable Component getInitialComponent(Window root) {
             return initialControl(root, this);
           }
         });
@@ -736,7 +738,8 @@ public class DialogScaffold extends StudioPanel {
         Elevation.outlined(shadow) ? shadow.spread() : StudioTheme.px("stroke-hairline"));
   }
 
-  private static void restoreSheetTitle(JDialog window, String title, boolean sheet, Window owner) {
+  private static void restoreSheetTitle(
+      JDialog window, String title, boolean sheet, @Nullable Window owner) {
     if (sheet && owner != null && SystemInfo.isMacOS) {
       // macOS sheets can lose their title; clearing it first forces the native title to refresh.
       String named = title;
@@ -849,7 +852,10 @@ public class DialogScaffold extends StudioPanel {
   /// The popup has no title bar and closes when the window loses focus, so a click elsewhere
   /// dismisses it. Whoever shows it closes it by disposing the returned window.
   static JDialog popup(
-      Component parent, JComponent content, String title, Predicate<JDialog> returnToAnchor) {
+      @Nullable Component parent,
+      JComponent content,
+      String title,
+      Predicate<JDialog> returnToAnchor) {
     var owner =
         parent instanceof Window window
             ? window
@@ -880,7 +886,7 @@ public class DialogScaffold extends StudioPanel {
     return window;
   }
 
-  static JDialog popupWindow(Window owner, JComponent content) {
+  static JDialog popupWindow(@Nullable Window owner, JComponent content) {
     return popupWindow(owner, "", owner == null ? null : owner.getGraphicsConfiguration(), content);
   }
 
@@ -888,7 +894,10 @@ public class DialogScaffold extends StudioPanel {
   /// the anchor's screen configuration when the owner spans displays. A null configuration uses the
   /// default screen.
   public static JDialog popupWindow(
-      Window owner, String title, GraphicsConfiguration configuration, JComponent content) {
+      @Nullable Window owner,
+      String title,
+      @Nullable GraphicsConfiguration configuration,
+      JComponent content) {
     StudioTheme.refreshTree(content);
     var window = new PopupWindow(owner, title, configuration);
     window.setUndecorated(true);
@@ -900,7 +909,8 @@ public class DialogScaffold extends StudioPanel {
   }
 
   private static final class PopupWindow extends SeeThroughDialog {
-    private PopupWindow(Window owner, String title, GraphicsConfiguration configuration) {
+    private PopupWindow(
+        @Nullable Window owner, String title, @Nullable GraphicsConfiguration configuration) {
       super(owner, title, Dialog.ModalityType.MODELESS, configuration);
     }
 
@@ -930,7 +940,7 @@ public class DialogScaffold extends StudioPanel {
         });
   }
 
-  Component initialControl(Container root, FocusTraversalPolicy policy) {
+  @Nullable Component initialControl(Container root, FocusTraversalPolicy policy) {
     if (isFocusCandidate(initialFocus)) return initialFocus;
     var button = defaultButton();
     // Focus starts on the button Return presses, so Space and Return agree; Cancel when none.
@@ -968,7 +978,7 @@ public class DialogScaffold extends StudioPanel {
                 : null);
   }
 
-  private static boolean isFocusCandidate(Component control) {
+  private static boolean isFocusCandidate(@Nullable Component control) {
     return control != null && control.isFocusable() && control.isEnabled() && control.isShowing();
   }
 
@@ -1045,7 +1055,7 @@ public class DialogScaffold extends StudioPanel {
   ///
   /// @param at where the sheet is now, to keep it there as far as it fits, or null to centre it
   static Rectangle sheetBounds(
-      Rectangle owner, Rectangle screen, Dimension size, int minimum, Point at) {
+      Rectangle owner, Rectangle screen, Dimension size, int minimum, @Nullable Point at) {
     var area = owner.intersection(screen);
     if (area.isEmpty()) area = new Rectangle(screen);
     int width = Math.min(size.width, screen.width);
@@ -1119,7 +1129,7 @@ public class DialogScaffold extends StudioPanel {
     buttons.revalidate();
   }
 
-  private Component middle() {
+  private @Nullable Component middle() {
     return host != null ? host : fill;
   }
 

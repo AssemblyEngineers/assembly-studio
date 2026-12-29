@@ -29,6 +29,7 @@ import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// Picks one element name from tiles that each show the element's picture. Arrow keys move between
 /// tiles and Space or Return picks the focused one, so a picture never has to be clicked.
@@ -56,7 +57,7 @@ public final class PicturePicker extends StudioPanel {
   private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
   private final JLabel message = StudioTheme.fg(new JLabel(), "danger-text");
   private final PendingStrip strip = new PendingStrip();
-  private String disabledReason;
+  private @Nullable String disabledReason;
   private boolean pending;
   private int selected = -1;
   private int focused;
@@ -64,7 +65,7 @@ public final class PicturePicker extends StudioPanel {
   private final GridLayout layout;
   private Consumer<String> commit = name -> {};
 
-  public PicturePicker(String name, List<Choice> choices, String value) {
+  public PicturePicker(String name, List<Choice> choices, @Nullable String value) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
     if (choices.isEmpty()) throw new IllegalArgumentException("Choices are empty");
     this.choices = new ArrayList<>(choices);
@@ -216,12 +217,12 @@ public final class PicturePicker extends StudioPanel {
   }
 
   /// The picked name, or null when nothing listed is picked.
-  public String value() {
+  public @Nullable String value() {
     return selected < 0 ? null : choices.get(selected).name();
   }
 
   /// Shows `value` as picked. A name that is not listed leaves no tile picked.
-  public void setValue(String value) {
+  public void setValue(@Nullable String value) {
     selected = -1;
     for (int i = 0; i < choices.size(); i++) if (choices.get(i).name().equals(value)) selected = i;
     for (int i = 0; i < tiles.size(); i++) tiles.get(i).setSelected(i == selected);
@@ -236,7 +237,7 @@ public final class PicturePicker extends StudioPanel {
   }
 
   /// What the picker says about a picked name the site has no element for, or null.
-  public String missingMessage() {
+  public @Nullable String missingMessage() {
     return message.isVisible() ? message.getAccessibleContext().getAccessibleName() : null;
   }
 
@@ -261,7 +262,7 @@ public final class PicturePicker extends StudioPanel {
     }
   }
 
-  public void setDisabledReason(String reason) {
+  public void setDisabledReason(@Nullable String reason) {
     disabledReason = reason;
     updateEnabled();
   }

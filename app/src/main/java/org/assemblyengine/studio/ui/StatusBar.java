@@ -12,19 +12,25 @@ import javax.swing.JPanel;
 import javax.swing.Timer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps background work and things that need attention before the caret and engine details.
 public final class StatusBar extends StudioPanel {
   private final JLabel message = Ui.small("", "text-secondary");
   private final JButton recovery = Buttons.link("", Buttons.Height.COMPACT);
   private String notice = "";
-  private ActionNotice noticeAction;
-  private ActionNotice problem;
+  private @Nullable ActionNotice noticeAction;
+  private @Nullable ActionNotice problem;
   private final LinkedHashMap<String, ActionNotice> persistentProblems = new LinkedHashMap<>();
-  private ActionNotice work;
-  private ActionNotice result;
+  private @Nullable ActionNotice work;
+  private @Nullable ActionNotice result;
 
-  private record ActionNotice(String key, String text, String id, String label, Runnable run) {}
+  private record ActionNotice(
+      @Nullable String key,
+      String text,
+      @Nullable String id,
+      @Nullable String label,
+      @Nullable Runnable run) {}
 
   /// The message at its own width, cut with an ellipsis only when the room is short, and the action
   /// after it.
@@ -75,7 +81,7 @@ public final class StatusBar extends StudioPanel {
   private final JLabel openingStage = Ui.small("", "text-secondary");
   private final Progress openingProgress = Progress.strip("Opening site");
   private final JButton openingCancel = Buttons.link("Cancel loading", Buttons.Height.COMPACT);
-  private String openingSentence;
+  private @Nullable String openingSentence;
   private int openingCompleted;
   private int openingTotal;
   private boolean previewHidden;
@@ -129,19 +135,19 @@ public final class StatusBar extends StudioPanel {
     add(Ui.row(0, right, engine), BorderLayout.EAST);
   }
 
-  public void setTasks(JComponent item) {
+  public void setTasks(@Nullable JComponent item) {
     replace(tasks, item);
   }
 
-  public void setAgent(JComponent item) {
+  public void setAgent(@Nullable JComponent item) {
     replace(agent, item);
   }
 
-  public void setFindings(JComponent item) {
+  public void setFindings(@Nullable JComponent item) {
     replace(findings, item);
   }
 
-  public void setSolveConfirmation(JComponent item) {
+  public void setSolveConfirmation(@Nullable JComponent item) {
     replace(solve, item);
   }
 
@@ -191,7 +197,7 @@ public final class StatusBar extends StudioPanel {
     return panel;
   }
 
-  private static void replace(JPanel slot, JComponent item) {
+  private static void replace(JPanel slot, @Nullable JComponent item) {
     if (slot.getComponentCount() == 1 && slot.getComponent(0) == item) return;
     slot.removeAll();
     if (item != null) slot.add(item);
@@ -201,12 +207,16 @@ public final class StatusBar extends StudioPanel {
   }
 
   /// Shows a short-lived message after the fixed items, or clears the slot when text is null.
-  public void message(String text) {
+  public void message(@Nullable String text) {
     message(text, null, null, null);
   }
 
   /// A short-lived message with one action beside it, such as Undo, for as long as it shows.
-  public void message(String text, String actionId, String actionLabel, Runnable action) {
+  public void message(
+      @Nullable String text,
+      @Nullable String actionId,
+      @Nullable String actionLabel,
+      @Nullable Runnable action) {
     clearMessage.stop();
     notice = text == null ? "" : text;
     // A newer message replaces a kept result. Clearing a short outcome leaves the result kept.
@@ -221,7 +231,7 @@ public final class StatusBar extends StudioPanel {
 
   /// Clears the short-lived message only while it is still this text. A component can take back its
   /// own notice once it no longer holds without erasing a message another component posted since.
-  public void clearMessage(String text) {
+  public void clearMessage(@Nullable String text) {
     if (text != null && !notice.isEmpty() && notice.equals(text)) message(null);
   }
 
@@ -237,7 +247,7 @@ public final class StatusBar extends StudioPanel {
 
   /// A result that [#clearResult] can take back by key once what it names no longer holds, such as
   /// a plan that was deleted.
-  public void result(String key, String text) {
+  public void result(@Nullable String key, @Nullable String text) {
     clearMessage.stop();
     notice = "";
     noticeAction = null;
@@ -278,7 +288,11 @@ public final class StatusBar extends StudioPanel {
   }
 
   public void problem(
-      String key, String text, String actionId, String actionLabel, Runnable action) {
+      String key,
+      String text,
+      @Nullable String actionId,
+      @Nullable String actionLabel,
+      @Nullable Runnable action) {
     if (text != null) {
       clearMessage.stop();
       notice = "";
@@ -288,7 +302,7 @@ public final class StatusBar extends StudioPanel {
   }
 
   /// The problem that stands, or null. Another object once that one is replaced or cleared.
-  public Object standingProblem() {
+  public @Nullable Object standingProblem() {
     return problem;
   }
 
@@ -305,23 +319,31 @@ public final class StatusBar extends StudioPanel {
   }
 
   public void persistentProblem(
-      String key, String text, String actionId, String actionLabel, Runnable action) {
+      String key,
+      @Nullable String text,
+      @Nullable String actionId,
+      @Nullable String actionLabel,
+      @Nullable Runnable action) {
     if (text == null) persistentProblems.remove(key);
     else persistentProblems.put(key, new ActionNotice(key, text, actionId, actionLabel, action));
     updateMessage();
   }
 
   /// Shows a working message until the caller replaces or clears it.
-  public void progress(String text) {
+  public void progress(@Nullable String text) {
     progress(text, null, null, null);
   }
 
-  public void progress(String text, String actionId, String actionLabel, Runnable action) {
+  public void progress(
+      @Nullable String text,
+      @Nullable String actionId,
+      @Nullable String actionLabel,
+      @Nullable Runnable action) {
     work = text == null ? null : new ActionNotice(actionId, text, actionId, actionLabel, action);
     updateMessage();
   }
 
-  public String actionLabel(String id) {
+  public @Nullable String actionLabel(String id) {
     var shown = shownAction();
     return shown != null && shown.run() != null && id.equals(shown.id()) ? shown.label() : null;
   }
@@ -334,7 +356,7 @@ public final class StatusBar extends StudioPanel {
     if (hasAction(id)) recovery.doClick(0);
   }
 
-  private ActionNotice shownAction() {
+  private @Nullable ActionNotice shownAction() {
     if (work != null) return work;
     if (!notice.isEmpty()) return noticeAction;
     if (problem != null) return problem;
@@ -357,7 +379,7 @@ public final class StatusBar extends StudioPanel {
     String text = shown == null ? notice : shown.text();
     boolean actionable = shown != null && shown.run() != null;
     boolean wasVisible = recovery.isVisible();
-    if (actionable) {
+    if (shown != null && shown.run() != null) {
       recovery.setText(shown.label());
       recovery.setActionCommand(shown.id());
       recovery.putClientProperty("studio.actionId", shown.id());

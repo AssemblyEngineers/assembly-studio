@@ -7,10 +7,12 @@ import java.awt.Dimension;
 import java.awt.LayoutManager;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// The one form grid: a label above its field, a hint line under it when there is one, and the same
 /// two gaps everywhere.
@@ -79,7 +81,7 @@ public final class FormLayout {
     /// Adds a row of one labelled field with a hint line under it.
     ///
     /// @param hint explanatory text, or null for none
-    public Form field(String label, JComponent field, String hint) {
+    public Form field(String label, JComponent field, @Nullable String hint) {
       rows.add(new Row(List.of(cell(label, field, hint))));
       return this;
     }
@@ -118,7 +120,7 @@ public final class FormLayout {
     }
 
     /// The label of the row's cell, or null for a row with none. For tests.
-    public JLabel labelAt(int row, int column) {
+    public @Nullable JLabel labelAt(int row, int column) {
       return rows.get(row).cells().get(column).label();
     }
 
@@ -128,11 +130,11 @@ public final class FormLayout {
     }
 
     /// The hint under the row's cell, or null. For tests.
-    public Prose hintAt(int row, int column) {
+    public @Nullable Prose hintAt(int row, int column) {
       return rows.get(row).cells().get(column).hint();
     }
 
-    private Cell cell(String label, JComponent field, String hint) {
+    private Cell cell(@Nullable String label, JComponent field, @Nullable String hint) {
       JLabel caption = null;
       if (label != null) {
         caption = Ui.small(label, "text-secondary");
@@ -241,8 +243,9 @@ public final class FormLayout {
         if (cell.label() != null) {
           cell.label().setVisible(visible);
         }
+        // A cell has a hint box when it has a hint.
         if (cell.hintBox() != null) {
-          cell.hintBox().setVisible(visible && cell.hint().isVisible());
+          cell.hintBox().setVisible(visible && Objects.requireNonNull(cell.hint()).isVisible());
         }
       }
 
@@ -298,7 +301,7 @@ public final class FormLayout {
           cell.hint().setWidthHint(columnWidth);
           int hintHeight = cell.hint().getPreferredSize().height;
           top += labelGap();
-          cell.hintBox().setBounds(x, top, columnWidth, hintHeight);
+          Objects.requireNonNull(cell.hintBox()).setBounds(x, top, columnWidth, hintHeight);
           top += hintHeight;
         }
         return top - y;
@@ -404,7 +407,7 @@ public final class FormLayout {
   /// A swappable control. See [FormLayout#slot].
   public static final class Slot extends StudioPanel implements Focus.Bleeding {
     private JComponent content;
-    private JLabel caption;
+    private @Nullable JLabel caption;
 
     private Slot(JComponent initial) {
       setOpaque(false);
@@ -467,7 +470,9 @@ public final class FormLayout {
     }
   }
 
-  private record Cell(JLabel label, JComponent field, Prose hint, JPanel hintBox) {}
+  // cell() makes the hint and its box together.
+  private record Cell(
+      @Nullable JLabel label, JComponent field, @Nullable Prose hint, @Nullable JPanel hintBox) {}
 
   private record Row(List<Cell> cells) {}
 }

@@ -17,10 +17,11 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// A choice menu whose popup describes the effect of each option.
 public final class DescribedMenu<T> extends StudioPanel implements Refusable {
-  public record Option<T>(T value, String label, String description) {
+  public record Option<T>(@Nullable T value, String label, String description) {
     @Override
     public String toString() {
       return label;
@@ -35,13 +36,13 @@ public final class DescribedMenu<T> extends StudioPanel implements Refusable {
   private Consumer<T> commit = value -> {};
   private boolean updating;
   private boolean pending;
-  private String disabledReason;
-  private String invalidMessage;
-  private String sourceDescription;
+  private @Nullable String disabledReason;
+  private @Nullable String invalidMessage;
+  private @Nullable String sourceDescription;
   private String guidance = "";
-  private Option<T> beforeMixed;
+  private @Nullable Option<T> beforeMixed;
   private boolean searchable;
-  private ChoicePopup<Option<T>> activePopup;
+  private @Nullable ChoicePopup<Option<T>> activePopup;
 
   public DescribedMenu(String name, List<Option<T>> options, T value) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
@@ -145,7 +146,7 @@ public final class DescribedMenu<T> extends StudioPanel implements Refusable {
     }
   }
 
-  public void setDisabledReason(String reason) {
+  public void setDisabledReason(@Nullable String reason) {
     disabledReason = reason;
     updateEnabled();
   }
@@ -212,11 +213,11 @@ public final class DescribedMenu<T> extends StudioPanel implements Refusable {
   }
 
   @Override
-  public String invalidMessage() {
+  public @Nullable String invalidMessage() {
     return invalidMessage;
   }
 
-  public void setInvalidMessage(String message) {
+  public void setInvalidMessage(@Nullable String message) {
     var previous = invalidMessage;
     invalidMessage = message;
     error.setText(message == null ? "" : org.assemblyengine.studio.ui.Html.literal(message));
@@ -228,7 +229,7 @@ public final class DescribedMenu<T> extends StudioPanel implements Refusable {
     firePropertyChange("kit.invalidMessage", previous, message);
   }
 
-  void setSourceDescription(String sourceDescription) {
+  void setSourceDescription(@Nullable String sourceDescription) {
     this.sourceDescription = sourceDescription;
     updateAccessibleDescription();
   }
@@ -343,7 +344,7 @@ public final class DescribedMenu<T> extends StudioPanel implements Refusable {
     @Override
     public Component getListCellRendererComponent(
         JList<? extends Option<T>> list,
-        Option<T> value,
+        @Nullable Option<T> value,
         int index,
         boolean selected,
         boolean focus) {

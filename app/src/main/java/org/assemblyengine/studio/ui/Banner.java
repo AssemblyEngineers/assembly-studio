@@ -11,12 +11,13 @@ import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.SwingConstants;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// A banner across the top of an editor: a severity icon, a lead word in the severity color, a line
 /// that says what it means, and an optional detail, body and actions.
 public final class Banner extends StudioPanel {
   private final JPanel lines;
-  private final WrapRow actions;
+  private final @Nullable WrapRow actions;
   private boolean measuring;
 
   /// How serious the banner's news is, which picks its ground, text color and icon.
@@ -47,12 +48,18 @@ public final class Banner extends StudioPanel {
   /// @param body a component under the detail, such as a log or a progress bar, or null for none
   /// @param actions buttons and other controls laid out in a row at the bottom
   public Banner(
-      Kind kind, String lead, String text, String detail, JComponent body, JComponent... actions) {
+      Kind kind,
+      String lead,
+      String text,
+      @Nullable String detail,
+      @Nullable JComponent body,
+      JComponent... actions) {
     this(kind, lead, text, detail, body, null, actions);
   }
 
   /// Keeps the action beside a durable notice, leaving the viewport underneath unobstructed.
-  public static Banner inline(Kind kind, String headline, String detail, JComponent action) {
+  public static Banner inline(
+      Kind kind, String headline, @Nullable String detail, JComponent action) {
     return new Banner(kind, headline, "", detail, null, action, new JComponent[0]);
   }
 
@@ -60,9 +67,9 @@ public final class Banner extends StudioPanel {
       Kind kind,
       String lead,
       String text,
-      String detail,
-      JComponent body,
-      JComponent trailing,
+      @Nullable String detail,
+      @Nullable JComponent body,
+      @Nullable JComponent trailing,
       JComponent[] actions) {
     super(new BorderLayout(StudioTheme.px("space-12"), 0));
     var edge = StudioTheme.px("space-12");
@@ -149,7 +156,12 @@ public final class Banner extends StudioPanel {
   }
 
   private static JPanel lines(
-      Kind kind, String lead, String text, String detail, JComponent body, WrapRow actions) {
+      Kind kind,
+      String lead,
+      String text,
+      @Nullable String detail,
+      @Nullable JComponent body,
+      @Nullable WrapRow actions) {
     var gap = StudioTheme.px("space-8");
     var lines = Ui.column(0, headline(kind, lead, text));
 

@@ -9,6 +9,7 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Consumer;
 import javax.swing.AbstractAction;
 import javax.swing.DefaultListCellRenderer;
@@ -24,6 +25,7 @@ import javax.swing.KeyStroke;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// References remain visible when missing; the owner applies add and remove requests.
 public final class ReferenceList extends StudioPanel implements Refusable {
@@ -59,11 +61,11 @@ public final class ReferenceList extends StudioPanel implements Refusable {
   private List<Reference> candidates = List.of();
   private int hovered = -1;
   private boolean pending;
-  private String disabledReason;
-  private String invalidMessage;
-  private String pickDisabledReason;
-  private ChoicePopup<Reference> searchPopup;
-  private Pick pickSession;
+  private @Nullable String disabledReason;
+  private @Nullable String invalidMessage;
+  private @Nullable String pickDisabledReason;
+  private @Nullable ChoicePopup<Reference> searchPopup;
+  private @Nullable Pick pickSession;
 
   private static final class Pick {
     private boolean delivering;
@@ -192,7 +194,7 @@ public final class ReferenceList extends StudioPanel implements Refusable {
     return model.isEmpty() ? add : list;
   }
 
-  public void setPickDisabledReason(String reason) {
+  public void setPickDisabledReason(@Nullable String reason) {
     pickDisabledReason = reason;
     updateEnabled();
   }
@@ -264,7 +266,8 @@ public final class ReferenceList extends StudioPanel implements Refusable {
   /// Called by the view when an eligible element is chosen.
   public void acceptPicked(Reference reference) {
     if (!canAcceptPick()) return;
-    var session = pickSession;
+    // canAcceptPick() has just found one.
+    var session = Objects.requireNonNull(pickSession);
     session.delivering = true;
     try {
       requestAdd(reference);
@@ -308,11 +311,11 @@ public final class ReferenceList extends StudioPanel implements Refusable {
   }
 
   @Override
-  public String invalidMessage() {
+  public @Nullable String invalidMessage() {
     return invalidMessage;
   }
 
-  public void setInvalidMessage(String text) {
+  public void setInvalidMessage(@Nullable String text) {
     var previous = invalidMessage;
     invalidMessage = text;
     message.setText(text == null ? "" : org.assemblyengine.studio.ui.Html.literal(text));
@@ -326,7 +329,7 @@ public final class ReferenceList extends StudioPanel implements Refusable {
     notices.setVisible(message.isVisible() || status.isVisible());
   }
 
-  public void setDisabledReason(String reason) {
+  public void setDisabledReason(@Nullable String reason) {
     disabledReason = reason;
     updateEnabled();
   }

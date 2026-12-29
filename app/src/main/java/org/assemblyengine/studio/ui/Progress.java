@@ -9,6 +9,7 @@ import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.RenderingHints;
 import java.awt.event.HierarchyEvent;
+import java.util.Objects;
 import java.util.OptionalLong;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
@@ -19,6 +20,7 @@ import javax.swing.Timer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.theme.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// A progress rail with a count only when the work has a known total. The activity names the
 /// indicator for assistive technology; the surrounding surface places the visible activity label.
@@ -91,10 +93,10 @@ public final class Progress extends StudioPanel {
   private static final class Indicator extends JComponent implements Accessible {
     private static final int FRAMES = 30;
     private final Shape shape;
-    private final BasicStroke spinnerStroke;
+    private final @Nullable BasicStroke spinnerStroke;
     private double fraction = -1;
     private int frame;
-    private Timer timer;
+    private @Nullable Timer timer;
 
     Indicator(String activity, Shape shape) {
       this.shape = shape;
@@ -210,9 +212,11 @@ public final class Progress extends StudioPanel {
     private void paintSpinner(Graphics2D g) {
       int size =
           Math.min(Math.min(getWidth(), getHeight()), UIScale.scale(StudioTheme.px(shape.size)));
-      int stroke = (int) spinnerStroke.getLineWidth();
+      // Only a spinner paints one, and the constructor gives each spinner its stroke.
+      var line = Objects.requireNonNull(spinnerStroke);
+      int stroke = (int) line.getLineWidth();
       if (size <= stroke) return;
-      g.setStroke(spinnerStroke);
+      g.setStroke(line);
       g.setColor(StudioTheme.color("accent"));
       int x = (getWidth() - size + stroke) / 2;
       int y = (getHeight() - size + stroke) / 2;

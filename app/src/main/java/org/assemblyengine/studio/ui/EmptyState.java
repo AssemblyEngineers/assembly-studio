@@ -14,6 +14,7 @@ import javax.swing.JPanel;
 import javax.swing.plaf.basic.BasicHTML;
 import javax.swing.text.View;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps the explanation and its next step together when a pane has nothing to show.
 ///
@@ -24,13 +25,13 @@ import org.assemblyengine.studio.theme.StudioTheme;
 public final class EmptyState extends StudioPanel {
   private final JLabel glyph = new JLabel();
   private final JPanel stack = new StudioPanel();
-  private String iconName;
-  private String iconToken;
+  private @Nullable String iconName;
+  private @Nullable String iconToken;
 
   /// An empty state whose action, if any, is not the toolbar's current next step.
   ///
   /// @throws IllegalArgumentException if the action is a primary button
-  public EmptyState(String icon, JLabel title, JLabel message, JButton action) {
+  public EmptyState(String icon, JLabel title, @Nullable JLabel message, @Nullable JButton action) {
     this(icon, title, message, action, false);
   }
 
@@ -42,17 +43,21 @@ public final class EmptyState extends StudioPanel {
   /// @param currentStep whether the action is what the toolbar currently offers as the next step;
   ///   only then may it be a primary button
   public EmptyState(
-      String icon, JLabel title, JLabel message, JButton action, boolean currentStep) {
+      String icon,
+      JLabel title,
+      @Nullable JLabel message,
+      @Nullable JButton action,
+      boolean currentStep) {
     this(icon, title, message, action, currentStep, null);
   }
 
   private EmptyState(
       String icon,
-      JLabel title,
-      JLabel message,
-      JButton action,
+      @Nullable JLabel title,
+      @Nullable JLabel message,
+      @Nullable JButton action,
       boolean currentStep,
-      JButton heading) {
+      @Nullable JButton heading) {
     super(null);
     if (action != null && !currentStep && Buttons.role(action) == Buttons.Role.PRIMARY) {
       throw new IllegalArgumentException(
@@ -141,10 +146,10 @@ public final class EmptyState extends StudioPanel {
   /// height from the inset, so on a tall pane it sits above the middle and on a short one it starts
   /// at the inset.
   private static final class UpperThird implements LayoutManager {
-    private final JLabel message;
+    private final @Nullable JLabel message;
     private final IntConsumer fit;
 
-    private UpperThird(JLabel message, IntConsumer fit) {
+    private UpperThird(@Nullable JLabel message, IntConsumer fit) {
       this.message = message;
       this.fit = fit;
     }
@@ -189,14 +194,14 @@ public final class EmptyState extends StudioPanel {
       if (!message.isVisible()) return;
       int oldHeight = message.getPreferredSize().height;
       if (text == null || text.isEmpty()) {
-        updateMessageHeight(oldHeight);
+        updateMessageHeight(message, oldHeight);
         return;
       }
       var view = (View) message.getClientProperty(BasicHTML.propertyKey);
       boolean html = BasicHTML.isHTMLString(text);
       if (!html && message.getFontMetrics(message.getFont()).stringWidth(text) <= width) {
         if (view != null) message.putClientProperty(BasicHTML.propertyKey, null);
-        updateMessageHeight(oldHeight);
+        updateMessageHeight(message, oldHeight);
         return;
       }
       // Keep the original label text (and tooltip) while letting Swing lay out a paragraph.
@@ -209,10 +214,10 @@ public final class EmptyState extends StudioPanel {
       // Preferred X is not the width at which the HTML view was last laid out. In particular,
       // updating the look and feel replaces that view while leaving the label's width unchanged.
       view.setSize(span, Float.MAX_VALUE);
-      updateMessageHeight(oldHeight);
+      updateMessageHeight(message, oldHeight);
     }
 
-    private void updateMessageHeight(int oldHeight) {
+    private static void updateMessageHeight(JLabel message, int oldHeight) {
       int preferredHeight = message.getPreferredSize().height;
       int height = Math.max(preferredHeight, message.getFontMetrics(message.getFont()).getHeight());
       // GridBagLayout falls back to minimum sizes when another child is wider than the pane.

@@ -12,6 +12,7 @@ import javax.swing.JTree;
 import javax.swing.event.TreeExpansionEvent;
 import javax.swing.tree.TreeModel;
 import javax.swing.tree.TreePath;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps Swing's virtual tree nodes available to assistive technology when they have no row. In JDK
 /// 25 the inherited node size query dereferences nullable bounds.
@@ -42,7 +43,7 @@ public class AccessibleRowTree extends JTree {
   /// including notifications whose recipients can hold onto a row after it disappears.
   private final class TreeAccessibility extends AccessibleJTree {
     @Override
-    public Accessible getAccessibleChild(int index) {
+    public @Nullable Accessible getAccessibleChild(int index) {
       var root = rootPath();
       if (root == null || index < 0 || index >= getAccessibleChildrenCount()) return null;
       var path =
@@ -53,12 +54,12 @@ public class AccessibleRowTree extends JTree {
     }
 
     @Override
-    public Accessible getAccessibleAt(Point point) {
+    public @Nullable Accessible getAccessibleAt(Point point) {
       return row(getClosestPathForLocation(point.x, point.y), null);
     }
 
     @Override
-    public Accessible getAccessibleSelection(int index) {
+    public @Nullable Accessible getAccessibleSelection(int index) {
       var root = rootPath();
       return index == 0 && root != null && isPathSelected(root)
           ? row(root, AccessibleRowTree.this)
@@ -88,7 +89,8 @@ public class AccessibleRowTree extends JTree {
     }
 
     @Override
-    public void firePropertyChange(String property, Object previous, Object next) {
+    public void firePropertyChange(
+        String property, @Nullable Object previous, @Nullable Object next) {
       // JTree's package-private lead notification has no node factory. The public setter
       // republishes this event with the same paths and geometry-safe nodes.
       if (ACCESSIBLE_ACTIVE_DESCENDANT_PROPERTY.equals(property)
@@ -96,17 +98,17 @@ public class AccessibleRowTree extends JTree {
       super.firePropertyChange(property, previous, next);
     }
 
-    private static boolean isDefaultNode(Object value) {
+    private static boolean isDefaultNode(@Nullable Object value) {
       return value != null && value.getClass() == AccessibleJTreeNode.class;
     }
 
-    private TreePath rootPath() {
+    private @Nullable TreePath rootPath() {
       var model = getModel();
       var root = model == null ? null : model.getRoot();
       return root == null ? null : new TreePath(root);
     }
 
-    private Row row(TreePath path, Accessible parent) {
+    private @Nullable Row row(TreePath path, @Nullable Accessible parent) {
       return path == null ? null : new Row(getModel(), path, parent);
     }
 
@@ -114,9 +116,9 @@ public class AccessibleRowTree extends JTree {
     private final class Row extends AccessibleJTreeNode {
       private final TreeModel model;
       private final TreePath path;
-      private Accessible parent;
+      private @Nullable Accessible parent;
 
-      Row(TreeModel model, TreePath path, Accessible parent) {
+      Row(TreeModel model, TreePath path, @Nullable Accessible parent) {
         super(AccessibleRowTree.this, path, parent);
         this.model = model;
         this.path = path;
@@ -129,7 +131,7 @@ public class AccessibleRowTree extends JTree {
       }
 
       @Override
-      public Accessible getAccessibleChild(int index) {
+      public @Nullable Accessible getAccessibleChild(int index) {
         if (index < 0 || index >= getAccessibleChildrenCount()) return null;
         var child = model.getChild(path.getLastPathComponent(), index);
         return new Row(model, path.pathByAddingChild(child), this);
@@ -148,7 +150,7 @@ public class AccessibleRowTree extends JTree {
       }
 
       @Override
-      public Accessible getAccessibleSelection(int index) {
+      public @Nullable Accessible getAccessibleSelection(int index) {
         if (index < 0) return null;
         int count = getAccessibleChildrenCount();
         for (int child = 0, selected = 0; child < count; child++) {
@@ -160,7 +162,7 @@ public class AccessibleRowTree extends JTree {
       }
 
       @Override
-      public Rectangle getBounds() {
+      public @Nullable Rectangle getBounds() {
         if (!hasCurrentRow()) return null;
         for (Component component = AccessibleRowTree.this;
             component != null;
@@ -185,7 +187,7 @@ public class AccessibleRowTree extends JTree {
       }
 
       @Override
-      public Dimension getSize() {
+      public @Nullable Dimension getSize() {
         var bounds = getBounds();
         return bounds == null ? null : bounds.getSize();
       }
@@ -196,7 +198,7 @@ public class AccessibleRowTree extends JTree {
       }
 
       @Override
-      public Point getLocationOnScreen() {
+      public @Nullable Point getLocationOnScreen() {
         return AccessibleRowTree.this.isShowing() && getBounds() != null
             ? super.getLocationOnScreen()
             : null;

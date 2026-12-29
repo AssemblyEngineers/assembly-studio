@@ -5,6 +5,7 @@ import java.awt.Container;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.util.Objects;
 import java.util.function.Consumer;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -14,6 +15,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// A label, value and optional meta and message, aligned with other inspector rows.
 public final class FormRow extends StudioPanel {
@@ -22,7 +24,7 @@ public final class FormRow extends StudioPanel {
   private final JLabel label;
   private final JComponent field;
   private final JLabel message = new JLabel();
-  private final JLabel rangeHint;
+  private final @Nullable JLabel rangeHint;
   private final boolean stackedChoice;
   private final javax.swing.Icon errorIcon =
       org.assemblyengine.studio.ui.Icons.get("error", StudioTheme.px("icon-sm"), "danger-text");
@@ -37,7 +39,7 @@ public final class FormRow extends StudioPanel {
 
   /// A form with an addressed error area can show numeric validation there alongside other
   /// refusals. Standalone rows show the same validation directly beneath the control.
-  public FormRow(String title, JComponent field, Consumer<String> reportInvalid) {
+  public FormRow(String title, JComponent field, @Nullable Consumer<String> reportInvalid) {
     super(new GridBagLayout());
     setOpaque(false);
     this.field = field;
@@ -100,7 +102,13 @@ public final class FormRow extends StudioPanel {
     line.addPropertyChangeListener("kit.disabledReason", e -> refreshMessage.run());
   }
 
-  private void bindNumber(NumberField number, Consumer<String> reportInvalid) {
+  /// The constructor makes a range hint for every row with a number, and only those rows ask.
+  private JLabel numberHint() {
+    return Objects.requireNonNull(rangeHint);
+  }
+
+  private void bindNumber(NumberField number, @Nullable Consumer<String> reportInvalid) {
+    var rangeHint = numberHint();
     number.setScrubHandle(label);
     rangeHint.setFont(StudioTheme.font("ui-small"));
     rangeHint.setVisible(false);
@@ -219,7 +227,7 @@ public final class FormRow extends StudioPanel {
     return SwingUtilities.convertPoint(text, 0, baseline, this).y;
   }
 
-  private static JComponent firstTextLine(Component component) {
+  private static @Nullable JComponent firstTextLine(Component component) {
     if (!component.isVisible()) return null;
     if (component instanceof JTextField || component instanceof JComboBox<?>)
       return (JComponent) component;
@@ -251,6 +259,7 @@ public final class FormRow extends StudioPanel {
             - number.getPreferredSize().width
             - 2 * StudioTheme.px("space-8");
     // The hint can use spare label padding. The editable value and unit get their space first.
+    var rangeHint = numberHint();
     if (rangeHint.getParent() == meta) {
       int labelWidth = Math.min(alignedWidth, label.getMinimumSize().width + scrubAdornment());
       String hint = fittingRangeHint(number, room - labelWidth);
@@ -272,7 +281,8 @@ public final class FormRow extends StudioPanel {
   private String fittingRangeHint(NumberField number, int width) {
     String hint = rangeHintText(number);
     if (hint.isEmpty()) return hint;
-    var metrics = rangeHint.getFontMetrics(rangeHint.getFont());
+    var font = numberHint().getFont();
+    var metrics = numberHint().getFontMetrics(font);
     if (metrics.stringWidth(hint) <= width) return hint;
     return metrics.stringWidth(LIMITS_APPLY) <= width ? LIMITS_APPLY : "";
   }
@@ -321,7 +331,7 @@ public final class FormRow extends StudioPanel {
     meta.repaint();
   }
 
-  public void setMessage(String text) {
+  public void setMessage(@Nullable String text) {
     boolean visible = text != null && !text.isEmpty();
     if (visible != (message.getParent() == this)) {
       if (visible) {

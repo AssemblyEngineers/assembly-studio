@@ -20,6 +20,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Motion;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// A short, mutually exclusive set of choices and their effects.
 public final class SegmentedChoice<T> extends StudioPanel {
@@ -30,7 +31,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
   private final ButtonGroup group = new ButtonGroup();
   private boolean mixed;
   private boolean pending;
-  private String disabledReason;
+  private @Nullable String disabledReason;
   private final Prose description = Prose.small("", "text-muted");
   private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
   private final PendingStrip strip = new PendingStrip();
@@ -109,7 +110,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
     return buttons.get(selected);
   }
 
-  public T value() {
+  public @Nullable T value() {
     return mixed ? null : options.get(selected).value();
   }
 
@@ -122,7 +123,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
     throw new IllegalArgumentException("Unknown choice");
   }
 
-  public void setDisabledReason(String reason) {
+  public void setDisabledReason(@Nullable String reason) {
     disabledReason = reason;
     updateEnabled();
   }
@@ -215,8 +216,8 @@ public final class SegmentedChoice<T> extends StudioPanel {
   /// from the segment it left.
   private static final class SegmentTrack extends StudioPanel {
     private final Motion.Value slide = new Motion.Value(this, Motion.STANDARD, 1f);
-    private java.awt.Rectangle from;
-    private JToggleButton chosen;
+    private java.awt.@Nullable Rectangle from;
+    private @Nullable JToggleButton chosen;
 
     SegmentTrack(int count) {
       super(new GridLayout(1, count, StudioTheme.px("stroke-hairline"), 0));
@@ -251,9 +252,9 @@ public final class SegmentedChoice<T> extends StudioPanel {
       }
     }
 
-    void select(JToggleButton button) {
+    void select(@Nullable JToggleButton button) {
       if (button == chosen) return;
-      from = chosen == null || button == null ? null : thumb();
+      from = chosen == null || button == null ? null : thumb(chosen);
       chosen = button;
       slide.jump(0f);
       slide.animateTo(1f);
@@ -261,8 +262,8 @@ public final class SegmentedChoice<T> extends StudioPanel {
     }
 
     /// The face's bounds now, between the segment it left and the one it is moving to.
-    private java.awt.Rectangle thumb() {
-      var to = chosen.getBounds();
+    private java.awt.Rectangle thumb(JToggleButton target) {
+      var to = target.getBounds();
       float progress = slide.get();
       if (from == null || progress >= 1f) return to;
       return new java.awt.Rectangle(
@@ -274,7 +275,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
 
     private void paintThumb(java.awt.Graphics2D g, int stroke) {
       if (chosen == null) return;
-      var face = thumb();
+      var face = thumb(chosen);
       int radius = StudioTheme.px("radius-sm") * 2;
       if (chosen.isEnabled()) {
         g.setColor(StudioTheme.color("surface-raised"));

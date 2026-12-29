@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.ui;
 
+import org.jspecify.annotations.Nullable;
+
 /// Feedback for one design edit; it is safe to stop only before the writer takes over.
 public enum EditSaveProgress {
   PREPARING(null, true, false),
@@ -9,17 +11,17 @@ public enum EditSaveProgress {
   SLOW_WRITER("Still saving…", false, false),
   DONE(null, false, false);
 
-  private final String message;
+  private final @Nullable String message;
   private final boolean awaitingPrint;
   private final boolean showCancel;
 
-  EditSaveProgress(String message, boolean awaitingPrint, boolean showCancel) {
+  EditSaveProgress(@Nullable String message, boolean awaitingPrint, boolean showCancel) {
     this.message = message;
     this.awaitingPrint = awaitingPrint;
     this.showCancel = showCancel;
   }
 
-  public String message() {
+  public @Nullable String message() {
     return message;
   }
 

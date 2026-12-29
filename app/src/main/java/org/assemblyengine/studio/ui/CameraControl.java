@@ -9,6 +9,7 @@ import javax.swing.SwingWorker;
 import org.assemblyengine.studio.artifacts.RenderArchiveGuard;
 import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
+import org.jspecify.annotations.Nullable;
 
 /// The state behind the render panel's camera moves: which camera is wanted, whether the site's
 /// asset archive is the one the render used, and the queue of runs.
@@ -27,13 +28,13 @@ final class CameraControl {
   /// What the panel shows and keeps for the control.
   interface Host {
     /// The selected plan, or null.
-    String plan();
+    @Nullable String plan();
 
     /// The selected rendered entry of the view and image, in either slot, or null.
-    RenderInspection.Rendered selected();
+    RenderInspection.@Nullable Rendered selected();
 
     /// The camera of the view and image's moved entry, or null when it has none.
-    Camera recorded();
+    @Nullable Camera recorded();
 
     /// The queue or the archive check changed what the controls may do.
     void changed();
@@ -65,13 +66,13 @@ final class CameraControl {
   private final Host host;
   private final CameraQueue queue = new CameraQueue(this::start);
   private final RenderArchiveGuard guard = new RenderArchiveGuard();
-  private CameraRunner runner;
-  private Camera wanted;
-  private SwingWorker<?, ?> running;
-  private SwingWorker<?, ?> checking;
+  private @Nullable CameraRunner runner;
+  private @Nullable Camera wanted;
+  private @Nullable SwingWorker<?, ?> running;
+  private @Nullable SwingWorker<?, ?> checking;
   private Archive archive = Archive.UNCHECKED;
-  private String checkedFor;
-  private Path archivePath;
+  private @Nullable String checkedFor;
+  private @Nullable Path archivePath;
 
   CameraControl(Host host) {
     this.host = Objects.requireNonNull(host);
@@ -101,7 +102,7 @@ final class CameraControl {
   }
 
   /// Why a move cannot run now, or null when it can.
-  String unavailable() {
+  @Nullable String unavailable() {
     if (runner == null) return NO_RUNNER;
     var reason = runner.unavailable();
     if (reason != null) return reason;
@@ -243,7 +244,11 @@ final class CameraControl {
         new SwingWorker<CameraRunner.Result, Void>() {
           @Override
           protected CameraRunner.Result doInBackground() {
-            return runner.run(plan, entry.view(), entry.image(), path, camera);
+            // A move is only asked for with a runner and a render selected, and a new selection
+            // empties the queue.
+            var shown = Objects.requireNonNull(entry);
+            return Objects.requireNonNull(runner)
+                .run(plan, shown.view(), shown.image(), path, camera);
           }
 
           @Override

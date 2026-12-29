@@ -4,6 +4,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.util.ArrayList;
 import javax.accessibility.Accessible;
+import org.jspecify.annotations.Nullable;
 
 /// What a screen reader may reach below a container: only the children that show.
 ///
@@ -22,13 +23,13 @@ public final class Quiet {
   }
 
   /// The `index`th accessible child of `host` that shows, or null.
-  public static Accessible child(Container host, int index) {
+  public static @Nullable Accessible child(Container host, int index) {
     var children = children(host);
     return index >= 0 && index < children.size() ? children.get(index) : null;
   }
 
   /// `text` as a screen reader should hear it from `component`: nothing while it is hidden.
-  public static String spoken(Component component, String text) {
+  public static @Nullable String spoken(Component component, String text) {
     return component.isVisible() ? text : null;
   }
 

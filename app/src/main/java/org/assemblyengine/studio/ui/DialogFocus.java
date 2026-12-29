@@ -8,6 +8,7 @@ import java.awt.event.WindowEvent;
 import java.util.WeakHashMap;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /** Returns keyboard focus to a modeless dialog's owner when it closes. */
 public final class DialogFocus {
@@ -15,7 +16,7 @@ public final class DialogFocus {
 
   private DialogFocus() {}
 
-  static Component capture(Window owner, Component fallback) {
+  static @Nullable Component capture(@Nullable Window owner, @Nullable Component fallback) {
     if (owner != null) clear(owner);
     var current = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     if (owner != null && (current == null || SwingUtilities.getWindowAncestor(current) != owner))
@@ -23,7 +24,7 @@ public final class DialogFocus {
     return current == null ? fallback : current;
   }
 
-  static void restore(Window owner, Component target) {
+  static void restore(@Nullable Window owner, @Nullable Component target) {
     restore(owner, target, current -> current == null || current == target, null);
   }
 
@@ -31,7 +32,11 @@ public final class DialogFocus {
     restore(owner, target, current -> true, null);
   }
 
-  static void restoreAfterChoice(Window owner, Window popup, Component previous, Component anchor) {
+  static void restoreAfterChoice(
+      @Nullable Window owner,
+      Window popup,
+      @Nullable Component previous,
+      @Nullable Component anchor) {
     if (owner == null || SwingUtilities.getWindowAncestor(anchor) != owner) return;
     var active = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow();
     if (active != null && active != owner && active != popup) return;
@@ -49,7 +54,10 @@ public final class DialogFocus {
   }
 
   private static void restore(
-      Window owner, Component target, Predicate<Component> unclaimed, Window popup) {
+      @Nullable Window owner,
+      @Nullable Component target,
+      Predicate<@Nullable Component> unclaimed,
+      @Nullable Window popup) {
     if (owner != null) clear(owner);
     if (target == null || !target.isDisplayable()) return;
     if (owner == null || owner.isFocused()) {
@@ -81,7 +89,7 @@ public final class DialogFocus {
   }
 
   private static void requestIfUnclaimed(
-      Window owner, Component target, Predicate<Component> unclaimed) {
+      @Nullable Window owner, Component target, Predicate<@Nullable Component> unclaimed) {
     SwingUtilities.invokeLater(() -> {
       if (!target.isShowing() || !target.isEnabled() || (owner != null && !owner.isFocused()))
         return;

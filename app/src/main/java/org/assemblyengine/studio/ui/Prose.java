@@ -12,6 +12,7 @@ import javax.swing.text.Element;
 import javax.swing.text.View;
 import javax.swing.text.WrappedPlainView;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// A paragraph the builder can select and copy but not edit.
 ///
@@ -41,17 +42,17 @@ public final class Prose extends JTextArea implements WidthAware {
   /// The text area's accessible context, with no name or description while the text is empty.
   private final class Spoken extends AccessibleJTextArea {
     @Override
-    public String getAccessibleName() {
+    public @Nullable String getAccessibleName() {
       return speaks() ? super.getAccessibleName() : null;
     }
 
     @Override
-    public String getAccessibleDescription() {
+    public @Nullable String getAccessibleDescription() {
       return speaks() ? super.getAccessibleDescription() : null;
     }
   }
 
-  private Prose(String text) {
+  private Prose(@Nullable String text) {
     super(text);
     setEditable(false);
     setLineWrap(true);
@@ -66,7 +67,7 @@ public final class Prose extends JTextArea implements WidthAware {
   }
 
   /// A paragraph in body text, colored with a token.
-  public static Prose of(String text, String token) {
+  public static Prose of(@Nullable String text, String token) {
     var prose = new Prose(text);
     prose.setFont(StudioTheme.font("ui-body"));
     StudioTheme.fg(prose, token);
@@ -75,7 +76,7 @@ public final class Prose extends JTextArea implements WidthAware {
   }
 
   /// A paragraph in the small style, for hints and notes under a control.
-  public static Prose small(String text, String token) {
+  public static Prose small(@Nullable String text, String token) {
     var prose = of(text, token);
     prose.setFont(StudioTheme.font("ui-small"));
     return prose;

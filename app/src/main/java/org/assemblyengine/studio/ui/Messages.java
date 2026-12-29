@@ -2,6 +2,7 @@ package org.assemblyengine.studio.ui;
 
 import java.awt.Component;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -9,6 +10,7 @@ import java.util.function.IntConsumer;
 import javax.swing.JButton;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Short modal dialogs for a message, a yes or no question, a choice between actions and one line
 /// of text, all on the [DialogScaffold].
@@ -119,9 +121,9 @@ public final class Messages {
   /// @param label the label above the field
   /// @param initial the text the field starts with
   /// @return the text, or null when the builder cancelled
-  public static String ask(
+  public static @Nullable String ask(
       Component parent, String title, String label, String initial, String confirmLabel) {
-    var result = new String[1];
+    var result = new @Nullable String[1];
     askValidated(
         parent,
         title,
@@ -142,9 +144,9 @@ public final class Messages {
       String title,
       String label,
       String initial,
-      String hint,
+      @Nullable String hint,
       String confirmLabel,
-      Function<String, String> submit,
+      Function<String, @Nullable String> submit,
       JButton... alternatives) {
     createPrompt(label, initial, hint, confirmLabel, submit, alternatives).showModal(parent, title);
   }
@@ -157,16 +159,16 @@ public final class Messages {
       String initial,
       String hint,
       String confirmLabel,
-      BiConsumer<String, Consumer<String>> submit) {
+      BiConsumer<String, Consumer<@Nullable String>> submit) {
     createAsyncPrompt(label, initial, hint, confirmLabel, submit).showModal(parent, title);
   }
 
   static DialogScaffold createPrompt(
       String label,
       String initial,
-      String hint,
+      @Nullable String hint,
       String confirmLabel,
-      Function<String, String> submit,
+      Function<String, @Nullable String> submit,
       JButton... alternatives) {
     return createAsyncPrompt(
         label,
@@ -180,9 +182,9 @@ public final class Messages {
   static DialogScaffold createAsyncPrompt(
       String label,
       String initial,
-      String hint,
+      @Nullable String hint,
       String confirmLabel,
-      BiConsumer<String, Consumer<String>> submit,
+      BiConsumer<String, Consumer<@Nullable String>> submit,
       JButton... alternatives) {
     var pending = new boolean[1];
     var scaffold =
@@ -222,11 +224,14 @@ public final class Messages {
             confirm.setEnabled(true);
             field.setEditable(true);
             scaffold.closeButton().setEnabled(true);
-            message.setText(problem);
-            message.getAccessibleContext().setAccessibleName(problem);
+            // The hint under the field shows the refusal. Only ask() has none, and it takes
+            // every answer.
+            var note = Objects.requireNonNull(message);
+            note.setText(problem);
+            note.getAccessibleContext().setAccessibleName(problem);
             field.getAccessibleContext().setAccessibleDescription(problem);
             field.putClientProperty("JComponent.outline", "error");
-            StudioTheme.fg(message, "danger-text");
+            StudioTheme.fg(note, "danger-text");
             scaffold.fit();
             field.requestFocusInWindow();
           });

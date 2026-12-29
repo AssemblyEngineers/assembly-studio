@@ -6,10 +6,12 @@ import java.awt.Point;
 import java.awt.Window;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.util.Objects;
 import java.util.function.BiPredicate;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.jspecify.annotations.Nullable;
 
 /// Moves an undecorated card window when the person drags its heading or bare surface. Such a
 /// window has no native title bar, so without this it could not be moved out of the way of what it
@@ -19,9 +21,9 @@ import javax.swing.text.JTextComponent;
 /// never moves a window it has since left.
 final class CardDrag extends MouseAdapter {
   private final BiPredicate<Component, Point> grips;
-  private Window window;
-  private Point pressed;
-  private Point origin;
+  private @Nullable Window window;
+  private @Nullable Point pressed;
+  private @Nullable Point origin;
   private boolean moved;
 
   /// @param grips whether a press at a point, in the space of the component that took it, starts a
@@ -61,8 +63,11 @@ final class CardDrag extends MouseAdapter {
   public void mouseDragged(MouseEvent event) {
     if (window == null) return;
     moved = true;
+    // mousePressed records both whenever it finds a window.
+    var from = Objects.requireNonNull(origin);
+    var start = Objects.requireNonNull(pressed);
     var at = event.getLocationOnScreen();
-    window.setLocation(origin.x + at.x - pressed.x, origin.y + at.y - pressed.y);
+    window.setLocation(from.x + at.x - start.x, from.y + at.y - start.y);
   }
 
   @Override

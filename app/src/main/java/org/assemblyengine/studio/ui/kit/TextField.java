@@ -12,6 +12,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.AnchorPlacement;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// A one-line text editor. The owner hears the text when it is committed, with Enter or by leaving
 /// the field, and can read what is typed at any time.
@@ -22,15 +23,15 @@ public final class TextField extends StudioPanel implements Refusable {
   private final JTextField input =
       new JTextField(COLUMNS) {
         @Override
-        public Point getToolTipLocation(MouseEvent event) {
+        public @Nullable Point getToolTipLocation(MouseEvent event) {
           return AnchorPlacement.tip(this, event);
         }
       };
   private Consumer<String> commit = text -> {};
   // The text the owner last gave or heard, so that leaving an unchanged field commits nothing.
-  private String committed;
-  private String invalidMessage;
-  private String disabledReason;
+  private @Nullable String committed;
+  private @Nullable String invalidMessage;
+  private @Nullable String disabledReason;
 
   public TextField(String name, String value) {
     super(new BorderLayout());
@@ -72,11 +73,11 @@ public final class TextField extends StudioPanel implements Refusable {
   }
 
   @Override
-  public String invalidMessage() {
+  public @Nullable String invalidMessage() {
     return invalidMessage;
   }
 
-  public void setInvalidMessage(String message) {
+  public void setInvalidMessage(@Nullable String message) {
     var previous = invalidMessage;
     invalidMessage = message;
     // The owner refused the text, so committing it again asks again.
@@ -87,11 +88,11 @@ public final class TextField extends StudioPanel implements Refusable {
     repaint();
   }
 
-  public String disabledReason() {
+  public @Nullable String disabledReason() {
     return disabledReason;
   }
 
-  public void setDisabledReason(String reason) {
+  public void setDisabledReason(@Nullable String reason) {
     var previous = disabledReason;
     disabledReason = reason;
     input.setEnabled(reason == null);

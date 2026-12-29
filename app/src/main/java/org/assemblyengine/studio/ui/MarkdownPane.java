@@ -22,6 +22,7 @@ import javax.swing.text.StyledEditorKit;
 import javax.swing.text.View;
 import javax.swing.text.ViewFactory;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// A reply written in Markdown, shown as styled text: paragraphs, lists, code, bold and italics.
 ///
@@ -158,7 +159,10 @@ public final class MarkdownPane extends JTextPane {
   private record ReplyStyle(Font body, Font mono, int gap, int step) {}
 
   private void appendBlock(
-      DefaultStyledDocument document, Markdown.Block block, Markdown.Block next, ReplyStyle style)
+      DefaultStyledDocument document,
+      Markdown.Block block,
+      Markdown.@Nullable Block next,
+      ReplyStyle style)
       throws BadLocationException {
     int start = document.getLength();
     var paragraph = new SimpleAttributeSet();
@@ -187,7 +191,7 @@ public final class MarkdownPane extends JTextPane {
     }
   }
 
-  private static float spaceBelow(Markdown.Block block, Markdown.Block next, int gap) {
+  private static float spaceBelow(Markdown.Block block, Markdown.@Nullable Block next, int gap) {
     if (next == null) return 0;
     // Rows of a table and items of a list sit together. Other blocks stand apart.
     return next.kind() == block.kind()

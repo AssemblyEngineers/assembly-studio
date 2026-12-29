@@ -16,6 +16,7 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// Search and list mechanics shared by Inspector pickers. The owner decides what Enter submits.
 final class ChoicePopup<T> extends JPopupMenu {
@@ -92,7 +93,7 @@ final class ChoicePopup<T> extends JPopupMenu {
             });
   }
 
-  void showMatches(List<T> found, Object preferredSelection) {
+  void showMatches(List<T> found, @Nullable Object preferredSelection) {
     matches.clear();
     found.forEach(matches::addElement);
     if (!matches.isEmpty()) {

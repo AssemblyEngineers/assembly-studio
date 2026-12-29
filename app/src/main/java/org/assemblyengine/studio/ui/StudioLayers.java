@@ -3,6 +3,7 @@ package org.assemblyengine.studio.ui;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.swing.JLayeredPane;
+import org.jspecify.annotations.Nullable;
 
 /// A layered pane whose accessible children are only the ones that show, as [StudioPanel] does.
 public class StudioLayers extends JLayeredPane {
@@ -20,17 +21,17 @@ public class StudioLayers extends JLayeredPane {
     }
 
     @Override
-    public Accessible getAccessibleChild(int index) {
+    public @Nullable Accessible getAccessibleChild(int index) {
       return Quiet.child(StudioLayers.this, index);
     }
 
     @Override
-    public String getAccessibleName() {
+    public @Nullable String getAccessibleName() {
       return Quiet.spoken(StudioLayers.this, super.getAccessibleName());
     }
 
     @Override
-    public String getAccessibleDescription() {
+    public @Nullable String getAccessibleDescription() {
       return Quiet.spoken(StudioLayers.this, super.getAccessibleDescription());
     }
   }

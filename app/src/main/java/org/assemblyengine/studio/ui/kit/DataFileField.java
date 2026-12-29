@@ -18,6 +18,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// A setting that names a file: the value, a button that lists the files it can name, a button that
 /// opens the one it names, and a line under them that says what Studio knows about that file.
@@ -26,19 +27,20 @@ import org.assemblyengine.studio.ui.StudioPanel;
 /// types it and commits the field as Enter does. Every method is called on the event thread.
 public final class DataFileField extends StudioPanel {
   private final JComponent value;
-  private final JButton choose;
+  private final @Nullable JButton choose;
   private final JButton open;
   private final StudioPanel status = new StudioPanel(new BorderLayout(px("space-4"), 0));
   private final JLabel mark = new JLabel();
   private final Prose note = Prose.small("", "text-secondary");
-  private final String described;
+  private final @Nullable String described;
   private int widthHint;
 
   /// @param value the field, or a label when nothing can be edited
   /// @param label the setting's name, for the buttons' accessible names
   /// @param choosing shows the files, or null when the value cannot be changed
   /// @param opening opens the file the value names
-  public DataFileField(JComponent value, String label, Runnable choosing, Runnable opening) {
+  public DataFileField(
+      JComponent value, String label, @Nullable Runnable choosing, Runnable opening) {
     super(new GridBagLayout());
     setOpaque(false);
     this.value = value;
@@ -147,7 +149,7 @@ public final class DataFileField extends StudioPanel {
   /// @param text one line, or null for none
   /// @param problem whether the line says something is wrong
   /// @param openable whether there is a file to open
-  public void state(String text, boolean problem, boolean openable) {
+  public void state(@Nullable String text, boolean problem, boolean openable) {
     open.setEnabled(openable);
     boolean changed = !Objects.equals(text == null ? "" : text, note.getText());
     note.setText(text == null ? "" : text);

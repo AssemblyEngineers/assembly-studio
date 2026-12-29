@@ -113,7 +113,7 @@ public final class FilePickers {
         : Optional.empty();
   }
 
-  private static Window owner(Component parent) {
+  private static @Nullable Window owner(Component parent) {
     return parent instanceof Window window
         ? window
         : parent == null ? null : SwingUtilities.getWindowAncestor(parent);

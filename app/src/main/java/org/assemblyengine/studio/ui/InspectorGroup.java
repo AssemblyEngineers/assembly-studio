@@ -13,6 +13,7 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// One group of Inspector settings on a soft rounded fill, with an optional header row.
 ///
@@ -26,7 +27,7 @@ public final class InspectorGroup extends StudioPanel {
   public static final String FLUSH = "inspectorGroup.flush";
 
   /// A group whose first row is its header. The header may be null for a group of plain rows.
-  public InspectorGroup(JComponent header, Component body) {
+  public InspectorGroup(@Nullable JComponent header, Component body) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
     setOpaque(false);
     int edge = StudioTheme.px("space-6");
@@ -87,7 +88,7 @@ public final class InspectorGroup extends StudioPanel {
   /// Fills `target`'s bounds with rounded corners and draws an edge of `stroke` pixels inside them.
   /// A null color skips that part, so a row can show only a hover edge or only a selected fill.
   public static void paintRounded(
-      Graphics source, JComponent target, Color fill, Color edge, int stroke) {
+      Graphics source, JComponent target, @Nullable Color fill, @Nullable Color edge, int stroke) {
     var g = (Graphics2D) source.create();
     try {
       g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);

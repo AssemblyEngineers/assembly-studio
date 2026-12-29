@@ -8,12 +8,13 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import javax.imageio.ImageIO;
+import org.jspecify.annotations.Nullable;
 
 /// The smaller icons use simpler artwork so the shape stays legible at 64 pixels and below.
 public final class AppIcon {
   private static final String RESOURCE_DIRECTORY = "/org/assemblyengine/studio/brand/";
   private static final int[] SIZES = {16, 32, 64, 128, 256, 512};
-  private static List<Image> images;
+  private static @Nullable List<Image> images;
 
   private AppIcon() {}
 

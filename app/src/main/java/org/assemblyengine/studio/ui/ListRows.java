@@ -163,7 +163,7 @@ public final class ListRows {
     private final BooleanSupplier proxyFocus;
     private final JLabel text = new JLabel();
     private final JLabel detail = new JLabel();
-    private String primaryText;
+    private String primaryText = "";
     private boolean wordTruncateTitle;
     private final JLabel secondary = new JLabel();
     private boolean selected;

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /// The common subset of Markdown an agent writes its replies in, read into blocks of styled text.
 ///
@@ -88,7 +89,7 @@ public final class Markdown {
     private final List<Block> blocks = new ArrayList<>();
     private final StringBuilder paragraph = new StringBuilder();
     private Kind open = Kind.PARAGRAPH;
-    private Item openItem;
+    private @Nullable Item openItem;
 
     BlockReader(String[] lines, boolean keepLineBreaks) {
       this.lines = lines;
@@ -174,7 +175,7 @@ public final class Markdown {
   }
 
   /// The fence a line opens a code block with, or null when it opens none.
-  private static String fence(String trimmed) {
+  private static @Nullable String fence(String trimmed) {
     return trimmed.startsWith("```") ? "```" : trimmed.startsWith("~~~") ? "~~~" : null;
   }
 
@@ -254,7 +255,7 @@ public final class Markdown {
 
   private record Item(int depth, String marker, String words) {}
 
-  private static Item item(String line) {
+  private static @Nullable Item item(String line) {
     int indent = 0;
     while (indent < line.length() && (line.charAt(indent) == ' ' || line.charAt(indent) == '\t'))
       indent++;

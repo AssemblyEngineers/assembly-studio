@@ -40,17 +40,17 @@ public class StudioPanel extends JPanel {
     }
 
     @Override
-    public Accessible getAccessibleChild(int index) {
+    public @Nullable Accessible getAccessibleChild(int index) {
       return Quiet.child(StudioPanel.this, index);
     }
 
     @Override
-    public String getAccessibleName() {
+    public @Nullable String getAccessibleName() {
       return Quiet.spoken(StudioPanel.this, super.getAccessibleName());
     }
 
     @Override
-    public String getAccessibleDescription() {
+    public @Nullable String getAccessibleDescription() {
       return Quiet.spoken(StudioPanel.this, super.getAccessibleDescription());
     }
   }

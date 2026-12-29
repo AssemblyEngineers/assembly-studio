@@ -10,6 +10,7 @@ import javax.swing.JComponent;
 import javax.swing.JSplitPane;
 import javax.swing.plaf.basic.BasicSplitPaneUI;
 import org.assemblyengine.studio.theme.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// The divider of a [Splitter] easing to where showing or hiding one of its panes puts it.
 ///
@@ -39,10 +40,10 @@ final class DividerGlide {
   private boolean firstArriving;
   private boolean secondArriving;
   private boolean gliding;
-  private Ghost firstGhost;
-  private Ghost secondGhost;
-  private Ghost heldFirst;
-  private Ghost heldSecond;
+  private @Nullable Ghost firstGhost;
+  private @Nullable Ghost secondGhost;
+  private @Nullable Ghost heldFirst;
+  private @Nullable Ghost heldSecond;
 
   DividerGlide(Splitter split) {
     this(split, Tokens.get().millis(Motion.STANDARD), split::isShowing, System::nanoTime);
@@ -99,7 +100,7 @@ final class DividerGlide {
     progress.animateTo(1f);
   }
 
-  private static Ghost held(Ghost picture, Component pane) {
+  private static @Nullable Ghost held(@Nullable Ghost picture, Component pane) {
     return picture != null ? picture : Ghost.of(pane);
   }
 
@@ -211,7 +212,7 @@ final class DividerGlide {
 
   /// The last frame of a pane, kept at the display's scale so it stays sharp while it slides out.
   private record Ghost(BufferedImage image, int width, int height) {
-    static Ghost of(Component component) {
+    static @Nullable Ghost of(Component component) {
       int width = component.getWidth();
       int height = component.getHeight();
       if (!(component instanceof JComponent pane) || width <= 0 || height <= 0) return null;

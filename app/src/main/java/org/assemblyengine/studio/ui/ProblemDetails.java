@@ -8,6 +8,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 public final class ProblemDetails {
   private ProblemDetails() {}
@@ -68,10 +69,10 @@ public final class ProblemDetails {
       Component parent,
       String title,
       String headline,
-      String reason,
-      String detail,
+      @Nullable String reason,
+      @Nullable String detail,
       String actionId,
-      Runnable retry) {
+      @Nullable Runnable retry) {
     var dialog = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
     dialog.heading(headline);
     if (reason != null) dialog.intro(reason);

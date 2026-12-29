@@ -7,6 +7,7 @@ import java.lang.ref.WeakReference;
 import javax.swing.AbstractButton;
 import javax.swing.JRootPane;
 import javax.swing.KeyStroke;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the button's Space activation while it has focus.
 final class ButtonGesture implements Serializable {
@@ -15,8 +16,8 @@ final class ButtonGesture implements Serializable {
     CANCELLED
   }
 
-  private transient Space space;
-  private transient WeakReference<JRootPane> spaceRoot;
+  private transient @Nullable Space space;
+  private transient @Nullable WeakReference<JRootPane> spaceRoot;
 
   void cancelSpace() {
     if (space == Space.HELD) space = Space.CANCELLED;

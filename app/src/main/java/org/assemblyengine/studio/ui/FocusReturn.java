@@ -15,6 +15,7 @@ import java.lang.ref.WeakReference;
 import javax.swing.AbstractButton;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// A surface that comes and goes over the builder's work (the drawing prompt, a banner, a notice
 /// row, the run widget) gives focus back to where the builder left it, the rule Escape follows.
@@ -52,7 +53,7 @@ public final class FocusReturn {
       implements ContainerListener, FocusListener, HierarchyListener, PropertyChangeListener {
     private final JComponent root;
     private WeakReference<Component> before = new WeakReference<>(null);
-    private Component focused;
+    private @Nullable Component focused;
 
     Surface(JComponent root) {
       this.root = root;
