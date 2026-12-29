@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import org.assemblyengine.studio.json.Json;
@@ -18,6 +19,8 @@ import org.junit.jupiter.api.Test;
 
 class ToolGesturesClientTest {
   private static final Target TARGET = Target.of("piece.ae", new WorkspaceEdit.Position(0, 0));
+  private static final ToolClient.Sequence SEQUENCE = new ToolClient.Sequence(3, 4, true, true);
+  private static final Point POINT = new Point(-2, 7, Long.MAX_VALUE);
   private static final Object EDIT =
       Json.object(StubChannel.recorded("tool.jsonl", "ae/tool/commit", Map.of("session", "1")))
           .get("edit");
@@ -300,6 +303,174 @@ class ToolGesturesClientTest {
         assertInstanceOf(MalformedReply.class, failure(list));
       else assertTrue(list.join().getFirst().gesture().isPresent());
     }
+  }
+
+  @Test
+  void onlyAnExplicitTrueOnASequenceEnablesPreview() {
+    var sequence = Map.of("type", "sequence", "min", 3L, "max", 4L, "closed", true);
+    assertEquals(new ToolClient.Sequence(3, 4, true, false), placement(sequence).join());
+    var gesture = new LinkedHashMap<String, Object>(sequence);
+    gesture.put("preview", true);
+    assertEquals(SEQUENCE, placement(gesture).join());
+    for (Object invalid : List.of(false, "true", 1L)) {
+      gesture.put("preview", invalid);
+      assertInstanceOf(MalformedReply.class, failure(placement(gesture)));
+    }
+    gesture.put("preview", null);
+    assertInstanceOf(MalformedReply.class, failure(placement(gesture)));
+    assertInstanceOf(
+        MalformedReply.class, failure(placement(Map.of("type", "box", "preview", true))));
+  }
+
+  private static CompletableFuture<ToolClient.Placement> placement(Object gesture) {
+    var tool =
+        Map.of(
+            "component", "fixture",
+            "name", "draw",
+            "kinds", List.of("piece"),
+            "handles", List.of(),
+            "picks", List.of(),
+            "ranges", List.of(),
+            "gesture", gesture);
+    return new ToolClient(StubChannel.answering(Map.of("tools", List.of(tool))))
+        .list()
+        .thenApply(tools -> tools.getFirst().gesture().orElseThrow());
+  }
+
+  @Test
+  void previewAndFinishPreserveHeightChoicesByIndexEvenAtEqualPositions() {
+    var points = List.of(POINT, POINT, new Point(0, -9, 1));
+    var indexes = List.of(1, 2);
+    var expected =
+        Map.of(
+            "session",
+            "1",
+            "gesture",
+            Map.of(
+                "type", "sequence",
+                "points", points.stream().map(Point::toJson).toList(),
+                "explicitHeights", List.of(1L, 2L)));
+    var preview = StubChannel.answering(Map.of("session", "1", "overlay", List.of()));
+    var client = new ToolClient(preview);
+    client.move("1", "k", 0, POINT);
+    var answer = client.previewSequence("1", SEQUENCE, points, indexes).join();
+    assertEquals(Optional.empty(), answer.text());
+    assertEquals(
+        List.of(new StubChannel.Sent("ae/tool/preview-sequence", expected)), preview.requests);
+    client.move("1", "k", 0, POINT);
+    assertEquals(preview.notifications.getFirst().key(), preview.notifications.getLast().key());
+    var finish =
+        StubChannel.answering(
+            Map.of("session", "1", "handles", List.of(), "overlay", List.of(), "edit", EDIT));
+    new ToolClient(finish).place("1", SEQUENCE, points, indexes).join();
+    assertEquals(List.of(new StubChannel.Sent("ae/tool/gesture", expected)), finish.requests);
+    var schema = ContractSchema.named("guarded/serve-tool-placement");
+    schema.validate(preview.requests.getFirst().params(), "previewSequence");
+    schema.validate(finish.requests.getFirst().params());
+    new ToolClient(finish).place("1", SEQUENCE, points, List.of()).join();
+    assertEquals(
+        Map.of("type", "sequence", "points", points.stream().map(Point::toJson).toList()),
+        finish.requests.getLast().params().get("gesture"));
+  }
+
+  @Test
+  void aSinglePointDraftCanReturnImmutableMarksAndPlainText() {
+    var text = "<height> " + "🌱".repeat(191);
+    var mark =
+        Map.of("type", "column", "x", 1L, "z", 2L, "fromY", -3L, "toY", 4L, "style", "guide");
+    var channel =
+        StubChannel.answering(Map.of("session", "1", "overlay", List.of(mark), "text", text));
+    var answer =
+        new ToolClient(channel).previewSequence("1", SEQUENCE, List.of(POINT), List.of()).join();
+    assertEquals(
+        Map.of("type", "sequence", "points", List.of(POINT.toJson())),
+        channel.requests.getFirst().params().get("gesture"));
+    assertEquals("1", answer.session());
+    assertEquals(Optional.of(text), answer.text());
+    assertEquals(
+        List.of(new ToolClient.OverlayColumn(1, 2, -3, 4, ToolClient.OverlayStyle.GUIDE)),
+        answer.overlay());
+    assertThrows(UnsupportedOperationException.class, () -> answer.overlay().clear());
+  }
+
+  @Test
+  void unsupportedOrInvalidInputsNeverReachTheChannel() {
+    var channel = StubChannel.answering(null);
+    var client = new ToolClient(channel);
+    var points = List.of(POINT, POINT, POINT);
+    var legacy = new ToolClient.Sequence(3, 4, true);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> client.previewSequence("1", legacy, points, List.of()));
+    assertThrows(
+        IllegalArgumentException.class, () -> client.place("1", legacy, points, List.of(0)));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> client.place("1", new ToolClient.Box(), List.of(POINT, POINT), List.of(0)));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> client.previewSequence("1", SEQUENCE, List.of(), List.of()));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            client.previewSequence(
+                "1", SEQUENCE, List.of(POINT, POINT, POINT, POINT, POINT), List.of()));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> client.place("1", SEQUENCE, List.of(POINT), List.of()));
+    for (var indexes : List.of(List.of(-1), List.of(3), List.of(0, 0), List.of(2, 1))) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> client.previewSequence("1", SEQUENCE, points, indexes));
+      assertThrows(
+          IllegalArgumentException.class, () -> client.place("1", SEQUENCE, points, indexes));
+    }
+    assertTrue(channel.requests.isEmpty());
+  }
+
+  @Test
+  void previewRejectsAnotherSessionAnEditAndMalformedMarksOrText() {
+    for (var reply :
+        List.of(
+            Map.of("session", "2", "overlay", List.of()),
+            Map.of("session", "1"),
+            Map.of("session", "1", "overlay", List.of(), "edit", EDIT),
+            Map.of("session", "1", "overlay", List.of(Map.of("type", "line"))),
+            Map.of("session", "1", "overlay", List.of(), "text", ""),
+            Map.of("session", "1", "overlay", List.of(), "text", "x".repeat(201)),
+            Map.of("session", "1", "overlay", List.of(), "text", "a\rb"),
+            Map.of("session", "1", "overlay", List.of(), "text", "a\nb"),
+            Map.of("session", "1", "overlay", List.of(), "text", String.valueOf((char) 0xd800)))) {
+      var client = new ToolClient(StubChannel.answering(reply));
+      assertInstanceOf(
+          MalformedReply.class,
+          failure(client.previewSequence("1", SEQUENCE, List.of(POINT), List.of())));
+    }
+  }
+
+  @Test
+  void previewPreservesTheToolsRefusalAndReason() {
+    for (var data :
+        List.of(
+            Map.<String, Object>of("gesture", "sequence", "text", "Too close"),
+            Map.<String, Object>of("gesture", "sequence"))) {
+      assertEquals(data, assertInstanceOf(ServeError.Rejected.class, previewRefusal(data)).data());
+    }
+    for (var data :
+        List.of(
+            Map.<String, Object>of("gesture", "box"),
+            Map.<String, Object>of("pick", "target"),
+            Map.<String, Object>of("gesture", "sequence", "session", "2"),
+            Map.<String, Object>of("gesture", "sequence", "text", "bad\nline"),
+            Map.<String, Object>of("gesture", "sequence", "text", String.valueOf((char) 0xdc00)))) {
+      assertInstanceOf(MalformedReply.class, previewRefusal(data));
+    }
+  }
+
+  private static Throwable previewRefusal(Map<String, Object> data) {
+    var channel = StubChannel.failing(new ServeRefusal(-32602, "Input refused", data));
+    return failure(
+        new ToolClient(channel).previewSequence("1", SEQUENCE, List.of(POINT), List.of()));
   }
 
   private static Throwable failure(CompletableFuture<?> future) {

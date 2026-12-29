@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae/tool/gesture and ae/tool/preview-sequence parameters",
+  "description": "Whole-cell tool input. The live session and its declaration determine whether a well-formed request is accepted. For ae/tool/preview-sequence use the previewSequence definition.",
+  "type": "object",
+  "required": ["session", "gesture"],
+  "additionalProperties": false,
+  "properties": {
+    "session": {"type": "string"},
+    "gesture": {"$ref": "#/$defs/input"}
+  },
+  "$defs": {
+    "coordinate": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
+    "position": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"$ref": "#/$defs/coordinate"}},
+    "previewSequence": {
+      "type": "object", "required": ["session", "gesture"], "additionalProperties": false,
+      "properties": {
+        "session": {"type": "string"},
+        "gesture": {
+          "allOf": [
+            {"$ref": "#/$defs/sequence"},
+            {"properties": {"points": {"minItems": 1, "maxItems": 4096}}}
+          ]
+        }
+      }
+    },
+    "sequence": {
+      "type": "object", "required": ["type", "points"], "additionalProperties": false,
+      "properties": {
+        "type": {"const": "sequence"},
+        "points": {"type": "array", "items": {"$ref": "#/$defs/position"}},
+        "explicitHeights": {
+          "description": "Only with preview:true. Strictly increasing zero-based indexes into points. The chosen Y is already in each indexed point, including an explicit choice equal to the automatic height. Omit when empty.",
+          "type": "array", "minItems": 1, "maxItems": 4096, "uniqueItems": true,
+          "items": {"type": "integer", "minimum": 0, "maximum": 4095}
+        }
+      }
+    },
+    "input": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["type", "first", "second"], "additionalProperties": false,
+          "properties": {
+            "type": {"const": "box"},
+            "first": {"$ref": "#/$defs/position"},
+            "second": {"$ref": "#/$defs/position"}
+          }
+        },
+        {"$ref": "#/$defs/sequence"}
+      ]
+    }
+  }
+}

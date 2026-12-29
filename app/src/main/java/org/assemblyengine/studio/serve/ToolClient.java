@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -26,9 +27,10 @@ import org.jspecify.annotations.Nullable;
 /// Futures complete, and the preview listener runs, on the thread that reads the connection. They
 /// are not on the event dispatch thread, so a caller that touches Swing moves to it.
 public final class ToolClient {
-  private static final ContractSchema TOOLS = ContractSchema.named("serve-tools");
-  private static final ContractSchema SESSION = ContractSchema.named("serve-tool-session");
+  private static final ContractSchema TOOLS = ContractSchema.named("guarded/serve-tools");
+  private static final ContractSchema SESSION = ContractSchema.named("guarded/serve-tool-session");
   private static final ContractSchema GESTURES = ContractSchema.named("serve-tool-gestures");
+  private static final String PREVIEW_SEQUENCE = "ae/tool/preview-sequence";
   private final ServeChannel channel;
 
   /// How many inserts and removes this client has sent for each open session, so a move after one
@@ -115,7 +117,12 @@ public final class ToolClient {
     }
   }
 
-  public record Sequence(int min, int max, boolean closed) implements Placement {
+  /// The preview flag also permits explicit heights on the final gesture.
+  public record Sequence(int min, int max, boolean closed, boolean preview) implements Placement {
+    public Sequence(int min, int max, boolean closed) {
+      this(min, max, closed, false);
+    }
+
     public Sequence {
       if (min < (closed ? 3 : 1) || max < min || max > 4096)
         throw new IllegalArgumentException("Invalid point sequence bounds");
@@ -129,7 +136,8 @@ public final class ToolClient {
           new Sequence(
               Math.toIntExact(Wire.integer(value, "min")),
               Math.toIntExact(Wire.integer(value, "max")),
-              Wire.flag(value, "closed"));
+              Wire.flag(value, "closed"),
+              Json.object(value).containsKey("preview"));
       default -> throw new IllegalArgumentException("Unknown tool gesture");
     };
   }
@@ -376,6 +384,13 @@ public final class ToolClient {
     }
   }
 
+  /// A read-only answer for a sequence draft, with the tool's optional plain text explanation.
+  public record SequencePreview(String session, List<OverlayMark> overlay, Optional<String> text) {
+    public SequencePreview {
+      overlay = List.copyOf(overlay);
+    }
+  }
+
   /// The `ae/tool/preview` notification: the edit the session would commit at that moment.
   public record Preview(
       String session,
@@ -554,8 +569,19 @@ public final class ToolClient {
   /// Sends one complete drawing. The reply is the preview it produced, including the edit a commit
   /// would make, since a gesture tool may answer with no handles or overlay at all.
   public CompletableFuture<Preview> place(String session, Placement placement, List<Point> points) {
+    return place(session, placement, points, List.of());
+  }
+
+  /// The indexes in `explicitHeights` name points whose Y the user chose.
+  public CompletableFuture<Preview> place(
+      String session, Placement placement, List<Point> points, List<Integer> explicitHeights) {
+    points = List.copyOf(points);
+    explicitHeights = List.copyOf(explicitHeights);
     if (points.size() < placement.min() || points.size() > placement.max())
       throw new IllegalArgumentException("The number of points is outside this tool’s range.");
+    if (!explicitHeights.isEmpty()
+        && !(placement instanceof Sequence sequence && sequence.preview()))
+      throw new IllegalArgumentException("This tool does not accept explicit heights.");
     var input =
         switch (placement) {
           case Box box ->
@@ -566,8 +592,7 @@ public final class ToolClient {
                   points.getFirst().toJson(),
                   "second",
                   points.getLast().toJson());
-          case Sequence sequence ->
-              Map.of("type", "sequence", "points", points.stream().map(Point::toJson).toList());
+          case Sequence sequence -> sequenceInput(points, explicitHeights);
         };
     renumbered(session);
     return Calls.request(
@@ -582,6 +607,78 @@ public final class ToolClient {
             throw new IllegalArgumentException("The preview belongs to another tool session.");
           return preview;
         });
+  }
+
+  /// Previews a nonempty draft, even below the minimum for Finish. This request leaves the
+  /// session's handles and move ordering alone.
+  public CompletableFuture<SequencePreview> previewSequence(
+      String session, Sequence sequence, List<Point> points, List<Integer> explicitHeights) {
+    if (!sequence.preview())
+      throw new IllegalArgumentException("This tool does not preview sequences.");
+    points = List.copyOf(points);
+    if (points.isEmpty() || points.size() > sequence.max())
+      throw new IllegalArgumentException("The number of points is outside this tool’s range.");
+    var input = sequenceInput(points, explicitHeights);
+    var reply =
+        Calls.request(
+            channel,
+            PREVIEW_SEQUENCE,
+            Map.of("session", session, "gesture", input),
+            SESSION,
+            "sequencePreview",
+            json -> {
+              if (!session.equals(Wire.string(json, "session")))
+                throw new IllegalArgumentException("The preview belongs to another tool session.");
+              return new SequencePreview(session, overlay(json), explanation(json));
+            });
+    var checked = reply.exceptionallyCompose(ToolClient::checkPreviewRefusal);
+    checked.whenComplete((result, failure) -> {
+      if (checked.isCancelled()) reply.cancel(false);
+    });
+    return checked;
+  }
+
+  private static CompletableFuture<SequencePreview> checkPreviewRefusal(Throwable failure) {
+    var cause = failure instanceof CompletionException ? failure.getCause() : failure;
+    if (cause instanceof ServeError.Rejected refusal
+        && "Input refused".equals(refusal.getMessage())) {
+      var data = refusal.data();
+      try {
+        SESSION.validate(data, "refusedInput");
+        if (!"sequence".equals(data.get("gesture")))
+          throw new IllegalArgumentException("The refusal does not name a sequence.");
+        explanation(data);
+      } catch (IllegalArgumentException invalid) {
+        return CompletableFuture.failedFuture(new MalformedReply(PREVIEW_SEQUENCE, invalid));
+      }
+    }
+    return CompletableFuture.failedFuture(failure);
+  }
+
+  private static Optional<String> explanation(Object json) {
+    var text = Wire.optionalString(json, "text");
+    // The JSON reader preserves unpaired surrogates, which are invalid in explanations.
+    if (text.isPresent() && text.get().codePoints().anyMatch(c -> c >= 0xd800 && c <= 0xdfff))
+      throw new IllegalArgumentException("Invalid preview text.");
+    return text;
+  }
+
+  private static Map<String, Object> sequenceInput(
+      List<Point> points, List<Integer> explicitHeights) {
+    var input = new LinkedHashMap<String, Object>();
+    input.put("type", "sequence");
+    input.put("points", points.stream().map(Point::toJson).toList());
+    if (explicitHeights.isEmpty()) return input;
+    int previous = -1;
+    var indexes = new ArrayList<Long>();
+    for (Integer index : explicitHeights) {
+      if (index == null || index <= previous || index >= points.size())
+        throw new IllegalArgumentException("Invalid explicit height index.");
+      indexes.add(index.longValue());
+      previous = index;
+    }
+    input.put("explicitHeights", List.copyOf(indexes));
+    return input;
   }
 
   private void renumbered(String session) {
