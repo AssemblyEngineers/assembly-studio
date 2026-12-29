@@ -346,6 +346,8 @@ class RealKitSaveSolveTest {
                 + pending()
                 + ", status "
                 + edt(() -> status().message())
+                + ", accept "
+                + edt(() -> view.unavailableReason("proposal.accept"))
                 + ", titles "
                 + edt(this::titles)
                 + ", findings "
