@@ -91,6 +91,42 @@ class WorkspaceSolverCatalogTest {
     });
   }
 
+  @Test
+  void asksAgainAfterACheckSoAnAddedUsesLineOffersItsSolver() throws Exception {
+    assertFollowsUses(Map.of("jobs", List.of()), List.of(), SOLVER_REPLY, SOLVERS);
+  }
+
+  @Test
+  void asksAgainAfterACheckSoARemovedUsesLineWithdrawsItsSolver() throws Exception {
+    assertFollowsUses(SOLVER_REPLY, SOLVERS, Map.of("jobs", List.of()), List.of());
+  }
+
+  /// The site's `uses` changes on a connection that stays open.
+  private static void assertFollowsUses(
+      Map<String, Object> before,
+      List<Solver> offered,
+      Map<String, Object> after,
+      List<Solver> expected)
+      throws Exception {
+    var engine = new Engine();
+    var catalog = new WorkspaceSolverCatalog(engine.language(), () -> {});
+    SwingUtilities.invokeAndWait(() -> {
+      engine.bound = true;
+      catalog.refresh();
+      engine.requests.getLast().complete(before);
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      catalog.refresh();
+      assertEquals(1, engine.requests.size(), "one check is asked about once");
+      engine.revision++;
+      catalog.refresh();
+      assertEquals(2, engine.requests.size());
+      assertEquals(offered, catalog.current(), "the last answer stands meanwhile");
+      engine.requests.getLast().complete(after);
+    });
+    SwingUtilities.invokeAndWait(() -> assertEquals(expected, catalog.current()));
+  }
+
   private static final class Engine {
     private final List<CompletableFuture<Object>> requests = new ArrayList<>();
     private LanguageServer.State state = LanguageServer.State.READY;

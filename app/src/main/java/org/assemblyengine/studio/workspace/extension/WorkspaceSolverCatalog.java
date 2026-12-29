@@ -12,6 +12,10 @@ import org.assemblyengine.studio.serve.ServeError;
 
 /// Owns the job catalog for one workspace. A result can establish ownership only on the connection
 /// that supplied it. The previous result can still reserve toolbar space.
+///
+/// The solvers are those of the components the site uses, and `uses` can change while a connection
+/// stays open, so the engine is asked again after each design check. The connection's last answer
+/// stands until the next one arrives.
 public final class WorkspaceSolverCatalog implements AutoCloseable {
   private record Request(long connection, long revision) {}
 
@@ -32,7 +36,7 @@ public final class WorkspaceSolverCatalog implements AutoCloseable {
   }
 
   public void refresh() {
-    if (closed || !ready() || current() != null) return;
+    if (closed || !ready()) return;
     // The transport is ready before a catalog request can use the design binding.
     if (language.checkingDesign() || language.elementsSnapshot().isEmpty()) return;
     var next = new Request(language.connectionGeneration(), language.elementsRevision());
