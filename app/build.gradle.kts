@@ -60,10 +60,13 @@ dependencies {
     testImplementation(libs.junit.launcher)
 }
 
+// Folders outside this project that ship in the app, and where each goes in its resources.
+val copiedResources = mapOf("contracts/engine/schemas" to "org/assemblyengine/studio/serve/schemas")
+
 // Keep the packaged resource names stable for Studio's schema reader.
 tasks.processResources {
-    from(rootProject.layout.projectDirectory.dir("contracts/engine/schemas")) {
-        into("org/assemblyengine/studio/serve/schemas")
+    copiedResources.forEach { (source, target) ->
+        from(rootProject.layout.projectDirectory.dir(source)) { into(target) }
     }
 }
 
@@ -576,6 +579,8 @@ tasks.test {
         "--enable-native-access=ALL-UNNAMED",
     )
     systemProperty("studio.root", rootProject.projectDir.absolutePath)
+    // ExtensionNamesTest reads what ships, so it has to read the copied folders too.
+    systemProperty("studio.copiedResources", copiedResources.keys.joinToString(","))
     systemProperty("studio.screenshots", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
     // Thousands of tests in one JVM paint full workspaces in three themes; the default heap ran out.
     maxHeapSize = "1536m"

@@ -23,32 +23,51 @@ final class ExtensionNamesTest {
           "earthworks?|roadways?|urban(?:[\\s_.+/*\"-]|\\\\n)*infrastructures?",
           Pattern.CASE_INSENSITIVE);
 
-  private static final List<String> SHIPPED =
+  private static final List<String> SOURCES =
       List.of("studio-api/src/main", "studio-testkit/src/main", "app/src/main", "src/main");
 
+  /// The demo files the distribution carries, one path below `demo` on each line. The root build
+  /// and the example opener read the same list.
+  private static final String EXAMPLE_FILES =
+      "app/src/main/resources/org/assemblyengine/studio/example-files.txt";
+
   @Test
-  void mainSourceNamesNoRealExtension() throws IOException {
+  void whatShipsNamesNoRealExtension() throws IOException {
     var root = Path.of(System.getProperty("studio.root"));
     var found = new ArrayList<String>();
-    for (var folder : SHIPPED) {
+    var folders = new ArrayList<>(SOURCES);
+    // Folders the build copies into the app from elsewhere, as app/build.gradle.kts lists them.
+    folders.addAll(List.of(System.getProperty("studio.copiedResources").split(",")));
+    for (var folder : folders) {
       assertTrue(Files.isDirectory(root.resolve(folder)), folder);
       try (var files = Files.walk(root.resolve(folder))) {
         for (var file : files.filter(Files::isRegularFile).sorted().toList()) {
-          var path = root.relativize(file).toString();
-          // Every byte is a character here, so a resource that is not text cannot fail the read.
-          var text = Files.readString(file, StandardCharsets.ISO_8859_1);
-          NAMES.matcher(path).results().forEach(match -> found.add(path + ": in its path"));
-          NAMES
-              .matcher(text)
-              .results()
-              .forEach(match -> {
-                var line = text.substring(0, match.start()).split("\n", -1).length;
-                found.add(path + ":" + line + ": " + match.group());
-              });
+          read(root, file, found);
         }
       }
     }
+    for (var line : Files.readAllLines(root.resolve(EXAMPLE_FILES))) {
+      if (line.isBlank() || line.startsWith("#")) continue;
+      var file = root.resolve("demo").resolve(line);
+      // A pattern in the list would ship files that this loop does not open.
+      assertTrue(Files.isRegularFile(file), line);
+      read(root, file, found);
+    }
     assertEquals("", String.join("\n", found), "Use a made-up component instead");
+  }
+
+  private static void read(Path root, Path file, List<String> found) throws IOException {
+    var path = root.relativize(file).toString();
+    // Every byte is a character here, so a resource that is not text cannot fail the read.
+    var text = Files.readString(file, StandardCharsets.ISO_8859_1);
+    NAMES.matcher(path).results().forEach(match -> found.add(path + ": in its path"));
+    NAMES
+        .matcher(text)
+        .results()
+        .forEach(match -> {
+          var line = text.substring(0, match.start()).split("\n", -1).length;
+          found.add(path + ":" + line + ": " + match.group());
+        });
   }
 
   @Test
