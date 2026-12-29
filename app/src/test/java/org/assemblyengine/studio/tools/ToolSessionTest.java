@@ -1593,6 +1593,25 @@ class ToolSessionTest {
   }
 
   @Test
+  void anUnknownOutcomeKeepsTheToolJobUntilStopIsConfirmed() throws Exception {
+    edt(() -> {
+      startJob();
+      var reply = new LinkedHashMap<>(Json.object(RESULT));
+      reply.put("outcome", "expired");
+      reply.put("edit", null);
+      channel.reply("ae/job/result", reply);
+      assertTrue(session.jobPending());
+      assertTrue(session.message().contains("may still be running"));
+      assertNull(session.jobResult());
+      assertNull(session.unavailableReason("cancel-job"));
+      session.cancelJob();
+      assertTrue(session.jobPending());
+      channel.reply("ae/job/cancel", null);
+      assertFalse(session.jobPending());
+    });
+  }
+
+  @Test
   void cancellingAJobSendsTheRealRequestAndReenablesToolsAfterAcknowledgement() throws Exception {
     edt(() -> {
       startJob();

@@ -81,6 +81,7 @@ class ExtensionJobsTest {
   private final Channel channel = new Channel();
   private final BlockingQueue<Jobs.Update> updates = new LinkedBlockingQueue<>();
   private final BlockingQueue<Boolean> changes = new LinkedBlockingQueue<>();
+  private String activeLabel;
   private final List<String> notices = new ArrayList<>();
   private Notice currentProblem;
   private final AtomicLong generation = new AtomicLong();
@@ -146,6 +147,7 @@ class ExtensionJobsTest {
               },
               () -> {
                 callbackThreads.add(SwingUtilities.isEventDispatchThread());
+                activeLabel = jobs.activeJob();
                 changes.add(jobs.busy());
               });
       return null;
@@ -2480,6 +2482,7 @@ class ExtensionJobsTest {
     result.answer(result("done", Map.of("documentChanges", List.of(Map.of("kind", "folder")))));
     await(update -> update.message().contains("has ended"));
     assertTrue(ui(jobs::busy));
+    assertEquals("The solve has ended", ui(() -> activeLabel));
     cancel.future().completeExceptionally(new IOException("Cancel disconnected"));
     await(update -> update.message().contains("Update Studio"));
     assertFalse(ui(jobs::busy));
@@ -2503,6 +2506,29 @@ class ExtensionJobsTest {
     });
     channel.next("ae/job/cancel").answer(null);
     await(update -> update.state().equals("cancelled"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"running", "expired"})
+  void ambiguousOutcomeKeepsTheWorkerUntilStopIsConfirmed(String outcome) throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    running().answer(result(outcome, null));
+    await(update -> update.message().contains("may still be running"));
+    ui(() -> {
+      assertTrue(jobs.busy());
+      assertEquals("Solve status unknown", jobs.activeJob());
+      assertTrue(completed.isEmpty());
+      assertEquals("tools.cancel-job", currentProblem.actionId());
+      currentProblem.action().run();
+      return null;
+    });
+    var stop = channel.next("ae/job/cancel");
+    assertTrue(ui(jobs::busy));
+    assertEquals("Stopping the solve", ui(() -> activeLabel));
+    stop.answer(null);
+    await(update -> update.state().equals("cancelled"));
+    assertFalse(ui(jobs::busy));
   }
 
   @Test

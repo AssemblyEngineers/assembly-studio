@@ -812,6 +812,12 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     requireEdt();
     if (active == null) return null;
     if (active.drawing) return "Waiting for you to draw the " + active.title() + " box";
+    if (active.ended != null) return "The " + active.noun() + " has ended";
+    if (active.resultUnavailable) {
+      // Stop publishes the update before it sends the cancellation request.
+      if (active.cancelled) return "Stopping " + active.theJob();
+      return active.survey == null ? "Solve status unknown" : "Survey status unknown";
+    }
     return active.waitingForStart
         ? "Waiting for you to start " + active.theJob()
         : active.working();

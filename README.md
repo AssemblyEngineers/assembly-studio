@@ -82,9 +82,11 @@ python3 -B tools/engine-runtime/update_pin.py --engine-repo "$engine_repo" \
 
 Use a full Engine commit SHA. The script compares every schema under `contracts/engine/schemas` byte for byte with that commit before proposing the source and schema revision pins. Schema changes need their own review. The candidate profile and test extension keep their separately verified runtime in this mode.
 
-Studio also reads guarded solve offers from engines that support `ae check-solve`. The three
-schemas in `app/src/main/resources/org/assemblyengine/studio/serve/schemas/guarded` come from
-Engine commit `3f77e827f8234846390858d21fd51b9d90b5b478`. Keep them in step with the
+Studio also reads guarded solve offers from engines that support `ae check-solve`. In
+`app/src/main/resources/org/assemblyengine/studio/serve/schemas/guarded`, the `check-solve`
+and `serve-job` schemas come from Engine commit `3f77e827f8234846390858d21fd51b9d90b5b478`.
+The `solve-events` schema includes deferred solves from Engine commit
+`f96b916eccc47381802dd1fc6c6eea654d270f5a`. Keep the three schemas in step with the
 guarded Engine when updating the pin. To accept such an offer, keep the same engine, world
 snapshot and block list. Studio checks the entire review against the open documents and site
 before saving any files. If it refuses, resolve the reported condition and solve again.
