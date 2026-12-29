@@ -21,17 +21,21 @@ public final class FilePickers {
   private FilePickers() {}
 
   public static Optional<Path> folder(
-      Component parent, String title, String result, @Nullable Path start) {
+      @Nullable Component parent, String title, String result, @Nullable Path start) {
     return choose(parent, title, result, start, true, new String[0]);
   }
 
   public static Optional<Path> file(
-      Component parent, String title, String result, @Nullable Path start, String... extensions) {
+      @Nullable Component parent,
+      String title,
+      String result,
+      @Nullable Path start,
+      String... extensions) {
     return choose(parent, title, result, start, false, extensions);
   }
 
   private static Optional<Path> choose(
-      Component parent,
+      @Nullable Component parent,
       String title,
       String result,
       @Nullable Path start,
@@ -43,7 +47,11 @@ public final class FilePickers {
   }
 
   private static Optional<Path> nativeChoice(
-      Component parent, String title, @Nullable Path start, boolean folders, String[] extensions) {
+      @Nullable Component parent,
+      String title,
+      @Nullable Path start,
+      boolean folders,
+      String[] extensions) {
     var owner = owner(parent);
     var picker =
         owner instanceof Dialog dialog
@@ -86,7 +94,7 @@ public final class FilePickers {
     var chooser =
         new JFileChooser(start == null ? null : start.toFile()) {
           @Override
-          protected JDialog createDialog(Component parent) {
+          protected JDialog createDialog(@Nullable Component parent) {
             var dialog = super.createDialog(parent);
             if (owner(parent) != null) dialog.setModalityType(Dialog.ModalityType.DOCUMENT_MODAL);
             return dialog;
@@ -113,7 +121,7 @@ public final class FilePickers {
         : Optional.empty();
   }
 
-  private static @Nullable Window owner(Component parent) {
+  private static @Nullable Window owner(@Nullable Component parent) {
     return parent instanceof Window window
         ? window
         : parent == null ? null : SwingUtilities.getWindowAncestor(parent);

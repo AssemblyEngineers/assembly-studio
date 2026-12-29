@@ -21,7 +21,7 @@ public final class Messages {
   private Messages() {}
 
   /// Tells the builder something that needs no decision. The dialog has Close alone.
-  public static void inform(Component parent, String title, String message) {
+  public static void inform(@Nullable Component parent, String title, String message) {
     var scaffold = messagePanel(message);
     scaffold.closeButton().setName("messageClose");
     scaffold.showModal(parent, title);
@@ -29,7 +29,7 @@ public final class Messages {
 
   /// Tells the builder something went wrong. Same shape as [#inform]: the title and the words carry
   /// the severity, not an icon.
-  public static void problem(Component parent, String title, String message) {
+  public static void problem(@Nullable Component parent, String title, String message) {
     inform(parent, title, message);
   }
 

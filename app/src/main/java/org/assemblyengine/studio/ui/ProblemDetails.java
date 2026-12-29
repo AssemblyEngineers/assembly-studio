@@ -66,7 +66,7 @@ public final class ProblemDetails {
   }
 
   public static void show(
-      Component parent,
+      @Nullable Component parent,
       String title,
       String headline,
       @Nullable String reason,

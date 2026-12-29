@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.Timer;
@@ -87,24 +88,24 @@ public final class Screens {
 
   private final Path root;
   private final ExampleSite example;
-  private final StudioPreferences preferences;
+  private final @Nullable StudioPreferences preferences;
   private final QuitCoordinator quit;
   private final SiteCommandOwnership ownership = new SiteCommandOwnership();
   private final MutationRuns mutationRuns;
   private final LocalCommandRuns localCommandRuns = new LocalCommandRuns(ownership);
   private final SessionOperations operations = new SessionOperations();
   private final Runnable exit;
-  private final Runnable hardExit;
+  private final @Nullable Runnable hardExit;
   private final Set<SiteOpening> opening = new LinkedHashSet<>();
   private final Map<WorkspaceFrame, OpenSite> openSites = new LinkedHashMap<>();
   private final ReopenAfterQuit reopenAfterQuit;
   private boolean starting;
-  private StartupActivation startupActivation;
-  private JFrame welcomeFrame;
+  private @Nullable StartupActivation startupActivation;
+  private @Nullable JFrame welcomeFrame;
   private final WelcomeReturn welcomeReturn;
   private final ExecutorService preferenceWrites;
-  private PreferenceWrite latestRecentWrite;
-  private PreferenceWrite latestThemeWrite;
+  private @Nullable PreferenceWrite latestRecentWrite;
+  private @Nullable PreferenceWrite latestThemeWrite;
 
   /// @param root the source directory containing the screen previews' `demo` folder
   public Screens(Path root) {
@@ -112,16 +113,20 @@ public final class Screens {
   }
 
   /// @param root the application or source directory containing the supplied `demo` folder
-  public Screens(Path root, StudioPreferences preferences) {
+  public Screens(Path root, @Nullable StudioPreferences preferences) {
     this(root, preferences, () -> System.exit(0), Screens::haltProcess);
   }
 
   /// @param exit ends the process once a quit requested from inside Studio has closed everything
-  Screens(Path root, StudioPreferences preferences, Runnable exit) {
+  Screens(Path root, @Nullable StudioPreferences preferences, Runnable exit) {
     this(root, preferences, exit, null);
   }
 
-  private Screens(Path root, StudioPreferences preferences, Runnable exit, Runnable hardExit) {
+  private Screens(
+      Path root,
+      @Nullable StudioPreferences preferences,
+      Runnable exit,
+      @Nullable Runnable hardExit) {
     this(
         root,
         preferences,
@@ -134,7 +139,7 @@ public final class Screens {
 
   Screens(
       Path root,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       Runnable exit,
       QuitCoordinator quit,
       ExecutorService preferenceWrites) {
@@ -143,21 +148,21 @@ public final class Screens {
 
   Screens(
       Path root,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       Runnable exit,
       QuitCoordinator quit,
       ExecutorService preferenceWrites,
-      Runnable hardExit) {
+      @Nullable Runnable hardExit) {
     this(root, preferences, exit, quit, preferenceWrites, hardExit, ReopenAfterQuit.forDesktop());
   }
 
   Screens(
       Path root,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       Runnable exit,
       QuitCoordinator quit,
       ExecutorService preferenceWrites,
-      Runnable hardExit,
+      @Nullable Runnable hardExit,
       ReopenAfterQuit reopenAfterQuit) {
     this.root = root;
     example = new ExampleSite(root);
@@ -200,13 +205,13 @@ public final class Screens {
                     && openSites.keySet().stream().anyMatch(Window::isShowing),
             Screens::requestForeground);
     launchSavedSites(
-            preferences,
+            Objects.requireNonNull(preferences, "StudioMain opens saved sites with preferences"),
             this::showWelcome,
             site -> openWorkspace(new SiteSelection(site.path(), site.demo(), null), null))
         .whenComplete((ignored, failure) ->
             SwingUtilities.invokeLater(() -> {
               starting = false;
-              startupActivation.launched();
+              Objects.requireNonNull(startupActivation, "shown just above").launched();
             }));
   }
 
@@ -365,7 +370,7 @@ public final class Screens {
 
   private void forceQuit() {
     reopenAfterQuit.exiting();
-    hardExit.run();
+    Objects.requireNonNull(hardExit, "force quit is offered only when there is one").run();
   }
 
   private void showCommandQuitProblem() {
@@ -474,8 +479,10 @@ public final class Screens {
 
   private List<RecentSite> welcomeRecents() {
     if (preferences != null) return preferences.recentSites();
-    var home = Json.object(Json.read(root.resolve("demo/studio-home.json")));
-    return Json.array(home.get("recent")).stream()
+    // The preview home file is Studio's own: an object that lists the recent sites.
+    var home =
+        Json.object(Objects.requireNonNull(Json.read(root.resolve("demo/studio-home.json"))));
+    return Json.array(Objects.requireNonNull(home.get("recent"))).stream()
         .map(path ->
             new RecentSite(root.resolve((String) path).toAbsolutePath().normalize(), null, true))
         .toList();
@@ -554,8 +561,8 @@ public final class Screens {
     EXAMPLE
   }
 
-  record SiteSelection(Path path, SiteMode mode, Path previousLocation) {
-    SiteSelection(Path path, boolean demo, Path previousLocation) {
+  record SiteSelection(Path path, SiteMode mode, @Nullable Path previousLocation) {
+    SiteSelection(Path path, boolean demo, @Nullable Path previousLocation) {
       this(path, demo ? SiteMode.DEMO : SiteMode.LOCAL, previousLocation);
     }
 
@@ -584,7 +591,7 @@ public final class Screens {
     }
   }
 
-  private record OpenedSite(DemoSite site, SiteMemory.Prepared memory) {}
+  private record OpenedSite(DemoSite site, SiteMemory.@Nullable Prepared memory) {}
 
   DemoSite readSite(SiteSelection selection) throws IOException {
     return switch (selection.mode()) {
@@ -596,11 +603,11 @@ public final class Screens {
 
   /// Layouts are keyed by site folder. A sample window has no persistent site preferences because
   /// its folder expires with this session. The theme action still uses Studio's preferences.
-  StudioPreferences workspacePreferences(SiteSelection selection) {
+  @Nullable StudioPreferences workspacePreferences(SiteSelection selection) {
     return selection.example() ? null : preferences;
   }
 
-  private void openWorkspace(SiteSelection selection, JFrame previous) {
+  private void openWorkspace(SiteSelection selection, @Nullable JFrame previous) {
     if (reopenAfterQuit.quitting()) return;
     if (raiseOpenSite(selection.path().toAbsolutePath().normalize(), selection, previous)) return;
     if (operations.formatLocked()) {
@@ -620,7 +627,7 @@ public final class Screens {
     }
   }
 
-  private boolean raiseOpenSite(Path root, SiteSelection selection, JFrame previous) {
+  private boolean raiseOpenSite(Path root, SiteSelection selection, @Nullable JFrame previous) {
     for (var entry : openSites.entrySet()) {
       var frame = entry.getKey();
       var open = entry.getValue();
@@ -637,13 +644,13 @@ public final class Screens {
   /// publication, including any unsaved-work prompt after the loading dialog closes.
   private final class SiteOpening {
     private final SiteSelection selection;
-    private final JFrame previous;
-    private final StartupActivation startup;
+    private final @Nullable JFrame previous;
+    private final @Nullable StartupActivation startup;
     private final DialogScaffold loading;
     private final SiteOpenTask<OpenedSite> worker;
 
     private SiteOpening(
-        SiteSelection selection, JFrame previous, SessionOperations.Token operation) {
+        SiteSelection selection, @Nullable JFrame previous, SessionOperations.Token operation) {
       this.selection = selection;
       this.previous = previous;
       startup = starting && previous == null ? startupActivation : null;
@@ -817,7 +824,7 @@ public final class Screens {
         "Studio is opening this site.", site.toAbsolutePath().normalize().toString());
   }
 
-  private static DialogScaffold openingPanel(String heading, String location) {
+  private static DialogScaffold openingPanel(String heading, @Nullable String location) {
     var scaffold =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading(heading);
@@ -830,7 +837,7 @@ public final class Screens {
     return scaffold;
   }
 
-  private void showWelcomeIfNoWindows(JFrame previous) {
+  private void showWelcomeIfNoWindows(@Nullable JFrame previous) {
     if (previous == null) welcomeReturn.showIfNoWindow();
   }
 
@@ -838,7 +845,7 @@ public final class Screens {
     openWorkspace(site, null);
   }
 
-  private void rememberSite(OpenSite site, Path previousLocation, JFrame owner) {
+  private void rememberSite(OpenSite site, @Nullable Path previousLocation, JFrame owner) {
     if (preferences == null || site.example()) return;
     var openedAt = Instant.now();
     PreferenceWrite write =
@@ -863,7 +870,7 @@ public final class Screens {
     void run() throws IOException;
   }
 
-  private void persist(JFrame owner, PreferenceWrite write, BooleanSupplier current) {
+  private void persist(@Nullable JFrame owner, PreferenceWrite write, BooleanSupplier current) {
     if (reopenAfterQuit.quitting() || !current.getAsBoolean()) return;
     preferenceWrites.execute(() -> {
       try {
@@ -887,19 +894,21 @@ public final class Screens {
 
   /// Welcomes without starting any process; discovery only inspects engine files.
   final class WelcomeActions implements ActionContext {
-    private final JFrame frame;
+    private final @Nullable JFrame frame;
     private final Consumer<SiteSelection> open;
     private final WorkspaceEngine engine;
-    private final Function<Path, Optional<Path>> browseSite;
+    private final Function<@Nullable Path, Optional<Path>> browseSite;
     private final SiteActions actions = new SiteActions();
-    private WelcomePanel panel;
+    private @Nullable WelcomePanel panel;
 
-    private WelcomeActions(JFrame frame, Consumer<SiteSelection> open) {
+    private WelcomeActions(@Nullable JFrame frame, Consumer<SiteSelection> open) {
       this(frame, open, moved -> chooseSiteFolder(frame, moved));
     }
 
     WelcomeActions(
-        JFrame frame, Consumer<SiteSelection> open, Function<Path, Optional<Path>> browseSite) {
+        @Nullable JFrame frame,
+        Consumer<SiteSelection> open,
+        Function<@Nullable Path, Optional<Path>> browseSite) {
       this.frame = frame;
       this.open = open;
       this.browseSite = browseSite;
@@ -922,7 +931,9 @@ public final class Screens {
       panel = new WelcomePanel(loading ? null : welcomeRecents(), this);
       Runnable refreshRecents =
           () -> {
-            if (frame == null || frame.isDisplayable()) panel.updateRecents(welcomeRecents());
+            if (frame == null || frame.isDisplayable()) {
+              Objects.requireNonNull(panel).updateRecents(welcomeRecents());
+            }
           };
       if (preferences != null) {
         var unsubscribe = preferences.onRecentSitesChanged(refreshRecents);
@@ -935,11 +946,15 @@ public final class Screens {
                 }
               });
       }
-      if (loading) loaded.thenRunAsync(refreshRecents, SwingUtilities::invokeLater);
-      else if (preferences != null) panel.updateRecents(welcomeRecents());
+      if (loading)
+        Objects.requireNonNull(loaded).thenRunAsync(refreshRecents, SwingUtilities::invokeLater);
+      else if (preferences != null) {
+        Objects.requireNonNull(panel).updateRecents(welcomeRecents());
+      }
       engine.onChange(() ->
-          panel.refreshActions(
-              preferences != null && !engine.searching() && engine.current().isEmpty()));
+          Objects.requireNonNull(panel)
+              .refreshActions(
+                  preferences != null && !engine.searching() && engine.current().isEmpty()));
       engine.locate();
       return panel;
     }
@@ -950,7 +965,7 @@ public final class Screens {
     }
 
     @Override
-    public Window actionWindow() {
+    public @Nullable Window actionWindow() {
       return frame;
     }
 
@@ -987,18 +1002,19 @@ public final class Screens {
             "window.welcome",
             "window.next" ->
             MenuBars.runWindowAction(id, this);
-        case "app.palette" -> CommandPalette.show(frame, this);
+        case "app.palette" -> CommandPalette.show(window(), this);
         case "app.settings" -> showSettings(null);
         case "app.reopen-sites" -> {
           try {
-            preferences.setReopenSitesAtStartup(!preferences.reopenSitesAtStartup());
+            savedPreferences().setReopenSitesAtStartup(!savedPreferences().reopenSitesAtStartup());
           } catch (IOException failure) {
             status("Studio couldn’t save your startup setting.");
           }
         }
-        case "view.show-commands" -> preferences.setShowCommands(!preferences.showCommands());
+        case "view.show-commands" ->
+            savedPreferences().setShowCommands(!savedPreferences().showCommands());
         case "app.skip-solve-preview" ->
-            preferences.setSkipSolvePreview(!preferences.skipSolvePreview());
+            savedPreferences().setSkipSolvePreview(!savedPreferences().skipSolvePreview());
         case ReduceMotion.ID -> ReduceMotion.toggle();
         case "help.keymap" -> HelpDialogs.showShortcuts(frame, this);
         case "help.view-controls" -> HelpDialogs.showViewControls(frame, this);
@@ -1014,15 +1030,23 @@ public final class Screens {
                 site -> open.accept(new SiteSelection(site, false, null)));
         case "file.open-site" -> chooseSite(null);
         case "file.open-recent-site" -> {
-          var site = panel.selectedRecent().site();
+          // unavailableReason has refused these commands without a selected site.
+          var site = Objects.requireNonNull(Objects.requireNonNull(panel).selectedRecent()).site();
           open.accept(new SiteSelection(site.path(), site.demo(), null));
         }
-        case "file.locate-recent-site" -> chooseSite(panel.selectedRecent().site());
-        case "file.retry-recent-site" -> panel.retrySelectedRecent();
-        case "file.toggle-missing-sites" -> panel.toggleMissingSites();
+        case "file.locate-recent-site" ->
+            chooseSite(
+                Objects.requireNonNull(Objects.requireNonNull(panel).selectedRecent()).site());
+        case "file.retry-recent-site" -> Objects.requireNonNull(panel).retrySelectedRecent();
+        case "file.toggle-missing-sites" -> Objects.requireNonNull(panel).toggleMissingSites();
         case "file.remove-missing-site" ->
-            removeMissingSites(List.of(panel.selectedRecent().site().path()));
-        case "file.remove-missing-sites" -> removeMissingSites(panel.missingSites());
+            removeMissingSites(
+                List.of(
+                    Objects.requireNonNull(Objects.requireNonNull(panel).selectedRecent())
+                        .site()
+                        .path()));
+        case "file.remove-missing-sites" ->
+            removeMissingSites(Objects.requireNonNull(panel).missingSites());
         case "engine.settings", "language.choose-engine" ->
             showSettings(SettingsDialog.Page.ENGINE);
         case "language.use-default-engine" -> engine.useDefault();
@@ -1034,16 +1058,21 @@ public final class Screens {
       }
     }
 
-    // Null opens the real window; a test replaces it to see which page a command asks for.
-    private Consumer<SettingsDialog.Page> settingsOpener;
+    // Only a test makes the panel without a window, and it opens neither the palette nor Settings.
+    private JFrame window() {
+      return Objects.requireNonNull(frame, "this command opens over the welcome window");
+    }
 
-    private void showSettings(SettingsDialog.Page page) {
+    // Null opens the real window; a test replaces it to see which page a command asks for.
+    private @Nullable Consumer<SettingsDialog.Page> settingsOpener;
+
+    private void showSettings(SettingsDialog.@Nullable Page page) {
       if (settingsOpener != null) {
         settingsOpener.accept(page);
         return;
       }
       SettingsDialog.show(
-          frame,
+          window(),
           this,
           engine,
           () -> preferences == null ? null : preferences.agentCommand().orElse(null),
@@ -1055,14 +1084,15 @@ public final class Screens {
       settingsOpener = opener;
     }
 
-    private void chooseSite(RecentSite moved) {
+    private void chooseSite(@Nullable RecentSite moved) {
       var oldPath = moved == null ? null : moved.path();
       browseSite
           .apply(oldPath)
           .ifPresent(site -> open.accept(new SiteSelection(site, false, oldPath)));
     }
 
-    private static Optional<Path> chooseSiteFolder(Component parent, Path moved) {
+    private static Optional<Path> chooseSiteFolder(
+        @Nullable Component parent, @Nullable Path moved) {
       if (moved == null) return FilePickers.folder(parent, "Open site", "Open site", null);
       var name = moved.getFileName();
       return FilePickers.folder(
@@ -1070,7 +1100,7 @@ public final class Screens {
     }
 
     @Override
-    public String unavailableReason(String id) {
+    public @Nullable String unavailableReason(String id) {
       if (actions.has(id)) return actions.unavailableReason(id);
       Actions.get(id);
       return switch (id) {
@@ -1130,15 +1160,21 @@ public final class Screens {
       };
     }
 
+    // StudioMain's windows have preferences, and unavailableReason refuses the toggles without
+    // them.
+    private StudioPreferences savedPreferences() {
+      return Objects.requireNonNull(preferences, "this command needs saved preferences");
+    }
+
     private void removeMissingSites(List<Path> gone) {
       try {
-        preferences.forgetRecentSites(gone);
+        savedPreferences().forgetRecentSites(gone);
       } catch (IOException failure) {
         status("Studio couldn’t save the list of sites.");
       }
     }
 
-    private String recentUnavailableReason(String id) {
+    private @Nullable String recentUnavailableReason(String id) {
       var recent = panel == null ? null : panel.selectedRecent();
       if (recent == null) return "Select a recent site.";
       return switch (id) {
@@ -1160,7 +1196,7 @@ public final class Screens {
       };
     }
 
-    private String serverUnavailableReason() {
+    private @Nullable String serverUnavailableReason() {
       if (preferences == null)
         return "Studio needs its settings folder to start a site from a server.";
       if (engine.current().isPresent()) return null;
@@ -1170,12 +1206,12 @@ public final class Screens {
     }
 
     @Override
-    public String commandLine(String id) {
+    public @Nullable String commandLine(String id) {
       return null;
     }
 
     @Override
-    public void status(String text) {
+    public void status(@Nullable String text) {
       if (panel != null && (text == null || !text.equals(serverUnavailableReason()))) {
         panel.showFeedback(text);
       }

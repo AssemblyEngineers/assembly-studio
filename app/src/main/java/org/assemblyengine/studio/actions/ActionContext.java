@@ -14,7 +14,7 @@ public interface ActionContext {
 
   /// The `ae` command line an action would run in this window, or null when the action runs no
   /// command.
-  String commandLine(String id);
+  @Nullable String commandLine(String id);
 
   /// Shows a line in the status bar, or clears it when null.
   void status(String text);

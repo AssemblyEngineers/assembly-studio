@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.List;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.jspecify.annotations.Nullable;
 
 /// A working copy of the supplied example, owned by this Studio session.
 ///
@@ -24,7 +25,7 @@ final class ExampleSite {
   private static final Path SITE = Path.of("sites", "pavilion");
   private static final Path DESIGN = Path.of("pavilion.ae");
   private final Path applicationRoot;
-  private Path workingCopy;
+  private @Nullable Path workingCopy;
 
   ExampleSite(Path applicationRoot) {
     this.applicationRoot = applicationRoot;

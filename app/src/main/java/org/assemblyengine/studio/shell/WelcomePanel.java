@@ -310,7 +310,7 @@ public final class WelcomePanel extends StudioPanel {
     return recents.selected();
   }
 
-  public void showFeedback(String text) {
+  public void showFeedback(@Nullable String text) {
     feedback.setText(text);
     feedback.setVisible(text != null && !text.isBlank());
   }

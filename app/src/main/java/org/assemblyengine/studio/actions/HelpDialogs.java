@@ -29,6 +29,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Local help views sourced from the action registry and Studio's actual boundaries.
 public final class HelpDialogs {
@@ -38,29 +39,29 @@ public final class HelpDialogs {
   private HelpDialogs() {}
 
   /// Shows the current platform's shortcuts and palette access for every registered action.
-  public static void showShortcuts(Component parent, ActionContext context) {
+  public static void showShortcuts(@Nullable Component parent, ActionContext context) {
     createShortcutsPanel(context).show(parent, "Keyboard shortcuts");
   }
 
   /// Shows what the mouse and the trackpad do in the preview, which no shortcut list can: the
   /// pointer's controls have no keys.
-  public static void showViewControls(Component parent, ActionContext context) {
+  public static void showViewControls(@Nullable Component parent, ActionContext context) {
     createViewControlsPanel(() -> showShortcuts(parent, context))
         .show(parent, "Mouse and trackpad controls");
   }
 
   /// Shows a concise description of this local Studio application.
-  public static void showAbout(Component parent) {
+  public static void showAbout(@Nullable Component parent) {
     createAboutPanel().show(parent, "About Assembly Studio");
   }
 
   /// Shows the pinned Engine contracts with an offline summary and copyable source links.
-  public static void showEngineDocumentation(Component parent) {
+  public static void showEngineDocumentation(@Nullable Component parent) {
     createEngineDocumentationPanel().show(parent, "Engine documentation");
   }
 
   /// Shows how to read findings and look up their codes.
-  public static void showFindingDocumentation(Component parent) {
+  public static void showFindingDocumentation(@Nullable Component parent) {
     createFindingDocumentationPanel().show(parent, "Finding documentation");
   }
 
