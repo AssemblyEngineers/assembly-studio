@@ -3,8 +3,11 @@ package org.assemblyengine.studio.workspace.drawing;
 import java.awt.Component;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -42,6 +45,7 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// One worker session for toolbar commands, palette commands and the drawing in the view.
 public final class ToolPanel {
@@ -114,7 +118,8 @@ public final class ToolPanel {
       RegisteredTool owner,
       ElementInspector.MemberSelection selection,
       Workspace.Selected before,
-      String scratchFile) {}
+      String scratchFile,
+      Map<String, List<String>> picks) {}
 
   /// A chosen start that waits for the catalog, or for the Inspector to read its element again, and
   /// how to go on once it has both.
@@ -476,6 +481,10 @@ public final class ToolPanel {
       if (removed || closed) return Optional.of("This tool is no longer available.");
       if (moduleToolOwner == this && session.tool() != null)
         return Optional.ofNullable(session.unavailableReason("cancel"));
+      return startRefusal();
+    }
+
+    private Optional<String> startRefusal() {
       var reason = declaration.unavailableReason().get();
       if (reason.isPresent()) return reason;
       var result = catalog.current();
@@ -489,8 +498,23 @@ public final class ToolPanel {
 
     @Override
     public void requestActivation() {
-      var refusal = unavailableReason();
-      if (removed || closed) throw new IllegalStateException(refusal.orElseThrow());
+      activateOrToggle(null);
+    }
+
+    @Override
+    public void requestActivation(Map<String, List<String>> picks) {
+      if (!SwingUtilities.isEventDispatchThread())
+        throw new IllegalStateException("Start tools on the event thread.");
+      if (removed || closed) throw new IllegalStateException("This tool is no longer available.");
+      var snapshot = new LinkedHashMap<String, List<String>>();
+      picks.forEach(
+          (name, elements) -> snapshot.put(Objects.requireNonNull(name), List.copyOf(elements)));
+      activateOrToggle(Collections.unmodifiableMap(snapshot));
+    }
+
+    private void activateOrToggle(@Nullable Map<String, List<String>> picks) {
+      var refusal = picks == null ? unavailableReason() : startRefusal();
+      if (removed || closed) throw new IllegalStateException("This tool is no longer available.");
       if (refusal.isPresent()) {
         choiceRefused(declaration.actionId());
         if (session.tool() == null) {
@@ -499,7 +523,7 @@ public final class ToolPanel {
         } else context.status(refusal.get());
         return;
       }
-      if (moduleToolOwner == this && session.tool() != null) {
+      if (picks == null && moduleToolOwner == this && session.tool() != null) {
         nextDrawingRequest();
         session.cancel();
         return;
@@ -510,7 +534,9 @@ public final class ToolPanel {
         context.status(CHOOSE_AGAIN);
         return;
       }
-      var requested = requestTool(choice, this);
+      var requested =
+          requestTool(
+              choice, this, scratchFileFor(choice.tool()), picks == null ? Map.of() : picks);
       session.switchTool(() -> activate(requested));
     }
 
@@ -624,7 +650,8 @@ public final class ToolPanel {
         requested.owner(),
         now,
         selection.snapshot(),
-        file.isBlank() ? scratchFileFor(requested.choice().tool()) : file);
+        file.isBlank() ? scratchFileFor(requested.choice().tool()) : file,
+        requested.picks());
   }
 
   public void select(ElementInspector.MemberSelection selected) {
@@ -958,7 +985,7 @@ public final class ToolPanel {
   }
 
   private ToolStart requestTool(DrawingToolCatalog.Choice choice, RegisteredTool owner) {
-    return requestTool(choice, owner, scratchFileFor(choice.tool()));
+    return requestTool(choice, owner, scratchFileFor(choice.tool()), Map.of());
   }
 
   /// The design file for a new element, or empty when the tool edits the selected one.
@@ -969,11 +996,14 @@ public final class ToolPanel {
   }
 
   private ToolStart requestTool(
-      DrawingToolCatalog.Choice choice, RegisteredTool owner, String file) {
+      DrawingToolCatalog.Choice choice,
+      RegisteredTool owner,
+      String file,
+      Map<String, List<String>> picks) {
     // Cancellation and opening a tab can move the caret before the worker starts.
     var selected = selection.current();
     var before = selection.snapshot();
-    return new ToolStart(nextDrawingRequest(), choice, owner, selected, before, file);
+    return new ToolStart(nextDrawingRequest(), choice, owner, selected, before, file, picks);
   }
 
   private boolean ownsRequest(ToolStart requested) {
@@ -1128,7 +1158,7 @@ public final class ToolPanel {
     if (!canStart(requested)) return;
     if (!keptSelection(requested)) return;
     drawn.bind(members, target.path());
-    startWorker(requested, () -> session.begin(tool, target));
+    startWorker(requested, () -> session.begin(tool, target, () -> initialPicks(requested)));
   }
 
   private void startScratch(ToolStart requested, NewDrawing draft, String name) {
@@ -1139,7 +1169,15 @@ public final class ToolPanel {
     String file = requested.scratchFile();
     drawn.scratch(draft.kind(), file, name);
     String snapshot = scratchSnapshot(draft);
-    startWorker(requested, () -> session.scratch(tool, file, draft.kind(), name, snapshot));
+    startWorker(
+        requested,
+        () ->
+            session.scratch(
+                tool, file, draft.kind(), name, snapshot, () -> initialPicks(requested)));
+  }
+
+  private void initialPicks(ToolStart requested) {
+    if (ownsRequest(requested)) gestures.initialPicks(requested.picks().entrySet().iterator());
   }
 
   private String scratchSnapshot(NewDrawing draft) {
@@ -1385,7 +1423,9 @@ public final class ToolPanel {
             () -> MenuBars.dispatch(context, "tools.open-design-file"),
             (choice, path, kind, element) ->
                 startScratch(
-                    requestTool(choice, null, path), new NewDrawing(kind, null, ""), element));
+                    requestTool(choice, null, path, Map.of()),
+                    new NewDrawing(kind, null, ""),
+                    element));
     scratchForm = form;
     form.refresh();
     presenter.show(form.dialog(), "Create element with tool", true);

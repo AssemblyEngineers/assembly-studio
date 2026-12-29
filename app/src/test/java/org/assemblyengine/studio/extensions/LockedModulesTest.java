@@ -15,8 +15,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import javax.swing.SwingUtilities;
+import javax.tools.ToolProvider;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.testkit.FakeStudioContext;
 import org.assemblyengine.studio.testkit.StudioModuleChecks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -156,6 +159,95 @@ class LockedModulesTest {
       var type = loader.loadClass(module.entry()).asSubclass(StudioModule.class);
       StudioModuleChecks.assertClosesCleanly(type.getConstructor().newInstance());
     }
+  }
+
+  @Test
+  void aModuleCompiledAgainstThe221ToolRegistrationStillLoadsAndUsesTheToggle() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    var entries = ExtensionFixtures.component(site);
+    var descriptor =
+        Json.object(Json.parse(new String(entries.get("component.json"), StandardCharsets.UTF_8)));
+    Json.object(descriptor.get("studio")).put("api", "2.2.1");
+    Json.object(descriptor.get("studio")).put("entry", "example.Drawing");
+    entries.put("component.json", Json.encode(descriptor).getBytes(StandardCharsets.UTF_8));
+    entries.put(
+        "META-INF/assembly/studio.jar",
+        ExtensionFixtures.archive(Map.of("example/Drawing.class", compileDrawingAgainst221())));
+    ExtensionFixtures.pin(site, entries);
+    var result = LockedModules.read(site, temporary.resolve("cache"));
+    assertTrue(result.notices().isEmpty(), () -> result.notices().toString());
+    var module = result.modules().getFirst();
+    try (var loader = new ModuleClassLoader(module.entries())) {
+      var type = loader.loadClass(module.entry()).asSubclass(StudioModule.class);
+      var drawing = type.getConstructor().newInstance();
+      SwingUtilities.invokeAndWait(() -> {
+        var context = new FakeStudioContext();
+        drawing.start(context);
+        assertTrue(context.outstandingRegistrations().contains("tool draw"));
+        drawing.close();
+        assertTrue(context.outstandingRegistrations().isEmpty());
+        context.close();
+      });
+    }
+  }
+
+  // Compile against the old interface, then package just the module. Studio supplies the current
+  // interface at runtime, including the newly added default method.
+  private byte[] compileDrawingAgainst221() throws Exception {
+    var api = temporary.resolve("Viewport.java");
+    Files.writeString(
+        api,
+        """
+        package org.assemblyengine.studio.api;
+        import java.util.Optional;
+        import java.util.function.Consumer;
+        import java.util.function.Supplier;
+        public interface Viewport {
+          record Tool(String id, String title, String description, String icon, String workerToolId,
+              String actionId, Supplier<Optional<String>> unavailableReason, boolean editsDesign) {}
+          record Finished() {}
+          interface ToolRegistration extends Registration {
+            Optional<String> unavailableReason();
+            void requestActivation();
+            Registration listenFinished(Consumer<Finished> listener);
+          }
+        }
+        """);
+    var source = temporary.resolve("Drawing.java");
+    Files.writeString(
+        source,
+        """
+        package example;
+        import java.util.Optional;
+        import org.assemblyengine.studio.api.StudioContext;
+        import org.assemblyengine.studio.api.StudioModule;
+        import org.assemblyengine.studio.api.Viewport;
+        public final class Drawing implements StudioModule {
+          private Viewport.ToolRegistration handle;
+          public void start(StudioContext context) {
+            handle = context.tool(new Viewport.Tool("draw", "Draw", "Draw a shape.", "area",
+                "worker", "start", Optional::empty, true));
+            handle.requestActivation();
+          }
+          public void close() { handle.close(); }
+        }
+        """);
+    var classpath =
+        Path.of(StudioModule.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    assertEquals(
+        0,
+        ToolProvider.getSystemJavaCompiler()
+            .run(
+                null,
+                null,
+                null,
+                "-classpath",
+                classpath.toString(),
+                "-d",
+                temporary.toString(),
+                api.toString(),
+                source.toString()));
+    return Files.readAllBytes(temporary.resolve("example/Drawing.class"));
   }
 
   @Test

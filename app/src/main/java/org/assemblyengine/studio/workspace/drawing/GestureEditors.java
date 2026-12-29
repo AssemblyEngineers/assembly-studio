@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.workspace.drawing;
 
 import java.awt.Component;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import javax.swing.JComboBox;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -222,6 +224,21 @@ final class GestureEditors {
     if (selected == null) return "Select an element in 3D or Site.";
     return pickEditor.addReason(
         selected.members().element().name(), selected.members().element().kind());
+  }
+
+  /// Each pick needs the state returned by the preceding one. The session only calls the
+  /// continuation on acceptance by the same live worker, even when the tool was restarted.
+  void initialPicks(Iterator<Map.Entry<String, List<String>>> picks) {
+    if (!picks.hasNext()) return;
+    var next = picks.next();
+    long owner = session.ownership();
+    session.pick(
+        next.getKey(),
+        next.getValue(),
+        () -> {
+          layer.stations().picked();
+          if (session.ownership() == owner) initialPicks(picks);
+        });
   }
 
   private void pick() {

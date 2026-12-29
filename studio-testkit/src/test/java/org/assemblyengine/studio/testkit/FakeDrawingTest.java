@@ -11,7 +11,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -330,6 +333,48 @@ class FakeDrawingTest {
       source.element = "bridge";
       source.signal();
       assertEquals(List.of("section"), context.shownProfileIds());
+    });
+  }
+
+  @Test
+  void freshDrawingRequestsKeepTheirFieldAndElementOrderAfterTheCallerChangesBoth() {
+    onEdt(context -> {
+      var tool =
+          context.tool(
+              new Viewport.Tool(
+                  "draw",
+                  "Draw",
+                  "Draw a shape.",
+                  "area",
+                  "worker",
+                  "start",
+                  java.util.Optional::empty,
+                  true));
+      var first = new ArrayList<>(List.of("b", "a"));
+      var picks = new LinkedHashMap<String, List<String>>();
+      picks.put("start", first);
+      picks.put("middle", List.of("d", "c"));
+      picks.put("end", List.of("f", "e"));
+      tool.requestActivation(picks);
+      first.clear();
+      picks.clear();
+      var requests = context.toolActivations();
+      tool.requestActivation();
+      tool.requestActivation(Map.of());
+      tool.close();
+      assertThrows(IllegalStateException.class, () -> tool.requestActivation(Map.of()));
+      assertEquals(1, requests.size());
+      assertEquals("draw", requests.getFirst().id());
+      var recorded = requests.getFirst().picks();
+      assertEquals(List.of("start", "middle", "end"), List.copyOf(recorded.keySet()));
+      assertEquals(List.of("b", "a"), recorded.get("start"));
+      assertEquals(List.of("d", "c"), recorded.get("middle"));
+      assertEquals(List.of("f", "e"), recorded.get("end"));
+      assertThrows(UnsupportedOperationException.class, recorded::clear);
+      assertThrows(UnsupportedOperationException.class, recorded.get("start")::clear);
+      assertEquals(
+          List.of(requests.getFirst(), new FakeStudioContext.ToolActivation("draw", Map.of())),
+          context.toolActivations());
     });
   }
 

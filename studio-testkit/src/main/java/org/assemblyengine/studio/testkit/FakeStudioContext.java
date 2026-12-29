@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.NotDirectoryException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -93,6 +94,7 @@ public final class FakeStudioContext implements StudioContext {
   private final Set<String> ids = new HashSet<>();
   // Each viewport tool's action id, by tool id.
   private final Map<String, String> toolActions = new LinkedHashMap<>();
+  private final List<ToolActivation> toolActivations = new ArrayList<>();
   private boolean toolbarGroup;
   private Stage stage = Stage.EMPTY;
   private final List<Throwable> actionFailures = new ArrayList<>();
@@ -886,6 +888,13 @@ public final class FakeStudioContext implements StudioContext {
       }
 
       @Override
+      public void requestActivation(Map<String, List<String>> picks) {
+        requireUi();
+        if (!handle.isLive()) throw new IllegalStateException("Tool is closed");
+        toolActivations.add(new ToolActivation(tool.id(), picks));
+      }
+
+      @Override
       public Registration listenFinished(Consumer<Viewport.Finished> listener) {
         requireUi();
         if (!handle.isLive()) throw new IllegalStateException("Tool is closed");
@@ -897,6 +906,32 @@ public final class FakeStudioContext implements StudioContext {
         handle.close();
       }
     };
+  }
+
+  /// A module's request to start a fresh drawing with initial picks.
+  ///
+  /// @param id the module-local tool ID
+  /// @param picks an immutable snapshot in submission order
+  public record ToolActivation(String id, Map<String, List<String>> picks) {
+    /// Takes a snapshot of both the map and each list.
+    ///
+    /// @param id the module-local tool ID
+    /// @param picks element IDs by field name
+    public ToolActivation {
+      Objects.requireNonNull(id);
+      var snapshot = new LinkedHashMap<String, List<String>>();
+      picks.forEach(
+          (name, elements) -> snapshot.put(Objects.requireNonNull(name), List.copyOf(elements)));
+      picks = Collections.unmodifiableMap(snapshot);
+    }
+  }
+
+  /// {@return the requests made with initial picks, in call order} Includes empty maps and requests
+  /// made before a registration closed. The fake records the call without checking availability or
+  /// simulating an Engine result. The no-argument toggle is not recorded.
+  public List<ToolActivation> toolActivations() {
+    requireUi();
+    return List.copyOf(toolActivations);
   }
 
   /// Publishes the event's resulting selection and, when present, its design buffer before running

@@ -1519,6 +1519,13 @@ public final class ModuleContext implements StudioContext {
     }
 
     @Override
+    public void requestActivation(Map<String, List<String>> picks) {
+      requireActiveEdt();
+      if (disposed) throw new IllegalStateException("This tool registration is closed");
+      source.requestActivation(picks);
+    }
+
+    @Override
     public Registration listenFinished(Consumer<Viewport.Finished> listener) {
       requireActiveEdt();
       if (disposed) throw new IllegalStateException("This tool registration is closed");

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.Jobs;
@@ -12,7 +13,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.ui.DialogScaffold;
 
-final class TestModuleServices implements Jobs, ProposedEdits, Registration {
+public final class TestModuleServices implements Jobs, ProposedEdits, Registration {
   final List<ProposedEdits.Proposal> reviews = new ArrayList<>();
   final List<ProposedEdits.Proposal> undoSteps = new ArrayList<>();
   final List<Job> jobs = new ArrayList<>();
@@ -34,13 +35,36 @@ final class TestModuleServices implements Jobs, ProposedEdits, Registration {
   }
 
   ModuleContext.Services bindings(org.assemblyengine.studio.lsp.LanguageServer language) {
+    return bindings(language, this::tool);
+  }
+
+  /// A context with a real host for drawing tools and empty selection and camera fixtures.
+  public static ModuleContext withTools(
+      java.nio.file.Path root, Function<Viewport.Tool, Viewport.ToolRegistration> tools) {
+    var workspace = new org.assemblyengine.studio.testkit.FakeStudioContext();
+    var services =
+        new TestModuleServices()
+            .bindings(new org.assemblyengine.studio.lsp.UnavailableLanguageServer(), tools);
+    return new ModuleContext(
+        root,
+        workspace.selection(),
+        workspace.camera(),
+        services,
+        failure -> {
+          throw new AssertionError(failure);
+        });
+  }
+
+  private ModuleContext.Services bindings(
+      org.assemblyengine.studio.lsp.LanguageServer language,
+      Function<Viewport.Tool, Viewport.ToolRegistration> tools) {
     return new ModuleContext.Services(
         "test.module",
         language,
         language::buffer,
         this,
         this,
-        this::tool,
+        tools,
         this::store,
         (site, element) -> {
           throw new AssertionError("No receipt service in this fixture");

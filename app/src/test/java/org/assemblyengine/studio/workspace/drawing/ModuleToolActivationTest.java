@@ -44,6 +44,25 @@ class ModuleToolActivationTest {
   }
 
   @Test
+  void aBoundDrawingStartsWithPicksInsteadOfTogglingTheExistingSession() throws Exception {
+    var worker = new RecordedWorker();
+    var members = new WorkspaceClient(worker).members(PIECE.path(), PIECE.start()).join();
+    try (var ui = onEdt(() -> new ToolPanelHarness(worker))) {
+      awaitState(() -> !ui.panel.loading(), "module worker catalog");
+      SwingUtilities.invokeAndWait(() -> {
+        ui.panel.select(InspectorTestHooks.memberSelection(PIECE, members, false));
+        var registration = register(ui.panel, "fixture.test", "Reshape from module", ACTIVATE);
+        registration.requestActivation();
+        registration.requestActivation(Map.of("anchors", List.of("a", "b")));
+        assertEquals(2, worker.count("ae/tool/begin"));
+        assertEquals(1, worker.count("ae/tool/cancel"));
+        assertEquals(1, worker.count("ae/tool/pick"));
+        registration.close();
+      });
+    }
+  }
+
+  @Test
   void aRefusedSwitchWhileAnotherToolIsActiveSaysWhy() throws Exception {
     var worker = new RecordedWorker();
     var members = new WorkspaceClient(worker).members(PIECE.path(), PIECE.start()).join();

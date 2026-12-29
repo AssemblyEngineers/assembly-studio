@@ -1112,10 +1112,15 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public void begin(ToolClient.ToolInfo info, Target target) {
-    begin(info, target, false);
+    begin(info, target, () -> {});
   }
 
-  private void begin(ToolClient.ToolInfo info, Target target, boolean refresh) {
+  /// Runs the continuation only for this successful start, never for a late answer or a retry.
+  public void begin(ToolClient.ToolInfo info, Target target, Runnable opened) {
+    begin(info, target, false, opened);
+  }
+
+  private void begin(ToolClient.ToolInfo info, Target target, boolean refresh, Runnable opened) {
     if (!available("begin")) return;
     String text = host.text(target.path());
     if (text == null) {
@@ -1125,7 +1130,7 @@ public final class ToolSession implements AutoCloseable {
     long owner = start(info, target.path(), text, true);
     if (!ownsWorker(owner)) return;
     var client = new ToolClient(pinned(link.generation()));
-    Runnable restart = () -> begin(info, target, true);
+    Runnable restart = () -> begin(info, target, true, () -> {});
     retryStart = restart;
     reopen = (attempt, pinnedClient) -> beginCurrent(attempt, pinnedClient, info, target);
     begun(
@@ -1137,7 +1142,8 @@ public final class ToolSession implements AutoCloseable {
                 ? reopen.open(owner, client)
                 : client.begin(info.component(), info.name(), target),
         restart,
-        false);
+        false,
+        opened);
   }
 
   /// A bound draft can only reopen as a bound edit. Read its shape in the same snapshot as the new
@@ -1175,6 +1181,17 @@ public final class ToolSession implements AutoCloseable {
 
   public void scratch(
       ToolClient.ToolInfo info, String path, String kind, String name, String snapshot) {
+    scratch(info, path, kind, name, snapshot, () -> {});
+  }
+
+  /// As for a bound edit, the continuation belongs only to this start.
+  public void scratch(
+      ToolClient.ToolInfo info,
+      String path,
+      String kind,
+      String name,
+      String snapshot,
+      Runnable opened) {
     if (!available("scratch")) return;
     if (!DesignFiles.acceptsElements(Path.of(path))) {
       refuse("Open a design file other than site.ae before drawing.");
@@ -1199,7 +1216,8 @@ public final class ToolSession implements AutoCloseable {
         client,
         () -> client.scratch(info.component(), info.name(), path, kind, name, snapshot),
         restart,
-        true);
+        true,
+        opened);
   }
 
   private long start(ToolClient.ToolInfo info, String file, String text, boolean existing) {
@@ -1226,7 +1244,8 @@ public final class ToolSession implements AutoCloseable {
       ToolClient client,
       Supplier<CompletableFuture<ToolClient.Session>> request,
       Runnable restart,
-      boolean scratch) {
+      boolean scratch,
+      Runnable onOpened) {
     var settled = new CompletableFuture<Void>();
     var opened = afterEarlierStart(owner, connection, request);
     earlierStart = new EarlierStart(connection, settled);
@@ -1262,6 +1281,7 @@ public final class ToolSession implements AutoCloseable {
                     "Place points in 3D or Top, or enter coordinates.";
                 case null -> "";
               });
+          if (ownsWorker(owner) && phase == Phase.ACTIVE) onOpened.run();
         }));
   }
 
