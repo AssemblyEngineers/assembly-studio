@@ -3,6 +3,7 @@ package org.assemblyengine.studio.forms;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import javax.swing.JButton;
@@ -14,6 +15,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// A site's required settings, staged together and saved in one write before any other setting.
 ///
@@ -39,25 +41,25 @@ final class RequiredSetup {
   static final RequiredSetup NONE = new RequiredSetup();
 
   private final List<Member> required;
-  private final MemberForm.SubmitFirstSettings submit;
-  private final FormValues values;
-  private final PendingWrite write;
-  private final Updates updates;
+  private final MemberForm.@Nullable SubmitFirstSettings submit;
+  private final @Nullable FormValues values;
+  private final @Nullable PendingWrite write;
+  private final @Nullable Updates updates;
   private final Set<String> invalid = new HashSet<>();
   private boolean open;
   private boolean created;
   private boolean closed;
-  private JButton save;
-  private JButton cancel;
-  private JLabel refusal;
-  private JLabel progress;
+  private @Nullable Page page;
+
+  /// What actions() built for the staging page.
+  private record Page(JButton save, JButton cancel, JLabel refusal, JLabel progress) {}
 
   RequiredSetup(
       List<Member> required,
-      MemberForm.SubmitFirstSettings submit,
-      FormValues values,
-      PendingWrite write,
-      Updates updates) {
+      MemberForm.@Nullable SubmitFirstSettings submit,
+      @Nullable FormValues values,
+      @Nullable PendingWrite write,
+      @Nullable Updates updates) {
     this.required = List.copyOf(required);
     this.submit = submit;
     this.values = values;
@@ -89,37 +91,41 @@ final class RequiredSetup {
 
   /// Save and Cancel, with the save's progress and refusal, for the staging page.
   JComponent actions(BiConsumer<JButton, String> onAction) {
-    save = Buttons.primary("Save site settings", Buttons.Height.COMPACT);
+    var save = Buttons.primary("Save site settings", Buttons.Height.COMPACT);
     save.setName("saveRequiredSiteSettings");
     onAction.accept(save, "inspector.saveRequiredSiteSettings");
-    cancel = Buttons.link("Cancel", Buttons.Height.COMPACT);
+    var cancel = Buttons.link("Cancel", Buttons.Height.COMPACT);
     cancel.setName("cancelRequiredSiteSettings");
     onAction.accept(cancel, "inspector.cancelRequiredSiteSettings");
-    refusal = Ui.small("", "danger-text");
+    var refusal = Ui.small("", "danger-text");
     refusal.setName("requiredSiteSettingsRefusal");
     refusal.setVisible(false);
-    progress = Ui.small("Saving site settings…", "text-secondary");
+    var progress = Ui.small("Saving site settings…", "text-secondary");
     progress.setName("requiredSiteSettingsProgress");
+    page = new Page(save, cancel, refusal, progress);
     updateActions();
     return Ui.column(StudioTheme.px("space-2"), new FormLine(save, cancel), progress, refusal);
   }
 
   boolean ready() {
-    if (!staging() || write.pending() || !invalid.isEmpty()) return false;
+    if (!staging() || write().pending() || !invalid.isEmpty()) return false;
     for (var member : required) {
-      if (!MemberCollections.complete(values.value(member))) return false;
+      if (!MemberCollections.complete(values().value(member))) return false;
     }
     return true;
   }
 
   void updateActions() {
     boolean ready = ready();
-    save.setEnabled(ready);
-    boolean pending = write.pending();
-    progress.setVisible(pending);
-    save.setToolTipText(
-        pending || ready ? null : "Fill in each required setting and fix any errors.");
-    cancel.setEnabled(!pending);
+    var built = page();
+    built.save().setEnabled(ready);
+    boolean pending = write().pending();
+    built.progress().setVisible(pending);
+    built
+        .save()
+        .setToolTipText(
+            pending || ready ? null : "Fill in each required setting and fix any errors.");
+    built.cancel().setEnabled(!pending);
   }
 
   /// Records whether a staged field's text can be saved.
@@ -136,45 +142,51 @@ final class RequiredSetup {
 
   void start() {
     open = true;
-    updates.rerender();
-    updates.focusFirst(required.getFirst().name());
+    updates().rerender();
+    updates().focusFirst(required.getFirst().name());
   }
 
   void cancel() {
     open = false;
     invalid.clear();
-    for (var member : required) values.put(member, null);
-    updates.shapesChanged();
-    updates.rerender();
-    updates.focusAddSetting();
+    for (var member : required) values().put(member, null);
+    updates().shapesChanged();
+    updates().rerender();
+    updates().focusAddSetting();
   }
 
   void save() {
     var submitted = new LinkedHashMap<String, MemberValue>();
-    for (var member : required) submitted.put(member.name(), values.value(member));
+    for (var member : required) submitted.put(member.name(), values().value(member));
+    var write = write();
+    var updates = updates();
     write.begin();
     updates.rerender();
     int version = write.version();
-    submit.write(
-        submitted,
-        () -> !closed && version == write.version(),
-        result -> {
-          write.end();
-          if (closed) return;
-          if (result.applied()) {
-            open = false;
-            created = true;
-          }
-          updates.rerender();
-          if (!result.applied()) {
-            var reason = result.inlineError();
-            if (reason != null) refusal.setText(Html.literal(reason));
-            refusal.setVisible(reason != null);
-            updates.focus(save);
-          } else {
-            updates.focusFirst(required.getFirst().name());
-          }
-        });
+    // A form that stages was given somewhere to submit.
+    Objects.requireNonNull(submit)
+        .write(
+            submitted,
+            () -> !closed && version == write.version(),
+            result -> {
+              write.end();
+              if (closed) return;
+              if (result.applied()) {
+                open = false;
+                created = true;
+              }
+              updates.rerender();
+              if (!result.applied()) {
+                var reason = result.inlineError();
+                // Each rerender above built a staging page.
+                var built = page();
+                if (reason != null) built.refusal().setText(Html.literal(reason));
+                built.refusal().setVisible(reason != null);
+                updates.focus(built.save());
+              } else {
+                updates.focusFirst(required.getFirst().name());
+              }
+            });
   }
 
   /// Carries open staging over from the form this one replaces.
@@ -183,10 +195,28 @@ final class RequiredSetup {
     open = true;
     for (var member : required) {
       var value = previousValues.written(member);
-      if (value != null) values.put(member, value);
+      if (value != null) values().put(member, value);
     }
     invalid.addAll(previous.invalid);
-    updates.shapesChanged();
+    updates().shapesChanged();
+  }
+
+  /// NONE has no values, write or updates. It never stages, so nothing asks it for them.
+  private FormValues values() {
+    return Objects.requireNonNull(values);
+  }
+
+  private PendingWrite write() {
+    return Objects.requireNonNull(write);
+  }
+
+  private Updates updates() {
+    return Objects.requireNonNull(updates);
+  }
+
+  /// Built by actions(), which the staging page calls before anything updates it.
+  private Page page() {
+    return Objects.requireNonNull(page);
   }
 
   /// A save answered after this closes ends its write and shows nothing.

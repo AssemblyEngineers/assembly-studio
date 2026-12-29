@@ -6,6 +6,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.swing.JButton;
@@ -23,6 +24,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The refusal rows of one form's current tree, and the one row of save feedback.
 ///
@@ -31,13 +33,13 @@ import org.assemblyengine.studio.ui.Ui;
 /// when the form lays its rows out again.
 final class FieldRefusals {
   /// A refusal's text, kept so a rebuilt field with the same spelling shows it again.
-  record RejectedText(String message, Span bounds, boolean submission) {}
+  record RejectedText(String message, @Nullable Span bounds, boolean submission) {}
 
   private static final class Refusal {
     final JPanel row;
     final Prose text;
-    private JTextField source;
-    private String spelling;
+    private @Nullable JTextField source;
+    private @Nullable String spelling;
     private boolean submission;
 
     Refusal(JPanel row, Prose text) {
@@ -45,13 +47,13 @@ final class FieldRefusals {
       this.text = text;
     }
 
-    void show(String message) {
+    void show(@Nullable String message) {
       show(message, null, false);
     }
 
-    void show(String message, JTextField source, boolean submission) {
+    void show(@Nullable String message, @Nullable JTextField source, boolean submission) {
       this.source = message == null ? null : source;
-      spelling = this.source == null ? null : source.getText();
+      spelling = this.source == null ? null : this.source.getText();
       this.submission = submission;
       text.setText(message);
       text.setToolTipText(message);
@@ -60,7 +62,7 @@ final class FieldRefusals {
       row.setVisible(message != null);
     }
 
-    RejectedText forField(JTextField field, Span bounds) {
+    @Nullable RejectedText forField(JTextField field, @Nullable Span bounds) {
       // A refusal can share a row with other fields, but it belongs to one spelling.
       return field == source && field.getText().equals(spelling)
           ? new RejectedText(text.getText(), bounds, submission)
@@ -69,15 +71,15 @@ final class FieldRefusals {
   }
 
   private final Consumer<String> actions;
-  private final Function<ShapeId, JComponent> addressTarget;
+  private final Function<ShapeId, @Nullable JComponent> addressTarget;
   private final Map<ShapeId, Refusal> errors = new LinkedHashMap<>();
-  private Prose saveStatus;
-  private JPanel saveRow;
-  private JButton cancelSave;
-  private String savingMember;
+  private @Nullable Prose saveStatus;
+  private @Nullable JPanel saveRow;
+  private @Nullable JButton cancelSave;
+  private @Nullable String savingMember;
 
   /// @param addressTarget the current tree's control at an exact address, or null
-  FieldRefusals(Consumer<String> actions, Function<ShapeId, JComponent> addressTarget) {
+  FieldRefusals(Consumer<String> actions, Function<ShapeId, @Nullable JComponent> addressTarget) {
     this.actions = actions;
     this.addressTarget = addressTarget;
   }
@@ -114,18 +116,19 @@ final class FieldRefusals {
   }
 
   /// The message showing in the refusal row built for exactly this address, or null.
-  String shownAt(ShapeId address) {
+  @Nullable String shownAt(ShapeId address) {
     var refusal = errors.get(address);
     return refusal == null || !refusal.row.isVisible() ? null : refusal.text.getText();
   }
 
   /// Shows a message in the refusal row built for exactly this address.
   void showAt(ShapeId address, String message) {
-    errors.get(address).show(message);
+    // Callers build the row for this address first.
+    Objects.requireNonNull(errors.get(address)).show(message);
   }
 
   /// Shows a field's own refusal, tied to the text of the field at that address if there is one.
-  void show(ShapeId address, String message) {
+  void show(ShapeId address, @Nullable String message) {
     var error = refusalFor(address);
     if (error != null)
       error.show(
@@ -133,7 +136,7 @@ final class FieldRefusals {
   }
 
   /// Shows the host's answer to a submitted spelling.
-  void showSubmission(ShapeId address, String message, JTextField field) {
+  void showSubmission(ShapeId address, String message, @Nullable JTextField field) {
     var refusal = refusalFor(address);
     if (refusal != null) refusal.show(message, field, true);
   }
@@ -150,21 +153,22 @@ final class FieldRefusals {
   }
 
   /// The refusal showing for this field's current spelling, or null.
-  RejectedText rejected(ShapeId address, JTextField field, Span bounds) {
+  @Nullable RejectedText rejected(ShapeId address, JTextField field, @Nullable Span bounds) {
     var error = refusalFor(address);
     return error == null ? null : error.forField(field, bounds);
   }
 
   /// The refusal row under the address's own field, or the setting's own when that field is not
   /// shown.
-  private Refusal refusalFor(ShapeId address) {
+  private @Nullable Refusal refusalFor(ShapeId address) {
     var exact = errors.get(address);
     return exact != null ? exact : errors.get(new ShapeId(address.member(), -1, null));
   }
 
   /// @param member the saving setting, or null once the form is disposed
   /// @param changeAddress the address of the write in flight, or null
-  void progress(String member, EditSaveProgress progress, ShapeId changeAddress) {
+  void progress(
+      @Nullable String member, EditSaveProgress progress, @Nullable ShapeId changeAddress) {
     String message = progress.message();
     savingMember = message == null ? null : member;
     if (saveStatus == null) {
@@ -185,16 +189,17 @@ final class FieldRefusals {
     }
     saveStatus.setText(message);
     saveStatus.getAccessibleContext().setAccessibleName(message);
-    cancelSave.setVisible(progress.showCancel() && savingMember != null);
+    // Built with saveStatus.
+    Objects.requireNonNull(cancelSave).setVisible(progress.showCancel() && savingMember != null);
     mount(changeAddress);
   }
 
   /// Puts the save feedback back above its refusal after the rows were built again.
-  void remount(ShapeId changeAddress) {
+  void remount(@Nullable ShapeId changeAddress) {
     if (savingMember != null) mount(changeAddress);
   }
 
-  private void mount(ShapeId changeAddress) {
+  private void mount(@Nullable ShapeId changeAddress) {
     var refusal =
         savingMember == null
             ? null
@@ -203,6 +208,8 @@ final class FieldRefusals {
                 : errors.get(new ShapeId(savingMember, -1, null));
     var row = refusal == null ? null : refusal.row;
     var target = row == null ? null : row.getParent();
+    // Only a named saving member mounts, and progress() built the row when it named one.
+    var saveRow = Objects.requireNonNull(this.saveRow);
     var previous = saveRow.getParent();
     if (previous == target
         && (target == null

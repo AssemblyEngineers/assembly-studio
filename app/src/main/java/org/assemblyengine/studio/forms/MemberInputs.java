@@ -24,6 +24,7 @@ import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.ui.kit.PicturePicker;
 import org.assemblyengine.studio.ui.kit.ReferenceList;
 import org.assemblyengine.studio.ui.kit.SegmentedChoice;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the input bindings for one set of Inspector rows. Closing it detaches the callbacks before
 /// a rebuild can deliver focus or document events from the outgoing Swing controls.
@@ -34,7 +35,7 @@ final class MemberInputs {
       MemberPresentation presentation,
       MemberType type,
       List<String> words,
-      MemberValue written,
+      @Nullable MemberValue written,
       Optional<MemberValue> siteDefault,
       boolean optional,
       boolean enabled) {
@@ -42,7 +43,7 @@ final class MemberInputs {
     static Field scalar(
         Member member,
         MemberPresentation presentation,
-        MemberValue written,
+        @Nullable MemberValue written,
         Optional<MemberValue> siteDefault,
         boolean enabled) {
       return new Field(
@@ -62,7 +63,7 @@ final class MemberInputs {
         int row,
         Member.Field field,
         MemberPresentation presentation,
-        MemberValue written,
+        @Nullable MemberValue written,
         boolean enabled) {
       return new Field(
           member,
@@ -84,7 +85,7 @@ final class MemberInputs {
       return presentation.coordinate().filter("y"::equals).isPresent();
     }
 
-    MemberValue effective() {
+    @Nullable MemberValue effective() {
       return Optional.ofNullable(written)
           .or(presentation::inheritedValue)
           .or(() -> siteDefault)
@@ -92,14 +93,18 @@ final class MemberInputs {
           .orElse(null);
     }
 
-    MemberValue referenceValue() {
+    @Nullable MemberValue referenceValue() {
       return Optional.ofNullable(written).or(presentation::inheritedValue).orElse(null);
     }
   }
 
   record Edit(
-      ShapeId address, JTextField text, JComponent kit, MemberValue value, boolean unchecked) {
-    static Edit setting(Member member, MemberValue value) {
+      ShapeId address,
+      @Nullable JTextField text,
+      @Nullable JComponent kit,
+      @Nullable MemberValue value,
+      boolean unchecked) {
+    static Edit setting(Member member, @Nullable MemberValue value) {
       return new Edit(new ShapeId(member.name(), -1, null), null, null, value, false);
     }
 
@@ -114,13 +119,13 @@ final class MemberInputs {
     /// Whether the form has a write in flight.
     boolean writing();
 
-    void refused(ShapeId address, String message);
+    void refused(ShapeId address, @Nullable String message);
 
     void stageValidity(String name, boolean valid);
   }
 
   private final boolean staged;
-  private final Function<Member, String> unavailable;
+  private final Function<Member, @Nullable String> unavailable;
   private final Consumer<String> actions;
   private final Observer observer;
   private final MemberNumberInputs numbers;
@@ -131,7 +136,7 @@ final class MemberInputs {
 
   MemberInputs(
       boolean staged,
-      Function<Member, String> unavailable,
+      Function<Member, @Nullable String> unavailable,
       Consumer<String> actions,
       Observer observer,
       MemberNumberInputs numbers,
@@ -203,7 +208,7 @@ final class MemberInputs {
     return references.list(new Binding(field, save));
   }
 
-  JComponent bindLevel(
+  @Nullable JComponent bindLevel(
       JComponent editor, Field field, boolean indent, Consumer<Runnable> refreshOnAvailability) {
     var level = numbers.levelField(editor, field, indent);
     if (level == null) return null;
@@ -261,7 +266,7 @@ final class MemberInputs {
   }
 
   private static DescribedMenu<String> choiceMenu(
-      Field field, List<String> words, String selected) {
+      Field field, List<String> words, @Nullable String selected) {
     var options =
         words.stream()
             .map(word ->
@@ -330,7 +335,7 @@ final class MemberInputs {
     }
   }
 
-  void report(ShapeId address, String message) {
+  void report(ShapeId address, @Nullable String message) {
     if (open) observer.refused(address, message);
   }
 
@@ -349,7 +354,8 @@ final class MemberInputs {
 
   /// Where focus that Studio moves into `control` goes. Unlike [#focusTarget], it never stands on a
   /// tile that was not picked, where Return would write its element.
-  static JComponent landing(JComponent control) {
+  static @Nullable JComponent landing(@Nullable JComponent control) {
+    if (control == null) return null;
     return control instanceof PicturePicker picker ? picker.landing() : focusTarget(control);
   }
 
@@ -364,7 +370,7 @@ final class MemberInputs {
     return field;
   }
 
-  static void pending(JComponent field, boolean pending) {
+  static void pending(@Nullable JComponent field, boolean pending) {
     if (field instanceof SegmentedChoice<?> choice) choice.setPending(pending);
     else if (field instanceof DescribedMenu<?> menu) menu.setPending(pending);
     else if (field instanceof ReferenceList references) references.setPending(pending);
@@ -389,7 +395,7 @@ final class MemberInputs {
       return staged;
     }
 
-    String disabledReason() {
+    @Nullable String disabledReason() {
       var disabledReason = unavailable.apply(field.member());
       return field.enabled()
           ? disabledReason
@@ -414,7 +420,7 @@ final class MemberInputs {
       if (open && staged) observer.stageValidity(field.name(), valid);
     }
 
-    void submit(JTextField text, JComponent kit, MemberValue next) {
+    void submit(@Nullable JTextField text, @Nullable JComponent kit, @Nullable MemberValue next) {
       if (!open) return;
       var validation = next != null && field.vertical() ? numbers.check(field, next) : null;
       if (validation != null && validation.refusal() != null) {

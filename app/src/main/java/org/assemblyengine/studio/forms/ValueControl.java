@@ -4,6 +4,7 @@ import java.awt.Point;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.MouseEvent;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -21,6 +22,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.AnchorPlacement;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.kit.NumberField;
+import org.jspecify.annotations.Nullable;
 
 /// Parsing and edit bindings for member text fields.
 public final class ValueControl {
@@ -36,7 +38,7 @@ public final class ValueControl {
       "Enter properties as name=value, such as facing=north, half=top. A value is a lowercase word"
           + " or a whole number, and a name appears once.";
 
-  private record PendingCancellation(String spelling, Runnable cancel) {}
+  private record PendingCancellation(@Nullable String spelling, Runnable cancel) {}
 
   private ValueControl() {}
 
@@ -55,7 +57,7 @@ public final class ValueControl {
       String name,
       MemberPresentation p,
       MemberType type,
-      MemberValue value,
+      @Nullable MemberValue value,
       boolean optionalField,
       Mode mode,
       boolean staged,
@@ -96,14 +98,14 @@ public final class ValueControl {
   private static JLabel shownValue(String text) {
     return new JLabel(text) {
       @Override
-      public Point getToolTipLocation(MouseEvent event) {
+      public @Nullable Point getToolTipLocation(MouseEvent event) {
         return AnchorPlacement.tip(this, event);
       }
     };
   }
 
   /// The text a member's field shows for its value, which is empty when the member is not set.
-  static String text(MemberValue value) {
+  static String text(@Nullable MemberValue value) {
     if (value == null) return "";
     if (value instanceof MemberValue.PropertiesValue properties) return properties.text();
     return value.toJson().toString();
@@ -147,7 +149,7 @@ public final class ValueControl {
   /// extension, since a kind's bounds for each entry are only suggestions.
   ///
   /// @return the list, or null when the text is not a list of whole numbers
-  static MemberValue.IntegersValue integers(String text) {
+  static MemberValue.@Nullable IntegersValue integers(String text) {
     var body = text.strip();
     if (body.startsWith("[") && body.endsWith("]"))
       body = body.substring(1, body.length() - 1).strip();
@@ -187,7 +189,7 @@ public final class ValueControl {
   /// clears the setting for it, since the engine refuses an empty record.
   ///
   /// @return the entries in the order written, or null when the text is not valid properties
-  static MemberValue.PropertiesValue properties(String text) {
+  static MemberValue.@Nullable PropertiesValue properties(String text) {
     var body = text.strip();
     if (body.startsWith("{") && body.endsWith("}"))
       body = body.substring(1, body.length() - 1).strip();
@@ -271,7 +273,7 @@ public final class ValueControl {
   }
 
   /// Escape and blur follow accepted text. Merely attempting a save leaves that baseline in place.
-  static void accept(JTextField field, String spelling) {
+  static void accept(JTextField field, @Nullable String spelling) {
     if (tracksText(field)) field.putClientProperty(ACCEPTED_TEXT, spelling);
   }
 
@@ -279,7 +281,8 @@ public final class ValueControl {
     return field.getClientProperty(ACCEPTED_TEXT) != null;
   }
 
-  static void cancelPendingSave(JTextField field, String spelling, Runnable cancel) {
+  static void cancelPendingSave(
+      JTextField field, @Nullable String spelling, @Nullable Runnable cancel) {
     field.putClientProperty(
         CANCEL_PENDING_SAVE, cancel == null ? null : new PendingCancellation(spelling, cancel));
     if (field.getClientProperty("studio.numberField")
@@ -287,7 +290,7 @@ public final class ValueControl {
       number.cancelPendingSave(cancel);
   }
 
-  static FieldSelection restoreSaveInput(JTextField previous, JTextField replacement) {
+  static @Nullable FieldSelection restoreSaveInput(JTextField previous, JTextField replacement) {
     var selection = tracksText(previous) ? new FieldSelection(previous) : null;
     replacement.putClientProperty(ACCEPTED_TEXT, previous.getClientProperty(ACCEPTED_TEXT));
     replacement.putClientProperty(
@@ -337,7 +340,7 @@ public final class ValueControl {
     }
   }
 
-  static void refreshDesignUndo(JComponent field) {
+  static void refreshDesignUndo(@Nullable JComponent field) {
     var history = FieldHistory.at(field);
     if (history != null) history.resetAtAcceptedText();
   }
@@ -359,10 +362,12 @@ public final class ValueControl {
     return false;
   }
 
-  private static int compare(MemberValue value, ExactNumber exact, MemberValue bound) {
+  private static int compare(MemberValue value, @Nullable ExactNumber exact, MemberValue bound) {
     if (value instanceof MemberValue.IntegerValue integer)
       return Long.compare(integer.value(), ((MemberValue.IntegerValue) bound).value());
-    return exact.compareTo(ExactNumber.parse(((MemberValue.NumberValue) bound).spelling()));
+    // A bound that is not a whole number limits only a number.
+    return Objects.requireNonNull(exact)
+        .compareTo(ExactNumber.parse(((MemberValue.NumberValue) bound).spelling()));
   }
 
   private static String limit(MemberValue value, MemberPresentation p) {

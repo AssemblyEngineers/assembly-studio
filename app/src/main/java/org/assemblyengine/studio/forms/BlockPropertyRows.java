@@ -19,6 +19,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
+import org.jspecify.annotations.Nullable;
 
 /// The state properties of a cells element, one row for each.
 ///
@@ -41,7 +42,7 @@ final class BlockPropertyRows extends StudioPanel {
   BlockPropertyRows(
       BlockProperties block,
       Supplier<Map<String, String>> written,
-      Consumer<MemberValue.PropertiesValue> commit) {
+      Consumer<MemberValue.@Nullable PropertiesValue> commit) {
     super(new GridBagLayout());
     setOpaque(false);
     this.written = written;
@@ -84,7 +85,8 @@ final class BlockPropertyRows extends StudioPanel {
     if (!pending) showWritten();
   }
 
-  private void choose(String name, String value, Consumer<MemberValue.PropertiesValue> commit) {
+  private void choose(
+      String name, String value, Consumer<MemberValue.@Nullable PropertiesValue> commit) {
     if (!pending) {
       var next = new LinkedHashMap<>(written.get());
       if (value.equals(UNSET)) next.remove(name);

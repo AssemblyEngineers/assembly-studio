@@ -3,6 +3,7 @@ package org.assemblyengine.studio.forms;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -14,6 +15,7 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.shapes.ShapeDrawing;
 import org.assemblyengine.studio.ui.kit.ReferenceList;
+import org.jspecify.annotations.Nullable;
 
 /// The palette commands of a form's settings, and the selection they act on.
 ///
@@ -24,18 +26,18 @@ final class FormCommands {
   /// What a command changes in the form.
   interface Edits {
     /// Sends a new value for the whole setting.
-    void change(Member member, MemberValue next);
+    void change(Member member, @Nullable MemberValue next);
 
     /// Sends a record list with one field of the target's row changed; null removes the field.
-    void changeField(ActionTarget target, MemberValue next);
+    void changeField(ActionTarget target, @Nullable MemberValue next);
 
     void endDraft(SettingDraft.Ending ending);
 
     /// The reference list that commands act on now, or null.
-    ReferenceList activeReference();
+    @Nullable ReferenceList activeReference();
 
     /// The command `id` of the data file control of `member`, or null when it has none now.
-    Runnable fileCommand(Member member, String id);
+    @Nullable Runnable fileCommand(Member member, String id);
 
     /// The person chose what commands act on.
     void targeted();
@@ -47,16 +49,16 @@ final class FormCommands {
       return address.row();
     }
 
-    boolean existsIn(MemberValue value) {
+    boolean existsIn(@Nullable MemberValue value) {
       if (row() < 0) return row() == -1 && address.field() == null;
       return hasRow(value) && (address.field() == null || field() != null);
     }
 
-    boolean hasRow(MemberValue value) {
+    boolean hasRow(@Nullable MemberValue value) {
       return row() >= 0 && row() < FormValues.rowCount(value);
     }
 
-    Member.Field removableField(MemberValue value) {
+    Member.@Nullable Field removableField(@Nullable MemberValue value) {
       var field = field();
       return field != null
               && !field.required()
@@ -65,7 +67,7 @@ final class FormCommands {
           : null;
     }
 
-    Member.Field missingShapeField(MemberValue value) {
+    Member.@Nullable Field missingShapeField(@Nullable MemberValue value) {
       var field = field();
       return field != null
               && ShapeAddresses.spatial(field.type())
@@ -76,19 +78,19 @@ final class FormCommands {
           : null;
     }
 
-    private Member.Field field() {
+    private Member.@Nullable Field field() {
       return address.field() == null ? null : FormValues.declaredField(member, address.field());
     }
   }
 
   /// A choice lives for one query or dispatch. Reading its label never checks the view or builds
   /// the next collection value.
-  record FormAction(String label, Supplier<Runnable> resolve) {
+  record FormAction(@Nullable String label, Supplier<Runnable> resolve) {
     static FormAction ready(Runnable command) {
       return ready(null, command);
     }
 
-    static FormAction ready(String label, Runnable command) {
+    static FormAction ready(@Nullable String label, Runnable command) {
       return new FormAction(label, () -> command);
     }
 
@@ -103,20 +105,20 @@ final class FormCommands {
 
   private final FormValues values;
   private final ShapeAddresses addresses;
-  private final ShapeDrawing drawing;
+  private final @Nullable ShapeDrawing drawing;
   private final MemberForm.EditAvailability availability;
   private final BooleanSupplier canEditValues;
   private final RequiredSetup setup;
   private final Supplier<List<String>> elements;
   private final Edits edits;
-  private ActionTarget activeTarget;
+  private @Nullable ActionTarget activeTarget;
 
   /// @param drawing the drawing tool, or null when the form has none
   /// @param elements the elements a reference list can name
   FormCommands(
       FormValues values,
       ShapeAddresses addresses,
-      ShapeDrawing drawing,
+      @Nullable ShapeDrawing drawing,
       MemberForm.EditAvailability availability,
       BooleanSupplier canEditValues,
       RequiredSetup setup,
@@ -133,15 +135,15 @@ final class FormCommands {
   }
 
   /// Sets what commands act on; null leaves them nothing selected.
-  void target(ActionTarget selection) {
+  void target(@Nullable ActionTarget selection) {
     edits.targeted();
     activeTarget = selection;
   }
 
   /// The target at an address that exists in the current values, or null.
-  ActionTarget at(ShapeId address) {
+  @Nullable ActionTarget at(@Nullable ShapeId address) {
     var member = values.member(address);
-    if (member == null) return null;
+    if (address == null || member == null) return null;
     var target = new ActionTarget(member, address);
     return target.existsIn(values.value(member)) ? target : null;
   }
@@ -156,12 +158,12 @@ final class FormCommands {
     var address = selection.address();
     // A replacement cannot prove which row an index now denotes if the list changed.
     if (selection.row() >= 0
-        && !previousValues.textBinding(address).matches(values.textBinding(address)))
-      address = new ShapeId(member.name(), -1, null);
+        && !Objects.requireNonNull(previousValues.textBinding(address)) // It had this member.
+            .matches(values.textBinding(address))) address = new ShapeId(member.name(), -1, null);
     activeTarget = new ActionTarget(member, address);
   }
 
-  void expireShortenedList(Member member, MemberValue next) {
+  void expireShortenedList(Member member, @Nullable MemberValue next) {
     // A shorter list can reuse the index of a removed row. The next row command needs a selection.
     if (activeTarget != null
         && activeTarget.member() == member
@@ -170,11 +172,13 @@ final class FormCommands {
       target(new ActionTarget(member, new ShapeId(member.name(), -1, null)));
   }
 
-  boolean canSet(Member member) {
-    return canEditTarget(member) && availability.unavailable(member.name(), false) == null;
+  boolean canSet(@Nullable Member member) {
+    return member != null
+        && canEditTarget(member)
+        && availability.unavailable(member.name(), false) == null;
   }
 
-  private boolean canEditTarget(Member member) {
+  private boolean canEditTarget(@Nullable Member member) {
     return member != null
         && canEditValues.getAsBoolean()
         && (!setup.staging() || setup.requires(member));
@@ -185,7 +189,7 @@ final class FormCommands {
   }
 
   /// The command `id` on the current selection, or null when no setting command has that id.
-  FormAction choice(String id) {
+  @Nullable FormAction choice(String id) {
     var target = activeTarget;
     return switch (id) {
       case "inspector.addReference",
@@ -207,7 +211,7 @@ final class FormCommands {
     };
   }
 
-  private FormAction referenceChoice(String id, ActionTarget target) {
+  private FormAction referenceChoice(String id, @Nullable ActionTarget target) {
     return FormAction.deferred(() -> {
       if (!(target == null ? canEditValues.getAsBoolean() : canSet(target.member()))) return null;
       var reference = edits.activeReference();
@@ -215,14 +219,15 @@ final class FormCommands {
     });
   }
 
-  private FormAction fileChoice(String id, ActionTarget target) {
+  private @Nullable FormAction fileChoice(String id, @Nullable ActionTarget target) {
     if (target == null) return null;
     return FormAction.deferred(() -> edits.fileCommand(target.member(), id));
   }
 
-  private FormAction cancelDraftChoice(ActionTarget target) {
+  private @Nullable FormAction cancelDraftChoice(@Nullable ActionTarget target) {
     if (target == null || !values.isDraft(target.member())) return null;
-    var cancelled = values.draft();
+    // The target is the draft's member, so there is a draft.
+    var cancelled = Objects.requireNonNull(values.draft());
     return FormAction.ready(
             () -> {
               if (values.draft() == cancelled) edits.endDraft(SettingDraft.Ending.CANCELED);
@@ -230,7 +235,8 @@ final class FormCommands {
         .when(() -> canSet(cancelled.member()));
   }
 
-  private FormAction removeSettingChoice(ActionTarget target, boolean fromSite) {
+  private @Nullable FormAction removeSettingChoice(
+      @Nullable ActionTarget target, boolean fromSite) {
     if (target == null || values.isDraft(target.member())) return null;
     var member = target.member();
     var current = values.value(member);
@@ -247,7 +253,7 @@ final class FormCommands {
                 && (fromSite || !rows || !values.applies(member)));
   }
 
-  private FormAction resetToSiteChoice(ActionTarget target) {
+  private @Nullable FormAction resetToSiteChoice(@Nullable ActionTarget target) {
     if (target == null) return null;
     if (target.row() >= 0) return removeFieldChoice(target, false);
     var member = target.member();
@@ -255,7 +261,8 @@ final class FormCommands {
         .when(() -> !member.required() && values.value(member) != null && canRemove(member));
   }
 
-  private FormAction removeFieldChoice(ActionTarget target, boolean nameInPalette) {
+  private @Nullable FormAction removeFieldChoice(
+      @Nullable ActionTarget target, boolean nameInPalette) {
     if (target == null) return null;
     var member = target.member();
     var field = target.removableField(values.value(member));
@@ -267,7 +274,7 @@ final class FormCommands {
         .when(() -> canSet(member));
   }
 
-  private FormAction removeRowChoice(ActionTarget target) {
+  private @Nullable FormAction removeRowChoice(@Nullable ActionTarget target) {
     if (target == null || target.row() < 0) return null;
     var member = target.member();
     var current = values.value(member);
@@ -277,7 +284,7 @@ final class FormCommands {
         .when(() -> target.hasRow(current) && canSet(member));
   }
 
-  private FormAction addRowChoice(ActionTarget target) {
+  private @Nullable FormAction addRowChoice(@Nullable ActionTarget target) {
     if (target == null) return null;
     var member = target.member();
     var current = values.value(member);
@@ -295,13 +302,13 @@ final class FormCommands {
                 && (drawing == null || !ShapeAddresses.draws(member)));
   }
 
-  private static boolean isRowList(MemberValue value) {
+  private static boolean isRowList(@Nullable MemberValue value) {
     return value instanceof MemberValue.RecordsValue
         || value instanceof MemberValue.ElementsValue
         || value instanceof MemberValue.PositionsValue;
   }
 
-  private void editList(Member member, MemberValue current, int row, boolean add) {
+  private void editList(Member member, @Nullable MemberValue current, int row, boolean add) {
     var defaults =
         add && current instanceof MemberValue.RecordsValue
             ? values.p(member).recordDefaults(member)
@@ -309,7 +316,7 @@ final class FormCommands {
     edits.change(member, MemberCollections.editRow(current, row, add, defaults, elements.get()));
   }
 
-  private FormAction addShapeChoice(ActionTarget target) {
+  private @Nullable FormAction addShapeChoice(@Nullable ActionTarget target) {
     if (target == null) return null;
     var member = target.member();
     var field = target.missingShapeField(values.value(member));
@@ -328,7 +335,8 @@ final class FormCommands {
         member.type() == MemberType.RECORDS
             ? values.listAddLabel(member)
             : "Add " + lower(values.p(member).label());
-    return FormAction.ready(label, () -> drawing.add(member.name()))
+    // The condition below offers this only with a drawing tool.
+    return FormAction.ready(label, () -> Objects.requireNonNull(drawing).add(member.name()))
         .when(() ->
             drawing != null
                 && canSet(member)
@@ -336,7 +344,7 @@ final class FormCommands {
                 && drawing.addReason(member.name()) == null);
   }
 
-  private FormAction spatialChoice(String id, ActionTarget selection) {
+  private @Nullable FormAction spatialChoice(String id, @Nullable ActionTarget selection) {
     if (drawing == null) return null;
     return switch (id) {
       case "inspector.redraw" ->
@@ -357,7 +365,7 @@ final class FormCommands {
   }
 
   private FormAction shapeChoice(
-      ActionTarget selection,
+      @Nullable ActionTarget selection,
       BiPredicate<Member, ElementShapes.Shape> allowed,
       Consumer<ShapeId> draw) {
     return FormAction.deferred(() -> {
@@ -375,10 +383,11 @@ final class FormCommands {
     return !(geometry.kind() == ElementShapes.ShapeKind.BOX
             && addresses.boxFootprint(member, geometry.id()))
         && !addresses.horizontalPath(member)
-        && drawing.changeHeightReason(geometry.id()) == null;
+        // Only spatialChoice asks, and it has a drawing tool.
+        && Objects.requireNonNull(drawing).changeHeightReason(geometry.id()) == null;
   }
 
-  private Runnable levelCommand(ActionTarget selection) {
+  private @Nullable Runnable levelCommand(@Nullable ActionTarget selection) {
     var target = spatialTarget(selection);
     if (target == null || !canSet(target.member())) return null;
     var member = target.member();
@@ -390,10 +399,12 @@ final class FormCommands {
     if (level == null) return null;
     var id = level.id();
     if (!id.member().equals(member.name()) && !canSet(values.member(id.address()))) return null;
-    return drawing.pickLevelReason(id) == null ? () -> drawing.pickLevel(id) : null;
+    // Only spatialChoice asks, and it has a drawing tool.
+    var tool = Objects.requireNonNull(drawing);
+    return tool.pickLevelReason(id) == null ? () -> tool.pickLevel(id) : null;
   }
 
-  private ActionTarget spatialTarget(ActionTarget selection) {
+  private @Nullable ActionTarget spatialTarget(@Nullable ActionTarget selection) {
     return selection == null ? at(addresses.current().orElse(null)) : selection;
   }
 

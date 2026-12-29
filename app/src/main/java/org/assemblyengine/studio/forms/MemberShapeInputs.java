@@ -3,6 +3,7 @@ package org.assemblyengine.studio.forms;
 import java.awt.Component;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -19,6 +20,7 @@ import org.assemblyengine.studio.ui.kit.BoxField;
 import org.assemblyengine.studio.ui.kit.CoordinateField;
 import org.assemblyengine.studio.ui.kit.FormRow;
 import org.assemblyengine.studio.ui.kit.NumberField;
+import org.jspecify.annotations.Nullable;
 
 /// Exact coordinate editors for boxes and point lists.
 ///
@@ -30,25 +32,32 @@ final class MemberShapeInputs {
   ///
   /// @param footprint whether the shape lies on the ground, so its Y is not edited
   /// @param disabled why the shape cannot be edited, or null
-  record Shape(ShapeId id, String name, MemberValue geometry, boolean footprint, String disabled) {}
+  record Shape(
+      ShapeId id,
+      String name,
+      MemberValue geometry,
+      boolean footprint,
+      @Nullable String disabled) {}
 
   /// The form's part in a point list's rows.
   interface Rows {
     /// The button that removes one point, or null when the list cannot lose points here.
-    JComponent removePoint(ShapeId path, int index, ShapeId pointAddress);
+    @Nullable JComponent removePoint(ShapeId path, int index, @Nullable ShapeId pointAddress);
 
     /// Registers the input that a horizontal point's address reveals.
-    void address(ShapeId address, JComponent target);
+    void address(@Nullable ShapeId address, JComponent target);
   }
 
-  private final Supplier<Span> bounds;
+  private final Supplier<@Nullable Span> bounds;
   private final Consumer<String> actions;
   private final Consumer<Runnable> refreshOnAvailability;
 
   /// @param bounds the site's bounds, or null while they are unknown
   /// @param refreshOnAvailability keeps a refresh until the form's next render
   MemberShapeInputs(
-      Supplier<Span> bounds, Consumer<String> actions, Consumer<Runnable> refreshOnAvailability) {
+      Supplier<@Nullable Span> bounds,
+      Consumer<String> actions,
+      Consumer<Runnable> refreshOnAvailability) {
     this.bounds = bounds;
     this.actions = actions;
     this.refreshOnAvailability = refreshOnAvailability;
@@ -115,8 +124,12 @@ final class MemberShapeInputs {
                 editor.axis(axis).input(),
                 MemberCollections.setCoordinate(points, index, axis, value)));
       });
+      // A horizontal point has an address.
       var field =
-          horizontal ? horizontalPoint(editor, pointAddress, title, point.y(), rows) : editor;
+          horizontal
+              ? horizontalPoint(
+                  editor, Objects.requireNonNull(pointAddress), title, point.y(), rows)
+              : editor;
       var line = new FormRow(label, field);
       var remove = rows.removePoint(id, index, pointAddress);
       if (remove != null) line.setMeta(remove);
@@ -146,7 +159,7 @@ final class MemberShapeInputs {
   }
 
   private void configure(
-      CoordinateField coordinates, String title, boolean hideY, String disabled) {
+      CoordinateField coordinates, String title, boolean hideY, @Nullable String disabled) {
     for (int axis = 0; axis < 3; axis++) {
       int index = axis;
       NumberField number = coordinates.axis(axis);

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.api.Registration;
+import org.jspecify.annotations.Nullable;
 
 /// The data files the settings of one design file can name. A form without a source keeps a plain
 /// text field for them. Every method is called on the event thread, and every callback comes back
@@ -48,7 +49,7 @@ public interface DataFiles {
   void open(String value);
 
   /// Asks for a file of the site with the system's chooser, or empty when the chooser is closed.
-  Optional<Browsed> browse(Component parent, boolean kit);
+  Optional<Browsed> browse(@Nullable Component parent, boolean kit);
 
   /// One followed value.
   interface Watch extends Registration {

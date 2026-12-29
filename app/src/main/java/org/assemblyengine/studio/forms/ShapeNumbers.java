@@ -5,6 +5,7 @@ import org.assemblyengine.studio.serve.ExactNumber;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
+import org.jspecify.annotations.Nullable;
 
 final class ShapeNumbers {
   private ShapeNumbers() {}
@@ -54,7 +55,7 @@ final class ShapeNumbers {
     }
   }
 
-  static String outsideY(MemberValue value, Span bounds) {
+  static @Nullable String outsideY(MemberValue value, @Nullable Span bounds) {
     if (bounds == null) return null;
     if (value instanceof MemberValue.IntegerValue number)
       return outsideAxis(1, number.value(), bounds);
@@ -69,7 +70,7 @@ final class ShapeNumbers {
     return null;
   }
 
-  private static String outsideAxis(int axis, long value, Span bounds) {
+  private static @Nullable String outsideAxis(int axis, long value, Span bounds) {
     long lo = axis(bounds.min(), axis);
     long hi = axis(bounds.max(), axis);
     return value < lo || value > hi ? outsideMessage(axis, Long.toString(value), lo, hi) : null;

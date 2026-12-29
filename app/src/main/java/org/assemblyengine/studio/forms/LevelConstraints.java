@@ -8,17 +8,18 @@ import org.assemblyengine.studio.shapes.ElementShapes.LevelId;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.shapes.LevelValidation;
 import org.assemblyengine.studio.shapes.ShapeDrawing;
+import org.jspecify.annotations.Nullable;
 
 /// Combines site bounds and provider checks without changing or rounding the entered value.
 final class LevelConstraints {
   private LevelConstraints() {}
 
-  record Result(String refusal, boolean unchecked) {}
+  record Result(@Nullable String refusal, boolean unchecked) {}
 
   record Range(long low, long high) {}
 
   /// Incomplete input has no level to validate until the user can commit it.
-  static MemberValue parseInput(MemberType type, String text) {
+  static @Nullable MemberValue parseInput(MemberType type, String text) {
     try {
       return type == MemberType.INTEGER
           ? new MemberValue.IntegerValue(Long.parseLong(text))
@@ -29,7 +30,11 @@ final class LevelConstraints {
   }
 
   static Result check(
-      MemberValue value, Span bounds, ShapeId address, ShapeDrawing drawing, boolean staging) {
+      MemberValue value,
+      @Nullable Span bounds,
+      ShapeId address,
+      @Nullable ShapeDrawing drawing,
+      boolean staging) {
     var outside = ShapeNumbers.outsideY(value, bounds);
     if (outside != null || address == null || drawing == null || staging)
       return new Result(outside, false);
@@ -41,7 +46,8 @@ final class LevelConstraints {
             && (check.reach() == null || check.reach() instanceof Contributions.UncheckedLevel));
   }
 
-  static String outsideRange(long level, Span bounds, ShapeDrawing.LevelCheck check) {
+  static @Nullable String outsideRange(
+      long level, @Nullable Span bounds, ShapeDrawing.LevelCheck check) {
     var outside = ShapeNumbers.outsideY(new MemberValue.IntegerValue(level), bounds);
     return outside != null || check == null
         ? outside
@@ -49,7 +55,8 @@ final class LevelConstraints {
   }
 
   /// An absent or empty intersection cannot be represented as a NumberField range.
-  static Range range(Span bounds, MemberPresentation presentation, ShapeDrawing.LevelCheck check) {
+  static @Nullable Range range(
+      @Nullable Span bounds, MemberPresentation presentation, ShapeDrawing.LevelCheck check) {
     long low = Long.MIN_VALUE;
     long high = Long.MAX_VALUE;
     boolean hasLow = false;

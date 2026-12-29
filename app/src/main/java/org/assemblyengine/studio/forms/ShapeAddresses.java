@@ -6,6 +6,7 @@ import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.jspecify.annotations.Nullable;
 
 /// Which shape a form address stands for, read from the element's shapes and the form's values.
 ///
@@ -36,7 +37,7 @@ final class ShapeAddresses {
   }
 
   /// The shape drawn for a setting's row, or null.
-  ShapeId shapeOf(Member m, int row) {
+  @Nullable ShapeId shapeOf(Member m, int row) {
     return shapes.shapes().stream()
         .map(ElementShapes.Shape::id)
         .filter(id -> id.member().equals(m.name()) && id.row() == row)
@@ -44,13 +45,15 @@ final class ShapeAddresses {
         .orElse(null);
   }
 
-  ElementShapes.Shape geometryAt(ShapeId address) {
+  ElementShapes.@Nullable Shape geometryAt(@Nullable ShapeId address) {
     var m = values.member(address);
-    return m == null ? null : geometryAt(m, address, values.levelAt(m, address) != null);
+    return address == null || m == null
+        ? null
+        : geometryAt(m, address, values.levelAt(m, address) != null);
   }
 
   /// @param recordLevel whether a record field address stands for its row's shape
-  ElementShapes.Shape geometryAt(Member m, ShapeId address, boolean recordLevel) {
+  ElementShapes.@Nullable Shape geometryAt(Member m, ShapeId address, boolean recordLevel) {
     if (!values.applies(m)) return null;
     for (var shape : shapes.shapes()) {
       var id = shape.id();
@@ -97,7 +100,7 @@ final class ShapeAddresses {
         && values.p(member).footprint();
   }
 
-  boolean pathPoint(Member member, ShapeId address) {
+  boolean pathPoint(Member member, @Nullable ShapeId address) {
     return address != null
         && address.row() >= 0
         && address.field() == null

@@ -9,23 +9,26 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.ui.kit.PicturePicker;
 import org.assemblyengine.studio.ui.kit.ReferenceList;
+import org.jspecify.annotations.Nullable;
 
 /// Owns reference candidates, the keyboard target and the current viewport pick for these rows.
 final class MemberReferenceInputs {
   private final MemberForm.References options;
-  private ReferenceList active;
-  private Pick pick;
+  private @Nullable ReferenceList active;
+  private @Nullable Pick pick;
   private boolean open = true;
 
   private static final class Pick {
     final ReferenceList target;
-    Registration registration;
+    // Null until the provider returns, which its own callbacks can run before.
+    @Nullable Registration registration;
 
     Pick(ReferenceList target) {
       this.target = target;
@@ -36,7 +39,7 @@ final class MemberReferenceInputs {
     this.options = options;
   }
 
-  ReferenceList active() {
+  @Nullable ReferenceList active() {
     return active;
   }
 
@@ -90,7 +93,7 @@ final class MemberReferenceInputs {
     return references;
   }
 
-  private static List<String> names(MemberValue value) {
+  private static List<String> names(@Nullable MemberValue value) {
     return switch (value) {
       case MemberValue.ElementsValue list -> list.names();
       case MemberValue.TextValue text when !text.text().isEmpty() -> List.of(text.text());
@@ -136,9 +139,9 @@ final class MemberReferenceInputs {
     // The provider may complete or trigger a rebuild before returning its registration.
     var requested = new Pick(target);
     pick = requested;
+    // setPicking starts a pick only where there is a picker.
     var registration =
-        options
-            .picker()
+        Objects.requireNonNull(options.picker())
             .apply(
                 name -> {
                   if (pick == requested) target.acceptPicked(reference(name));

@@ -33,6 +33,7 @@ import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 final class SettingPicker extends StudioPanel {
   final JTextField search = new JTextField(18);
@@ -47,11 +48,11 @@ final class SettingPicker extends StudioPanel {
   private final JScrollPane scroll = new JScrollPane(list);
   private final PickerRow row = new PickerRow();
   private final Prose outcomeLine = Prose.small("", "text-secondary");
-  private SettingChoice shown;
+  private @Nullable SettingChoice shown;
   private final Function<Member, SettingChoice> outcomeOf;
   private int measuredWidth;
 
-  record State(String query, String selectedMember) {}
+  record State(String query, @Nullable String selectedMember) {}
 
   State state() {
     var selected = list.getSelectedValue();
@@ -71,7 +72,7 @@ final class SettingPicker extends StudioPanel {
       List<Member> unset,
       MemberPresentation.Provider presentation,
       Function<Member, SettingChoice> outcome,
-      State state,
+      @Nullable State state,
       Consumer<SettingChoice> choose,
       Runnable close) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));

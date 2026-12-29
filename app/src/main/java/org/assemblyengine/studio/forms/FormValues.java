@@ -15,6 +15,7 @@ import org.assemblyengine.studio.serve.WorkspaceClient.SettingValue;
 import org.assemblyengine.studio.serve.WorkspaceClient.ValueSource;
 import org.assemblyengine.studio.shapes.ElementShapes.LevelId;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.jspecify.annotations.Nullable;
 
 /// The values one form shows, and every fact the form derives from them.
 ///
@@ -25,7 +26,10 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 final class FormValues {
   /// A level shown in a row or a summary, with the value the form displays for it.
   record RowLevel(
-      ShapeId address, MemberType type, MemberPresentation presentation, MemberValue value) {
+      ShapeId address,
+      MemberType type,
+      MemberPresentation presentation,
+      @Nullable MemberValue value) {
     LevelId id() {
       return new LevelId(address.member(), address.row(), address.field());
     }
@@ -36,14 +40,14 @@ final class FormValues {
   record TextBinding(
       Member member,
       MemberPresentation presentation,
-      MemberValue written,
+      @Nullable MemberValue written,
       Optional<MemberValue> siteDefault) {
-    boolean matches(TextBinding next) {
+    boolean matches(@Nullable TextBinding next) {
       // Row indexes are positional. A row edit depends on the complete written list.
-      return sameControl(next) && Objects.equals(written, next.written);
+      return next != null && sameControl(next) && Objects.equals(written, next.written);
     }
 
-    boolean sameControl(TextBinding next) {
+    boolean sameControl(@Nullable TextBinding next) {
       return next != null
           && member.sameDeclarationAs(next.member)
           && presentation.equals(next.presentation)
@@ -54,14 +58,14 @@ final class FormValues {
   private final List<Member> members;
   private final Map<String, MemberValue> values = new LinkedHashMap<>();
   private final Map<String, MemberPresentation> labels = new HashMap<>();
-  private final Map<String, SettingValue> siteValues;
-  private SettingDraft draft;
+  private final @Nullable Map<String, SettingValue> siteValues;
+  private @Nullable SettingDraft draft;
 
   /// @param siteValues the site's effective values, or null for an element's settings
   FormValues(
       List<Member> members,
       MemberPresentation.Provider presentation,
-      Map<String, SettingValue> siteValues) {
+      @Nullable Map<String, SettingValue> siteValues) {
     this.members = members;
     this.siteValues = siteValues;
     for (Member m : members) labels.put(m.name(), presentation.member(m));
@@ -81,21 +85,22 @@ final class FormValues {
   }
 
   MemberPresentation p(Member member) {
-    return labels.get(member.name());
+    // The constructor describes every member of the form.
+    return Objects.requireNonNull(labels.get(member.name()));
   }
 
   /// The value displayed for a setting: a draft's initial value, or the written one.
-  MemberValue value(Member m) {
-    return isDraft(m) ? draft.initial() : values.get(m.name());
+  @Nullable MemberValue value(Member m) {
+    return isDraft(m) ? Objects.requireNonNull(draft).initial() : values.get(m.name());
   }
 
   /// The written or staged value, ignoring any draft.
-  MemberValue written(Member m) {
+  @Nullable MemberValue written(Member m) {
     return values.get(m.name());
   }
 
   /// Records an accepted or staged value; null removes it.
-  void put(Member m, MemberValue next) {
+  void put(Member m, @Nullable MemberValue next) {
     if (next == null) values.remove(m.name());
     else values.put(m.name(), next);
   }
@@ -104,7 +109,7 @@ final class FormValues {
     return draft != null && draft.member() == member;
   }
 
-  SettingDraft draft() {
+  @Nullable SettingDraft draft() {
     return draft;
   }
 
@@ -114,7 +119,7 @@ final class FormValues {
   }
 
   /// Ends the open draft and returns it.
-  SettingDraft takeDraft() {
+  @Nullable SettingDraft takeDraft() {
     var ended = draft;
     draft = null;
     return ended;
@@ -163,7 +168,7 @@ final class FormValues {
   }
 
   Optional<MemberValue> siteDefault(Member member) {
-    if (!siteSettings() || isDraft(member) || value(member) != null) return Optional.empty();
+    if (siteValues == null || isDraft(member) || value(member) != null) return Optional.empty();
     var effective = siteValues.get(member.name());
     return effective == null
         ? p(member).defaultValue()
@@ -193,11 +198,11 @@ final class FormValues {
   /// Whether a data file setting takes only kits. A member's description says no such thing, but
   /// the engine refuses a kit setting a default that is not a `.aekit` and reads any `.aekit` as a
   /// kit, so the default or the written value tells. A kit setting with neither is not told apart.
-  static boolean takesKit(MemberPresentation p, MemberValue written) {
+  static boolean takesKit(MemberPresentation p, @Nullable MemberValue written) {
     return kitPath(p.defaultValue().orElse(null)) || kitPath(written);
   }
 
-  private static boolean kitPath(MemberValue value) {
+  private static boolean kitPath(@Nullable MemberValue value) {
     return value instanceof MemberValue.TextValue text && text.text().endsWith(".aekit");
   }
 
@@ -206,18 +211,18 @@ final class FormValues {
   }
 
   /// Why a setting with this presentation is not used given the written values, or null.
-  String unusedWhen(MemberPresentation target) {
+  @Nullable String unusedWhen(MemberPresentation target) {
     return unusedWhen(target, labels::get, values::get);
   }
 
-  String unusedWhen(Member member, Member.Field field, Map<String, MemberValue> row) {
+  @Nullable String unusedWhen(Member member, Member.Field field, Map<String, MemberValue> row) {
     return unusedWhen(p(member).field(field.name()), p(member).fields()::get, row::get);
   }
 
-  private static String unusedWhen(
+  private static @Nullable String unusedWhen(
       MemberPresentation target,
-      Function<String, MemberPresentation> siblingPresentation,
-      Function<String, MemberValue> siblingValue) {
+      Function<String, @Nullable MemberPresentation> siblingPresentation,
+      Function<String, @Nullable MemberValue> siblingValue) {
     var when = target.appliesWhen().orElse(null);
     if (when == null) return null;
     var sibling = siblingPresentation.apply(when.member());
@@ -230,7 +235,7 @@ final class FormValues {
         : "Not used while " + sibling.label() + " is unset";
   }
 
-  static Optional<String> inherited(MemberPresentation p, MemberValue written) {
+  static Optional<String> inherited(MemberPresentation p, @Nullable MemberValue written) {
     return written == null && p.inheritedValue().isPresent() ? p.inherits() : Optional.empty();
   }
 
@@ -238,30 +243,30 @@ final class FormValues {
     return recordAt(value(member), row);
   }
 
-  static Map<String, MemberValue> recordAt(MemberValue value, int row) {
+  static Map<String, MemberValue> recordAt(@Nullable MemberValue value, int row) {
     if (row >= 0
         && value instanceof MemberValue.RecordsValue records
         && row < records.rows().size()) return records.rows().get(row);
     return Map.of();
   }
 
-  Member member(ShapeId address) {
+  @Nullable Member member(@Nullable ShapeId address) {
     if (address == null) return null;
     return members.stream().filter(m -> m.name().equals(address.member())).findFirst().orElse(null);
   }
 
   /// The same declaration in this form as `previous` was in the form this one replaces.
-  Member matchingMember(Member previous) {
+  @Nullable Member matchingMember(Member previous) {
     return members.stream().filter(previous::sameDeclarationAs).findFirst().orElse(null);
   }
 
-  MemberValue valueAt(Member member, ShapeId address) {
+  @Nullable MemberValue valueAt(Member member, ShapeId address) {
     return address.field() == null
         ? value(member)
         : record(member, address.row()).get(address.field());
   }
 
-  static Member.Field declaredField(Member member, String name) {
+  static Member.@Nullable Field declaredField(Member member, String name) {
     for (var field : member.fields()) if (field.name().equals(name)) return field;
     return null;
   }
@@ -270,7 +275,7 @@ final class FormValues {
     return rowCount(value(member));
   }
 
-  static int rowCount(MemberValue value) {
+  static int rowCount(@Nullable MemberValue value) {
     return switch (value) {
       case MemberValue.RecordsValue records -> records.rows().size();
       case MemberValue.ElementsValue references -> references.names().size();
@@ -279,7 +284,7 @@ final class FormValues {
     };
   }
 
-  TextBinding textBinding(ShapeId address) {
+  @Nullable TextBinding textBinding(@Nullable ShapeId address) {
     var member = member(address);
     return member == null
         ? null
@@ -301,7 +306,7 @@ final class FormValues {
   }
 
   /// The level a row shows: a level field of its own record first, then a setting's level.
-  RowLevel rowLevel(Member member, ShapeId shape) {
+  @Nullable RowLevel rowLevel(Member member, ShapeId shape) {
     if (shape.row() >= 0) {
       for (var field : member.fields()) {
         var level = levelAt(member, new ShapeId(member.name(), shape.row(), field.name()));
@@ -315,12 +320,12 @@ final class FormValues {
     return null;
   }
 
-  RowLevel levelAt(ShapeId id) {
+  @Nullable RowLevel levelAt(@Nullable ShapeId id) {
     var member = member(id);
-    return member == null ? null : levelAt(member, id);
+    return id == null || member == null ? null : levelAt(member, id);
   }
 
-  RowLevel levelAt(Member member, ShapeId id) {
+  @Nullable RowLevel levelAt(Member member, ShapeId id) {
     if (!applies(member)) return null;
     if (id.field() == null && id.row() < 0)
       return level(id, member.type(), p(member), value(member));
@@ -331,8 +336,8 @@ final class FormValues {
     return level(id, field.type(), p(member).field(field.name()), row.get(field.name()));
   }
 
-  private static RowLevel level(
-      ShapeId id, MemberType type, MemberPresentation p, MemberValue value) {
+  private static @Nullable RowLevel level(
+      ShapeId id, MemberType type, MemberPresentation p, @Nullable MemberValue value) {
     if (p.coordinate().filter("y"::equals).isEmpty()) return null;
     var effective =
         Optional.ofNullable(value).or(p::inheritedValue).or(p::defaultValue).orElse(null);
@@ -348,7 +353,7 @@ final class FormValues {
 
   String resetLabel(Member member) {
     if (isDraft(member)) return "Cancel";
-    var effective = siteSettings() ? siteValues.get(member.name()) : null;
+    var effective = siteValues != null ? siteValues.get(member.name()) : null;
     return settingVerb(p(member), effective != null && effective.source() == ValueSource.DEFAULT);
   }
 
@@ -367,7 +372,7 @@ final class FormValues {
                   + p.display(member.type(), site)
                   + ".")
           .orElse("Removes this value. " + p.label() + " then uses the site value.");
-    var effective = siteSettings() ? siteValues.get(member.name()) : null;
+    var effective = siteValues != null ? siteValues.get(member.name()) : null;
     var fallback =
         p.defaultValue()
             .or(() ->

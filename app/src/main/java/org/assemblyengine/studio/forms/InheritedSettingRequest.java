@@ -3,17 +3,19 @@ package org.assemblyengine.studio.forms;
 import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.Component;
 import java.awt.Container;
+import java.util.Objects;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.forms.FormValues.TextBinding;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps the picker handoff through a rebuild or a members reply. The request can carry a draft
 /// across the change from inherited to written once. After that, both forms must agree on the
 /// accepted binding, just as they must for any focused edit.
 final class InheritedSettingRequest {
-  record Input(TextBinding binding, FieldSelection selection) {}
+  record Input(@Nullable TextBinding binding, @Nullable FieldSelection selection) {}
 
   private enum Phase {
     INHERITED,
@@ -24,19 +26,19 @@ final class InheritedSettingRequest {
   private final Member member;
   private final MemberInputs.Edit submission;
   private Phase phase = Phase.INHERITED;
-  private String inheritedSpelling;
-  private FieldSelection unmountedDraft;
-  private SettingFocusHandoff focus;
+  private @Nullable String inheritedSpelling;
+  private @Nullable FieldSelection unmountedDraft;
+  private @Nullable SettingFocusHandoff focus;
   private boolean selectOnArrival = true;
-  private JTextField prepared;
-  private Object focusPolicy;
+  private @Nullable JTextField prepared;
+  private @Nullable Object focusPolicy;
 
   InheritedSettingRequest(Member member, MemberInputs.Edit submission) {
     this.member = member;
     this.submission = submission;
   }
 
-  void focusFrom(Component origin) {
+  void focusFrom(@Nullable Component origin) {
     focus = new SettingFocusHandoff(origin, this::leave);
   }
 
@@ -56,7 +58,7 @@ final class InheritedSettingRequest {
     return phase != Phase.RETIRED;
   }
 
-  Input capture(JComponent target, TextBinding binding) {
+  Input capture(@Nullable JComponent target, @Nullable TextBinding binding) {
     var selection =
         target instanceof JTextField field && field.isEditable()
             ? new FieldSelection(field)
@@ -64,9 +66,9 @@ final class InheritedSettingRequest {
     return new Input(binding, selection);
   }
 
-  boolean bind(JComponent target, TextBinding next, Input previous) {
+  boolean bind(@Nullable JComponent target, @Nullable TextBinding next, @Nullable Input previous) {
     if (phase == Phase.RETIRED) return false;
-    if (!continues(next)) {
+    if (next == null || !continues(next)) {
       retire();
       return false;
     }
@@ -84,15 +86,16 @@ final class InheritedSettingRequest {
     return true;
   }
 
-  private boolean continues(TextBinding next) {
+  private boolean continues(@Nullable TextBinding next) {
     if (next == null || !member.sameDeclarationAs(next.member())) return false;
     return next.written() == null
         ? phase == Phase.INHERITED
-        : submission.value().equals(next.written());
+        : // An inherited setting is written with a value.
+        Objects.requireNonNull(submission.value()).equals(next.written());
   }
 
-  private static FieldSelection compatibleSelection(
-      Input previous, TextBinding next, boolean firstWrite) {
+  private static @Nullable FieldSelection compatibleSelection(
+      @Nullable Input previous, @Nullable TextBinding next, boolean firstWrite) {
     if (previous == null || previous.binding() == null) return null;
     var before = previous.binding();
     return before.matches(next)
@@ -101,7 +104,8 @@ final class InheritedSettingRequest {
         : null;
   }
 
-  private void mountInput(JComponent target, FieldSelection selection, boolean keepSpelling) {
+  private void mountInput(
+      @Nullable JComponent target, @Nullable FieldSelection selection, boolean keepSpelling) {
     if (!(target instanceof JTextField field) || !field.isEditable()) {
       // A temporarily unavailable editor can return with the same accepted binding.
       unmountedDraft = keepSpelling ? selection : null;
@@ -123,7 +127,7 @@ final class InheritedSettingRequest {
     return focus != null;
   }
 
-  void replacing(JComponent field, Component owner, Container subtree) {
+  void replacing(@Nullable JComponent field, @Nullable Component owner, Container subtree) {
     if (focus == null && isWritten() && field != null && owner == field) {
       selectOnArrival = false;
       focusFrom(owner);
@@ -154,7 +158,7 @@ final class InheritedSettingRequest {
     leave();
   }
 
-  JTextField prepared() {
+  @Nullable JTextField prepared() {
     return prepared;
   }
 

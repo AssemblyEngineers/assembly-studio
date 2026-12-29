@@ -19,14 +19,16 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.kit.NumberField;
+import org.jspecify.annotations.Nullable;
 
 /// Translates declaration bounds and level checks into the numeric kit's display and validation.
 final class MemberNumberInputs {
-  private final ShapeDrawing drawing;
-  private final Supplier<Span> bounds;
+  private final @Nullable ShapeDrawing drawing;
+  private final Supplier<@Nullable Span> bounds;
   private final boolean staged;
 
-  MemberNumberInputs(ShapeDrawing drawing, Supplier<Span> bounds, boolean staged) {
+  MemberNumberInputs(
+      @Nullable ShapeDrawing drawing, Supplier<@Nullable Span> bounds, boolean staged) {
     this.drawing = drawing;
     this.bounds = bounds;
     this.staged = staged;
@@ -78,7 +80,7 @@ final class MemberNumberInputs {
   /// the storage limit is told only which way to go.
   ///
   /// @return null when both bounds are real, so the field's own "from … to …" refusal stands
-  private static LongFunction<String> openRangeRefusal(long low, long high) {
+  private static @Nullable LongFunction<String> openRangeRefusal(long low, long high) {
     boolean noFloor = low == Integer.MIN_VALUE || low == Long.MIN_VALUE;
     boolean noCeiling = high == Integer.MAX_VALUE || high == Long.MAX_VALUE;
     if (noFloor == noCeiling) return null;
@@ -118,7 +120,7 @@ final class MemberNumberInputs {
     return LevelConstraints.check(value, bounds.get(), field.address(), drawing, staged);
   }
 
-  LevelField levelField(JComponent editor, MemberInputs.Field field, boolean indent) {
+  @Nullable LevelField levelField(JComponent editor, MemberInputs.Field field, boolean indent) {
     if (!field.vertical()) return null;
     var number = editor instanceof NumberField input ? input : null;
     var note =
@@ -141,10 +143,13 @@ final class MemberNumberInputs {
         });
   }
 
-  record LevelField(JComponent note, Runnable refresh) {}
+  record LevelField(@Nullable JComponent note, Runnable refresh) {}
 
   private static void publishLevelRange(
-      NumberField number, MemberInputs.Field field, Span bounds, ShapeDrawing.LevelCheck check) {
+      NumberField number,
+      MemberInputs.Field field,
+      @Nullable Span bounds,
+      ShapeDrawing.LevelCheck check) {
     var range =
         field.type() == MemberType.INTEGER
             ? LevelConstraints.range(bounds, field.presentation(), check)
@@ -154,8 +159,8 @@ final class MemberNumberInputs {
         text -> publishedRefusal(field.type(), text, bounds, check));
   }
 
-  private static String publishedRefusal(
-      MemberType type, String text, Span bounds, ShapeDrawing.LevelCheck check) {
+  private static @Nullable String publishedRefusal(
+      MemberType type, String text, @Nullable Span bounds, ShapeDrawing.LevelCheck check) {
     if (type == MemberType.INTEGER) {
       long level;
       try {

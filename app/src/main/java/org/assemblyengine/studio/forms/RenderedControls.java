@@ -12,6 +12,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.ui.kit.PicturePicker;
 import org.assemblyengine.studio.ui.kit.ReferenceList;
+import org.jspecify.annotations.Nullable;
 
 /// The controls of one rendered tree of a form, by setting, by exact address and by shape row.
 ///
@@ -21,9 +22,13 @@ import org.assemblyengine.studio.ui.kit.ReferenceList;
 final class RenderedControls {
   /// A name locates the control within its row. The address prevents a matching name elsewhere from
   /// inheriting either an edit or a queued save.
-  record FocusTarget(String name, ShapeId row, ShapeId address) {
+  record FocusTarget(String name, @Nullable ShapeId row, @Nullable ShapeId address) {
     boolean pointInPath() {
-      return row != null && row.row() < 0 && address.row() >= 0 && address.field() == null;
+      return address != null
+          && row != null
+          && row.row() < 0
+          && address.row() >= 0
+          && address.field() == null;
     }
   }
 
@@ -32,23 +37,23 @@ final class RenderedControls {
   private final Map<ShapeId, JComponent> addressTargets = new HashMap<>();
   private final Map<ShapeId, JPanel> shapeRows = new HashMap<>();
   private final Map<ShapeId, JButton> shapeRemoves = new HashMap<>();
-  private JButton addSetting;
-  private JButton adoptSetting;
+  private @Nullable JButton addSetting;
+  private @Nullable JButton adoptSetting;
 
   RenderedControls(Container form) {
     this.form = form;
   }
 
   /// The control that takes focus for a setting, or null.
-  JComponent focus(String member) {
+  @Nullable JComponent focus(@Nullable String member) {
     return focusTargets.get(member);
   }
 
-  JComponent focusOrDefault(String member, JComponent fallback) {
+  @Nullable JComponent focusOrDefault(String member, @Nullable JComponent fallback) {
     return focusTargets.getOrDefault(member, fallback);
   }
 
-  void putFocus(String member, JComponent target) {
+  void putFocus(String member, @Nullable JComponent target) {
     focusTargets.put(member, target);
   }
 
@@ -57,15 +62,15 @@ final class RenderedControls {
   }
 
   /// The control at an exact address, or null.
-  JComponent address(ShapeId address) {
+  @Nullable JComponent address(@Nullable ShapeId address) {
     return addressTargets.get(address);
   }
 
-  void putAddress(ShapeId address, JComponent target) {
+  void putAddress(@Nullable ShapeId address, @Nullable JComponent target) {
     addressTargets.put(address, target);
   }
 
-  JPanel shapeRow(ShapeId id) {
+  @Nullable JPanel shapeRow(ShapeId id) {
     return shapeRows.get(id);
   }
 
@@ -81,7 +86,7 @@ final class RenderedControls {
     shapeRows.forEach(action);
   }
 
-  JButton shapeRemove(ShapeId id) {
+  @Nullable JButton shapeRemove(ShapeId id) {
     return shapeRemoves.get(id);
   }
 
@@ -90,7 +95,7 @@ final class RenderedControls {
   }
 
   /// Add setting or Add site setting, when this tree shows it.
-  JButton addSetting() {
+  @Nullable JButton addSetting() {
     return addSetting;
   }
 
@@ -99,7 +104,7 @@ final class RenderedControls {
   }
 
   /// The one-step Adopt matching blocks control of a cells element, when it is unset.
-  JButton adoptSetting() {
+  @Nullable JButton adoptSetting() {
     return adoptSetting;
   }
 
@@ -113,7 +118,7 @@ final class RenderedControls {
     return c == addSetting && c.getParent() != null || SwingUtilities.isDescendingFrom(c, form);
   }
 
-  FocusTarget focusTarget(Component component) {
+  @Nullable FocusTarget focusTarget(@Nullable Component component) {
     if (component == null || component.getName() == null || !owns(component)) return null;
     var row =
         shapeRows.entrySet().stream()
@@ -133,7 +138,7 @@ final class RenderedControls {
   }
 
   /// The control in this tree that stands where `target` stood in an earlier one, or null.
-  JComponent focusDestination(FocusTarget target) {
+  @Nullable JComponent focusDestination(@Nullable FocusTarget target) {
     if (target == null) return null;
     if (target.equals(focusTarget(addSetting))) return addSetting;
     if (target.equals(focusTarget(adoptSetting))) return adoptSetting;
@@ -152,7 +157,7 @@ final class RenderedControls {
         : found;
   }
 
-  private static JComponent named(Container parent, String name) {
+  private static @Nullable JComponent named(Container parent, String name) {
     for (var c : parent.getComponents()) {
       if (c instanceof JComponent found && name.equals(c.getName())) return found;
       if (c instanceof Container child) {

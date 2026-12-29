@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.forms;
 
+import java.util.Objects;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberValue;
+import org.jspecify.annotations.Nullable;
 
 /// An optional setting the person opened and has not yet written to the element.
 ///
@@ -25,7 +27,7 @@ import org.assemblyengine.studio.serve.MemberValue;
 /// @param member the declaration the draft was opened on
 /// @param initial the value shown while open, or null for an empty field
 /// @param presentation how the declaration was described when opened
-record SettingDraft(Member member, MemberValue initial, MemberPresentation presentation) {
+record SettingDraft(Member member, @Nullable MemberValue initial, MemberPresentation presentation) {
   enum Ending {
     SAVED,
     CANCELED,
@@ -48,11 +50,17 @@ record SettingDraft(Member member, MemberValue initial, MemberPresentation prese
   /// @param described how the newer read describes it
   /// @param unwritten whether the newer read leaves the setting without a value
   /// @param used whether the setting applies given the newer read's other values
-  Carry carry(Member successor, MemberPresentation described, boolean unwritten, boolean used) {
+  Carry carry(
+      @Nullable Member successor,
+      @Nullable MemberPresentation described,
+      boolean unwritten,
+      boolean used) {
     if (successor == null) return new Carry.Ended(Ending.ELEMENT_GONE);
     // An engine reply that now writes the setting takes precedence over a local addition.
     if (!unwritten || !used || !presentation.equals(described))
       return new Carry.Ended(Ending.SUPERSEDED);
-    return new Carry.Continues(new SettingDraft(successor, initial, described));
+    // described equals this draft's presentation, so there is one.
+    return new Carry.Continues(
+        new SettingDraft(successor, initial, Objects.requireNonNull(described)));
   }
 }

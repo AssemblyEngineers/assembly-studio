@@ -15,6 +15,7 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The outline sample shares the preview's stroke. Numbers and origins get consistent starts.
 record ShapeSummary(int nameWidth, int sizeWidth, int startWidth, int members) {
@@ -74,12 +75,16 @@ record ShapeSummary(int nameWidth, int sizeWidth, int startWidth, int members) {
     return number(parts.start(), startWidth);
   }
 
-  JComponent line(String text, int role, ShapeNumbers.Parts parts, JComponent level) {
+  JComponent line(String text, int role, ShapeNumbers.Parts parts, @Nullable JComponent level) {
     return line(text, role, parts, level, null);
   }
 
   JComponent line(
-      String text, int role, ShapeNumbers.Parts parts, JComponent level, IntSupplier width) {
+      String text,
+      int role,
+      ShapeNumbers.Parts parts,
+      @Nullable JComponent level,
+      @Nullable IntSupplier width) {
     var label = Prose.of(text, "text-primary");
     label.setName("shape-summary-name");
     label.setToolTipText(Html.literal(text));
@@ -101,14 +106,14 @@ record ShapeSummary(int nameWidth, int sizeWidth, int startWidth, int members) {
     private final Prose label;
     private final JComponent title;
     private final List<JComponent> facts;
-    private final IntSupplier widthHint;
+    private final @Nullable IntSupplier widthHint;
     private final int nameWidth;
 
     SummaryLine(
         JComponent title,
         Prose label,
         List<JComponent> facts,
-        IntSupplier widthHint,
+        @Nullable IntSupplier widthHint,
         int nameWidth) {
       super(null);
       this.label = label;

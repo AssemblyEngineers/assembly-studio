@@ -5,6 +5,7 @@ import java.awt.event.MouseEvent;
 import javax.accessibility.AccessibleContext;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.ui.AnchorPlacement;
+import org.jspecify.annotations.Nullable;
 
 /// A value field of the Inspector, and any other field whose placeholder says what it holds.
 ///
@@ -23,7 +24,7 @@ public final class ValueField extends JTextField {
   }
 
   @Override
-  public Point getToolTipLocation(MouseEvent event) {
+  public @Nullable Point getToolTipLocation(MouseEvent event) {
     return AnchorPlacement.tip(this, event);
   }
 
@@ -50,7 +51,7 @@ public final class ValueField extends JTextField {
     }
 
     @Override
-    public String getAtIndex(int part, int index) {
+    public @Nullable String getAtIndex(int part, int index) {
       if (!showsPlaceholder()) return super.getAtIndex(part, index);
       var text = shown();
       if (index < 0 || index >= text.length()) return null;
@@ -58,12 +59,12 @@ public final class ValueField extends JTextField {
     }
 
     @Override
-    public String getAfterIndex(int part, int index) {
+    public @Nullable String getAfterIndex(int part, int index) {
       return showsPlaceholder() ? null : super.getAfterIndex(part, index);
     }
 
     @Override
-    public String getBeforeIndex(int part, int index) {
+    public @Nullable String getBeforeIndex(int part, int index) {
       return showsPlaceholder() ? null : super.getBeforeIndex(part, index);
     }
 

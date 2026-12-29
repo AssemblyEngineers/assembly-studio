@@ -9,12 +9,13 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.lang.ref.WeakReference;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// Follows the focus displaced by an Inspector rebuild until its replacement receives focus. Only
 /// traversal away from a control the form is removing can extend the handoff.
 final class SettingFocusHandoff extends FocusAdapter {
   private final Runnable abandon;
-  private final Component scope;
+  private final @Nullable Component scope;
   private final MouseAdapter pressListener =
       new MouseAdapter() {
         @Override
@@ -29,7 +30,7 @@ final class SettingFocusHandoff extends FocusAdapter {
   private WeakReference<Component> requested = new WeakReference<>(null);
   private boolean removing;
 
-  SettingFocusHandoff(Component owner, Runnable abandon) {
+  SettingFocusHandoff(@Nullable Component owner, Runnable abandon) {
     this.abandon = abandon;
     scope = scopeOf(owner);
     watch(owner);
@@ -83,7 +84,7 @@ final class SettingFocusHandoff extends FocusAdapter {
     requested.clear();
   }
 
-  private void watch(Component next) {
+  private void watch(@Nullable Component next) {
     var owner = observed.get();
     if (owner != null) {
       owner.removeFocusListener(this);
@@ -96,7 +97,7 @@ final class SettingFocusHandoff extends FocusAdapter {
     }
   }
 
-  private static Component scopeOf(Component component) {
+  private static @Nullable Component scopeOf(@Nullable Component component) {
     if (component == null) return null;
     var window = SwingUtilities.getWindowAncestor(component);
     return window == null ? SwingUtilities.getRootPane(component) : window;

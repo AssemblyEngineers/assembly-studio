@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
@@ -17,6 +18,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.kit.DataFileField;
+import org.jspecify.annotations.Nullable;
 
 /// The data file controls of one set of Inspector rows. Each follows what its value shows, saved or
 /// not, so the line under it, its accessible text and Open are about that file. Closing this stops
@@ -38,13 +40,13 @@ final class MemberFileInputs implements AutoCloseable {
   /// What a control is about: the file its value names, and whether that is the default.
   private record Named(String file, boolean unset) {}
 
-  private final DataFiles files;
+  private final @Nullable DataFiles files;
   private final BooleanSupplier writing;
   private final Map<String, Control> controls = new LinkedHashMap<>();
-  private JDialog list;
+  private @Nullable JDialog list;
 
   /// @param writing whether the form has a write in flight
-  MemberFileInputs(DataFiles files, BooleanSupplier writing) {
+  MemberFileInputs(@Nullable DataFiles files, BooleanSupplier writing) {
     this.files = files;
     this.writing = writing;
   }
@@ -66,14 +68,14 @@ final class MemberFileInputs implements AutoCloseable {
     if (control == null) return true;
     control.follow();
     if (!(next instanceof MemberValue.TextValue typed) || next.equals(saved)) return true;
-    if (files.refusal(typed.text(), control.kit).isEmpty()) return true;
+    if (control.source.refusal(typed.text(), control.kit).isEmpty()) return true;
     // What was refused before is not about this text.
     control.binding.clearRefusal();
     return false;
   }
 
   /// The command `id` on the control of the setting `member`, or null when it has no such command.
-  Runnable command(String member, String id) {
+  @Nullable Runnable command(String member, String id) {
     var control = controls.get(member);
     if (control == null) return null;
     return switch (id) {
@@ -104,22 +106,25 @@ final class MemberFileInputs implements AutoCloseable {
   }
 
   private final class Control {
+    private final DataFiles source;
     private final MemberInputs.Binding binding;
     private final JComponent value;
 
     /// The value when it can be changed, or null.
-    private final JTextField text;
+    private final @Nullable JTextField text;
 
     private final String written;
     private final String fallback;
     private final boolean kit;
     private final DataFileField view;
     private final Timer pause = new Timer(PAUSE_MILLIS, event -> follow());
-    private Named followed;
-    private DataFiles.Watch watch;
+    private @Nullable Named followed;
+    private DataFiles.@Nullable Watch watch;
     private boolean closed;
 
     private Control(MemberInputs.Binding binding, JComponent value) {
+      // around() makes a control only with a source of files.
+      source = Objects.requireNonNull(files);
       this.binding = binding;
       this.value = value;
       var field = binding.field;
@@ -171,7 +176,7 @@ final class MemberFileInputs implements AutoCloseable {
       if (now.equals(followed)) return;
       drop();
       followed = now;
-      if (!now.file().isEmpty()) watch = files.watch(now.file(), kit, state -> show(now, state));
+      if (!now.file().isEmpty()) watch = source.watch(now.file(), kit, state -> show(now, state));
     }
 
     private void drop() {
@@ -201,12 +206,12 @@ final class MemberFileInputs implements AutoCloseable {
     /// Opens what the value shows: its text, or the default while it has none.
     private void open() {
       var named = named().file();
-      if (!named.isEmpty()) files.open(named);
+      if (!named.isEmpty()) source.open(named);
     }
 
     private void browse() {
       if (writing.getAsBoolean()) return;
-      var chosen = files.browse(text, kit).orElse(null);
+      var chosen = source.browse(text, kit).orElse(null);
       // The chooser is modal, and the form can be replaced while it is up.
       if (!binding.isOpen()) return;
       if (chosen instanceof DataFiles.Browsed.Value picked) pick(picked.value());
@@ -217,8 +222,10 @@ final class MemberFileInputs implements AutoCloseable {
     /// Types the value and commits the field, so a choice is saved, undone and reviewed exactly as
     /// a typed path is. The form sends nothing for a value that is saved already.
     private void pick(String chosen) {
-      text.setText(chosen);
-      text.postActionEvent();
+      // Choose and Browse are offered only on a value that can be changed.
+      var field = Objects.requireNonNull(text);
+      field.setText(chosen);
+      field.postActionEvent();
     }
 
     private void choose() {
@@ -253,7 +260,7 @@ final class MemberFileInputs implements AutoCloseable {
       button.setName("dataFileBrowse");
       picker.emptyAction(button, () -> true, this::browse);
       var first = new boolean[] {true};
-      files.list(
+      source.list(
           kit,
           listed -> {
             var held = picker.results().getSelectedValue();

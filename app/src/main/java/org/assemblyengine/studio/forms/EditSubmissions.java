@@ -14,6 +14,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.ui.kit.ReferenceList;
+import org.jspecify.annotations.Nullable;
 
 /// One setting's save, from the edit a control submits to the host's answer.
 ///
@@ -26,7 +27,7 @@ final class EditSubmissions {
   /// What the form does with a decided or answered edit.
   interface Outcome {
     /// Whether the form takes edits to this setting now, apart from a write in flight.
-    boolean accepting(Member member, MemberValue next);
+    boolean accepting(Member member, @Nullable MemberValue next);
 
     /// A write has started or ended, so what the controls offer meanwhile changes.
     void writingChanged();
@@ -48,10 +49,10 @@ final class EditSubmissions {
   record Accepted(
       Member member,
       ShapeId address,
-      MemberValue value,
+      @Nullable MemberValue value,
       boolean structural,
-      JTextField field,
-      String text) {}
+      @Nullable JTextField field,
+      @Nullable String text) {}
 
   private enum Decision {
     DECLINED,
@@ -62,11 +63,11 @@ final class EditSubmissions {
 
   /// The submitted spelling identifies a save even when a relayout replaces its text field.
   private static final class SubmittedInput {
-    final RenderedControls.FocusTarget target;
+    final RenderedControls.@Nullable FocusTarget target;
     final String text;
     JTextField field;
 
-    SubmittedInput(RenderedControls.FocusTarget target, JTextField field) {
+    SubmittedInput(RenderedControls.@Nullable FocusTarget target, JTextField field) {
       this.target = target;
       this.field = field;
       text = field.getText();
@@ -83,7 +84,7 @@ final class EditSubmissions {
             replacement, () -> lifetime.getAsBoolean() && field == replacement);
     }
 
-    void cancelWith(Runnable cancel) {
+    void cancelWith(@Nullable Runnable cancel) {
       ValueControl.cancelPendingSave(field, text, cancel);
     }
 
@@ -99,8 +100,8 @@ final class EditSubmissions {
   private final Supplier<RenderedControls> controls;
   private final Outcome outcome;
   private Runnable uncheckedLevel = () -> {};
-  private ShapeId changeAddress;
-  private SubmittedInput submittedInput;
+  private @Nullable ShapeId changeAddress;
+  private @Nullable SubmittedInput submittedInput;
   private boolean closed;
 
   /// @param controls the current tree's controls, read when a save needs them
@@ -124,18 +125,19 @@ final class EditSubmissions {
   }
 
   /// The address of the latest sent edit, or null before the first.
-  ShapeId changeAddress() {
+  @Nullable ShapeId changeAddress() {
     return changeAddress;
   }
 
   /// Whether `field` is the text field of the save in flight.
-  boolean submits(Component field) {
+  boolean submits(@Nullable Component field) {
     return submittedInput != null && field == submittedInput.field;
   }
 
   /// Rebinds the save in flight to the field that replaced its own in a new tree.
   void rebind(
-      Function<RenderedControls.FocusTarget, JComponent> destination, BooleanSupplier life) {
+      Function<RenderedControls.@Nullable FocusTarget, @Nullable JComponent> destination,
+      BooleanSupplier life) {
     if (submittedInput != null
         && destination.apply(submittedInput.target) instanceof JTextField field
         && field.isEnabled()
@@ -143,7 +145,7 @@ final class EditSubmissions {
   }
 
   /// Offers or withdraws Escape on the field of the save in flight.
-  void cancelWith(Runnable cancel) {
+  void cancelWith(@Nullable Runnable cancel) {
     if (submittedInput != null) submittedInput.cancelWith(cancel);
   }
 
@@ -168,14 +170,14 @@ final class EditSubmissions {
     }
   }
 
-  private Decision decide(Member m, MemberValue next) {
+  private Decision decide(Member m, @Nullable MemberValue next) {
     if (!outcome.accepting(m, next) || write.pending()) return Decision.DECLINED;
     if (outcome.staging()) return Decision.STAGED;
     if (unchanged(m, next)) return Decision.UNCHANGED;
     return Decision.SENT;
   }
 
-  private boolean unchanged(Member member, MemberValue next) {
+  private boolean unchanged(Member member, @Nullable MemberValue next) {
     return (next == null && values.isDraft(member))
         || (Objects.equals(values.value(member), next) && !values.isDraft(member));
   }
@@ -208,7 +210,7 @@ final class EditSubmissions {
       Member m,
       MemberInputs.Edit edit,
       boolean structural,
-      SubmittedInput input,
+      @Nullable SubmittedInput input,
       boolean current,
       MemberForm.Submission result) {
     write.end();
@@ -227,7 +229,8 @@ final class EditSubmissions {
     applied(m, edit, structural, input);
   }
 
-  private void applied(Member m, MemberInputs.Edit edit, boolean structural, SubmittedInput input) {
+  private void applied(
+      Member m, MemberInputs.Edit edit, boolean structural, @Nullable SubmittedInput input) {
     // A text save can change the rows while the writer is finishing. Keep its field through that
     // render so a later draft and selection survive alongside the now-accepted spelling.
     if (submittedInput == input
@@ -245,7 +248,10 @@ final class EditSubmissions {
   }
 
   private void refuse(
-      MemberInputs.Edit edit, SubmittedInput input, NumberField number, String message) {
+      MemberInputs.Edit edit,
+      @Nullable SubmittedInput input,
+      @Nullable NumberField number,
+      String message) {
     if (number != null) number.setInvalidMessage(message);
     if (edit.kit() instanceof DescribedMenu<?> menu) menu.setInvalidMessage(message);
     if (edit.kit() instanceof ReferenceList references) references.setInvalidMessage(message);
@@ -254,19 +260,20 @@ final class EditSubmissions {
   }
 
   /// Shows or clears the pending state of the controls that submitted a save.
-  private static void present(NumberField number, JComponent kit, boolean pending) {
+  private static void present(
+      @Nullable NumberField number, @Nullable JComponent kit, boolean pending) {
     if (number != null) number.setPending(pending);
     MemberInputs.pending(kit, pending);
   }
 
-  private static void accept(NumberField number, JComponent kit) {
+  private static void accept(@Nullable NumberField number, @Nullable JComponent kit) {
     if (number != null) number.acceptInput();
     if (kit instanceof ReferenceList references
         && references.getClientProperty("studio.acceptReference") instanceof Runnable accept)
       accept.run();
   }
 
-  static NumberField numberOf(JTextField field) {
+  static @Nullable NumberField numberOf(@Nullable JTextField field) {
     return field != null
             && field.getClientProperty("studio.numberField") instanceof NumberField number
         ? number

@@ -9,11 +9,12 @@ import javax.swing.JLabel;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// Keep compact settings together without making their controls as wide as the column.
 final class FormLine extends StudioPanel {
   private final int gap = StudioTheme.px("space-4");
-  private final FormLine.Grid grid;
+  private final FormLine.@Nullable Grid grid;
   private final int columnGap = StudioTheme.px("space-12");
 
   private final int minimumChoice =
@@ -25,7 +26,7 @@ final class FormLine extends StudioPanel {
     this(null, controls);
   }
 
-  FormLine(Grid grid, Component... controls) {
+  FormLine(@Nullable Grid grid, Component... controls) {
     super(null);
     setOpaque(false);
     this.grid = grid;

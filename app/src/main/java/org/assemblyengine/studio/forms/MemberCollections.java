@@ -4,15 +4,17 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
+import org.jspecify.annotations.Nullable;
 
 /// Immutable edits to collection values. Existing rows and their field order are preserved.
 final class MemberCollections {
   private MemberCollections() {}
 
   static MemberValue.RecordsValue setField(
-      MemberValue.RecordsValue records, int index, String field, MemberValue value) {
+      MemberValue.RecordsValue records, int index, String field, @Nullable MemberValue value) {
     var rows = new ArrayList<>(records.rows());
     var row = new LinkedHashMap<>(rows.get(index));
     if (value == null) row.remove(field);
@@ -22,12 +24,13 @@ final class MemberCollections {
   }
 
   static MemberValue editRow(
-      MemberValue value,
+      @Nullable MemberValue value,
       int index,
       boolean add,
       Map<String, MemberValue> defaults,
       List<String> elements) {
-    return switch (value) {
+    // Only a written list offers to add or remove a row.
+    return switch (Objects.requireNonNull(value)) {
       case MemberValue.RecordsValue records -> {
         var rows = new ArrayList<>(records.rows());
         if (add) rows.add(defaults);
@@ -63,7 +66,7 @@ final class MemberCollections {
     return new MemberValue.PositionsValue(next);
   }
 
-  static boolean complete(MemberValue value) {
+  static boolean complete(@Nullable MemberValue value) {
     return switch (value) {
       case null -> false;
       case MemberValue.TextValue text -> !text.text().isBlank();

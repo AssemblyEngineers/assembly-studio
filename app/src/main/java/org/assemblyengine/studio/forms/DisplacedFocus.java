@@ -5,6 +5,7 @@ import java.awt.Container;
 import java.awt.KeyboardFocusManager;
 import java.util.function.BooleanSupplier;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// Decides whether a rebuilt form may take back the focus its rebuild displaced.
 ///
@@ -13,11 +14,11 @@ import javax.swing.SwingUtilities;
 /// it must not end the handoff. A focus change the builder makes in the meantime, a click or a key
 /// elsewhere, still wins.
 final class DisplacedFocus implements BooleanSupplier {
-  private final Component previous;
-  private final SettingFocusHandoff handoff;
+  private final @Nullable Component previous;
+  private final @Nullable SettingFocusHandoff handoff;
   private boolean abandoned;
 
-  private DisplacedFocus(Component previous, Container removed) {
+  private DisplacedFocus(@Nullable Component previous, Container removed) {
     this.previous = previous;
     if (previous != null && SwingUtilities.isDescendingFrom(previous, removed)) {
       handoff = new SettingFocusHandoff(previous, () -> abandoned = true);
@@ -26,7 +27,7 @@ final class DisplacedFocus implements BooleanSupplier {
   }
 
   /// Starts following focus held by `previous` before `removed` is taken out of the window.
-  static DisplacedFocus before(Component previous, Container removed) {
+  static DisplacedFocus before(@Nullable Component previous, Container removed) {
     return new DisplacedFocus(previous, removed);
   }
 

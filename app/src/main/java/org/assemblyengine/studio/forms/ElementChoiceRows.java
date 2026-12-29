@@ -11,6 +11,7 @@ import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.ui.kit.PicturePicker;
 import org.assemblyengine.studio.ui.kit.ReferenceList;
+import org.jspecify.annotations.Nullable;
 
 /// The rows of one single element setting in the form's current tree. A module's pictures can turn
 /// them from a list into tiles and back, so they are built on their own and can be replaced while
@@ -65,17 +66,17 @@ final class ElementChoiceRows {
   }
 
   /// The list or the tiles.
-  JComponent control() {
+  @Nullable JComponent control() {
     return (JComponent)
         find(rows, part -> part instanceof PicturePicker || part instanceof ReferenceList);
   }
 
   /// The control called `name` in these rows, or null.
-  JComponent named(String name) {
+  @Nullable JComponent named(String name) {
     return (JComponent) find(rows, part -> name.equals(part.getName()));
   }
 
-  boolean holds(Component component) {
+  boolean holds(@Nullable Component component) {
     return component != null
         && rows.stream().anyMatch(row -> SwingUtilities.isDescendingFrom(component, row));
   }
@@ -84,7 +85,7 @@ final class ElementChoiceRows {
     return rows.stream().mapToInt(Component::getHeight).sum();
   }
 
-  private static Component find(
+  private static @Nullable Component find(
       List<? extends Component> parts, java.util.function.Predicate<Component> wanted) {
     for (var part : parts) {
       if (wanted.test(part)) return part;
