@@ -71,6 +71,11 @@ app, follow [Releasing](docs/releasing.md).
 
 The commands above use the bundled fixtures. With Python 3, run `python3 -B -m unittest discover -s tools/engine-runtime` to check Engine runtime tooling.
 
+Compiling the main source of `studio-api`, `studio-testkit` and the desktop module under `src/`
+also runs [NullAway](https://github.com/uber/NullAway). Values in `org.assemblyengine.studio` are
+non-null unless marked with JSpecify's `@Nullable`, and the build fails where null can reach one
+that isn't marked. `app` isn't checked yet, and neither are tests and test fixtures.
+
 To build a pinned Engine candidate with Python 3.12 or later, run `python3 tools/engine-runtime/build.py --help` for the source, JDK, profile and output arguments. The selected profile pins the source archive, build inputs and the hashes of the runtime it must produce. Any host with a JDK of the profile's `jdk_feature` release can build and verify it.
 
 The following command prepares a source pin on any platform.

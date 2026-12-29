@@ -81,5 +81,10 @@ checks imports, spacing, nesting, method length (80 nonblank lines) and cyclomat
 (15) across the source tree. Split work at a boundary that has a clear name and invariant.
 See `build/reports/checkstyle/javaQuality.html` for the full report.
 
+Compiling the main source of `studio-api`, `studio-testkit` and the desktop module under `src/`
+also runs NullAway, and a null mistake fails the build. Everything in `org.assemblyengine.studio`
+is non-null unless marked. `@Nullable` marks what can be null, and `@NotNull` isn't used. `app`
+is not checked yet, and neither are tests and test fixtures.
+
 Write comments, tests and examples that a reader can understand from this checkout alone.
 Use portable paths and synthetic examples. Keep credentials and personal data out of commits.
