@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// Where a path an agent names really is, for [AgentGate].
 ///
@@ -77,7 +78,7 @@ final class AgentPaths {
   /// it adds nothing here and the path is asked about instead.
   static List<Path> reach(String text, AgentPolicy policy) {
     var found = new LinkedHashSet<Path>();
-    var words = new ArrayList<String>();
+    var words = new ArrayList<@Nullable String>();
     if (shellWord(text)) for (var home : policy.homes()) words.add(expand(text, home));
     else words.add(text);
     for (var word : words) {
@@ -90,7 +91,7 @@ final class AgentPaths {
 
   /// `text` with `~` and `$HOME` read as `home`, or null when it holds a variable or a user's home
   /// that is not `home`.
-  private static String expand(String text, Path home) {
+  private static @Nullable String expand(String text, Path home) {
     var path = home.toString();
     var expanded = text;
     if (expanded.equals("~")) expanded = path;

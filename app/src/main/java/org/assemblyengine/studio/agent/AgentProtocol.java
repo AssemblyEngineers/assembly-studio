@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// ACP version 1 boundary values. Unknown update kinds remain available without reparsing JSON.
 ///
@@ -186,9 +187,9 @@ public final class AgentProtocol {
 
   public static final class Refusal extends RuntimeException {
     private final long code;
-    private final Object data;
+    private final @Nullable Object data;
 
-    Refusal(long code, String message, Object data) {
+    Refusal(long code, String message, @Nullable Object data) {
       // The message is the agent's. It is cut here and shown through [AgentSaid#code(String)].
       super(message == null || message.length() <= AgentLimits.TEXT ? message : cut(message));
       this.code = code;
@@ -199,7 +200,7 @@ public final class AgentProtocol {
       return code;
     }
 
-    public Object data() {
+    public @Nullable Object data() {
       return data;
     }
   }
@@ -210,7 +211,7 @@ public final class AgentProtocol {
     return message.substring(0, end) + " …";
   }
 
-  static Initialized initialized(Object result) {
+  static Initialized initialized(@Nullable Object result) {
     var value = object(result);
     var version = value.get("protocolVersion");
     if (!(version instanceof Long n) || n != VERSION)
@@ -228,7 +229,7 @@ public final class AgentProtocol {
     return new Initialized(VERSION, info);
   }
 
-  static Update update(Object params) {
+  static Update update(@Nullable Object params) {
     var value = object(params);
     var id = id(value, "sessionId");
     var update = object(value.get("update"));
@@ -249,7 +250,7 @@ public final class AgentProtocol {
     return new OtherUpdate(id, label(kind), AgentFields.of(update));
   }
 
-  static PermissionRequest permission(Object params) {
+  static PermissionRequest permission(@Nullable Object params) {
     var value = object(params);
     var options = new ArrayList<PermissionOption>();
     if (!(value.get("options") instanceof List<?> items))
@@ -289,7 +290,7 @@ public final class AgentProtocol {
   /// The options an agent advertises. A list that is missing or is not an array holds none, and an
   /// option Studio cannot offer is left out, so what an agent offers beyond Studio never fails a
   /// session. Studio offers the types `select` and `boolean`, whose choices may sit in groups.
-  public static List<ConfigOption> configOptions(Object raw) {
+  public static List<ConfigOption> configOptions(@Nullable Object raw) {
     var options = new ArrayList<ConfigOption>();
     if (!(raw instanceof List<?> items)) return options;
     var ids = new java.util.HashSet<String>();
@@ -306,7 +307,7 @@ public final class AgentProtocol {
     return options;
   }
 
-  private static ConfigOption configOption(Map<String, Object> value) {
+  private static ConfigOption configOption(Map<String, @Nullable Object> value) {
     var id = id(value, "id");
     var type = string(value, "type");
     var name = label(optional(value, "name").orElse(""));
@@ -347,7 +348,7 @@ public final class AgentProtocol {
       }
     }
 
-    private void add(Map<String, Object> entry, String choice, String group) {
+    private void add(Map<String, @Nullable Object> entry, String choice, String group) {
       if (choice.isEmpty() || choice.length() > AgentLimits.ID || !values.add(choice)) return;
       if (kept.size() == AgentLimits.CONFIG_CHOICES) {
         more++;
@@ -362,7 +363,7 @@ public final class AgentProtocol {
     }
   }
 
-  private static ToolCall tool(Map<String, Object> value) {
+  private static ToolCall tool(Map<String, @Nullable Object> value) {
     var fields = AgentFields.of(value);
     return new ToolCall(
         id(value, "toolCallId"),
@@ -377,18 +378,18 @@ public final class AgentProtocol {
   }
 
   /// An id, which is answered with and compared, so it is taken whole or not at all.
-  private static String id(Map<String, Object> value, String key) {
+  private static String id(Map<String, @Nullable Object> value, String key) {
     var id = string(value, key);
     if (id.length() > AgentLimits.ID) throw new IllegalArgumentException("ACP id too long: " + key);
     return id;
   }
 
-  static Map<String, Object> object(Object value) {
+  static Map<String, @Nullable Object> object(@Nullable Object value) {
     if (!(value instanceof Map<?, ?>)) throw new IllegalArgumentException("Expected an ACP object");
     return Json.object(value);
   }
 
-  static String string(Map<String, Object> value, String key) {
+  static String string(Map<String, @Nullable Object> value, String key) {
     if (!(value.get(key) instanceof String text) || text.isEmpty())
       throw new IllegalArgumentException("Missing ACP string: " + key);
     return text;
@@ -397,17 +398,17 @@ public final class AgentProtocol {
   /// The text under `key`, or nothing when there is none or it is not text. What an agent puts in a
   /// field that only describes its call, such as a title or a command, never stops the call from
   /// being shown: a command that is a number or a list is shown by [AgentToolText] as what it is.
-  private static Optional<String> optional(Map<String, Object> value, String key) {
+  private static Optional<String> optional(Map<String, @Nullable Object> value, String key) {
     return value.get(key) instanceof String text ? Optional.of(text) : Optional.empty();
   }
 
-  private static Map<String, Object> freeze(Map<String, Object> value) {
-    var copy = new LinkedHashMap<String, Object>();
+  private static Map<String, @Nullable Object> freeze(Map<String, @Nullable Object> value) {
+    var copy = new LinkedHashMap<String, @Nullable Object>();
     value.forEach((key, item) -> copy.put(key, immutable(item)));
     return Collections.unmodifiableMap(copy);
   }
 
-  private static Object immutable(Object value) {
+  private static @Nullable Object immutable(@Nullable Object value) {
     if (value instanceof Map<?, ?>) return freeze(object(value));
     if (value instanceof List<?> items)
       return items.stream().map(AgentProtocol::immutable).toList();

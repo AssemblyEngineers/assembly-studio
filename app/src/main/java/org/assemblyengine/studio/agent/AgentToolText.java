@@ -11,6 +11,7 @@ import java.util.Optional;
 import org.assemblyengine.studio.agent.AgentProtocol.ToolCall;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Formats reported tool calls for the transcript and permission cards.
 ///
@@ -109,7 +110,7 @@ public final class AgentToolText {
   /// @param path the file, as the agent named it
   /// @param before the text the file had, or null when the call creates it
   /// @param after the text the call writes
-  public record Change(AgentSaid path, AgentSaid before, AgentSaid after) {
+  public record Change(AgentSaid path, @Nullable AgentSaid before, AgentSaid after) {
     /// Whether the two texts are whole and so can be compared. One that was cut at
     /// [AgentLimits#DIFF_LINES] lines is too long to compare.
     public boolean comparable() {
@@ -145,7 +146,7 @@ public final class AgentToolText {
   /// Distinct files reported by the call, in display order. A shell call's paths come from its
   /// diffs so its command remains the primary subject. Other calls combine locations, input and
   /// diffs so a permission card can show every reported file.
-  public static List<AgentSaid> files(AgentFields fields, Path site) {
+  public static List<AgentSaid> files(AgentFields fields, @Nullable Path site) {
     if (!command(fields)) return places(fields, site);
     var written = new LinkedHashSet<AgentSaid>();
     for (var change : changes(fields)) written.add(inSite(change.path(), site));
@@ -164,13 +165,13 @@ public final class AgentToolText {
   }
 
   /// The files the call names, each once: in its locations, in its input and over its diffs.
-  private static List<AgentSaid> places(AgentFields fields, Path site) {
+  private static List<AgentSaid> places(AgentFields fields, @Nullable Path site) {
     var places = new LinkedHashSet<AgentSaid>();
     for (var set : placeSets(fields, site)) places.addAll(set);
     return List.copyOf(places);
   }
 
-  private static List<LinkedHashSet<AgentSaid>> placeSets(AgentFields fields, Path site) {
+  private static List<LinkedHashSet<AgentSaid>> placeSets(AgentFields fields, @Nullable Path site) {
     var located = new LinkedHashSet<AgentSaid>();
     if (fields.tree().get("locations") instanceof List<?> locations)
       for (var location : locations)
@@ -216,11 +217,11 @@ public final class AgentToolText {
     return said.isBlank() ? Optional.empty() : Optional.of(said);
   }
 
-  private static Object plain(Object value) {
+  private static @Nullable Object plain(@Nullable Object value) {
     if (value instanceof AgentSaid said) return said.raw();
     if (value instanceof AgentFields.Cut cut) return "… " + cut.more() + " more";
     if (value instanceof Map<?, ?> map) {
-      var copy = new LinkedHashMap<String, Object>();
+      var copy = new LinkedHashMap<String, @Nullable Object>();
       map.forEach((key, item) -> copy.put(String.valueOf(key), plain(item)));
       return copy;
     }
@@ -565,7 +566,7 @@ public final class AgentToolText {
 
   /// Displays an absolute path lexically inside the site as a relative path. Path resolution and
   /// access checks are the adapter's responsibility.
-  public static AgentSaid inSite(AgentSaid said, Path site) {
+  public static AgentSaid inSite(AgentSaid said, @Nullable Path site) {
     if (site == null || said.isCut()) return said;
     try {
       var file = Path.of(said.raw());

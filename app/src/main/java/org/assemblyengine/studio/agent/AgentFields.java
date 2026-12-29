@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The fields of a tool call as an agent sent them, taken in within the limits of [AgentLimits].
 ///
@@ -30,15 +31,15 @@ public final class AgentFields {
 
   private static final AgentFields NONE = new AgentFields(Map.of());
 
-  private final Map<String, Object> tree;
+  private final Map<String, @Nullable Object> tree;
   private final int characters;
 
-  private AgentFields(Map<String, Object> tree) {
+  private AgentFields(Map<String, @Nullable Object> tree) {
     this.tree = tree;
     this.characters = count(tree);
   }
 
-  private static int count(Object value) {
+  private static int count(@Nullable Object value) {
     if (value instanceof AgentSaid said) return said.length();
     int sum = 0;
     if (value instanceof Map<?, ?> map)
@@ -77,8 +78,9 @@ public final class AgentFields {
     return first;
   }
 
-  private static Map<String, Object> object(Map<?, ?> sent, String path, int depth, int[] budget) {
-    var copy = new LinkedHashMap<String, Object>();
+  private static Map<String, @Nullable Object> object(
+      Map<?, ?> sent, String path, int depth, int[] budget) {
+    var copy = new LinkedHashMap<String, @Nullable Object>();
     int limit = AgentLimits.ENTRIES;
     int taken = 0;
     // What was cut from these fields before stays counted, and takes no place of its own.
@@ -102,7 +104,8 @@ public final class AgentFields {
     return Collections.unmodifiableMap(copy);
   }
 
-  private static Object value(Object sent, String path, int depth, int[] budget) {
+  private static @Nullable Object value(
+      @Nullable Object sent, String path, int depth, int[] budget) {
     budget[0]--;
     if (sent instanceof String text) return within(text(text, path), budget);
     if (sent instanceof AgentSaid said) return within(said, budget);
@@ -118,7 +121,7 @@ public final class AgentFields {
             case "locations" -> AgentLimits.LOCATIONS;
             default -> AgentLimits.ENTRIES;
           };
-      var copy = new ArrayList<Object>();
+      var copy = new ArrayList<@Nullable Object>();
       int more = 0;
       int given = 0;
       for (var item : items) {
@@ -223,7 +226,7 @@ public final class AgentFields {
     return true;
   }
 
-  private static boolean cutIn(Object value) {
+  private static boolean cutIn(@Nullable Object value) {
     if (value instanceof Cut) return true;
     if (value instanceof Map<?, ?> map) return map.values().stream().anyMatch(AgentFields::cutIn);
     if (value instanceof List<?> items) return items.stream().anyMatch(AgentFields::cutIn);
@@ -235,11 +238,11 @@ public final class AgentFields {
     return AgentSaid.cut(Json.encode(plain(tree)), AgentLimits.DIFF, Integer.MAX_VALUE);
   }
 
-  private static Object plain(Object value) {
+  private static @Nullable Object plain(@Nullable Object value) {
     if (value instanceof AgentSaid said) return said.raw() + (said.isCut() ? " (cut)" : "");
     if (value instanceof Cut cut) return cut.more() + " more not shown";
     if (value instanceof Map<?, ?> map) {
-      var copy = new LinkedHashMap<String, Object>();
+      var copy = new LinkedHashMap<String, @Nullable Object>();
       map.forEach((key, item) -> copy.put(String.valueOf(key), plain(item)));
       return copy;
     }
@@ -247,7 +250,7 @@ public final class AgentFields {
     return value;
   }
 
-  Map<String, Object> tree() {
+  Map<String, @Nullable Object> tree() {
     return tree;
   }
 

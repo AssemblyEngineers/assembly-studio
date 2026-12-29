@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// Synchronous, single-owner receipt discovery for one turn. Call only off the EDT. Observes
 /// receipt publication, not receipt validity, provenance, or world state.
@@ -88,7 +89,7 @@ public final class AgentReceipts {
     return receipt != null && receipt.isRegularFile();
   }
 
-  private static BasicFileAttributes unlinkedAttributes(Path path, String linkError)
+  private static @Nullable BasicFileAttributes unlinkedAttributes(Path path, String linkError)
       throws IOException {
     try {
       var attributes =

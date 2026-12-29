@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.agent;
 
+import org.jspecify.annotations.Nullable;
+
 /// Text an agent sent. The only way to its characters is a method that makes them safe to show.
 ///
 /// An agent is not trusted, and what it sends is shown where the builder grants it permissions. A
@@ -36,8 +38,8 @@ public final class AgentSaid {
   private final String raw;
   private final int moreCharacters;
   private final int moreLines;
-  private String code;
-  private String prose;
+  private @Nullable String code;
+  private @Nullable String prose;
 
   private AgentSaid(String raw, int moreCharacters, int moreLines) {
     this.raw = raw;

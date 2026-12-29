@@ -40,6 +40,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.jspecify.annotations.Nullable;
 
 /// One ACP process and connection. Closing supersedes all its requests; a new session supersedes
 /// the earlier session. Pipe I/O runs on background threads, and the protocol reader accepts
@@ -75,7 +76,9 @@ public final class AgentClient implements AutoCloseable {
   }
 
   private record Pending<T>(
-      CompletableFuture<T> result, Function<Object, T> parse, long sessionGeneration) {}
+      CompletableFuture<T> result,
+      Function<@Nullable Object, @Nullable T> parse,
+      long sessionGeneration) {}
 
   private final Process process;
   private final AgentPolicy policy;
@@ -91,7 +94,7 @@ public final class AgentClient implements AutoCloseable {
   private final CompletableFuture<Exit> exit = new CompletableFuture<>();
   private long ids;
   private long generation;
-  private Session session;
+  private @Nullable Session session;
   private boolean initialized;
   private boolean closed;
 
@@ -245,7 +248,7 @@ public final class AgentClient implements AutoCloseable {
         });
   }
 
-  private static List<ConfigOption> configOptions(Map<String, Object> result) {
+  private static List<ConfigOption> configOptions(Map<String, @Nullable Object> result) {
     return AgentProtocol.configOptions(result.get("configOptions"));
   }
 
@@ -310,7 +313,10 @@ public final class AgentClient implements AutoCloseable {
   }
 
   private synchronized <T> CompletableFuture<T> request(
-      String method, Map<String, Object> params, long epoch, Function<Object, T> parse) {
+      String method,
+      Map<String, Object> params,
+      long epoch,
+      Function<@Nullable Object, @Nullable T> parse) {
     if (closed)
       return CompletableFuture.failedFuture(new IOException("Agent connection is closed"));
     long id = ++ids;
@@ -368,7 +374,7 @@ public final class AgentClient implements AutoCloseable {
     }
   }
 
-  private void route(Map<String, Object> message) {
+  private void route(Map<String, @Nullable Object> message) {
     if (!"2.0".equals(message.get("jsonrpc")))
       throw new IllegalArgumentException("Invalid ACP JSON-RPC version");
     if (message.get("method") == null) {
@@ -403,7 +409,7 @@ public final class AgentClient implements AutoCloseable {
     }
   }
 
-  private void receiveResponse(Map<String, Object> message) {
+  private void receiveResponse(Map<String, @Nullable Object> message) {
     if (!(message.get("id") instanceof Long id))
       throw new IllegalArgumentException("Invalid ACP response id");
     if (message.containsKey("result") == message.containsKey("error"))
@@ -417,7 +423,7 @@ public final class AgentClient implements AutoCloseable {
     }
   }
 
-  private static Refusal refusal(Object raw) {
+  private static Refusal refusal(@Nullable Object raw) {
     var error = object(raw);
     if (!(error.get("code") instanceof Long code))
       throw new IllegalArgumentException("Invalid ACP error code");
@@ -432,7 +438,8 @@ public final class AgentClient implements AutoCloseable {
   /// Decode and accept lifecycle transitions before reading the next notification. Completion
   /// callbacks still run elsewhere, so a listener may wait for another request without blocking
   /// I/O.
-  private <T> void deliver(long id, Pending<T> call, Object raw, Throwable failure) {
+  private <T> void deliver(
+      long id, Pending<T> call, @Nullable Object raw, @Nullable Throwable failure) {
     T value = null;
     if (failure == null) {
       try {
@@ -457,7 +464,7 @@ public final class AgentClient implements AutoCloseable {
     });
   }
 
-  private void inbound(Object id, String method, Object params) {
+  private void inbound(@Nullable Object id, String method, @Nullable Object params) {
     if (!(id instanceof Long || id instanceof String))
       throw new IllegalArgumentException("Invalid ACP request id");
     if (!method.equals("session/request_permission")) {
@@ -562,7 +569,7 @@ public final class AgentClient implements AutoCloseable {
 
   /// A line of the error stream, cut at [AgentLimits#STDERR_LINE] characters with a note of how
   /// many more it had. The rest of a long line is read and dropped, never held.
-  static String stderrLine(java.io.Reader input) throws IOException {
+  static @Nullable String stderrLine(java.io.Reader input) throws IOException {
     var text = new StringBuilder();
     long more = 0;
     int c;
@@ -580,7 +587,7 @@ public final class AgentClient implements AutoCloseable {
     return text.toString();
   }
 
-  private static String line(BufferedReader input) throws IOException {
+  private static @Nullable String line(BufferedReader input) throws IOException {
     var text = new StringBuilder();
     int c;
     while ((c = input.read()) != -1 && c != '\n') {

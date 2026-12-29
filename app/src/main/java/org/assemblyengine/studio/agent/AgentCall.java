@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /// What a permission request asks for, read once for [AgentGate] and [AgentGrant].
 ///
@@ -43,8 +44,8 @@ public final class AgentCall {
 
   private final AgentToolText.Kind kind;
   private final List<Place> files;
-  private final AgentCommand command;
-  private final String host;
+  private final @Nullable AgentCommand command;
+  private final @Nullable String host;
   private final boolean widePattern;
   private final boolean whole;
   private final boolean strayPath;
@@ -52,8 +53,8 @@ public final class AgentCall {
   private AgentCall(
       AgentToolText.Kind kind,
       List<Place> files,
-      AgentCommand command,
-      String host,
+      @Nullable AgentCommand command,
+      @Nullable String host,
       boolean widePattern,
       boolean whole,
       boolean strayPath) {
@@ -132,7 +133,8 @@ public final class AgentCall {
     return value instanceof AgentFields.Cut;
   }
 
-  private static String host(AgentToolText.Kind kind, AgentFields call, List<Place> places) {
+  private static @Nullable String host(
+      AgentToolText.Kind kind, AgentFields call, List<Place> places) {
     var named =
         switch (kind) {
           case NETWORK -> AgentToolText.given(call, "host").flatMap(h -> hostOf(h, true));
@@ -175,13 +177,13 @@ public final class AgentCall {
   }
 
   /// The command the call reports, or null when it reports none.
-  AgentCommand command() {
+  @Nullable AgentCommand command() {
     return command;
   }
 
   /// The host a fetch or connection names, in lower case, or null when there is none Studio can
   /// show.
-  public String host() {
+  public @Nullable String host() {
     return host;
   }
 

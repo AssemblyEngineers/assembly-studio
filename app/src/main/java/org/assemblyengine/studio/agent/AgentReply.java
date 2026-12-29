@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.agent;
 
+import org.jspecify.annotations.Nullable;
+
 /// The parts of one reply, joined as they arrive and cut at [AgentLimits#REPLY] characters.
 ///
 /// A reply is made safe to show as a whole and not part by part: a part can end in a backslash and
@@ -7,7 +9,7 @@ package org.assemblyengine.studio.agent;
 public final class AgentReply {
   private final StringBuilder text = new StringBuilder();
   private long more;
-  private String prose;
+  private @Nullable String prose;
 
   public void add(AgentSaid part) {
     var raw = part.raw();

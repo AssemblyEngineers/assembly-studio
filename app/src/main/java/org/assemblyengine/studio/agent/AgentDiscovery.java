@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.jspecify.annotations.Nullable;
 
 /// Discovers commands, never starts an agent or assumes that discovery establishes authentication.
 public final class AgentDiscovery {
@@ -44,9 +45,9 @@ public final class AgentDiscovery {
     NOT_SAVED
   }
 
-  public record Missing(String reason, String guidance, String details, Cause cause)
+  public record Missing(String reason, String guidance, @Nullable String details, Cause cause)
       implements Result {
-    public Missing(String reason, String guidance, String details) {
+    public Missing(String reason, String guidance, @Nullable String details) {
       this(reason, guidance, details, Cause.NOT_FOUND);
     }
 
@@ -146,7 +147,7 @@ public final class AgentDiscovery {
     }
 
     // End of input is distinct from a quoted empty argument.
-    String next() {
+    @Nullable String next() {
       while (at < command.length() && Character.isWhitespace(command.charAt(at))) at++;
       return at == command.length() ? null : readWord();
     }

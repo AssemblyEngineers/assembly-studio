@@ -306,7 +306,7 @@ public final class AgentPolicy {
       ask.add("Edit(" + named + "/**/.*/**)");
     }
     if (engineRunsUnasked()) {
-      var program = engine.get();
+      var program = engine.orElseThrow();
       for (var form : List.of(program.toString(), program + " --json")) {
         allow.add("Bash(" + form + " fmt --check)");
         for (var command : QUIET) allow.add("Bash(" + form + " " + command + " *)");
@@ -406,7 +406,7 @@ public final class AgentPolicy {
         .append(" asked before you edit a file that is neither a .ae")
         .append(" file nor under data.\n\n");
     if (engine.isPresent()) {
-      var program = engine.get();
+      var program = engine.orElseThrow();
       text.append("The Assembly Engine program for this site is ")
           .append(program)
           .append(". Run it by that path, never as a bare ae and never another copy. These")

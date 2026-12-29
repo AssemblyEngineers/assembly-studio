@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
+import org.jspecify.annotations.Nullable;
 
 /// Studio's own answer to a permission request, for every agent.
 ///
@@ -96,7 +97,7 @@ public final class AgentGate {
   }
 
   /// Rules 2 and 3, which nothing overrides.
-  private static Ruling forbidden(AgentCall asked, AgentPolicy policy) {
+  private static @Nullable Ruling forbidden(AgentCall asked, AgentPolicy policy) {
     var command = asked.command();
     if (command != null) {
       var word = command.refused(policy);
@@ -134,7 +135,7 @@ public final class AgentGate {
   }
 
   /// Rules 4 to 6.
-  private static Ruling allowed(AgentCall asked, AgentPolicy policy) {
+  private static @Nullable Ruling allowed(AgentCall asked, AgentPolicy policy) {
     if (readsOnlyTheSite(asked, policy))
       return new Ruling(
           Verdict.ALLOW,
@@ -174,7 +175,7 @@ public final class AgentGate {
     var scopes =
         asked.files().isEmpty()
             ? List.of(AgentPaths.realSite(policy))
-            : asked.files().stream().map(place -> place.real().get()).toList();
+            : asked.files().stream().map(place -> place.real().orElseThrow()).toList();
     return scopes.stream().anyMatch(refused::within);
   }
 
@@ -185,12 +186,12 @@ public final class AgentGate {
     return asked.files().stream()
         .allMatch(place ->
             place.inside()
-                && reviewed(site.relativize(place.real().get()))
+                && reviewed(site.relativize(place.real().orElseThrow()))
                 && reviewed(relativeLexical(place, site, policy)));
   }
 
   private static Path relativeLexical(AgentCall.Place place, Path site, AgentPolicy policy) {
-    var lexical = place.lexical().get();
+    var lexical = place.lexical().orElseThrow();
     return lexical.startsWith(site) ? site.relativize(lexical) : policy.site().relativize(lexical);
   }
 
@@ -207,7 +208,7 @@ public final class AgentGate {
   }
 
   /// Rule 6: exactly one of the engine forms that only reads or checks, run as Studio's own engine.
-  private static boolean quiet(AgentCommand command, AgentPolicy policy) {
+  private static boolean quiet(@Nullable AgentCommand command, AgentPolicy policy) {
     if (command == null || !command.simple() || command.tokens().isEmpty()) return false;
     // An engine whose folder the sandbox would shut may fail, so it is asked about.
     if (policy.engineShut() || !AgentCommand.studioEngine(command.tokens().getFirst(), policy))
@@ -253,8 +254,9 @@ public final class AgentGate {
   private static Optional<AgentGrant> fileGrant(AgentCall asked, AgentPolicy policy) {
     if (asked.files().size() != 1) return Optional.empty();
     var place = asked.files().getFirst();
-    if (!place.inside() || place.real().get().getFileName() == null) return Optional.empty();
-    var real = place.real().get();
+    if (!place.inside() || place.real().orElseThrow().getFileName() == null)
+      return Optional.empty();
+    var real = place.real().orElseThrow();
     return Optional.of(new AgentGrant.FileEdits(real, AgentSaid.of(real.getFileName().toString())));
   }
 

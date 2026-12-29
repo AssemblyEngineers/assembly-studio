@@ -7,9 +7,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// A reduced, scrubbed agent recording. Notifications and permissions use the live ACP parser.
 public final class AgentRecording {
@@ -26,17 +28,21 @@ public final class AgentRecording {
       Consumer<String> attachment,
       Consumer<AgentProtocol.Update> update,
       BiConsumer<AgentProtocol.PermissionRequest, AgentProtocol.PermissionDecision> permission) {
-    var waiting = new LinkedHashMap<Object, AgentProtocol.PermissionRequest>();
+    var waiting = new LinkedHashMap<@Nullable Object, AgentProtocol.PermissionRequest>();
     try (var input = AgentRecording.class.getResourceAsStream("demo-session.jsonl")) {
       if (input == null) throw new IllegalStateException("Missing recorded agent session");
       try (var lines = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
         String line;
         while ((line = lines.readLine()) != null) {
-          var entry = Json.object(Json.parse(line));
-          var message = Json.object(entry.get("msg"));
+          var entry = Json.object(Objects.requireNonNull(Json.parse(line)));
+          var message = Json.object(Objects.requireNonNull(entry.get("msg")));
           var method = message.get("method");
           if ("session/prompt".equals(method)) {
-            prompt(entry, Json.object(message.get("params")), user, attachment);
+            prompt(
+                entry,
+                Json.object(Objects.requireNonNull(message.get("params"))),
+                user,
+                attachment);
           } else if ("session/update".equals(method)) {
             update.accept(AgentProtocol.update(message.get("params")));
           } else if ("session/request_permission".equals(method)) {
@@ -44,7 +50,8 @@ public final class AgentRecording {
           } else if ("client->agent".equals(entry.get("dir")) && message.containsKey("result")) {
             var request = waiting.remove(message.get("id"));
             if (request == null) continue;
-            var outcome = Json.object(Json.object(message.get("result")).get("outcome"));
+            var result = Json.object(Objects.requireNonNull(message.get("result")));
+            var outcome = Json.object(Objects.requireNonNull(result.get("outcome")));
             var decision =
                 "selected".equals(outcome.get("outcome"))
                     ? AgentProtocol.PermissionDecision.select(
@@ -68,7 +75,7 @@ public final class AgentRecording {
   private static void prompt(
       Map<?, ?> entry, Map<?, ?> params, Consumer<String> user, Consumer<String> attachment) {
     var notes = entry.get("attached") instanceof List<?> listed ? listed : List.of();
-    var blocks = (List<?>) params.get("prompt");
+    var blocks = (List<?>) Objects.requireNonNull(params.get("prompt"));
     if (notes.size() > blocks.size())
       throw new IllegalArgumentException("Recorded prompt lists more notes than it sent");
     for (var block : blocks.subList(notes.size(), blocks.size()))
