@@ -13,6 +13,7 @@ import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
+import org.jspecify.annotations.Nullable;
 
 /// One guarded local file change. A rollback checks the proposed bytes again and removes only empty
 /// directories made by this write. Another writer may have populated them in the meantime.
@@ -26,7 +27,7 @@ final class LocalDocumentWrite {
     this.file = file;
   }
 
-  static String diskText(Path file) throws IOException {
+  static @Nullable String diskText(Path file) throws IOException {
     if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
     if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
       throw new IOException("the path is not a regular document");
@@ -44,7 +45,8 @@ final class LocalDocumentWrite {
     }
   }
 
-  void write(String expected, String text, DiskWrites diskWrites) throws IOException {
+  void write(@Nullable String expected, @Nullable String text, DiskWrites diskWrites)
+      throws IOException {
     confined(root, file);
     var target = root.resolve(file);
     var locked = LibraryStore.readOnlyReason(root, target);
@@ -67,7 +69,10 @@ final class LocalDocumentWrite {
       return;
     }
     var missing = new ArrayDeque<Path>();
-    for (var dir = target.getParent(); !Files.exists(dir); dir = dir.getParent()) missing.push(dir);
+    // The walk up ends at a folder that exists, at the latest the top of the file system.
+    for (var dir = Objects.requireNonNull(target.getParent());
+        !Files.exists(dir);
+        dir = Objects.requireNonNull(dir.getParent())) missing.push(dir);
     try {
       for (var dir : missing) {
         Files.createDirectory(dir);

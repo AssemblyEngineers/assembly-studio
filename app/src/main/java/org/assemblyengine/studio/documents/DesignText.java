@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.serve.ExactNumber;
+import org.jspecify.annotations.Nullable;
 
 /// Projects an engine-printed value or block onto its existing source. The engine decides the
 /// contents; matching entries keep their source spelling, comments and layout.
@@ -47,7 +48,7 @@ final class DesignText {
 
   private record Token(int start, int end, String text) {}
 
-  private static Root parse(String text) {
+  private static @Nullable Root parse(String text) {
     var tokens = new ArrayList<Token>();
     var lex = LEXEME.matcher(text);
     int at = 0;
@@ -153,7 +154,7 @@ final class DesignText {
       String separator = multiline ? newline() + indent : " ";
       var insertion = new StringBuilder();
       for (var key : added) {
-        var value = after.fields().get(key).value();
+        var value = Objects.requireNonNull(after.fields().get(key)).value();
         insertion.append(separator).append(key).append(" = ");
         render(value, insertion, multiline, indent);
       }

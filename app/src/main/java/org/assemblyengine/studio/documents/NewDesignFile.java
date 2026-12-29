@@ -13,6 +13,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /// Names and creates a design file in a site.
 ///
@@ -69,7 +70,7 @@ public final class NewDesignFile {
     }
   }
 
-  private static Refused pathTextRefusal(String text) {
+  private static @Nullable Refused pathTextRefusal(String text) {
     if (text.isEmpty()) return new Refused("Enter a name for the design file.");
     if (text.chars().anyMatch(Character::isISOControl))
       return new Refused("Remove the characters that can’t be in a file name.");
@@ -83,7 +84,7 @@ public final class NewDesignFile {
     return null;
   }
 
-  private static Refused componentRefusal(String part) {
+  private static @Nullable Refused componentRefusal(String part) {
     if (part.isEmpty()) return new Refused("Remove the empty folder name between the slashes.");
     if (!part.equals(part.strip())) return new Refused("Remove the spaces around /.");
     if (part.equals(".") || part.equals(".."))
@@ -92,7 +93,7 @@ public final class NewDesignFile {
     return null;
   }
 
-  private static Refused designLocationRefusal(List<String> parts) {
+  private static @Nullable Refused designLocationRefusal(List<String> parts) {
     for (var folder : parts.subList(0, parts.size() - 1)) {
       if (folder.startsWith("."))
         return new Refused(
@@ -123,7 +124,7 @@ public final class NewDesignFile {
     return null;
   }
 
-  private static Refused lengthRefusal(List<String> parts) {
+  private static @Nullable Refused lengthRefusal(List<String> parts) {
     for (int index = 0; index < parts.size(); index++) {
       // The limit of the volumes Studio runs on, counted as they count it. Without this the
       // builder would only learn that the file could not be created.
@@ -150,7 +151,7 @@ public final class NewDesignFile {
   /// a name on the way differs only by case, or a folder on the way is a link or a file.
   ///
   /// @param root the site folder
-  static String taken(Path root, Path file) {
+  static @Nullable String taken(Path root, Path file) {
     var folder = root;
     for (int i = 0; i < file.getNameCount(); i++) {
       var wanted = file.getName(i).toString();
@@ -209,7 +210,7 @@ public final class NewDesignFile {
   /// and `SS` as the same name is not matched here. That is left as it is, since no table of one
   /// volume's rule is right for another. A name missed this way is still not overwritten: [#create]
   /// fails on it and the builder is told the name exists.
-  private static Path sameName(Path folder, String wanted) throws IOException {
+  private static @Nullable Path sameName(Path folder, String wanted) throws IOException {
     Path variant = null;
     try (var entries = Files.newDirectoryStream(folder)) {
       for (var entry : entries) {

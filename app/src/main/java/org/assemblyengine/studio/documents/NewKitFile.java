@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// Names and creates a kit file under the site's `data/`, as [NewDesignFile] does a design file. A
 /// kit is data a design names, so it stays out of the folders whose files the engine's solvers
@@ -50,7 +51,7 @@ public final class NewKitFile {
     return new Accepted(at);
   }
 
-  private static Refused folderParts(String typed, List<String> parts) {
+  private static @Nullable Refused folderParts(String typed, List<String> parts) {
     if (typed.isEmpty()) return null;
     if (typed.chars().anyMatch(Character::isISOControl) || typed.indexOf(':') >= 0)
       return new Refused("Remove the characters that can’t be in a folder name.");
@@ -83,7 +84,7 @@ public final class NewKitFile {
     return null;
   }
 
-  private static Refused folderName(String part) {
+  private static @Nullable Refused folderName(String part) {
     if (part.isEmpty()) return new Refused("Remove the empty folder name between the slashes.");
     if (!part.equals(part.strip())) return new Refused("Remove the spaces around /.");
     if (part.startsWith("."))

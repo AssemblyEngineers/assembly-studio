@@ -19,6 +19,7 @@ import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.jspecify.annotations.Nullable;
 
 /// A local document buffer and the disk version its next save expects. The owner must serialize
 /// access and perform file operations away from the UI thread.
@@ -49,7 +50,7 @@ public final class StudioDocument {
     }
   }
 
-  private record DiskVersion(String sha256) {
+  private record DiskVersion(@Nullable String sha256) {
     private static final DiskVersion MISSING = new DiskVersion(null);
 
     private static DiskVersion ofBytes(byte[] bytes) {
@@ -74,8 +75,8 @@ public final class StudioDocument {
   }
 
   private final Path path;
-  private final Path siteRoot;
-  private final Path requestedPath;
+  private final @Nullable Path siteRoot;
+  private final @Nullable Path requestedPath;
   private DiskVersion diskBaseline;
   private String savedText;
   private String text;
@@ -112,7 +113,8 @@ public final class StudioDocument {
     }
   }
 
-  private StudioDocument(Path path, Path siteRoot, Path requestedPath, byte[] bytes, String text) {
+  private StudioDocument(
+      Path path, @Nullable Path siteRoot, @Nullable Path requestedPath, byte[] bytes, String text) {
     this.path = path;
     this.siteRoot = siteRoot;
     this.requestedPath = requestedPath;
@@ -173,15 +175,22 @@ public final class StudioDocument {
     if (siteRoot == null) return;
     if (!siteRoot.toRealPath().equals(siteRoot))
       throw new SiteFileFailure("The site folder moved.");
+    // A document that has a site was opened by the path a person asked for.
+    var requested = Objects.requireNonNull(requestedPath);
     Path current;
     try {
-      current = requestedPath.toRealPath();
+      current = requested.toRealPath();
     } catch (NoSuchFileException missing) {
-      current = requestedPath.getParent().toRealPath().resolve(requestedPath.getFileName());
+      // A file inside a site has a folder above it.
+      current =
+          Objects.requireNonNull(requested.getParent())
+              .toRealPath()
+              .resolve(requested.getFileName());
     }
+    var folder = Objects.requireNonNull(path.getParent());
     if (!current.startsWith(siteRoot)
         || !current.equals(path)
-        || !path.getParent().toRealPath().equals(path.getParent())) {
+        || !folder.toRealPath().equals(folder)) {
       throw movedFile();
     }
   }
@@ -207,7 +216,7 @@ public final class StudioDocument {
   }
 
   /// Why this file takes no edits, or null when it can be saved.
-  public String readOnlyReason() {
+  public @Nullable String readOnlyReason() {
     return siteRoot == null ? null : LibraryStore.readOnlyReason(siteRoot, path);
   }
 
@@ -264,12 +273,13 @@ public final class StudioDocument {
   ///
   /// @param make whether to make what is missing, or only to refuse what is in the way
   private void walkToFolder(boolean make) throws IOException {
-    if (!siteRoot.toRealPath().equals(siteRoot))
-      throw new SiteFileFailure("The site folder moved.");
-    var relative = siteRoot.relativize(path);
-    SitePath.requireWritable(siteRoot, relative);
-    var folder = siteRoot;
-    for (var name : relative.getParent()) {
+    var root = Objects.requireNonNull(siteRoot);
+    if (!root.toRealPath().equals(root)) throw new SiteFileFailure("The site folder moved.");
+    var relative = root.relativize(path);
+    SitePath.requireWritable(root, relative);
+    var folder = root;
+    // The caller found the file's folder gone. Were that the site itself, the check above threw.
+    for (var name : Objects.requireNonNull(relative.getParent())) {
       folder = folder.resolve(name);
       if (Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) {
         if (!make) return;
@@ -282,7 +292,7 @@ public final class StudioDocument {
 
   private SiteFileFailure movedFile() {
     return new SiteFileFailure(
-        requestedPath.getFileName()
+        Objects.requireNonNull(requestedPath).getFileName()
             + " now points to a different file. Restore the original file location.");
   }
 
@@ -324,8 +334,9 @@ public final class StudioDocument {
   }
 
   private DiskVersion readSiteDiskVersion() throws IOException {
-    var relative = siteRoot.relativize(path);
-    var current = SitePath.observe(siteRoot, relative);
+    var root = Objects.requireNonNull(siteRoot);
+    var relative = root.relativize(path);
+    var current = SitePath.observe(root, relative);
     if (current == null) {
       // An unobservable path (such as a reserved name with the wrong case) is not proof of absence.
       if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return DiskVersion.MISSING;

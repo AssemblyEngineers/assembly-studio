@@ -29,6 +29,7 @@ import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 import org.assemblyengine.studio.documents.EditTransaction.Write;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.jspecify.annotations.Nullable;
 
 /// Applies local document changes as one undo step. Solve results use a separate file transaction.
 ///
@@ -51,7 +52,7 @@ public final class WorkspaceEditApplier {
   /// An open editor buffer. Its methods may be called from any thread.
   public interface OpenBuffer {
     /// The buffer's text now, or null when the file has been closed since.
-    String text();
+    @Nullable String text();
 
     /// The version of the buffer the language service counts, which is the version a workspace edit
     /// names when it is for this buffer.
@@ -109,8 +110,9 @@ public final class WorkspaceEditApplier {
   ///
   /// @param command an `ae` command that gets past the refusal, which the interface shows and the
   ///   builder runs, or null
-  public record Refused(String message, String details, String command) implements Outcome {
-    public Refused(String message, String details) {
+  public record Refused(String message, @Nullable String details, @Nullable String command)
+      implements Outcome {
+    public Refused(String message, @Nullable String details) {
       this(message, details, null);
     }
 
@@ -338,7 +340,9 @@ public final class WorkspaceEditApplier {
       }
       return ReviewDraft.save(root, files, open, active);
     } catch (Refusal refusal) {
-      return ReviewDraft.refused(new Refused(refusal.getMessage(), refusal.details));
+      // Every Refusal is made with a message.
+      var message = Objects.requireNonNull(refusal.getMessage());
+      return ReviewDraft.refused(new Refused(message, refusal.details));
     }
   }
 
@@ -352,7 +356,8 @@ public final class WorkspaceEditApplier {
       return new Applied(
           plan.steps().stream().map(Step::file).toList(), plan.steps(), result.diskWrites());
     } catch (Refusal refusal) {
-      return new Refused(refusal.getMessage(), refusal.details);
+      // Every Refusal is made with a message.
+      return new Refused(Objects.requireNonNull(refusal.getMessage()), refusal.details);
     }
   }
 
@@ -384,13 +389,13 @@ public final class WorkspaceEditApplier {
   // The checks
 
   private static final class Refusal extends Exception {
-    private final String details;
+    private final @Nullable String details;
 
     Refusal(String message) {
       this(message, null);
     }
 
-    Refusal(String message, String details) {
+    Refusal(String message, @Nullable String details) {
       super(message);
       this.details = details;
     }
@@ -405,13 +410,13 @@ public final class WorkspaceEditApplier {
   /// One file's text across the edits that name it, taken from where it is open or from disk.
   private static final class Working implements PendingDocument {
     final Path file;
-    final OpenBuffer buffer;
+    final @Nullable OpenBuffer buffer;
     final String before;
     String text;
-    String uri;
-    Long version;
+    @Nullable String uri;
+    @Nullable Long version;
 
-    Working(Path file, OpenBuffer buffer, String before) {
+    Working(Path file, @Nullable OpenBuffer buffer, String before) {
       this.file = file;
       this.buffer = buffer;
       this.before = before;
@@ -488,7 +493,7 @@ public final class WorkspaceEditApplier {
       var file = relative(root, change.uri());
       boolean creating = change.expectedText() == null && change.text() != null;
       // An empty settings block can be omitted when its file is absent.
-      if (creating && emptySettings(change.text())) return;
+      if (creating && emptySettings(Objects.requireNonNull(change.text()))) return;
       documents.put(file, new PlannedLocal(localStep(root, file, change), creating));
     }
 
@@ -534,7 +539,7 @@ public final class WorkspaceEditApplier {
       return new Plan(steps, made, removed);
     }
 
-    private LocalStep emptySettingsRemoval(Working working) {
+    private @Nullable LocalStep emptySettingsRemoval(Working working) {
       if (!created.contains(working.file) || !emptySettings(working.text)) return null;
       // A removal must be reversible from the same snapshot. If it cannot be prepared safely,
       // leave the file in place and let the guarded text replacement handle the edit.
@@ -543,7 +548,8 @@ public final class WorkspaceEditApplier {
             root,
             working.file,
             new WorkspaceEdit.LocalFile(
-                working.uri,
+                // A text edit, which names the file, put this document in the plan.
+                Objects.requireNonNull(working.uri),
                 working.version,
                 working.before,
                 diskText(root.resolve(working.file)),
@@ -610,8 +616,11 @@ public final class WorkspaceEditApplier {
     if (file.getNameCount() > 2) {
       var digest = file.getName(2).toString();
       try {
-        var lock = Json.object(Json.parse(Files.readString(root.resolve("ae.lock"))));
-        for (var entry : Json.object(lock.get("libraries")).entrySet())
+        // A null here is caught below, as the failure to read the member would be.
+        var lock =
+            Json.object(
+                Objects.requireNonNull(Json.parse(Files.readString(root.resolve("ae.lock")))));
+        for (var entry : Json.object(Objects.requireNonNull(lock.get("libraries"))).entrySet())
           if (("sha256:" + digest).equals(entry.getValue())) library = entry.getKey();
       } catch (IOException | RuntimeException e) {
         // A missing or unreadable lock names no library; the folder is still not Studio's to edit.
@@ -649,7 +658,7 @@ public final class WorkspaceEditApplier {
   /// The version a text edit names must be that of the buffer it was made for: a null version for a
   /// file that is not open, and for an open one the version the language service counts, so an edit
   /// made for other text never lands on this.
-  private static void checkVersion(Working working, Long version) throws Refusal {
+  private static void checkVersion(Working working, @Nullable Long version) throws Refusal {
     var file = name(working.file);
     if (working.buffer == null) {
       if (version != null)
@@ -668,7 +677,7 @@ public final class WorkspaceEditApplier {
       throw new Refusal(file + " changed while the edit was checked. Ask for the edit again.");
   }
 
-  private static boolean matchesVersion(OpenBuffer buffer, Long expected) {
+  private static boolean matchesVersion(OpenBuffer buffer, @Nullable Long expected) {
     var current = buffer.version();
     return expected != null && current.isPresent() && current.getAsLong() == expected;
   }
@@ -719,7 +728,7 @@ public final class WorkspaceEditApplier {
 
   /// What an edit, an undo or a redo says when the open file it would write changed on disk, or
   /// null when it did not.
-  private static String diskRefusal(String file, DiskCheck check) {
+  private static @Nullable String diskRefusal(String file, DiskCheck check) {
     return switch (check) {
       case SAME -> null;
       case RELOADED -> file + " changed on disk, so Studio reloaded it. Try again.";
@@ -738,7 +747,7 @@ public final class WorkspaceEditApplier {
     }
 
     /// Why the step cannot be reverted now because its file changed since, or null.
-    String revertBlocker();
+    @Nullable String revertBlocker();
 
     /// Whether the first change to this file can be replayed.
     boolean matchesBefore();
@@ -752,7 +761,7 @@ public final class WorkspaceEditApplier {
     private final Path file;
     private final WorkspaceEdit.LocalFile change;
     private final boolean initiallyOpen;
-    private RemovableBuffer detached;
+    private @Nullable RemovableBuffer detached;
     private final LocalDocumentWrite diskWrite;
     private boolean appliedBefore;
 
@@ -775,23 +784,26 @@ public final class WorkspaceEditApplier {
         if (buffer != null && !matchesVersion(buffer, change.version()))
           throw new IOException("the open document version changed");
       }
-      if (replacement()) replace(buffer, change.expectedText(), change.text(), diskWrites);
-      else if (change.text() == null)
-        remove(buffer, change.expectedText(), change.diskText(), diskWrites);
-      else restore(buffer, change.text(), diskWrites);
+      var original = change.expectedText();
+      var text = change.text();
+      if (original != null && text != null) replace(buffer, original, text, diskWrites);
+      else if (text == null) remove(buffer, original, change.diskText(), diskWrites);
+      else restore(buffer, text, diskWrites);
       appliedBefore = true;
     }
 
     @Override
     public void revert(DiskWrites diskWrites) throws IOException {
       var buffer = liveBuffer();
-      if (replacement()) replace(buffer, change.text(), change.expectedText(), diskWrites);
-      else if (change.text() == null) restore(buffer, change.diskText(), diskWrites);
-      else remove(buffer, change.text(), change.text(), diskWrites);
+      var original = change.expectedText();
+      var text = change.text();
+      if (original != null && text != null) replace(buffer, text, original, diskWrites);
+      else if (text == null) restore(buffer, change.diskText(), diskWrites);
+      else remove(buffer, text, text, diskWrites);
       diskWrite.removeMade(diskWrites);
     }
 
-    private OpenBuffer liveBuffer() {
+    private @Nullable OpenBuffer liveBuffer() {
       var buffer = open.find(file).orElse(null);
       return buffer instanceof RemovableBuffer retained && retained.detached() ? null : buffer;
     }
@@ -800,15 +812,24 @@ public final class WorkspaceEditApplier {
       return change.expectedText() != null && change.text() != null;
     }
 
-    private void replace(OpenBuffer live, String expected, String next, DiskWrites diskWrites)
+    private void replace(
+        @Nullable OpenBuffer live, String expected, String next, DiskWrites diskWrites)
         throws IOException {
       if (live == null) diskWrite.write(expected, next, diskWrites);
       else if (!live.replace(expected, next)) throw new IOException("the open document changed");
     }
 
-    private void remove(OpenBuffer live, String expected, String disk, DiskWrites diskWrites)
+    private void remove(
+        @Nullable OpenBuffer live,
+        @Nullable String expected,
+        @Nullable String disk,
+        DiskWrites diskWrites)
         throws IOException {
-      if (live != null && (!(live instanceof RemovableBuffer tab) || !tab.detach(expected)))
+      // An open file is only removed by a change that carries its text: the plan refuses to
+      // create over an open buffer.
+      if (live != null
+          && (!(live instanceof RemovableBuffer tab)
+              || !tab.detach(Objects.requireNonNull(expected))))
         throw new IOException("the open document changed or cannot be removed");
       var removed = (RemovableBuffer) live;
       try {
@@ -821,7 +842,8 @@ public final class WorkspaceEditApplier {
       }
     }
 
-    private void restore(OpenBuffer live, String text, DiskWrites diskWrites) throws IOException {
+    private void restore(@Nullable OpenBuffer live, @Nullable String text, DiskWrites diskWrites)
+        throws IOException {
       if (live != null) throw new IOException("the document is open");
       diskWrite.write(null, text, diskWrites);
       if (detached == null) return;
@@ -833,7 +855,7 @@ public final class WorkspaceEditApplier {
     }
 
     @Override
-    public String revertBlocker() {
+    public @Nullable String revertBlocker() {
       return matches(change.text(), false) ? null : name() + " changed after the edit.";
     }
 
@@ -848,11 +870,11 @@ public final class WorkspaceEditApplier {
       return live == null ? DiskCheck.SAME : live.checkDisk();
     }
 
-    private boolean matches(String expected, boolean before) {
+    private boolean matches(@Nullable String expected, boolean before) {
       var live = liveBuffer();
       if (live != null && !Objects.equals(expected, live.text())) return false;
       if (replacement() && live != null) return true;
-      String saved = before && !replacement() ? change.diskText() : expected;
+      var saved = before && !replacement() ? change.diskText() : expected;
       try {
         confined(root, file);
         return Objects.equals(saved, diskText(root.resolve(file)));
@@ -871,7 +893,7 @@ public final class WorkspaceEditApplier {
   private final class TextStep implements Step {
     private final Path root;
     private final Path file;
-    private final Long initialVersion;
+    private final @Nullable Long initialVersion;
     private final String before;
     private final String after;
     private final boolean printed;
@@ -880,7 +902,12 @@ public final class WorkspaceEditApplier {
     private boolean applied;
 
     TextStep(
-        Path root, Path file, Long initialVersion, String before, String after, boolean printed) {
+        Path root,
+        Path file,
+        @Nullable Long initialVersion,
+        String before,
+        String after,
+        boolean printed) {
       this.root = root;
       this.file = file;
       this.initialVersion = initialVersion;
@@ -939,7 +966,7 @@ public final class WorkspaceEditApplier {
         String expected,
         String text,
         boolean initial,
-        List<TextPatch.Change> patch,
+        @Nullable List<TextPatch.Change> patch,
         DiskWrites diskWrites)
         throws IOException {
       if (expected.equals(text)) return;
@@ -977,7 +1004,7 @@ public final class WorkspaceEditApplier {
     }
 
     @Override
-    public String revertBlocker() {
+    public @Nullable String revertBlocker() {
       return matches(after) ? null : name() + " changed after the edit was applied.";
     }
 
@@ -999,7 +1026,8 @@ public final class WorkspaceEditApplier {
   }
 
   private record TextReplay(
-      TextStep step, String before, String after, List<TextPatch.Change> patch) implements Write {
+      TextStep step, String before, String after, @Nullable List<TextPatch.Change> patch)
+      implements Write {
     @Override
     public void apply(DiskWrites diskWrites) throws IOException {
       step.write(before, after, false, patch, diskWrites);
