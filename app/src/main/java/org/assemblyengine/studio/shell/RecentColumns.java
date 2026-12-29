@@ -19,6 +19,7 @@ import org.assemblyengine.studio.ui.DisplayPath;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The shared grid of the recent site list: an icon, the name and path, a status, a date and the
 /// actions. The header, every row and the missing group line up because they all use these columns.
@@ -71,7 +72,7 @@ final class RecentColumns {
   }
 
   /// Puts `content` in a cell, growing the cell if the content needs more than its minimum width.
-  static void fill(JPanel cell, JComponent content, int anchor, int minimumWidth) {
+  static void fill(JPanel cell, @Nullable JComponent content, int anchor, int minimumWidth) {
     int width = minimumWidth;
     if (content != null) {
       var constraints = new GridBagConstraints();

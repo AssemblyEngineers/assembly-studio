@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
@@ -36,6 +37,7 @@ import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The returning builder's list: recent sites with the state of their folders.
 ///
@@ -64,9 +66,9 @@ final class RecentSiteList implements RecentRow.Owner {
   private List<RecentChoice> choices = List.of();
   private List<RecentChoice> shownMissing = List.of();
   private boolean missingExpanded;
-  private JButton missingToggle;
-  private JButton clearFilter;
-  private RecentChoice selected;
+  private @Nullable JButton missingToggle;
+  private @Nullable JButton clearFilter;
+  private @Nullable RecentChoice selected;
   private int initialRemaining;
   private CompletableFuture<Void> ready = CompletableFuture.completedFuture(null);
 
@@ -125,7 +127,7 @@ final class RecentSiteList implements RecentRow.Owner {
     return content.getPreferredSize().height;
   }
 
-  RecentChoice selected() {
+  @Nullable RecentChoice selected() {
     return selected;
   }
 
@@ -134,7 +136,7 @@ final class RecentSiteList implements RecentRow.Owner {
   }
 
   /// The row or group control that should hold focus when the window opens, or null with no rows.
-  JComponent initialFocus() {
+  @Nullable JComponent initialFocus() {
     var first = firstRow();
     if (first != null) return first.component();
     return missingToggle;
@@ -256,7 +258,7 @@ final class RecentSiteList implements RecentRow.Owner {
     if (id != null) run(choice, id);
   }
 
-  private RecentChoice reconcile(RecentChoice existing, RecentSite site) {
+  private RecentChoice reconcile(@Nullable RecentChoice existing, RecentSite site) {
     if (existing == null) return new RecentChoice(site);
     if (!existing.site().equals(site)) {
       // An in-flight check belongs to the folder, even if its history metadata changes.
@@ -290,13 +292,13 @@ final class RecentSiteList implements RecentRow.Owner {
     if (first && --initialRemaining == 0) ready.complete(null);
   }
 
-  private RecentRow firstRow() {
+  private @Nullable RecentRow firstRow() {
     return rows.values().stream().filter(row -> !row.grouped()).findFirst().orElse(null);
   }
 
-  private record FocusMemory(RecentChoice choice, String control) {}
+  private record FocusMemory(@Nullable RecentChoice choice, String control) {}
 
-  private FocusMemory rememberFocus() {
+  private @Nullable FocusMemory rememberFocus() {
     for (var row : rows.values()) {
       var control = row.focusedControl();
       if (control != null) return new FocusMemory(row.choice(), control);
@@ -307,7 +309,7 @@ final class RecentSiteList implements RecentRow.Owner {
     return null;
   }
 
-  private void restoreFocus(FocusMemory memory) {
+  private void restoreFocus(@Nullable FocusMemory memory) {
     if (memory == null) return;
     var row = memory.choice() == null ? null : rows.get(memory.choice());
     if (row != null) {
@@ -391,14 +393,15 @@ final class RecentSiteList implements RecentRow.Owner {
     boolean group = hasMissingGroup();
     for (var choice : shown) {
       if (group && choice.missing()) continue;
-      addRow(choice, names.get(choice.site().path()), widths, false);
+      addRow(choice, Objects.requireNonNull(names.get(choice.site().path())), widths, false);
     }
     if (!group) return;
     content.add(Box.createVerticalStrut(SPACE_4));
     content.add(missingRow(shownMissing.size()));
     if (!missingExpanded) return;
     var grouped = new RecentColumns.Widths(0, 0, widths.action());
-    for (var choice : shownMissing) addRow(choice, names.get(choice.site().path()), grouped, true);
+    for (var choice : shownMissing)
+      addRow(choice, Objects.requireNonNull(names.get(choice.site().path())), grouped, true);
   }
 
   private void addRow(

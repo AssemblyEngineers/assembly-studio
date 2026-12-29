@@ -26,6 +26,7 @@ import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// One recent site: its name, where it is, what Studio knows about its folder, and the actions that
 /// fit that.
@@ -48,7 +49,7 @@ final class RecentRow {
   }
 
   /// The action a row runs for Enter or a double click in its state, or null while it checks.
-  static String actionFor(RecentChoice choice) {
+  static @Nullable String actionFor(RecentChoice choice) {
     return switch (choice.state()) {
       case AVAILABLE -> OPEN_RECENT;
       case MISSING -> LOCATE_RECENT;
@@ -64,7 +65,7 @@ final class RecentRow {
   private final Consumer<JComponent> focuser;
   // Tracked from focus events, not asked of the focus manager, because a rebuild reads it while the
   // old components are still in the window.
-  private String focused;
+  private @Nullable String focused;
   private final JPanel row = RecentColumns.columns();
   private final JLabel title = Ui.title("");
   private final JPanel status;
@@ -126,7 +127,7 @@ final class RecentRow {
 
   /// The name of the button that holds keyboard focus in this row, "row" for the row itself, or
   /// null when focus is elsewhere.
-  String focusedControl() {
+  @Nullable String focusedControl() {
     return focused;
   }
 
@@ -187,7 +188,7 @@ final class RecentRow {
     StudioTheme.fg(title, available ? "text-primary" : "text-secondary");
   }
 
-  private JComponent badge() {
+  private @Nullable JComponent badge() {
     return switch (choice.state()) {
       case CHECKING -> new Chip("Checking site folder…", Chip.Kind.INFO);
       case AVAILABLE -> choice.site().demo() ? new Chip("Demo", Chip.Kind.INFO) : null;
@@ -200,7 +201,7 @@ final class RecentRow {
     };
   }
 
-  private JComponent controls() {
+  private @Nullable JComponent controls() {
     return switch (choice.state()) {
       case AVAILABLE -> open;
       case MISSING -> Ui.row(SPACE_8, locate, remove);

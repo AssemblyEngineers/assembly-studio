@@ -11,6 +11,7 @@ import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// A pane of the workspace drawn as a rounded card on the window's base surface.
 ///
@@ -19,7 +20,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 /// painting origin of everything inside it, so a child that repaints alone cannot draw its square
 /// corner back.
 public final class PaneCard extends StudioPanel {
-  public PaneCard(LayoutManager layout) {
+  public PaneCard(@Nullable LayoutManager layout) {
     super(layout);
   }
 

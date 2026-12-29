@@ -8,6 +8,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -28,6 +29,7 @@ import org.assemblyengine.studio.ui.PaneCard;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Opens a site or the sample, starts a site from a server, or returns to a recent site.
 ///
@@ -70,22 +72,24 @@ public final class WelcomePanel extends StudioPanel {
   private boolean awaitingRecents;
   private boolean reserveRecents;
   private boolean engineMissing;
-  private Timer recentsIndicator;
-  private Timer recentsDeadline;
+  private @Nullable Timer recentsIndicator;
+  private @Nullable Timer recentsDeadline;
 
   /// @param recents the history, or null while it is still being read
-  public WelcomePanel(List<RecentSite> recents, ActionContext actions) {
+  public WelcomePanel(@Nullable List<RecentSite> recents, ActionContext actions) {
     this(recents, actions, FolderChecks.onDisk(), WelcomePanel::focus);
   }
 
   /// @param recents the history, or null while it is still being read
   WelcomePanel(
-      List<RecentSite> recents, ActionContext actions, Function<Path, FolderCheck> checkFolder) {
+      @Nullable List<RecentSite> recents,
+      ActionContext actions,
+      Function<Path, FolderCheck> checkFolder) {
     this(recents, actions, new FolderChecks(checkFolder), WelcomePanel::focus);
   }
 
   WelcomePanel(
-      List<RecentSite> recents,
+      @Nullable List<RecentSite> recents,
       ActionContext actions,
       Function<Path, FolderCheck> checkFolder,
       Consumer<JComponent> focuser) {
@@ -97,7 +101,7 @@ public final class WelcomePanel extends StudioPanel {
   }
 
   private WelcomePanel(
-      List<RecentSite> history,
+      @Nullable List<RecentSite> history,
       ActionContext actions,
       FolderChecks checks,
       Consumer<JComponent> focuser) {
@@ -106,7 +110,7 @@ public final class WelcomePanel extends StudioPanel {
     this.recents = new RecentSiteList(actions, checks, focuser);
     awaitingRecents = history == null;
     reserveRecents = awaitingRecents;
-    returning = awaitingRecents || !history.isEmpty();
+    returning = history == null || !history.isEmpty();
     // Drawing's global Enter shortcut must not take Enter away from Welcome controls.
     getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
         .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "welcome.activate");
@@ -144,10 +148,10 @@ public final class WelcomePanel extends StudioPanel {
     feedback.setName("welcomeFeedback");
     feedback.setBorder(Ui.pad(SPACE_8, 0, 0, 0));
     feedback.setVisible(false);
-    if (!awaitingRecents && history.size() >= FILTER_THRESHOLD) addFilter();
+    if (history != null && history.size() >= FILTER_THRESHOLD) addFilter();
 
     compose();
-    if (awaitingRecents) waitForRecents();
+    if (history == null) waitForRecents();
     else if (returning) recents.show(history);
   }
 
@@ -215,10 +219,15 @@ public final class WelcomePanel extends StudioPanel {
     recentsDeadline.start();
   }
 
+  /// The timers exist whenever the history is awaited: the constructor starts them then.
+  private void stopWaiting() {
+    Objects.requireNonNull(recentsIndicator).stop();
+    Objects.requireNonNull(recentsDeadline).stop();
+  }
+
   void recentsTimedOut() {
     if (!awaitingRecents) return;
-    recentsIndicator.stop();
-    recentsDeadline.stop();
+    stopWaiting();
     reserveRecents = false;
     recents.notice(HISTORY_UNREADABLE);
     recents.releaseReady();
@@ -231,8 +240,7 @@ public final class WelcomePanel extends StudioPanel {
     if (awaitingRecents) {
       awaitingRecents = false;
       reserveRecents = false;
-      recentsIndicator.stop();
-      recentsDeadline.stop();
+      stopWaiting();
     }
     boolean wasReturning = returning;
     returning = !sites.isEmpty();
@@ -298,7 +306,7 @@ public final class WelcomePanel extends StudioPanel {
     return routes.openSite();
   }
 
-  public RecentChoice selectedRecent() {
+  public @Nullable RecentChoice selectedRecent() {
     return recents.selected();
   }
 

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.shell;
 
 import java.awt.Color;
 import java.awt.image.BufferedImage;
+import org.jspecify.annotations.Nullable;
 
 /// Lifts the sample's picture off the ground it was rendered on, so Welcome can lay it on the
 /// canvas color of the theme it shows.
@@ -81,7 +82,7 @@ final class SampleGround {
     return argb;
   }
 
-  private static double[] insideMean(BufferedImage picture, int x, int y, int key) {
+  private static double @Nullable [] insideMean(BufferedImage picture, int x, int y, int key) {
     double[] sum = new double[3];
     int count = 0;
     for (int dy = -REACH; dy <= REACH; dy++) {

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.shell;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.util.Objects;
 import java.util.function.IntSupplier;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -21,6 +22,7 @@ import org.assemblyengine.studio.ui.PaneCard;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The ways to begin: open a site, open the sample, start from a server, open a plan folder.
 ///
@@ -45,7 +47,7 @@ final class StartRoutes extends StudioPanel {
   private final ActionContext actions;
   private final IntSupplier available;
   private final JButton openSite;
-  private final JButton openSample;
+  private final @Nullable JButton openSample;
   private final JButton server;
   private final JButton plan;
   private final SamplePreview preview;
@@ -80,7 +82,8 @@ final class StartRoutes extends StudioPanel {
                     actions, Buttons.secondary(action.name()), OPEN_SAMPLE, "openExample"))
             .orElse(null);
     reasonBesideButtons.setFocusable(false);
-    sample.ifPresent(action -> labelWithKey(openSample, action.name(), action));
+    sample.ifPresent(
+        action -> labelWithKey(Objects.requireNonNull(openSample), action.name(), action));
     labelWithKey(openSite, "Open site…", Actions.get(OPEN_SITE));
     arrange(false);
     refresh();
@@ -124,7 +127,7 @@ final class StartRoutes extends StudioPanel {
     repaint();
   }
 
-  private void arrangeFirstVisit(RouteLine sampleLine, IntSupplier width) {
+  private void arrangeFirstVisit(@Nullable RouteLine sampleLine, IntSupplier width) {
     var card = card(SPACE_16);
     var openLine =
         new RouteLine(
@@ -157,7 +160,7 @@ final class StartRoutes extends StudioPanel {
     append(card);
   }
 
-  private void arrangeBesideRecents(RouteLine sampleLine) {
+  private void arrangeBesideRecents(@Nullable RouteLine sampleLine) {
     server.setIcon(null);
     append(Ui.row(SPACE_8, openSite, server, plan));
     // The reason goes last: text that comes and goes above the sample card would move it.

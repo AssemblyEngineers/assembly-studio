@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /// The name each recent site is listed under.
 ///
@@ -20,7 +21,11 @@ final class RecentNames {
     for (var site : sites) {
       var name = folderName(site);
       var parent = site.getParent() == null ? null : site.getParent().getFileName();
-      names.put(site, counts.get(name) > 1 && parent != null ? name + " (" + parent + ")" : name);
+      names.put(
+          site,
+          Objects.requireNonNull(counts.get(name)) > 1 && parent != null
+              ? name + " (" + parent + ")"
+              : name);
     }
     return names;
   }

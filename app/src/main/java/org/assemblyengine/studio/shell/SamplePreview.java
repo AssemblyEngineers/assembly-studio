@@ -14,6 +14,7 @@ import javax.swing.JComponent;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.theme.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// A small picture of the sample as Studio's 3D preview draws it.
 ///
@@ -27,7 +28,7 @@ final class SamplePreview extends JComponent {
   private static final int HEIGHT = 7 * StudioTheme.px("space-12");
   private static final String DESCRIPTION =
       "The recorded sample in the 3D preview: a small pavilion with a stepped roof on a meadow.";
-  private final BufferedImage picture = read();
+  private final @Nullable BufferedImage picture = read();
   private boolean small;
 
   SamplePreview() {
@@ -42,7 +43,7 @@ final class SamplePreview extends JComponent {
     revalidate();
   }
 
-  private static BufferedImage read() {
+  private static @Nullable BufferedImage read() {
     try (var stream = SamplePreview.class.getResourceAsStream("sample-preview.png")) {
       var recorded = stream == null ? null : ImageIO.read(stream);
       return recorded == null
