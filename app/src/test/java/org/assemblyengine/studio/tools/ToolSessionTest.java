@@ -58,6 +58,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolSessionTest {
+  private static final String PREVIEW_SEQUENCE = "ae/tool/preview-sequence";
+  private static final Point POINT = new Point(4, 7, 0);
   private static final ToolClient.ToolInfo TOOL =
       new ToolClient.ToolInfo(
           "fixture.gate",
@@ -89,6 +91,177 @@ class ToolSessionTest {
   private Host host;
   private ToolSession session;
   private int changes;
+
+  private void beginSequence() {
+    var tool =
+        new ToolClient.ToolInfo(
+            "fixture",
+            "draw",
+            List.of("piece"),
+            List.of(),
+            List.of(),
+            List.of(),
+            Optional.of(new ToolClient.Sequence(2, 4, false, true)));
+    session.begin(tool, TARGET);
+    channel.reply("ae/tool/begin", BEGUN);
+  }
+
+  private static Map<String, Object> preview(String text) {
+    return Map.of(
+        "session",
+        "1",
+        "overlay",
+        List.of(
+            Map.of("type", "column", "x", 4L, "z", 0L, "fromY", 7L, "toY", 10L, "style", "guide")),
+        "text",
+        text);
+  }
+
+  @Test
+  void onlyTheLatestDraftCanShowAReplyEvenAfterReturningToTheSameCoordinates() throws Exception {
+    edt(() -> {
+      beginSequence();
+      session.previewPoint(POINT);
+      assertTrue(session.drawing().isEmpty());
+      for (int i = 0; i < 300; i++) session.previewPoint(new Point(i, 3, 2));
+      session.previewPoint(POINT);
+      assertEquals(1, channel.count(PREVIEW_SEQUENCE));
+      channel.reply(PREVIEW_SEQUENCE, preview("Stale answer"));
+    });
+    edt(() -> {
+      assertEquals(2, channel.count(PREVIEW_SEQUENCE));
+      assertEquals("", session.sequenceExplanation());
+      assertTrue(session.sequenceMarks().isEmpty());
+      session.previewPoint(null);
+      channel.refuse(PREVIEW_SEQUENCE, Map.of("gesture", "sequence", "text", "Stale refusal"));
+    });
+    edt(() -> {
+      assertEquals(2, channel.count(PREVIEW_SEQUENCE));
+      assertEquals("", session.sequenceExplanation());
+      assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
+  void aRefusalKeepsTheEarlierPreviewAndFinishDoesNotWaitForTheHoveredPoint() throws Exception {
+    edt(() -> {
+      beginSequence();
+      session.addCell(POINT);
+      channel.reply(PREVIEW_SEQUENCE, preview("Clear above"));
+    });
+    edt(() -> {
+      assertEquals("Clear above", session.sequenceExplanation());
+      assertEquals(1, session.sequenceMarks().size());
+      session.addCell(POINT);
+      session.choosePointHeight(1, 7);
+      channel.refuse(PREVIEW_SEQUENCE, Map.of("gesture", "sequence", "text", "Old refusal"));
+    });
+    edt(() -> {
+      assertEquals("Previous preview · Clear above", session.sequenceExplanation());
+      channel.refuse(PREVIEW_SEQUENCE, Map.of("gesture", "sequence", "text", "Too close"));
+    });
+    edt(() -> {
+      assertEquals("Too close\nPrevious preview · Clear above", session.sequenceExplanation());
+      assertEquals(1, session.sequenceMarks().size());
+      assertNull(session.finishRefusal());
+      session.previewPoint(new Point(6, 7, 0));
+      var expected =
+          Map.of(
+              "type",
+              "sequence",
+              "points",
+              List.of(POINT.toJson(), POINT.toJson()),
+              "explicitHeights",
+              List.of(1L));
+      session.commit();
+      assertEquals(expected, channel.pending("ae/tool/gesture").params().get("gesture"));
+      assertTrue(session.sequenceMarks().isEmpty());
+      channel.reply(PREVIEW_SEQUENCE, preview("After Finish"));
+      channel.reply(
+          "ae/tool/gesture",
+          Map.of(
+              "session",
+              "1",
+              "handles",
+              List.of(),
+              "overlay",
+              List.of(),
+              "edit",
+              Json.object(COMMITTED).get("edit")));
+      channel.reply("ae/tool/commit", COMMITTED);
+    });
+    edt(() -> {
+      assertEquals("", session.sequenceExplanation());
+      assertEquals(1, host.applied.size());
+      assertEquals(1, channel.count("ae/tool/commit"));
+    });
+  }
+
+  @Test
+  void heightChoicesFollowTheirVerticesAcrossReindexingRefusalAndReopening() throws Exception {
+    edt(() -> {
+      beginSequence();
+      session.addCell(POINT);
+      session.addCell(POINT);
+      session.choosePointHeight(0, 7);
+      session.choosePointHeight(1, 9);
+      session.insertDraftPoint(0, POINT);
+      session.moveDraftPoint(1, POINT);
+      session.removeDraftPoint(0);
+      session.addCell(POINT);
+      session.choosePointHeight(2, 7);
+      session.removeCell();
+      var expected =
+          Map.of(
+              "type",
+              "sequence",
+              "points",
+              List.of(POINT.toJson(), new Point(4, 9, 0).toJson()),
+              "explicitHeights",
+              List.of(1L));
+      session.commit();
+      assertEquals(expected, channel.pending("ae/tool/gesture").params().get("gesture"));
+      channel.refuse("ae/tool/gesture", Map.of("gesture", "sequence", "text", "Try again"));
+      host.text += " edited";
+      session.commit();
+      channel.reply("ae/tool/cancel", null);
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals(expected, channel.pending("ae/tool/gesture").params().get("gesture"));
+      assertTrue(host.applied.isEmpty());
+      channel.refuse(PREVIEW_SEQUENCE, Map.of("gesture", "sequence", "text", "Old refusal"));
+    });
+    edt(() -> assertEquals("", session.sequenceExplanation()));
+  }
+
+  @Test
+  void cancellationAndConnectionReplacementDiscardLateRepliesEvenWithAReusedSessionId()
+      throws Exception {
+    edt(() -> {
+      beginSequence();
+      session.addCell(POINT);
+      session.cancel();
+      channel.reply("ae/tool/cancel", null);
+      channel.reply(PREVIEW_SEQUENCE, preview("Cancelled"));
+      beginSequence();
+      session.addCell(POINT);
+      session.choosePointHeight(0, 7);
+      channel.reply(PREVIEW_SEQUENCE, preview("Disconnected"));
+      channel.generation++;
+      session.connectionChanged("Disconnected");
+      session.retry();
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals(List.of(POINT), session.drawing());
+      assertEquals(
+          List.of(0L),
+          Json.object(channel.pending(PREVIEW_SEQUENCE).params().get("gesture"))
+              .get("explicitHeights"));
+    });
+    edt(() -> {
+      assertTrue(session.sequenceMarks().isEmpty());
+      assertEquals("", session.sequenceExplanation());
+      assertTrue(host.applied.isEmpty());
+    });
+  }
 
   @Test
   void changedTextReopensTheWorkerAndReplaysTheDraftBeforeCommit() throws Exception {

@@ -225,8 +225,14 @@ final class LiveToolSession {
     return client.range(id, name, from, to);
   }
 
-  CompletableFuture<ToolClient.Preview> place(ToolClient.Placement placement, List<Point> points) {
-    return client.place(id, placement, points);
+  CompletableFuture<ToolClient.SequencePreview> previewSequence(
+      ToolClient.Sequence sequence, List<Point> points, List<Integer> explicitHeights) {
+    return client.previewSequence(id, sequence, points, explicitHeights);
+  }
+
+  CompletableFuture<ToolClient.Preview> place(
+      ToolClient.Placement placement, List<Point> points, List<Integer> explicitHeights) {
+    return client.place(id, placement, points, explicitHeights);
   }
 
   CompletableFuture<WorkspaceEdit> commit() {

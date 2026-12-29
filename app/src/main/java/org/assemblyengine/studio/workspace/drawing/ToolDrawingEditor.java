@@ -24,8 +24,9 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 
-/// The next point can be typed without leaving the canvas or changing the draft.
+/// The next point or an edit to a placed point can be typed without leaving the canvas.
 final class ToolDrawingEditor extends JTextField {
+  private static final String EDIT_HINT = "Use 1 Y 7, move 1 4 7 0, insert 1 4 7 0 or remove 1.";
   private final ToolSession session;
   private final Runnable focusCanvas;
   private final Runnable inputChanged;
@@ -158,6 +159,10 @@ final class ToolDrawingEditor extends JTextField {
     place.setActionCommand(height ? "tools.draw-height" : "tools.draw-add");
     place.putClientProperty("studio.actionId", place.getActionCommand());
     place.setToolTipText(place.getText() + " (Enter in the field)");
+    if (session.previewsSequence() && !session.drawing().isEmpty()) {
+      setToolTipText(EDIT_HINT);
+      place.setText("Apply");
+    } else setToolTipText(null);
     putClientProperty(
         FlatClientProperties.PLACEHOLDER_TEXT,
         height ? "Y" : session.drawingFootprint() ? "X, Z" : "X, Y, Z");
@@ -176,6 +181,7 @@ final class ToolDrawingEditor extends JTextField {
 
   void addPoint() {
     try {
+      if (session.previewsSequence() && editPoint()) return;
       var point = coordinates();
       var reason = boundsError(point);
       if (reason != null) {
@@ -199,6 +205,52 @@ final class ToolDrawingEditor extends JTextField {
                   : "Enter whole numbers for X, Y and Z within the coordinate range.");
       selectAll();
     }
+  }
+
+  private boolean editPoint() {
+    var parts = getText().strip().split("[\\s,]+", -1);
+    if (parts.length < 2) return false;
+    String verb = parts[0].toLowerCase(Locale.ROOT);
+    boolean height = parts[1].equalsIgnoreCase("y");
+    if (!height && !List.of("move", "insert", "remove").contains(verb)) return false;
+    int index = Integer.parseInt(parts[height ? 0 : 1]) - 1;
+    if (index < 0 || index >= session.drawing().size()) {
+      showFailure("Choose a point from 1 to " + session.drawing().size() + ".");
+      return true;
+    }
+    if (height && parts.length == 3) {
+      changeHeight(index, cell(parts[2]));
+    } else if (verb.equals("remove") && parts.length == 2) {
+      session.removeDraftPoint(index);
+      close();
+    } else if (parts.length == 5 && (verb.equals("move") || verb.equals("insert"))) {
+      changePosition(index, parts, verb.equals("insert"));
+    } else showFailure(EDIT_HINT);
+    return true;
+  }
+
+  private void changeHeight(int index, long y) {
+    var reason = session.typedHeightError(y);
+    if (reason != null) {
+      showFailure(reason);
+      return;
+    }
+    session.choosePointHeight(index, y);
+    close();
+  }
+
+  private void changePosition(int index, String[] parts, boolean insert) {
+    var point = new Point(cell(parts[2]), cell(parts[3]), cell(parts[4]));
+    var reason = session.typedPointError(point);
+    if (insert && session.drawing().size() >= session.placement().max())
+      reason = "Remove a point before inserting another.";
+    if (reason != null) {
+      showFailure(reason);
+      return;
+    }
+    if (insert) session.insertDraftPoint(index, point);
+    else session.moveDraftPoint(index, point);
+    close();
   }
 
   boolean editingHeight() {

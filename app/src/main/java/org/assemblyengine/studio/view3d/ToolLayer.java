@@ -157,7 +157,7 @@ public final class ToolLayer {
     pane.onModeChange(() -> {
       trackingHeight = false;
       heightInset.endDrag();
-      if (pathDraft != null) clearDrawingPointer();
+      if (pathDraft != null || session.previewsSequence()) clearDrawingPointer();
       refreshPrompt();
     });
     top.onViewChange(() -> {
@@ -280,6 +280,7 @@ public final class ToolLayer {
             ? levelCell(pointerX, pointerY, slice)
             : placementCell(pointerX, pointerY, slice);
     pane.drawingPointer(hover);
+    session.previewPoint(hover);
   }
 
   private void bindMeasurementKeys(JComponent component) {
@@ -809,6 +810,10 @@ public final class ToolLayer {
     if (heightUsesInset(top)) return true;
     if (session.adjustableHeight()) adjustDrawingHeight(points, top, place);
     else trackDrawingCell(points, top, place);
+    if (session.previewsSequence()) {
+      if (place || points.size() >= session.placement().max()) hover = null;
+      session.previewPoint(hover);
+    }
     refreshPlacementPointer(e);
     return true;
   }
@@ -823,6 +828,7 @@ public final class ToolLayer {
 
   private void clearDrawingPointer() {
     hover = null;
+    session.previewPoint(null);
     measurementPointer = false;
     prompt.pointerLevel(null);
     pane.drawingPointer(null);
@@ -1554,6 +1560,8 @@ public final class ToolLayer {
   }
 
   private void paintSlice(Graphics2D g, SchematicView top) {
+    var marks = session.sequenceMarks();
+    if (!marks.isEmpty()) paintOverlay(g, null, top::placementPixel, marks);
     paintDrawing(g, top::placementPixel);
     if (!pickOpen)
       sliceMarks.paint(
@@ -1707,7 +1715,8 @@ public final class ToolLayer {
     var g = (Graphics2D) graphics.create();
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
     var matrix = pane.viewProjection();
-    paintOverlay(g, matrix);
+    paintOverlay(g, matrix, null, session.overlay());
+    paintOverlay(g, matrix, null, session.sequenceMarks());
     paintDrawing(g, (x, y, z) -> screen(matrix, x, y, z));
     if (!pickOpen)
       sceneMarks.paint(
@@ -1792,12 +1801,13 @@ public final class ToolLayer {
     return value == Math.rint(value) ? Long.toString((long) value) : Double.toString(value);
   }
 
-  private void paintOverlay(Graphics2D g, float[] matrix) {
+  private void paintOverlay(
+      Graphics2D g, float[] matrix, Projection slice, List<ToolClient.OverlayMark> marks) {
     int width = StudioTheme.px("stroke-selection");
     if (overlayStroke == null || overlayStroke.getLineWidth() != width)
       overlayStroke = new BasicStroke(width);
     g.setStroke(overlayStroke);
-    for (var mark : session.overlay()) {
+    for (var mark : marks) {
       g.setColor(
           StudioTheme.color(
               switch (mark.style()) {
@@ -1807,12 +1817,13 @@ public final class ToolLayer {
               }));
       overlayPath.reset();
       switch (mark) {
-        case ToolClient.OverlayLine line -> overlayPoints(matrix, line.points(), false);
+        case ToolClient.OverlayLine line -> overlayPoints(matrix, slice, line.points(), false);
         case ToolClient.OverlayOutline outline ->
-            overlayPoints(matrix, outline.points(), outline.closed());
+            overlayPoints(matrix, slice, outline.points(), outline.closed());
         case ToolClient.OverlayColumn column ->
             overlaySegment(
                 matrix,
+                slice,
                 column.x(),
                 column.fromY(),
                 column.z(),
@@ -1824,21 +1835,25 @@ public final class ToolLayer {
     }
   }
 
-  private void overlayPoints(float[] matrix, List<Point> points, boolean closed) {
+  private void overlayPoints(float[] matrix, Projection slice, List<Point> points, boolean closed) {
     for (int i = 1; i < points.size(); i++) {
       var from = points.get(i - 1);
       var to = points.get(i);
-      overlaySegment(matrix, from.x(), from.y(), from.z(), to.x(), to.y(), to.z());
+      overlaySegment(matrix, slice, from.x(), from.y(), from.z(), to.x(), to.y(), to.z());
     }
     if (closed) {
       var from = points.getLast();
       var to = points.getFirst();
-      overlaySegment(matrix, from.x(), from.y(), from.z(), to.x(), to.y(), to.z());
+      overlaySegment(matrix, slice, from.x(), from.y(), from.z(), to.x(), to.y(), to.z());
     }
   }
 
   private void overlaySegment(
-      float[] matrix, double x, double y, double z, double toX, double toY, double toZ) {
+      float[] matrix, Projection slice, long x, long y, long z, long toX, long toY, long toZ) {
+    if (slice != null) {
+      sliceSegment(slice.pixel(x, y, z), slice.pixel(toX, toY, toZ));
+      return;
+    }
     for (int row = 0; row < 4; row++) {
       segment[row] = matrix[row] * x + matrix[row + 4] * y + matrix[row + 8] * z + matrix[row + 12];
       segment[row + 4] =
@@ -1863,5 +1878,11 @@ public final class ToolLayer {
     overlayPath.lineTo(
         (segment[4] / segment[7] + 1) * pane.getWidth() / 2,
         (1 - segment[5] / segment[7]) * pane.getHeight() / 2);
+  }
+
+  private void sliceSegment(double[] from, double[] to) {
+    if (from == null || to == null) return;
+    overlayPath.moveTo(from[0], from[1]);
+    overlayPath.lineTo(to[0], to[1]);
   }
 }

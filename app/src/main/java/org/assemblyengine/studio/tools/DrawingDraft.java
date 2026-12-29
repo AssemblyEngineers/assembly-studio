@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.tools;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -90,6 +91,8 @@ final class DrawingDraft {
 
   private final Supplier<Kind> kind;
   private final List<Point> points = new ArrayList<>();
+  // Index by vertex, since equal positions can carry different height choices.
+  private final BitSet chosenHeights = new BitSet();
   private final List<Point> view = Collections.unmodifiableList(points);
   private SiteLimits limits = SiteLimits.UNKNOWN;
   private @Nullable Point groundCorner;
@@ -130,6 +133,7 @@ final class DrawingDraft {
   /// Ends the drawing. The site's limits stay, as they belong to the site.
   void clear() {
     points.clear();
+    chosenHeights.clear();
     heightFixed = false;
     refusedHeight = false;
     groundCorner = null;
@@ -430,12 +434,50 @@ final class DrawingDraft {
     heightFixed = false;
     levelChoice.clear();
     points.removeLast();
+    chosenHeights.clear(points.size());
     return new DraftChange.Placed("Last point removed.");
   }
 
   /// The drawing the host writes, for what only such a drawing does.
   private ToolSession.HostDraft host() {
     return Objects.requireNonNull(kind.get().host());
+  }
+
+  List<Integer> explicitHeights() {
+    return chosenHeights.stream().boxed().toList();
+  }
+
+  DraftChange chooseHeight(int index, long y) {
+    var point = points.get(index);
+    points.set(index, new Point(point.x(), y, point.z()));
+    chosenHeights.set(index);
+    clearError();
+    return new DraftChange.Moved(false);
+  }
+
+  DraftChange movePoint(int index, Point point) {
+    points.set(index, point);
+    chosenHeights.clear(index);
+    clearError();
+    return new DraftChange.Moved(false);
+  }
+
+  DraftChange insertPoint(int index, Point point) {
+    if (points.size() >= kind.get().placement().max())
+      return new DraftChange.Full("Remove a point before adding another.");
+    for (int i = points.size(); i > index; i--) chosenHeights.set(i, chosenHeights.get(i - 1));
+    chosenHeights.clear(index);
+    points.add(index, point);
+    clearError();
+    return new DraftChange.Placed("Point inserted.");
+  }
+
+  DraftChange removePoint(int index) {
+    points.remove(index);
+    for (int i = index; i < points.size(); i++) chosenHeights.set(i, chosenHeights.get(i + 1));
+    chosenHeights.clear(points.size());
+    clearError();
+    return new DraftChange.Placed("Point removed.");
   }
 
   /// The points the gesture sends: a box as its lowest and highest corners.

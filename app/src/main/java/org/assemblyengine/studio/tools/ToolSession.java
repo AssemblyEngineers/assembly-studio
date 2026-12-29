@@ -113,6 +113,8 @@ public final class ToolSession implements AutoCloseable {
   // Says that a pick ended with its engine session, until a new session is there to say it again.
   private @Nullable String lostPick;
   private final DrawingDraft drawingDraft = new DrawingDraft(this::draftKind);
+  private final SequencePreviews previews = new SequencePreviews(this::ownsWorker, this::changed);
+  private Point tentativePoint;
   // A drawing the host writes, or null for a worker tool or none.
   private @Nullable HostDrawing hostDrawing;
   private @Nullable Reopen reopen;
@@ -556,6 +558,60 @@ public final class ToolSession implements AutoCloseable {
     return drawingDraft.points();
   }
 
+  public boolean previewsSequence() {
+    return hostDraft() == null && placement() instanceof ToolClient.Sequence seq && seq.preview();
+  }
+
+  /// The pointer contributes an automatic point to a preview only. It never enters the draft.
+  public void previewPoint(Point point) {
+    requireEdt();
+    if (!previewsSequence() || Objects.equals(tentativePoint, point)) return;
+    tentativePoint = point;
+    changed();
+  }
+
+  public List<ToolClient.OverlayMark> sequenceMarks() {
+    requireEdt();
+    return previews.marks();
+  }
+
+  public String sequenceExplanation() {
+    requireEdt();
+    return previews.explanation();
+  }
+
+  private void updatePreviews() {
+    if (phase != Phase.ACTIVE || live() == null || !previewsSequence()) {
+      tentativePoint = null;
+      previews.update(null, null, drawingDraft, null);
+      return;
+    }
+    previews.update(live(), (ToolClient.Sequence) placement(), drawingDraft, tentativePoint);
+  }
+
+  public void choosePointHeight(int index, long y) {
+    if (canEditPoint(index)) show(drawingDraft.chooseHeight(index, y));
+  }
+
+  public void moveDraftPoint(int index, Point point) {
+    if (canEditPoint(index)) show(drawingDraft.movePoint(index, point));
+  }
+
+  public void insertDraftPoint(int index, Point point) {
+    if (canEditPoint(index)) show(drawingDraft.insertPoint(index, point));
+  }
+
+  public void removeDraftPoint(int index) {
+    if (canEditPoint(index)) show(drawingDraft.removePoint(index));
+  }
+
+  private boolean canEditPoint(int index) {
+    if (!available("place") || !previewsSequence()) return false;
+    if (index >= 0 && index < drawing().size()) return true;
+    refuseDrawing("Choose a placed point.");
+    return false;
+  }
+
   public ToolClient.@Nullable Placement placement() {
     if (hostDraft() != null) return hostDraft().placement();
     return tool == null ? null : tool.gesture().orElse(null);
@@ -656,6 +712,7 @@ public final class ToolSession implements AutoCloseable {
       setHeight(point.y(), true);
       return;
     }
+    tentativePoint = null;
     show(drawingDraft.append(point));
   }
 
@@ -779,7 +836,7 @@ public final class ToolSession implements AutoCloseable {
     changed();
     if (!ownsWorker(worker)) return;
     worker
-        .place(shape, points)
+        .place(shape, points, drawingDraft.explicitHeights())
         .whenCompleteAsync(
             (preview, failure) -> {
               if (!ownsWorker(worker)) return;
@@ -1962,6 +2019,7 @@ public final class ToolSession implements AutoCloseable {
 
   // A listener can change the session, which tells the listeners again from inside this.
   private void changed() {
+    updatePreviews();
     boolean nested = telling;
     telling = true;
     try {
@@ -1971,7 +2029,7 @@ public final class ToolSession implements AutoCloseable {
     }
   }
 
-  private static Throwable unwrap(Throwable failure) {
+  static Throwable unwrap(Throwable failure) {
     while (failure instanceof CompletionException && failure.getCause() != null)
       failure = failure.getCause();
     return failure;

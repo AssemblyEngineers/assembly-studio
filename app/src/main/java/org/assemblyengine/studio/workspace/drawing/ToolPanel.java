@@ -1305,6 +1305,7 @@ public final class ToolPanel {
       return "Open the coordinate field for this step first.";
     if (!session.adjustableHeight()
         && !session.footprintLevelStep()
+        && !session.previewsSequence()
         && session.drawing().size() >= placement.max()) return "Use Back to change a point.";
     return session.unavailableReason("place");
   }

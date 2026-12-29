@@ -12,7 +12,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -25,6 +27,7 @@ import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.ToolClient;
@@ -140,6 +143,83 @@ class ToolScreenshotTest {
       }
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void sequencePreviewAndRefusalInEveryTheme(Theme theme) throws Exception {
+    var pane = new View3dPane[1];
+    var session = new ToolSession[1];
+    var response = new AtomicReference<CompletableFuture<Object>>();
+    String explanation = "The two lines pass above one another with three blocks of clearance.";
+    response.set(
+        CompletableFuture.completedFuture(
+            Map.of(
+                "session",
+                "1",
+                "overlay",
+                List.of(
+                    Map.of(
+                        "type", "column", "style", "warning", "x", 4L, "z", 4L, "fromY", 1L, "toY",
+                        4L),
+                    Map.of(
+                        "type",
+                        "line",
+                        "style",
+                        "guide",
+                        "points",
+                        List.of(List.of(4L, 1L, 0L), List.of(4L, 1L, 8L)))),
+                "text",
+                explanation)));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      pane[0] = View3dPaneTest.sized(new TestScene());
+      pane[0].moveTo(new Camera(4, 3, 6, Math.toRadians(145), Math.toRadians(30), 20));
+      session[0] = ToolLayerTest.overlaySession(List.of(), response::get);
+      new ToolLayer(pane[0], session[0]);
+      session[0].begin(
+          new ToolClient.ToolInfo(
+              "fixture",
+              "draw",
+              List.of("piece"),
+              List.of(),
+              List.of(),
+              List.of(),
+              Optional.of(new ToolClient.Sequence(2, 64, false, true))),
+          Target.of("piece.ae", new WorkspaceEdit.Position(0, 0)));
+      session[0].addCell(new Point(0, 4, 4));
+      session[0].addCell(new Point(8, 4, 4));
+    });
+    try {
+      View3dPaneTest.awaitFrame(pane[0]);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(explanation, session[0].sequenceExplanation());
+        assertEquals(2, session[0].sequenceMarks().size());
+      });
+      View3dPaneTest.write(View3dPaneTest.paint(pane[0]), "tool-sequence-preview-" + theme.id());
+      SwingUtilities.invokeAndWait(() -> {
+        response.set(
+            CompletableFuture.failedFuture(
+                ServeError.of(
+                    -32602,
+                    "Input refused",
+                    Map.of("gesture", "sequence", "text", "The lines overlap at this height."))));
+        session[0].choosePointHeight(1, 1);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(
+            "The lines overlap at this height.\nPrevious preview · " + explanation,
+            session[0].sequenceExplanation());
+        assertEquals(2, session[0].sequenceMarks().size());
+        assertNull(session[0].finishRefusal());
+      });
+      View3dPaneTest.write(View3dPaneTest.paint(pane[0]), "tool-sequence-refused-" + theme.id());
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        session[0].close();
+        pane[0].close();
+      });
     }
   }
 

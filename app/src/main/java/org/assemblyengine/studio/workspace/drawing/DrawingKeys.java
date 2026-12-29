@@ -176,9 +176,13 @@ final class DrawingKeys {
       event.consume();
       return;
     }
+    boolean edit =
+        session.previewsSequence()
+            && !session.drawing().isEmpty()
+            && "imr".indexOf(Character.toLowerCase(character)) >= 0;
     if (commands.unavailableReason("tools.draw") != null
         || hasCommandModifier(event)
-        || (character != '-' && (character < '0' || character > '9'))) return;
+        || (!edit && character != '-' && (character < '0' || character > '9'))) return;
     event.consume();
     commands.openEditor(String.valueOf(character));
   }

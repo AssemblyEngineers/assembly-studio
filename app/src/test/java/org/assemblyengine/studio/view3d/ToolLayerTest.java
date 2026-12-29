@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.json.Json;
@@ -181,6 +182,13 @@ class ToolLayerTest {
   }
 
   static ToolSession overlaySession(List<Object> overlay) {
+    return overlaySession(
+        overlay,
+        () -> CompletableFuture.failedFuture(new AssertionError("Unexpected sequence preview")));
+  }
+
+  static ToolSession overlaySession(
+      List<Object> overlay, Supplier<CompletableFuture<Object>> preview) {
     var channel =
         new ServeChannel() {
           @Override
@@ -195,6 +203,7 @@ class ToolLayerTest {
                           "picks", List.of(),
                           "ranges", List.of()));
               case "ae/tool/cancel" -> CompletableFuture.completedFuture(null);
+              case "ae/tool/preview-sequence" -> preview.get();
               default ->
                   CompletableFuture.failedFuture(
                       new AssertionError("Unexpected fixture request: " + method));

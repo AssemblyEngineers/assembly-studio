@@ -71,6 +71,47 @@ class ToolDrawingFlowTest {
   private record Request(String method, Map<String, Object> params) {}
 
   @Test
+  void numberedHeightEditsInTheCoordinateFieldKeepThePointChoiceThroughInsertion()
+      throws Exception {
+    var worker = new DrawingWorker();
+    worker.sequence = true;
+    var source = new DrawingSource();
+    try (var ui = onEdt(() -> new ToolPanelHarness(Theme.DARK, worker, source))) {
+      awaitState(() -> !ui.panel.loading(), "drawing tool catalog");
+      SwingUtilities.invokeAndWait(() -> {
+        source.attach(ui.panel);
+        var tool = startArea(ui, worker, source, new ArrayList<>());
+        var session = ui.panel.session();
+        for (String input : List.of("4 7 0", "4 7 0", "2 Y 7.1", "insert 1 3 6 0", "remove 2")) {
+          ui.panel.run("tools.draw");
+          var field = field(ui.view, "Drawing point X, Y, Z in blocks");
+          field.setText(input);
+          field.postActionEvent();
+        }
+        assertEquals(List.of(new Point(3, 6, 0), new Point(4, 7, 0)), session.drawing());
+        ui.panel.run("tools.commit");
+        var gesture = worker.requests.getLast();
+        assertEquals("ae/tool/gesture", gesture.method());
+        assertEquals(
+            Map.of(
+                "type",
+                "sequence",
+                "points",
+                List.of(List.of(3L, 6L, 0L), List.of(4L, 7L, 0L)),
+                "explicitHeights",
+                List.of(1L)),
+            gesture.params().get("gesture"));
+        ui.panel.run("tools.draw");
+        var field = field(ui.view, "Drawing point X, Y, Z in blocks");
+        field.setText("move 2 4 8 0");
+        field.postActionEvent();
+        assertEquals(new Point(4, 8, 0), session.drawing().getLast());
+        tool.close();
+      });
+    }
+  }
+
+  @Test
   void enterKeepsTheDrawingAfterAWorkerRefusalAndRebasesOntoChangedText() throws Exception {
     var worker = new DrawingWorker();
     var source = new DrawingSource();
@@ -309,6 +350,7 @@ class ToolDrawingFlowTest {
     final List<Request> requests = new ArrayList<>();
     Map<String, Object> edit = EDIT;
     private boolean refuseNextGesture = true;
+    private boolean sequence;
 
     public CompletableFuture<Object> request(String method, Map<String, Object> params) {
       requests.add(new Request(method, params));
@@ -325,18 +367,34 @@ class ToolDrawingFlowTest {
                             "handles", List.of(),
                             "picks", List.of(),
                             "ranges", List.of(),
-                            "gesture", Map.of("type", "box")))));
+                            "gesture",
+                                sequence
+                                    ? Map.of(
+                                        "type",
+                                        "sequence",
+                                        "min",
+                                        2L,
+                                        "max",
+                                        3L,
+                                        "closed",
+                                        false,
+                                        "preview",
+                                        true)
+                                    : Map.of("type", "box")))));
         case "ae/job/list" -> CompletableFuture.completedFuture(Map.of("jobs", List.of()));
         case "ae/tool/scratch", "ae/tool/begin" ->
             CompletableFuture.completedFuture(
                 Map.of(
                     "session", "1", "handles", List.of(), "overlay", List.of(), "picks", List.of(),
                     "ranges", List.of()));
+        case "ae/tool/preview-sequence" ->
+            CompletableFuture.completedFuture(Map.of("session", "1", "overlay", List.of()));
         case "ae/tool/gesture" -> {
           if (refuseNextGesture) {
             refuseNextGesture = false;
             yield CompletableFuture.failedFuture(
-                new ServeRefusal(-32602, "Input refused", Map.of("gesture", "box")));
+                new ServeRefusal(
+                    -32602, "Input refused", Map.of("gesture", sequence ? "sequence" : "box")));
           }
           yield CompletableFuture.completedFuture(
               Map.of("session", "1", "handles", List.of(), "overlay", List.of(), "edit", edit));

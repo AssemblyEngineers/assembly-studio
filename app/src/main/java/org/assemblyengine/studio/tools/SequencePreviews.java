@@ -1,0 +1,95 @@
+package org.assemblyengine.studio.tools;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Predicate;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.ToolClient;
+
+/// One request per live session. A draft's identity is its revision, so returning to the same
+/// coordinates after an intervening change cannot revive an earlier reply.
+final class SequencePreviews {
+  private record Draft(
+      LiveToolSession worker,
+      ToolClient.Sequence sequence,
+      List<Point> points,
+      List<Integer> heights) {}
+
+  private final Predicate<LiveToolSession> owns;
+  private final Runnable changed;
+  private Draft latest;
+  private Draft flight;
+  private ToolClient.SequencePreview accepted;
+  private String refusal;
+  private boolean previous;
+
+  SequencePreviews(Predicate<LiveToolSession> owns, Runnable changed) {
+    this.owns = owns;
+    this.changed = changed;
+  }
+
+  void update(
+      LiveToolSession worker, ToolClient.Sequence sequence, DrawingDraft drawing, Point hover) {
+    if (worker == null || sequence == null || drawing.points().isEmpty() && hover == null) {
+      clear();
+      return;
+    }
+    var points = new ArrayList<>(drawing.points());
+    if (hover != null && points.size() < sequence.max()) points.add(hover);
+    var next = new Draft(worker, sequence, List.copyOf(points), drawing.explicitHeights());
+    if (next.equals(latest)) return;
+    if (latest != null && latest.worker() != worker) clear();
+    latest = next;
+    refusal = null;
+    previous = accepted != null;
+    send();
+  }
+
+  private void clear() {
+    latest = null;
+    accepted = null;
+    previous = false;
+    refusal = null;
+  }
+
+  private void send() {
+    if (latest == null || flight != null && flight.worker() == latest.worker()) return;
+    var draft = latest;
+    flight = draft;
+    draft
+        .worker()
+        .previewSequence(draft.sequence(), draft.points(), draft.heights())
+        .whenCompleteAsync(
+            (answer, failure) -> receive(draft, answer, failure), SwingUtilities::invokeLater);
+  }
+
+  private void receive(Draft draft, ToolClient.SequencePreview answer, Throwable failure) {
+    if (flight != draft) return;
+    flight = null;
+    if (!owns.test(draft.worker())) return;
+    if (draft != latest) {
+      send();
+      return;
+    }
+    if (failure == null) {
+      accepted = answer;
+      previous = false;
+    } else {
+      refusal =
+          RefusalReason.or(ToolSession.unwrap(failure), "The tool couldn’t preview this draft.");
+    }
+    changed.run();
+  }
+
+  List<ToolClient.OverlayMark> marks() {
+    return accepted == null ? List.of() : accepted.overlay();
+  }
+
+  String explanation() {
+    var text = accepted == null ? "" : accepted.text().orElse("");
+    if (previous) text = text.isEmpty() ? "Previous preview" : "Previous preview · " + text;
+    if (refusal == null) return text;
+    return text.isEmpty() ? refusal : refusal + "\n" + text;
+  }
+}

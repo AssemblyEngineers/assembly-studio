@@ -760,7 +760,10 @@ public final class DrawingPrompt extends StudioPanel {
     } else {
       String stepTitle = sequenceStep(placement, pickLevel, count, horizontalSequence(draft));
       compactCopy(
-          stepTitle, title, join(workerGuidance(session), next, hints), session.drawingError());
+          stepTitle,
+          title,
+          join(workerGuidance(session), next, session.sequenceExplanation(), hints),
+          session.drawingError());
       standaloneLevelPick = pickLevel && !session.busy();
       if (standaloneLevelPick) showInstruction(next);
     }
@@ -789,6 +792,10 @@ public final class DrawingPrompt extends StudioPanel {
 
   private String sequenceHints(
       ToolSession session, ToolClient.@Nullable Placement placement, boolean pickLevel, int count) {
+    if (placement != null && session.previewsSequence() && count > 0) {
+      String coordinates = count < placement.max() ? "Type X, Y, Z or " : "Type ";
+      return keyHints(true, coordinates + "1 Y 7 to set point 1’s height");
+    }
     return pickLevel
         ? "Esc cancels"
         : placement == null
