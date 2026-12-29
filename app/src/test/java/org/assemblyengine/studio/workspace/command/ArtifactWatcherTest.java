@@ -32,39 +32,33 @@ import org.junit.jupiter.params.provider.ValueSource;
 class ArtifactWatcherTest {
   @TempDir Path site;
 
-  // A folder moved away and back leaves each file's stamp as it was, and the watch service of
-  // macOS reports what stood there in between under the other folder's name.
+  // A folder moved away and back leaves each file's stamp as it was. Which names the watch service
+  // reports for the two moves, if any, depends on the order it looks at the folders, so the notice
+  // of what stands there in between is given here.
   @ParameterizedTest
   @ValueSource(strings = {"data/kits/x.aekit", "designs/x.ae"})
   @EnabledOnOs(OS.MAC)
-  void aFolderMovedAwayAndBackEndsTheDateOfStudiosSave(String name, @TempDir Path outside)
-      throws Exception {
+  void aNoticeOfAFolderStandingInForAnotherEndsTheDateOfStudiosSave(
+      String name, @TempDir Path outside) throws Exception {
     var file = site.resolve(name);
     var folder = Files.createDirectories(file.getParent());
     var aside = folder.resolveSibling("aside");
     var other = Files.createDirectory(outside.resolve("other"));
     Files.writeString(other.resolve(file.getFileName()), "# another\n");
-    var changes = new LinkedBlockingQueue<Long>();
     try (var session = new LanguageServerSession()) {
       var writes = session.savedDocumentWrites();
       try (var watcher =
           new ArtifactWatcher(site, writes::writtenAt, writes::endDates, ignored -> {})) {
-        watcher.onDesignChange(changes::add);
-        awaitWatch(writes, file, changes);
+        save(writes, file, "# saved\n");
+        assertTrue(writes.writtenAt(file).isPresent());
 
         Files.move(folder, aside, StandardCopyOption.ATOMIC_MOVE);
         Files.move(other, folder, StandardCopyOption.ATOMIC_MOVE);
-        settle(changes);
-        long solveStarted = System.nanoTime();
+        watcher.seen(List.of(file));
         Files.move(folder, other, StandardCopyOption.ATOMIC_MOVE);
         Files.move(aside, folder, StandardCopyOption.ATOMIC_MOVE);
-        settle(changes);
 
-        // A late notice of the save finds the file exactly as the save left it. Whether the real
-        // one comes under this name depends on the order the watch service looks at the folders.
-        watcher.seen(List.of(file));
-
-        assertTrue(settle(changes) - solveStarted >= 0, "what the solve read is gone");
+        assertTrue(writes.writtenAt(file).isEmpty(), "what stood there in between is unknown");
       }
     }
   }
