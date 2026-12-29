@@ -121,10 +121,12 @@ final class MutationRunText {
         receipt, text.toString(), terminal == null ? List.of() : terminal.findings());
   }
 
-  /// The warnings stand before how the command ended, in the order the engine sent the two.
+  /// The warnings stand before how the command ended, in the order the engine sent the two. A
+  /// rollback can give the same words for several stages and retries, which are shown once.
   private static String warningText(List<EngineFinding> warnings) {
     return warnings.stream()
         .map(warning -> "\nEngine warning: " + warning.message())
+        .distinct()
         .collect(Collectors.joining());
   }
 

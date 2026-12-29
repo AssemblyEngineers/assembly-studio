@@ -147,7 +147,7 @@ public final class MutationEvents {
     }
   }
 
-  /// @param warnings what a sandbox apply warned of as it started, which says nothing about how it
+  /// @param warnings what the engine warned of on the way, which says nothing about how the command
   ///   ended
   /// @param omittedFindings how many warnings and findings a settled run didn't keep
   public record Evidence(
@@ -263,7 +263,11 @@ public final class MutationEvents {
     private final List<Stage> stages = new ArrayList<>();
     private final Set<String> receipts = new HashSet<>();
     private final Set<String> originals = new HashSet<>();
-    private List<EngineFinding> warnings = List.of();
+    private final List<EngineFinding> warnings = new ArrayList<>();
+
+    /// Whether a warning has come that no finished stage followed yet.
+    private boolean warnedSinceStage;
+
     private long sum;
     private long previous;
     private @Nullable Terminal terminal;
@@ -279,8 +283,9 @@ public final class MutationEvents {
       if (inputFullId == null || !inputFullId.matches(apply ? "p-[0-9a-f]{16}" : "r-[0-9]{12}"))
         throw bad("invalid input identity");
       // Leave any excess as one unterminated line, preserving the valid stages before it.
-      // The most stages come with a start, a warning, a terminal line and what follows its newline.
-      String[] lines = stdout.split("\n", MutationRecovery.MAX_STAGES + 4);
+      // The most stages come with a warning each, a start, a terminal line and what follows its
+      // newline. The warnings of a live rollback's retries share that room.
+      String[] lines = stdout.split("\n", 2 * MutationRecovery.MAX_STAGES + 3);
       if (lines.length < 2) throw bad("invalid stream length");
       start(object(Json.parse(lines[0])), server);
       for (int i = 1; i < lines.length - 1; i++) {
@@ -311,10 +316,13 @@ public final class MutationEvents {
       }
     }
 
-    /// Only an apply warns, once, directly after it starts.
+    /// An apply warns once, directly after it starts. A rollback warns when it has to expect
+    /// exactly what it read, before the outcome of each stage that does, and a live rollback warns
+    /// again each time it sends a retry. The stream doesn't bound the retries.
     private void warned(Map<String, @Nullable Object> event, boolean afterStart) {
-      if (!apply || !afterStart) throw bad("unexpected warning");
-      warnings = findings(event);
+      if (apply && !afterStart) throw bad("unexpected warning");
+      warnings.addAll(findings(event));
+      warnedSinceStage = true;
     }
 
     /// Apply reports increasing stage numbers. Staged rollback unwinds them in reverse.
@@ -333,6 +341,7 @@ public final class MutationEvents {
       }
       stages.add(stage);
       previous = stage.stage();
+      warnedSinceStage = false;
     }
 
     private Stage readStage(Map<String, @Nullable Object> event) {
@@ -399,6 +408,8 @@ public final class MutationEvents {
 
     private Terminal stagesRolledBack(Map<String, @Nullable Object> event, long cells) {
       keys(event, Set.of("event", "rolls_back", "cells"), Set.of());
+      // A stage that warned and went well is reported before the run's end.
+      if (warnedSinceStage) throw bad("warning without its stage");
       if (!inputFullId.equals(receipt(event, "rolls_back")) || sum != cells)
         throw bad("rollback aggregate mismatch");
       return new Terminal(

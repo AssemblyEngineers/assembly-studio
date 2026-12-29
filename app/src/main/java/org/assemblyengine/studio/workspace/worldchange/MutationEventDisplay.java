@@ -5,6 +5,7 @@ import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
 import org.assemblyengine.studio.cli.StagePresentation;
+import org.assemblyengine.studio.contracts.EngineFinding;
 
 /** Presents reviewed choices and bounded engine reports for command history. */
 final class MutationEventDisplay {
@@ -27,9 +28,9 @@ final class MutationEventDisplay {
     if (events == null) return;
     boolean rollback = mode != MutationReview.Mode.APPLY;
     if (rollback) RollbackReport.appendProcess(text, outcome, true);
-    for (var warning : events.warnings().stream().limit(LIMIT).toList()) {
-      if (warning.code().matches("AE[1-8][0-9]{3}"))
-        text.append("\nWarning code: ").append(warning.code());
+    for (var code :
+        events.warnings().stream().map(EngineFinding::code).distinct().limit(LIMIT).toList()) {
+      if (code.matches("AE[1-8][0-9]{3}")) text.append("\nWarning code: ").append(code);
     }
     for (var stage : events.reportedStages().stream().limit(LIMIT).toList()) {
       text.append("\nReported stage ")

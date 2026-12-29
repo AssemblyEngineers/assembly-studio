@@ -142,15 +142,19 @@ class MutationOutcomeCharacterizationTest {
 
   private static Shown open(StagedOperationFixture fixture, MutationRuns runs, MutationRuns.Run run)
       throws Exception {
+    return open(fixture, runs, run, MutationReview.Mode.APPLY);
+  }
+
+  private static Shown open(
+      StagedOperationFixture fixture,
+      MutationRuns runs,
+      MutationRuns.Run run,
+      MutationReview.Mode mode)
+      throws Exception {
     var panel = new AtomicReference<MutationPanel>();
     SwingUtilities.invokeAndWait(() ->
         panel.set(
-            new MutationPanel(
-                fixture.site,
-                runs,
-                MutationReview.Mode.APPLY,
-                fixture.engines,
-                MutationReview::capture)));
+            new MutationPanel(fixture.site, runs, mode, fixture.engines, MutationReview::capture)));
     try {
       awaitRuns(panel.get(), 1);
       return read(panel.get(), run);
@@ -387,6 +391,54 @@ class MutationOutcomeCharacterizationTest {
                     + " live in tile_drops."),
         shown.summary());
     assertTrue(shown.details().contains("Warning code: AE6004"), shown.details());
+  }
+
+  @Test
+  void aWarnedStagedRollbackShowsItsWarningOnceAndStillSucceeds(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(27, 10, 10, 7);
+    fixture.saveApplied(plan, 10, 10, 7);
+    var warning = "Rollback uses exact expectations (no_record).";
+    var warned =
+        "{\"event\":\"warned\",\"findings\":[{\"cause\":\"no_record\",\"code\":\"AE6021\","
+            + "\"message\":\""
+            + warning
+            + "\",\"path\":\"receipts/r-00000000000%d\"}]}\n";
+    var stage =
+        "{\"event\":\"stage_finished\",\"stage\":%d,\"receipt_id\":\"r-00000000000%2$d\","
+            + "\"path\":\"receipts/r-00000000000%2$d\",\"rolls_back\":\"r-00000000000%3$d\","
+            + "\"cells\":%4$d}\n";
+    var stream =
+        "{\"event\":\"started\",\"command\":\"rollback\",\"server\":\"sandbox\","
+            + "\"receipt_id\":\"r-000000000003\"}\n"
+            + warned.formatted(3)
+            + stage.formatted(2, 4, 3, 7)
+            + warned.formatted(2)
+            + stage.formatted(1, 5, 2, 10)
+            + stage.formatted(0, 6, 1, 10)
+            + "{\"event\":\"finished\",\"rolls_back\":\"r-000000000003\",\"cells\":27}\n";
+    var result = new ProcessRunner.Completed(stream, "", ProcessLifecycleFixtures.exited());
+    var runs = MutationTestRuns.create(() -> command(result), Duration.ofMinutes(1), CONSISTENT);
+    var run =
+        runs.submit(
+            MutationReview.capture(
+                MutationReview.Mode.ROLLBACK_STAGED,
+                fixture.engines.current().orElseThrow(),
+                fixture.site,
+                fixture.config,
+                StagedOperationFixture.SERVER,
+                StagedOperationFixture.THIRD));
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+    var shown = open(fixture, runs, run, MutationReview.Mode.ROLLBACK_STAGED);
+    assertEquals(MutationOutcome.Status.REPORTED_SUCCESS, run.outcome().status());
+    var line = "\nEngine warning: " + warning;
+    assertEquals(shown.summary().indexOf(line), shown.summary().lastIndexOf(line), shown.summary());
+    assertTrue(shown.summary().contains(line), shown.summary());
+    var code = "\nWarning code: AE6021";
+    assertEquals(shown.details().indexOf(code), shown.details().lastIndexOf(code), shown.details());
+    assertTrue(shown.details().contains(code), shown.details());
   }
 
   @Test
