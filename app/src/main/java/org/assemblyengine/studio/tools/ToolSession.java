@@ -36,6 +36,7 @@ import org.assemblyengine.studio.serve.ToolClient.HandleSpec;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.shapes.LevelValidation;
+import org.jspecify.annotations.Nullable;
 
 /// One workspace's worker interaction. All public calls and host calls belong on the EDT. The host
 /// routes the one returned commit edit through the workspace's shared undo owner.
@@ -1180,7 +1181,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public void scratch(
-      ToolClient.ToolInfo info, String path, String kind, String name, String snapshot) {
+      ToolClient.ToolInfo info, String path, String kind, String name, @Nullable String snapshot) {
     scratch(info, path, kind, name, snapshot, () -> {});
   }
 
@@ -1190,7 +1191,7 @@ public final class ToolSession implements AutoCloseable {
       String path,
       String kind,
       String name,
-      String snapshot,
+      @Nullable String snapshot,
       Runnable opened) {
     if (!available("scratch")) return;
     if (!DesignFiles.acceptsElements(Path.of(path))) {

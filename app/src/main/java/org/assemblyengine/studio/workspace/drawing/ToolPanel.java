@@ -89,7 +89,7 @@ public final class ToolPanel {
   private boolean finishing;
   private final DrawnElement drawn;
   private final List<RegisteredTool> moduleTools = new ArrayList<>();
-  private RegisteredTool moduleToolOwner;
+  private @Nullable RegisteredTool moduleToolOwner;
   private final Function<String, String> text;
   private Supplier<String> activeFile = () -> null;
   private final DrawingFocus focus;
@@ -110,13 +110,13 @@ public final class ToolPanel {
     void show(DialogScaffold dialog, String title, boolean modal);
   }
 
-  private record NewDrawing(String kind, String snapshot, String guidance) {}
+  private record NewDrawing(String kind, @Nullable String snapshot, String guidance) {}
 
   private record ToolStart(
       long request,
       DrawingToolCatalog.Choice choice,
-      RegisteredTool owner,
-      ElementInspector.MemberSelection selection,
+      @Nullable RegisteredTool owner,
+      ElementInspector.@Nullable MemberSelection selection,
       Workspace.Selected before,
       String scratchFile,
       Map<String, List<String>> picks) {}
@@ -271,7 +271,7 @@ public final class ToolPanel {
         });
   }
 
-  private static boolean editsDesign(RegisteredTool owner) {
+  private static boolean editsDesign(@Nullable RegisteredTool owner) {
     return owner == null || owner.declaration.editsDesign();
   }
 
@@ -984,7 +984,7 @@ public final class ToolPanel {
     return request;
   }
 
-  private ToolStart requestTool(DrawingToolCatalog.Choice choice, RegisteredTool owner) {
+  private ToolStart requestTool(DrawingToolCatalog.Choice choice, @Nullable RegisteredTool owner) {
     return requestTool(choice, owner, scratchFileFor(choice.tool()), Map.of());
   }
 
@@ -997,7 +997,7 @@ public final class ToolPanel {
 
   private ToolStart requestTool(
       DrawingToolCatalog.Choice choice,
-      RegisteredTool owner,
+      @Nullable RegisteredTool owner,
       String file,
       Map<String, List<String>> picks) {
     // Cancellation and opening a tab can move the caret before the worker starts.
@@ -1220,7 +1220,7 @@ public final class ToolPanel {
     return humanTitle(tool.name());
   }
 
-  private static String resultLabel(RegisteredTool owner, String fallback) {
+  private static String resultLabel(@Nullable RegisteredTool owner, String fallback) {
     return owner == null ? fallback : owner.declaration.resultLabel();
   }
 

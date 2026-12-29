@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -19,6 +20,7 @@ import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -57,6 +59,10 @@ class ModuleToolActivationTest {
         assertEquals(2, worker.count("ae/tool/begin"));
         assertEquals(1, worker.count("ae/tool/cancel"));
         assertEquals(1, worker.count("ae/tool/pick"));
+        var session = ui.panel.session();
+        assertNull(session.notice());
+        assertEquals("anchors", session.picks().getFirst().name());
+        assertEquals(List.of("a", "b"), session.picks().getFirst().elements());
         registration.close();
       });
     }
@@ -179,6 +185,7 @@ class ModuleToolActivationTest {
                 .resolve("fixtures/test-extension/recordings/api-tool-activation"));
     private final List<String> requests = new ArrayList<>();
     final List<Object> beginTargets = new ArrayList<>();
+    private Map<String, Object> begun = Map.of();
 
     long count(String method) {
       return requests.stream().filter(method::equals).count();
@@ -187,8 +194,31 @@ class ModuleToolActivationTest {
     @Override
     public CompletableFuture<Object> request(String method, Map<String, Object> params) {
       requests.add(method);
-      if (method.equals("ae/tool/begin")) beginTargets.add(params.get("target"));
+      if (method.equals("ae/tool/begin")) {
+        beginTargets.add(params.get("target"));
+        return recording
+            .request(method, params)
+            .thenApply(reply -> {
+              begun = Json.object(reply);
+              return reply;
+            });
+      }
+      if (method.equals("ae/tool/pick"))
+        return CompletableFuture.completedFuture(acceptedPick(params));
       return recording.request(method, params);
+    }
+
+    // The recording stops at begin. Keep its handles, overlay and ranges, and let the worker
+    // answer the pick with the submitted list in the declared field.
+    private Object acceptedPick(Map<String, Object> params) {
+      assertEquals(begun.get("session"), params.get("session"));
+      var pick = new LinkedHashMap<>(Json.object(Json.array(begun.get("picks")).getFirst()));
+      assertEquals(pick.get("name"), params.get("pick"));
+      pick.put("elements", params.get("elements"));
+      var state = new LinkedHashMap<>(begun);
+      state.remove("session");
+      state.put("picks", List.of(pick));
+      return state;
     }
 
     @Override
