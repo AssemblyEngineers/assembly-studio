@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.api;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -121,6 +122,29 @@ public interface Viewport {
     /// tool's open draft. Invoking the active tool again requests cancellation. Studio rechecks
     /// availability before switching, including whether a job or another operation owns the site.
     void requestActivation();
+
+    /// Requests a fresh drawing with initial element picks. Even for the active tool, this requests
+    /// a switch, discarding the open draft when the switch goes ahead. An empty map starts a fresh
+    /// drawing without initial picks. The toolbar action still toggles the tool.
+    ///
+    /// Studio checks availability for starting the tool, including whether another operation owns
+    /// the site. A refusal leaves the current drawing alone. Studio checks again after ending the
+    /// previous drawing. If the tool has become unavailable, the new drawing does not start. The
+    /// request can wait for the usual choice of a design file or element name.
+    ///
+    /// Studio takes an immutable snapshot before returning. Once the drawing opens, Studio submits
+    /// the picks as if made by hand, in map iteration order and then in list order. If a pick is
+    /// refused, Studio shows the usual message and stops submitting picks. The drawing stays open
+    /// with the accepted picks, which the builder can edit. Canceling, switching tools or closing
+    /// the registration abandons any remaining picks.
+    ///
+    /// @param picks element IDs by the worker's pick field names
+    /// @throws NullPointerException if the map, a key, a list or an element ID is null
+    /// @throws IllegalStateException if the registration is closed or the caller is off the EDT
+    /// @throws UnsupportedOperationException if the host lacks initial picks
+    default void requestActivation(Map<String, List<String>> picks) {
+      throw new UnsupportedOperationException("This host can’t start a drawing with picks.");
+    }
 
     /// Subscribes to successful finishes, including points-only finishes. Studio calls the listener
     /// synchronously on the EDT. For a text edit, the buffer and selection have already been
