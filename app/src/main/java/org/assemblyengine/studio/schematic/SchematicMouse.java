@@ -5,6 +5,7 @@ import java.awt.Toolkit;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
+import org.jspecify.annotations.Nullable;
 
 /// Turns the pointer into view changes: hover, click to select, drag to pan, scroll to pan, the
 /// menu shortcut key and scroll to zoom, and the right-click menu.
@@ -19,7 +20,7 @@ final class SchematicMouse extends MouseAdapter {
   private static final double SCROLL_ZOOM_BASE = 1.1;
 
   private final SchematicView view;
-  private Point dragFrom;
+  private @Nullable Point dragFrom;
   private boolean dragged;
 
   SchematicMouse(SchematicView view) {

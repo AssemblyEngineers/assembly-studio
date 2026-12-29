@@ -39,6 +39,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.ui.CellRoleWords;
+import org.jspecify.annotations.Nullable;
 
 /// The schematic: the site's cells, one slice at a time.
 ///
@@ -57,12 +58,12 @@ import org.assemblyengine.studio.ui.CellRoleWords;
 /// [SchematicMouse] reads the pointer and [SchematicMenu] builds the context menu. All of it runs
 /// on the Swing event thread.
 public final class SchematicView extends JComponent {
-  private ActionContext actionContext;
+  private @Nullable ActionContext actionContext;
   private java.util.function.Predicate<java.awt.event.MouseEvent> placementMouse = e -> false;
   private Consumer<Graphics2D> placementPaint = g -> {};
   private java.util.function.Predicate<java.awt.event.MouseEvent> annotationMouse = e -> false;
   private Consumer<Graphics2D> annotationPaint = g -> {};
-  private BiConsumer<Graphics2D, AffineTransform> outlinePainter;
+  private @Nullable BiConsumer<Graphics2D, AffineTransform> outlinePainter;
   private List<WorldPatch> worldPatches = List.of();
   private boolean worldShown = true;
   private java.util.function.Predicate<java.awt.event.MouseEvent> shapeMouse = e -> false;
@@ -89,7 +90,7 @@ public final class SchematicView extends JComponent {
   }
 
   /// The element drawn at a point, or null over an empty cell or the labels.
-  public String elementAt(int px, int py) {
+  public @Nullable String elementAt(int px, int py) {
     var mark = markAt(px, py);
     return mark == null ? null : mark.element();
   }
@@ -103,7 +104,7 @@ public final class SchematicView extends JComponent {
     else choose(mark == null ? null : mark.element());
   }
 
-  private Box outlineInSlice;
+  private @Nullable Box outlineInSlice;
 
   /// Draws declared geometry above the cells but below the tool draft. The transform maps real
   /// world corner coordinates (X and Z for Top, X and Y for Side) to screen pixels.
@@ -124,7 +125,7 @@ public final class SchematicView extends JComponent {
     annotationPaint = paint;
   }
 
-  public Point placementCell(int px, int py) {
+  public @Nullable Point placementCell(int px, int py) {
     if (Viewport.isOverLabels(px, py)) return null;
     var cell = viewport.cellAt(px, py);
     return new Point(cell.x(), cell.y(), cell.z());
@@ -133,7 +134,8 @@ public final class SchematicView extends JComponent {
   /// The visible height in Side. In Top, the surface under the pointer: a design cell shown at the
   /// cut, else loaded ground, or null when neither is available. The sampler returns the top solid
   /// cell's level.
-  public Point levelCell(int px, int py, BiFunction<Long, Long, Point> ground) {
+  public @Nullable Point levelCell(
+      int px, int py, @Nullable BiFunction<Long, Long, @Nullable Point> ground) {
     var point = placementCell(px, py);
     if (point == null || mode() != Mode.PLAN) return point;
     if (hasShownRunAt(point)) return point;
@@ -150,11 +152,11 @@ public final class SchematicView extends JComponent {
             && run.z() == point.z()
             && run.x() <= point.x()
             && run.lastX() >= point.x()
-            && shown.get(Role.of(run))) return true;
+            && shown.contains(Role.of(run))) return true;
     return false;
   }
 
-  private Point loadedGroundLevel(Point point) {
+  private @Nullable Point loadedGroundLevel(Point point) {
     if (!worldShown) return null;
     for (var patch : worldPatches) {
       int height = patch.topFaceAt(point.x(), point.z());
@@ -215,11 +217,11 @@ public final class SchematicView extends JComponent {
   }
 
   /// The window's actions, or null for a view shown on its own.
-  ActionContext actionContext() {
+  @Nullable ActionContext actionContext() {
     return actionContext;
   }
 
-  String zoomUnavailableReason(String id) {
+  @Nullable String zoomUnavailableReason(String id) {
     return actionContext == null ? null : actionContext.unavailableReason(id);
   }
 
@@ -342,13 +344,13 @@ public final class SchematicView extends JComponent {
   }
 
   /// A run as drawn: its element and role, which conflict marks add to the server's.
-  public record Mark(String element, Role role, Run run, PlanCells.Cell planCell) {
+  public record Mark(String element, Role role, Run run, PlanCells.@Nullable Cell planCell) {
     public Mark(String element, Role role, Run run) {
       this(element, role, run, null);
     }
 
     /// How a saved plan changes the cell, or null for a mark that changes nothing or has no plan.
-    PlanCellFiles.Kind change() {
+    PlanCellFiles.@Nullable Kind change() {
       return planCell == null || role != Role.WRITE && role != Role.CLEAR
           ? null
           : PlanCellFiles.kindOf(planCell.from(), planCell.to());
@@ -358,11 +360,12 @@ public final class SchematicView extends JComponent {
   /// What is under the pointer: a run, if any, and the cell's coordinates.
   ///
   /// @param mark the run under the pointer, or null over an empty cell
-  public record Pointer(Mark mark, int x, int y, int z) {}
+  public record Pointer(@Nullable Mark mark, int x, int y, int z) {}
 
   /// One loaded world tile projected onto the active plane, one pixel per block. Top rows increase
   /// in Z. Side rows decrease in Y. Transparent pixels carry no evidence.
-  public record WorldPatch(int x, int top, java.awt.image.BufferedImage image, int[] heights) {
+  public record WorldPatch(
+      int x, int top, java.awt.image.BufferedImage image, int @Nullable [] heights) {
     private static final int UNKNOWN_TOP_FACE = Integer.MIN_VALUE;
 
     public WorldPatch(int x, int top, java.awt.image.BufferedImage image) {
@@ -418,32 +421,29 @@ public final class SchematicView extends JComponent {
   private final List<Element> elements = new ArrayList<>();
   private final List<Mark> conflicts = new ArrayList<>();
   private Overlaps.Status conflictStatus = Overlaps.Status.COMPLETE;
-  private final Map<Role, Boolean> shown = new EnumMap<>(Role.class);
+  private final Set<Role> shown = EnumSet.allOf(Role.class);
   private final List<Runnable> viewListeners = new ArrayList<>();
-  private Consumer<String> onSelect = name -> {};
-  private Consumer<Pointer> onPointer = pointer -> {};
+  private Consumer<@Nullable String> onSelect = name -> {};
+  private Consumer<@Nullable Pointer> onPointer = pointer -> {};
   private java.util.function.Predicate<String> hoverFilter = name -> true;
-  private Consumer<PlanCells.Cell> onPlanSelect = cell -> {};
+  private Consumer<PlanCells.@Nullable Cell> onPlanSelect = cell -> {};
   // This mark belongs to the installed plan and must remain on the active cut with its role shown.
-  private Mark selectedPlanMark;
-  private List<Mark> planMarks;
+  private @Nullable Mark selectedPlanMark;
+  private @Nullable List<Mark> planMarks;
 
   private record DesignCut(int y, int z) {}
 
-  private DesignCut cutBeforePlan;
+  private @Nullable DesignCut cutBeforePlan;
   private boolean siteLoaded;
   private boolean layerBelow = true;
   private boolean dimmed;
-  private String selectedDesignElement;
-  private Mark hover;
+  private @Nullable String selectedDesignElement;
+  private @Nullable Mark hover;
 
   // Where the pointer last was, which a pinch zooms around: gestures carry no position.
-  private java.awt.Point lastPointer;
+  private java.awt.@Nullable Point lastPointer;
 
   public SchematicView() {
-    for (var role : Role.values()) {
-      shown.put(role, true);
-    }
     setFocusable(true);
     setOpaque(true);
 
@@ -572,12 +572,12 @@ public final class SchematicView extends JComponent {
   /// `extent` sets the slider ranges. The drawing fits this slice's own runs. Runs with the role
   /// `conflict` are drawn over the others. The selection is kept even when the selected element has
   /// no run in this slice, since the slice is not the whole design.
-  public void setSlice(Box extent, Map<String, List<Run>> sliceCells, Box outlines) {
+  public void setSlice(Box extent, Map<String, List<Run>> sliceCells, @Nullable Box outlines) {
     setSlice(extent, sliceCells, outlines, false);
   }
 
   public void setSlice(
-      Box extent, Map<String, List<Run>> sliceCells, Box outlines, boolean keepFrame) {
+      Box extent, Map<String, List<Run>> sliceCells, @Nullable Box outlines, boolean keepFrame) {
     restoreDesignFrame();
     elements.clear();
     cells.clear();
@@ -606,11 +606,11 @@ public final class SchematicView extends JComponent {
   /// overlaps the plan being inspected, even when the new plan has no cells at either cut. The
   /// working design has its own cuts and frames.
   public void setPlanCells(List<PlanCells.Cell> planCells) {
-    Viewport.Extent previousRange = null;
+    Viewport.@Nullable Extent previousRange = null;
     if (cutBeforePlan == null) {
       framesByMode.put(mode(), viewport.frame());
       cutBeforePlan = new DesignCut(layerY(), sectionZ());
-    } else if (!planMarks.isEmpty()) {
+    } else if (planMarks != null && !planMarks.isEmpty()) {
       previousRange = viewport.range();
     }
     siteLoaded = false;
@@ -647,7 +647,8 @@ public final class SchematicView extends JComponent {
     repaint();
   }
 
-  private void navigatePlan(Viewport.Extent previousRange, Viewport.Extent range) {
+  private void navigatePlan(
+      Viewport.@Nullable Extent previousRange, Viewport.@Nullable Extent range) {
     if (range == null) {
       planFramesByMode.clear();
       viewport.setExtent(Viewport.Extent.around(List.of()));
@@ -695,8 +696,10 @@ public final class SchematicView extends JComponent {
 
   private int defaultPlanCut(Mode plane, int low, int high) {
     int middle = (int) (low + ((long) high - low) / 2);
-    int closest = coordinate(plane, planMarks.getFirst().run());
-    for (var mark : planMarks) closest = nearer(closest, coordinate(plane, mark.run()), middle);
+    // Only a plan on show has cuts and frames of its own.
+    var marks = Objects.requireNonNull(planMarks);
+    int closest = coordinate(plane, marks.getFirst().run());
+    for (var mark : marks) closest = nearer(closest, coordinate(plane, mark.run()), middle);
     return closest;
   }
 
@@ -730,9 +733,9 @@ public final class SchematicView extends JComponent {
     viewport.frameSlice(planSliceExtent(mode(), at));
   }
 
-  private Viewport.Extent planSliceExtent(Mode plane, int at) {
+  private Viewport.@Nullable Extent planSliceExtent(Mode plane, int at) {
     var bounds = new SliceBounds();
-    for (var mark : planMarks) {
+    for (var mark : Objects.requireNonNull(planMarks)) {
       var run = mark.run();
       if (coordinate(plane, run) == at) bounds.include(run);
     }
@@ -752,7 +755,7 @@ public final class SchematicView extends JComponent {
       z1 = Math.max(z1, run.z());
     }
 
-    void include(Box box) {
+    void include(@Nullable Box box) {
       if (box == null) return;
       x0 = Math.min(x0, box.minX());
       x1 = Math.max(x1, box.maxX());
@@ -762,7 +765,7 @@ public final class SchematicView extends JComponent {
       z1 = Math.max(z1, box.maxZ());
     }
 
-    Viewport.Extent extent() {
+    Viewport.@Nullable Extent extent() {
       int m = Viewport.MARGIN;
       return x0 > x1 ? null : new Viewport.Extent(x0 - m, x1 + m, y0 - m, y1 + m, z0 - m, z1 + m);
     }
@@ -785,7 +788,7 @@ public final class SchematicView extends JComponent {
 
   /// Sets the listener that hears an element chosen in the view, or null when the choice is
   /// cleared. It replaces any earlier one.
-  public void onSelect(Consumer<String> listener) {
+  public void onSelect(Consumer<@Nullable String> listener) {
     onSelect = listener;
   }
 
@@ -839,15 +842,15 @@ public final class SchematicView extends JComponent {
   }
 
   /// Receives each change to the selected plan cell, including null when the selection is cleared.
-  public void onPlanSelect(Consumer<PlanCells.Cell> listener) {
+  public void onPlanSelect(Consumer<PlanCells.@Nullable Cell> listener) {
     onPlanSelect = Objects.requireNonNull(listener);
   }
 
-  public PlanCells.Cell selectedPlanCell() {
+  public PlanCells.@Nullable Cell selectedPlanCell() {
     return selectedPlanMark == null ? null : selectedPlanMark.planCell();
   }
 
-  private void choosePlan(Mark mark) {
+  private void choosePlan(@Nullable Mark mark) {
     if (Objects.equals(selectedPlanMark, mark)) return;
     selectedPlanMark = mark;
     onPlanSelect.accept(selectedPlanCell());
@@ -856,7 +859,7 @@ public final class SchematicView extends JComponent {
 
   /// Sets the listener called as the pointer moves, with the run and cell under it, or null when it
   /// leaves. It replaces any earlier one.
-  public void onPointer(Consumer<Pointer> listener) {
+  public void onPointer(Consumer<@Nullable Pointer> listener) {
     onPointer = listener;
   }
 
@@ -887,14 +890,14 @@ public final class SchematicView extends JComponent {
   }
 
   /// Selects a design element from the editor, independently of a plan cell under inspection.
-  public void select(String element) {
+  public void select(@Nullable String element) {
     if (Objects.equals(selectedDesignElement, element)) return;
     selectedDesignElement = element;
     if (planMarks == null) repaint();
   }
 
   /// Selects an element as a click on it does, telling the select listener.
-  public void choose(String element) {
+  public void choose(@Nullable String element) {
     if (planMarks != null) {
       if (element == null) choosePlan(null);
       return;
@@ -904,7 +907,7 @@ public final class SchematicView extends JComponent {
   }
 
   /// The selected element's name, or null if nothing is selected.
-  public String selected() {
+  public @Nullable String selected() {
     if (planMarks == null) return selectedDesignElement;
     return selectedPlanMark == null || selectedPlanMark.element().isEmpty()
         ? null
@@ -1025,11 +1028,12 @@ public final class SchematicView extends JComponent {
 
   /// Whether marks of a role are drawn.
   public boolean isShown(Role role) {
-    return shown.get(role);
+    return shown.contains(role);
   }
 
   public void setShown(Role role, boolean on) {
-    shown.put(role, on);
+    if (on) shown.add(role);
+    else shown.remove(role);
     clearHiddenPlanHighlights();
     fireView();
     repaint();
@@ -1118,7 +1122,7 @@ public final class SchematicView extends JComponent {
 
     viewport.setLayerY(mark.get().run().y());
     viewport.setMode(Mode.PLAN);
-    shown.put(Role.CONFLICT, true);
+    shown.add(Role.CONFLICT);
     select(element);
     fit();
     frame(element);
@@ -1138,7 +1142,7 @@ public final class SchematicView extends JComponent {
   }
 
   /// Zooms to an element's runs in this slice, centered. With no element, fits the whole site.
-  public void frame(String element) {
+  public void frame(@Nullable String element) {
     if (element == null) {
       fit();
       return;
@@ -1198,7 +1202,7 @@ public final class SchematicView extends JComponent {
   }
 
   private boolean isShownInSlice(Mark mark) {
-    return shown.get(mark.role()) && viewport.inSlice(mark.run());
+    return shown.contains(mark.role()) && viewport.inSlice(mark.run());
   }
 
   /// The marks in the current slice: each element's runs, then the conflict marks over them.
@@ -1213,14 +1217,14 @@ public final class SchematicView extends JComponent {
     for (var entry : cells.entrySet()) {
       for (var run : entry.getValue()) {
         var role = Role.of(run);
-        if (shown.get(role) && viewport.inSlice(run)) {
+        if (shown.contains(role) && viewport.inSlice(run)) {
           marks.add(new Mark(entry.getKey(), role, run));
         }
       }
     }
 
     for (var conflict : conflicts) {
-      if (shown.get(Role.CONFLICT) && viewport.inSlice(conflict.run())) {
+      if (shown.contains(Role.CONFLICT) && viewport.inSlice(conflict.run())) {
         marks.add(conflict);
       }
     }
@@ -1231,7 +1235,7 @@ public final class SchematicView extends JComponent {
   ///
   /// A taken mark is only drawn, never picked: the element that took the cells holds them, so a
   /// click selects it whatever order the runs are listed in.
-  Mark markAt(int px, int py) {
+  @Nullable Mark markAt(int px, int py) {
     if (Viewport.isOverLabels(px, py)) {
       return null;
     }
@@ -1317,13 +1321,13 @@ public final class SchematicView extends JComponent {
     paintedChanges = painted.changes();
     selectionMarks = painted.selectionMarks();
     g.clip(drawingBounds());
-    if (outlinePainter != null && planMarks == null) paintOutlines(g);
+    if (outlinePainter != null && planMarks == null) paintOutlines(g, outlinePainter);
     annotationPaint.accept(g);
     placementPaint.accept(g);
     g.dispose();
   }
 
-  private void paintOutlines(Graphics2D graphics) {
+  private void paintOutlines(Graphics2D graphics, BiConsumer<Graphics2D, AffineTransform> painter) {
     var g = (Graphics2D) graphics.create();
     g.setComposite(AlphaComposite.SrcOver);
     var extent = viewport.extent();
@@ -1331,7 +1335,7 @@ public final class SchematicView extends JComponent {
     double x = viewport.originX() - extent.minX() * cell;
     boolean top = mode() == Mode.PLAN;
     double y = viewport.originY() + (top ? -extent.minZ() : extent.maxY() + 1) * cell;
-    outlinePainter.accept(g, new AffineTransform(cell, 0, 0, top ? cell : -cell, x, y));
+    painter.accept(g, new AffineTransform(cell, 0, 0, top ? cell : -cell, x, y));
     g.dispose();
   }
 }

@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.function.DoubleConsumer;
 import javax.swing.JComponent;
+import org.jspecify.annotations.Nullable;
 
 /// The macOS trackpad pinch, which Swing has no public event for. The 3D view uses it too.
 ///
@@ -58,7 +59,7 @@ public final class MacGestures {
   }
 
   // The proxy answers the Object methods itself; any other listener method is ignored.
-  private static Object objectMethod(Object self, Method method, Object[] args) {
+  private static @Nullable Object objectMethod(Object self, Method method, Object[] args) {
     return switch (method.getName()) {
       case "hashCode" -> System.identityHashCode(self);
       case "equals" -> self == args[0];

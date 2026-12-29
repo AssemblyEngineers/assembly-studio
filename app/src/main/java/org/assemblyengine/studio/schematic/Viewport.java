@@ -13,6 +13,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.settings.SiteState;
+import org.jspecify.annotations.Nullable;
 
 /// The geometry of the schematic: which slice is shown, how far it is zoomed and panned, and how
 /// cells map to pixels.
@@ -212,7 +213,7 @@ final class Viewport {
     frameBottomInset = saved.bottomInset();
   }
 
-  void frameSlice(Extent slice) {
+  void frameSlice(@Nullable Extent slice) {
     extent = slice == null ? range : slice;
     centered = true;
   }

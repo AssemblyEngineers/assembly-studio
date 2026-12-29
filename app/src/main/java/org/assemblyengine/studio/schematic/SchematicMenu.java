@@ -14,6 +14,7 @@ import org.assemblyengine.studio.schematic.SchematicView.Mark;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
 import org.assemblyengine.studio.schematic.Viewport.Cell;
+import org.jspecify.annotations.Nullable;
 
 /// Builds the right-click menu. Its groups run as every Studio context menu's do: the run's element
 /// first, then moving the view to it, then the view's zoom and its shown roles, then copying.
@@ -33,7 +34,7 @@ final class SchematicMenu {
   ///
   /// @param mark the run under the point, or null over an empty cell
   /// @param cell the cell under the point
-  JPopupMenu build(Mark mark, Cell cell, int px, int py) {
+  JPopupMenu build(@Nullable Mark mark, Cell cell, int px, int py) {
     var name = mark == null ? null : mark.element();
     var groups = new ArrayList<List<JMenuItem>>();
     if (name != null) groups.add(List.of(item("Select " + name, () -> view.choose(name))));
@@ -52,7 +53,7 @@ final class SchematicMenu {
   }
 
   // Frames the element, and switches between Top and Side through this cell.
-  private List<JMenuItem> goToItems(String name, Cell cell) {
+  private List<JMenuItem> goToItems(@Nullable String name, Cell cell) {
     var items = new ArrayList<JMenuItem>();
     if (name != null)
       items.add(
@@ -87,7 +88,7 @@ final class SchematicMenu {
 
   // The position is copied as a design file writes one, so it pastes into a box or a point as it
   // is. The item is the cell that was clicked, where the action's key copies the one pointed at.
-  private List<JMenuItem> copyItems(String name, Cell cell) {
+  private List<JMenuItem> copyItems(@Nullable String name, Cell cell) {
     var position = "[" + cell.x() + ", " + cell.y() + ", " + cell.z() + "]";
     var copyPosition =
         item(Actions.get("view.copy-position").name() + " " + position, () -> copy(position));

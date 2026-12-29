@@ -19,6 +19,7 @@ import org.assemblyengine.studio.schematic.SchematicView.Mark;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Draws the schematic: the grid and its labels, one mark per run, then the selection, the conflict
 /// ring and the hover outline on top.
@@ -39,8 +40,8 @@ final class SchematicPainter {
       Map<String, List<Run>> cells,
       boolean layerBelow,
       boolean dimmed,
-      String selected,
-      Mark hover) {}
+      @Nullable String selected,
+      @Nullable Mark hover) {}
 
   /// What one paint left on the view.
   ///
@@ -646,7 +647,7 @@ final class SchematicPainter {
     }
   }
 
-  private void hover(Graphics2D g, Mark hover) {
+  private void hover(Graphics2D g, @Nullable Mark hover) {
     if (hover == null) {
       return;
     }
