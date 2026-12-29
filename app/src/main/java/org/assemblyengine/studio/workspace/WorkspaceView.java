@@ -2158,6 +2158,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     files.stopWatching();
   }
 
+  /// Gives the site watcher a notice of `paths`, which a test sends late. False while the watch is
+  /// still being registered.
+  boolean siteNoticeForTest(List<Path> paths) {
+    return files.noticeForTest(paths);
+  }
+
   /// Hears each batch the site watcher reports, its paths or null when they are not known.
   void onSiteFilesForTest(Consumer<List<Path>> listener) {
     siteFilesHeard = listener;

@@ -55,6 +55,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// Solving everything out of date in a window on a local site: the run's proposals open as one
 /// Review, and Accept or Reject decides them all together. The command's output is the Engine's,
@@ -223,6 +225,127 @@ class SolveSetWorkspaceTest {
     Files.writeString(site.resolve(file), "# somebody else's\n");
     SwingUtilities.invokeAndWait(() -> view.proposals().designFileChanged(System.nanoTime()));
     assertFalse(statusText().contains("Solve accepted."), statusText());
+  }
+
+  // The watch service of some systems polls, so the notice of a save can come after a set opened.
+  @ParameterizedTest
+  @ValueSource(strings = {"data/kits/spare.aekit", "extra.ae"})
+  void aLateNoticeOfStudiosOwnSaveLeavesTheSetToAccept(String name) throws Exception {
+    var file = designInTab(name);
+    saveTyped(file, "# saved\n");
+    closeTab(file);
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    assertEquals(null, reason("proposal.accept"), "the set opens to be accepted");
+
+    notice(file);
+
+    assertEquals(null, reason("proposal.accept"));
+  }
+
+  @Test
+  void aLateNoticeOfAFileStudioWroteAndReportedLeavesTheSetToAccept() throws Exception {
+    var file = site.resolve("extra.ae");
+    Files.writeString(file, "# written\n");
+    model.lsp().filesWritten(List.of(file));
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+
+    notice(file);
+
+    assertEquals(null, reason("proposal.accept"));
+  }
+
+  @Test
+  void aLateNoticeOfAFileAnotherProgramWroteAsksForANewSolve() throws Exception {
+    var file = site.resolve("extra.ae");
+    Files.writeString(file, "# before\n");
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    Files.writeString(file, "# somebody else's\n");
+
+    notice(file);
+
+    assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));
+  }
+
+  // One notice stands for Studio's save and for what another program did to the file after it.
+  @ParameterizedTest
+  @ValueSource(strings = {"changed", "removed", "put back", "put back with its old time"})
+  void anOutsideChangeInOneNoticeWithStudiosSaveAsksForANewSolve(String change) throws Exception {
+    var file = designInTab("extra.ae");
+    saveTyped(file, "# saved\n");
+    closeTab(file);
+    var saved = Files.readString(file);
+    var time = Files.getLastModifiedTime(file);
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+
+    if (change.equals("removed")) Files.delete(file);
+    else Files.writeString(file, "# somebody else's\n");
+    if (change.startsWith("put back")) Files.writeString(file, saved);
+    if (change.endsWith("old time")) Files.setLastModifiedTime(file, time);
+    notice(file);
+
+    assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));
+  }
+
+  @Test
+  void anOutsideChangeInOneNoticeWithAnotherFilesSaveAsksForANewSolve() throws Exception {
+    var other = site.resolve("other.ae");
+    Files.writeString(other, "# before\n");
+    var file = designInTab("extra.ae");
+    saveTyped(file, "# saved\n");
+    closeTab(file);
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    Files.writeString(other, "# somebody else's\n");
+
+    notice(other, file);
+
+    assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));
+  }
+
+  @Test
+  void aLateNoticeOfAFileStudioWroteAfterTheSolveStartedAsksForANewSolve() throws Exception {
+    var file = site.resolve("extra.ae");
+    Files.writeString(file, "# before\n");
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    Files.writeString(file, "# written since\n");
+    model.lsp().filesWritten(List.of(file));
+
+    notice(file);
+
+    assertEquals(ReviewTestHooks.SET_CHANGED, reason("proposal.accept"));
+  }
+
+  /// Makes `name` in the site and opens it in a tab.
+  private Path designInTab(String name) throws Exception {
+    var relative = Path.of(name);
+    var file = site.resolve(relative);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "# before\n");
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(relative));
+    until(
+        "open " + name,
+        () ->
+            ui(() ->
+                relative.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
+    return file;
+  }
+
+  private void saveTyped(Path file, String text) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().setText(text));
+    runWhenAvailable("file.save");
+    until("save " + file, () -> text.equals(Files.readString(file)) && settled());
+    until("leave nothing unsaved", () -> ui(() -> !view.editorPanel().dirty()));
+  }
+
+  private void closeTab(Path file) throws Exception {
+    var relative = site.relativize(file);
+    runWhenAvailable("file.close-tab");
+    until("close " + relative, () -> ui(() -> !relative.equals(view.editorPanel().currentFile())));
+  }
+
+  /// Sends the watcher a notice of `files` now, which is after the set opened.
+  private void notice(Path... files) throws Exception {
+    until("watch the site", () -> ui(() -> view.siteNoticeForTest(List.of(files))));
+    SwingUtilities.invokeAndWait(() -> {});
   }
 
   // Plant: the step of a set takes the open file's saved text before the tab has read the write.

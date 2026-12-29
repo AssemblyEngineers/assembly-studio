@@ -2,8 +2,10 @@ package org.assemblyengine.studio.workspace.command;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.OptionalLong;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.lsp.SiteWatcher;
@@ -107,6 +109,8 @@ public final class ArtifactWatcher implements AutoCloseable {
     };
   }
 
+  private final Path root;
+  private final Function<Path, OptionalLong> writtenAt;
   private final SiteWatcher watcher;
   private final Batches batches;
   private final CopyOnWriteArrayList<Consumer<java.util.List<Path>>> listeners =
@@ -118,7 +122,12 @@ public final class ArtifactWatcher implements AutoCloseable {
   private Consumer<java.util.List<Path>> inputsObserved = paths -> {};
   private volatile boolean closed;
 
-  public ArtifactWatcher(Path root, Consumer<Exception> failure) throws IOException {
+  /// @param writtenAt when Studio wrote a file that still is as it left it
+  public ArtifactWatcher(
+      Path root, Function<Path, OptionalLong> writtenAt, Consumer<Exception> failure)
+      throws IOException {
+    this.root = root;
+    this.writtenAt = writtenAt;
     batches =
         new Batches(
             System::nanoTime,
@@ -135,20 +144,12 @@ public final class ArtifactWatcher implements AutoCloseable {
                 refresh();
                 return;
               }
-              long observed = System.nanoTime();
-              var paths =
+              seen(
                   changes.stream()
                       .map(change -> Path.of(java.net.URI.create((String) change.get("uri"))))
-                      .toList();
-              boolean design =
-                  paths.stream()
-                      .anyMatch(path -> {
-                        if (!path.startsWith(root)) return false;
-                        return designFile(root.relativize(path));
-                      });
-              reportFiles(paths, design, observed);
+                      .toList());
             },
-            () -> reportFiles(java.util.List.of(), false, 0),
+            () -> reportFiles(java.util.List.of(), OptionalLong.empty()),
             exception ->
                 SwingUtilities.invokeLater(() -> {
                   if (!closed) failure.accept(exception);
@@ -178,11 +179,24 @@ public final class ArtifactWatcher implements AutoCloseable {
     inputsObserved = listener;
   }
 
-  private void reportFiles(java.util.List<Path> paths, boolean design, long observed) {
+  /// What the watch thread does with a notice. A test calls it for one that comes late.
+  void seen(java.util.List<Path> paths) {
+    long observed = System.nanoTime();
+    // A notice can come long after its write. A file Studio wrote and nothing has touched since
+    // changed no later than that write. The latest change among the design files counts.
+    var changed =
+        paths.stream()
+            .filter(path -> path.startsWith(root) && designFile(root.relativize(path)))
+            .mapToLong(path -> writtenAt.apply(path).orElse(observed))
+            .reduce((first, second) -> first - second >= 0 ? first : second);
+    reportFiles(paths, changed);
+  }
+
+  private void reportFiles(java.util.List<Path> paths, OptionalLong changed) {
     SwingUtilities.invokeLater(() -> {
       if (closed) return;
       inputsObserved.accept(paths.isEmpty() ? null : paths);
-      if (design) designListeners.forEach(listener -> listener.accept(observed));
+      changed.ifPresent(at -> designListeners.forEach(listener -> listener.accept(at)));
       batches.changed(paths);
     });
   }

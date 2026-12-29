@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.OptionalLong;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -27,7 +28,7 @@ class ArtifactWatcherTest {
     var changes = new LinkedBlockingQueue<Boolean>();
     var failures = new LinkedBlockingQueue<Exception>();
     try (var session = new LanguageServerSession();
-        var watcher = new ArtifactWatcher(site, failures::add)) {
+        var watcher = new ArtifactWatcher(site, path -> OptionalLong.empty(), failures::add)) {
       assertFalse(session.connected());
       watcher.onChange(paths -> changes.add(SwingUtilities.isEventDispatchThread()));
       assertEquals(Boolean.TRUE, changes.poll(5, TimeUnit.SECONDS));
@@ -47,7 +48,7 @@ class ArtifactWatcherTest {
   void completionRequestsAreDebouncedAndSubscriptionsCanBeReleased() throws Exception {
     var calls = new AtomicInteger();
     var ready = new CountDownLatch(1);
-    var watcher = new ArtifactWatcher(site, ignored -> {});
+    var watcher = new ArtifactWatcher(site, path -> OptionalLong.empty(), ignored -> {});
     try {
       var unsubscribe =
           watcher.onChange(paths -> {
@@ -85,7 +86,7 @@ class ArtifactWatcherTest {
     for (var directory : java.util.List.of(".ae/scene/tiles", ".ae/jobs", ".ae/studio"))
       Files.createDirectories(site.resolve(directory));
     var changes = new LinkedBlockingQueue<Boolean>();
-    try (var watcher = new ArtifactWatcher(site, ignored -> {})) {
+    try (var watcher = new ArtifactWatcher(site, path -> OptionalLong.empty(), ignored -> {})) {
       watcher.onChange(paths -> changes.add(true));
       assertEquals(Boolean.TRUE, changes.poll(5, TimeUnit.SECONDS));
       Files.writeString(site.resolve(".ae/scene/tiles/new.json"), "{}");
@@ -98,7 +99,7 @@ class ArtifactWatcherTest {
   @Test
   void aBatchNamesTheFilesThatChangedAndARefreshNamesNone() throws Exception {
     var batches = new LinkedBlockingQueue<java.util.Optional<java.util.List<Path>>>();
-    try (var watcher = new ArtifactWatcher(site, ignored -> {})) {
+    try (var watcher = new ArtifactWatcher(site, path -> OptionalLong.empty(), ignored -> {})) {
       watcher.onChange(paths -> batches.add(java.util.Optional.ofNullable(paths)));
       // Subscribing asks for a refresh, which knows of no path.
       assertEquals(java.util.Optional.empty(), batches.poll(5, TimeUnit.SECONDS));
@@ -200,7 +201,7 @@ class ArtifactWatcherTest {
   @Test
   void aChangeTheWatcherCannotNameIsToldAsUnknown() throws Exception {
     var batches = new LinkedBlockingQueue<java.util.Optional<java.util.List<Path>>>();
-    try (var watcher = new ArtifactWatcher(site, ignored -> {})) {
+    try (var watcher = new ArtifactWatcher(site, path -> OptionalLong.empty(), ignored -> {})) {
       watcher.onChange(paths -> batches.add(java.util.Optional.ofNullable(paths)));
       assertEquals(java.util.Optional.empty(), batches.poll(5, TimeUnit.SECONDS));
       // A wrong spelling of the reserved data folder is such a change: the watcher names no path

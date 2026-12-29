@@ -67,6 +67,8 @@ final class ScriptedSolveEngine {
         elif method in ('textDocument/didOpen', 'textDocument/didChange'):
           d = p['textDocument']
           docs[d['uri'].rsplit('/', 1)[1]] = d['version']
+        elif method == 'textDocument/didClose':
+          docs.pop(p['textDocument']['uri'].rsplit('/', 1)[1], None)
         elif method == 'ae/setContext':
           r = dict(generation=1, snapshot=None, registry=None)
         elif method == 'ae/elements':

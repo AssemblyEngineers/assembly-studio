@@ -32,11 +32,14 @@ public final class SiteFileMonitor implements AutoCloseable {
       Consumer<List<Path>> pathsChanged,
       Consumer<Exception> failed) {
     if (stopped || site.isDemo()) return;
+    var writes = site.lsp().savedDocumentWrites();
     Thread.ofVirtual()
         .name("open-artifact-watcher")
         .start(() -> {
           try {
-            var opened = new ArtifactWatcher(site.root(), failure -> watchFailed(failure, failed));
+            var opened =
+                new ArtifactWatcher(
+                    site.root(), writes::writtenAt, failure -> watchFailed(failure, failed));
             SwingUtilities.invokeLater(() -> {
               // Opening a native watcher can finish after the window has closed.
               if (stopped) {
@@ -64,6 +67,14 @@ public final class SiteFileMonitor implements AutoCloseable {
     stopped = true;
     if (watcher != null) watcher.close();
     watcher = null;
+  }
+
+  /// Gives the watcher a notice of `files`, as its watch thread would. False while there is no
+  /// watcher yet.
+  public boolean noticeForTest(List<Path> files) {
+    if (watcher == null) return false;
+    watcher.seen(files);
+    return true;
   }
 
   public void commandFinished(Runnable refreshWithoutWatcher) {
