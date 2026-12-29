@@ -13,13 +13,17 @@ import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JPopupMenu;
 import javax.swing.JSlider;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
@@ -58,6 +62,80 @@ class SlicePaneControlsTest {
 
       public void onChange(Runnable listener) {}
     };
+  }
+
+  /// A design with blocks to place in the slice and held cells somewhere else.
+  private static SliceSource placingOnlyHere() {
+    return new SliceSource() {
+      public Slice slice(Plane plane, int at, int limit) {
+        var run = new CellRun(0, 8, 3, 4, CellRun.Kind.WRITE, List.of("floor"), "stone");
+        return new Slice(List.of(run), false);
+      }
+
+      public Set<CellRun.Kind> kinds() {
+        return Set.of(CellRun.Kind.WRITE, CellRun.Kind.HELD);
+      }
+
+      public Optional<Extent> extent() {
+        return Optional.of(new Extent(0, 8, 3, 12, 9, 3));
+      }
+
+      public int nearest(Plane plane, int middle) {
+        return plane == Plane.LAYER ? 8 : 3;
+      }
+
+      public void onChange(Runnable listener) {}
+    };
+  }
+
+  /// The role items of the menu Top opens. The view's package keeps the menu to itself.
+  private static List<String> roleItems(SlicePane pane) {
+    try {
+      var menuAt = SchematicView.class.getDeclaredMethod("menuAt", int.class, int.class);
+      menuAt.setAccessible(true);
+      var menu = (JPopupMenu) menuAt.invoke(pane.view(), 60, 40);
+      return Arrays.stream(menu.getComponents())
+          .filter(JCheckBoxMenuItem.class::isInstance)
+          .map(item -> ((JCheckBoxMenuItem) item).getText())
+          .toList();
+    } catch (ReflectiveOperationException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  @Test
+  void theMenuListsTheRolesOfTheDesignNotOnlyOfTheSlice() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new SlicePane(ignored -> {}, ignored -> {});
+      try {
+        pane.useSource(placingOnlyHere());
+        pane.enter(Mode.PLAN, 8, 3);
+        assertEquals(
+            List.of(
+                "Show blocks to place", "Show cells the engine left alone (none in this layer)"),
+            roleItems(pane));
+        assertEquals("Cells the engine left alone", box(pane, "previewRole.held").getText());
+
+        var lost = new CellRun(1, 9, 3, 2, CellRun.Kind.TAKEN, List.of("floor"), "stone");
+        pane.useTaken(List.of(lost), false);
+        assertTrue(
+            roleItems(pane).contains("Show cells lost to a later element (none in this layer)"),
+            roleItems(pane).toString());
+
+        pane.showConflict("floor", List.of(new Run(20, 3, 0, 2, "conflict", "stone")));
+        pane.enter(Mode.PLAN, 8, 3);
+        assertTrue(
+            roleItems(pane).contains("Show cells in conflict (none in this layer)"),
+            roleItems(pane).toString());
+
+        // A plan's cells are all held by the view, so the design behind it adds no role.
+        pane.showPlan(List.of());
+        assertEquals(List.of(), roleItems(pane));
+      } finally {
+        pane.close();
+      }
+    });
   }
 
   @Test
@@ -190,8 +268,10 @@ class SlicePaneControlsTest {
         pane.showPlan(List.of());
         pane.enter(Mode.PLAN, 0, 0);
         var adopt = box(pane, "previewRole.adopt");
-        assertEquals("Adopted", adopt.getText());
-        assertEquals("Show adopted", adopt.getAccessibleContext().getAccessibleName());
+        assertEquals("Blocks taken over from the world", adopt.getText());
+        assertEquals(
+            "Show blocks taken over from the world",
+            adopt.getAccessibleContext().getAccessibleName());
         assertTrue(adopt.getToolTipText().contains("keeps the existing block"));
       } finally {
         pane.close();

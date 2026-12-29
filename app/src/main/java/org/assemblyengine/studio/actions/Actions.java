@@ -4,6 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import javax.swing.KeyStroke;
+import org.assemblyengine.studio.ui.CellRoleWords;
 
 /// Every command Studio offers, by action id.
 ///
@@ -448,16 +449,13 @@ public final class Actions {
         "scene.toggle-findings", "Show or hide finding markers", "alt meta 4", "ctrl alt 4");
     addKeyedLocal("scene.show-finding", "Go to finding in 3D", "alt meta 5", "ctrl alt 5");
     addLocal("slice.toggle-world", "Show or hide world in Top and Side");
-    addLocal("slice.toggle-write", "Show or hide cells to write in Top and Side");
-    addLocal("slice.toggle-clear", "Show or hide cells to clear in Top and Side");
-    addLocal("slice.toggle-adopt", "Show or hide adopted cells in Top and Side");
-    addLocal("slice.toggle-held", "Show or hide held cells in Top and Side");
+    addLocal("slice.toggle-write", showCells(CellRoleWords.WRITE), "writes");
+    addLocal("slice.toggle-clear", showCells(CellRoleWords.CLEAR), "clears");
+    addLocal("slice.toggle-adopt", showCells(CellRoleWords.ADOPT), "adopted");
+    addLocal("slice.toggle-held", showCells(CellRoleWords.HELD), "held");
     addKeyedLocal(
-        "slice.toggle-taken",
-        "Show or hide cells lost to a later element in Top and Side",
-        "alt meta A",
-        "ctrl alt A");
-    addLocal("slice.toggle-conflict", "Show or hide conflicts in Top and Side");
+        "slice.toggle-taken", showCells(CellRoleWords.TAKEN), "alt meta A", "ctrl alt A", "taken");
+    addLocal("slice.toggle-conflict", showCells(CellRoleWords.CONFLICT), "conflicts");
     addLocal("slice.toggle-below", "Show or hide layer below in Top");
     addLocal("slice.reset-filters", "Reset Top and Side filters");
     addKeyedLocal("scene.mode-render", "Render", "alt meta I", "ctrl alt I");
@@ -708,6 +706,10 @@ public final class Actions {
 
   public static String designUndoHint() {
     return StudioAction.MAC ? "Undo with Command Z." : "Undo with Ctrl Z.";
+  }
+
+  private static String showCells(String role) {
+    return "Show or hide " + CellRoleWords.inSentence(role) + " in Top and Side";
   }
 
   /// Registers an action with no keystroke that runs no `ae` command.

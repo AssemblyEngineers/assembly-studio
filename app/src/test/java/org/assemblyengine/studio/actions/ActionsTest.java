@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.LinkedHashMap;
+import org.assemblyengine.studio.schematic.SchematicView;
 import org.junit.jupiter.api.Test;
 
 class ActionsTest {
@@ -274,6 +275,18 @@ class ActionsTest {
                   other -> action.mac().equals(other.mac()) || action.other().equals(other.other()))
               .count();
       assertEquals(1, sharing, id + " shares its keystroke");
+    }
+  }
+
+  @Test
+  void thePaletteNamesEachRoleInTheWordsOfTheViewControls() {
+    assertEquals(
+        "Show or hide blocks taken over from the world in Top and Side",
+        Actions.get("slice.toggle-adopt").name());
+    for (var role : SchematicView.Role.values()) {
+      assertEquals(
+          "Show or hide " + role.inSentence() + " in Top and Side",
+          Actions.get("slice.toggle-" + role.label()).name());
     }
   }
 }

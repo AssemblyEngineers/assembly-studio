@@ -8,6 +8,7 @@ import java.awt.event.ActionEvent;
 import java.awt.geom.AffineTransform;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -18,6 +19,8 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
 import javax.swing.AbstractAction;
@@ -34,6 +37,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.ui.CellRoleWords;
 
 /// The schematic: the site's cells, one slice at a time.
 ///
@@ -260,14 +264,18 @@ public final class SchematicView extends JComponent {
       return name().toLowerCase(Locale.ROOT);
     }
 
+    public String inSentence() {
+      return CellRoleWords.inSentence(displayName());
+    }
+
     public String displayName() {
       return switch (this) {
-        case WRITE -> "Writes";
-        case CLEAR -> "Clears";
-        case ADOPT -> "Adopted";
-        case HELD -> "Held";
-        case TAKEN -> "Taken";
-        case CONFLICT -> "Conflicts";
+        case WRITE -> CellRoleWords.WRITE;
+        case CLEAR -> CellRoleWords.CLEAR;
+        case ADOPT -> CellRoleWords.ADOPT;
+        case HELD -> CellRoleWords.HELD;
+        case TAKEN -> CellRoleWords.TAKEN;
+        case CONFLICT -> CellRoleWords.CONFLICT;
       };
     }
 
@@ -285,8 +293,8 @@ public final class SchematicView extends JComponent {
     }
   }
 
-  private Function<Role, String> roleActionName =
-      role -> role.displayName().toLowerCase(Locale.ROOT);
+  private Function<Role, String> roleActionName = Role::inSentence;
+  private Supplier<Set<Role>> rolesBeyondSlice = Set::of;
 
   public void onRoleActionName(Function<Role, String> names) {
     roleActionName = Objects.requireNonNull(names);
@@ -294,6 +302,31 @@ public final class SchematicView extends JComponent {
 
   String roleActionName(Role role) {
     return roleActionName.apply(role);
+  }
+
+  /// Names the roles the design has outside the layer and section this view holds.
+  public void onRolesBeyondSlice(Supplier<Set<Role>> roles) {
+    rolesBeyondSlice = Objects.requireNonNull(roles);
+  }
+
+  // The roles the design has cells of, in the order the enum lists them.
+  Set<Role> designRoles() {
+    var roles = heldRoles(run -> true);
+    roles.addAll(rolesBeyondSlice.get());
+    return roles;
+  }
+
+  // The roles with a cell in the current layer or section, hidden ones among them.
+  Set<Role> sliceRoles() {
+    return heldRoles(viewport::inSlice);
+  }
+
+  private EnumSet<Role> heldRoles(Predicate<Run> where) {
+    var roles = EnumSet.noneOf(Role.class);
+    for (var runs : cells.values())
+      for (var run : runs) if (where.test(run)) roles.add(Role.of(run));
+    for (var conflict : conflicts) if (where.test(conflict.run())) roles.add(Role.CONFLICT);
+    return roles;
   }
 
   /// A run as drawn: its element and role, which conflict marks add to the server's.

@@ -5,6 +5,7 @@ import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.util.ArrayList;
 import java.util.List;
+import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import org.assemblyengine.studio.actions.Actions;
@@ -38,7 +39,7 @@ final class SchematicMenu {
     if (name != null) groups.add(List.of(item("Select " + name, () -> view.choose(name))));
     groups.add(goToItems(name, cell));
     groups.add(zoomItems(px, py));
-    groups.add(roleItems(mark));
+    groups.add(roleItems());
     groups.add(copyItems(name, cell));
 
     var menu = new JPopupMenu();
@@ -74,14 +75,11 @@ final class SchematicMenu {
         zoomItem("view.zoom-reset", view::fit));
   }
 
-  // Hides the clicked run's role, and offers back any role the view hides.
-  private List<JMenuItem> roleItems(Mark mark) {
-    var items = new ArrayList<JMenuItem>();
-    if (mark != null) items.add(roleItem(mark.role(), false));
-    for (var role : Role.values()) {
-      if (!view.isShown(role)) items.add(roleItem(role, true));
-    }
-    return items;
+  // One checked item for each role the design has cells of, whatever the slice or the pointer, so
+  // that the click which hides a role leaves the way back in the same place.
+  private List<JMenuItem> roleItems() {
+    var here = view.sliceRoles();
+    return view.designRoles().stream().map(role -> roleItem(role, here.contains(role))).toList();
   }
 
   // The position is copied as a design file writes one, so it pastes into a box or a point as it
@@ -94,11 +92,13 @@ final class SchematicMenu {
     return List.of(item(Actions.get("element.copy-name").name(), () -> copy(name)), copyPosition);
   }
 
-  private JMenuItem roleItem(Role role, boolean show) {
-    var item =
-        item(
-            (show ? "Show " : "Hide ") + view.roleActionName(role),
-            () -> view.setShown(role, show));
+  private JMenuItem roleItem(Role role, boolean here) {
+    var text = "Show " + view.roleActionName(role);
+    // Without this, checking a role the slice lacks would look as if it had failed.
+    if (!here)
+      text += view.mode() == Mode.PLAN ? " (none in this layer)" : " (none in this section)";
+    var item = new JCheckBoxMenuItem(text, view.isShown(role));
+    item.addActionListener(e -> view.setShown(role, item.isSelected()));
     item.putClientProperty("studio.actionId", "slice.toggle-" + role.label());
     return item;
   }

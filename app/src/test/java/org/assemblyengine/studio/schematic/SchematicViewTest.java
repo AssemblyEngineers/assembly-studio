@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.KeyStroke;
@@ -789,6 +790,36 @@ class SchematicViewTest {
     return null;
   }
 
+  private static List<JCheckBoxMenuItem> roleChecks(JPopupMenu menu) {
+    var out = new ArrayList<JCheckBoxMenuItem>();
+    for (var c : menu.getComponents()) {
+      if (c instanceof JCheckBoxMenuItem item) out.add(item);
+    }
+    return out;
+  }
+
+  private static List<String> texts(List<JCheckBoxMenuItem> items) {
+    return items.stream().map(JMenuItem::getText).toList();
+  }
+
+  private static List<Boolean> checks(List<JCheckBoxMenuItem> items) {
+    return items.stream().map(JMenuItem::isSelected).toList();
+  }
+
+  /// Top at Y 64 holding only the runs given, with adopted and held cells hidden as the window
+  /// opens it.
+  private static SchematicView sliceView(Run... runs) {
+    StudioTheme.install(Theme.DARK);
+    var view = new SchematicView();
+    view.setSize(600, 400);
+    view.setShown(Role.ADOPT, false);
+    view.setShown(Role.HELD, false);
+    view.setSlice(new Box(0, 64, 0, 15, 65, 15), Map.of("floor", List.of(runs)), null);
+    view.setMode(SchematicView.Mode.PLAN);
+    view.setLayerY(64);
+    return view;
+  }
+
   private static List<String> labels(JPopupMenu menu) {
     var out = new ArrayList<String>();
     for (var c : menu.getComponents()) {
@@ -892,7 +923,7 @@ class SchematicViewTest {
       // Select tells the window as a click does, so a second item that only highlights is gone.
       assertTrue(labels.stream().noneMatch(l -> l.startsWith("Go to")), labels.toString());
       assertTrue(labels.contains("Frame platform_deck"), labels.toString());
-      assertTrue(labels.contains("Hide writes"), labels.toString());
+      assertTrue(labels.contains("Show blocks to place"), labels.toString());
       assertTrue(labels.stream().anyMatch(l -> l.startsWith("Side at Z ")), labels.toString());
     });
   }
@@ -912,7 +943,7 @@ class SchematicViewTest {
       assertEquals("Frame platform_deck", groups.get(1).get(0));
       assertTrue(groups.get(1).get(1).startsWith("Side at Z "), groups.toString());
       assertEquals(List.of("Zoom in", "Zoom out", "Fit to site"), groups.get(2));
-      assertTrue(groups.get(3).getFirst().startsWith("Hide "), groups.toString());
+      assertTrue(groups.get(3).getFirst().startsWith("Show "), groups.toString());
       var copies = groups.getLast();
       assertEquals("Copy element name", copies.get(0));
       assertTrue(copies.get(1).startsWith("Copy position ["), groups.toString());
@@ -1059,5 +1090,79 @@ class SchematicViewTest {
   @Test
   void pointerOffTheCanvasReportsNothing() throws Exception {
     SwingUtilities.invokeAndWait(() -> assertNull(pointAt(view(), 10, 10)));
+  }
+
+  @Test
+  void aDesignWithoutAdoptedOrHeldCellsIsOfferedNeither() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view =
+          sliceView(new Run(64, 0, 0, 4, "clear", "air"), new Run(64, 1, 0, 4, "write", "stone"));
+      var wanted = List.of("Show blocks to place", "Show blocks to clear");
+      assertEquals(wanted, texts(roleChecks(view.menuAt(60, 40))));
+      var run = findRun(view, "floor");
+      assertNotNull(run, "no point over floor");
+      assertEquals(wanted, texts(roleChecks(view.menuAt(run[0], run[1]))));
+    });
+  }
+
+  @Test
+  void adoptedAndHeldCellsKeepOneCheckedPlaceInTheMenu() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view =
+          sliceView(
+              new Run(64, 0, 0, 4, "held", "stone"),
+              new Run(64, 1, 0, 4, "adopt", "stone"),
+              new Run(64, 2, 0, 4, "write", "stone"));
+      var wanted =
+          List.of(
+              "Show blocks to place",
+              "Show blocks taken over from the world",
+              "Show cells the engine left alone");
+      var items = roleChecks(view.menuAt(60, 40));
+      assertEquals(wanted, texts(items));
+      assertEquals(List.of(true, false, false), checks(items));
+
+      items.get(1).doClick(0);
+      assertTrue(view.visible().stream().anyMatch(m -> m.role() == Role.ADOPT));
+      items = roleChecks(view.menuAt(60, 40));
+      assertEquals(wanted, texts(items));
+      assertEquals(List.of(true, true, false), checks(items));
+
+      items.get(1).doClick(0);
+      assertTrue(view.visible().stream().noneMatch(m -> m.role() == Role.ADOPT));
+      items = roleChecks(view.menuAt(60, 40));
+      assertEquals(wanted, texts(items));
+      assertEquals(List.of(true, false, false), checks(items));
+    });
+  }
+
+  @Test
+  void aRoleWithNothingInTheSliceStaysAndSaysSo() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view =
+          sliceView(new Run(64, 0, 0, 4, "write", "stone"), new Run(65, 0, 0, 4, "held", "stone"));
+      var items = roleChecks(view.menuAt(60, 40));
+      assertEquals(
+          List.of("Show blocks to place", "Show cells the engine left alone (none in this layer)"),
+          texts(items));
+      assertTrue(items.get(1).isEnabled());
+
+      view.onRolesBeyondSlice(() -> Set.of(Role.CLEAR));
+      assertEquals(
+          List.of(
+              "Show blocks to place",
+              "Show blocks to clear (none in this layer)",
+              "Show cells the engine left alone (none in this layer)"),
+          texts(roleChecks(view.menuAt(60, 40))));
+
+      view.setMode(SchematicView.Mode.ELEVATION);
+      view.setSectionZ(0);
+      assertEquals(
+          List.of(
+              "Show blocks to place",
+              "Show blocks to clear (none in this section)",
+              "Show cells the engine left alone"),
+          texts(roleChecks(view.menuAt(60, 40))));
+    });
   }
 }

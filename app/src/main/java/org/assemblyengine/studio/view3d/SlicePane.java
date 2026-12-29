@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -288,6 +289,7 @@ final class SlicePane extends StudioPanel {
     outlinesBox.setVisible(false);
     addFilter(choices, outlinesBox);
     view.onRoleActionName(this::roleActionName);
+    view.onRolesBeyondSlice(this::rolesBeyondSlice);
     for (var role : Role.values()) {
       if (role == Role.CONFLICT) addFilter(choices, new JSeparator());
       String label = roleName(role);
@@ -1139,6 +1141,17 @@ final class SlicePane extends StudioPanel {
     repaint();
   }
 
+  // What the design has outside the layer or section on show. A plan's cells are all held by the
+  // view, so the design behind it adds none.
+  private Set<Role> rolesBeyondSlice() {
+    var roles = EnumSet.noneOf(Role.class);
+    if (planShowing) return roles;
+    if (source != null) for (var kind : source.kinds()) roles.add(Role.valueOf(kind.name()));
+    if (!takenRuns.isEmpty()) roles.add(Role.TAKEN);
+    if (conflict != null) roles.add(Role.CONFLICT);
+    return roles;
+  }
+
   private String roleName(Role role) {
     var contributed = contributedName(role);
     return contributed == null ? role.displayName() : contributed;
@@ -1151,7 +1164,7 @@ final class SlicePane extends StudioPanel {
 
   private String roleActionName(Role role) {
     var contributed = contributedName(role);
-    return contributed == null ? role.displayName().toLowerCase(Locale.ROOT) : contributed;
+    return contributed == null ? role.inSentence() : contributed;
   }
 
   private static Viewport.CellRole cellRole(Role role) {
