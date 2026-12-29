@@ -567,11 +567,14 @@ public final class DrawingPrompt extends StudioPanel {
     };
   }
 
+  private @Nullable String unavailable(@Nullable String action) {
+    return action == null || refusal == null ? null : refusal.apply(action);
+  }
+
   private void noticeControls(ToolSession session, ToolSession.@Nullable Notice notice) {
     String action = notice == null ? null : notice.actionId();
     String label = noticeLabel(notice);
-    String reason =
-        label == null || action == null || refusal == null ? null : refusal.apply(action);
+    String reason = label == null ? null : unavailable(action);
     nextStep.setVisible(label != null && reason == null);
     if (nextStep.isVisible()) {
       nextStep.setActionCommand(action);
@@ -579,9 +582,7 @@ public final class DrawingPrompt extends StudioPanel {
       nextStep.setText(label);
     }
     details.setVisible(
-        notice != null
-            && notice.details() != null
-            && (refusal == null || refusal.apply("tools.notice-details") == null));
+        notice != null && notice.details() != null && unavailable("tools.notice-details") == null);
     dismiss.setVisible(session.canDismissError() || session.hasRedrawHeightOffer());
     // A hidden control keeps its last label; only the ones that show belong in the tree, so a
     // finished job's "Cancel tool job" is not announced beside the prompt's own Cancel.
