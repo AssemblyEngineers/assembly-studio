@@ -56,6 +56,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.jspecify.annotations.Nullable;
 
 /// Owns one module's contributions, subscriptions and background work for one site.
 public final class ModuleContext implements StudioContext {
@@ -91,22 +92,22 @@ public final class ModuleContext implements StudioContext {
   private final Set<String> ids = new LinkedHashSet<>();
   private final Set<OwnedRegistration> owned = new LinkedHashSet<>();
   private final Path siteRoot;
-  private Path resolvedRoot;
+  private @Nullable Path resolvedRoot;
   private final ExecutorService executor;
-  private Workspace.Selection selectionSource;
-  private Workspace.Camera cameraSource;
-  private Consumer<Notice> reportFailure;
+  private Workspace.@Nullable Selection selectionSource;
+  private Workspace.@Nullable Camera cameraSource;
+  private @Nullable Consumer<Notice> reportFailure;
   private final String componentId;
   private final ExtensionControls controls;
-  private volatile Services services;
+  private volatile @Nullable Services services;
   private final List<Runnable> contributionListeners = new ArrayList<>();
   private final List<Runnable> pictureListeners = new ArrayList<>();
   private final List<Runnable> availabilityListeners = new ArrayList<>();
   private final List<Runnable> profileRequests = new ArrayList<>();
   private Optional<Contributions.SolveStatus> solveStatus = Optional.empty();
-  private SolveBinding solveBinding;
+  private @Nullable SolveBinding solveBinding;
   // The question the builder has not finished with, if the module has one.
-  private ModuleQuestion asked;
+  private @Nullable ModuleQuestion asked;
   // Whether a question's refusal is running.
   private boolean refusing;
   private volatile boolean closed;
@@ -116,19 +117,19 @@ public final class ModuleContext implements StudioContext {
         @Override
         public Workspace.Selected current() {
           requireActiveEdt();
-          return selectionSource.current();
+          return selectionSource().current();
         }
 
         @Override
         public Registration listen(Consumer<Workspace.Selected> listener) {
           requireActiveEdt();
-          return follow(listener, selectionSource::listen);
+          return follow(listener, selectionSource()::listen);
         }
 
         @Override
         public Optional<String> dataFile(String element, String member) {
           requireActiveEdt();
-          return selectionSource.dataFile(element, member);
+          return selectionSource().dataFile(element, member);
         }
       };
 
@@ -138,7 +139,7 @@ public final class ModuleContext implements StudioContext {
         public List<Workspace.Finding> current(String element) {
           requireActiveEdt();
           Objects.requireNonNull(element);
-          var server = services.language();
+          var server = services().language();
           var bound = server.elements().stream().filter(e -> element.equals(e.name())).toList();
           if (bound.size() != 1) return List.of();
           var source = bound.getFirst();
@@ -174,7 +175,7 @@ public final class ModuleContext implements StudioContext {
           Objects.requireNonNull(element);
           Objects.requireNonNull(listener);
           return invalidations(
-              () -> listener.accept(current(element)), services.language()::onChange);
+              () -> listener.accept(current(element)), services().language()::onChange);
         }
       };
 
@@ -183,19 +184,19 @@ public final class ModuleContext implements StudioContext {
         @Override
         public Workspace.CameraPlace current() {
           requireActiveEdt();
-          return cameraSource.current();
+          return cameraSource().current();
         }
 
         @Override
         public Registration listen(Consumer<Workspace.CameraPlace> listener) {
           requireActiveEdt();
-          return follow(listener, cameraSource::listen);
+          return follow(listener, cameraSource()::listen);
         }
 
         @Override
         public void requestMove(Workspace.CameraPlace place) {
           requireActiveEdt();
-          cameraSource.requestMove(Objects.requireNonNull(place));
+          cameraSource().requestMove(Objects.requireNonNull(place));
         }
 
         @Override
@@ -203,9 +204,9 @@ public final class ModuleContext implements StudioContext {
           requireActiveEdt();
           Objects.requireNonNull(element);
           var request =
-              cameraSource instanceof AttributedCamera source
+              cameraSource() instanceof AttributedCamera source
                   ? source.seeThrough(element, componentId)
-                  : cameraSource.seeThrough(element);
+                  : cameraSource().seeThrough(element);
           // Owned here, so that unloading the module withdraws it.
           return new CleanupRegistration(request::close);
         }
@@ -247,7 +248,7 @@ public final class ModuleContext implements StudioContext {
   private final Background background =
       new Background() {
         @Override
-        public <T> Registration submit(
+        public <T extends @Nullable Object> Registration submit(
             Callable<T> work, Consumer<T> success, Consumer<Throwable> failure) {
           requireActiveEdt();
           var task =
@@ -346,8 +347,9 @@ public final class ModuleContext implements StudioContext {
         }
 
         private String readEffectiveDesignText(String file, int maxChars) throws IOException {
-          var host = services;
+          var held = services;
           var root = readRoot();
+          var host = Objects.requireNonNull(held);
           var path = relativePath(file);
           if (dataPath(path)) throw new IllegalArgumentException("A design file is required.");
           Path target;
@@ -396,9 +398,11 @@ public final class ModuleContext implements StudioContext {
               },
               folder -> {
                 if (folder == null) {
-                  reportFailure.accept(
-                      new Notice(
-                          "The folder for the earlier solve is no longer in this site.", null));
+                  // A closed context delivers no background result.
+                  Objects.requireNonNull(reportFailure)
+                      .accept(
+                          new Notice(
+                              "The folder for the earlier solve is no longer in this site.", null));
                   return;
                 }
                 try {
@@ -414,15 +418,17 @@ public final class ModuleContext implements StudioContext {
         }
 
         private void reportLegacyFolderFailure(Throwable failure) {
-          reportFailure.accept(
-              new Notice(
-                  "Studio couldn’t open the folder for the earlier solve.",
-                  ExtensionCalls.details(failure)));
+          Objects.requireNonNull(reportFailure)
+              .accept(
+                  new Notice(
+                      "Studio couldn’t open the folder for the earlier solve.",
+                      ExtensionCalls.details(failure)));
         }
 
-        private Path legacyEntry(Path root) {
-          var stores = root.resolve(".ae").resolve("stores");
-          if (!Files.isDirectory(stores.getParent(), LinkOption.NOFOLLOW_LINKS)
+        private @Nullable Path legacyEntry(Path root) {
+          var hidden = root.resolve(".ae");
+          var stores = hidden.resolve("stores");
+          if (!Files.isDirectory(hidden, LinkOption.NOFOLLOW_LINKS)
               || !Files.isDirectory(stores, LinkOption.NOFOLLOW_LINKS)) return null;
           var entry = stores.resolve(componentId);
           return Files.exists(entry, LinkOption.NOFOLLOW_LINKS) ? entry : null;
@@ -432,13 +438,13 @@ public final class ModuleContext implements StudioContext {
         public Registration listenDesignChanges(Runnable listener) {
           requireActiveEdt();
           return invalidations(
-              Objects.requireNonNull(listener), services.language()::onDesignChange);
+              Objects.requireNonNull(listener), services().language()::onDesignChange);
         }
 
         @Override
         public AppliedReceipt appliedReceipt(String element) {
           Objects.requireNonNull(element);
-          var host = services;
+          var host = services();
           try {
             var result = host.appliedReceipt().apply(readRoot(), element);
             requireOpen();
@@ -451,7 +457,7 @@ public final class ModuleContext implements StudioContext {
         @Override
         public boolean openReceipt(String id) {
           requireActiveEdt();
-          return services.openReceipt().test(Objects.requireNonNull(id));
+          return services().openReceipt().test(Objects.requireNonNull(id));
         }
       };
 
@@ -572,7 +578,7 @@ public final class ModuleContext implements StudioContext {
     var open = new ModuleQuestion(componentId, question, () -> whileRefusing(question.refusal()));
     // Queued, so that the module's own selection listeners have run by the time it is asked.
     var selected =
-        selectionSource.listen(ignored -> SwingUtilities.invokeLater(this::recheckQuestion));
+        selectionSource().listen(ignored -> SwingUtilities.invokeLater(this::recheckQuestion));
     var registration =
         new CleanupRegistration(() -> {
           if (asked == open) asked = null;
@@ -585,7 +591,7 @@ public final class ModuleContext implements StudioContext {
       // Asked once `ask` has returned, so that a refusal can read the handle. Queued ahead of the
       // showing, so the dialog opens with the answer.
       SwingUtilities.invokeLater(open::recheck);
-      services.questions().accept(open.dialog());
+      services().questions().accept(open.dialog());
     } catch (RuntimeException | Error failure) {
       registration.close();
       throw failure;
@@ -666,18 +672,18 @@ public final class ModuleContext implements StudioContext {
                 ExtensionCalls.call(
                     componentId,
                     "shape tool availability",
-                    () -> services.shapes().unavailable().apply(tool),
+                    () -> services().shapes().unavailable().apply(tool),
                     () -> Optional.of("Studio couldn’t tell if this tool is available.")),
             () -> {
               requireActiveEdt();
-              if (shapeToolUnavailable(tool).isEmpty()) services.shapes().start().accept(tool);
+              if (shapeToolUnavailable(tool).isEmpty()) services().shapes().start().accept(tool);
             });
     return action(declaration);
   }
 
   private Optional<String> shapeToolUnavailable(Contributions.ShapeTool tool) {
     requireActiveEdt();
-    return Objects.requireNonNull(services.shapes().unavailable().apply(tool));
+    return Objects.requireNonNull(services().shapes().unavailable().apply(tool));
   }
 
   @Override
@@ -686,7 +692,7 @@ public final class ModuleContext implements StudioContext {
     requireHostAction(actionId);
     // Later, so that a dialog the command opens is never inside the module's guarded callback.
     SwingUtilities.invokeLater(() -> {
-      if (!closed) services.hostActions().run(actionId);
+      if (!closed) services().hostActions().run(actionId);
     });
   }
 
@@ -694,7 +700,7 @@ public final class ModuleContext implements StudioContext {
   public Optional<String> hostActionUnavailableReason(String actionId) {
     requireActiveEdt();
     requireHostAction(actionId);
-    return services.hostActions().unavailableReason(actionId);
+    return services().hostActions().unavailableReason(actionId);
   }
 
   private static void requireHostAction(String actionId) {
@@ -708,7 +714,7 @@ public final class ModuleContext implements StudioContext {
     requireKitAction(actionId);
     Objects.requireNonNull(kit);
     SwingUtilities.invokeLater(() -> {
-      if (!closed) services.hostActions().run(actionId, kit);
+      if (!closed) services().hostActions().run(actionId, kit);
     });
   }
 
@@ -717,7 +723,7 @@ public final class ModuleContext implements StudioContext {
     requireActiveEdt();
     requireKitAction(actionId);
     Objects.requireNonNull(kit);
-    return services.hostActions().unavailableReason(actionId, kit);
+    return services().hostActions().unavailableReason(actionId, kit);
   }
 
   private static void requireKitAction(String actionId) {
@@ -760,7 +766,7 @@ public final class ModuleContext implements StudioContext {
               tool.editsDesign(),
               tool.resultLabel());
       var registration =
-          new OwnedTool(tool.id(), Objects.requireNonNull(services.tools().apply(qualified)));
+          new OwnedTool(tool.id(), Objects.requireNonNull(services().tools().apply(qualified)));
       contributionsChanged();
       return registration;
     } catch (RuntimeException | LinkageError failure) {
@@ -798,7 +804,7 @@ public final class ModuleContext implements StudioContext {
   public Registration checkpointStore(String directory) {
     requireActiveEdt();
     String path = org.assemblyengine.studio.checkpoint.SiteFiles.checkpointStorePath(directory);
-    var registration = services.checkpointStores().apply(path);
+    var registration = services().checkpointStores().apply(path);
     return new CleanupRegistration(registration::close);
   }
 
@@ -824,12 +830,12 @@ public final class ModuleContext implements StudioContext {
     return Optional.ofNullable(solveBinding);
   }
 
-  private SolveBinding bindSolve(Contributions.SolveStatus report) {
+  private @Nullable SolveBinding bindSolve(Contributions.SolveStatus report) {
     var action = report.solveAction().filter(actions::containsKey).orElse(null);
     if (action == null) return null;
-    var selected = selectionSource.current().elements();
+    var selected = selectionSource().current().elements();
     if (selected.size() != 1 || !selected.getFirst().id().equals(report.element())) return null;
-    var language = services.language();
+    var language = services().language();
     long connection = language.connectionGeneration();
     long source = language.designSourceRevision();
     var key = language.retainedTarget(report.element()).orElse(null);
@@ -858,7 +864,7 @@ public final class ModuleContext implements StudioContext {
   public Optional<LevelRangeQuery> levelRangeQuery(Jobs.Subject address) {
     requireEdt();
     return hasLevelRanges()
-        ? Optional.of(new LevelRangeQuery(levelRanges.current, address))
+        ? Optional.of(new LevelRangeQuery(Objects.requireNonNull(levelRanges.current), address))
         : Optional.empty();
   }
 
@@ -893,13 +899,13 @@ public final class ModuleContext implements StudioContext {
   }
 
   private Optional<Contributions.ReachableLevels> levelRange(
-      Publication<Contributions.LevelRanges> publication,
+      @Nullable Publication<Contributions.LevelRanges> publication,
       Jobs.Subject address,
       Optional<Contributions.Footprint> footprint) {
     requireEdt();
     if (closed || publication == null || publication.value == null) return Optional.empty();
     try {
-      var settingsFor = services.shapes().settings();
+      var settingsFor = services().shapes().settings();
       var settings = settingsFor.apply(address);
       var source = publication.value;
       if (closed || source == null) return Optional.empty();
@@ -922,7 +928,7 @@ public final class ModuleContext implements StudioContext {
   }
 
   private void cancelLevelRange(
-      Publication<Contributions.LevelRanges> publication,
+      @Nullable Publication<Contributions.LevelRanges> publication,
       Jobs.Subject address,
       Optional<Contributions.Footprint> footprint) {
     requireEdt();
@@ -948,8 +954,10 @@ public final class ModuleContext implements StudioContext {
     var publication = pictures.current;
     if (closed || publication == null) return Optional.empty();
     try {
-      if (!publication.value.pictures(kind, member) || closed || publication.value == null)
-        return Optional.empty();
+      // The current publication keeps its value: the cleanup that clears it replaces current too.
+      if (!Objects.requireNonNull(publication.value).pictures(kind, member)
+          || closed
+          || publication.value == null) return Optional.empty();
     } catch (RuntimeException | LinkageError failure) {
       report(failure);
       return Optional.empty();
@@ -1087,13 +1095,13 @@ public final class ModuleContext implements StudioContext {
   @Override
   public Jobs jobs() {
     requireActiveEdt();
-    return services.jobs();
+    return services().jobs();
   }
 
   @Override
   public ProposedEdits proposedEdits() {
     requireActiveEdt();
-    return services.edits();
+    return services().edits();
   }
 
   @Override
@@ -1136,7 +1144,7 @@ public final class ModuleContext implements StudioContext {
         }
       }
       try {
-        services.owner().close();
+        services().owner().close();
       } catch (RuntimeException | LinkageError failure) {
         report(failure);
       }
@@ -1309,6 +1317,19 @@ public final class ModuleContext implements StudioContext {
     }
   }
 
+  // close() drops the services below. Each entry point refuses a closed context before using one.
+  private Services services() {
+    return Objects.requireNonNull(services);
+  }
+
+  private Workspace.Selection selectionSource() {
+    return Objects.requireNonNull(selectionSource);
+  }
+
+  private Workspace.Camera cameraSource() {
+    return Objects.requireNonNull(cameraSource);
+  }
+
   private Path readRoot() throws IOException {
     requireOpen();
     if (EventQueue.isDispatchThread()) {
@@ -1374,14 +1395,14 @@ public final class ModuleContext implements StudioContext {
     return relative.getName(0).toString().equalsIgnoreCase("data");
   }
 
-  private SitePath.Observation readableData(Path root, String name) throws IOException {
+  private SitePath.@Nullable Observation readableData(Path root, String name) throws IOException {
     var observed = observeData(root, relativePath(name));
     if (observed != null && !observed.attributes().isRegularFile())
       throw new IOException("A site file is required: " + name);
     return observed;
   }
 
-  private SitePath.Observation observeData(Path root, Path relative) throws IOException {
+  private SitePath.@Nullable Observation observeData(Path root, Path relative) throws IOException {
     if (!dataPath(relative)) return null;
     if (SitePath.caseVariant(relative)) throw new NoSuchFileException(relative.toString());
     checkPrivateDirectory(relative);
@@ -1425,7 +1446,8 @@ public final class ModuleContext implements StudioContext {
 
   private String readUtf8(Path target, String file, int maxChars) throws IOException {
     if (target.equals(resolvedRoot)) throw new IOException("A site file is required");
-    try (var directory = openDirectory(target.getParent());
+    // The target is a file inside the site, so it has a parent.
+    try (var directory = openDirectory(Objects.requireNonNull(target.getParent()));
         var channel = openFile(directory, target)) {
       var text = decodeUtf8(channel, file, maxChars);
       requireOpen();
@@ -1497,7 +1519,7 @@ public final class ModuleContext implements StudioContext {
 
   private final class OwnedTool extends OwnedRegistration implements Viewport.ToolRegistration {
     private final String id;
-    private Viewport.ToolRegistration source;
+    private Viewport.@Nullable ToolRegistration source;
 
     OwnedTool(String id, Viewport.ToolRegistration source) {
       this.id = id;
@@ -1508,33 +1530,34 @@ public final class ModuleContext implements StudioContext {
     public Optional<String> unavailableReason() {
       requireActiveEdt();
       if (disposed) throw new IllegalStateException("This tool registration is closed");
-      return source.unavailableReason();
+      return Objects.requireNonNull(source).unavailableReason();
     }
 
     @Override
     public void requestActivation() {
       requireActiveEdt();
       if (disposed) throw new IllegalStateException("This tool registration is closed");
-      source.requestActivation();
+      Objects.requireNonNull(source).requestActivation();
     }
 
     @Override
     public void requestActivation(Map<String, List<String>> picks) {
       requireActiveEdt();
       if (disposed) throw new IllegalStateException("This tool registration is closed");
-      source.requestActivation(picks);
+      Objects.requireNonNull(source).requestActivation(picks);
     }
 
     @Override
     public Registration listenFinished(Consumer<Viewport.Finished> listener) {
       requireActiveEdt();
       if (disposed) throw new IllegalStateException("This tool registration is closed");
-      return follow(Objects.requireNonNull(listener), source::listenFinished);
+      return follow(
+          Objects.requireNonNull(listener), Objects.requireNonNull(source)::listenFinished);
     }
 
     @Override
     void dispose() {
-      var registration = source;
+      var registration = Objects.requireNonNull(source);
       source = null;
       ids.remove(id);
       try {
@@ -1546,7 +1569,7 @@ public final class ModuleContext implements StudioContext {
   }
 
   private final class CleanupRegistration extends OwnedRegistration {
-    private Runnable cleanup;
+    private @Nullable Runnable cleanup;
 
     CleanupRegistration(Runnable cleanup) {
       this.cleanup = cleanup;
@@ -1554,7 +1577,7 @@ public final class ModuleContext implements StudioContext {
 
     @Override
     void dispose() {
-      var remove = cleanup;
+      var remove = Objects.requireNonNull(cleanup);
       cleanup = null;
       remove.run();
     }
@@ -1563,7 +1586,7 @@ public final class ModuleContext implements StudioContext {
   /// An EDT-owned view of one provider registration. Holding it across replacement or removal does
   /// not retain the retired provider.
   public static final class Publication<T> {
-    private T value;
+    private @Nullable T value;
 
     private Publication(T value) {
       this.value = value;
@@ -1578,8 +1601,8 @@ public final class ModuleContext implements StudioContext {
 
   private final class ProviderSlot<T> {
     private final Runnable changed;
-    private Publication<T> current;
-    private Registration handle;
+    private @Nullable Publication<T> current;
+    private @Nullable Registration handle;
 
     ProviderSlot(Runnable changed) {
       this.changed = changed;
@@ -1608,8 +1631,8 @@ public final class ModuleContext implements StudioContext {
   }
 
   private final class ListenerRegistration<T> extends OwnedRegistration {
-    private Consumer<T> callback;
-    private Registration upstream;
+    private @Nullable Consumer<T> callback;
+    private @Nullable Registration upstream;
 
     ListenerRegistration(Consumer<T> callback) {
       this.callback = callback;
@@ -1623,7 +1646,8 @@ public final class ModuleContext implements StudioContext {
         return;
       }
       if (!disposed && !closed) {
-        ExtensionCalls.run(componentId, "change listener", () -> callback.accept(value));
+        ExtensionCalls.run(
+            componentId, "change listener", () -> Objects.requireNonNull(callback).accept(value));
       }
     }
 
@@ -1638,13 +1662,16 @@ public final class ModuleContext implements StudioContext {
     }
   }
 
-  private final class Task<T> extends OwnedRegistration {
-    private Callable<T> work;
-    private Consumer<T> success;
-    private Consumer<Throwable> failure;
-    private FutureTask<Void> future;
-    private T result;
-    private Throwable error;
+  // Boxes what the work returned, which may itself be null.
+  private record Done<T extends @Nullable Object>(T value) {}
+
+  private final class Task<T extends @Nullable Object> extends OwnedRegistration {
+    private @Nullable Callable<T> work;
+    private @Nullable Consumer<T> success;
+    private @Nullable Consumer<Throwable> failure;
+    private @Nullable FutureTask<Void> future;
+    private @Nullable Done<T> result;
+    private @Nullable Throwable error;
 
     Task(Callable<T> work, Consumer<T> success, Consumer<Throwable> failure) {
       this.work = work;
@@ -1663,13 +1690,13 @@ public final class ModuleContext implements StudioContext {
         if (disposed) {
           return;
         }
-        callable = work;
+        callable = Objects.requireNonNull(work);
         work = null;
       }
-      T value = null;
+      Done<T> value = null;
       Throwable problem = null;
       try {
-        value = callable.call();
+        value = new Done<>(callable.call());
       } catch (Throwable caught) {
         problem = caught;
       }
@@ -1689,10 +1716,16 @@ public final class ModuleContext implements StudioContext {
       }
       try {
         if (error == null) {
-          ExtensionCalls.run(componentId, "background result", () -> success.accept(result));
+          ExtensionCalls.run(
+              componentId,
+              "background result",
+              () -> Objects.requireNonNull(success).accept(Objects.requireNonNull(result).value()));
         } else {
           ExtensionCalls.report(componentId, "background work", error);
-          ExtensionCalls.run(componentId, "background failure", () -> failure.accept(error));
+          ExtensionCalls.run(
+              componentId,
+              "background failure",
+              () -> Objects.requireNonNull(failure).accept(Objects.requireNonNull(error)));
         }
       } finally {
         close();
@@ -1706,7 +1739,7 @@ public final class ModuleContext implements StudioContext {
       failure = null;
       result = null;
       error = null;
-      var cancel = future;
+      var cancel = Objects.requireNonNull(future);
       future = null;
       cancel.cancel(true);
     }

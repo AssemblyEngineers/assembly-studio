@@ -324,7 +324,7 @@ public final class FormRow extends StudioPanel {
     return label;
   }
 
-  public void setMeta(JComponent component) {
+  public void setMeta(@Nullable JComponent component) {
     meta.removeAll();
     if (component != null) meta.add(component);
     meta.revalidate();

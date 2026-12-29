@@ -119,7 +119,7 @@ public final class BoxField extends StudioPanel implements Refusable {
     commit = listener;
   }
 
-  public void setDisabledReason(String reason) {
+  public void setDisabledReason(@Nullable String reason) {
     minimum.setDisabledReason(reason);
     maximum.setDisabledReason(reason);
   }

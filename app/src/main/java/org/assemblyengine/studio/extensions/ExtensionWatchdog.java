@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// Samples from outside the EDT. One pending heartbeat avoids flooding a stalled event queue.
 public final class ExtensionWatchdog implements AutoCloseable {
@@ -36,7 +37,7 @@ public final class ExtensionWatchdog implements AutoCloseable {
   private final AtomicBoolean pending = new AtomicBoolean();
   private volatile long submitted;
   private boolean reported;
-  private ScheduledExecutorService timer;
+  private @Nullable ScheduledExecutorService timer;
 
   public ExtensionWatchdog(Thread eventThread, Consumer<Stall> stalled) {
     this(

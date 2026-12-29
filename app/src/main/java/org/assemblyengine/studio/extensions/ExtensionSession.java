@@ -9,6 +9,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -22,6 +23,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.extensions.ExtensionConsent.LoadDecision;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the consented Studio parts of one open site, separately from its language service. Disk
 /// verification runs in the background; module startup, shutdown and contributions use the EDT. A
@@ -34,9 +36,9 @@ public final class ExtensionSession implements AutoCloseable {
   private final ExtensionConsent consent;
   private final Path stateDirectory;
   private ExtensionRecovery recovery;
-  private ExtensionWatchdog watchdog;
+  private @Nullable ExtensionWatchdog watchdog;
   // Given by start(Host). The constructor that takes a host sets it early.
-  private Host host;
+  private @Nullable Host host;
   private final LoadPrompt prompt;
   private final Consumer<Notice> notice;
   private final Consumer<Notice> invalidated;
@@ -52,7 +54,7 @@ public final class ExtensionSession implements AutoCloseable {
   // One object for the life of the session, which is how consent knows this window's offers.
   private final Executor asker = this::queueQuestion;
   private final CompletableFuture<Void> ready = new CompletableFuture<>();
-  private volatile WatchService watcher;
+  private volatile @Nullable WatchService watcher;
   private volatile boolean closed;
   private boolean started;
   private boolean stale;
@@ -96,7 +98,7 @@ public final class ExtensionSession implements AutoCloseable {
     this(
         site,
         stateDirectory,
-        java.util.Objects.requireNonNull(host),
+        Objects.requireNonNull(host),
         LoadPrompt.onReturn(prompt),
         notice,
         invalidated,
@@ -106,7 +108,7 @@ public final class ExtensionSession implements AutoCloseable {
   ExtensionSession(
       Path site,
       Path stateDirectory,
-      Host host,
+      @Nullable Host host,
       BiPredicate<String, String> prompt,
       Consumer<Notice> notice,
       Consumer<Notice> invalidated,
@@ -117,7 +119,7 @@ public final class ExtensionSession implements AutoCloseable {
   ExtensionSession(
       Path site,
       Path stateDirectory,
-      Host host,
+      @Nullable Host host,
       LoadPrompt prompt,
       Consumer<Notice> notice,
       Consumer<Notice> invalidated,
@@ -187,7 +189,7 @@ public final class ExtensionSession implements AutoCloseable {
   /// module loads before this: the host's places must all exist when the first one mounts.
   public void start(Host host) {
     edt();
-    java.util.Objects.requireNonNull(host);
+    Objects.requireNonNull(host);
     if (this.host != null && this.host != host)
       throw new IllegalStateException("This extension session already has a host");
     this.host = host;
@@ -346,17 +348,23 @@ public final class ExtensionSession implements AutoCloseable {
         if (wasPrepared) watchFailed(failure);
         else {
           checkIncomplete = true;
-          host.loadNotices(
-              List.of(
-                  new Notice(
-                      "Studio couldn’t check this site’s extensions. Close and reopen the site after correcting the problem.",
-                      ExtensionCalls.details(failure))));
+          host()
+              .loadNotices(
+                  List.of(
+                      new Notice(
+                          "Studio couldn’t check this site’s extensions. Close and reopen the site after correcting the problem.",
+                          ExtensionCalls.details(failure))));
           checksFinished();
         }
       });
     } finally {
       watcher = null;
     }
+  }
+
+  // Only start() leads here, and it refuses to run without a host.
+  private Host host() {
+    return Objects.requireNonNull(host);
   }
 
   private void accept(LockedModules.Snapshot snapshot) {
@@ -366,7 +374,7 @@ public final class ExtensionSession implements AutoCloseable {
     }
     checkIncomplete = !snapshot.notices().isEmpty();
     loadNotices.addAll(snapshot.notices());
-    host.loadNotices(List.copyOf(loadNotices));
+    host().loadNotices(List.copyOf(loadNotices));
     // The host can close or invalidate this session before it acquires its subscriptions.
     if (!live()) return;
     requestFrom(snapshot.modules(), new ArrayList<>());
@@ -432,13 +440,13 @@ public final class ExtensionSession implements AutoCloseable {
       int place,
       LoadDecision decision,
       Boolean allowed,
-      Throwable failure) {
+      @Nullable Throwable failure) {
     if (failure != null) {
       loadNotices.add(
           new Notice(
               "Studio couldn’t read or save your choice, so it didn’t load " + module.name() + ".",
               "Fingerprint: " + module.fingerprint() + "\n" + ExtensionCalls.details(failure)));
-      host.loadNotices(List.copyOf(loadNotices));
+      host().loadNotices(List.copyOf(loadNotices));
     } else if (allowed) {
       load(module, place, decision);
     }
@@ -450,7 +458,7 @@ public final class ExtensionSession implements AutoCloseable {
     Loaded candidate = null;
     boolean published = false;
     try {
-      context = host.createContext(prepared.name());
+      context = host().createContext(prepared.name());
       if (!mayLoad(decision)) return;
       Class<? extends StudioModule> entry =
           Class.forName(prepared.entry(), true, runtime.loader()).asSubclass(StudioModule.class);
@@ -460,7 +468,7 @@ public final class ExtensionSession implements AutoCloseable {
       // Module code can pump a nested EDT loop. This call owns rollback until publication.
       if (!mayLoad(decision)) return;
       if (!startModule(starting) || !mayLoad(decision)) return;
-      host.started(starting.view());
+      host().started(starting.view());
       if (live()) published = decision.publish(() -> insert(starting));
     } catch (Throwable failure) {
       ExtensionCalls.report(prepared.name(), "Studio module construction", failure);
@@ -498,7 +506,7 @@ public final class ExtensionSession implements AutoCloseable {
                 .map(name -> name.substring(0, name.length() - 6).replace('/', '.'))
                 .collect(Collectors.toUnmodifiableSet()));
     // Attribute failures and stalls before running class initializers or module code.
-    watchdog.add(identity);
+    Objects.requireNonNull(watchdog).add(identity);
     ExtensionCalls.loaded(identity);
     return new ModuleRuntime(loader, identity, ExtensionCalls.listen(prepared.name(), notice));
   }
@@ -514,14 +522,15 @@ public final class ExtensionSession implements AutoCloseable {
         () -> false);
   }
 
-  private void releaseResources(ModuleRuntime runtime, ModuleContext context) {
+  private void releaseResources(ModuleRuntime runtime, @Nullable ModuleContext context) {
     String name = runtime.identity().name();
     try {
       if (context != null && !context.isClosed())
         ExtensionCalls.run(name, "Extension cleanup", context::close);
     } finally {
       runtime.loader().close();
-      watchdog.remove(runtime.identity());
+      // registerRuntime added this runtime to the watchdog that start() made.
+      Objects.requireNonNull(watchdog).remove(runtime.identity());
       ExtensionCalls.unloaded(runtime.identity());
       ExtensionCalls.run(name, "Reporter cleanup", runtime.reporter()::close);
     }
@@ -570,7 +579,7 @@ public final class ExtensionSession implements AutoCloseable {
     String name = runtime.identity().name();
     try {
       // Remove registry entries before shutdown, while the context can release its resources.
-      ExtensionCalls.run(name, "Contribution removal", () -> host.stopped(module.view()));
+      ExtensionCalls.run(name, "Contribution removal", () -> host().stopped(module.view()));
       ExtensionCalls.run(name, "Studio module shutdown", module.module()::close);
     } finally {
       releaseResources(runtime, module.context());

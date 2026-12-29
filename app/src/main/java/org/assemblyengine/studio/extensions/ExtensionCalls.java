@@ -18,6 +18,7 @@ import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The single failure boundary for calls to in-process extension code. A report never escapes back
 /// into the dock, action dispatch or the listener that invoked the extension.
@@ -33,11 +34,11 @@ public final class ExtensionCalls {
   /// @param places what the notice can show in the 3D view, in order
   public record Notice(
       String message,
-      String details,
-      String actionId,
-      Runnable action,
+      @Nullable String details,
+      @Nullable String actionId,
+      @Nullable Runnable action,
       boolean warning,
-      String actionLabel,
+      @Nullable String actionLabel,
       List<Place> places) {
     /// @param label why the place is named, beside its button when there are several
     public record Place(String label, Runnable show) {}
@@ -48,24 +49,32 @@ public final class ExtensionCalls {
 
     public Notice(
         String message,
-        String details,
-        String actionId,
-        Runnable action,
+        @Nullable String details,
+        @Nullable String actionId,
+        @Nullable Runnable action,
         boolean warning,
-        String actionLabel) {
+        @Nullable String actionLabel) {
       this(message, details, actionId, action, warning, actionLabel, List.of());
     }
 
     public Notice(
-        String message, String details, String actionId, Runnable action, boolean warning) {
+        String message,
+        @Nullable String details,
+        @Nullable String actionId,
+        @Nullable Runnable action,
+        boolean warning) {
       this(message, details, actionId, action, warning, null);
     }
 
-    public Notice(String message, String details, String actionId, Runnable action) {
+    public Notice(
+        String message,
+        @Nullable String details,
+        @Nullable String actionId,
+        @Nullable Runnable action) {
       this(message, details, actionId, action, true);
     }
 
-    public Notice(String message, String details) {
+    public Notice(String message, @Nullable String details) {
       this(message, details, null, null);
     }
   }
@@ -86,7 +95,7 @@ public final class ExtensionCalls {
     LOADED.remove(identity);
   }
 
-  private static String owner(Throwable failure) {
+  private static @Nullable String owner(Throwable failure) {
     for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
       for (var frame : cause.getStackTrace()) {
         for (var identity : LOADED) {

@@ -27,6 +27,7 @@ import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Owns saved permissions and in-flight load decisions across sites using the same preferences.
 final class ExtensionConsent {
@@ -180,7 +181,7 @@ final class ExtensionConsent {
     private boolean open;
 
     /// The offer whose reply is awaited.
-    private Offer asking;
+    private @Nullable Offer asking;
 
     /// A prompt has replied or failed, which settles the question for everyone.
     private boolean replied;
@@ -266,7 +267,7 @@ final class ExtensionConsent {
     private final Object disk = new Object();
     private final List<Retirement> retirementListeners = new ArrayList<>();
     private volatile long revision;
-    private LoadDecision pending;
+    private @Nullable LoadDecision pending;
     private CompletableFuture<Void> lastChange = CompletableFuture.completedFuture(null);
 
     Permission(Path file) {
@@ -321,7 +322,8 @@ final class ExtensionConsent {
             new CancellationException("The site stopped loading extensions"));
     }
 
-    private void finish(LoadDecision decision, Boolean allowed, Throwable failure) {
+    private void finish(
+        LoadDecision decision, @Nullable Boolean allowed, @Nullable Throwable failure) {
       synchronized (this) {
         if (pending != decision) return;
         pending = null;
@@ -371,7 +373,7 @@ final class ExtensionConsent {
 
     private final class Retirement implements Registration {
       // Only the EDT touches the listener. Closing releases it even after delivery is queued.
-      private Runnable listener;
+      private @Nullable Runnable listener;
 
       private Retirement(Runnable listener) {
         this.listener = listener;

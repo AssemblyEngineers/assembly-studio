@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -32,6 +33,7 @@ import java.util.zip.ZipEntry;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Reads the Engine's lock and nested Studio declaration without loading Engine or authoring code.
 /// All filesystem and ZIP work belongs to the session's background thread.
@@ -89,7 +91,8 @@ final class LockedModules {
     Map<String, List<String>> requires = new HashMap<>();
     for (var pin : components.entrySet()) {
       String name = pin.getKey();
-      String fingerprint = (String) pin.getValue();
+      // pins() admits only strings as fingerprints.
+      String fingerprint = (String) Objects.requireNonNull(pin.getValue());
       try {
         Path component = site.resolve(".ae/components/" + fingerprint.substring(7) + ".jar");
         byte[] jar = bytes(component, MAX_JAR);
@@ -110,8 +113,9 @@ final class LockedModules {
         Map<String, Object> metadata = metadata(Json.parse(utf8(descriptor)));
         if (!name.equals(metadata.get("id")))
           throw new IOException("Component id does not match ae.lock");
-        requires.put(
-            name, ((List<?>) metadata.get("requires")).stream().map(String.class::cast).toList());
+        // metadata() requires this member and checks that it lists names.
+        var listed = (List<?>) Objects.requireNonNull(metadata.get("requires"));
+        requires.put(name, listed.stream().map(String.class::cast).toList());
         if (!metadata.containsKey("studio")) continue;
         Map<String, Object> studio = object(metadata.get("studio"), "studio");
         if (!LOADABLE_APIS.contains(studio.get("api"))) {
@@ -131,7 +135,8 @@ final class LockedModules {
           throw new IOException("Declared Studio part is missing " + STUDIO_ENTRY);
         String nestedDigest = digest(nested);
         Map<String, byte[]> studioEntries = archive(nested, true);
-        String entry = (String) studio.get("entry");
+        // metadata() checked the Studio entry of a component that declares a Studio part.
+        String entry = (String) Objects.requireNonNull(studio.get("entry"));
         if (!studioEntries.containsKey(entry.replace('.', '/') + ".class")) {
           throw new IOException("Studio entry class is absent from its nested jar");
         }
@@ -154,7 +159,9 @@ final class LockedModules {
     while (!waiting.isEmpty()) {
       var next =
           waiting.keySet().stream()
-              .filter(name -> Collections.disjoint(needs.get(name), waiting.keySet()))
+              // needs has an entry for every name that waits.
+              .filter(name ->
+                  Collections.disjoint(Objects.requireNonNull(needs.get(name)), waiting.keySet()))
               .findFirst()
               .orElseGet(() -> firstOfACycle(waiting.navigableKeySet(), needs));
       ordered.add(waiting.remove(next));
@@ -167,9 +174,9 @@ final class LockedModules {
   private static String firstOfACycle(Set<String> waiting, Map<String, Set<String>> needs) {
     return waiting.stream()
         .filter(name ->
-            needs.get(name).stream()
+            Objects.requireNonNull(needs.get(name)).stream()
                 .filter(waiting::contains)
-                .allMatch(other -> needs.get(other).contains(name)))
+                .allMatch(other -> Objects.requireNonNull(needs.get(other)).contains(name)))
         .findFirst()
         .orElseThrow();
   }
@@ -410,7 +417,7 @@ final class LockedModules {
     return Integer.toUnsignedLong(bytes.getInt(offset));
   }
 
-  private static Map<String, Object> metadata(Object value) throws IOException {
+  private static Map<String, Object> metadata(@Nullable Object value) throws IOException {
     Map<String, Object> metadata = object(value, "component.json");
     exact(
         metadata,
@@ -442,7 +449,7 @@ final class LockedModules {
     return metadata;
   }
 
-  private static Map<String, Object> pins(Object value) throws IOException {
+  private static Map<String, Object> pins(@Nullable Object value) throws IOException {
     Map<String, Object> pins = object(value, "lock pins");
     for (var pin : pins.entrySet()) {
       matching(pin.getKey(), ID, "locked id");
@@ -451,7 +458,8 @@ final class LockedModules {
     return pins;
   }
 
-  private static void names(Object value, String pattern, String label) throws IOException {
+  private static void names(@Nullable Object value, String pattern, String label)
+      throws IOException {
     if (!(value instanceof List<?> names)) throw new IOException("Invalid " + label);
     Set<String> unique = new HashSet<>();
     for (Object name : names) {
@@ -460,7 +468,8 @@ final class LockedModules {
     }
   }
 
-  private static String matching(Object value, String pattern, String label) throws IOException {
+  private static String matching(@Nullable Object value, String pattern, String label)
+      throws IOException {
     if (!(value instanceof String text) || !text.matches(pattern))
       throw new IOException("Invalid " + label);
     return text;
@@ -475,7 +484,8 @@ final class LockedModules {
   }
 
   @SuppressWarnings("unchecked")
-  private static Map<String, Object> object(Object value, String label) throws IOException {
+  private static Map<String, Object> object(@Nullable Object value, String label)
+      throws IOException {
     if (!(value instanceof Map<?, ?>)) throw new IOException("Invalid " + label);
     return (Map<String, Object>) value;
   }

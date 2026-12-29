@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributeView;
+import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.SecureDirectories;
 
@@ -22,7 +23,8 @@ public final class ConfinedFiles {
   /// truncation.
   public static byte[] readBytes(Path target, int maxBytes) throws IOException {
     if (maxBytes < 0) throw new IllegalArgumentException("The byte limit must be nonnegative.");
-    try (var directory = openDirectory(target.getParent());
+    // A validated absolute path of a file has a parent.
+    try (var directory = openDirectory(Objects.requireNonNull(target.getParent()));
         var channel = openFile(directory, target);
         var input = Channels.newInputStream(channel)) {
       long size = channel.size();

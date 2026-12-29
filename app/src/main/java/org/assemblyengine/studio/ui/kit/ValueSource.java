@@ -69,7 +69,7 @@ public final class ValueSource extends StudioPanel {
     showSource(source);
   }
 
-  public void setSiteValueDescription(String value) {
+  public void setSiteValueDescription(@Nullable String value) {
     String text =
         value == null || value.isEmpty() ? "Reset to site value" : "Reset to site value " + value;
     reset.setToolTipText(text);

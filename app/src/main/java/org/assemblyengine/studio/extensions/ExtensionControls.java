@@ -16,6 +16,7 @@ import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.api.Contributions.InspectorSection;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.Registration;
+import org.jspecify.annotations.Nullable;
 
 /// Adapts the public extension control interfaces to Studio's shared Inspector kit.
 final class ExtensionControls implements Controls {
@@ -43,13 +44,13 @@ final class ExtensionControls implements Controls {
   }
 
   @Override
-  public Controls.NumberField number(String name, long value, String unit) {
+  public Controls.NumberField number(String name, long value, @Nullable String unit) {
     check();
     return new WholeNumber(new org.assemblyengine.studio.ui.kit.NumberField(name, value, unit));
   }
 
   @Override
-  public Controls.RatioField ratio(String name, String value, String unit) {
+  public Controls.RatioField ratio(String name, String value, @Nullable String unit) {
     check();
     return new RatioNumber(org.assemblyengine.studio.ui.kit.NumberField.ratio(name, value, unit));
   }
@@ -296,7 +297,7 @@ final class ExtensionControls implements Controls {
       field.setInvalidMessage(message);
     }
 
-    public String invalidMessage() {
+    public @Nullable String invalidMessage() {
       check();
       return field.invalidMessage();
     }
@@ -306,7 +307,7 @@ final class ExtensionControls implements Controls {
       field.setDisabledReason(reason);
     }
 
-    public String disabledReason() {
+    public @Nullable String disabledReason() {
       check();
       return field.disabledReason();
     }
@@ -389,7 +390,7 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public String value() {
+    public @Nullable String value() {
       check();
       return field.ratioValue();
     }
@@ -454,7 +455,7 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       check();
       field.setDisabledReason(reason);
     }
@@ -511,7 +512,7 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       check();
       field.setDisabledReason(reason);
     }
@@ -529,7 +530,7 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public void setInvalidMessage(String message) {
+    public void setInvalidMessage(@Nullable String message) {
       check();
       field.setInvalidMessage(message);
     }
@@ -563,7 +564,7 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public void setSiteValueDescription(String value) {
+    public void setSiteValueDescription(@Nullable String value) {
       check();
       field.setSiteValueDescription(value);
     }
@@ -590,7 +591,7 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public T value() {
+    public @Nullable T value() {
       check();
       return field.value();
     }
@@ -614,7 +615,7 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       check();
       field.setDisabledReason(reason);
     }
@@ -654,16 +655,18 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public T value() {
+    public @Nullable T value() {
       check();
       Object selected = field.combo().getSelectedItem();
       if (!(selected instanceof org.assemblyengine.studio.ui.kit.DescribedMenu.Option<?> option))
         return null;
       @SuppressWarnings("unchecked")
-      T value = (T) option.value();
+      @Nullable T value = (T) option.value();
       return value;
     }
 
+    // The kit reports null only for an option that the module itself gave a null value.
+    @SuppressWarnings("NullAway")
     @Override
     public void onCommit(Consumer<T> listener) {
       check();
@@ -689,7 +692,7 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       check();
       field.setDisabledReason(reason);
     }
@@ -713,7 +716,7 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public void setInvalidMessage(String message) {
+    public void setInvalidMessage(@Nullable String message) {
       check();
       field.setInvalidMessage(message);
     }
@@ -729,7 +732,7 @@ final class ExtensionControls implements Controls {
     private String prompt = DEFAULT_PICK_PROMPT;
     private boolean customPrompt;
     private boolean wasMountedInInspector;
-    private ViewPick viewPick;
+    private @Nullable ViewPick viewPick;
 
     ReferenceControl(String name) {
       field = new org.assemblyengine.studio.ui.kit.ReferenceList(name);
@@ -816,19 +819,19 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public void setInvalidMessage(String message) {
+    public void setInvalidMessage(@Nullable String message) {
       check();
       field.setInvalidMessage(message);
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       check();
       field.setDisabledReason(reason);
     }
 
     @Override
-    public void setPickDisabledReason(String reason) {
+    public void setPickDisabledReason(@Nullable String reason) {
       check();
       field.setPickDisabledReason(reason);
     }
@@ -923,7 +926,7 @@ final class ExtensionControls implements Controls {
     }
 
     private final class ViewPick {
-      private Registration registration;
+      private @Nullable Registration registration;
       private boolean announced;
 
       boolean current() {
@@ -994,25 +997,25 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public void setInvalidMessage(String message) {
+    public void setInvalidMessage(@Nullable String message) {
       check();
       field.setInvalidMessage(message);
     }
 
     @Override
-    public String invalidMessage() {
+    public @Nullable String invalidMessage() {
       check();
       return field.invalidMessage();
     }
 
     @Override
-    public void setDisabledReason(String reason) {
+    public void setDisabledReason(@Nullable String reason) {
       check();
       field.setDisabledReason(reason);
     }
 
     @Override
-    public String disabledReason() {
+    public @Nullable String disabledReason() {
       check();
       return field.disabledReason();
     }
@@ -1032,13 +1035,13 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public void setMeta(JComponent component) {
+    public void setMeta(@Nullable JComponent component) {
       check();
       field.setMeta(component);
     }
 
     @Override
-    public void setMessage(String message) {
+    public void setMessage(@Nullable String message) {
       check();
       field.setMessage(message);
     }

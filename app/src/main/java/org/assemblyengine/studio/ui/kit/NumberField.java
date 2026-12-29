@@ -90,7 +90,7 @@ public final class NumberField extends StudioPanel implements Refusable {
     }
   }
 
-  public NumberField(String name, long value, String suffix) {
+  public NumberField(String name, long value, @Nullable String suffix) {
     super(new BorderLayout());
     setOpaque(false);
     accepted = value;
@@ -224,7 +224,7 @@ public final class NumberField extends StudioPanel implements Refusable {
   }
 
   /// A rise/run editor. Arrow and scrub steps adjust the rise by one while preserving the run.
-  public static NumberField ratio(String name, String value, String unit) {
+  public static NumberField ratio(String name, String value, @Nullable String unit) {
     String suffix = "blocks per block".equals(unit) ? "rise/run" : unit;
     var field = new NumberField(name, 0, suffix);
     field.setRatio(value);

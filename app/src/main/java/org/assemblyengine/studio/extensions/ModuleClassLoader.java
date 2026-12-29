@@ -9,6 +9,7 @@ import java.net.URLStreamHandler;
 import java.util.Collections;
 import java.util.Map;
 import org.assemblyengine.studio.api.StudioModule;
+import org.jspecify.annotations.Nullable;
 
 /// Defines classes only from one verified nested jar, never a manifest class path or jar index.
 /// Bytes are read before returning to the EDT, so lazy class resolution does no filesystem I/O.
@@ -28,7 +29,7 @@ final class ModuleClassLoader extends ClassLoader implements AutoCloseable {
   }
 
   @Override
-  protected URL findResource(String name) {
+  protected @Nullable URL findResource(String name) {
     byte[] bytes = entries.get(name);
     if (bytes == null) return null;
     try {

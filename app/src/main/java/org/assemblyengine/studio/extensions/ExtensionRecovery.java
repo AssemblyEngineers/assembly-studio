@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
@@ -113,8 +114,8 @@ public final class ExtensionRecovery {
     SwingUtilities.invokeLater(() -> {
       StudioTheme.install(Theme.valueOf(args[5]));
       var scaffold = recoveryPrompt(args[2], args[3], args[4]);
-      scaffold
-          .primaryButton()
+      // recoveryPrompt gives the scaffold its primary action.
+      Objects.requireNonNull(scaffold.primaryButton())
           .addActionListener(event -> {
             try {
               disable(Path.of(args[0]), args[1]);

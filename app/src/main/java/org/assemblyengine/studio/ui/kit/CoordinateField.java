@@ -9,6 +9,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// Three independently editable whole-block coordinates in X, Y, Z order.
 public final class CoordinateField extends StudioPanel {
@@ -77,7 +78,7 @@ public final class CoordinateField extends StudioPanel {
     fields[2].setValue(z);
   }
 
-  public void setDisabledReason(String reason) {
+  public void setDisabledReason(@Nullable String reason) {
     for (var field : fields) field.setDisabledReason(reason);
   }
 
