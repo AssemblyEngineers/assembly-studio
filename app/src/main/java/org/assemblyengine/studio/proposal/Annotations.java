@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.jspecify.annotations.Nullable;
 
 /// Shared working notes in `.ae/studio/annotations.json`.
 ///
@@ -101,26 +102,27 @@ public final class Annotations {
     return new Notes(data.annotations(), links);
   }
 
-  private static Link link(Map<String, Object> entry) {
+  private static Link link(Map<String, @Nullable Object> entry) {
     return new Link(optionalString(entry, KIND), Boolean.TRUE.equals(entry.get(UNCERTAIN)));
   }
 
   private record Data(
-      Map<String, Object> root,
-      LinkedHashMap<String, Map<String, Object>> entries,
+      Map<String, @Nullable Object> root,
+      LinkedHashMap<String, Map<String, @Nullable Object>> entries,
       List<Annotation> annotations) {}
 
   private static Data data(String text) throws IOException {
     try {
-      var root = Json.object(Json.parse(text));
-      require(root != null && longInteger(root.get("version")) == 1);
+      var root = Json.object(Objects.requireNonNull(Json.parse(text)));
+      require(longInteger(root.get("version")) == 1);
       require(!root.containsKey("format"));
-      var entries = new LinkedHashMap<String, Map<String, Object>>();
+      var entries = new LinkedHashMap<String, Map<String, @Nullable Object>>();
       var notes = new ArrayList<Annotation>();
-      for (var value : Json.array(root.get("annotations"))) {
-        var entry = Json.object(value);
+      for (var value : Json.array(Objects.requireNonNull(root.get("annotations")))) {
+        // A null entry has to reach annotation(), which says which part of the file is invalid.
+        var entry = value == null ? null : Json.object(value);
         var annotation = annotation(entry);
-        require(entries.putIfAbsent(annotation.id(), entry) == null);
+        require(entries.putIfAbsent(annotation.id(), Objects.requireNonNull(entry)) == null);
         notes.add(annotation);
       }
       return new Data(root, entries, List.copyOf(notes));
@@ -129,8 +131,10 @@ public final class Annotations {
     }
   }
 
-  private static Annotation annotation(Map<String, Object> entry) throws IOException {
+  private static Annotation annotation(@Nullable Map<String, @Nullable Object> row)
+      throws IOException {
     try {
+      var entry = Objects.requireNonNull(row);
       var id = string(entry.get("id"));
       var note = string(entry.get("note"));
       var status =
@@ -175,26 +179,28 @@ public final class Annotations {
     }
   }
 
-  private static Annotation.Position parsePosition(Object value) {
-    var xyz = Json.array(value);
+  private static Annotation.Position parsePosition(@Nullable Object value) {
+    var xyz = Json.array(Objects.requireNonNull(value));
     require(xyz.size() == 3);
     return new Annotation.Position(integer(xyz.get(0)), integer(xyz.get(1)), integer(xyz.get(2)));
   }
 
-  private static Annotation.Box parseBox(Object value) {
-    var object = Json.object(value);
+  private static Annotation.Box parseBox(@Nullable Object value) {
+    var object = Json.object(Objects.requireNonNull(value));
     require(object.containsKey("min") && object.containsKey("max"));
     return new Annotation.Box(parsePosition(object.get("min")), parsePosition(object.get("max")));
   }
 
-  private static Optional<Long> optionalPositiveLong(Map<String, Object> entry, String key) {
+  private static Optional<Long> optionalPositiveLong(
+      Map<String, @Nullable Object> entry, String key) {
     if (!entry.containsKey(key)) return Optional.empty();
     long value = longInteger(entry.get(key));
     require(value > 0);
     return Optional.of(value);
   }
 
-  private static Optional<Integer> optionalLine(Map<String, Object> entry, Optional<String> file) {
+  private static Optional<Integer> optionalLine(
+      Map<String, @Nullable Object> entry, Optional<String> file) {
     if (!entry.containsKey("line")) return Optional.empty();
     int number = integer(entry.get("line"));
     require(number > 0 && file.isPresent());
@@ -202,9 +208,9 @@ public final class Annotations {
   }
 
   private static Optional<Annotation.MemberAddress> optionalMemberAddress(
-      Map<String, Object> entry, Optional<String> element) {
+      Map<String, @Nullable Object> entry, Optional<String> element) {
     if (!entry.containsKey("address")) return Optional.empty();
-    var address = Json.object(entry.get("address"));
+    var address = Json.object(Objects.requireNonNull(entry.get("address")));
     var member = string(address.get("member"));
     var row = address.containsKey("row") ? integer(address.get("row")) : -1;
     var field = optionalString(address, "field");
@@ -214,22 +220,24 @@ public final class Annotations {
             new ShapeId(member, row, field.orElse(null)), string(address.get("label"))));
   }
 
-  private static String string(Object value) {
+  private static String string(@Nullable Object value) {
     var text = (String) value;
     require(text != null && !text.isEmpty());
-    return text;
+    return Objects.requireNonNull(text);
   }
 
-  private static Optional<String> optionalString(Map<String, Object> entry, String key) {
+  private static Optional<String> optionalString(Map<String, @Nullable Object> entry, String key) {
     return entry.containsKey(key) ? Optional.of(string(entry.get(key))) : Optional.empty();
   }
 
-  private static int integer(Object value) {
+  private static int integer(@Nullable Object value) {
     return Math.toIntExact(longInteger(value));
   }
 
-  private static long longInteger(Object value) {
-    return value instanceof BigDecimal decimal ? decimal.longValueExact() : (Long) value;
+  private static long longInteger(@Nullable Object value) {
+    return value instanceof BigDecimal decimal
+        ? decimal.longValueExact()
+        : Objects.requireNonNull((Long) value);
   }
 
   private static void require(boolean valid) {
@@ -262,7 +270,7 @@ public final class Annotations {
       String note,
       BeforeMove beforeMove)
       throws IOException {
-    var context = new LinkedHashMap<String, Object>();
+    var context = new LinkedHashMap<String, @Nullable Object>();
     context.put("proposal", checkpoint);
     element.ifPresent(value -> context.put("element", value));
     file.ifPresent(value -> context.put("file", value));
@@ -287,8 +295,8 @@ public final class Annotations {
     }
   }
 
-  private static Map<String, Object> address(Annotation.MemberAddress part) {
-    var address = new LinkedHashMap<String, Object>();
+  private static Map<String, @Nullable Object> address(Annotation.MemberAddress part) {
+    var address = new LinkedHashMap<String, @Nullable Object>();
     var shape = part.part();
     address.put("member", shape.member());
     if (shape.row() >= 0) address.put("row", (long) shape.row());
@@ -310,7 +318,7 @@ public final class Annotations {
       Optional<Target> target,
       BeforeMove beforeMove)
       throws IOException {
-    var context = new LinkedHashMap<String, Object>();
+    var context = new LinkedHashMap<String, @Nullable Object>();
     context.put("at", coordinates(at));
     putTarget(context, target);
     return append(site, note, context, beforeMove);
@@ -325,13 +333,13 @@ public final class Annotations {
   static NoteChange appendBox(
       Path site, Annotation.Box box, String note, Optional<Target> target, BeforeMove beforeMove)
       throws IOException {
-    var context = new LinkedHashMap<String, Object>();
+    var context = new LinkedHashMap<String, @Nullable Object>();
     context.put("box", boxMap(box));
     putTarget(context, target);
     return append(site, note, context, beforeMove);
   }
 
-  private static void putTarget(Map<String, Object> context, Optional<Target> target) {
+  private static void putTarget(Map<String, @Nullable Object> context, Optional<Target> target) {
     target.ifPresent(place -> {
       context.put("element", place.element());
       place.file().ifPresent(file -> context.put("file", file));
@@ -344,15 +352,15 @@ public final class Annotations {
     return List.of((long) at.x(), (long) at.y(), (long) at.z());
   }
 
-  private static Map<String, Object> boxMap(Annotation.Box box) {
-    var map = new LinkedHashMap<String, Object>();
+  private static Map<String, @Nullable Object> boxMap(Annotation.Box box) {
+    var map = new LinkedHashMap<String, @Nullable Object>();
     map.put("min", coordinates(box.min()));
     map.put("max", coordinates(box.max()));
     return map;
   }
 
   private static NoteChange append(
-      Path site, String note, Map<String, Object> context, BeforeMove beforeMove)
+      Path site, String note, Map<String, @Nullable Object> context, BeforeMove beforeMove)
       throws IOException {
     var created = Instant.now().toString();
     return update(
@@ -360,7 +368,7 @@ public final class Annotations {
         current -> {
           long next = 1;
           while (current.entries().containsKey("a" + next)) next++;
-          var entry = new LinkedHashMap<String, Object>();
+          var entry = new LinkedHashMap<String, @Nullable Object>();
           entry.put("id", "a" + next);
           entry.put("created", created);
           entry.putAll(context);
@@ -399,7 +407,7 @@ public final class Annotations {
           var latest = annotation(entry);
           checkIdentity(original, latest);
           var fields = new ArrayList<String>();
-          var next = new LinkedHashMap<>(entry);
+          var next = new LinkedHashMap<String, @Nullable Object>(entry);
           applyEditField(
               original.id(), original.note(), latest.note(), text, "note", text, next, fields);
           applyEditSpatial(original, latest, at, box, next, fields);
@@ -413,7 +421,7 @@ public final class Annotations {
       Annotation latest,
       Optional<Annotation.Position> at,
       Optional<Annotation.Box> box,
-      Map<String, Object> next,
+      Map<String, @Nullable Object> next,
       List<String> fields)
       throws IOException {
     if (!at.equals(original.at())) {
@@ -437,7 +445,7 @@ public final class Annotations {
       T updated,
       String key,
       Object encoded,
-      Map<String, Object> next,
+      Map<String, @Nullable Object> next,
       List<String> fields)
       throws IOException {
     if (Objects.equals(updated, original)) return;
@@ -460,7 +468,7 @@ public final class Annotations {
         current -> {
           var entry = requireEntry(current, original.id());
           checkIdentity(original, annotation(entry));
-          var next = new LinkedHashMap<>(entry);
+          var next = new LinkedHashMap<String, @Nullable Object>(entry);
           next.put("status", status == Annotation.Status.DONE ? "done" : "open");
           return changeEntry(current, entry, next, List.of("status"));
         },
@@ -489,7 +497,8 @@ public final class Annotations {
         || !latest.proposal().equals(original.proposal())) throw changedNote(original.id());
   }
 
-  private static Map<String, Object> requireEntry(Data current, String id) throws IOException {
+  private static Map<String, @Nullable Object> requireEntry(Data current, String id)
+      throws IOException {
     var entry = current.entries().get(id);
     if (entry == null) throw new IOException("The annotation no longer exists: " + id);
     return entry;
@@ -506,7 +515,10 @@ public final class Annotations {
   }
 
   private static Change<NoteChange> changeEntry(
-      Data current, Map<String, Object> before, Map<String, Object> after, List<String> fields)
+      Data current,
+      Map<String, @Nullable Object> before,
+      Map<String, @Nullable Object> after,
+      List<String> fields)
       throws IOException {
     var note = annotation(after);
     current.entries().put(note.id(), after);
@@ -518,15 +530,16 @@ public final class Annotations {
   public static final class NoteChange {
     private final Annotation note;
     private final int index;
-    private final Map<String, Object> before;
-    private final Map<String, Object> after;
+    // Null before an appended note and after a removed one.
+    private final @Nullable Map<String, @Nullable Object> before;
+    private final @Nullable Map<String, @Nullable Object> after;
     private final List<String> fields;
 
     private NoteChange(
         Annotation note,
         int index,
-        Map<String, Object> before,
-        Map<String, Object> after,
+        @Nullable Map<String, @Nullable Object> before,
+        @Nullable Map<String, @Nullable Object> after,
         List<String> fields) {
       this.note = note;
       this.index = index;
@@ -546,7 +559,7 @@ public final class Annotations {
     public void replay(Path site, boolean redo) throws IOException {
       var expected = redo ? before : after;
       var restored = redo ? after : before;
-      update(
+      change(
           site,
           current -> {
             var id = note.id();
@@ -554,7 +567,7 @@ public final class Annotations {
             var latest = entries.get(id);
             if (expected == null) {
               if (latest != null) throw changedNote(id);
-              insert(entries, restored);
+              insert(entries, Objects.requireNonNull(restored));
             } else if (restored == null) {
               if (!expected.equals(latest)) throw changedNote(id);
               entries.remove(id);
@@ -569,14 +582,14 @@ public final class Annotations {
                 else latest.remove(field);
               }
             }
-            return new Change<Void>(null, true);
-          },
-          NO_INTERLEAVING);
+            return true;
+          });
     }
 
     private void insert(
-        LinkedHashMap<String, Map<String, Object>> entries, Map<String, Object> restored) {
-      var ordered = new LinkedHashMap<String, Map<String, Object>>();
+        LinkedHashMap<String, Map<String, @Nullable Object>> entries,
+        Map<String, @Nullable Object> restored) {
+      var ordered = new LinkedHashMap<String, Map<String, @Nullable Object>>();
       int current = 0;
       for (var entry : entries.entrySet()) {
         if (current++ == index) ordered.put(note.id(), restored);
@@ -588,7 +601,9 @@ public final class Annotations {
     }
 
     private static boolean sameValue(
-        Map<String, Object> expected, Map<String, Object> latest, String field) {
+        Map<String, @Nullable Object> expected,
+        Map<String, @Nullable Object> latest,
+        String field) {
       return Objects.equals(expected.get(field), latest.get(field));
     }
   }
@@ -602,7 +617,7 @@ public final class Annotations {
         current -> {
           var entry = requireEntry(current, original.id());
           if (!original.equals(annotation(entry))) throw changedNote(original.id());
-          var next = new LinkedHashMap<>(entry);
+          var next = new LinkedHashMap<String, @Nullable Object>(entry);
           next.put("element", target.element());
           if (target.file().isPresent()) next.put("file", target.file().get());
           else next.remove("file");
@@ -635,7 +650,7 @@ public final class Annotations {
 
   private static void mark(Path site, List<Annotation> notes, String flag) throws IOException {
     if (notes.isEmpty()) return;
-    update(
+    change(
         site,
         current -> {
           boolean changed = false;
@@ -649,9 +664,8 @@ public final class Annotations {
             entry.put(flag, true);
             changed = true;
           }
-          return new Change<Void>(null, changed);
-        },
-        NO_INTERLEAVING);
+          return changed;
+        });
   }
 
   /// Whether `latest` is the same note on the same element as `original`. Edits to the text or the
@@ -686,7 +700,8 @@ public final class Annotations {
             if (only != null && !only.contains(note.id())) continue;
             if (note.lostAssociation() || !matchesDeclaration(note, from, declarationFile))
               continue;
-            current.entries().get(note.id()).put("element", to);
+            // The notes and the entries come from the same read.
+            Objects.requireNonNull(current.entries().get(note.id())).put("element", to);
             moved.add(note.id());
           }
           return new Change<>(List.copyOf(moved), !moved.isEmpty());
@@ -700,7 +715,7 @@ public final class Annotations {
   }
 
   private static void remove(Path site, Predicate<Annotation> predicate) throws IOException {
-    update(
+    change(
         site,
         current -> {
           boolean changed = false;
@@ -709,19 +724,29 @@ public final class Annotations {
               current.entries().remove(note.id());
               changed = true;
             }
-          return new Change<Void>(null, changed);
-        },
-        () -> {});
+          return changed;
+        });
   }
 
-  private record Change<T>(T result, boolean changed) {}
+  private record Change<T extends @Nullable Object>(T result, boolean changed) {}
 
   @FunctionalInterface
-  private interface Edit<T> {
+  private interface Edit<T extends @Nullable Object> {
     Change<T> apply(Data current) throws IOException;
   }
 
-  private static <T> T update(Path site, Edit<T> edit, BeforeMove beforeMove) throws IOException {
+  /** An edit with nothing to report back, which answers whether there is anything to save. */
+  @FunctionalInterface
+  private interface Alteration {
+    boolean apply(Data current) throws IOException;
+  }
+
+  private static void change(Path site, Alteration alteration) throws IOException {
+    update(site, current -> new Change<>(true, alteration.apply(current)), NO_INTERLEAVING);
+  }
+
+  private static <T extends @Nullable Object> T update(
+      Path site, Edit<T> edit, BeforeMove beforeMove) throws IOException {
     var file = file(site);
     for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
       var baseline = disk(file);
@@ -733,7 +758,8 @@ public final class Annotations {
       var change = edit.apply(current);
       if (!change.changed()) return change.result();
       var output = encode(current);
-      var folder = file.getParent();
+      // file() is always a name inside the site's folder.
+      var folder = Objects.requireNonNull(file.getParent());
       Files.createDirectories(folder);
       try {
         Files.writeString(folder.resolve(".gitignore"), "*\n", StandardOpenOption.CREATE_NEW);
@@ -763,7 +789,7 @@ public final class Annotations {
     return Json.encode(root) + "\n";
   }
 
-  private record Disk(byte[] bytes, FileTime modified) {
+  private record Disk(byte @Nullable [] bytes, @Nullable FileTime modified) {
     boolean same(Disk other) {
       return Objects.equals(modified, other.modified) && Arrays.equals(bytes, other.bytes);
     }

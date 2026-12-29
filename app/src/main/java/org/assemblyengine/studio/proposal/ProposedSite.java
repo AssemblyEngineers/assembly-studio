@@ -14,11 +14,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.proposal.SolverAcceptance.Buffer;
 import org.assemblyengine.studio.proposal.SolverAcceptance.Check;
 import org.assemblyengine.studio.proposal.SolverAcceptance.Told;
+import org.jspecify.annotations.Nullable;
 
 /// The design files and new files of a site as the offers of one transaction leave them. Offers are
 /// applied in solve order, and each is checked against the text the earlier ones leave. Nothing is
@@ -26,7 +28,7 @@ import org.assemblyengine.studio.proposal.SolverAcceptance.Told;
 final class ProposedSite {
   private static final int MAX_DESIGN = 67_108_864;
 
-  private record Text(byte[] original, byte[] proposed) {}
+  private record Text(byte @Nullable [] original, byte @Nullable [] proposed) {}
 
   private final StoreDisk disk;
   private final Map<Path, Text> designs = new LinkedHashMap<>();
@@ -103,17 +105,18 @@ final class ProposedSite {
   }
 
   /// The text on disk now, or null for a file the offers create.
-  byte[] original(Path path) {
-    return designs.get(path).original();
+  byte @Nullable [] original(Path path) {
+    return Objects.requireNonNull(designs.get(path)).original();
   }
 
+  /// The text to write at `path`, one of the files [#changed] names.
   byte[] proposed(Path path) {
-    return designs.get(path).proposed();
+    return Objects.requireNonNull(Objects.requireNonNull(designs.get(path)).proposed());
   }
 
   private void checkSolved(SolverOffer offer, SolverAcceptance.Host host, String again)
       throws IOException {
-    var path = offer.design();
+    var path = Objects.requireNonNull(offer.design());
     var buffer = buffer(host, path, again);
     Check.VERSION_MODIFIED.require(
         buffer == null
@@ -190,7 +193,8 @@ final class ProposedSite {
   /// A tab whose text is saved must still be at the version the result was made for. One with
   /// unsaved text is treated as an agent's edit treats it: the file is written, the tab keeps its
   /// text and offers both.
-  private static void guard(SolverOffer.DesignEdit edit, Text held, Buffer buffer, String again)
+  private static void guard(
+      SolverOffer.DesignEdit edit, Text held, @Nullable Buffer buffer, String again)
       throws IOException {
     var name = SitePath.slashed(edit.file());
     if (held.proposed() == null || !StoreDisk.hash(held.proposed()).equals(edit.fingerprint())) {
@@ -286,7 +290,7 @@ final class ProposedSite {
     }
   }
 
-  private String entry(Path folder, String wanted) throws IOException {
+  private @Nullable String entry(Path folder, String wanted) throws IOException {
     var key = folded(wanted);
     String found = null;
     try (var entries = disk.directory(folder)) {
@@ -305,13 +309,13 @@ final class ProposedSite {
         .toLowerCase(Locale.ROOT);
   }
 
-  private Text remember(Path path, byte[] bytes) {
+  private Text remember(Path path, byte @Nullable [] bytes) {
     var text = new Text(bytes, bytes);
     designs.put(path, text);
     return text;
   }
 
-  private static Buffer buffer(SolverAcceptance.Host host, Path path, String again)
+  private static @Nullable Buffer buffer(SolverAcceptance.Host host, Path path, String again)
       throws IOException {
     try {
       return Check.BUFFER_MODIFIED.reading(path, false, () -> host.buffer(path));
@@ -322,7 +326,7 @@ final class ProposedSite {
     }
   }
 
-  private static boolean holds(Buffer buffer, byte[] saved) {
+  private static boolean holds(Buffer buffer, byte @Nullable [] saved) {
     return saved != null
         && StoreDisk.hash(buffer.text().getBytes(UTF_8)).equals(StoreDisk.hash(saved));
   }

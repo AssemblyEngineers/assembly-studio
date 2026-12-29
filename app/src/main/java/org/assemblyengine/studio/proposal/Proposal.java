@@ -49,6 +49,7 @@ import org.assemblyengine.studio.proposal.Review.FileDiff;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.assemblyengine.studio.serve.MalformedReply;
+import org.jspecify.annotations.Nullable;
 
 /// The proposal of one site: the file changes since a checkpoint, reviewed as one unit.
 ///
@@ -100,13 +101,14 @@ public final class Proposal {
   private final CheckpointStore store;
   private final Path state;
   private final AtomicBoolean staleReview = new AtomicBoolean();
-  private volatile ProposalView view;
+  // Null only while open() recovers the site. It publishes one before it hands this object out.
+  private volatile @Nullable ProposalView view;
   private boolean open;
   private boolean undoable;
   private Prior prior = Prior.NONE;
   private List<String> acceptedSolve = List.of();
-  private NamedSource namedSource;
-  private Acceptance reopenedAcceptance;
+  private @Nullable NamedSource namedSource;
+  private @Nullable Acceptance reopenedAcceptance;
   private volatile Map<String, String> respelled = Map.of();
   private volatile List<String> closedWithout = List.of();
 
@@ -114,7 +116,10 @@ public final class Proposal {
   ///
   /// @param agent whether the changes came from an agent turn, so a reopened review is the agent's
   public record Acceptance(
-      CheckpointStore.Replay files, List<String> solveFiles, NamedSource source, boolean agent) {
+      CheckpointStore.Replay files,
+      List<String> solveFiles,
+      @Nullable NamedSource source,
+      boolean agent) {
     public Acceptance {
       solveFiles = List.copyOf(solveFiles);
     }
@@ -139,7 +144,7 @@ public final class Proposal {
     SOLVE,
     SURVEY;
 
-    private static AcceptanceKind review(boolean agent, NamedSource source) {
+    private static AcceptanceKind review(boolean agent, @Nullable NamedSource source) {
       if (agent) return AGENT;
       return source == null ? CHECKPOINT : EXTENSION;
     }
@@ -283,7 +288,7 @@ public final class Proposal {
   }
 
   public boolean canUndoSolve() {
-    return view.lastAcceptedSolve().isPresent();
+    return view().lastAcceptedSolve().isPresent();
   }
 
   public record AcceptedSolve(Path file, boolean replaced, Instant time) {
@@ -302,7 +307,7 @@ public final class Proposal {
 
   /// Receipt for the decision that can still be undone, including after reopening the site.
   public Optional<AcceptedSolve> lastAcceptedSolve() {
-    return view.lastAcceptedSolve();
+    return view().lastAcceptedSolve();
   }
 
   private Optional<AcceptedSolve> acceptedSolveReceipt() {
@@ -437,7 +442,7 @@ public final class Proposal {
 
   /// The completed paths and saved copy from a restore that stopped at a conflicting file.
   public Optional<RestoreConflict> interruptedRestore() {
-    return view.interruptedRestore();
+    return view().interruptedRestore();
   }
 
   /// The copies Studio saved before putting files back, newest first, which can be recovered.
@@ -466,26 +471,26 @@ public final class Proposal {
   /// Reads one publication so a comparison can use the checkpoint, held review and decisions
   /// together even while the proposal worker publishes a new state.
   public ProposalView view() {
-    return view;
+    return Objects.requireNonNull(view);
   }
 
   /// Whether a proposal is open: started, and not accepted or rejected since.
   public boolean isOpen() {
-    return view.isOpen();
+    return view().isOpen();
   }
 
   /// Whether [#undoAccept] has an accept to undo.
   public boolean canUndoAccept() {
-    return view.canUndoAccept();
+    return view().canUndoAccept();
   }
 
   /// The checkpoint the open proposal is measured against, or empty when none is open.
   public Optional<Checkpoint> checkpoint() {
-    return view.checkpoint();
+    return view().checkpoint();
   }
 
   public Optional<NamedSource> namedSource() {
-    return view.namedSource();
+    return view().namedSource();
   }
 
   /// Sets where the comments of a send back go. The default goes nowhere.
@@ -494,7 +499,7 @@ public final class Proposal {
   }
 
   public boolean agentProposal() {
-    return view.agentProposal();
+    return view().agentProposal();
   }
 
   private boolean isTentativeAgentReview() {
@@ -504,18 +509,18 @@ public final class Proposal {
   /// Whether the open review is of an agent's changes: the turn's own proposal, or the same changes
   /// reopened by undoing their accept. The reviewer meets one screen for either.
   public boolean agentReview() {
-    return view.agentReview();
+    return view().agentReview();
   }
 
   /// Whether the open review is an accept that was undone: the files are as they were before the
   /// changes, and the changes are held to be kept again or let go. It cannot be decided file by
   /// file.
   public boolean reopened() {
-    return view.reopened();
+    return view().reopened();
   }
 
   public boolean manualCheckpoint() {
-    return view.manualCheckpoint();
+    return view().manualCheckpoint();
   }
 
   public synchronized void saveCheckpoint(Optional<String> cells) throws IOException {
@@ -538,7 +543,7 @@ public final class Proposal {
   }
 
   public long nextNumber() {
-    return view.nextNumber();
+    return view().nextNumber();
   }
 
   public synchronized Path savedVersions(long id) {
@@ -552,7 +557,7 @@ public final class Proposal {
   }
 
   public Map<String, FileDecision> decidedFiles() {
-    return view.decidedFiles();
+    return view().decidedFiles();
   }
 
   /// One reversible Keep decision, issued only after its removal has been saved. It belongs to the
@@ -611,7 +616,7 @@ public final class Proposal {
     return startTentative(designCells, null);
   }
 
-  private Checkpoint startTentative(Optional<String> designCells, NamedSource source)
+  private Checkpoint startTentative(Optional<String> designCells, @Nullable NamedSource source)
       throws IOException {
     if (open) throw new IllegalStateException("A proposal is already open.");
     var retained = new Prior(currentId(), undoable, namedSource);
@@ -912,7 +917,7 @@ public final class Proposal {
       ProposalView compared, DecisionInvalidations invalidations) throws IOException {
     if (view != compared) return Optional.empty();
     applyInvalidations(invalidations);
-    return Optional.of(view);
+    return Optional.of(view());
   }
 
   private Review.FileDiff diff(Checkpoint checkpoint, FileChange change) throws IOException {
@@ -922,8 +927,8 @@ public final class Proposal {
   private Review.FileDiff diff(Checkpoint checkpoint, FileChange change, Path from)
       throws IOException {
     var path = change.path();
-    String before = null;
-    String after = null;
+    @Nullable String before = null;
+    @Nullable String after = null;
     String digest = "deleted";
     boolean text = true;
     boolean lost = false;
@@ -1011,7 +1016,8 @@ public final class Proposal {
   /// Removes one partial Keep from the ledger. The caller retains the returned token only for the
   /// current agent review. The checkpoint and the reviewed files are untouched.
   public synchronized RedoKeep undoKeep(ProposalView shown, FileDiff file) throws IOException {
-    return prepareUndoKeep(shown, file).replaceDecision();
+    // Only a Redo answers without a token.
+    return Objects.requireNonNull(prepareUndoKeep(shown, file).replaceDecision());
   }
 
   /// Prepares to remove one Keep. The saved files are verified when the change commits.
@@ -1064,12 +1070,12 @@ public final class Proposal {
 
     /// Returns the new Redo token after Undo, or null after Redo. Approval may consult the editor
     /// on another thread, so the proposal monitor must be free during that handoff.
-    public RedoKeep commit(KeepApproval approval) throws IOException {
+    public @Nullable RedoKeep commit(KeepApproval approval) throws IOException {
       approval.reserve();
       return replaceDecision();
     }
 
-    private RedoKeep replaceDecision() throws IOException {
+    private @Nullable RedoKeep replaceDecision() throws IOException {
       synchronized (Proposal.this) {
         requireKeepReview(shown, file);
         // Approval can yield to the editor while either the reviewed bytes or the other changes
@@ -1083,7 +1089,7 @@ public final class Proposal {
         else recorded.remove(file.path());
         replaceDecisions(recorded);
         publishView();
-        return redo ? null : new RedoKeep(view, file, kept);
+        return redo ? null : new RedoKeep(view(), file, kept);
       }
     }
   }
@@ -1255,7 +1261,7 @@ public final class Proposal {
     Annotations.removeProposal(site, checkpoint.id());
   }
 
-  private static String decode(byte[] bytes) {
+  private static @Nullable String decode(byte[] bytes) {
     try {
       return StandardCharsets.UTF_8
           .newDecoder()
@@ -1395,7 +1401,7 @@ public final class Proposal {
   }
 
   public boolean reviewingAcceptance(Acceptance decision) {
-    return view.held() == decision;
+    return view().held() == decision;
   }
 
   /// The ordinary decision returns to Review on undo. Neither solve direction uses the old staged
@@ -1412,7 +1418,7 @@ public final class Proposal {
   }
 
   public synchronized Restoration replayAcceptance(
-      Acceptance decision, boolean redo, Discard discard) throws IOException {
+      Acceptance decision, boolean redo, @Nullable Discard discard) throws IOException {
     return replayAcceptance(
         decision,
         redo,
@@ -1425,7 +1431,8 @@ public final class Proposal {
 
   /// Editor history can continue a pending acceptance after reconciling the visible drafts.
   public synchronized Restoration replayAcceptanceForHistory(
-      Acceptance decision, boolean redo, Discard discard, PendingReplay retry) throws IOException {
+      Acceptance decision, boolean redo, @Nullable Discard discard, @Nullable PendingReplay retry)
+      throws IOException {
     var kind = decision.solve() ? ReplayKind.CHECKPOINT : ReplayKind.REVIEW;
     return replayAcceptance(
         decision,
@@ -1440,7 +1447,7 @@ public final class Proposal {
   }
 
   private Restoration replayAcceptance(
-      Acceptance decision, boolean redo, PendingReplay retry, ReplayFiles files)
+      Acceptance decision, boolean redo, @Nullable PendingReplay retry, ReplayFiles files)
       throws IOException {
     if (open && (!redo || reopenedAcceptance != decision))
       throw new IOException("Finish the open proposal before replaying the acceptance.");
@@ -1465,7 +1472,7 @@ public final class Proposal {
   }
 
   private Restoration replayFiles(
-      Acceptance decision, boolean redo, PendingReplay retry, ReplayFiles files)
+      Acceptance decision, boolean redo, @Nullable PendingReplay retry, ReplayFiles files)
       throws IOException {
     if (!decision.solve()) {
       // The original attempt saved the source before it issued the journal.
@@ -1639,7 +1646,9 @@ public final class Proposal {
   private BackedUpRestore rejectReopened() throws IOException {
     try {
       var done = store.putBackMissingKits();
-      var missing = unaccounted(Map.of(), leftByUndo(reopenedAcceptance.files()));
+      // The caller has seen that there is a held review.
+      var held = Objects.requireNonNull(reopenedAcceptance);
+      var missing = unaccounted(Map.of(), leftByUndo(held.files()));
       if (missing.stream().allMatch(LeftAlone::lost)) {
         closedWithout = missing.stream().map(LeftAlone::path).toList();
         respelled = spellings(Set.of());

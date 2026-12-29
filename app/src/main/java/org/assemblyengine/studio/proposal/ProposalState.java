@@ -8,12 +8,14 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.proposal.Proposal.Acceptance;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
+import org.jspecify.annotations.Nullable;
 
 /// Review metadata is committed separately from the checkpoint store. Bind the saved review and its
 /// decisions to their checkpoint before using them. Dropping an unused draft changes the store
@@ -24,12 +26,12 @@ record ProposalState(
     boolean undoable,
     boolean manual,
     boolean agent,
-    NamedSource source,
+    @Nullable NamedSource source,
     List<String> acceptedSolve,
     Prior prior,
     Map<String, Decision> decisions,
     long replayBefore,
-    Closing closing) {
+    @Nullable Closing closing) {
   /// A close that is about to publish the checkpoint numbered `checkpoint`. The store and this
   /// record are two files, so the record says what the open review becomes if only the store was
   /// written: closed, with an accept to undo.
@@ -40,7 +42,7 @@ record ProposalState(
   record Decision(boolean kept, String digest, FileChange.Kind kind, long saved) {}
 
   /// The history an unused agent turn or extension draft can give back.
-  record Prior(long checkpoint, boolean undoable, NamedSource source) {
+  record Prior(long checkpoint, boolean undoable, @Nullable NamedSource source) {
     static final Prior NONE = new Prior(0, false, null);
   }
 
@@ -51,7 +53,7 @@ record ProposalState(
 
   static ProposalState read(Path state) throws IOException {
     try {
-      var json = Json.object(Json.read(state));
+      var json = Json.object(Objects.requireNonNull(Json.read(state)));
       var prior =
           new Prior(
               number(json.get("prior_checkpoint")),
@@ -74,7 +76,7 @@ record ProposalState(
     }
   }
 
-  private static long number(Object value) {
+  private static long number(@Nullable Object value) {
     return value instanceof Long id ? id : 0;
   }
 
@@ -152,6 +154,8 @@ record ProposalState(
 
   /// The close this record announced was published, and the record after it was not written.
   private ProposalState closedByClose(long current, boolean hasPrevious) {
+    // Only publishedClose() leads here, and it has seen the record.
+    var closing = Objects.requireNonNull(this.closing);
     var origin = closing.agent() ? null : source;
     return new ProposalState(
         current,
@@ -168,7 +172,7 @@ record ProposalState(
   }
 
   private ProposalState closed(
-      long current, boolean undo, boolean saved, NamedSource origin, List<String> solve) {
+      long current, boolean undo, boolean saved, @Nullable NamedSource origin, List<String> solve) {
     return new ProposalState(
         current,
         false,
@@ -183,7 +187,7 @@ record ProposalState(
         null);
   }
 
-  private static List<String> readAcceptedSolve(Object value) {
+  private static List<String> readAcceptedSolve(@Nullable Object value) {
     if (!(value instanceof List<?> paths)) return List.of();
     var accepted = paths.stream().map(String.class::cast).toList();
     if (!accepted.isEmpty() && !acceptedFirst(accepted.getFirst()))
@@ -198,31 +202,34 @@ record ProposalState(
         || !path.isEmpty() && SolverOffer.designPath(Path.of(path));
   }
 
-  private static Closing readClosing(Object value) {
+  private static @Nullable Closing readClosing(@Nullable Object value) {
     if (value == null) return null;
     var closing = Json.object(value);
     return new Closing(
         number(closing.get("checkpoint")), Boolean.TRUE.equals(closing.get("agent")));
   }
 
-  private static NamedSource readSource(Object value) {
+  private static @Nullable NamedSource readSource(@Nullable Object value) {
     if (value == null) return null;
     var source = Json.object(value);
-    return new NamedSource((String) source.get("title"), (String) source.get("extension"));
+    return new NamedSource(
+        Objects.requireNonNull((String) source.get("title")),
+        Objects.requireNonNull((String) source.get("extension")));
   }
 
-  private static Map<String, Decision> readDecisions(Object value) {
+  private static Map<String, Decision> readDecisions(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> rows)) return Map.of();
     var result = new LinkedHashMap<String, Decision>();
     for (var entry : rows.entrySet()) {
-      var item = Json.object(entry.getValue());
+      var item = Json.object(Objects.requireNonNull(entry.getValue()));
       result.put(
           (String) entry.getKey(),
           new Decision(
               Boolean.TRUE.equals(item.get("kept")),
-              (String) item.get("digest"),
-              FileChange.Kind.valueOf((String) item.get("kind")),
-              (Long) item.get("saved")));
+              // Studio writes one with every decision. A record without it matches no file.
+              Objects.requireNonNullElse((String) item.get("digest"), ""),
+              FileChange.Kind.valueOf(Objects.requireNonNull((String) item.get("kind"))),
+              Objects.requireNonNull((Long) item.get("saved"))));
     }
     return result;
   }
@@ -254,7 +261,8 @@ record ProposalState(
     record.put("prior_undo", prior.undoable());
     if (open && prior.checkpoint() != 0) {
       record.put("prior_checkpoint", prior.checkpoint());
-      if (prior.source() != null) record.put("prior_source", describe(prior.source()));
+      var before = prior.source();
+      if (before != null) record.put("prior_source", describe(before));
     }
     record.put("accepted_solve", acceptedSolve);
     if (source != null) record.put("source", describe(source));
@@ -264,7 +272,8 @@ record ProposalState(
     if (closing != null)
       record.put("closing", Map.of("checkpoint", closing.checkpoint(), "agent", closing.agent()));
     var text = Json.encode(record) + "\n";
-    var folder = state.getParent();
+    // The state file is always a name inside the site's folder.
+    var folder = Objects.requireNonNull(state.getParent());
     Files.createDirectories(folder);
     var temporary = Files.createTempFile(folder, state.getFileName().toString(), ".tmp");
     try {

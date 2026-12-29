@@ -26,6 +26,7 @@ import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.SecureDirectories;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.jspecify.annotations.Nullable;
 
 /// Descriptor-relative operations below a trusted site root. Checking a real path and then
 /// reopening it by name would allow a changed ancestor to redirect a copy or a restore.
@@ -37,7 +38,7 @@ final class StoreDisk {
     this.site = site.toRealPath();
   }
 
-  SecureDirectoryStream<Path> directory(Path path) throws IOException {
+  SecureDirectoryStream<Path> directory(@Nullable Path path) throws IOException {
     DirectoryStream<Path> stream;
     try {
       stream = Files.newDirectoryStream(site);
@@ -62,7 +63,7 @@ final class StoreDisk {
     }
   }
 
-  BasicFileAttributes stat(Path path) throws IOException {
+  @Nullable BasicFileAttributes stat(Path path) throws IOException {
     var entry = SitePath.observe(site, path);
     return entry == null ? null : entry.attributes();
   }
@@ -86,7 +87,7 @@ final class StoreDisk {
     return observed;
   }
 
-  Long size(Path path) throws IOException {
+  @Nullable Long size(Path path) throws IOException {
     var observed = SitePath.observe(site, path);
     if (observed == null) return null;
     if (!observed.attributes().isRegularFile())
@@ -136,7 +137,7 @@ final class StoreDisk {
 
   record Copy(long size, String digest) {}
 
-  Copy copy(Path source, Path to, long max) throws IOException {
+  Copy copy(Path source, @Nullable Path to, long max) throws IOException {
     var digest = digest();
     long size = 0;
     var observed = regular(source);
@@ -178,7 +179,7 @@ final class StoreDisk {
     Files.setPosixFilePermissions(site.resolve(copy), permissions);
   }
 
-  void sync(Path dir) throws IOException {
+  void sync(@Nullable Path dir) throws IOException {
     try (var d = directory(dir);
         var channel = d.newByteChannel(Path.of("."), Set.of(READ, NOFOLLOW_LINKS))) {
       if (!(channel instanceof FileChannel f))
@@ -192,7 +193,7 @@ final class StoreDisk {
   }
 
   /// The nearest folder above `file` that is there, when this account can't write to it, or null.
-  Path unwritableFolder(Path file) {
+  @Nullable Path unwritableFolder(Path file) {
     var folder = file.getParent();
     while (folder != null && !Files.exists(site.resolve(folder), NOFOLLOW_LINKS))
       folder = folder.getParent();

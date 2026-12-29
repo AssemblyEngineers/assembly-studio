@@ -14,6 +14,7 @@ import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
+import org.jspecify.annotations.Nullable;
 
 /// What a reviewer looks at: the files and the design cells that changed since the checkpoint of an
 /// open proposal.
@@ -235,8 +236,8 @@ public record Review(
       FileChange.Kind kind,
       boolean data,
       boolean text,
-      String before,
-      String after,
+      @Nullable String before,
+      @Nullable String after,
       String digest,
       boolean lost) {
     public FileDiff(
@@ -244,8 +245,8 @@ public record Review(
         FileChange.Kind kind,
         boolean data,
         boolean text,
-        String before,
-        String after) {
+        @Nullable String before,
+        @Nullable String after) {
       this(
           path,
           kind,

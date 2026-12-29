@@ -14,6 +14,7 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.jspecify.annotations.Nullable;
 
 /// A complete offer bound to the component that actually started this job, not the id claimed in
 /// its document change. All filesystem operations use these checked, site-relative paths.
@@ -25,28 +26,31 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 /// @param design the design file of the solved element, or null for a survey
 public record SolverOffer(
     String job,
-    Path store,
-    String capture,
+    @Nullable Path store,
+    @Nullable String capture,
     List<Solved> solved,
     List<Artifact> companions,
     List<Artifact> data,
     List<DesignEdit> edits,
-    Path design,
-    String designFingerprint,
-    Long version,
-    String storeDesignFingerprint,
-    String storeSolutionFingerprint) {
+    @Nullable Path design,
+    @Nullable String designFingerprint,
+    @Nullable Long version,
+    @Nullable String storeDesignFingerprint,
+    @Nullable String storeSolutionFingerprint) {
   public record Artifact(Path from, Path to, String fingerprint) {}
 
   /// One solved file and the digest of the file it replaces, or null when there is none.
-  public record Solved(Artifact file, String previousFingerprint) {}
+  public record Solved(Artifact file, @Nullable String previousFingerprint) {}
 
   /// The text edits of one design file.
   ///
   /// @param version the version of the open buffer, or null when the file was not open
   /// @param fingerprint the digest of the text the edits apply to, or null for a file to create
   public record DesignEdit(
-      Path file, Long version, String fingerprint, List<WorkspaceEdit.TextEdit> edits) {
+      Path file,
+      @Nullable Long version,
+      @Nullable String fingerprint,
+      List<WorkspaceEdit.TextEdit> edits) {
     public DesignEdit {
       edits = List.copyOf(edits);
     }
@@ -109,35 +113,41 @@ public record SolverOffer(
   /// @param check the engine and selections that must still be available at acceptance
   public record Request(
       String job,
-      String component,
-      JobClient.Binding binding,
-      JobClient.Result result,
-      String survey,
-      Invocation check) {
+      @Nullable String component,
+      JobClient.@Nullable Binding binding,
+      JobClient.@Nullable Result result,
+      @Nullable String survey,
+      @Nullable Invocation check) {
     public Request(
         String job,
-        String component,
-        JobClient.Binding binding,
-        JobClient.Result result,
-        String survey) {
+        @Nullable String component,
+        JobClient.@Nullable Binding binding,
+        JobClient.@Nullable Result result,
+        @Nullable String survey) {
       this(job, component, binding, result, survey, null);
     }
 
     public Request(
-        String job, String component, JobClient.Binding binding, JobClient.Result result) {
+        String job,
+        @Nullable String component,
+        JobClient.@Nullable Binding binding,
+        JobClient.@Nullable Result result) {
       this(job, component, binding, result, null);
     }
 
     void supported() throws IOException {
-      require(result != null, "Studio can’t read the whole job result. No files were changed.");
+      var result = this.result;
+      if (result == null)
+        throw new Invalid("Studio can’t read the whole job result. No files were changed.");
       require(
           result.outcome() == JobClient.Outcome.DONE
               && result.refused().isEmpty()
               && result.edit().isPresent(),
           "This result is not for the requested " + (survey == null ? "solve." : "survey."));
-      var refused = result.edit().get().unsupported();
+      var edit = result.edit().orElseThrow();
+      var refused = edit.unsupported();
       if (refused.isPresent()) throw new Unsupported(refused.get());
-      if (!ordered(result.edit().get().changes(), survey != null))
+      if (!ordered(edit.changes(), survey != null))
         throw new Unsupported(
             "The result lists its changes in an order the engine doesn’t allow, so Studio refused"
                 + " all of it. No files changed.");
@@ -186,7 +196,8 @@ public record SolverOffer(
   }
 
   private static SolverOffer bound(Path site, Request request) throws IOException {
-    var result = request.result();
+    // Only bind() gets here, after supported() has refused a missing result.
+    var result = Objects.requireNonNull(request.result());
     var job = request.job();
     var kind = request.survey() == null ? "solve" : "survey";
     require(
@@ -230,9 +241,8 @@ public record SolverOffer(
       throws IOException {
     var binding = request.binding();
     var component = request.component();
-    require(
-        binding != null && component != null,
-        "Studio no longer has the element for this solve. Solve again.");
+    if (binding == null || component == null)
+      throw new Invalid("Studio no longer has the element for this solve. Solve again.");
     var files = of(changes, WorkspaceEdit.SolvedFile.class);
     var op = files.getFirst();
     var design = paths.relative(op.designUri());

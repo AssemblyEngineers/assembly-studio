@@ -9,6 +9,7 @@ import org.assemblyengine.studio.proposal.Proposal.AcceptanceKind;
 import org.assemblyengine.studio.proposal.Proposal.AcceptedSolve;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
+import org.jspecify.annotations.Nullable;
 
 /// The proposal's last settled state. Reading it never waits for checkpoint disk work.
 ///
@@ -27,7 +28,7 @@ import org.assemblyengine.studio.proposal.Proposal.NamedSource;
 public record ProposalView(
     Optional<Checkpoint> checkpoint,
     boolean agentProposal,
-    Acceptance held,
+    @Nullable Acceptance held,
     boolean manualCheckpoint,
     boolean canUndoAccept,
     Optional<NamedSource> namedSource,
@@ -49,6 +50,6 @@ public record ProposalView(
   }
 
   public boolean agentReview() {
-    return agentProposal || reopened() && held.agent();
+    return agentProposal || held != null && held.agent();
   }
 }
