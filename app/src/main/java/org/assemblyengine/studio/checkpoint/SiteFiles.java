@@ -28,6 +28,7 @@ import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.jspecify.annotations.Nullable;
 
 /// Which files of a site a checkpoint covers, and how they are found.
 ///
@@ -165,7 +166,7 @@ public final class SiteFiles {
   /// `.ae/components` directory is never a store.
   ///
   /// @throws IllegalArgumentException if the directory is not a supported store path
-  public static String checkpointStorePath(String directory) {
+  public static String checkpointStorePath(@Nullable String directory) {
     if (directory != null
         && directory.matches("data/stores/[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*"))
       return directory;
@@ -251,7 +252,7 @@ public final class SiteFiles {
     return unheld;
   }
 
-  private static String whyUnheld(Path site, String path, boolean named) {
+  private static @Nullable String whyUnheld(Path site, String path, boolean named) {
     if (path.indexOf('\\') >= 0) return LeftAlone.BACKSLASH;
     if (!named && path.split("/").length > MAX_KIT_NAMES) return LeftAlone.TOO_DEEP;
     // A name this Java cannot turn into text is not found again under the text.
@@ -260,7 +261,7 @@ public final class SiteFiles {
 
   /// Why the kit a checkpoint holds at `path` cannot be read or written there now, or null when it
   /// can, a missing file included.
-  static String blocked(Path site, String path) throws IOException {
+  static @Nullable String blocked(Path site, String path) throws IOException {
     var names = path.split("/");
     var at = site;
     for (int i = 0; i < names.length; i++) {
@@ -345,11 +346,11 @@ public final class SiteFiles {
   }
 
   /// The closest declaration covering a file, never one of the declared directories itself.
-  static String coveringStore(List<String> directories, String path) {
+  static @Nullable String coveringStore(List<String> directories, String path) {
     return directories.contains(path) ? null : enclosingStore(directories, path);
   }
 
-  private static String enclosingStore(List<String> directories, String path) {
+  private static @Nullable String enclosingStore(List<String> directories, String path) {
     for (int i = directories.size() - 1; i >= 0; i--) {
       var directory = directories.get(i);
       if (path.startsWith(directory)
@@ -391,7 +392,8 @@ public final class SiteFiles {
   }
 
   /// Rejects links in any component of a path, even if they point back into the site.
-  private static BasicFileAttributes plainAttributes(Path root, Path target) throws IOException {
+  private static @Nullable BasicFileAttributes plainAttributes(Path root, Path target)
+      throws IOException {
     var entry = SitePath.observe(root, root.relativize(target));
     return entry == null ? null : entry.attributes();
   }
@@ -496,7 +498,7 @@ public final class SiteFiles {
         .map(value -> DATA + "/" + value);
   }
 
-  private static String scanText(Path site, String path) throws IOException {
+  private static @Nullable String scanText(Path site, String path) throws IOException {
     var file = required(site, Path.of(path));
     // A path is ASCII. A checkpoint can still be taken when the Engine rejects the UTF-8.
     return file.attributes().size() > MAX_SCAN_BYTES

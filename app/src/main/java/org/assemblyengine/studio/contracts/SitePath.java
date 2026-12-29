@@ -277,7 +277,7 @@ public final class SitePath {
   }
 
   @FunctionalInterface
-  public interface Reader<T> {
+  public interface Reader<T extends @Nullable Object> {
     T read(InputStream input) throws IOException;
   }
 
@@ -303,7 +303,7 @@ public final class SitePath {
         if (!sameIdentity(entries.get(i), after.entries.get(i))) throw unsafe(relative);
     }
 
-    public <T> T read(Reader<T> reader) throws IOException {
+    public <T extends @Nullable Object> T read(Reader<T> reader) throws IOException {
       if (!attributes().isRegularFile()) throw unsafe(relative);
       verify();
       try (var input = Files.newInputStream(root.resolve(relative), LinkOption.NOFOLLOW_LINKS)) {

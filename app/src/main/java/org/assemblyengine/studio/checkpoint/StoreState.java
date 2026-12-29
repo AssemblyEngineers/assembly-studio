@@ -2,8 +2,10 @@ package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Objects;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The checkpoints `state.json` names, and the next number to give. A value, never changed: the
 /// store replaces its whole state only after the file holding the new one has been replaced, so a
@@ -19,31 +21,31 @@ import org.assemblyengine.studio.json.Json;
 /// @param next the number the next checkpoint or saved copy takes
 /// @param held the review kept open after an undo, whose before side is `current`, or null
 record StoreState(
-    Checkpoint current,
-    Checkpoint previous,
-    Checkpoint retainedCurrent,
-    Checkpoint retainedPrevious,
+    @Nullable Checkpoint current,
+    @Nullable Checkpoint previous,
+    @Nullable Checkpoint retainedCurrent,
+    @Nullable Checkpoint retainedPrevious,
     boolean tentative,
     long next,
-    Replay held) {
+    @Nullable Replay held) {
   static final StoreState EMPTY = new StoreState(null, null, null, null, false, 1, null);
 
   /// The ids `state.json` holds, before the store reads the manifests they name.
   record Ids(
       long next,
-      Long current,
-      Long previous,
+      @Nullable Long current,
+      @Nullable Long previous,
       boolean tentative,
-      Long retainedCurrent,
-      Long retainedPrevious,
-      RestoreJournal.HeldReview held) {}
+      @Nullable Long retainedCurrent,
+      @Nullable Long retainedPrevious,
+      RestoreJournal.@Nullable HeldReview held) {}
 
   /// Parses the ids in `stateFile`. A missing or mistyped field fails with a runtime exception,
   /// which the store reports as an unreadable state.
   static Ids parse(Path stateFile) throws IOException {
-    var json = Json.object(Json.read(stateFile));
+    var json = Json.object(Objects.requireNonNull(Json.read(stateFile)));
     return new Ids(
-        (Long) json.get("next"),
+        (Long) Objects.requireNonNull(json.get("next")),
         (Long) json.get("current"),
         (Long) json.get("previous"),
         Boolean.TRUE.equals(json.get("tentative")),
@@ -54,7 +56,7 @@ record StoreState(
 
   /// `now` becomes current and `before` previous, forgetting any turn history. The next number
   /// never goes back and stays above `now`.
-  StoreState committed(Checkpoint now, Checkpoint before, Replay held) {
+  StoreState committed(Checkpoint now, @Nullable Checkpoint before, @Nullable Replay held) {
     return new StoreState(now, before, null, null, false, Math.max(next, now.id() + 1), held);
   }
 
@@ -85,7 +87,7 @@ record StoreState(
         || (held != null && names(held.after(), name));
   }
 
-  private static boolean names(Checkpoint checkpoint, String name) {
+  private static boolean names(@Nullable Checkpoint checkpoint, String name) {
     return checkpoint != null && name.equals(Long.toString(checkpoint.id()));
   }
 
@@ -119,12 +121,13 @@ record StoreState(
         + "}\n";
   }
 
-  private static String id(Checkpoint checkpoint) {
+  private static String id(@Nullable Checkpoint checkpoint) {
     return checkpoint == null ? "null" : Long.toString(checkpoint.id());
   }
 
   private String heldReviewText() {
     if (held == null) return "";
-    return ",\"held_review\":" + Json.encode(RestoreJournal.HeldReview.from(held).describe());
+    return ",\"held_review\":"
+        + Json.encode(Objects.requireNonNull(RestoreJournal.HeldReview.from(held)).describe());
   }
 }

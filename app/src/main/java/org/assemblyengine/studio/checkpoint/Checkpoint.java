@@ -11,11 +11,13 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.DesignCellsFile;
+import org.jspecify.annotations.Nullable;
 
 /// Studio's copy of a site's design from one moment: its design files, the data files they name,
 /// every kit file under `data/`, the component stores declared for that checkpoint, and the
@@ -145,7 +147,7 @@ public record Checkpoint(
   static Checkpoint read(Path site, long id, Path directory) throws IOException {
     var manifest = directory.resolve(MANIFEST);
     try {
-      var json = Json.object(Json.read(manifest));
+      var json = Json.object(Objects.requireNonNull(Json.read(manifest)));
       var format = json.get("format");
       boolean legacy = Long.valueOf(LEGACY_FORMAT).equals(format);
       if (!legacy
@@ -167,7 +169,7 @@ public record Checkpoint(
                   path -> SiteFiles.coveringStore(directories, path) != null);
       return new Checkpoint(
           id,
-          Instant.parse((String) json.get("created")),
+          Instant.parse((String) Objects.requireNonNull(json.get("created"))),
           design,
           data,
           strings(json.get("known_data")),
@@ -177,7 +179,7 @@ public record Checkpoint(
               ? Optional.of(readSolveDirectories(json.get("solve_directories")))
               : Optional.empty(),
           digests,
-          (Boolean) json.get("design_cells"),
+          (Boolean) Objects.requireNonNull(json.get("design_cells")),
           directory,
           Long.valueOf(FORMAT).equals(format));
     } catch (RuntimeException unreadable) {
@@ -185,13 +187,14 @@ public record Checkpoint(
     }
   }
 
-  private static List<String> strings(Object json) {
+  private static List<String> strings(@Nullable Object json) {
     var all = new ArrayList<String>();
-    for (var item : Json.array(json)) all.add((String) item);
+    for (var item : Json.array(Objects.requireNonNull(json)))
+      all.add((String) Objects.requireNonNull(item));
     return all;
   }
 
-  private static List<String> readSolveDirectories(Object values) throws IOException {
+  private static List<String> readSolveDirectories(@Nullable Object values) throws IOException {
     var directories = strings(values);
     for (var path : directories)
       if (!SiteFiles.solveDirectory(path))
@@ -200,17 +203,20 @@ public record Checkpoint(
   }
 
   private static List<String> readEntries(
-      Path site, Object json, LinkedHashMap<String, String> digests, Predicate<String> covered)
+      Path site,
+      @Nullable Object json,
+      LinkedHashMap<String, String> digests,
+      Predicate<String> covered)
       throws IOException {
     var paths = new ArrayList<String>();
-    for (var item : Json.array(json)) {
-      var entry = Json.object(item);
-      var path = (String) entry.get("path");
+    for (var item : Json.array(Objects.requireNonNull(json))) {
+      var entry = Json.object(Objects.requireNonNull(item));
+      var path = (String) Objects.requireNonNull(entry.get("path"));
       SiteFiles.inside(site, path);
       if (!covered.test(path) || digests.containsKey(path))
         throw new IOException("Invalid checkpoint file: " + path);
       paths.add(path);
-      digests.put(path, (String) entry.get("sha256"));
+      digests.put(path, (String) Objects.requireNonNull(entry.get("sha256")));
     }
     paths.sort(Comparator.naturalOrder());
     return paths;
@@ -245,7 +251,7 @@ public record Checkpoint(
       out.append("{\"path\":")
           .append(StoreFiles.quote(path))
           .append(",\"sha256\":")
-          .append(StoreFiles.quote(digests.get(path)))
+          .append(StoreFiles.quote(Objects.requireNonNull(digests.get(path))))
           .append('}');
     }
     return out.append(']').toString();

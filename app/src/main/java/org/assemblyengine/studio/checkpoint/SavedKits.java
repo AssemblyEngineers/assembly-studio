@@ -11,7 +11,9 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import org.assemblyengine.studio.contracts.DurableFiles;
+import org.jspecify.annotations.Nullable;
 
 /// Copies of the kits a review gave up holding, in a folder of the site that holds no design and no
 /// data. The Engine reads designs as `site.ae` and the `.ae` files outside dot folders and the root
@@ -101,14 +103,15 @@ public record SavedKits(String folder, List<String> kits, List<String> unread) {
     private final Path site;
     // In the order they were made, so that removing them from the end empties each folder first.
     private final List<Path> made = new ArrayList<>();
-    private SavedKits saved;
+    private @Nullable SavedKits saved;
 
     private Press(Path site) {
       this.site = site;
     }
 
     SavedKits saved() {
-      return saved;
+      // write() sets it before it hands the press out.
+      return Objects.requireNonNull(saved);
     }
 
     /// Removes the files and folders this run made. A folder something else has written into since
@@ -153,13 +156,14 @@ public record SavedKits(String folder, List<String> kits, List<String> unread) {
     /// Creates `folder` and each folder above it that is missing.
     private void folders(Path folder) throws IOException {
       if (Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) return;
-      folders(folder.getParent());
+      folders(Objects.requireNonNull(folder.getParent()));
       made.add(Files.createDirectory(folder));
     }
 
     private void copy(Copy copy, Path target) throws IOException {
-      folders(target.getParent());
-      var temporary = Files.createTempFile(target.getParent(), FileWrites.TEMPORARY_PREFIX, ".tmp");
+      var parent = Objects.requireNonNull(target.getParent());
+      folders(parent);
+      var temporary = Files.createTempFile(parent, FileWrites.TEMPORARY_PREFIX, ".tmp");
       try {
         Files.copy(copy.from().stored(copy.path()), temporary, StandardCopyOption.REPLACE_EXISTING);
         try (var in = Files.newInputStream(temporary)) {
@@ -177,8 +181,10 @@ public record SavedKits(String folder, List<String> kits, List<String> unread) {
         Files.deleteIfExists(temporary);
       }
       // The folders were just made, so their own names have to reach the disk too.
-      for (var above = target.getParent(); !above.equals(site); above = above.getParent())
-        DurableFiles.forceFolder(above.getParent());
+      for (var above = parent;
+          !above.equals(site);
+          above = Objects.requireNonNull(above.getParent()))
+        DurableFiles.forceFolder(Objects.requireNonNull(above.getParent()));
     }
   }
 }

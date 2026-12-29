@@ -10,20 +10,21 @@ import java.util.Set;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The approval survives a restart. A recorded conflict makes the journal a report so an
 /// interrupted decision cannot resume after the user has seen it fail.
 record RestoreJournal(
     long checkpoint,
     boolean fromSaved,
-    Long previousAfter,
+    @Nullable Long previousAfter,
     long backup,
     Restoration plan,
-    Map<String, String> approved,
-    Map<String, String> confirmed,
+    @Nullable Map<String, String> approved,
+    @Nullable Map<String, String> confirmed,
     boolean applying,
-    HeldReview held,
-    RestoreConflict conflict,
+    @Nullable HeldReview held,
+    @Nullable RestoreConflict conflict,
     long closedBy) {
   /// The exact subset of an acceptance kept available in Review after Undo.
   record HeldReview(long accepted, List<String> paths) {
@@ -31,16 +32,18 @@ record RestoreJournal(
       paths = List.copyOf(paths);
     }
 
-    static HeldReview from(Replay replay) {
+    static @Nullable HeldReview from(@Nullable Replay replay) {
       if (replay == null) return null;
       return new HeldReview(
           replay.after().id(), replay.changes().stream().map(FileChange::path).toList());
     }
 
-    static HeldReview read(Object value) {
+    static @Nullable HeldReview read(@Nullable Object value) {
       if (value == null) return null;
       var json = Json.object(value);
-      return new HeldReview((Long) json.get("accepted"), RestoreJournal.paths(json.get("paths")));
+      return new HeldReview(
+          (Long) Objects.requireNonNull(json.get("accepted")),
+          RestoreJournal.paths(json.get("paths")));
     }
 
     Map<String, Object> describe() {
@@ -51,7 +54,7 @@ record RestoreJournal(
   RestoreJournal(
       long checkpoint,
       boolean fromSaved,
-      Long previousAfter,
+      @Nullable Long previousAfter,
       long backup,
       Restoration plan,
       Map<String, String> approved) {
@@ -84,7 +87,7 @@ record RestoreJournal(
     }
   }
 
-  RestoreJournal holding(Replay acceptance) {
+  RestoreJournal holding(@Nullable Replay acceptance) {
     return new RestoreJournal(
         checkpoint,
         fromSaved,
@@ -129,13 +132,15 @@ record RestoreJournal(
 
   RestoreJournal confirming(Checkpoint source, Restoration completed) {
     var versions = new LinkedHashMap<>(confirmedFiles());
-    for (var path : completed.written()) versions.putIfAbsent(path, source.digests().get(path));
+    // A restore reports a write only after it read the file's copy from the source.
+    for (var path : completed.written())
+      versions.putIfAbsent(path, Objects.requireNonNull(source.digests().get(path)));
     for (var path : completed.deleted()) versions.putIfAbsent(path, CheckpointStore.MISSING_FILE);
     return withProgress(versions, false, null);
   }
 
   private RestoreJournal withProgress(
-      Map<String, String> versions, boolean inFlight, RestoreConflict failure) {
+      Map<String, String> versions, boolean inFlight, @Nullable RestoreConflict failure) {
     return new RestoreJournal(
         checkpoint,
         fromSaved,
@@ -150,7 +155,7 @@ record RestoreJournal(
         closedBy);
   }
 
-  boolean publishes(Checkpoint target, long previous, Replay review) {
+  boolean publishes(@Nullable Checkpoint target, long previous, @Nullable Replay review) {
     return target != null
         && target.id() == checkpoint
         && Long.valueOf(previous).equals(previousAfter)
@@ -187,26 +192,26 @@ record RestoreJournal(
 
   static RestoreJournal read(Path record) throws IOException {
     try {
-      var json = Json.object(Json.read(record));
-      long backup = (Long) json.getOrDefault("backup", 0L);
+      var json = Json.object(Objects.requireNonNull(Json.read(record)));
+      long backup = (Long) Objects.requireNonNull(json.getOrDefault("backup", 0L));
       return new RestoreJournal(
-          (Long) json.get("checkpoint"),
-          (Boolean) json.getOrDefault("saved_source", false),
+          (Long) Objects.requireNonNull(json.get("checkpoint")),
+          (Boolean) Objects.requireNonNull(json.getOrDefault("saved_source", false)),
           (Long) json.get("previous_after"),
           backup,
           readPlan(json),
           readVersions(json.get("was")),
           readVersions(json.get("confirmed")),
-          (Boolean) json.getOrDefault("applying", false),
+          (Boolean) Objects.requireNonNull(json.getOrDefault("applying", false)),
           HeldReview.read(json.get("held_review")),
           readConflict(json.get("conflict"), backup),
-          (Long) json.getOrDefault("closed_by", 0L));
+          (Long) Objects.requireNonNull(json.getOrDefault("closed_by", 0L)));
     } catch (RuntimeException unreadable) {
       throw new IOException("The restore record is unreadable: " + record, unreadable);
     }
   }
 
-  private static Restoration readPlan(Map<String, Object> json) {
+  private static Restoration readPlan(Map<String, @Nullable Object> json) {
     return new Restoration(
         paths(json.get("write")),
         paths(json.get("delete")),
@@ -214,28 +219,30 @@ record RestoreJournal(
         paths(json.getOrDefault("rmdir", List.of())));
   }
 
-  private static List<String> paths(Object value) {
-    return Json.array(value).stream().map(String.class::cast).toList();
+  private static List<String> paths(@Nullable Object value) {
+    return Json.array(Objects.requireNonNull(value)).stream()
+        .map(path -> (String) Objects.requireNonNull(path))
+        .toList();
   }
 
-  private static Map<String, String> readVersions(Object value) {
+  private static @Nullable Map<String, String> readVersions(@Nullable Object value) {
     if (value == null) return null;
     var versions = new LinkedHashMap<String, String>();
     Json.object(value)
         .forEach((path, digest) -> {
-          String text = (String) digest;
+          String text = (String) Objects.requireNonNull(digest);
           versions.put(path, text.isEmpty() ? CheckpointStore.MISSING_FILE : text);
         });
     return versions;
   }
 
-  private static RestoreConflict readConflict(Object value, long backup) {
+  private static @Nullable RestoreConflict readConflict(@Nullable Object value, long backup) {
     if (value == null) return null;
     var conflict = Json.object(value);
     return new RestoreConflict(
-        (String) conflict.get("path"),
+        (String) Objects.requireNonNull(conflict.get("path")),
         null,
-        readPlan(Json.object(conflict.get("completed"))),
+        readPlan(Json.object(Objects.requireNonNull(conflict.get("completed")))),
         backup,
         null);
   }

@@ -9,11 +9,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.jspecify.annotations.Nullable;
 
 /// The only code in the store that changes the site's files, through its [FileWrites]. Each write
 /// or delete is checked against the version it was approved for at the moment it happens, so an
@@ -147,7 +149,7 @@ final class SiteRestore {
   /// Checks that the file at `path` is still the `approved` version and can be written.
   ///
   /// @throws TargetChanged if it is not
-  void requireApproved(String path, String approved) throws TargetChanged {
+  void requireApproved(String path, @Nullable String approved) throws TargetChanged {
     try {
       SitePath.requireWritable(site, Path.of(path));
       if (standing(path).equals(approved)) return;
@@ -173,7 +175,7 @@ final class SiteRestore {
   }
 
   private boolean put(
-      Checkpoint from, String path, String approved, boolean resumed, Set<Path> folders)
+      Checkpoint from, String path, @Nullable String approved, boolean resumed, Set<Path> folders)
       throws IOException {
     if (resumed
         && from.digests().getOrDefault(path, CheckpointStore.MISSING_FILE).equals(approved)) {
@@ -200,7 +202,7 @@ final class SiteRestore {
     }
     // A folder put back under its first name can bring the file along, already as wanted.
     var wanted = from.digests().get(path);
-    if (!approved.equals(wanted) && present(path).equals(wanted)) return true;
+    if (!Objects.equals(approved, wanted) && present(path).equals(wanted)) return true;
     writes.put(
         SiteFiles.required(folder, folder.relativize(copy)),
         site.resolve(path),
@@ -223,7 +225,7 @@ final class SiteRestore {
     }
   }
 
-  private boolean delete(Checkpoint from, String path, String approved, boolean resumed)
+  private boolean delete(Checkpoint from, String path, @Nullable String approved, boolean resumed)
       throws IOException {
     var target = site.resolve(path);
     boolean mutate = !resumed || !CheckpointStore.MISSING_FILE.equals(approved);
@@ -231,8 +233,9 @@ final class SiteRestore {
     if (CheckpointStore.MISSING_FILE.equals(approved)) requireApproved(path, approved);
     else writes.delete(target, () -> requireApproved(path, approved));
     var store = SiteFiles.coveringStore(from.storePaths(), path);
-    if (!SiteFiles.solveDirectory(SiteFiles.relative(site, target.getParent())))
-      prune(target.getParent(), site.resolve(store == null ? "data" : store));
+    var parent = Objects.requireNonNull(target.getParent());
+    if (!SiteFiles.solveDirectory(SiteFiles.relative(site, parent)))
+      prune(parent, site.resolve(store == null ? "data" : store));
     return mutate;
   }
 
@@ -255,7 +258,10 @@ final class SiteRestore {
 
   /// Removes folders left empty, without removing the site, `data`, or a declared store root.
   private void prune(Path from, Path boundary) {
-    for (var at = from; !at.equals(site) && !at.equals(boundary); at = at.getParent()) {
+    // Both ends are inside the site, so the walk reaches one of them before it runs out of names.
+    for (var at = from;
+        !at.equals(site) && !at.equals(boundary);
+        at = Objects.requireNonNull(at.getParent())) {
       try {
         if (SiteFiles.directoryExists(site, SiteFiles.relative(site, at))) Files.delete(at);
       } catch (NoSuchFileException gone) {

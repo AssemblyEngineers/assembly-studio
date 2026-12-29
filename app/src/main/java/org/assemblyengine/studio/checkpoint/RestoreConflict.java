@@ -6,17 +6,22 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.AppliedRestore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
+import org.jspecify.annotations.Nullable;
 
 /// A restore stopped at a target whose approved version could no longer be verified. The paths
 /// already applied can be reconciled with the editor, and the saved copy can be recovered.
 public final class RestoreConflict extends IOException {
   private final String path;
-  private final Checkpoint source;
+  private final @Nullable Checkpoint source;
   private final Restoration completed;
   private final long backup;
 
   RestoreConflict(
-      String path, Checkpoint source, Restoration completed, long backup, IOException cause) {
+      String path,
+      @Nullable Checkpoint source,
+      Restoration completed,
+      long backup,
+      @Nullable IOException cause) {
     super(
         "The restore stopped because Studio couldn’t verify the reviewed version of " + path + ".",
         cause);

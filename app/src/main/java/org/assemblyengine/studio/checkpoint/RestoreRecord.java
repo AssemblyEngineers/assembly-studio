@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import org.jspecify.annotations.Nullable;
 
 /// The store's `restore.json`, which exists only while a restore is under way or a recorded
 /// conflict is kept as a report. A restore writes it before it changes the site, so a crash in
@@ -25,7 +26,7 @@ final class RestoreRecord {
   /// The record, or null when there is none.
   ///
   /// @throws IOException if it exists and cannot be read
-  RestoreJournal read() throws IOException {
+  @Nullable RestoreJournal read() throws IOException {
     return Files.isRegularFile(file) ? RestoreJournal.read(file) : null;
   }
 

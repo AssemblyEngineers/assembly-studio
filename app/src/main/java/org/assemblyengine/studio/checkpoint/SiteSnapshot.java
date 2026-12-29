@@ -114,7 +114,7 @@ final class SiteSnapshot {
       }
       if (reviewed.isPresent()) checkReviewedDigests(reviewed.get(), digests);
       boolean cells = designCells.isPresent();
-      if (cells) {
+      if (designCells.isPresent()) {
         // Reading it checks the path and the schema before anything is kept.
         DesignCellsFile.read(site, designCells.get());
         Files.copy(site.resolve(designCells.get()), directory.resolve(Checkpoint.CELLS));

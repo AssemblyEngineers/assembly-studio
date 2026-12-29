@@ -19,6 +19,7 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.jspecify.annotations.Nullable;
 
 /// What a restore from a checkpoint would do to the site as it is now, and whether it may. It only
 /// reads the site and the store: a plan names the covered files to write back and the files created
@@ -209,7 +210,7 @@ final class RestoreScope {
   }
 
   /// Why a file made since `current` was taken is not deleted, or null when it is.
-  private static String whyKept(
+  private static @Nullable String whyKept(
       Checkpoint current, String path, boolean named, boolean kitsMissing) {
     if (current.behindLink(path)) return LeftAlone.WAS_LINKED;
     if (!SiteFiles.kitPath(path)) return null;
@@ -287,7 +288,7 @@ final class RestoreScope {
 
   /// [#check] of a redo, which may also delete a file that `leaving`, the checkpoint it goes
   /// forward from, holds.
-  void check(Checkpoint from, Restoration plan, Checkpoint leaving) throws IOException {
+  void check(Checkpoint from, Restoration plan, @Nullable Checkpoint leaving) throws IOException {
     var removed = new HashSet<>(plan.deleted());
     removed.addAll(plan.removeFolders());
     for (var dir : plan.createFolders()) checkFolderCreation(from, dir);
@@ -342,7 +343,8 @@ final class RestoreScope {
       throw new IOException("The checkpoint copy has changed: " + path);
   }
 
-  private void checkDelete(Checkpoint from, String path, Checkpoint leaving) throws IOException {
+  private void checkDelete(Checkpoint from, String path, @Nullable Checkpoint leaving)
+      throws IOException {
     var target = SiteFiles.inside(site, path);
     // Replaying an interrupted restore may no longer see the design that named new data.
     boolean covered =
