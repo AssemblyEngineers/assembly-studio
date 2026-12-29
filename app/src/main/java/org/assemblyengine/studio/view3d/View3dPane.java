@@ -451,6 +451,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private ViewMode mode = ViewMode.SCENE;
   private volatile boolean closed;
   private Span shownStop;
+  private Span shownSetting;
+  private Span runStop;
   private HandleLayer handles;
   private ToolLayer toolLayer;
   private final AnnotationCanvas annotationCanvas;
@@ -567,13 +569,45 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Shows a stop with the setting it names, framed together; `setting` is null when it names none.
   public void showStop(Span span, Span setting) {
-    if (span != null) clearSurveyStop();
     shownStop = span;
+    shownSetting = setting;
+    if (span != null) {
+      clearSurveyStop();
+      runStop = null;
+      outlineStop(span, setting);
+    } else if (runStop == null) outlineStop(null, null);
+  }
+
+  /// Shows where a run stopped, over the stop [#showStop] holds, which returns when this one goes.
+  /// Escape here takes it away too.
+  ///
+  /// @return what takes this outline away, and no later one
+  public Registration showRunStop(Span span) {
+    clearSurveyStop();
+    runStop = span;
+    outlineStop(span, null);
+    return () -> {
+      if (runStop == span) clearRunStop();
+    };
+  }
+
+  private void clearRunStop() {
+    runStop = null;
+    // Nothing frames the stop that returns: the builder was not asking for it.
+    slices.showStop(shownStop, shownSetting, false);
+    repaint();
+  }
+
+  private void outlineStop(Span span, Span setting) {
     if (span != null && (mode == ViewMode.RENDER || mode == ViewMode.PROFILE))
       setMode(ViewMode.SCENE);
     slices.showStop(span, setting, mode == ViewMode.PLAN || mode == ViewMode.ELEVATION);
     if (span != null && mode == ViewMode.SCENE) frameSelection(SlicePane.stopFrame(span, setting));
     repaint();
+  }
+
+  private Span drawnStop() {
+    return runStop != null ? runStop : shownStop;
   }
 
   private Registration surveyStop;
@@ -608,11 +642,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// The cells of the solve stop that is outlined, or null, for tests.
   public Span shownStopForTest() {
-    return shownStop;
+    return drawnStop();
   }
 
   boolean surveyStopShown() {
     return surveyStop != null;
+  }
+
+  /// Whether an outline is up that Escape in this view takes away: a survey's or a run's.
+  boolean escapableStopShown() {
+    return surveyStopShown() || runStop != null;
   }
 
   /// Takes the outline of a survey's stop away, if one is up.
@@ -1694,8 +1733,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     });
   }
 
-  // Escape leaves walking, or else takes a survey's outline away. The action is disabled when
-  // there is neither, and Swing passes a key whose action is disabled on, so Escape keeps every
+  // Escape leaves walking, or else takes a survey's or a run's outline away. The action is
+  // disabled when there is none of them, and Swing passes a key whose action is disabled on, so
+  // Escape keeps every
   // other meaning in the pane.
   private void bindWalkEscape() {
     String id = "studio.leaveWalk";
@@ -1706,13 +1746,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             new AbstractAction() {
               @Override
               public boolean isEnabled() {
-                return pose.walking() || surveyStopShown();
+                return pose.walking() || escapableStopShown();
               }
 
               @Override
               public void actionPerformed(ActionEvent event) {
                 if (pose.walking()) leaveWalk();
-                else clearSurveyStop();
+                else if (surveyStopShown()) clearSurveyStop();
+                else clearRunStop();
               }
             });
   }
@@ -4116,8 +4157,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void paintSceneMarkers(Graphics2D g) {
-    if (shownStop != null)
-      outlines.paintStop(g, shownStop, viewProjection(), getWidth(), getHeight());
+    if (drawnStop() != null)
+      outlines.paintStop(g, drawnStop(), viewProjection(), getWidth(), getHeight());
     var target = elementPicker.target();
     if (target != null && target.cell() != null) {
       clipAwayFrom(g, pickBanner.bar());

@@ -316,7 +316,7 @@ public final class HandleLayer {
   private boolean escapeIsThePanes(String id, JComponent canvas) {
     return id.equals("handles.cancel")
         && canvas == pane
-        && (pane.isWalking() || pane.surveyStopShown())
+        && (pane.isWalking() || pane.escapableStopShown())
         && dragging < 0
         && !pending();
   }

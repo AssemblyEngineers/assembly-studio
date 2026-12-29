@@ -137,8 +137,8 @@ sealed interface RunOutcome {
                   + at.expected()
                   + ". The engine doesn’t report what stands there."
                   + more(at.others())
-                  + " Fetch the world, then remove that block or change the design, and solve"
-                  + " again.")
+                  + " Fetch the world to see what is there. Then put that place right or change"
+                  + " the design, and solve again.")
           .orElse("");
     }
 

@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -304,6 +305,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AtomicBoolean serverUpdateQueued = new AtomicBoolean();
   private final WorkspaceExtensions extensions;
   private Consumer<List<Path>> siteFilesHeard = paths -> {};
+  private int siteChanges;
   private KitPanes kitPanes;
   private ElementKits elementKits;
   private KitSaveNotice kitSaves;
@@ -2621,8 +2623,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// What the proposal controller asks of this window.
   private final class ProposalLinks implements ProposalController.Links {
     @Override
-    public void showStop(Span span) {
-      showStopInView(span, null);
+    public Registration outlineRunStop(Span span) {
+      if (!view3d.isShowing()) dock.revealPreview();
+      var outline = view3d.showRunStop(span);
+      if (memory != null) memory.changed();
+      return outline;
+    }
+
+    @Override
+    public Object siteState() {
+      return Arrays.asList(siteChanges, inputs.used().snapshot());
     }
 
     @Override
@@ -3107,6 +3117,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// @param paths what changed, or null when that is not known
   private void siteFilesChanged(List<Path> paths) {
     if (disposed) return;
+    siteChanges++;
     siteFilesHeard.accept(paths);
     forms.slots().artifactsChanged(paths);
     var form = forms.review().panel();
@@ -3118,6 +3129,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Studio writers report directly because the site watcher can lag or be disabled.
   void reviewedSiteChanged(SiteDiskChange change) {
     if (disposed) return;
+    siteChanges++;
     var paths = change.paths();
     // A read in flight may have discovered a manifest the published catalog has not seen.
     if (plans.savedFiles().invalidate(paths.isEmpty() ? null : paths) || artifactReads.scanning())

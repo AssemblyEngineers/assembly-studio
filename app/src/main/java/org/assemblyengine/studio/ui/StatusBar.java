@@ -287,6 +287,11 @@ public final class StatusBar extends StudioPanel {
     updateMessage();
   }
 
+  /// The problem that stands, or null. Another object once that one is replaced or cleared.
+  public Object standingProblem() {
+    return problem;
+  }
+
   public void clearProblem(String key) {
     if (problem != null && key.equals(problem.key())) {
       problem = null;

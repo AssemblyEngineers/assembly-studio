@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -152,8 +153,11 @@ public final class ProposalController
     /// Why the run widget cannot solve the current selection.
     String solveUnavailableReason();
 
-    /// Outlines and frames the cells a solve stopped at, or takes the outline away for null.
-    void showStop(Span span);
+    /// Outlines and frames the cells a run stopped at, until the returned handle closes.
+    Registration outlineRunStop(Span span);
+
+    /// Equal for as long as the site's files and the world in use are unchanged.
+    Object siteState();
   }
 
   /// Where today's design cells are: the file `ae/scene/designCells` wrote, which is read for the
@@ -235,6 +239,7 @@ public final class ProposalController
   private BiPredicate<Rejection, List<Path>> undoConfirmation;
   private final JobPreviews previews;
   private long lastDesignChange;
+  private int solveStarts;
 
   private final OpenReview open;
   private final ProposalHistory history;
@@ -354,7 +359,17 @@ public final class ProposalController
         solveView,
         open,
         reviewReturn,
-        links::showStop);
+        new RunStopOutline(links::outlineRunStop, this::stopState));
+  }
+
+  /// What a run's stop was found in. Any part changing means it may no longer hold.
+  private Object stopState() {
+    return Arrays.asList(
+        status.standingProblem(),
+        editor.designEditGeneration(),
+        lastDesignChange,
+        solveStarts,
+        links.siteState());
   }
 
   /// Built once the decision's return exists, which an acceptance holds and ends.
@@ -489,6 +504,7 @@ public final class ProposalController
   }
 
   public void solveStarted() {
+    solveStarts++;
     solveView.clearAccepted();
   }
 

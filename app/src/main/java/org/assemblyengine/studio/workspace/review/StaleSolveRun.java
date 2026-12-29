@@ -2,13 +2,11 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.util.ArrayList;
 import java.util.Locale;
-import java.util.function.Consumer;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
-import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.DesignDocuments;
@@ -32,10 +30,10 @@ final class StaleSolveRun {
   private final SolvePresentation solveView;
   private final OpenReview review;
   private final ReviewReturn tabs;
-  private final Consumer<Span> showStop;
+  private final RunStopOutline stopOutline;
 
   /// @param tabs brings Review forward once a set opens
-  /// @param showStop shows the cells a run stopped at in the view
+  /// @param stopOutline shows the cells a run stopped at in the view
   StaleSolveRun(
       SolveResults results,
       SolveReviews solves,
@@ -47,7 +45,7 @@ final class StaleSolveRun {
       SolvePresentation solveView,
       OpenReview review,
       ReviewReturn tabs,
-      Consumer<Span> showStop) {
+      RunStopOutline stopOutline) {
     this.results = results;
     this.solves = solves;
     this.editor = editor;
@@ -58,7 +56,7 @@ final class StaleSolveRun {
     this.solveView = solveView;
     this.review = review;
     this.tabs = tabs;
-    this.showStop = showStop;
+    this.stopOutline = stopOutline;
   }
 
   /// Runs `ae solve --stale` and opens its review set, once Review's commands have said it may
@@ -72,8 +70,7 @@ final class StaleSolveRun {
       solves.clear();
       review.end();
     }
-    // The outline of the last run's stop says nothing about this one.
-    showStop.accept(null);
+    stopOutline.remove();
     var run = results.startRun(editor.designEditGeneration(), System.nanoTime());
     solveView.clearAccepted();
     status.message("Checking what is out of date.");
@@ -247,7 +244,7 @@ final class StaleSolveRun {
         details.toString(),
         Actions.get(SHOW_STOP).name(),
         SHOW_STOP,
-        () -> showStop.accept(box));
+        () -> stopOutline.show(box));
   }
 
   /// Rejects the whole set, saying `outcome`.
@@ -279,6 +276,7 @@ final class StaleSolveRun {
   /// The window closed, which [OpenReview#close] has already recorded: the run's command stops and
   /// its answer opens nothing.
   void close() {
+    stopOutline.remove();
     cancel();
   }
 }

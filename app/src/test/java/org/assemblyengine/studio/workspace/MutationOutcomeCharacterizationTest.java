@@ -308,7 +308,7 @@ class MutationOutcomeCharacterizationTest {
     assertFalse(shown.summary().contains("Inspect"), shown.summary());
   }
 
-  // Plant: a result that drops the saved record's failure leaves a person with no block to remove.
+  // Plant: a result that drops the saved record's failure leaves a person with no place to look at.
   @Test
   void aStoppedApplyNamesTheBlockItsSavedRecordStoppedAt(@TempDir Path temporary) throws Exception {
     var fixture = new StagedOperationFixture(temporary);
@@ -361,7 +361,8 @@ class MutationOutcomeCharacterizationTest {
             .contains(
                 "The block at 0, 0, 4 isn\u2019t what the apply expected there, which is"
                     + " minecraft:air. The engine doesn\u2019t report what stands there. Fetch the"
-                    + " world, then remove that block or change the design, and solve again."),
+                    + " world to see what is there. Then put that place right or change the design,"
+                    + " and solve again."),
         shown.banner());
   }
 

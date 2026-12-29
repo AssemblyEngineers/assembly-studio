@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Window;
+import java.awt.event.ActionEvent;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -28,7 +29,9 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.StaleSetSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -623,19 +626,78 @@ class SolveSetWorkspaceTest {
   @Test
   void inAWindowAStopAfterSolveStaleCanBeShownInTheView() throws Exception {
     solve(stoppedAtACell());
+    openStopDetails();
+    var details = ui(() -> dialogText());
+    assertTrue(details.contains("(cells 83, -42, 75 to 83, -42, 75)"), () -> details);
+    assertNull(drawnStop(), "nothing is marked before the click");
+
+    showStopFromDetails();
+  }
+
+  // Plant: an outline that only the next run takes away marks a cell of a design that has moved on.
+  @Test
+  void inAWindowAnEditTakesTheOutlineOfARunsStopAway() throws Exception {
+    openDesign(Path.of("design.ae"));
+    solve(stoppedAtACell());
+    openStopDetails();
+    showStopFromDetails();
+
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().insert("# moved\n", 0));
+
+    until("take the outline away", () -> drawnStop() == null);
+  }
+
+  // Plant: an Escape that answers only for a walk or a survey leaves the outline up for good.
+  @Test
+  void inAWindowEscapeInTheViewTakesTheOutlineOfARunsStopAway() throws Exception {
+    solve(stoppedAtACell());
+    openStopDetails();
+    showStopFromDetails();
+
+    SwingUtilities.invokeAndWait(() -> {
+      var pane = view.view3dPane();
+      var key = pane.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke("ESCAPE"));
+      var escape = pane.getActionMap().get(key);
+      escape.actionPerformed(new ActionEvent(pane, ActionEvent.ACTION_PERFORMED, null));
+      assertNull(pane.shownStopForTest());
+      assertFalse(
+          pane.getActionMap().get("studio.leaveWalk").isEnabled(),
+          "Escape is left to others again");
+    });
+  }
+
+  // Plant: a run's outline that clears the view's one stop takes the messages panel's with it.
+  @Test
+  void inAWindowAStopOfTheMessagesPanelReturnsWhenARunsOutlineGoes() throws Exception {
+    openDesign(Path.of("design.ae"));
+    solve(stoppedAtACell());
+    var held = new Span(new Point(1, 2, 3), new Point(4, 5, 6));
+    // The messages panel shows and clears its own stop through this call.
+    SwingUtilities.invokeAndWait(() -> view.view3dPane().showStop(held, null));
+    openStopDetails();
+    showStopFromDetails();
+
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().insert("# moved\n", 0));
+
+    until("show the held stop again", () -> held.equals(drawnStop()));
+  }
+
+  private Span drawnStop() throws Exception {
+    return ui(() -> view.view3dPane().shownStopForTest());
+  }
+
+  private void openStopDetails() throws Exception {
     SwingUtilities.invokeLater(
         () -> ((JButton) named(view.statusBar(), "statusRecovery")).doClick());
     until("open Details", () -> ui(() -> dialogButton("Show in view") != null));
-    var details = ui(() -> dialogText());
-    assertTrue(details.contains("(cells 83, -42, 75 to 83, -42, 75)"), () -> details);
-    assertNull(
-        ui(() -> view.view3dPane().shownStopForTest()), "nothing is marked before the click");
+  }
 
+  private void showStopFromDetails() throws Exception {
     SwingUtilities.invokeLater(() -> dialogButton("Show in view").doClick());
     var cell = new Point(83, -42, 75);
-    until(
-        "mark the cell",
-        () -> ui(() -> new Span(cell, cell).equals(view.view3dPane().shownStopForTest())));
+    until("mark the cell", () -> new Span(cell, cell).equals(drawnStop()));
   }
 
   private static JButton dialogButton(String text) {
@@ -746,14 +808,20 @@ class SolveSetWorkspaceTest {
     solve(StaleSolveEvents.parse(set.stdout(), 0));
     until("offer the acceptance", () -> reason("proposal.accept") == null);
     var coming = new AtomicBoolean(true);
-    SwingUtilities.invokeAndWait(
-        () -> EditorTestHooks.comingEdits(view.editorPanel(), coming::get));
-    assertEquals(
+    SwingUtilities.invokeAndWait(() -> {
+      EditorTestHooks.comingEdits(view.editorPanel(), coming::get);
+      // Cells on their way report nothing until they reach the text, so ask Review to look again.
+      view.proposals().fileOperationsChanged();
+    });
+    var why =
         "Save or discard the change in design.ae to accept. These solves were made from the saved"
-            + " file.",
-        reason("proposal.accept"));
+            + " file.";
+    assertEquals(why, reason("proposal.accept"));
+    until("say why in Review", () -> why.equals(blockedText()));
 
     coming.set(false);
+    SwingUtilities.invokeAndWait(() -> view.proposals().fileOperationsChanged());
+    until("clear the reason", () -> blockedText().isEmpty());
     runWhenAvailable("proposal.accept");
     until("show Solve accepted", () -> statusText().contains("Solve accepted."));
     until("settle", this::settled);
