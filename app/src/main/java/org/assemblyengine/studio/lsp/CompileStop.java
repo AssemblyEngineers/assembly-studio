@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.lsp;
 
+import org.jspecify.annotations.Nullable;
+
 /// Why `ae serve` stopped its compile process, and what starts the next check of the design.
 ///
 /// The engine answers every query the process held with the stop and announces it, then acts by
@@ -43,24 +45,24 @@ enum CompileStop {
     RESTART
   }
 
-  private final String word;
+  private final @Nullable String word;
   private final Next next;
   private final String sentence;
 
-  CompileStop(String word, Next next, String sentence) {
+  CompileStop(@Nullable String word, Next next, String sentence) {
     this.word = word;
     this.next = next;
     this.sentence = sentence;
   }
 
   /// The stop for the `reason` of an `ae/compile/stopped` or a `Compile stopped` refusal.
-  static CompileStop of(Object reason) {
+  static CompileStop of(@Nullable Object reason) {
     for (var stop : values()) if (stop.word != null && stop.word.equals(reason)) return stop;
     return UNKNOWN;
   }
 
   /// The engine's word for the reason, or null for one this Studio does not know.
-  String word() {
+  @Nullable String word() {
     return word;
   }
 

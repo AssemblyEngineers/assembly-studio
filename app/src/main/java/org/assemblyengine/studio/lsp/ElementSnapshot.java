@@ -20,6 +20,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.ElementCells;
 import org.assemblyengine.studio.lsp.LanguageServer.ElementKey;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.lsp.LanguageServer.Taken;
+import org.jspecify.annotations.Nullable;
 
 /// The retained engine binding and its freshness. A refresh can report an older binding while a
 /// check is outstanding or has findings. The file versions identify the text it used.
@@ -41,8 +42,8 @@ final class ElementSnapshot {
     var snapshot = snapshot(root.get("snapshot"));
     if (!(root.get("stale") instanceof Boolean stale))
       throw new IllegalArgumentException("Invalid snapshot");
-    var rows = Json.array(root.get("elements"));
-    var versions = Json.object(root.get("versions"));
+    var rows = Json.array(Objects.requireNonNull(root.get("elements"), "Missing member"));
+    var versions = Json.object(Objects.requireNonNull(root.get("versions"), "Missing member"));
     if (snapshot == null) {
       if (!stale || !rows.isEmpty() || !versions.isEmpty())
         throw new IllegalArgumentException("Invalid empty snapshot");
@@ -52,7 +53,7 @@ final class ElementSnapshot {
     versions.keySet().forEach(ElementSnapshot::requireCanonicalPath);
     var elements = new LinkedHashMap<ElementKey, Declaration>();
     for (var row : rows) {
-      var declaration = declaration(Json.object(row));
+      var declaration = declaration(Json.object(Objects.requireNonNull(row, "Missing member")));
       var element = declaration.element();
       var key = new ElementKey(element.path(), element.first(), element.firstCharacter(), snapshot);
       if (elements.putIfAbsent(key, declaration) != null)
@@ -65,7 +66,7 @@ final class ElementSnapshot {
     return binding;
   }
 
-  String snapshot() {
+  @Nullable String snapshot() {
     return binding.snapshot;
   }
 
@@ -89,7 +90,7 @@ final class ElementSnapshot {
     return binding.byKey.containsKey(key);
   }
 
-  ElementKey uniqueKey(String name) {
+  @Nullable ElementKey uniqueKey(@Nullable String name) {
     return name == null ? null : binding.uniqueNames.get(name);
   }
 
@@ -138,11 +139,13 @@ final class ElementSnapshot {
       var root = Json.object(value);
       if (!key.snapshot().equals(root.get("snapshot"))) throw ServeRefusal.superseded();
       var runs = new ArrayList<Run>();
-      for (var row : Json.array(root.get("runs"))) runs.add(run(Json.object(row)));
+      for (var row : Json.array(Objects.requireNonNull(root.get("runs"), "Missing member")))
+        runs.add(run(Json.object(Objects.requireNonNull(row, "Missing member"))));
       // The binding can become stale between the two replies without changing its versions.
       return new CellResponse(
           key,
-          decodeVersions(Json.object(root.get("versions"))),
+          decodeVersions(
+              Json.object(Objects.requireNonNull(root.get("versions"), "Missing member"))),
           runs,
           root.get("stale") instanceof Boolean);
     }
@@ -151,7 +154,7 @@ final class ElementSnapshot {
   /// One continuously retained binding. It has reference identity, even if a later report restores
   /// its contents after a different binding was published.
   static final class Binding {
-    private final String snapshot;
+    private final @Nullable String snapshot;
     private final Map<String, Integer> versions;
     private final List<Element> elements;
     private final List<ElementKey> keys;
@@ -159,7 +162,9 @@ final class ElementSnapshot {
     private final Map<String, ElementKey> uniqueNames;
 
     private Binding(
-        String snapshot, Map<String, Integer> versions, Map<ElementKey, Declaration> ordered) {
+        @Nullable String snapshot,
+        Map<String, Integer> versions,
+        Map<ElementKey, Declaration> ordered) {
       this.snapshot = snapshot;
       this.versions = versions;
       // Both public lists retain the same engine order from the checked identity map.
@@ -187,19 +192,19 @@ final class ElementSnapshot {
 
   private record Declaration(Element element, boolean lowered) {}
 
-  private static String snapshot(Object value) {
+  private static @Nullable String snapshot(@Nullable Object value) {
     if (value == null) return null;
     if (value instanceof String digest && DIGEST.matcher(digest).matches()) return digest;
     throw new IllegalArgumentException("Invalid snapshot");
   }
 
-  private static Map<String, Integer> decodeVersions(Map<String, Object> values) {
+  private static Map<String, Integer> decodeVersions(Map<String, @Nullable Object> values) {
     var versions = new HashMap<String, Integer>();
     values.forEach((path, value) -> versions.put(path, integer(value)));
     return Map.copyOf(versions);
   }
 
-  private static Declaration declaration(Map<String, Object> row) {
+  private static Declaration declaration(Map<String, @Nullable Object> row) {
     if (!(row.get("name") instanceof String name)
         || !(row.get("kind") instanceof String kind)
         || !(row.get("component") instanceof String component)
@@ -207,7 +212,7 @@ final class ElementSnapshot {
         || !(row.get("lowered") instanceof Boolean lowered))
       throw new IllegalArgumentException("Invalid element");
     requireCanonicalPath(path);
-    var range = Json.object(row.get("range"));
+    var range = Json.object(Objects.requireNonNull(row.get("range"), "Missing member"));
     var start = Position.decode(range.get("start"));
     var end = Position.decode(range.get("end"));
     if (end.precedes(start)) throw new IllegalArgumentException("Invalid range");
@@ -238,8 +243,8 @@ final class ElementSnapshot {
   }
 
   private record Position(int line, int character) {
-    static Position decode(Object value) {
-      var position = Json.object(value);
+    static Position decode(@Nullable Object value) {
+      var position = Json.object(Objects.requireNonNull(value, "Missing member"));
       var line = integer(position.get("line"));
       var character = integer(position.get("character"));
       if (line < 0 || character < 0) throw new IllegalArgumentException("Invalid range");
@@ -251,7 +256,7 @@ final class ElementSnapshot {
     }
   }
 
-  private static Box elementBox(Map<String, Object> element, boolean lowered) {
+  private static @Nullable Box elementBox(Map<String, @Nullable Object> element, boolean lowered) {
     if (!element.containsKey("box")) return null;
     if (!lowered) throw new IllegalArgumentException("Invalid box");
     var value = element.get("box");
@@ -266,15 +271,15 @@ final class ElementSnapshot {
   }
 
   private record Corner(int x, int y, int z) {
-    static Corner decode(Object value) {
-      var coordinates = Json.array(value);
+    static Corner decode(@Nullable Object value) {
+      var coordinates = Json.array(Objects.requireNonNull(value, "Missing member"));
       if (coordinates.size() != 3) throw new IllegalArgumentException("Invalid box");
       return new Corner(
           integer(coordinates.get(0)), integer(coordinates.get(1)), integer(coordinates.get(2)));
     }
   }
 
-  private static Run run(Map<String, Object> row) {
+  private static Run run(Map<String, @Nullable Object> row) {
     var block = row.get("block");
     if (!(row.get("role") instanceof String role) || !validBlock(role, block))
       throw new IllegalArgumentException("Invalid cell run");
@@ -289,24 +294,24 @@ final class ElementSnapshot {
         x,
         length,
         role,
-        (String) block,
+        (@Nullable String) block,
         takenBy(row.get("takenBy")));
   }
 
   /// The wire omits `takenBy` for cells the element keeps, so absence decodes to null.
-  private static String takenBy(Object value) {
+  private static @Nullable String takenBy(@Nullable Object value) {
     if (value == null) return null;
     if (value instanceof String by && !by.isEmpty()) return by;
     throw new IllegalArgumentException("Invalid cell run");
   }
 
   /// The wire omits `taken` for an element that lost nothing, and never sends it empty.
-  private static List<Taken> decodeTaken(Object value, boolean lowered) {
+  private static List<Taken> decodeTaken(@Nullable Object value, boolean lowered) {
     if (value == null) return List.of();
     if (!lowered) throw new IllegalArgumentException("Invalid taken");
     var taken = new ArrayList<Taken>();
     for (var row : Json.array(value)) {
-      var entry = Json.object(row);
+      var entry = Json.object(Objects.requireNonNull(row, "Missing member"));
       int cells = integer(entry.get("cells"));
       if (!(entry.get("by") instanceof String by) || by.isEmpty() || cells < 1)
         throw new IllegalArgumentException("Invalid taken");
@@ -316,7 +321,7 @@ final class ElementSnapshot {
     return taken;
   }
 
-  private static boolean validBlock(String role, Object block) {
+  private static boolean validBlock(String role, @Nullable Object block) {
     return switch (role) {
       case "adopt" -> block == null;
       case "clear" -> "minecraft:air".equals(block);

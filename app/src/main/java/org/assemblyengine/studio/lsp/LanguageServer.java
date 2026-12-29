@@ -126,7 +126,7 @@ public interface LanguageServer extends AutoCloseable {
   /// on the connection's reader thread, in the order the notifications arrive, and a listener that
   /// touches Swing must move to the event dispatch thread itself. A listener that throws loses that
   /// one notification and nothing else. Listeners stay across a restart.
-  default Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+  default Runnable subscribe(String method, Consumer<Map<String, @Nullable Object>> listener) {
     return () -> {};
   }
 
@@ -135,7 +135,7 @@ public interface LanguageServer extends AutoCloseable {
   /// Implementations that can replace a connection pass the generation they checked the
   /// notification against, not the one current when the listener runs.
   default Runnable subscribeWithGeneration(
-      String method, ObjLongConsumer<Map<String, Object>> listener) {
+      String method, ObjLongConsumer<Map<String, @Nullable Object>> listener) {
     return subscribe(method, params -> listener.accept(params, connectionGeneration()));
   }
 
@@ -170,7 +170,7 @@ public interface LanguageServer extends AutoCloseable {
   /// @param sentence what happened, for the user
   /// @param reason the engine's `reason`, such as `time_limit`, or null when it gave none
   /// @param retry whether asking again starts the check, without a restart
-  record CheckStop(String sentence, String reason, boolean retry) {}
+  record CheckStop(String sentence, @Nullable String reason, boolean retry) {}
 
   /// The stop of the check of the inputs chosen now, or empty when that check was not stopped. A
   /// stopped tool or job is not one, and neither is a stop from before the inputs were chosen: a
@@ -250,17 +250,17 @@ public interface LanguageServer extends AutoCloseable {
       int end,
       int severity,
       String code,
-      String name,
-      String cause,
+      @Nullable String name,
+      @Nullable String cause,
       String message,
       FindingCells cells,
       String step,
       String fixTitle,
-      String namedPart,
+      @Nullable String namedPart,
       boolean positioned,
-      String standing,
-      ChoiceSource choiceSource,
-      RepairLocation repairLocation) {
+      @Nullable String standing,
+      @Nullable ChoiceSource choiceSource,
+      @Nullable RepairLocation repairLocation) {
     public Diagnostic {
       if (cells == null) cells = FindingCells.none();
       step = step == null ? "" : step;
@@ -313,16 +313,16 @@ public interface LanguageServer extends AutoCloseable {
         int end,
         int severity,
         String code,
-        String name,
-        String cause,
+        @Nullable String name,
+        @Nullable String cause,
         String message,
         FindingCells cells,
         String step,
         String fixTitle,
-        String namedPart,
+        @Nullable String namedPart,
         boolean positioned,
-        String standing,
-        ChoiceSource choiceSource) {
+        @Nullable String standing,
+        @Nullable ChoiceSource choiceSource) {
       this(
           file,
           line,
@@ -350,15 +350,15 @@ public interface LanguageServer extends AutoCloseable {
         int end,
         int severity,
         String code,
-        String name,
-        String cause,
+        @Nullable String name,
+        @Nullable String cause,
         String message,
         FindingCells cells,
         String step,
         String fixTitle,
-        String namedPart,
+        @Nullable String namedPart,
         boolean positioned,
-        String standing) {
+        @Nullable String standing) {
       this(
           file,
           line,
@@ -385,13 +385,13 @@ public interface LanguageServer extends AutoCloseable {
         int end,
         int severity,
         String code,
-        String name,
-        String cause,
+        @Nullable String name,
+        @Nullable String cause,
         String message,
         FindingCells cells,
         String step,
         String fixTitle,
-        String namedPart,
+        @Nullable String namedPart,
         boolean positioned) {
       this(
           file,
@@ -418,8 +418,8 @@ public interface LanguageServer extends AutoCloseable {
         int end,
         int severity,
         String code,
-        String name,
-        String cause,
+        @Nullable String name,
+        @Nullable String cause,
         String message,
         FindingCells cells,
         String step,
@@ -436,8 +436,8 @@ public interface LanguageServer extends AutoCloseable {
         int end,
         int severity,
         String code,
-        String name,
-        String cause,
+        @Nullable String name,
+        @Nullable String cause,
         String message,
         FindingCells cells) {
       this(file, line, start, end, severity, code, name, cause, message, cells, "", "");
@@ -451,8 +451,8 @@ public interface LanguageServer extends AutoCloseable {
         int end,
         int severity,
         String code,
-        String name,
-        String cause,
+        @Nullable String name,
+        @Nullable String cause,
         String message) {
       this(file, line, start, end, severity, code, name, cause, message, FindingCells.none());
     }
@@ -553,7 +553,7 @@ public interface LanguageServer extends AutoCloseable {
       String path,
       int first,
       int last,
-      Box box,
+      @Nullable Box box,
       int firstCharacter,
       int endCharacter,
       List<Taken> taken) {
@@ -562,7 +562,13 @@ public interface LanguageServer extends AutoCloseable {
     }
 
     public Element(
-        String name, String kind, String component, String path, int first, int last, Box box) {
+        String name,
+        String kind,
+        String component,
+        String path,
+        int first,
+        int last,
+        @Nullable Box box) {
       this(name, kind, component, path, first, last, box, 0, Integer.MAX_VALUE);
     }
 
@@ -573,7 +579,7 @@ public interface LanguageServer extends AutoCloseable {
         String path,
         int first,
         int last,
-        Box box,
+        @Nullable Box box,
         int firstCharacter,
         int endCharacter) {
       this(name, kind, component, path, first, last, box, firstCharacter, endCharacter, List.of());
@@ -613,8 +619,15 @@ public interface LanguageServer extends AutoCloseable {
   /// @param block the block id the cells get, or null for an `adopt` run
   /// @param takenBy the later element that took these cells from this one, or null when the element
   ///   keeps them
-  record Run(int y, int z, int x, int length, String role, String block, String takenBy) {
-    public Run(int y, int z, int x, int length, String role, String block) {
+  record Run(
+      int y,
+      int z,
+      int x,
+      int length,
+      String role,
+      @Nullable String block,
+      @Nullable String takenBy) {
+    public Run(int y, int z, int x, int length, String role, @Nullable String block) {
       this(y, z, x, length, role, block, null);
     }
 
@@ -662,7 +675,7 @@ public interface LanguageServer extends AutoCloseable {
   /// @param remedy what the author can do about the finding
   /// @param explanation why the finding exists
   /// @param owner the id of the kernel or extension that raises the finding
-  /// @param concern `quality` or `bookkeeping`
+  /// @param concern `quality` or `bookkeeping`, or null when the catalog gives none
   /// @param downgradable whether a design may downgrade the finding from an error to a warning with
   ///   a `downgrade` declaration
   record CatalogEntry(
@@ -672,7 +685,7 @@ public interface LanguageServer extends AutoCloseable {
       String remedy,
       String explanation,
       String owner,
-      String concern,
+      @Nullable String concern,
       boolean downgradable) {}
 
   /// A component change while the registry reloads.
@@ -707,7 +720,7 @@ public interface LanguageServer extends AutoCloseable {
   /// @param items the completions, in the order to show them
   /// @param note why `items` is empty when the server cannot offer any yet, or null when an empty
   ///   list simply means nothing applies
-  record Completions(List<Completion> items, String note) {
+  record Completions(List<Completion> items, @Nullable String note) {
     public Completions {
       items = List.copyOf(items);
     }

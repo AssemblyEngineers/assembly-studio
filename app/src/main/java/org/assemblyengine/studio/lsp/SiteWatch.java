@@ -15,6 +15,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 import org.assemblyengine.studio.lsp.DocumentLifecycle.Buffer;
 import org.assemblyengine.studio.lsp.LanguageServer.FileEvent;
+import org.jspecify.annotations.Nullable;
 
 /// The site watcher of the current engine connection, and how disk changes become the
 /// `didChangeWatchedFiles` the engine is sent: those the watcher sees, and those Studio reports it
@@ -49,15 +50,18 @@ final class SiteWatch {
 
   private final Path site;
   private final SavedDocumentWrites written;
-  private final Function<Path, Buffer> openBuffer;
+  private final Function<Path, @Nullable Buffer> openBuffer;
   private final Changes changes;
-  private volatile SiteWatcher watcher;
+  private volatile @Nullable SiteWatcher watcher;
   private volatile BiConsumer<List<Map<String, Object>>, List<Map<String, Object>>> processed =
       (observed, forwarded) -> {};
 
   /// @param openBuffer the buffer open for a site-relative path, read under the server's lock
   SiteWatch(
-      Path site, SavedDocumentWrites written, Function<Path, Buffer> openBuffer, Changes changes) {
+      Path site,
+      SavedDocumentWrites written,
+      Function<Path, @Nullable Buffer> openBuffer,
+      Changes changes) {
     this.site = site;
     this.written = written;
     this.openBuffer = openBuffer;

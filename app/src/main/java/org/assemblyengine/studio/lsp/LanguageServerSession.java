@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
+import org.jspecify.annotations.Nullable;
 
 /// A stable service handle that can connect or disconnect a live server.
 public final class LanguageServerSession implements LanguageServer {
@@ -28,18 +29,18 @@ public final class LanguageServerSession implements LanguageServer {
   private final Object generationLock = new Object();
   private long delegateGeneration;
   private volatile List<String> command = List.of();
-  private LanguageContext retained;
+  private @Nullable LanguageContext retained;
   // The elements the last engine listed, shown while the next one starts and has listed none.
   private volatile List<Element> listedBefore = List.of();
   private final List<Subscription> subscriptions = new ArrayList<>();
 
   private final class Subscription implements Runnable {
     private final String method;
-    private final ObjLongConsumer<Map<String, Object>> listener;
+    private final ObjLongConsumer<Map<String, @Nullable Object>> listener;
     private volatile boolean active = true;
     private Runnable detach = () -> {};
 
-    Subscription(String method, ObjLongConsumer<Map<String, Object>> listener) {
+    Subscription(String method, ObjLongConsumer<Map<String, @Nullable Object>> listener) {
       this.method = method;
       this.listener = listener;
     }
@@ -89,7 +90,7 @@ public final class LanguageServerSession implements LanguageServer {
 
   /// As above, giving the process exactly `environment` as its environment, or Studio's own when it
   /// is null.
-  public void connect(List<String> argv, Path cwd, Map<String, String> environment) {
+  public void connect(List<String> argv, Path cwd, @Nullable Map<String, String> environment) {
     synchronized (this) {
       if (closed) throw new IllegalStateException("Session closed");
       var old = delegate;
@@ -290,18 +291,19 @@ public final class LanguageServerSession implements LanguageServer {
   }
 
   @Override
-  public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+  public CompletableFuture<Object> request(String method, @Nullable Map<String, Object> params) {
     return delegate.request(method, params);
   }
 
   @Override
-  public CompletableFuture<Object> backgroundRequest(String method, Map<String, Object> params) {
+  public CompletableFuture<Object> backgroundRequest(
+      String method, @Nullable Map<String, Object> params) {
     return delegate.backgroundRequest(method, params);
   }
 
   @Override
   public CompletableFuture<Object> request(
-      String method, Map<String, Object> params, long expectedGeneration) {
+      String method, @Nullable Map<String, Object> params, long expectedGeneration) {
     LanguageServer target;
     long targetGeneration;
     synchronized (generationLock) {
@@ -334,14 +336,14 @@ public final class LanguageServerSession implements LanguageServer {
   }
 
   @Override
-  public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+  public Runnable subscribe(String method, Consumer<Map<String, @Nullable Object>> listener) {
     Objects.requireNonNull(listener);
     return subscribeWithGeneration(method, (params, generation) -> listener.accept(params));
   }
 
   @Override
   public synchronized Runnable subscribeWithGeneration(
-      String method, ObjLongConsumer<Map<String, Object>> listener) {
+      String method, ObjLongConsumer<Map<String, @Nullable Object>> listener) {
     if (closed) throw new IllegalStateException("Session closed");
     NotificationListeners.requireSubscribable(method);
     var subscription = new Subscription(method, Objects.requireNonNull(listener));

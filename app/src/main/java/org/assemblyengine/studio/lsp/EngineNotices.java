@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// What the engine connection tells the maintainer has gone wrong: a failed start, a stopped design
 /// check, or a stopped worker, and whether the engine is slow to start.
@@ -13,9 +14,9 @@ import org.assemblyengine.studio.json.Json;
 /// server's lock, except a worker stop, which the reader thread records; readers take no lock, so
 /// each notice is a volatile slot.
 final class EngineNotices {
-  private volatile EngineNotice compile;
-  private volatile EngineNotice worker;
-  private volatile String startup;
+  private volatile @Nullable EngineNotice compile;
+  private volatile @Nullable EngineNotice worker;
+  private volatile @Nullable String startup;
   private volatile boolean slowStart;
 
   /// Clears every notice for a new connection.
@@ -54,14 +55,14 @@ final class EngineNotices {
     compile = null;
   }
 
-  EngineNotice compile() {
+  @Nullable EngineNotice compile() {
     return compile;
   }
 
   /// Records a stopped worker, unless it only stopped to cancel.
   ///
   /// @return whether the notice changed
-  boolean workerStopped(Map<String, Object> params) {
+  boolean workerStopped(Map<String, @Nullable Object> params) {
     var reason = params.get("reason");
     if ("cancel_timeout".equals(reason)) return false;
     worker =
@@ -74,12 +75,12 @@ final class EngineNotices {
     return true;
   }
 
-  EngineNotice worker() {
+  @Nullable EngineNotice worker() {
     return worker;
   }
 
   /// Clears the worker notice when it is still `seen`, and says whether it did.
-  boolean clearWorker(EngineNotice seen) {
+  boolean clearWorker(@Nullable EngineNotice seen) {
     if (seen != worker) return false;
     worker = null;
     return true;
@@ -94,7 +95,7 @@ final class EngineNotices {
   }
 
   /// A stopped check, else a stopped worker.
-  EngineNotice current() {
+  @Nullable EngineNotice current() {
     var stopped = compile;
     return stopped == null ? worker : stopped;
   }
@@ -105,7 +106,7 @@ final class EngineNotices {
   }
 
   /// The current problem, or none while a failed start hides it.
-  EngineNotice problem() {
+  @Nullable EngineNotice problem() {
     return startup == null ? current() : null;
   }
 }

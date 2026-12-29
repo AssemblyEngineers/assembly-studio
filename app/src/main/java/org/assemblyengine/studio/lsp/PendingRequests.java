@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import org.jspecify.annotations.Nullable;
 
 /// The requests one connection to `ae serve` has sent and not yet seen answered, each owned from
 /// the moment it is admitted until exactly one of these settles it: its reply, its caller's
@@ -31,7 +32,7 @@ final class PendingRequests {
   private final int reserved;
   private final Map<Long, CompletableFuture<Object>> waiting = new LinkedHashMap<>();
   private final Set<Long> background = new HashSet<>();
-  private ConnectionEnding ended;
+  private @Nullable ConnectionEnding ended;
 
   /// @param limit the most requests the connection holds unanswered
   /// @param backgroundLimit the most of them background streams hold
@@ -62,7 +63,7 @@ final class PendingRequests {
   }
 
   /// Takes the request a reply answers, or null when none waits under `id` any longer.
-  synchronized CompletableFuture<Object> answer(long id) {
+  synchronized @Nullable CompletableFuture<Object> answer(long id) {
     background.remove(id);
     return waiting.remove(id);
   }

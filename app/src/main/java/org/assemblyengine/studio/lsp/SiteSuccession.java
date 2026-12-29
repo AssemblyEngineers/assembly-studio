@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.jspecify.annotations.Nullable;
 
 /// The engine processes of each site, by its real path, that are starting, running or not yet
 /// ended, across every server in the JVM.
@@ -31,7 +32,7 @@ final class SiteSuccession {
     CompletableFuture<Void> ended();
 
     /// The process, or null before it started.
-    Process process();
+    @Nullable Process process();
   }
 
   /// How long a closed process may take to end before the next one of its site kills it: the polite

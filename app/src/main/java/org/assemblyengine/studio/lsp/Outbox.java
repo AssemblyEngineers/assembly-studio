@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Predicate;
+import org.jspecify.annotations.Nullable;
 
 /// The messages waiting for the writer thread, in the order they were queued.
 ///
@@ -17,11 +18,11 @@ import java.util.function.Predicate;
 /// stays between the changes on either side of it.
 final class Outbox<T> {
   private static final class Entry<T> {
-    final Object key;
+    final @Nullable Object key;
     final boolean replaceable;
     final T value;
 
-    Entry(Object key, boolean replaceable, T value) {
+    Entry(@Nullable Object key, boolean replaceable, T value) {
       this.key = key;
       this.replaceable = replaceable;
       this.value = value;
@@ -33,7 +34,7 @@ final class Outbox<T> {
   /// @param accepted false when the queue was full and the message was dropped
   /// @param wake whether the caller must start a drain, because none is running
   /// @param displaced the unsent message the offered one replaced, or null
-  record Offered<T>(boolean accepted, boolean wake, T displaced) {}
+  record Offered<T>(boolean accepted, boolean wake, @Nullable T displaced) {}
 
   private final int limit;
   private final ArrayDeque<Entry<T>> queue = new ArrayDeque<>();
@@ -45,8 +46,8 @@ final class Outbox<T> {
   }
 
   /// Queues a message. A null `key` never replaces anything and is never replaced.
-  synchronized Offered<T> offer(Object key, boolean replaceable, T value) {
-    T displaced = null;
+  synchronized Offered<T> offer(@Nullable Object key, boolean replaceable, T value) {
+    @Nullable T displaced = null;
     var old = key == null ? null : newest.get(key);
     if (replaceable && old != null && old.replaceable) {
       queue.remove(old);

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.lsp;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic.SourceRange;
 import org.jspecify.annotations.Nullable;
 
@@ -42,7 +43,7 @@ public final class RepairLocation {
     return 31 * range.hashCode() + checkedText.hashCode();
   }
 
-  static boolean advertised(Object value) {
+  static boolean advertised(@Nullable Object value) {
     return value instanceof Map<?, ?> diagnostic
         && "AE5001".equals(diagnostic.get("code"))
         && diagnostic.get("data") instanceof Map<?, ?> data
@@ -56,14 +57,20 @@ public final class RepairLocation {
   /// For this cause the Engine relates the block literal to the declaration name. A disk
   /// publication carries no buffer version, so check both reported anchors against the source.
   /// Related messages are free-form and can never establish the meaning of a range.
-  static RepairLocation checked(
-      URI document, Map<String, Object> diagnostic, SourceRange primary, String text) {
+  static @Nullable RepairLocation checked(
+      URI document,
+      Map<String, @Nullable Object> diagnostic,
+      SourceRange primary,
+      @Nullable String text) {
     if (text == null || !advertised(diagnostic)) return null;
-    var data = (Map<?, ?>) diagnostic.get("data");
+    // advertised() has found both members.
+    var data = (Map<?, ?>) Objects.requireNonNull(diagnostic.get("data"));
     if (!(data.get("name") instanceof String name)
         || name.isEmpty()
         || !matches(text, primary, name)) return null;
-    var related = relatedRange(document, (List<?>) diagnostic.get("relatedInformation"));
+    var related =
+        relatedRange(
+            document, (List<?>) Objects.requireNonNull(diagnostic.get("relatedInformation")));
     if (related == null
         || related.line() < primary.line()
         || related.line() == primary.line() && related.start() < primary.end()) return null;
@@ -80,7 +87,7 @@ public final class RepairLocation {
         && text.startsWith(literal, offset);
   }
 
-  private static String blockFact(Object value) {
+  private static @Nullable String blockFact(@Nullable Object value) {
     if (!(value instanceof List<?> facts)) return null;
     String block = null;
     for (var fact : facts) {
@@ -91,7 +98,7 @@ public final class RepairLocation {
     return block;
   }
 
-  private static SourceRange relatedRange(URI document, List<?> related) {
+  private static @Nullable SourceRange relatedRange(URI document, List<?> related) {
     if (!(related.getFirst() instanceof Map<?, ?> item)
         || !(item.get("location") instanceof Map<?, ?> location)
         || !(location.get("uri") instanceof String uri)

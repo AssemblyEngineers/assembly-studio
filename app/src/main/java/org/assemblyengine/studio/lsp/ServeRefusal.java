@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// An error reply from `ae serve`, kept as the code, message and data the contract gives so that a
 /// caller can tell a stopped compile from a stale request and show each as what it is.
@@ -18,23 +19,25 @@ public final class ServeRefusal extends IOException {
 
   /// A refusal with the code, message and data of an `ae serve` error. Public for a caller that
   /// replays recorded replies and so builds the refusal the connection would have.
-  public ServeRefusal(long code, String message, Map<String, Object> data) {
+  public ServeRefusal(long code, String message, Map<String, ? extends @Nullable Object> data) {
     super(message);
     this.code = code;
     // A null member says nothing, and an unmodifiable map cannot hold one.
     this.data =
         data.entrySet().stream()
             .filter(member -> member.getValue() != null)
-            .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
+            .collect(
+                Collectors.toUnmodifiableMap(
+                    Map.Entry::getKey, member -> Objects.requireNonNull(member.getValue())));
   }
 
   /// Reads the `error` member of a response, tolerating members the contract does not give.
-  static ServeRefusal of(Object error) {
+  static ServeRefusal of(@Nullable Object error) {
     if (!(error instanceof Map<?, ?>)) return new ServeRefusal(0, String.valueOf(error), Map.of());
     var map = Json.object(error);
     long code = map.get("code") instanceof Long n ? n : 0;
     String message = map.get("message") instanceof String s ? s : "Unknown error";
-    Map<String, Object> data =
+    Map<String, @Nullable Object> data =
         map.get("data") instanceof Map<?, ?> ? Json.object(map.get("data")) : Map.of();
     return new ServeRefusal(code, message, data);
   }
@@ -51,7 +54,12 @@ public final class ServeRefusal extends IOException {
 
   /// Whether the service says its compile was stopped, so retained results are stale.
   public boolean compileStopped() {
-    return code == -32803 && getMessage().equals("Compile stopped");
+    return code == -32803 && message().equals("Compile stopped");
+  }
+
+  /// The constructors are only given a message, so there is one to compare.
+  private String message() {
+    return Objects.requireNonNull(getMessage());
   }
 
   static ServeRefusal superseded() {
@@ -60,7 +68,7 @@ public final class ServeRefusal extends IOException {
 
   /// Whether the request was made for state that has since changed. Asking again is the answer.
   public boolean contentModified() {
-    return code == CONTENT_MODIFIED && getMessage().equals(CONTENT_MODIFIED_MESSAGE);
+    return code == CONTENT_MODIFIED && message().equals(CONTENT_MODIFIED_MESSAGE);
   }
 
   /// A sentence for the user, by the code and message that `ae serve` documents.
@@ -86,7 +94,7 @@ public final class ServeRefusal extends IOException {
 
   /// The failed input in a saved-file selection, only when all problems name the same input. The
   /// returned name is the protocol's `snapshot` or `registry`, not display text.
-  public String failedInput() {
+  public @Nullable String failedInput() {
     if (code != -32803
         || !"Context rejected".equals(getMessage())
         || !(data.get("problems") instanceof List<?> problems)) return null;
@@ -106,7 +114,7 @@ public final class ServeRefusal extends IOException {
       return "The solver’s files are saved in the old location.";
     if ("AE8028".equals(data.get("code")))
       return "The engine couldn’t use the solver’s saved files.";
-    return switch (getMessage()) {
+    return switch (message()) {
       case "Context rejected" -> {
         var input = failedInput();
         yield input == null
@@ -127,7 +135,7 @@ public final class ServeRefusal extends IOException {
   }
 
   private String invalidParams() {
-    return switch (getMessage()) {
+    return switch (message()) {
       case "Unknown element" -> "The engine can’t find that element in this site.";
       case "Unknown file" -> "The engine can’t find that design file in this site.";
       case "Unknown group" -> "The engine can’t find that group in this site.";
@@ -138,14 +146,14 @@ public final class ServeRefusal extends IOException {
   }
 
   /// The sentence for `ae/compile/stopped` and a `Compile stopped` refusal, by the stop's reason.
-  static String compileStopped(Object reason) {
+  static String compileStopped(@Nullable Object reason) {
     return CompileStop.of(reason).sentence();
   }
 
   /// The sentence for `ae/worker/stopped` and a `Worker stopped` refusal, by the stop's reason. The
   /// engine starts a new worker for the next task, and the stopped one's tool sessions and jobs are
   /// gone.
-  static String workerStopped(Object reason) {
+  static String workerStopped(@Nullable Object reason) {
     return switch (String.valueOf(reason)) {
       case "overflow" ->
           "The engine stopped this task because too many requests arrived at once. Start it again.";

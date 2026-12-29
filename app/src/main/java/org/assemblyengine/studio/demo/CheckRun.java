@@ -6,8 +6,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The outcome of `ae check <receipt> --snapshot <hash> --json`.
 ///
@@ -31,7 +33,12 @@ public record CheckRun(
   ///
   /// @param path the design file the finding is placed in, or null when it has no place
   /// @param name the element the finding is about, or null when it is not about one
-  public record Finding(String code, String cause, String message, String path, String name) {}
+  public record Finding(
+      String code,
+      @Nullable String cause,
+      String message,
+      @Nullable String path,
+      @Nullable String name) {}
 
   /// Reads a recorded event stream, one canonical JSON object to a line.
   ///
@@ -45,7 +52,7 @@ public record CheckRun(
 
     try {
       for (var line : Files.readAllLines(stream)) {
-        var event = Json.object(Json.parse(line));
+        var event = Json.object(Objects.requireNonNull(Json.parse(line)));
         if ("finished".equals(event.get("event"))) {
           return Optional.of(finished(event));
         }
@@ -56,27 +63,29 @@ public record CheckRun(
     }
   }
 
-  private static CheckRun finished(Map<String, Object> event) {
+  private static CheckRun finished(Map<String, @Nullable Object> event) {
     var findings =
         event.get("findings") == null
             ? List.<Finding>of()
-            : Json.array(event.get("findings")).stream().map(CheckRun::finding).toList();
+            : Json.array(Objects.requireNonNull(event.get("findings"))).stream()
+                .map(CheckRun::finding)
+                .toList();
     var differing = event.get("cells_differing");
 
     return new CheckRun(
-        (String) event.get("receipt_id"),
-        (String) event.get("plan_id"),
-        (String) event.get("verdict"),
+        (String) Objects.requireNonNull(event.get("receipt_id")),
+        (String) Objects.requireNonNull(event.get("plan_id")),
+        (String) Objects.requireNonNull(event.get("verdict")),
         differing == null ? 0 : ((Long) differing).intValue(),
         findings);
   }
 
-  private static Finding finding(Object json) {
-    var finding = Json.object(json);
+  private static Finding finding(@Nullable Object json) {
+    var finding = Json.object(Objects.requireNonNull(json));
     return new Finding(
-        (String) finding.get("code"),
+        (String) Objects.requireNonNull(finding.get("code")),
         (String) finding.get("cause"),
-        (String) finding.get("message"),
+        (String) Objects.requireNonNull(finding.get("message")),
         (String) finding.get("path"),
         (String) finding.get("name"));
   }

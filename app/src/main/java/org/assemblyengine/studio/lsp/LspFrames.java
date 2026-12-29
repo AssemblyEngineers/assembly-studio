@@ -7,7 +7,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Bounded LSP framing and JSON serialization for stdio.
 final class LspFrames {
@@ -20,7 +22,7 @@ final class LspFrames {
 
   private LspFrames() {}
 
-  static Map<String, Object> read(InputStream in) throws IOException {
+  static Map<String, @Nullable Object> read(InputStream in) throws IOException {
     int length = -1;
     int count = 0;
     String line;
@@ -43,7 +45,7 @@ final class LspFrames {
       }
     } while (!line.isEmpty());
     if (length < 0 || length > MAX_BODY) throw new IOException("Invalid length");
-    return Json.object(Json.parse(text(in, length)));
+    return Json.object(Objects.requireNonNull(Json.parse(text(in, length)), "Empty message"));
   }
 
   /// The body as text. The bytes are taken as they arrive, so a length that is claimed and never

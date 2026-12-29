@@ -25,12 +25,12 @@ public interface ServeChannel {
   boolean notify(String method, Map<String, Object> params, Object coalesceKey);
 
   /// Listens for a notification, and returns what removes the listener.
-  Runnable subscribe(String method, Consumer<Map<String, Object>> listener);
+  Runnable subscribe(String method, Consumer<Map<String, @Nullable Object>> listener);
 
   /// As [#subscribe], also giving the listener the [#generation] of the connection the notification
   /// was read from.
   default Runnable subscribeWithGeneration(
-      String method, ObjLongConsumer<Map<String, Object>> listener) {
+      String method, ObjLongConsumer<Map<String, @Nullable Object>> listener) {
     return subscribe(method, params -> listener.accept(params, generation()));
   }
 
@@ -105,13 +105,13 @@ public interface ServeChannel {
       }
 
       @Override
-      public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+      public Runnable subscribe(String method, Consumer<Map<String, @Nullable Object>> listener) {
         return channel.subscribe(method, listener);
       }
 
       @Override
       public Runnable subscribeWithGeneration(
-          String method, ObjLongConsumer<Map<String, Object>> listener) {
+          String method, ObjLongConsumer<Map<String, @Nullable Object>> listener) {
         return channel.subscribeWithGeneration(method, listener);
       }
     };
@@ -146,7 +146,7 @@ public interface ServeChannel {
 
       @Override
       public Runnable subscribeWithGeneration(
-          String method, ObjLongConsumer<Map<String, Object>> listener) {
+          String method, ObjLongConsumer<Map<String, @Nullable Object>> listener) {
         return server.subscribeWithGeneration(method, listener);
       }
 
@@ -168,7 +168,7 @@ public interface ServeChannel {
       }
 
       @Override
-      public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+      public Runnable subscribe(String method, Consumer<Map<String, @Nullable Object>> listener) {
         return server.subscribe(method, listener);
       }
     };

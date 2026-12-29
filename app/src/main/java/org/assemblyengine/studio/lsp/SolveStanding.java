@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.Set;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps expected solve work separate from actual design errors. New engines send standing
 /// explicitly; older engines encode an out-of-date solve as an AE3005 error.
@@ -30,7 +31,7 @@ public enum SolveStanding {
     return direct.needed() ? direct : DEPENDENCY;
   }
 
-  public static SolveStanding of(String code, String cause) {
+  public static SolveStanding of(String code, @Nullable String cause) {
     if (!"AE3005".equals(code)) return NONE;
     if ("stale".equals(cause)) return STALE;
     if ("absent".equals(cause)) return ABSENT;

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.demo;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.SceneClient;
@@ -34,7 +35,9 @@ public final class DemoScene {
 
   /// Where the recordings and the tiles they list are, given the demo site's directory.
   public static Path recordings(Path siteDir) {
-    return siteDir.toAbsolutePath().normalize().getParent().getParent().resolve("serve");
+    // A demo site is demo/sites/<name>.
+    var sites = Objects.requireNonNull(siteDir.toAbsolutePath().normalize().getParent());
+    return Objects.requireNonNull(sites.getParent()).resolve("serve");
   }
 
   /// The tile lists the recordings answer: detail 0 for the tiles the design lies in, detail 1 for

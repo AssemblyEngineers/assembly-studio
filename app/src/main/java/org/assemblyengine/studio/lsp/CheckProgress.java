@@ -2,6 +2,7 @@ package org.assemblyengine.studio.lsp;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import org.jspecify.annotations.Nullable;
 
 /// Whether a design check is still running, counted by the `ae/elements` queries that read its
 /// results.
@@ -23,7 +24,7 @@ final class CheckProgress {
   private final AtomicLong designCheckSequence = new AtomicLong();
   private final AtomicLong settledRefresh = new AtomicLong();
   // The query a stop refused that waits for the stop's announcement.
-  private RefreshStamp held;
+  private @Nullable RefreshStamp held;
   // The refresh sequence when the latest stop was announced.
   private long announcedThrough;
   // The compile whose elements were last asked for again after its process ended between checks.
@@ -62,7 +63,7 @@ final class CheckProgress {
   }
 
   /// A stop was announced: returns the query it held, if any, and stops holding it.
-  RefreshStamp announce() {
+  @Nullable RefreshStamp announce() {
     var refused = held;
     held = null;
     announcedThrough = refreshSequence.get();

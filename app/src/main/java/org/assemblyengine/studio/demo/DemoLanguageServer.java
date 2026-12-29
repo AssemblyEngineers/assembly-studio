@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -15,6 +16,7 @@ import java.util.regex.Pattern;
 import org.assemblyengine.studio.contracts.FindingCells;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// A stand-in for the live language service, `ae serve`, that answers from recorded replies.
 ///
@@ -44,12 +46,12 @@ public final class DemoLanguageServer implements LanguageServer {
 
   private final Path dir;
   private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
-  private final Map<String, Object> registry;
-  private final Map<String, Object> catalog;
-  private final Map<String, Object> elementsReply;
-  private final Map<String, Object> ready;
+  private final Map<String, @Nullable Object> registry;
+  private final Map<String, @Nullable Object> catalog;
+  private final Map<String, @Nullable Object> elementsReply;
+  private final Map<String, @Nullable Object> ready;
   private State state = State.READY;
-  private Map<String, Object> reply;
+  private Map<String, @Nullable Object> reply;
 
   /// Opens the recorded replies of one site.
   ///
@@ -57,9 +59,8 @@ public final class DemoLanguageServer implements LanguageServer {
   public DemoLanguageServer(Path dir) {
     this.dir = dir;
     registry = load("registry.json");
-    catalog =
-        Json.object(
-            Json.object(Json.read(dir.getParent().resolve("catalog.json"))).get("findings"));
+    var shared = Objects.requireNonNull(dir.getParent()).resolve("catalog.json");
+    catalog = object(object(Json.read(shared)).get("findings"));
     elementsReply = load("elements.json");
     ready = load("states/ready.json");
     reply = ready;
@@ -97,11 +98,11 @@ public final class DemoLanguageServer implements LanguageServer {
   private List<Diagnostic> reported() {
     var diagnostics = new ArrayList<Diagnostic>();
 
-    for (var fileJson : Json.array(replyWith("files").get("files"))) {
-      var file = Json.object(fileJson);
-      var uri = (String) file.get("uri");
-      for (var diagnosticJson : Json.array(file.get("diagnostics"))) {
-        diagnostics.add(diagnostic(uri, Json.object(diagnosticJson)));
+    for (var fileJson : array(replyWith("files").get("files"))) {
+      var file = object(fileJson);
+      var uri = text(file.get("uri"));
+      for (var diagnosticJson : array(file.get("diagnostics"))) {
+        diagnostics.add(diagnostic(uri, object(diagnosticJson)));
       }
     }
     return diagnostics;
@@ -111,16 +112,16 @@ public final class DemoLanguageServer implements LanguageServer {
   public List<PlanFinding> planFindings() {
     var findings = new ArrayList<PlanFinding>();
 
-    for (var findingJson : Json.array(latestPlan().getOrDefault("findings", List.of()))) {
-      var finding = Json.object(findingJson);
+    for (var findingJson : array(latestPlan().getOrDefault("findings", List.of()))) {
+      var finding = object(findingJson);
       findings.add(
           new PlanFinding(
-              (String) finding.get("code"),
-              (String) finding.get("name"),
-              (String) finding.get("cause"),
-              (String) finding.get("severity"),
-              (String) finding.get("message"),
-              (String) finding.get("place"),
+              text(finding.get("code")),
+              text(finding.get("name")),
+              text(finding.get("cause")),
+              text(finding.get("severity")),
+              text(finding.get("message")),
+              text(finding.get("place")),
               FindingCells.parse(finding.get("cells"), finding.get("cells_omitted"))));
     }
     return findings;
@@ -136,24 +137,24 @@ public final class DemoLanguageServer implements LanguageServer {
     if (!reply.containsKey("buffers")) {
       return Optional.empty();
     }
-    return Optional.ofNullable((String) Json.object(reply.get("buffers")).get(file.toString()));
+    return Optional.ofNullable((String) object(reply.get("buffers")).get(file.toString()));
   }
 
   @Override
   public List<Element> elements() {
     var elements = new ArrayList<Element>();
 
-    for (var elementJson : Json.array(elementsReply.get("elements"))) {
-      var element = Json.object(elementJson);
-      var range = Json.object(element.get("range"));
-      var start = Json.object(range.get("start"));
-      var end = Json.object(range.get("end"));
+    for (var elementJson : array(elementsReply.get("elements"))) {
+      var element = object(elementJson);
+      var range = object(element.get("range"));
+      var start = object(range.get("start"));
+      var end = object(range.get("end"));
       elements.add(
           new Element(
-              (String) element.get("name"),
-              (String) element.get("kind"),
-              (String) element.get("component"),
-              (String) element.get("path"),
+              text(element.get("name")),
+              text(element.get("kind")),
+              text(element.get("component")),
+              text(element.get("path")),
               num(start.get("line")),
               num(end.get("line")),
               box(element.get("box")),
@@ -164,12 +165,12 @@ public final class DemoLanguageServer implements LanguageServer {
     return elements;
   }
 
-  private static List<LanguageServer.Taken> taken(Object json) {
+  private static List<LanguageServer.Taken> taken(@Nullable Object json) {
     if (json == null) return List.of();
     var rows = new ArrayList<LanguageServer.Taken>();
-    for (var row : Json.array(json)) {
-      var entry = Json.object(row);
-      rows.add(new LanguageServer.Taken((String) entry.get("by"), num(entry.get("cells"))));
+    for (var row : array(json)) {
+      var entry = object(row);
+      rows.add(new LanguageServer.Taken(text(entry.get("by")), num(entry.get("cells"))));
     }
     return rows;
   }
@@ -181,17 +182,17 @@ public final class DemoLanguageServer implements LanguageServer {
       return Optional.empty();
     }
 
-    var cells = Json.object(Json.read(file));
+    var cells = object(Json.read(file));
     var runs = new ArrayList<Run>();
-    for (var runJson : Json.array(cells.get("runs"))) {
-      var run = Json.object(runJson);
+    for (var runJson : array(cells.get("runs"))) {
+      var run = object(runJson);
       runs.add(
           new Run(
               num(run.get("y")),
               num(run.get("z")),
               num(run.get("x")),
               num(run.get("length")),
-              (String) run.get("role"),
+              text(run.get("role")),
               (String) run.get("block"),
               (String) run.get("takenBy")));
     }
@@ -214,9 +215,9 @@ public final class DemoLanguageServer implements LanguageServer {
   public Map<String, Integer> fileVersions() {
     var versions = new LinkedHashMap<>(elementVersions());
 
-    for (var fileJson : Json.array(replyWith("files").get("files"))) {
-      var file = Json.object(fileJson);
-      versions.put((String) file.get("uri"), num(file.get("version")));
+    for (var fileJson : array(replyWith("files").get("files"))) {
+      var file = object(fileJson);
+      versions.put(text(file.get("uri")), num(file.get("version")));
     }
     return versions;
   }
@@ -226,14 +227,14 @@ public final class DemoLanguageServer implements LanguageServer {
   public List<Component> components() {
     var components = new ArrayList<Component>();
 
-    for (var componentJson : Json.array(registry.get("components"))) {
-      var component = Json.object(componentJson);
+    for (var componentJson : array(registry.get("components"))) {
+      var component = object(componentJson);
       if (!"kernel".equals(component.get("kind"))) {
         components.add(
             new Component(
-                (String) component.get("id"),
-                (String) component.get("version"),
-                (String) component.get("kind")));
+                text(component.get("id")),
+                text(component.get("version")),
+                text(component.get("kind"))));
       }
     }
     return components;
@@ -243,10 +244,10 @@ public final class DemoLanguageServer implements LanguageServer {
   public List<Kind> kinds() {
     var kinds = new ArrayList<Kind>();
 
-    for (var componentJson : Json.array(registry.get("components"))) {
-      var component = Json.object(componentJson);
-      for (var kindJson : Json.array(component.get("kinds"))) {
-        kinds.add(kind((String) component.get("id"), Json.object(kindJson)));
+    for (var componentJson : array(registry.get("components"))) {
+      var component = object(componentJson);
+      for (var kindJson : array(component.get("kinds"))) {
+        kinds.add(kind(text(component.get("id")), object(kindJson)));
       }
     }
     return kinds;
@@ -258,15 +259,15 @@ public final class DemoLanguageServer implements LanguageServer {
       return Optional.empty();
     }
 
-    var entry = Json.object(catalog.get(code));
+    var entry = object(catalog.get(code));
     return Optional.of(
         new CatalogEntry(
             code,
-            (String) entry.get("name"),
-            (String) entry.get("severity"),
-            (String) entry.get("remedy"),
-            (String) entry.get("explanation"),
-            (String) entry.get("owner"),
+            text(entry.get("name")),
+            text(entry.get("severity")),
+            text(entry.get("remedy")),
+            text(entry.get("explanation")),
+            text(entry.get("owner")),
             (String) entry.get("concern"),
             Boolean.TRUE.equals(entry.get("downgradable"))));
   }
@@ -278,14 +279,14 @@ public final class DemoLanguageServer implements LanguageServer {
     }
 
     var reloads = new ArrayList<Reload>();
-    for (var reloadJson : Json.array(reply.get("components"))) {
-      var reload = Json.object(reloadJson);
+    for (var reloadJson : array(reply.get("components"))) {
+      var reload = object(reloadJson);
       reloads.add(
           new Reload(
-              (String) reload.get("id"),
-              (String) reload.get("from"),
-              (String) reload.get("to"),
-              (String) reload.get("state")));
+              text(reload.get("id")),
+              text(reload.get("from")),
+              text(reload.get("to")),
+              text(reload.get("state"))));
     }
     return reloads;
   }
@@ -306,12 +307,12 @@ public final class DemoLanguageServer implements LanguageServer {
       return Optional.empty();
     }
 
-    var process = Json.object(reply.get("process"));
-    var stderr = Json.array(process.get("stderr")).stream().map(line -> (String) line).toList();
+    var process = object(reply.get("process"));
+    var stderr = array(process.get("stderr")).stream().map(DemoLanguageServer::text).toList();
     return Optional.of(
         new Exit(
-            (String) process.get("command"),
-            (String) process.get("cwd"),
+            text(process.get("command")),
+            text(process.get("cwd")),
             num(process.get("exit")),
             stderr));
   }
@@ -474,13 +475,13 @@ public final class DemoLanguageServer implements LanguageServer {
 
   /// The reply that answers a question about `key`: the active state's when it has one, and the
   /// ready reply's otherwise.
-  private Map<String, Object> replyWith(String key) {
+  private Map<String, @Nullable Object> replyWith(String key) {
     return reply.containsKey(key) ? reply : ready;
   }
 
-  private Map<String, Object> latestPlan() {
+  private Map<String, @Nullable Object> latestPlan() {
     var plan = replyWith("plan").get("plan");
-    return plan == null ? Map.of() : Json.object(plan);
+    return plan == null ? Map.<String, @Nullable Object>of() : Json.object(plan);
   }
 
   /// Names where a completion comes from; the component id is the only name in this recording.
@@ -491,15 +492,15 @@ public final class DemoLanguageServer implements LanguageServer {
     return component;
   }
 
-  private Map<String, Object> load(String name) {
-    return Json.object(Json.read(dir.resolve(name)));
+  private Map<String, @Nullable Object> load(String name) {
+    return object(Json.read(dir.resolve(name)));
   }
 
-  private static Diagnostic diagnostic(String uri, Map<String, Object> json) {
-    var range = Json.object(json.get("range"));
-    var start = Json.object(range.get("start"));
-    var end = Json.object(range.get("end"));
-    var data = Json.object(json.get("data"));
+  private static Diagnostic diagnostic(String uri, Map<String, @Nullable Object> json) {
+    var range = object(json.get("range"));
+    var start = object(range.get("start"));
+    var end = object(range.get("end"));
+    var data = object(json.get("data"));
 
     return new Diagnostic(
         uri,
@@ -507,10 +508,10 @@ public final class DemoLanguageServer implements LanguageServer {
         num(start.get("character")),
         num(end.get("character")),
         num(json.get("severity")),
-        (String) json.get("code"),
+        text(json.get("code")),
         (String) data.get("name"),
         (String) data.get("cause"),
-        (String) json.get("message"),
+        text(json.get("message")),
         FindingCells.parse(data.get("cells"), data.get("cellsOmitted")),
         "",
         "",
@@ -518,29 +519,29 @@ public final class DemoLanguageServer implements LanguageServer {
         !data.containsKey("line") || data.get("line") != null);
   }
 
-  private static Kind kind(String component, Map<String, Object> json) {
+  private static Kind kind(String component, Map<String, @Nullable Object> json) {
     var members = new ArrayList<Member>();
-    for (var memberJson : Json.array(json.get("members"))) {
-      var member = Json.object(memberJson);
+    for (var memberJson : array(json.get("members"))) {
+      var member = object(memberJson);
       members.add(
           new Member(
-              (String) member.get("name"),
-              (String) member.get("type"),
+              text(member.get("name")),
+              text(member.get("type")),
               Boolean.TRUE.equals(member.get("required")),
-              (String) member.get("doc")));
+              text(member.get("doc"))));
     }
-    return new Kind((String) json.get("name"), component, (String) json.get("doc"), members);
+    return new Kind(text(json.get("name")), component, text(json.get("doc")), members);
   }
 
   /// Reads a box given as `min` and `max` corners of `[x, y, z]`, or null when absent.
-  private static Box box(Object json) {
+  private static @Nullable Box box(@Nullable Object json) {
     if (json == null) {
       return null;
     }
 
-    var box = Json.object(json);
-    var min = Json.array(box.get("min"));
-    var max = Json.array(box.get("max"));
+    var box = object(json);
+    var min = array(box.get("min"));
+    var max = array(box.get("max"));
     return new Box(
         num(min.get(0)),
         num(min.get(1)),
@@ -550,13 +551,28 @@ public final class DemoLanguageServer implements LanguageServer {
         num(max.get(2)));
   }
 
-  private static Map<String, Integer> versions(Object json) {
+  private static Map<String, Integer> versions(@Nullable Object json) {
     var versions = new LinkedHashMap<String, Integer>();
-    Json.object(json).forEach((path, version) -> versions.put(path, num(version)));
+    object(json).forEach((path, version) -> versions.put(path, num(version)));
     return versions;
   }
 
-  private static int num(Object json) {
-    return ((Long) json).intValue();
+  private static int num(@Nullable Object json) {
+    return ((Long) Objects.requireNonNull(json)).intValue();
+  }
+
+  // The readers below are for members that a recorded reply has to give. A recording that leaves
+  // one out is broken, and the read fails.
+
+  private static Map<String, @Nullable Object> object(@Nullable Object json) {
+    return Json.object(Objects.requireNonNull(json));
+  }
+
+  private static List<@Nullable Object> array(@Nullable Object json) {
+    return Json.array(Objects.requireNonNull(json));
+  }
+
+  private static String text(@Nullable Object json) {
+    return (String) Objects.requireNonNull(json);
   }
 }

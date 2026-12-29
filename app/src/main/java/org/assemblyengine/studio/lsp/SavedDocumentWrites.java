@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.jspecify.annotations.Nullable;
 
 /// The bytes Studio itself wrote to the site's design sources since the current Engine connection
 /// started, so the site watcher can drop its later report of them.
@@ -80,7 +81,7 @@ public final class SavedDocumentWrites {
   /// drops its report of the same bytes. Returns the record, for [#forget], or null when the file
   /// is something else or cannot be read, which leaves no record. Reads the file under the disk
   /// workers' lock, so call it only for design sources, never for a store or a jar.
-  byte[] recordWritten(Path site, Path target) {
+  byte @Nullable [] recordWritten(Path site, Path target) {
     disk.lock();
     try {
       byte[] now = version(site, target);
@@ -125,7 +126,7 @@ public final class SavedDocumentWrites {
 
   /// The digest of the regular file at `target`, [#ABSENT] when nothing is there, or null when it
   /// is something else or cannot be read.
-  private static byte[] version(Path site, Path target) {
+  private static byte @Nullable [] version(Path site, Path target) {
     try {
       var seen = SitePath.observe(site, site.relativize(target));
       if (seen == null) return ABSENT;

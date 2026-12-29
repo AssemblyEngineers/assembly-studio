@@ -4,6 +4,7 @@ import java.util.Map;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageContext.Input;
 import org.assemblyengine.studio.lsp.LanguageServer.SavedInput;
+import org.jspecify.annotations.Nullable;
 
 /// The confirmed inputs of one connection and the inputs still owed to the site.
 ///
@@ -11,32 +12,32 @@ import org.assemblyengine.studio.lsp.LanguageServer.SavedInput;
 /// reply can leave a saved choice outstanding: KEEP only keeps what this engine already uses.
 final class ContextSelection {
   record Request(Change snapshot, Change registry, boolean restoring) {
-    Map<String, Object> parameters() {
+    Map<String, @Nullable Object> parameters() {
       return LanguageContext.params(snapshot, registry);
     }
   }
 
-  private LanguageContext confirmed;
+  private @Nullable LanguageContext confirmed;
   // The remaining slots of a carried selection. Only confirmed's generation describes this
   // connection.
-  private LanguageContext outstanding;
-  private Throwable refusal;
-  private Request restoration;
+  private @Nullable LanguageContext outstanding;
+  private @Nullable Throwable refusal;
+  private @Nullable Request restoration;
   private int pendingChoices;
 
-  ContextSelection(LanguageContext inherited) {
+  ContextSelection(@Nullable LanguageContext inherited) {
     outstanding = inherited == null || inherited.empty() ? null : inherited;
   }
 
-  LanguageContext confirmed() {
+  @Nullable LanguageContext confirmed() {
     return confirmed;
   }
 
-  LanguageContext chosen() {
+  @Nullable LanguageContext chosen() {
     return confirmed == null ? outstanding : confirmed;
   }
 
-  Throwable refusal() {
+  @Nullable Throwable refusal() {
     return refusal;
   }
 
@@ -49,12 +50,12 @@ final class ContextSelection {
     return refusal != null && outstanding != null && restoration == null && pendingChoices == 0;
   }
 
-  Request restore() {
+  @Nullable Request restore() {
     if (outstanding == null) return null;
     return new Request(select(outstanding.snapshot()), select(outstanding.registry()), true);
   }
 
-  private static Change select(Input input) {
+  private static Change select(@Nullable Input input) {
     return input == null ? Change.KEEP : Change.select(input.selector());
   }
 
@@ -79,7 +80,8 @@ final class ContextSelection {
     refusal = null;
   }
 
-  private static Input remaining(Input saved, Input accepted, Change change) {
+  private static @Nullable Input remaining(
+      @Nullable Input saved, @Nullable Input accepted, Change change) {
     // An accepted CLEAR retires the saved choice even if the worker already had no input.
     return accepted == null && !Change.CLEAR.equals(change) ? saved : null;
   }
@@ -106,12 +108,12 @@ final class ContextSelection {
     return outstanding == null && matchesCompile(generation);
   }
 
-  SavedInput unchosenSavedInput() {
+  @Nullable SavedInput unchosenSavedInput() {
     if (confirmed == null || outstanding == null) return null;
     return outstanding.snapshot() != null ? SavedInput.SNAPSHOT : SavedInput.BLOCK_LIST;
   }
 
-  LanguageContext forReconnect() {
+  @Nullable LanguageContext forReconnect() {
     if (confirmed == null) return outstanding;
     var snapshot = confirmed.snapshot();
     var registry = confirmed.registry();
@@ -130,7 +132,8 @@ final class ContextSelection {
     pendingChoices = 0;
   }
 
-  private static LanguageContext saved(long generation, Input snapshot, Input registry) {
+  private static @Nullable LanguageContext saved(
+      long generation, @Nullable Input snapshot, @Nullable Input registry) {
     return snapshot == null && registry == null
         ? null
         : new LanguageContext(generation, snapshot, registry);

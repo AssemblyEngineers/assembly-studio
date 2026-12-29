@@ -10,12 +10,14 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.contracts.FindingCells;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.DocumentLifecycle.Buffer;
 import org.assemblyengine.studio.lsp.DocumentLifecycle.Publication;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.jspecify.annotations.Nullable;
 
 /// Reads the findings of one `textDocument/publishDiagnostics` into Studio's diagnostics.
 ///
@@ -35,26 +37,32 @@ final class DiagnosticDecoder {
   /// The findings `raw` lists for the publication's document.
   ///
   /// @throws IllegalArgumentException when a finding is malformed
-  List<Diagnostic> decode(Publication publication, URI document, Object raw) {
-    var entries = Json.array(raw);
+  List<Diagnostic> decode(Publication publication, URI document, @Nullable Object raw) {
+    var entries = Json.array(Objects.requireNonNull(raw, "Missing member"));
     var repairText =
         entries.stream().anyMatch(RepairLocation::advertised) ? repairText(publication) : null;
     var path = SitePath.slashed(publication.file());
     var findings = new ArrayList<Diagnostic>();
     for (Object item : entries)
-      findings.add(decode(path, publication.open(), document, repairText, Json.object(item)));
+      findings.add(
+          decode(
+              path,
+              publication.open(),
+              document,
+              repairText,
+              Json.object(Objects.requireNonNull(item, "Missing member"))));
     return findings;
   }
 
   /// The text a repair location is checked against: the open buffer, else the saved file.
-  String repairText(Publication publication) {
+  @Nullable String repairText(Publication publication) {
     if (publication.open() != null) return editorRepairText(publication.open().text());
     // A late publication of a closed overlay does not say what is in the saved file.
     return publication.diskBacked() ? readRepairText(site, publication.file()) : null;
   }
 
   /// Reads a bounded UTF-8 snapshot, preserving the BOM and line endings the editor can address.
-  static String readRepairText(Path site, Path file) {
+  static @Nullable String readRepairText(Path site, Path file) {
     try {
       var bytes = SitePath.readBytes(site, file, MAX_REPAIR_SOURCE);
       return bytes == null
@@ -66,7 +74,7 @@ final class DiagnosticDecoder {
     }
   }
 
-  private static String editorRepairText(String text) {
+  private static @Nullable String editorRepairText(String text) {
     if (text.length() > MAX_REPAIR_SOURCE) return null;
     // The Engine counts a lone CR as a new line. The source editor's document counts LF.
     for (int cr = text.indexOf('\r'); cr >= 0; cr = text.indexOf('\r', cr + 2))
@@ -75,7 +83,11 @@ final class DiagnosticDecoder {
   }
 
   static Diagnostic decode(
-      String path, Buffer source, URI document, String repairText, Map<String, Object> d) {
+      String path,
+      @Nullable Buffer source,
+      URI document,
+      @Nullable String repairText,
+      Map<String, @Nullable Object> d) {
     var primary = primaryRange(d.get("range"));
     var data =
         d.get("data") instanceof Map<?, ?> ? Json.object(d.get("data")) : Map.<String, Object>of();
@@ -83,8 +95,8 @@ final class DiagnosticDecoder {
     if ((severity != 1
             && severity != 2
             && (severity != 3 || !"pending".equals(data.get("standing"))))
-        || !(d.get("code") instanceof String)
-        || !(d.get("message") instanceof String))
+        || !(d.get("code") instanceof String code)
+        || !(d.get("message") instanceof String message))
       throw new IllegalArgumentException("Invalid diagnostic");
     boolean positioned =
         data.containsKey("line")
@@ -96,10 +108,10 @@ final class DiagnosticDecoder {
         primary.start(),
         primary.end(),
         severity,
-        str(d.get("code")),
+        code,
         str(data.get("member")),
         str(data.get("cause")),
-        str(d.get("message")),
+        message,
         FindingCells.parse(data.get("cells"), data.get("cellsOmitted")),
         firstText(data.get("steps"), "text"),
         fixTitle(data.get("fixes")),
@@ -110,10 +122,10 @@ final class DiagnosticDecoder {
         positioned ? RepairLocation.checked(document, d, primary, repairText) : null);
   }
 
-  private static Diagnostic.SourceRange primaryRange(Object value) {
-    var range = Json.object(value);
-    var start = Json.object(range.get("start"));
-    var end = Json.object(range.get("end"));
+  private static Diagnostic.SourceRange primaryRange(@Nullable Object value) {
+    var range = Json.object(Objects.requireNonNull(value, "Missing member"));
+    var start = Json.object(Objects.requireNonNull(range.get("start"), "Missing member"));
+    var end = Json.object(Objects.requireNonNull(range.get("end"), "Missing member"));
     int line = integer(start.get("line"));
     int column = integer(start.get("character"));
     int endLine = integer(end.get("line"));
@@ -123,8 +135,8 @@ final class DiagnosticDecoder {
     return new Diagnostic.SourceRange(line, column, endColumn);
   }
 
-  private static Diagnostic.ChoiceSource choiceSource(
-      Buffer source, Map<String, Object> data, Diagnostic.SourceRange range) {
+  private static Diagnostic.@Nullable ChoiceSource choiceSource(
+      @Nullable Buffer source, Map<String, @Nullable Object> data, Diagnostic.SourceRange range) {
     if (source == null || !"unsupported_choice".equals(data.get("cause"))) return null;
     var text = source.text();
     int from = Diagnostic.sourceOffset(text, range.line(), range.start(), range.end());
@@ -134,7 +146,7 @@ final class DiagnosticDecoder {
     return new Diagnostic.ChoiceSource(text.substring(from, from + length), source.version());
   }
 
-  private static String fixTitle(Object values) {
+  private static String fixTitle(@Nullable Object values) {
     if (values instanceof List<?> rows)
       for (var value : rows)
         if (value instanceof Map<?, ?> row
@@ -144,7 +156,7 @@ final class DiagnosticDecoder {
     return firstText(values, "title");
   }
 
-  private static String firstText(Object values, String key) {
+  private static String firstText(@Nullable Object values, String key) {
     if (values instanceof List<?> rows
         && !rows.isEmpty()
         && rows.getFirst() instanceof Map<?, ?> row
@@ -152,7 +164,7 @@ final class DiagnosticDecoder {
     return "";
   }
 
-  private static String str(Object o) {
+  private static @Nullable String str(@Nullable Object o) {
     return o == null ? null : o.toString();
   }
 }

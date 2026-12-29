@@ -2,6 +2,7 @@ package org.assemblyengine.studio.demo;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Objects;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 
@@ -40,6 +41,8 @@ public final class DemoChanges {
 
   private static Path directory(Path siteDir) {
     var root = siteDir.toAbsolutePath().normalize();
-    return root.getParent().getParent().resolve("changes").resolve(root.getFileName());
+    // A demo site is demo/sites/<name>.
+    var demo = Objects.requireNonNull(Objects.requireNonNull(root.getParent()).getParent());
+    return demo.resolve("changes").resolve(root.getFileName());
   }
 }

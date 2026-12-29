@@ -6,7 +6,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -19,6 +19,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lsp.LiveLanguageServer.RequestFailure;
 import org.assemblyengine.studio.lsp.LiveLanguageServer.RequestTimeout;
+import org.jspecify.annotations.Nullable;
 
 /// One connection to an `ae serve` process: its framing, its writer thread, the requests it has
 /// sent and not seen answered, and the order in which it ends.
@@ -76,7 +77,7 @@ final class ServeTransport implements SiteSuccession.Member {
       Supplier<byte[]> body,
       BooleanSupplier live,
       Runnable dropped,
-      CompletableFuture<Void> written) {
+      @Nullable CompletableFuture<Void> written) {
     Out(boolean shutdown, Supplier<byte[]> body, BooleanSupplier live, Runnable dropped) {
       this(shutdown, body, live, dropped, null);
     }
@@ -100,7 +101,7 @@ final class ServeTransport implements SiteSuccession.Member {
   private final CompletableFuture<Void> watchesRegistered = new CompletableFuture<>();
   // Completes once the process and its descendants have ended, or at once if none started.
   private final CompletableFuture<Void> ended = new CompletableFuture<>();
-  private volatile Process process;
+  private volatile @Nullable Process process;
   private volatile boolean retiring;
   private volatile boolean terminal;
   private volatile boolean launchReturned;
@@ -121,7 +122,7 @@ final class ServeTransport implements SiteSuccession.Member {
   }
 
   @Override
-  public Process process() {
+  public @Nullable Process process() {
     return process;
   }
 
@@ -257,7 +258,7 @@ final class ServeTransport implements SiteSuccession.Member {
 
   /// Completes the request a reply answers, synchronously on the reader thread. Returns false when
   /// `message` is not a reply.
-  boolean answer(Map<String, Object> message) {
+  boolean answer(Map<String, @Nullable Object> message) {
     if (!(message.get("id") instanceof Number n) || message.containsKey("method")) return false;
     if (n.longValue() == SHUTDOWN_ID) {
       if (retiring) shutdownAnswered.complete(null);
@@ -273,7 +274,8 @@ final class ServeTransport implements SiteSuccession.Member {
   }
 
   /// Sends a request. With a `key`, an unsent request of the same key is replaced and fails.
-  CompletableFuture<Object> request(String method, Object params, Object key, boolean background) {
+  CompletableFuture<Object> request(
+      String method, @Nullable Object params, @Nullable Object key, boolean background) {
     long id = ids.incrementAndGet();
     CompletableFuture<Object> f;
     switch (requests.admit(id, background)) {
@@ -347,7 +349,8 @@ final class ServeTransport implements SiteSuccession.Member {
   ///
   /// @param live whether the message still matters when its turn comes
   /// @param dropped what to do when a newer message replaces it unsent
-  boolean send(Map<String, Object> message, Object key, BooleanSupplier live, Runnable dropped) {
+  boolean send(
+      Map<String, Object> message, @Nullable Object key, BooleanSupplier live, Runnable dropped) {
     if (process == null || terminal) return false;
     var method = message.get("method");
     boolean shutdown = "shutdown".equals(method) || "exit".equals(method);
@@ -356,7 +359,7 @@ final class ServeTransport implements SiteSuccession.Member {
     try {
       body = encode(message);
     } catch (IllegalArgumentException failure) {
-      owner.broken(this, failure.getMessage());
+      owner.broken(this, String.valueOf(failure.getMessage()));
       return false;
     }
     return enqueue(key, key != null, new Out(shutdown, () -> body, live, dropped));
@@ -368,7 +371,7 @@ final class ServeTransport implements SiteSuccession.Member {
     return enqueue(document, replaceable, new Out(false, body, () -> true, () -> {}));
   }
 
-  static Map<String, Object> notification(String method, Object params) {
+  static Map<String, Object> notification(String method, @Nullable Object params) {
     var m = new LinkedHashMap<String, Object>();
     m.put("jsonrpc", "2.0");
     m.put("method", method);
@@ -379,11 +382,11 @@ final class ServeTransport implements SiteSuccession.Member {
   /// The encoded body of a notification.
   ///
   /// @throws IllegalArgumentException when it exceeds the frame limit
-  static byte[] notificationBody(String method, Object params) {
+  static byte[] notificationBody(String method, @Nullable Object params) {
     return encode(notification(method, params));
   }
 
-  private static Map<String, Object> request(long id, String method, Object params) {
+  private static Map<String, Object> request(long id, String method, @Nullable Object params) {
     var m = new LinkedHashMap<String, Object>();
     m.put("jsonrpc", "2.0");
     m.put("id", id);
@@ -399,10 +402,11 @@ final class ServeTransport implements SiteSuccession.Member {
     return body;
   }
 
-  private boolean enqueue(Object key, boolean replaceable, Out out) {
+  private boolean enqueue(@Nullable Object key, boolean replaceable, Out out) {
     if (terminal || retiring && !out.shutdown()) return false;
     var offered = outbox.offer(key, replaceable, out);
-    if (offered.displaced() != null) Thread.ofVirtual().start(offered.displaced().dropped());
+    var displaced = offered.displaced();
+    if (displaced != null) Thread.ofVirtual().start(displaced.dropped());
     if (!offered.accepted()) {
       owner.broken(this, "Language server output queue is full");
       return false;
@@ -420,8 +424,11 @@ final class ServeTransport implements SiteSuccession.Member {
 
   private void drain() {
     try {
-      Optional<Out> next;
-      while (!terminal && (next = outbox.poll()).isPresent()) write(next.get());
+      while (!terminal) {
+        var next = outbox.poll();
+        if (next.isEmpty()) return;
+        write(next.get());
+      }
     } catch (RuntimeException e) {
       owner.broken(this, "Unable to write to the language server: " + e.getMessage());
     } catch (Error error) {
@@ -432,7 +439,8 @@ final class ServeTransport implements SiteSuccession.Member {
   }
 
   private void write(Out out) {
-    Process p = process;
+    // Nothing is queued before a process is attached, and none is taken away again.
+    Process p = Objects.requireNonNull(process);
     if (!p.isAlive() || retiring && !out.shutdown() || !out.live().getAsBoolean()) return;
     byte[] body = out.body().get();
     if (terminal || retiring && !out.shutdown()) return;
@@ -442,7 +450,8 @@ final class ServeTransport implements SiteSuccession.Member {
           ("Content-Length: " + body.length + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
       stream.write(body);
       stream.flush();
-      if (out.written() != null) out.written().complete(null);
+      var written = out.written();
+      if (written != null) written.complete(null);
     } catch (IOException e) {
       kill(p);
     }

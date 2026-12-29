@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs.StopAge;
+import org.jspecify.annotations.Nullable;
 
 /// What is true of a design right now, worked out once, and the one place every sentence about it
 /// is made. The preview's notice, the Inspector's state line, the run widget, the status bar, the
@@ -75,7 +76,7 @@ public final class DesignState {
       Optional<StopAge> stop,
       Cells cells,
       boolean reviewOpen,
-      String blockingFile,
+      @Nullable String blockingFile,
       boolean drawingTools) {
     public Facts {
       stop = stop == null ? Optional.empty() : stop;
@@ -173,7 +174,7 @@ public final class DesignState {
           drawingTools);
     }
 
-    public Facts withErrors(int count, String file) {
+    public Facts withErrors(int count, @Nullable String file) {
       return new Facts(
           engine,
           shapes,
@@ -360,7 +361,7 @@ public final class DesignState {
     };
   }
 
-  private String cellsAreOld() {
+  private @Nullable String cellsAreOld() {
     return switch (standing) {
       case NEEDS_SOLVE, STOPPED_THEN_EDITED, NEVER_SOLVED ->
           hasOwnSolve
@@ -371,7 +372,7 @@ public final class DesignState {
     };
   }
 
-  private static String blocked(String file) {
+  private static String blocked(@Nullable String file) {
     if (file == null || file.isBlank()) return "A finding blocks the design preview.";
     return "A finding in " + file.substring(file.lastIndexOf('/') + 1) + " blocks the preview.";
   }

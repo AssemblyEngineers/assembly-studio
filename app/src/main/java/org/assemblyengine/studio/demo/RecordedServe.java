@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -27,6 +28,7 @@ import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.jspecify.annotations.Nullable;
 
 /// The `ae serve` namespaces `workspace`, `tool`, `job` and `scene`, answered from replies the
 /// Engine's conformance fixtures record, as the demo shows them.
@@ -45,22 +47,22 @@ import org.assemblyengine.studio.serve.WorkspaceClient;
 /// Futures complete, and listeners run, on the calling thread. [#replay] is how the demo sends the
 /// recorded notifications.
 public final class RecordedServe implements ServeChannel {
-  private record Request(String method, Map<String, Object> params) {}
+  private record Request(String method, Map<String, ? extends @Nullable Object> params) {}
 
-  private record Reply(Object result, ServeRefusal error) {
+  private record Reply(@Nullable Object result, @Nullable ServeRefusal error) {
     boolean hasResult() {
       return error == null && result != null;
     }
   }
 
-  private record Announcement(String method, Map<String, Object> params) {}
+  private record Announcement(String method, Map<String, @Nullable Object> params) {}
 
   private final Path dir;
   private final Map<Request, Reply> replies;
-  private final Set<Map<String, Object>> printedSettings;
+  private final Set<Map<String, @Nullable Object>> printedSettings;
   private final List<Announcement> announcements = new ArrayList<>();
-  private final Map<String, CopyOnWriteArrayList<Consumer<Map<String, Object>>>> listeners =
-      new ConcurrentHashMap<>();
+  private final Map<String, CopyOnWriteArrayList<Consumer<Map<String, @Nullable Object>>>>
+      listeners = new ConcurrentHashMap<>();
 
   /// Reads every recording in `dir`, which is `demo/serve`.
   public RecordedServe(Path dir) {
@@ -69,7 +71,8 @@ public final class RecordedServe implements ServeChannel {
     try (Stream<Path> files = Files.list(dir)) {
       for (Path file : files.filter(f -> f.toString().endsWith(".jsonl")).sorted().toList())
         for (String line : Files.readAllLines(file, StandardCharsets.UTF_8))
-          if (!line.isBlank()) record(Json.object(Json.parse(line)), exchanges);
+          if (!line.isBlank())
+            record(Json.object(Objects.requireNonNull(Json.parse(line))), exchanges);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -87,25 +90,33 @@ public final class RecordedServe implements ServeChannel {
         .toList();
   }
 
-  private static TilesRequest tileRequest(Map<String, Object> params) {
-    var region = Json.object(params.get("region"));
+  private static TilesRequest tileRequest(Map<String, ? extends @Nullable Object> params) {
+    var region = Json.object(Objects.requireNonNull(params.get("region")));
     var layers =
-        Json.array(params.get("layers")).stream()
-            .map(word -> Layer.valueOf(((String) word).toUpperCase(Locale.ROOT)))
+        Json.array(Objects.requireNonNull(params.get("layers"))).stream()
+            .map(word -> Layer.valueOf(required(word, String.class).toUpperCase(Locale.ROOT)))
             .toList();
     return new TilesRequest(
         Optional.ofNullable((String) params.get("assets")),
         Optional.ofNullable((String) params.get("compile")),
-        Math.toIntExact((Long) params.get("detail")),
+        Math.toIntExact(required(params.get("detail"), Long.class)),
         layers,
         new Span(point(region.get("min")), point(region.get("max"))),
         Optional.ofNullable((String) params.get("registry")),
-        (String) params.get("snapshot"));
+        required(params.get("snapshot"), String.class));
   }
 
-  private static Point point(Object value) {
-    var xyz = Json.array(value);
-    return new Point((Long) xyz.get(0), (Long) xyz.get(1), (Long) xyz.get(2));
+  private static Point point(@Nullable Object value) {
+    var xyz = Json.array(Objects.requireNonNull(value));
+    return new Point(
+        required(xyz.get(0), Long.class),
+        required(xyz.get(1), Long.class),
+        required(xyz.get(2), Long.class));
+  }
+
+  /// A member every recording gives. One that leaves it out is broken, and fails the load.
+  private static <T> T required(@Nullable Object value, Class<T> type) {
+    return type.cast(Objects.requireNonNull(value));
   }
 
   boolean hasSiteSettings() {
@@ -115,26 +126,27 @@ public final class RecordedServe implements ServeChannel {
                 && entry.getValue().hasResult());
   }
 
-  private void record(Map<String, Object> line, Map<Request, Reply> exchanges) {
+  private void record(Map<String, @Nullable Object> line, Map<Request, Reply> exchanges) {
     var params =
         line.get("params") instanceof Map<?, ?>
             ? Json.object(line.get("params"))
-            : Map.<String, Object>of();
+            : Map.<String, @Nullable Object>of();
     if (line.get("notification") instanceof String method) {
       announcements.add(new Announcement(method, params));
       return;
     }
-    ServeRefusal error = null;
+    @Nullable ServeRefusal error = null;
     if (line.get("error") instanceof Map<?, ?> failure) {
       var object = Json.object(failure);
       error =
           new ServeRefusal(
-              (Long) object.get("code"),
-              (String) object.get("message"),
+              required(object.get("code"), Long.class),
+              required(object.get("message"), String.class),
               object.get("data") instanceof Map<?, ?> ? Json.object(object.get("data")) : Map.of());
     }
     exchanges.putIfAbsent(
-        new Request((String) line.get("method"), params), new Reply(line.get("result"), error));
+        new Request(required(line.get("method"), String.class), params),
+        new Reply(line.get("result"), error));
   }
 
   /// The site directory the recorded scene files are under, which a tile's path is relative to.
@@ -142,8 +154,8 @@ public final class RecordedServe implements ServeChannel {
     return dir.resolve("scene");
   }
 
-  private static Set<Map<String, Object>> printedSettings(Map<Request, Reply> replies) {
-    var settings = new HashSet<Map<String, Object>>();
+  private static Set<Map<String, @Nullable Object>> printedSettings(Map<Request, Reply> replies) {
+    var settings = new HashSet<Map<String, @Nullable Object>>();
     for (var entry : replies.entrySet()) {
       var request = entry.getKey();
       if (WorkspaceClient.PRINT_METHOD.equals(request.method())
@@ -153,10 +165,11 @@ public final class RecordedServe implements ServeChannel {
     return Set.copyOf(settings);
   }
 
-  private static Map<String, Object> settingAddress(Map<String, Object> params) {
-    var address = new LinkedHashMap<>(params);
+  private static Map<String, @Nullable Object> settingAddress(
+      Map<String, ? extends @Nullable Object> params) {
+    var address = new LinkedHashMap<String, @Nullable Object>(params);
     address.remove("value");
-    return Map.copyOf(address);
+    return Collections.unmodifiableMap(address);
   }
 
   /// Eligibility and replay use the same first reply. Only controls without a value yet may ask
@@ -168,7 +181,7 @@ public final class RecordedServe implements ServeChannel {
   }
 
   @Override
-  public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+  public CompletableFuture<Object> request(String method, @Nullable Map<String, Object> params) {
     var asked = params == null ? Map.<String, Object>of() : params;
     var reply = replies.get(new Request(method, asked));
     if (reply == null) return CompletableFuture.failedFuture(new MissingRecording(method));
@@ -197,7 +210,7 @@ public final class RecordedServe implements ServeChannel {
   }
 
   @Override
-  public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+  public Runnable subscribe(String method, Consumer<Map<String, @Nullable Object>> listener) {
     var list = listeners.computeIfAbsent(method, m -> new CopyOnWriteArrayList<>());
     list.add(listener);
     return () -> list.remove(listener);

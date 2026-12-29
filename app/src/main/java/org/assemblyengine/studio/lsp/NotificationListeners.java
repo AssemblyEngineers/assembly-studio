@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.ObjLongConsumer;
+import org.jspecify.annotations.Nullable;
 
 /// The listeners for the notifications a client of `ae serve` may hear.
 ///
@@ -17,7 +18,7 @@ final class NotificationListeners {
   private static final Set<String> SUBSCRIBABLE =
       Set.of("ae/tool/preview", "ae/job/progress", "ae/worker/stopped");
 
-  private final Map<String, CopyOnWriteArrayList<ObjLongConsumer<Map<String, Object>>>>
+  private final Map<String, CopyOnWriteArrayList<ObjLongConsumer<Map<String, @Nullable Object>>>>
       subscribers = new ConcurrentHashMap<>();
 
   static void requireSubscribable(String method) {
@@ -26,7 +27,7 @@ final class NotificationListeners {
   }
 
   /// Adds a listener for `method` and returns what removes it.
-  Runnable subscribe(String method, ObjLongConsumer<Map<String, Object>> listener) {
+  Runnable subscribe(String method, ObjLongConsumer<Map<String, @Nullable Object>> listener) {
     requireSubscribable(method);
     var list = subscribers.computeIfAbsent(method, m -> new CopyOnWriteArrayList<>());
     list.add(listener);
@@ -35,7 +36,7 @@ final class NotificationListeners {
 
   /// Hands a notification to its listeners with the generation `receive` checked it against. Each
   /// gets the same read-only parameters.
-  void publish(String method, Map<String, Object> params, long epoch) {
+  void publish(String method, Map<String, @Nullable Object> params, long epoch) {
     var list = subscribers.get(method);
     if (list == null) return;
     var shared = Collections.unmodifiableMap(params);

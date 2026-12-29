@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.jspecify.annotations.Nullable;
 
 /// Owns buffers and findings for normalized, site-relative paths. The server lock serializes all
 /// access except reads of the immutable finding view. A path's last issued version outlives its
@@ -25,7 +26,7 @@ final class DocumentLifecycle {
       List<Diagnostic> findings, List<Diagnostic> outcomes, boolean holdingBackErrors) {}
 
   /// The buffers observed before parsing. A disk publication has no compiled overlay.
-  record Publication(Path file, Buffer open, Buffer compiled, int lastVersion) {
+  record Publication(Path file, @Nullable Buffer open, @Nullable Buffer compiled, int lastVersion) {
     boolean diskBacked() {
       return compiled == null;
     }
@@ -50,17 +51,17 @@ final class DocumentLifecycle {
 
   private static final class FileFindings {
     final List<Diagnostic> entries;
-    final Buffer source;
+    final @Nullable Buffer source;
     final int issuedWhenPublished;
     boolean awaitingStatus;
 
-    FileFindings(List<Diagnostic> entries, Buffer source, int issuedWhenPublished) {
+    FileFindings(List<Diagnostic> entries, @Nullable Buffer source, int issuedWhenPublished) {
       this.entries = List.copyOf(entries);
       this.source = source;
       this.issuedWhenPublished = issuedWhenPublished;
     }
 
-    boolean admitClear(Integer version, Document opened) {
+    boolean admitClear(@Nullable Integer version, @Nullable Document opened) {
       if (version == null) {
         if (opened == null) return true;
         // A disk clear cannot settle a finding already published for the reopened text.
@@ -108,7 +109,7 @@ final class DocumentLifecycle {
     return true;
   }
 
-  Buffer buffer(Path file) {
+  @Nullable Buffer buffer(Path file) {
     return buffer(open.get(file));
   }
 
@@ -120,7 +121,7 @@ final class DocumentLifecycle {
 
   /// The same text under a version the server has not seen, to send a document again.
   Buffer reissue(Path file) {
-    var document = open.get(file);
+    var document = Objects.requireNonNull(open.get(file), "Document not open");
     document.buffer = issue(file, document.buffer.text());
     return document.buffer;
   }
@@ -168,7 +169,7 @@ final class DocumentLifecycle {
 
   /// The engine may send this clear only once. Admit it and replace the findings before a tab can
   /// close or reopen, so a change in buffer identity cannot discard an accepted clear.
-  boolean clearFindings(Path file, Integer version) {
+  boolean clearFindings(Path file, @Nullable Integer version) {
     if (version != null && (version <= 0 || version > lastVersion(file))) return false;
     var opened = open.get(file);
     var previous = findings.get(file);
@@ -180,7 +181,7 @@ final class DocumentLifecycle {
     return true;
   }
 
-  Publication beginPublication(Path file, Integer version) {
+  @Nullable Publication beginPublication(Path file, @Nullable Integer version) {
     // Even a dropped nonempty list means the engine now owes a clearing list. A subsequent
     // status cannot retire the existing findings by omission.
     var previous = findings.get(file);
@@ -209,7 +210,7 @@ final class DocumentLifecycle {
     return true;
   }
 
-  private static Buffer buffer(Document document) {
+  private static @Nullable Buffer buffer(@Nullable Document document) {
     return document == null ? null : document.buffer;
   }
 
@@ -228,7 +229,10 @@ final class DocumentLifecycle {
       var ranges = changedRanges(entry.getKey(), source);
       for (var finding : published.entries) {
         if (finding.outcome()) outcomes.add(finding);
-        else if (ranges == null || !typedOver(finding, source.text(), ranges)) current.add(finding);
+        // There are ranges only for findings published with a source.
+        else if (ranges == null
+            || !typedOver(finding, Objects.requireNonNull(source).text(), ranges))
+          current.add(finding);
         else heldBack |= finding.error() && !SolveStanding.inKit(finding);
       }
     }
@@ -236,7 +240,7 @@ final class DocumentLifecycle {
     if (!next.equals(view)) view = next;
   }
 
-  private List<TextSpan> changedRanges(Path file, Buffer source) {
+  private @Nullable List<TextSpan> changedRanges(Path file, @Nullable Buffer source) {
     if (source == null) return null;
     var document = open.getOrDefault(file, closing.get(file));
     if (document == null || document.buffer.version() == source.version()) return null;
@@ -276,7 +280,8 @@ final class DocumentLifecycle {
 
   /// Maps each edit to its own range in the original text. Returns null when the retained edits
   /// cannot connect the two versions, for example after a resync or after trimming older edits.
-  static List<TextSpan> touched(Collection<Edit> history, int from, int to, int originalLength) {
+  static @Nullable List<TextSpan> touched(
+      Collection<Edit> history, int from, int to, int originalLength) {
     // Keep a position past the text so an edit at the end still maps after a full replacement.
     List<UnchangedText> kept = List.of(new UnchangedText(0, 0, originalLength + 1));
     var places = new ArrayList<TextSpan>();

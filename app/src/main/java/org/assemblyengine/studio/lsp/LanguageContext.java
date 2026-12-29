@@ -3,6 +3,7 @@ package org.assemblyengine.studio.lsp;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The stored snapshot and registry dump a language service compiles against, as `ae/setContext`
 /// accepted them.
@@ -10,7 +11,7 @@ import org.assemblyengine.studio.json.Json;
 /// @param generation how many accepted changes the service has counted
 /// @param snapshot the selected snapshot or manifest, or null while none is selected
 /// @param registry the selected registry dump, or null while none is selected
-public record LanguageContext(long generation, Input snapshot, Input registry) {
+public record LanguageContext(long generation, @Nullable Input snapshot, @Nullable Input registry) {
   /// One selected stored file.
   ///
   /// @param selector the digest the service resolved the selection to
@@ -39,15 +40,15 @@ public record LanguageContext(long generation, Input snapshot, Input registry) {
   private record Select(String selector) implements Change {}
 
   /// The `ae/setContext` parameters for a pair of changes.
-  static Map<String, Object> params(Change snapshot, Change registry) {
-    var params = new LinkedHashMap<String, Object>();
+  static Map<String, @Nullable Object> params(Change snapshot, Change registry) {
+    var params = new LinkedHashMap<String, @Nullable Object>();
     put(params, "snapshot", snapshot);
     put(params, "registry", registry);
     if (params.isEmpty()) throw new IllegalArgumentException("Choose a snapshot or a registry");
     return params;
   }
 
-  private static void put(Map<String, Object> params, String name, Change change) {
+  private static void put(Map<String, @Nullable Object> params, String name, Change change) {
     if (change instanceof Clear) params.put(name, null);
     else if (change instanceof Select select) params.put(name, select.selector());
   }
@@ -61,7 +62,7 @@ public record LanguageContext(long generation, Input snapshot, Input registry) {
         generation, input(root.get("snapshot")), input(root.get("registry")));
   }
 
-  private static Input input(Object value) {
+  private static @Nullable Input input(@Nullable Object value) {
     if (value == null) return null;
     var input = Json.object(value);
     if (!(input.get("selector") instanceof String selector)

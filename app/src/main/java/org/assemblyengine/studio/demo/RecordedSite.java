@@ -15,6 +15,7 @@ import org.assemblyengine.studio.serve.SceneTile;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.RecordedScene;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
+import org.jspecify.annotations.Nullable;
 
 /// The presentation of a recorded site. A sample opens at a declaration in its design and uses the
 /// tiles recorded for it. The diagnostic demo retains its authored tour of engine behavior.
@@ -29,10 +30,10 @@ public final class RecordedSite {
       EditorStart editor, SceneFrame frame, RecordedServe serve, List<TilesRequest> tiles) {}
 
   private final Path root;
-  private final Sample sample;
-  private RecordedServe diagnosticServe;
+  private final @Nullable Sample sample;
+  private @Nullable RecordedServe diagnosticServe;
 
-  private RecordedSite(Path root, Sample sample) {
+  private RecordedSite(Path root, @Nullable Sample sample) {
     this.root = root;
     this.sample = sample;
   }
@@ -98,7 +99,7 @@ public final class RecordedSite {
   }
 
   public List<EditorStart> editorStart() {
-    return diagnostic()
+    return sample == null
         ? List.of(
             new EditorStart(Path.of("plots/yard.ae"), 1, 1),
             new EditorStart(Path.of("site.ae"), 1, 1),
@@ -108,28 +109,28 @@ public final class RecordedSite {
   }
 
   public Optional<SceneFrame> frame() {
-    return diagnostic() ? Optional.empty() : Optional.of(sample.frame());
+    return sample == null ? Optional.empty() : Optional.of(sample.frame());
   }
 
   public Camera home() {
-    return diagnostic() ? DemoScene.home() : sample.frame().camera();
+    return sample == null ? DemoScene.home() : sample.frame().camera();
   }
 
   public boolean hasSiteSettings() {
-    return diagnostic() || sample.serve().hasSiteSettings();
+    return sample == null || sample.serve().hasSiteSettings();
   }
 
   /// Reuse the exact same replay for the inspector, drawing catalog and scene. A scene still has
   /// its own lifetime with the window, so reopening releases all previous meshes and buffers.
   public synchronized RecordedServe serve() {
-    if (!diagnostic()) return sample.serve();
+    if (sample != null) return sample.serve();
     if (diagnosticServe == null) diagnosticServe = new RecordedServe(DemoScene.recordings(root));
     return diagnosticServe;
   }
 
   public RecordedScene openScene() {
     var channel = serve();
-    return diagnostic()
+    return sample == null
         ? DemoScene.open(channel)
         : new RecordedScene(
             new SceneClient(channel), channel.siteRoot(), sample.tiles(), Optional.empty());

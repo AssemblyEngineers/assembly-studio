@@ -14,6 +14,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
@@ -21,6 +22,7 @@ import java.util.stream.Stream;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.jspecify.annotations.Nullable;
 
 /// A site as the demo shows it.
 ///
@@ -67,7 +69,7 @@ public final class DemoSite {
 
   private final Path root;
   private final LanguageServer lsp;
-  private final RecordedSite recording;
+  private final @Nullable RecordedSite recording;
   private final AtomicLong scans = new AtomicLong();
   // The number of the published listing; the files found when the site opened count as 0.
   private long published;
@@ -81,7 +83,8 @@ public final class DemoSite {
     this(root, lsp, demo ? RecordedSite.diagnostic(root) : null, new Listing(0, files));
   }
 
-  private DemoSite(Path root, LanguageServer lsp, RecordedSite recording, Listing listing) {
+  private DemoSite(
+      Path root, LanguageServer lsp, @Nullable RecordedSite recording, Listing listing) {
     this.root = root;
     this.lsp = lsp;
     this.recording = recording;
@@ -404,12 +407,13 @@ public final class DemoSite {
     var plans = new ArrayList<Plan>();
     try (Stream<Path> planDirs = Files.list(dir)) {
       for (var planDir : planDirs.sorted().toList()) {
-        var manifest = Json.object(Json.read(planDir.resolve("manifest.json")));
+        var manifest =
+            Json.object(Objects.requireNonNull(Json.read(planDir.resolve("manifest.json"))));
         plans.add(
             new Plan(
-                (String) manifest.get("plan_id"),
-                Json.array(manifest.get("elements")).size(),
-                (Boolean) manifest.get("blocking")));
+                (String) Objects.requireNonNull(manifest.get("plan_id")),
+                Json.array(Objects.requireNonNull(manifest.get("elements"))).size(),
+                (Boolean) Objects.requireNonNull(manifest.get("blocking"))));
       }
     } catch (IOException e) {
       throw new UncheckedIOException(e);
@@ -425,7 +429,7 @@ public final class DemoSite {
       return Optional.empty();
     }
     var stream =
-        demoDir(root)
+        Objects.requireNonNull(demoDir(root))
             .resolve("commands")
             .resolve(root.getFileName())
             .resolve("check-" + receipt + ".jsonl");
@@ -441,7 +445,10 @@ public final class DemoSite {
       return Optional.empty();
     }
     var recording =
-        demoDir(root).resolve("commands").resolve(root.getFileName()).resolve(command + ".jsonl");
+        Objects.requireNonNull(demoDir(root))
+            .resolve("commands")
+            .resolve(root.getFileName())
+            .resolve(command + ".jsonl");
     if (!Files.isRegularFile(recording)) {
       return Optional.empty();
     }
@@ -474,7 +481,7 @@ public final class DemoSite {
   }
 
   /// The demo directory that holds `sites/` and the recordings, given a site's root.
-  private static Path demoDir(Path siteRoot) {
+  private static @Nullable Path demoDir(Path siteRoot) {
     var parent = siteRoot.getParent();
     return parent == null ? null : parent.getParent();
   }

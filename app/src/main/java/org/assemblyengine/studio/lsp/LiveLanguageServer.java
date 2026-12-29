@@ -41,6 +41,7 @@ import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lsp.CheckProgress.RefreshStamp;
 import org.assemblyengine.studio.lsp.DocumentLifecycle.Buffer;
 import org.assemblyengine.studio.lsp.DocumentLifecycle.Publication;
+import org.jspecify.annotations.Nullable;
 
 /// A bounded, asynchronous stdio connection to an explicitly selected AE command.
 ///
@@ -88,7 +89,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private final Path site;
 
   /// The whole environment the process gets, or null to give it the one Studio has.
-  private final Map<String, String> environment;
+  private final @Nullable Map<String, String> environment;
 
   private static final Executor LAUNCHERS =
       new ThreadPoolExecutor(
@@ -110,6 +111,9 @@ public final class LiveLanguageServer implements LanguageServer {
     Runnable schedule(Runnable slow, Runnable expired);
   }
 
+  // The constructor's restart() assigns it, since nothing has closed the server yet, and it is
+  // never cleared.
+  @SuppressWarnings("NullAway.Init")
   private volatile ServeTransport transport;
 
   /// What every connection of this server asks of it. `broken` and `ended` do not take this lock
@@ -153,25 +157,25 @@ public final class LiveLanguageServer implements LanguageServer {
   private final DiagnosticDecoder decoder;
   private final SavedDocumentWrites written;
   private final EngineOutput output = new EngineOutput();
-  private volatile Process process;
+  private volatile @Nullable Process process;
   private final SiteWatch siteWatch;
   private volatile State state = State.RELOADING;
-  private volatile Exit exit;
+  private volatile @Nullable Exit exit;
   private final ContextSelection inputs;
   private volatile List<String> namespaces = List.of();
-  private volatile Status status;
+  private volatile @Nullable Status status;
   private final EngineNotices notices = new EngineNotices();
 
   /// Keeps transport diagnostics separate from the explanation that belongs in the interface.
   public static final class RequestFailure extends IOException {
     private final String detail;
-    private final ConnectionEnding ending;
+    private final @Nullable ConnectionEnding ending;
 
     RequestFailure(String headline, String detail) {
       this(headline, detail, null);
     }
 
-    private RequestFailure(String headline, String detail, ConnectionEnding ending) {
+    private RequestFailure(String headline, String detail, @Nullable ConnectionEnding ending) {
       super(headline);
       this.detail = detail;
       this.ending = ending;
@@ -210,7 +214,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private final NotificationListeners subscribers = new NotificationListeners();
 
   // Each handler is given the generation of the connection the notification was read from.
-  private final Map<String, ObjLongConsumer<Map<String, Object>>> notifications =
+  private final Map<String, ObjLongConsumer<Map<String, @Nullable Object>>> notifications =
       Map.of(
           "textDocument/publishDiagnostics", this::diagnosticsMessage,
           "ae/resync", (params, epoch) -> resync(epoch),
@@ -218,9 +222,11 @@ public final class LiveLanguageServer implements LanguageServer {
           "ae/compile/stopped", this::compileStopped,
           "ae/worker/stopped", this::workerStopped,
           "ae/tool/preview",
-              (params, epoch) -> subscribers.publish("ae/tool/preview", params, epoch),
+              (Map<String, @Nullable Object> params, long epoch) ->
+                  subscribers.publish("ae/tool/preview", params, epoch),
           "ae/job/progress",
-              (params, epoch) -> subscribers.publish("ae/job/progress", params, epoch));
+              (Map<String, @Nullable Object> params, long epoch) ->
+                  subscribers.publish("ae/job/progress", params, epoch));
 
   /// The latest `ae/status` the service sent.
   ///
@@ -238,7 +244,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private volatile ElementSnapshot elementView = ElementSnapshot.EMPTY;
   // Under this server's lock: the versions of the latest status.
-  private Object statusVersions;
+  private @Nullable Object statusVersions;
   // Its held query and announcements are used under this server's lock.
   private final CheckProgress progress = new CheckProgress();
   // Under this server's lock, the cache belongs to elementView's binding and generation.
@@ -257,19 +263,23 @@ public final class LiveLanguageServer implements LanguageServer {
 
   /// Starts the command and, once it is initialized, selects the stored files of `inherited` again
   /// when it is not null.
-  public LiveLanguageServer(List<String> argv, Path cwd, LanguageContext inherited) {
+  public LiveLanguageServer(List<String> argv, Path cwd, @Nullable LanguageContext inherited) {
     this(argv, cwd, inherited, Clock.systemUTC());
   }
 
   /// As above, with the clock that dates crashes, so a test can move time.
-  LiveLanguageServer(List<String> argv, Path cwd, LanguageContext inherited, Clock clock) {
+  LiveLanguageServer(
+      List<String> argv, Path cwd, @Nullable LanguageContext inherited, Clock clock) {
     this(argv, cwd, null, inherited, clock);
   }
 
   /// Starts the command with exactly `environment` as its environment, or Studio's own when it is
   /// null. Studio supplies the engine's fixed environment for `ae serve`.
   public LiveLanguageServer(
-      List<String> argv, Path cwd, Map<String, String> environment, LanguageContext inherited) {
+      List<String> argv,
+      Path cwd,
+      @Nullable Map<String, String> environment,
+      @Nullable LanguageContext inherited) {
     this(argv, cwd, environment, inherited, Clock.systemUTC());
   }
 
@@ -277,8 +287,8 @@ public final class LiveLanguageServer implements LanguageServer {
   public LiveLanguageServer(
       List<String> argv,
       Path cwd,
-      Map<String, String> environment,
-      LanguageContext inherited,
+      @Nullable Map<String, String> environment,
+      @Nullable LanguageContext inherited,
       EngineTimer timer) {
     this(argv, cwd, environment, inherited, timer, new SavedDocumentWrites());
   }
@@ -286,8 +296,8 @@ public final class LiveLanguageServer implements LanguageServer {
   LiveLanguageServer(
       List<String> argv,
       Path cwd,
-      Map<String, String> environment,
-      LanguageContext inherited,
+      @Nullable Map<String, String> environment,
+      @Nullable LanguageContext inherited,
       EngineTimer timer,
       SavedDocumentWrites written) {
     this(
@@ -305,8 +315,8 @@ public final class LiveLanguageServer implements LanguageServer {
   private LiveLanguageServer(
       List<String> argv,
       Path cwd,
-      Map<String, String> environment,
-      LanguageContext inherited,
+      @Nullable Map<String, String> environment,
+      @Nullable LanguageContext inherited,
       Clock clock) {
     this(argv, cwd, environment, inherited, clock, ProcessBuilder::start, null);
   }
@@ -314,11 +324,11 @@ public final class LiveLanguageServer implements LanguageServer {
   LiveLanguageServer(
       List<String> argv,
       Path cwd,
-      Map<String, String> environment,
-      LanguageContext inherited,
+      @Nullable Map<String, String> environment,
+      @Nullable LanguageContext inherited,
       Clock clock,
       ProcessStarter starter,
-      LaunchDeadline launchDeadline) {
+      @Nullable LaunchDeadline launchDeadline) {
     this(
         argv,
         cwd,
@@ -336,11 +346,11 @@ public final class LiveLanguageServer implements LanguageServer {
   LiveLanguageServer(
       List<String> argv,
       Path cwd,
-      Map<String, String> environment,
-      LanguageContext inherited,
+      @Nullable Map<String, String> environment,
+      @Nullable LanguageContext inherited,
       Clock clock,
       ProcessStarter starter,
-      LaunchDeadline launchDeadline,
+      @Nullable LaunchDeadline launchDeadline,
       EngineTimer timer,
       SavedDocumentWrites written) {
     this.timer = timer;
@@ -429,7 +439,7 @@ public final class LiveLanguageServer implements LanguageServer {
     return notices.details();
   }
 
-  EngineNotice problemNotice() {
+  @Nullable EngineNotice problemNotice() {
     return notices.problem();
   }
 
@@ -579,7 +589,7 @@ public final class LiveLanguageServer implements LanguageServer {
     return notices.slowStart() && state == State.RELOADING;
   }
 
-  private void startupFailed(ServeTransport target, String reason, Throwable failure) {
+  private void startupFailed(ServeTransport target, String reason, @Nullable Throwable failure) {
     synchronized (this) {
       if (closed || target != transport || target.terminal() || initialized) return;
       target.finish(ConnectionEnding.EXITED);
@@ -801,7 +811,7 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
-  private void receive(ServeTransport target, Map<String, Object> message) {
+  private void receive(ServeTransport target, Map<String, @Nullable Object> message) {
     // A reply completes its request here on the reader thread, before the next frame is read.
     if (target.answer(message)) return;
     if (target != transport || target.retiring()) return;
@@ -822,7 +832,10 @@ public final class LiveLanguageServer implements LanguageServer {
     var handler = notifications.get(method);
     if (handler == null) return;
     try {
-      handler.accept(obj(message.get("params")), target.epoch());
+      var params = message.get("params");
+      // ae/resync carries nothing Studio reads, so one without params still resyncs.
+      if (params == null && method.equals("ae/resync")) resync(target.epoch());
+      else handler.accept(obj(params), target.epoch());
     } catch (RuntimeException malformed) {
       fail(target, "Invalid " + method + ": " + malformed.getMessage());
     }
@@ -862,7 +875,7 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   /// A compile published, so a stop it reported is over and the status says what it found.
-  private void statusMessage(Map<String, Object> params, long epoch) {
+  private void statusMessage(Map<String, @Nullable Object> params, long epoch) {
     if (!publishStatus(readStatus(params), params, epoch)) return;
     changed();
     // A compile can finish without changing any diagnostics. Its status is the publication
@@ -870,7 +883,7 @@ public final class LiveLanguageServer implements LanguageServer {
     refreshElements(epoch, false);
   }
 
-  private static Status readStatus(Map<String, Object> params) {
+  private static Status readStatus(Map<String, @Nullable Object> params) {
     var checks = new LinkedHashMap<String, String>();
     for (Object item : arr(params.get("checks"))) {
       var check = obj(item);
@@ -888,7 +901,7 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private synchronized boolean publishStatus(
-      Status report, Map<String, Object> params, long epoch) {
+      Status report, Map<String, @Nullable Object> params, long epoch) {
     // receive checked the transport before parsing. A restart can intervene before publication.
     if (!currentConnection(epoch)) return false;
     if (inputs.accountsForSavedInputs(report.context())
@@ -899,7 +912,7 @@ public final class LiveLanguageServer implements LanguageServer {
     return true;
   }
 
-  private boolean statusCoversOpenText(Object reportedVersions) {
+  private boolean statusCoversOpenText(@Nullable Object reportedVersions) {
     if (!(reportedVersions instanceof Map<?, ?> given)) return false;
     var open = fileVersions();
     if (given.size() != open.size()) return false;
@@ -923,9 +936,9 @@ public final class LiveLanguageServer implements LanguageServer {
   @Override
   public synchronized java.util.OptionalLong answeredCompile() {
     var latest = status;
+    if (latest == null) return java.util.OptionalLong.empty();
     boolean answered =
-        latest != null
-            && (state == State.READY || state == State.PAUSED)
+        (state == State.READY || state == State.PAUSED)
             && !checkingDesign()
             && inputs.matchesCompile(latest.context())
             && statusCoversOpenText(statusVersions);
@@ -937,7 +950,7 @@ public final class LiveLanguageServer implements LanguageServer {
   /// The engine answers the queries the stopped process held before it announces the stop, so a
   /// query refused by an announced stop waits here, still counted as a running check, and is
   /// settled only once the announcement says whether the check really ended.
-  private void compileStopped(Map<String, Object> params, long epoch) {
+  private void compileStopped(Map<String, @Nullable Object> params, long epoch) {
     var stop = CompileStop.of(params.get("reason"));
     RefreshStamp refused;
     boolean askAgain;
@@ -949,7 +962,8 @@ public final class LiveLanguageServer implements LanguageServer {
         // seeds its next process from it, so no check was stopped. A query it refused only
         // missed that check's elements, and is asked once more for each published check, which
         // starts the next process. A process that ends again surfaces as a stop.
-        askAgain = refused != null && progress.askAgain(status.compile());
+        // publishedText found a status.
+        askAgain = refused != null && progress.askAgain(Objects.requireNonNull(status).compile());
         if (refused != null && !askAgain) recordCompileStop(stop, details(params), epoch);
         StudioDiagnostics.record(
             "engine compile process ended between checks reason=" + params.get("reason"));
@@ -964,20 +978,20 @@ public final class LiveLanguageServer implements LanguageServer {
     changed();
   }
 
-  private static String details(Map<String, Object> params) {
+  private static String details(Map<String, @Nullable Object> params) {
     return "ae/compile/stopped\n" + Json.encode(params);
   }
 
   /// Whether `versions`, those of a stopped compile, are the ones the last status published for the
   /// text open now, with the lock held.
-  private boolean publishedText(Object versions) {
+  private boolean publishedText(@Nullable Object versions) {
     return status != null
         && versions != null
         && versions.equals(statusVersions)
         && statusCoversOpenText(versions);
   }
 
-  private void workerStopped(Map<String, Object> params, long epoch) {
+  private void workerStopped(Map<String, @Nullable Object> params, long epoch) {
     if (notices.workerStopped(params)) changed();
     subscribers.publish("ae/worker/stopped", params, epoch);
   }
@@ -1024,8 +1038,8 @@ public final class LiveLanguageServer implements LanguageServer {
   private void finishSelection(
       ServeTransport target,
       ContextSelection.Request request,
-      LanguageContext accepted,
-      Throwable failure) {
+      @Nullable LanguageContext accepted,
+      @Nullable Throwable failure) {
     boolean publish;
     synchronized (this) {
       if (failure == null) {
@@ -1034,7 +1048,8 @@ public final class LiveLanguageServer implements LanguageServer {
               new RequestFailure(
                   "The engine restarted before it could use the selected files.",
                   "Engine restarted"));
-        inputs.accepted(request, accepted);
+        // A request that did not fail parsed a context.
+        inputs.accepted(request, Objects.requireNonNull(accepted));
         notices.clearCompile();
         markStale();
         // Start the check before a listener sees the accepted inputs beside the previous status.
@@ -1047,14 +1062,14 @@ public final class LiveLanguageServer implements LanguageServer {
     if (publish) changed();
   }
 
-  private void diagnosticsMessage(Map<String, Object> params, long epoch) {
+  private void diagnosticsMessage(Map<String, @Nullable Object> params, long epoch) {
     var target = transport;
     try {
       var document = URI.create((String) params.get("uri"));
       var file = path(Path.of(document).toAbsolutePath());
       var raw = params.get("diagnostics");
       var reportedVersion = params.get("version");
-      Integer version = null;
+      @Nullable Integer version = null;
       if (reportedVersion != null) {
         if (!(reportedVersion instanceof Long number)
             || number < Integer.MIN_VALUE
@@ -1073,18 +1088,19 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
-  private synchronized boolean clearDiagnostics(Path file, Integer version, long epoch) {
+  private synchronized boolean clearDiagnostics(Path file, @Nullable Integer version, long epoch) {
     return currentConnection(epoch) && documents.clearFindings(file, version);
   }
 
   private boolean parseAndPublishDiagnostics(
-      Path file, Integer version, URI document, Object raw, long epoch) {
+      Path file, @Nullable Integer version, URI document, @Nullable Object raw, long epoch) {
     var publication = diagnosticPublication(file, version, epoch);
     if (publication == null) return false;
     return publishDiagnostics(epoch, publication, decoder.decode(publication, document, raw));
   }
 
-  private synchronized Publication diagnosticPublication(Path file, Integer version, long epoch) {
+  private synchronized @Nullable Publication diagnosticPublication(
+      Path file, @Nullable Integer version, long epoch) {
     return currentConnection(epoch) ? documents.beginPublication(file, version) : null;
   }
 
@@ -1120,7 +1136,7 @@ public final class LiveLanguageServer implements LanguageServer {
     if (beganChecking && checkingDesign()) changed();
   }
 
-  private void completeRefresh(RefreshStamp stamp, Object result, Throwable failure) {
+  private void completeRefresh(RefreshStamp stamp, Object result, @Nullable Throwable failure) {
     if (failure instanceof ServeRefusal refusal
         && refusal.compileStopped()
         && awaitAnnouncement(stamp, refusal)) return;
@@ -1345,7 +1361,8 @@ public final class LiveLanguageServer implements LanguageServer {
     var before = documents.findingView();
     var old = documents.buffer(p);
     var replacement = documents.change(p, text);
-    if (!old.text().equals(text)) designSourceRevision.incrementAndGet();
+    // change() has refused a file that is not open.
+    if (!Objects.requireNonNull(old).text().equals(text)) designSourceRevision.incrementAndGet();
     markStale();
     if (initialized) sendChange(p, replacement);
     refreshForDesignCheck();
@@ -1545,18 +1562,19 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   @Override
-  public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+  public CompletableFuture<Object> request(String method, @Nullable Map<String, Object> params) {
     return request(transport, method, params, false);
   }
 
   @Override
-  public CompletableFuture<Object> backgroundRequest(String method, Map<String, Object> params) {
+  public CompletableFuture<Object> backgroundRequest(
+      String method, @Nullable Map<String, Object> params) {
     return request(transport, method, params, true);
   }
 
   @Override
   public CompletableFuture<Object> request(
-      String method, Map<String, Object> params, long expectedGeneration) {
+      String method, @Nullable Map<String, Object> params, long expectedGeneration) {
     var target = transport;
     if (target == null || target.epoch() != expectedGeneration)
       return CompletableFuture.failedFuture(new EngineRestartedException());
@@ -1564,7 +1582,10 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private CompletableFuture<Object> request(
-      ServeTransport target, String method, Map<String, Object> params, boolean background) {
+      ServeTransport target,
+      String method,
+      @Nullable Map<String, Object> params,
+      boolean background) {
     if (closed)
       return CompletableFuture.failedFuture(RequestFailure.ended(ConnectionEnding.CLOSED));
     if (!initialized || state == State.RELOADING)
@@ -1610,28 +1631,29 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   @Override
-  public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+  public Runnable subscribe(String method, Consumer<Map<String, @Nullable Object>> listener) {
     Objects.requireNonNull(listener);
     return subscribeWithGeneration(method, (params, epoch) -> listener.accept(params));
   }
 
   @Override
   public Runnable subscribeWithGeneration(
-      String method, ObjLongConsumer<Map<String, Object>> listener) {
+      String method, ObjLongConsumer<Map<String, @Nullable Object>> listener) {
     return subscribers.subscribe(method, listener);
   }
 
-  private CompletableFuture<Object> sendRequest(String method, Object params) {
+  private CompletableFuture<Object> sendRequest(String method, @Nullable Object params) {
     return sendRequest(method, params, null);
   }
 
   /// Sends a request on the current connection. With a `key`, an unsent request of the same key is
   /// replaced and fails.
-  private CompletableFuture<Object> sendRequest(String method, Object params, Object key) {
+  private CompletableFuture<Object> sendRequest(
+      String method, @Nullable Object params, @Nullable Object key) {
     return transport.request(method, params, key, false);
   }
 
-  private void notifyMessage(String method, Object params) {
+  private void notifyMessage(String method, @Nullable Object params) {
     send(ServeTransport.notification(method, params));
   }
 
@@ -1709,12 +1731,13 @@ public final class LiveLanguageServer implements LanguageServer {
         });
   }
 
-  private static Map<String, Object> obj(Object o) {
-    return Json.object(o);
+  private static Map<String, @Nullable Object> obj(@Nullable Object o) {
+    // A member the engine left out fails here, inside the handler that reports a malformed message.
+    return Json.object(Objects.requireNonNull(o, "Missing member"));
   }
 
-  private static List<Object> arr(Object o) {
-    return Json.array(o);
+  private static List<@Nullable Object> arr(@Nullable Object o) {
+    return Json.array(Objects.requireNonNull(o, "Missing member"));
   }
 
   private synchronized void markStale() {
@@ -1893,7 +1916,7 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   /// Captures everything owed to the next connection after this one stops accepting replies.
-  synchronized LanguageContext closeAndRetainSelection() {
+  synchronized @Nullable LanguageContext closeAndRetainSelection() {
     close();
     return inputs.forReconnect();
   }
