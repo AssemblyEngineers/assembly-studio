@@ -113,7 +113,8 @@ public final class ToolSession implements AutoCloseable {
   // Says that a pick ended with its engine session, until a new session is there to say it again.
   private @Nullable String lostPick;
   private final DrawingDraft drawingDraft = new DrawingDraft(this::draftKind);
-  private final SequencePreviews previews = new SequencePreviews(this::ownsWorker, this::changed);
+  private final SequencePreviews previews =
+      new SequencePreviews(this::ownsWorker, this::changed, this::previewFailed);
   private Point tentativePoint;
   // A drawing the host writes, or null for a worker tool or none.
   private @Nullable HostDrawing hostDrawing;
@@ -587,6 +588,23 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     previews.update(live(), (ToolClient.Sequence) placement(), drawingDraft, tentativePoint);
+  }
+
+  private void previewFailed(Throwable failure) {
+    if (failure instanceof ServeError.WorkerStopped
+        || failure instanceof ServeError.Unknown unknown && unknown.subject().equals("session")) {
+      String reason = ((ServeError) failure).describe();
+      if (hasWorkerDraft())
+        keepDraft("The drawing tool stopped. Your draft hasn’t been saved.", reason);
+      else {
+        endTool();
+        fail("The tool stopped. The edit wasn’t saved.", failure, null);
+      }
+    } else if (failure instanceof MalformedReply) {
+      notificationFailure(failure);
+    } else {
+      fail("Studio couldn’t preview this draft.", failure, null);
+    }
   }
 
   public void choosePointHeight(int index, long y) {

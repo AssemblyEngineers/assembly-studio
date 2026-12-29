@@ -2,9 +2,11 @@ package org.assemblyengine.studio.tools;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.ToolClient;
 
 /// One request per live session. A draft's identity is its revision, so returning to the same
@@ -14,19 +16,22 @@ final class SequencePreviews {
       LiveToolSession worker,
       ToolClient.Sequence sequence,
       List<Point> points,
-      List<Integer> heights) {}
+      List<Integer> heights,
+      boolean tentative) {}
 
   private final Predicate<LiveToolSession> owns;
   private final Runnable changed;
+  private final Consumer<Throwable> failed;
   private Draft latest;
   private Draft flight;
   private ToolClient.SequencePreview accepted;
   private String refusal;
   private boolean previous;
 
-  SequencePreviews(Predicate<LiveToolSession> owns, Runnable changed) {
+  SequencePreviews(Predicate<LiveToolSession> owns, Runnable changed, Consumer<Throwable> failed) {
     this.owns = owns;
     this.changed = changed;
+    this.failed = failed;
   }
 
   void update(
@@ -36,8 +41,10 @@ final class SequencePreviews {
       return;
     }
     var points = new ArrayList<>(drawing.points());
-    if (hover != null && points.size() < sequence.max()) points.add(hover);
-    var next = new Draft(worker, sequence, List.copyOf(points), drawing.explicitHeights());
+    boolean tentative = hover != null && points.size() < sequence.max();
+    if (tentative) points.add(hover);
+    var next =
+        new Draft(worker, sequence, List.copyOf(points), drawing.explicitHeights(), tentative);
     if (next.equals(latest)) return;
     if (latest != null && latest.worker() != worker) clear();
     latest = next;
@@ -76,8 +83,15 @@ final class SequencePreviews {
       accepted = answer;
       previous = false;
     } else {
-      refusal =
-          RefusalReason.or(ToolSession.unwrap(failure), "The tool couldn’t preview this draft.");
+      var cause = ToolSession.unwrap(failure);
+      if (!(cause instanceof ServeError.Rejected rejected
+          && "Input refused".equals(rejected.getMessage()))) {
+        accepted = null;
+        previous = false;
+        failed.accept(cause);
+        return;
+      }
+      refusal = RefusalReason.or(cause, "The tool couldn’t preview this draft.");
     }
     changed.run();
   }

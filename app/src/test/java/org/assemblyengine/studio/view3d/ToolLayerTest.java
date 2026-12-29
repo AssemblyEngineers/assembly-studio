@@ -296,6 +296,64 @@ class ToolLayerTest {
   }
 
   @Test
+  void placingTheHoveredPointInvalidatesItsPreviewEvenAtTheSameCell() throws Exception {
+    var replies = new ArrayList<CompletableFuture<Object>>();
+    var sessions = new ToolSession[1];
+    var panes = new View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = panes[0] = new View3dPane(new TestScene(), ignored -> {});
+      pane.setSize(420, 520);
+      pane.useSlices(InspectorViewTest.cells());
+      var session =
+          sessions[0] =
+              overlaySession(
+                  List.of(),
+                  () -> {
+                    var reply = new CompletableFuture<Object>();
+                    replies.add(reply);
+                    return reply;
+                  });
+      new ToolLayer(pane, session);
+      pane.setMode(ViewMode.PLAN);
+      session.begin(
+          new ToolClient.ToolInfo(
+              "fixture",
+              "draw",
+              List.of("piece"),
+              List.of(),
+              List.of(),
+              List.of(),
+              java.util.Optional.of(new ToolClient.Sequence(2, 4, false, true))),
+          Target.of("piece.ae", new WorkspaceEdit.Position(0, 0)));
+      InspectorViewTest.layout(pane);
+      var slice = pane.sliceView();
+      var bounds = slice.drawingBounds();
+      int x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+      InspectorViewTest.mouse(slice, MouseEvent.MOUSE_MOVED, x, y);
+      assertEquals(1, replies.size());
+      assertTrue(session.drawing().isEmpty());
+      InspectorViewTest.mouse(slice, MouseEvent.MOUSE_PRESSED, x, y);
+      assertEquals(1, session.drawing().size());
+      assertEquals(1, replies.size());
+      replies.getFirst().complete(Map.of("session", "1", "overlay", List.of(), "text", "Hover"));
+    });
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(2, replies.size());
+        assertEquals("", sessions[0].sequenceExplanation());
+        replies.getLast().complete(Map.of("session", "1", "overlay", List.of(), "text", "Placed"));
+      });
+      SwingUtilities.invokeAndWait(() -> assertEquals("Placed", sessions[0].sequenceExplanation()));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        sessions[0].close();
+        panes[0].close();
+      });
+    }
+  }
+
+  @Test
   void drawingPromptReservesBottomAndLeavesCanvasAbove() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);

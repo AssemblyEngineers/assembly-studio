@@ -196,6 +196,7 @@ class ToolScreenshotTest {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(explanation, session[0].sequenceExplanation());
         assertEquals(2, session[0].sequenceMarks().size());
+        assertVisiblePreview(pane[0], explanation);
       });
       View3dPaneTest.write(View3dPaneTest.paint(pane[0]), "tool-sequence-preview-" + theme.id());
       SwingUtilities.invokeAndWait(() -> {
@@ -213,6 +214,7 @@ class ToolScreenshotTest {
             session[0].sequenceExplanation());
         assertEquals(2, session[0].sequenceMarks().size());
         assertNull(session[0].finishRefusal());
+        assertVisiblePreview(pane[0], session[0].sequenceExplanation());
       });
       View3dPaneTest.write(View3dPaneTest.paint(pane[0]), "tool-sequence-refused-" + theme.id());
     } finally {
@@ -1179,21 +1181,33 @@ class ToolScreenshotTest {
         "The reserved strip does not forward input to the canvas.");
   }
 
+  private static void assertVisiblePreview(View3dPane pane, String explanation) {
+    View3dPaneTest.layoutAfresh(pane);
+    var strip = prompt(pane);
+    var text = visibleInstruction(strip, explanation, true);
+    assertTrue(text != null, "The explanation must be visible in the drawing prompt.");
+    assertTrue(text.getWidth() > 0);
+    assertTrue(text.getHeight() >= text.getPreferredSize().height, "The explanation is clipped.");
+    assertEquals(text.getHeight(), text.getVisibleRect().height);
+    assertTrue(visibleInstruction(strip, "1 Y 7", true) != null, "Missing height hint.");
+  }
+
   private static void assertVisibleInstruction(java.awt.Container container, String instruction) {
-    var text = visibleInstruction(container, instruction);
+    var text = visibleInstruction(container, instruction, false);
     assertTrue(text != null, "Missing instruction: " + instruction);
     assertTrue(text.getWidth() > 0);
     assertTrue(text.getHeight() >= text.getPreferredSize().height, "Instruction is clipped");
   }
 
   private static javax.swing.JTextArea visibleInstruction(
-      java.awt.Container container, String instruction) {
+      java.awt.Container container, String instruction, boolean partial) {
     for (var child : container.getComponents()) {
       if (!child.isVisible()) continue;
-      if (child instanceof javax.swing.JTextArea text && text.getText().equals(instruction))
+      if (child instanceof javax.swing.JTextArea text
+          && (partial ? text.getText().contains(instruction) : text.getText().equals(instruction)))
         return text;
       if (child instanceof java.awt.Container panel) {
-        var text = visibleInstruction(panel, instruction);
+        var text = visibleInstruction(panel, instruction, partial);
         if (text != null) return text;
       }
     }

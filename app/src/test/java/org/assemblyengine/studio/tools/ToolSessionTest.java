@@ -118,6 +118,98 @@ class ToolSessionTest {
   }
 
   @Test
+  void malformedSequencePreviewReportsAnUnreadableUpdateWithoutPublishingItsMarks()
+      throws Exception {
+    edt(() -> {
+      beginSequence();
+      session.addCell(POINT);
+      channel.reply(PREVIEW_SEQUENCE, preview("First"));
+    });
+    edt(() -> {
+      session.choosePointHeight(0, 7);
+      channel.reply(PREVIEW_SEQUENCE, Map.of("session", "2", "overlay", List.of()));
+    });
+    edt(() -> {
+      assertTrue(session.sequenceMarks().isEmpty());
+      assertEquals("", session.sequenceExplanation());
+      assertTrue(session.notice().details().contains(PREVIEW_SEQUENCE));
+      assertEquals(List.of(POINT), session.drawing());
+      assertTrue(host.applied.isEmpty());
+      assertEquals(2, channel.count(PREVIEW_SEQUENCE));
+    });
+  }
+
+  @Test
+  void stoppedPreviewSessionRetainsTheDraftAndItsHeightOnRetry() throws Exception {
+    edt(() -> {
+      beginSequence();
+      session.addCell(POINT);
+      session.choosePointHeight(0, 7);
+      channel.reply(PREVIEW_SEQUENCE, preview("Old"));
+    });
+    edt(() -> {
+      channel
+          .pending(PREVIEW_SEQUENCE)
+          .reply()
+          .completeExceptionally(
+              ServeError.of(-32803, "Worker stopped", Map.of("reason", "tool_failure")));
+    });
+    edt(() -> {
+      assertNull(session.session());
+      assertTrue(session.canRetry());
+      assertEquals(List.of(POINT), session.drawing());
+      assertTrue(session.sequenceMarks().isEmpty());
+      session.retry();
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals(
+          List.of(0L),
+          Json.object(channel.pending(PREVIEW_SEQUENCE).params().get("gesture"))
+              .get("explicitHeights"));
+      assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
+  void selectionChangesInvalidateBothMarksAndInFlightReplies() throws Exception {
+    edt(() -> {
+      var info =
+          new ToolClient.ToolInfo(
+              TOOL.component(),
+              TOOL.name(),
+              TOOL.kinds(),
+              TOOL.handles(),
+              List.of(new ToolClient.PickSpec("targets", List.of("route"), 1, 2)),
+              List.of(new ToolClient.RangeSpec("station")),
+              Optional.of(new ToolClient.Sequence(2, 4, false, true)));
+      beginGestures(info, Map.of());
+      session.addCell(POINT);
+      channel.reply(PREVIEW_SEQUENCE, preview("First selection"));
+    });
+    edt(() -> {
+      assertEquals(1, session.sequenceMarks().size());
+      session.choosePointHeight(0, 7);
+      session.pick("targets", List.of("a"));
+      assertTrue(session.sequenceMarks().isEmpty());
+      replyInputChanged("ae/tool/pick", Map.of());
+      channel.reply(PREVIEW_SEQUENCE, preview("Old selection"));
+    });
+    edt(() -> {
+      assertEquals("", session.sequenceExplanation());
+      assertEquals(List.of("a"), session.picks().getFirst().elements());
+      assertEquals(3, channel.count(PREVIEW_SEQUENCE));
+      assertEquals(
+          List.of(0L),
+          Json.object(channel.pending(PREVIEW_SEQUENCE).params().get("gesture"))
+              .get("explicitHeights"));
+      channel.reply(PREVIEW_SEQUENCE, preview("New selection"));
+    });
+    edt(() -> {
+      assertEquals("New selection", session.sequenceExplanation());
+      assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
   void onlyTheLatestDraftCanShowAReplyEvenAfterReturningToTheSameCoordinates() throws Exception {
     edt(() -> {
       beginSequence();
