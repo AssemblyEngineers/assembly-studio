@@ -20,18 +20,19 @@ import javax.swing.JComponent;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the temporary element choice on the event thread. A choice can highlight a cell without
 /// changing the workspace selection. Its key bindings and highlight are released before calling the
 /// client, which can open another pick from either completion callback.
 final class ElementPicker implements AutoCloseable {
   /// The current name, with a cell only when a 3D ray supplied the choice.
-  record Target(String name, DesignLayer.Picked cell) {}
+  record Target(String name, DesignLayer.@Nullable Picked cell) {}
 
   interface Presentation {
     void showPrompt(String prompt, Predicate<String> accepts);
 
-    void showTarget(Target target);
+    void showTarget(@Nullable Target target);
 
     void dismiss();
 
@@ -40,17 +41,17 @@ final class ElementPicker implements AutoCloseable {
 
   private final JComponent viewport;
   private final JComponent slice;
-  private final Supplier<List<String>> candidates;
+  private final Supplier<@Nullable List<String>> candidates;
   private final Function<Ray, Optional<DesignLayer.Picked>> sceneCell;
   private final Presentation presentation;
-  private Session active;
+  private @Nullable Session active;
   private long sequence;
   private boolean closed;
 
   ElementPicker(
       JComponent viewport,
       JComponent slice,
-      Supplier<List<String>> candidates,
+      Supplier<@Nullable List<String>> candidates,
       Function<Ray, Optional<DesignLayer.Picked>> sceneCell,
       Presentation presentation) {
     this.viewport = viewport;
@@ -88,7 +89,7 @@ final class ElementPicker implements AutoCloseable {
     return active != null;
   }
 
-  Target target() {
+  @Nullable Target target() {
     return active == null ? null : active.target;
   }
 
@@ -104,12 +105,13 @@ final class ElementPicker implements AutoCloseable {
     if (target != null) session.finish(target.name());
   }
 
-  void hoverSlice(String name) {
+  void hoverSlice(@Nullable String name) {
     var session = active;
-    if (session != null) session.show(session.accepts(name) ? new Target(name, null) : null, null);
+    if (session != null)
+      session.show(name != null && session.accepts(name) ? new Target(name, null) : null, null);
   }
 
-  boolean chooseSlice(String name) {
+  boolean chooseSlice(@Nullable String name) {
     var session = active;
     if (session == null || !session.accepts(name)) return false;
     session.finish(name);
@@ -141,34 +143,34 @@ final class ElementPicker implements AutoCloseable {
     private final Predicate<String> accepts;
     private final Consumer<String> picked;
     private final Runnable cancelled;
-    private final Component returnFocus;
+    private final @Nullable Component returnFocus;
     private final List<KeyBinding> bindings = new ArrayList<>();
-    private Target target;
-    private Ray hoverRay;
+    private @Nullable Target target;
+    private @Nullable Ray hoverRay;
 
     Session(
         Predicate<String> accepts,
         Consumer<String> picked,
         Runnable cancelled,
-        Component returnFocus) {
+        @Nullable Component returnFocus) {
       this.accepts = accepts;
       this.picked = picked;
       this.cancelled = cancelled;
       this.returnFocus = returnFocus;
     }
 
-    boolean accepts(String name) {
+    boolean accepts(@Nullable String name) {
       return name != null && accepts.test(name);
     }
 
-    Target sceneTarget(Ray ray) {
+    @Nullable Target sceneTarget(Ray ray) {
       var cell = sceneCell.apply(ray).orElse(null);
       if (cell != null)
         for (var name : cell.elements()) if (accepts(name)) return new Target(name, cell);
       return null;
     }
 
-    void show(Target next, Ray ray) {
+    void show(@Nullable Target next, @Nullable Ray ray) {
       if (active != this) return;
       hoverRay = next == null ? null : ray;
       if (Objects.equals(target, next)) return;
@@ -191,13 +193,13 @@ final class ElementPicker implements AutoCloseable {
       show(new Target(names.get(Math.floorMod(current + step, names.size())), null), null);
     }
 
-    private boolean targetStillAvailable(Target candidate, Ray ray) {
+    private boolean targetStillAvailable(Target candidate, @Nullable Ray ray) {
       if (ray != null) return candidate.equals(sceneTarget(ray));
       var names = candidates.get();
       return names != null && names.contains(candidate.name()) && accepts(candidate.name());
     }
 
-    private Target validateTarget() {
+    private @Nullable Target validateTarget() {
       var candidate = target;
       if (candidate == null) return null;
       boolean available = targetStillAvailable(candidate, hoverRay);
@@ -245,7 +247,7 @@ final class ElementPicker implements AutoCloseable {
       actions.put(id, action);
     }
 
-    private void finish(String name) {
+    private void finish(@Nullable String name) {
       if (active != this) return;
       active = null;
       // Focused and ancestor bindings share an ActionMap. Unwind in reverse installation order.
@@ -275,12 +277,12 @@ final class ElementPicker implements AutoCloseable {
   }
 
   // get() searches parents. Saving only local bindings preserves inheritance after dismissal.
-  private static Object localInput(InputMap map, KeyStroke key) {
+  private static @Nullable Object localInput(InputMap map, KeyStroke key) {
     var keys = map.keys();
     return keys != null && Arrays.asList(keys).contains(key) ? map.get(key) : null;
   }
 
-  private static Action localAction(ActionMap map, Object id) {
+  private static @Nullable Action localAction(ActionMap map, Object id) {
     var keys = map.keys();
     return keys != null && Arrays.asList(keys).contains(id) ? map.get(id) : null;
   }
@@ -288,10 +290,10 @@ final class ElementPicker implements AutoCloseable {
   private record KeyBinding(
       InputMap input,
       KeyStroke stroke,
-      Object previousInput,
+      @Nullable Object previousInput,
       ActionMap actions,
       Object id,
-      Action previousAction,
+      @Nullable Action previousAction,
       Action installed) {
     void restore() {
       if (id.equals(localInput(input, stroke))) input.put(stroke, previousInput);

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
+import org.jspecify.annotations.Nullable;
 
 /// Finds the run that holds a cell, for runs that do not overlap.
 final class RunIndex {
@@ -18,7 +19,7 @@ final class RunIndex {
   }
 
   /// The run that holds the cell, or null.
-  Run at(int x, int y, int z) {
+  @Nullable Run at(int x, int y, int z) {
     var row = rows.get(new Row(y, z));
     var before = row == null ? null : row.floorEntry(x);
     return before != null && before.getValue().lastX() >= x ? before.getValue() : null;

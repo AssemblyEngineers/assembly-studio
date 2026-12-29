@@ -31,7 +31,8 @@ public final class EmptyState extends StudioPanel {
   /// An empty state whose action, if any, is not the toolbar's current next step.
   ///
   /// @throws IllegalArgumentException if the action is a primary button
-  public EmptyState(String icon, JLabel title, @Nullable JLabel message, @Nullable JButton action) {
+  public EmptyState(
+      String icon, @Nullable JLabel title, @Nullable JLabel message, @Nullable JButton action) {
     this(icon, title, message, action, false);
   }
 
@@ -44,7 +45,7 @@ public final class EmptyState extends StudioPanel {
   ///   only then may it be a primary button
   public EmptyState(
       String icon,
-      JLabel title,
+      @Nullable JLabel title,
       @Nullable JLabel message,
       @Nullable JButton action,
       boolean currentStep) {

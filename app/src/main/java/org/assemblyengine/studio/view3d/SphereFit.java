@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
 import java.awt.Rectangle;
+import org.jspecify.annotations.Nullable;
 
 /// Fits a sphere around an orbit camera's target into part of the pane. A sphere off the line of
 /// sight shows wider than one on it, so a fit that slides the target sideways measures the sphere's
@@ -39,7 +40,7 @@ final class SphereFit {
   /// sphere of `radius` around its target whole inside `room`, or null when no distance does. With
   /// `slide` the target moves sideways so the sphere's outline is centered across the room, as
   /// beside a floating palette; without it the target stays on the lens.
-  Camera fitInto(Camera framed, double radius, Rectangle room, boolean slide) {
+  @Nullable Camera fitInto(Camera framed, double radius, Rectangle room, boolean slide) {
     if (room.isEmpty() || !fitsCentered(radius * FARTHEST, radius, room, slide)) return null;
     double near = radius;
     double far = radius * FARTHEST;

@@ -35,6 +35,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /// The skins of far tiles, kept in a few shared buffers so that a view of the whole region is a few
 /// dozen draw calls and not a thousand.
@@ -180,8 +182,8 @@ final class SkinArena {
 
   /// The skins of one block of tiles, and where they all are.
   private static final class Block {
-    Page opaque;
-    Page water;
+    @Nullable Page opaque;
+    @Nullable Page water;
     int tiles;
     long minX = Long.MAX_VALUE;
     long maxX = Long.MIN_VALUE;
@@ -225,7 +227,7 @@ final class SkinArena {
 
   /// Puts a skin in its block's buffers and says where, or returns null when there is no room, in
   /// which case the tile is drawn as any other.
-  Slot add(TileMesh mesh) {
+  @Nullable Slot add(TileMesh mesh) {
     int quads = mesh.quadCount();
     int water = mesh.translucentQuads();
     int opaqueSize = size((quads - water) * 4);
@@ -254,7 +256,7 @@ final class SkinArena {
       }
     }
     write(block.opaque, at, mesh, 0, quads - water);
-    if (water > 0) write(block.water, wetAt, mesh, quads - water, water);
+    if (water > 0) write(Objects.requireNonNull(block.water), wetAt, mesh, quads - water, water);
     block.tiles++;
     block.minX = Math.min(block.minX, bounds.minX());
     block.maxX = Math.max(block.maxX, bounds.maxX());
@@ -276,12 +278,14 @@ final class SkinArena {
   /// Zeroes the room of a skin that is gone, so its quads are drawn as nothing, and gives it back.
   void remove(Slot slot) {
     if (slot.opaqueSize > 0) {
-      zero(slot.block.opaque, slot.opaque, slot.opaqueSize);
-      slot.block.opaque.give(slot.opaqueSize, slot.opaque);
+      var page = Objects.requireNonNull(slot.block.opaque);
+      zero(page, slot.opaque, slot.opaqueSize);
+      page.give(slot.opaqueSize, slot.opaque);
     }
     if (slot.waterSize > 0) {
-      zero(slot.block.water, slot.water, slot.waterSize);
-      slot.block.water.give(slot.waterSize, slot.water);
+      var page = Objects.requireNonNull(slot.block.water);
+      zero(page, slot.water, slot.waterSize);
+      page.give(slot.waterSize, slot.water);
     }
     slot.block.tiles--;
   }
@@ -309,7 +313,7 @@ final class SkinArena {
     long drawn = 0;
     for (var block : visible) {
       var page = translucent ? block.water : block.opaque;
-      if (page.next == 0) continue;
+      if (page == null || page.next == 0) continue;
       int quads = page.next / 4;
       glBindVertexArray(page.array);
       glDrawElements(GL_TRIANGLES, quads * 6, GL_UNSIGNED_INT, 0L);

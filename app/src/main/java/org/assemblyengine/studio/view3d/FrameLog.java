@@ -13,6 +13,7 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.serve.SceneTile;
+import org.jspecify.annotations.Nullable;
 
 /// Writes every frame's time to a file named by the `studio.frameLog` system property, so a running
 /// window can be measured the way the tile budget bench measures a headless one. Off unless the
@@ -30,7 +31,7 @@ final class FrameLog implements RenderThread.Timing, AutoCloseable {
   private final ArrayBlockingQueue<String> lines = new ArrayBlockingQueue<>(128);
   private volatile boolean closed;
 
-  static FrameLog fromProperty() {
+  static @Nullable FrameLog fromProperty() {
     var path = System.getProperty("studio.frameLog");
     if (path == null || path.isBlank()) return null;
     var log = new FrameLog();
@@ -72,7 +73,7 @@ final class FrameLog implements RenderThread.Timing, AutoCloseable {
   }
 
   // The parts of the frame the next call to frame reports, which come first on the same thread.
-  private RenderThread.Parts parts;
+  private RenderThread.@Nullable Parts parts;
 
   @Override
   public void parts(RenderThread.Parts next) {

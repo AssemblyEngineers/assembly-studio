@@ -7,6 +7,7 @@ import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.util.function.IntSupplier;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// Turns the pointer into camera moves, with the schematic's mapping and orbit added.
 ///
@@ -79,8 +80,8 @@ final class CameraMouse extends MouseAdapter {
 
   private final Target target;
   private final IntSupplier shortcutMask;
-  private Point last;
-  private Point pressed;
+  private @Nullable Point last;
+  private @Nullable Point pressed;
   private boolean dragged;
   private Drag drag = Drag.NONE;
 
@@ -111,7 +112,7 @@ final class CameraMouse extends MouseAdapter {
 
   @Override
   public void mouseDragged(MouseEvent e) {
-    if (last == null || drag == Drag.NONE) return;
+    if (last == null || pressed == null || drag == Drag.NONE) return;
     if (!dragged) {
       if (Math.abs(e.getX() - pressed.x) <= CLICK_SLOP_PIXELS
           && Math.abs(e.getY() - pressed.y) <= CLICK_SLOP_PIXELS) return;

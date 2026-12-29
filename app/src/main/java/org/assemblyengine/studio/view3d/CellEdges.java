@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
+import org.jspecify.annotations.Nullable;
 
 /// Draws the outline of a group of cells: a thin bar on every edge where the group's surface turns,
 /// and none on the flat between two cells. The outline shows where the cells are without covering
@@ -121,7 +122,8 @@ final class CellEdges {
     return bars;
   }
 
-  private static TileMesh mesh(String key, Tile tile, List<Bar> bars, HighlightMesh.Look look) {
+  private static @Nullable TileMesh mesh(
+      String key, Tile tile, List<Bar> bars, HighlightMesh.Look look) {
     var out = ByteBuffer.allocateDirect(bars.size() * 6 * VertexLayout.BYTES_PER_QUAD);
     out.order(ByteOrder.LITTLE_ENDIAN);
     int quads = 0;

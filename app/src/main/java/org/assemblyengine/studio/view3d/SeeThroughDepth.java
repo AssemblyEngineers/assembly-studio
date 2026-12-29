@@ -69,6 +69,7 @@ import static org.lwjgl.opengl.GL33C.glVertexAttribDivisor;
 import java.nio.ByteBuffer;
 import java.util.List;
 import org.assemblyengine.studio.lsp.LanguageServer.Box;
+import org.jspecify.annotations.Nullable;
 
 /// The far side, at every pixel, of the cells of the element seen through to, grown by [#MARGIN].
 /// The world passes dim a surface that is nearer than it, which is terrain standing between the eye
@@ -126,7 +127,7 @@ final class SeeThroughDepth {
   private final int texture;
   private int width;
   private int height;
-  private List<Box> uploaded;
+  private @Nullable List<Box> uploaded;
 
   SeeThroughDepth() {
     program = GlScene.link(VERTEX_SHADER, FRAGMENT_SHADER);

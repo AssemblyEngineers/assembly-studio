@@ -8,6 +8,7 @@ import java.util.concurrent.Executor;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
+import org.jspecify.annotations.Nullable;
 
 /// A marker at each cell a finding points at, colored by the finding's severity, which a click on
 /// can pick.
@@ -113,7 +114,7 @@ public final class FindingLayer implements AutoCloseable {
   }
 
   /// The marker the ray enters first outside the cut region, or empty for none.
-  public Optional<Integer> pick(Ray ray, CutRegion cut) {
+  public Optional<Integer> pick(Ray ray, @Nullable CutRegion cut) {
     double reach = MARGIN / (double) VertexLayout.UNITS;
     double[] low = new double[3];
     double[] high = new double[3];
@@ -155,9 +156,7 @@ public final class FindingLayer implements AutoCloseable {
         if (taken++ >= MAX_CELLS) break;
         bySwatch
             .computeIfAbsent(swatch, s -> new ArrayList<>())
-            .add(
-                new Run(
-                    cell.x(), cell.y(), cell.z(), 1, Role.WRITE, List.of(), null, false, false));
+            .add(new Run(cell.x(), cell.y(), cell.z(), 1, Role.WRITE, List.of(), "", false, false));
       }
     }
     var tiles = new ArrayList<TileMesh>();

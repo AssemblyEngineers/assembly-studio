@@ -26,6 +26,7 @@ import java.util.function.Consumer;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.SceneClient.TilesRequest;
 import org.assemblyengine.studio.serve.SceneTile;
+import org.jspecify.annotations.Nullable;
 
 /// A [SceneSource] of world and design tiles the engine wrote earlier.
 ///
@@ -137,7 +138,7 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
   }
 
   private record Loaded(
-      AtlasBuilder atlas, List<TileMesh> world, List<TileMesh> design, boolean textured) {
+      @Nullable AtlasBuilder atlas, List<TileMesh> world, List<TileMesh> design, boolean textured) {
     private static final Loaded EMPTY = new Loaded(null, List.of(), List.of(), false);
   }
 
@@ -240,7 +241,7 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
   }
 
   @Override
-  public TextureAtlas atlas() {
+  public @Nullable TextureAtlas atlas() {
     var current = content.atlas();
     return current == null ? null : current.atlas();
   }
@@ -256,7 +257,7 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
   }
 
   @Override
-  public BlockMeshes blocks() {
+  public @Nullable BlockMeshes blocks() {
     var current = content.atlas();
     return current == null ? null : current.blocks();
   }

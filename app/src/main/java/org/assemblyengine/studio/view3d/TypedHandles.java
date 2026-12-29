@@ -2,11 +2,13 @@ package org.assemblyengine.studio.view3d;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.MemberValue.Geometry;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes;
+import org.jspecify.annotations.Nullable;
 
 /// Level zero handles use only declared, written BOX and POSITIONS values. Coordinates and edits
 /// remain whole cells; box handles sit on the outside of the inclusive cells they resize.
@@ -44,11 +46,11 @@ public final class TypedHandles {
   public record Change(String member, MemberValue value) {}
 
   private final ElementShapes shapes;
-  private final ElementShapes.Shape shape;
-  private Geometry value;
+  private final ElementShapes.@Nullable Shape shape;
+  private @Nullable Geometry value;
   private final List<Handle> handles;
-  private Handle dragging;
-  private Geometry before;
+  private @Nullable Handle dragging;
+  private @Nullable Geometry before;
 
   public TypedHandles(ElementShapes shapes, boolean readOnly) {
     this.shapes = shapes;
@@ -57,7 +59,7 @@ public final class TypedHandles {
     handles =
         readOnly || shape == null
             ? List.of()
-            : switch (value) {
+            : switch (Objects.requireNonNull(value)) {
               case MemberValue.BoxValue box -> boxHandles(shape);
               case MemberValue.PositionsValue positions -> pointHandles(shape, positions);
             };
@@ -94,11 +96,12 @@ public final class TypedHandles {
   }
 
   public Geometry value() {
-    return value;
+    // A model with a handle or a grip was made for a current shape, which has a value.
+    return Objects.requireNonNull(value);
   }
 
   public double[] position(Handle handle) {
-    return switch (value) {
+    return switch (value()) {
       case MemberValue.BoxValue box -> boxPosition(handle, box.span());
       case MemberValue.PositionsValue positions -> {
         var point = positions.points().get(handle.index());
@@ -117,12 +120,13 @@ public final class TypedHandles {
               ? (min[axis] + (double) max[axis] + 1) / 2
               : (handle.sides() & (1 << axis)) == 0 ? min[axis] : (double) max[axis] + 1;
     }
-    if (shape.footprint()) result[1] = shape.footprintY();
+    var drawn = Objects.requireNonNull(shape);
+    if (drawn.footprint()) result[1] = drawn.footprintY();
     return result;
   }
 
   Point pointAt(Handle handle) {
-    return ((MemberValue.PositionsValue) value).points().get(handle.index());
+    return ((MemberValue.PositionsValue) value()).points().get(handle.index());
   }
 
   public void begin(Handle handle) {
@@ -134,50 +138,53 @@ public final class TypedHandles {
 
   /// Every update is relative to the press, never to the previous rounded frame.
   public void move(double dx, double dy, double dz) {
-    if (dragging == null) return;
+    var held = dragging;
+    if (held == null) return;
     // The grip's axes define which coordinates may change, including which deltas are validated.
-    long[] delta = {delta(1, dx), delta(2, dy), delta(4, dz)};
+    long[] delta = {delta(held, 1, dx), delta(held, 2, dy), delta(held, 4, dz)};
     value =
-        switch (before) {
-          case MemberValue.BoxValue box -> moveBox(box.span(), delta);
-          case MemberValue.PositionsValue points -> movePoint(points, delta);
+        switch (Objects.requireNonNull(before)) {
+          case MemberValue.BoxValue box -> moveBox(held, box.span(), delta);
+          case MemberValue.PositionsValue points -> movePoint(held, points, delta);
         };
   }
 
-  private MemberValue.PositionsValue movePoint(MemberValue.PositionsValue points, long[] delta) {
+  private MemberValue.PositionsValue movePoint(
+      Handle held, MemberValue.PositionsValue points, long[] delta) {
     var next = new ArrayList<>(points.points());
-    var old = coordinates(next.get(dragging.index()));
+    var old = coordinates(next.get(held.index()));
     for (int axis = 0; axis < 3; axis++) old[axis] = Math.addExact(old[axis], delta[axis]);
-    next.set(dragging.index(), point(old));
+    next.set(held.index(), point(old));
     return new MemberValue.PositionsValue(next);
   }
 
-  private MemberValue.BoxValue moveBox(Span span, long[] delta) {
+  private MemberValue.BoxValue moveBox(Handle held, Span span, long[] delta) {
     var min = coordinates(span.min());
     var max = coordinates(span.max());
     for (int axis = 0; axis < 3; axis++) {
-      if ((dragging.axes() & (1 << axis)) == 0) continue;
-      if ((dragging.sides() & (1 << axis)) == 0)
+      if ((held.axes() & (1 << axis)) == 0) continue;
+      if ((held.sides() & (1 << axis)) == 0)
         min[axis] = Math.min(max[axis], Math.addExact(min[axis], delta[axis]));
       else max[axis] = Math.max(min[axis], Math.addExact(max[axis], delta[axis]));
     }
     return new MemberValue.BoxValue(new Span(point(min), point(max)));
   }
 
-  private long delta(int axisMask, double movement) {
-    return (dragging.axes() & axisMask) == 0 ? 0 : snap(movement);
+  private long delta(Handle held, int axisMask, double movement) {
+    return (held.axes() & axisMask) == 0 ? 0 : snap(movement);
   }
 
   /// Returns the single member change, or null for a click or a drag back to the starting cell.
-  public Change release() {
+  public @Nullable Change release() {
     if (dragging == null) return null;
-    var change =
-        value.equals(before)
-            ? null
-            : new Change(shape.id().member(), shapes.withValue(shape.id(), value));
+    var change = value().equals(before) ? null : changed(Objects.requireNonNull(shape).id());
     dragging = null;
     before = null;
     return change;
+  }
+
+  private Change changed(ElementShapes.ShapeId id) {
+    return new Change(id.member(), shapes.withValue(id, value()));
   }
 
   public void cancel() {

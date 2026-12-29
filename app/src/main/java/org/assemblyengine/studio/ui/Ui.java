@@ -12,6 +12,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.border.Border;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Small builders for the design system's recurring pieces.
 ///
@@ -21,12 +22,12 @@ public final class Ui {
   private Ui() {}
 
   /// A label in the default interface font, colored with a token.
-  public static JLabel label(String text, String token) {
+  public static JLabel label(@Nullable String text, String token) {
     return StudioTheme.fg(new JLabel(text), token);
   }
 
   /// A label in the small interface style: status text and secondary columns.
-  public static JLabel small(String text, String token) {
+  public static JLabel small(@Nullable String text, String token) {
     var label = label(text, token);
     label.setFont(StudioTheme.font("ui-small"));
     return label;

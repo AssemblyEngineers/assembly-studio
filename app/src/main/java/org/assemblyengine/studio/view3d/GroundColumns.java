@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 import org.assemblyengine.studio.view3d.GroundPaths.Column;
+import org.jspecify.annotations.Nullable;
 
 /// Samples the center of each requested column. Only the worker reads vertices, and it visits each
 /// matching mesh once even if many paths use it.
@@ -27,7 +28,9 @@ final class GroundColumns {
   private GroundColumns() {}
 
   static Map<Column, Heights> sample(
-      Map<Column, Set<TileMesh>> requested, TextureAtlas atlas, BooleanSupplier cancelled) {
+      Map<Column, Set<TileMesh>> requested,
+      @Nullable TextureAtlas atlas,
+      BooleanSupplier cancelled) {
     var tiles = new IdentityHashMap<TileMesh, TileColumns>();
     var tops = new HashMap<Column, Top>();
     requested.forEach((column, meshes) -> {
@@ -73,7 +76,7 @@ final class GroundColumns {
       rows.computeIfAbsent(z, key -> new TreeMap<>()).put(x, top);
     }
 
-    boolean read(TextureAtlas atlas, BooleanSupplier cancelled) {
+    boolean read(@Nullable TextureAtlas atlas, BooleanSupplier cancelled) {
       var vertices = mesh.vertices();
       int stride = TileMesh.VERTEX_BYTES;
       int opaqueCount = mesh.quadCount() - mesh.translucentQuads();
@@ -86,7 +89,8 @@ final class GroundColumns {
       return true;
     }
 
-    private void sampleFace(ByteBuffer vertices, int at, boolean opaquePass, TextureAtlas atlas) {
+    private void sampleFace(
+        ByteBuffer vertices, int at, boolean opaquePass, @Nullable TextureAtlas atlas) {
       var face = FaceBounds.read(vertices, at);
       int y = vertices.getShort(at + 2);
       boolean terrain = opaquePass && y % UNIT == 0 && face.blockAligned();
@@ -105,7 +109,7 @@ final class GroundColumns {
       int y,
       int z,
       boolean terrain,
-      TextureAtlas atlas) {
+      @Nullable TextureAtlas atlas) {
     boolean higherTerrain = terrain && y > top.terrain;
     if (y <= top.path && !higherTerrain) return;
     if (!GroundFaces.insideUpwardFace(vertices, at, TileMesh.VERTEX_BYTES, x, z)) return;
@@ -122,7 +126,7 @@ final class GroundColumns {
         && GroundFaces.insideUpwardFace(vertices, at, stride, x + HALF, z + HALF);
   }
 
-  private static boolean opaque(ByteBuffer vertices, int at, TextureAtlas atlas) {
+  private static boolean opaque(ByteBuffer vertices, int at, @Nullable TextureAtlas atlas) {
     if ((vertices.getShort(at + VertexLayout.OFFSET_FLAGS) & TileMesh.UNTEXTURED) != 0) return true;
     if (atlas == null) return false;
     var texels = textureBounds(vertices, at, atlas);

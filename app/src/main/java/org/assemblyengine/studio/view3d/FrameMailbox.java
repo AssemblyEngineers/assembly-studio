@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.view3d.RenderThread.Frame;
+import org.jspecify.annotations.Nullable;
 
 /// Owns one pending readback between the render thread and the event thread. An empty slot and a
 /// closed slot must differ so a producer already inside the sink cannot refill it after close. The
@@ -13,12 +14,12 @@ import org.assemblyengine.studio.view3d.RenderThread.Frame;
 final class FrameMailbox {
   private static final Frame CLOSED = new Frame();
 
-  private final AtomicReference<Frame> pending = new AtomicReference<>();
+  private final AtomicReference<@Nullable Frame> pending = new AtomicReference<>();
   private final AtomicBoolean notificationQueued = new AtomicBoolean();
   private final Runnable notifyReceiver;
   private final Consumer<Throwable> graphicsFailed;
   // Swing owns this reference. The sink captures its own copy for callbacks already in flight.
-  private Consumer<Frame> recycler;
+  private @Nullable Consumer<Frame> recycler;
 
   FrameMailbox(Runnable framesAvailable, Consumer<Throwable> graphicsFailed) {
     this.graphicsFailed = graphicsFailed;
@@ -63,7 +64,7 @@ final class FrameMailbox {
   }
 
   /// Transfers the newest pending frame to the event thread when it is ready to present it.
-  Frame take() {
+  @Nullable Frame take() {
     Frame frame;
     do {
       frame = pending.get();
@@ -73,12 +74,13 @@ final class FrameMailbox {
   }
 
   /// Returns a frame the receiver no longer needs. Called on the event thread.
-  void recycle(Frame frame) {
-    if (frame != null) recycler.accept(frame);
+  void recycle(@Nullable Frame frame) {
+    // A frame comes from the attached producer, and close returns the last ones before it lets go.
+    if (frame != null) Objects.requireNonNull(recycler).accept(frame);
   }
 
   /// Seals the slot before returning the pending frame and any frame relinquished by the receiver.
-  void close(Frame shown) {
+  void close(@Nullable Frame shown) {
     var frame = pending.getAndSet(CLOSED);
     if (frame == CLOSED) return;
     recycle(frame);

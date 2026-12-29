@@ -9,10 +9,12 @@ import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
 import org.assemblyengine.studio.view3d.SliceSource.Plane;
+import org.jspecify.annotations.Nullable;
 
 /// A bounded read of compiled cells. The cut travels with the read so a pending compile can retain
 /// those cells while independently composing the current finding and outline geometry.
-record DesignSlice(Cut cut, Extent extent, SliceSource.Slice primary, List<CellRun> below) {
+record DesignSlice(
+    Cut cut, @Nullable Extent extent, SliceSource.Slice primary, List<CellRun> below) {
   private static final SliceSource.Slice EMPTY = new SliceSource.Slice(List.of(), false);
 
   record Cut(Mode mode, int at, boolean layerBelow) {
@@ -68,7 +70,11 @@ record DesignSlice(Cut cut, Extent extent, SliceSource.Slice primary, List<CellR
   /// The source's cells never include a cell its element lost to a later one, so the runs the
   /// engine reports as taken are added to the slice here, in the plane the cut looks at.
   static DesignSlice read(
-      SliceSource source, Cut cut, Extent extent, int limit, List<CellRun> taken) {
+      @Nullable SliceSource source,
+      Cut cut,
+      @Nullable Extent extent,
+      int limit,
+      List<CellRun> taken) {
     if (source == null || extent == null) return new DesignSlice(cut, null, EMPTY, List.of());
     var primary =
         withTaken(source.slice(cut.plane(), cut.at(), limit), cut.plane(), cut.at(), taken);
@@ -94,7 +100,7 @@ record DesignSlice(Cut cut, Extent extent, SliceSource.Slice primary, List<CellR
     return new SliceSource.Slice(runs, slice.truncated());
   }
 
-  Marks marks(boolean layerBelow, Conflict conflict) {
+  Marks marks(boolean layerBelow, @Nullable Conflict conflict) {
     var cells = new LinkedHashMap<String, List<Run>>();
     int roles = add(cells, primary.runs(), true);
     if (layerBelow) add(cells, below, false);

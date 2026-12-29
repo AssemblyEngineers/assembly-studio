@@ -19,6 +19,7 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The 3D view's single header row: a tab for each mode and the View options menu, which also
 /// offers each mode, so a mode whose tab has no room stays reachable.
@@ -50,8 +51,8 @@ final class ModeBar extends StudioPanel {
   private final JPopupMenu.Separator divider = new JPopupMenu.Separator();
   private final int gap = StudioTheme.px("space-4");
   private ViewMode mode = ViewMode.SCENE;
-  private Consumer<JPopupMenu> dockOptions;
-  private JComponent actions;
+  private @Nullable Consumer<JPopupMenu> dockOptions;
+  private @Nullable JComponent actions;
 
   /// The see-through item for the selected element, which only the pane can answer for.
   ///
@@ -175,7 +176,7 @@ final class ModeBar extends StudioPanel {
   }
 
   /// Adds the dock's own options to the end of the menu.
-  void dockOptions(Consumer<JPopupMenu> populate) {
+  void dockOptions(@Nullable Consumer<JPopupMenu> populate) {
     dockOptions = populate;
   }
 

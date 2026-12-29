@@ -12,6 +12,7 @@ import java.util.function.DoublePredicate;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
 import org.assemblyengine.studio.serve.Point;
+import org.jspecify.annotations.Nullable;
 
 /// How a 3D view looks at an open plan or review: which side of it shows, whether the changes are
 /// highlighted, and which group of changes the builder last went to.
@@ -56,14 +57,14 @@ public final class PlanChangesView {
   private final PlanChangesBar bar = new PlanChangesBar(this);
   private final SplitDivider divider = new SplitDivider(this);
   private final HeldKey flipKey = new HeldKey();
-  private PlanLayer.State plan;
+  private PlanLayer.@Nullable State plan;
   private boolean visible;
   private boolean sceneShown = true;
   private Side side;
   private boolean highlighted = true;
   private double split = 0.5;
   // Where to go once the plan now being read is drawn, or null.
-  private Runnable pending;
+  private @Nullable Runnable pending;
   private Runnable drawnChanged = () -> {};
   private Consumer<String> unreached = reason -> {};
   // The group last gone to, or -1 before the first.
@@ -88,7 +89,7 @@ public final class PlanChangesView {
 
   /// Takes the plan the scene now draws, or null for none, and whether its layer is shown. Another
   /// plan opens on After, at its first change. The same plan read again keeps its place.
-  public void show(PlanLayer.State next, boolean layerShown) {
+  public void show(PlanLayer.@Nullable State next, boolean layerShown) {
     if (next == plan && layerShown == visible) return;
     boolean another = next == null || plan == null || !next.plan().equals(plan.plan());
     if (another && subject == Subject.PLAN) {
@@ -123,14 +124,14 @@ public final class PlanChangesView {
 
   /// Why the commands that choose a side can't run, or null when they can. A review has both sides
   /// from the start, since the places of its shapes do not wait for cells.
-  public String unavailable() {
+  public @Nullable String unavailable() {
     if (subject == Subject.REVIEW) return null;
     if (plan == null || plan.extent() == null) return NO_PLAN;
     return visible ? null : HIDDEN;
   }
 
   /// Why there is no change to go to, or null when there is.
-  public String stepUnavailable() {
+  public @Nullable String stepUnavailable() {
     var why = unavailable();
     return why != null || !groups().isEmpty() ? why : NO_CHANGES;
   }
@@ -207,7 +208,7 @@ public final class PlanChangesView {
 
   /// Why there is no going to what the plan changes of `element`: its cells lie past the ones that
   /// are drawn. Null when there is, or when the plan's cells are not read yet.
-  public String elementUnavailable(String element) {
+  public @Nullable String elementUnavailable(String element) {
     if (plan == null || !plan.truncated() || plan.changes().has(element)) return null;
     return String.format(
         Locale.ROOT,
@@ -237,7 +238,9 @@ public final class PlanChangesView {
   /// Goes to everything the plan changes, once it is drawn.
   public void goToAll() {
     whenDrawn(() -> {
-      if (plan.extent() != null) goTo.accept(plan.extent());
+      // whenDrawn runs this only with a plan on show.
+      var extent = Objects.requireNonNull(plan).extent();
+      if (extent != null) goTo.accept(extent);
     });
   }
 
@@ -282,7 +285,11 @@ public final class PlanChangesView {
   /// @param dimmed the distances along the ray at which see-through dims the world, so that a
   ///   changed cell behind it is read
   Optional<View3dPane.PointerPick> pick(
-      Ray ray, double across, CutRegion cut, List<TileMesh> world, DoublePredicate dimmed) {
+      Ray ray,
+      double across,
+      @Nullable CutRegion cut,
+      List<TileMesh> world,
+      DoublePredicate dimmed) {
     if (plan == null || unavailable() != null) return Optional.empty();
     var changes = plan.changes();
     boolean before = across < look().split();
@@ -298,22 +305,24 @@ public final class PlanChangesView {
         var hit = changes.first(ray, change -> isDrawn(change, before, cut));
         if (hit != null && (ground == null || hit.distance() <= ground.distance()))
           return Optional.of(pointed(hit.change()));
+        // The branch above took a hit with no ground.
         if (hit != null
             && WorldCellPick.showsThrough(
-                ray, cut, world, ground, hit.distance(), dimmed, cancelled))
+                ray, cut, world, Objects.requireNonNull(ground), hit.distance(), dimmed, cancelled))
           return Optional.of(pointed(hit.change()).shownThrough(solid));
       }
       return solid;
     });
   }
 
-  private static boolean isDrawn(Change change, boolean before, CutRegion cut) {
+  private static boolean isDrawn(Change change, boolean before, @Nullable CutRegion cut) {
     if (cut != null && cut.hidesCell(change.x(), change.y(), change.z())) return false;
     return !before || change.kind() != Kind.ADDED;
   }
 
   private static View3dPane.Pointed onWorld(WorldCellPick.Hit hit, PlanChangeIndex changes) {
-    var cell = hit.cell();
+    // Hit.named keeps only a hit with a cell.
+    var cell = Objects.requireNonNull(hit.cell());
     var change = hit.exact() ? changes.at(cell.x(), cell.y(), cell.z()) : null;
     return change == null ? new View3dPane.Pointed(cell, null, hit.exact()) : pointed(change);
   }

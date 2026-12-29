@@ -10,11 +10,13 @@ import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.util.List;
+import java.util.Objects;
 import java.util.OptionalLong;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.StationGesture;
+import org.jspecify.annotations.Nullable;
 
 /// A range's line as a view shows it: which station the pointer is on, and the drawing of the line,
 /// the span and its ends. The marks go over the terrain, as other tool marks do, so a cell that the
@@ -28,7 +30,7 @@ final class StationMarks {
   /// Where a position in the world lands in a view, or null when the view does not reach it.
   @FunctionalInterface
   interface View {
-    double[] pixel(double x, double y, double z);
+    double @Nullable [] pixel(double x, double y, double z);
   }
 
   // Squared distances in pixels that differ by less than this are the same distance.
@@ -44,10 +46,10 @@ final class StationMarks {
 
   private record Span(Shape squares, Shape walk) {}
 
-  private Source walkSource;
-  private Shape walk;
-  private Source spanSource;
-  private Span span;
+  @Nullable private Source walkSource;
+  @Nullable private Shape walk;
+  @Nullable private Source spanSource;
+  @Nullable private Span span;
 
   /// A value that says how a view without perspective maps, as the slices do: where it puts the
   /// origin and one block along each axis says all of it.
@@ -59,8 +61,10 @@ final class StationMarks {
         point(view.pixel(0, 0, 1)));
   }
 
-  private static Point2D point(double[] pixel) {
-    return new Point2D.Double(pixel[0], pixel[1]);
+  private static Point2D point(double @Nullable [] pixel) {
+    // A view without perspective reaches every position.
+    var at = Objects.requireNonNull(pixel);
+    return new Point2D.Double(at[0], at[1]);
   }
 
   /// The station whose cell is nearest to a pixel, or empty when none is within `limit` pixels. Of
@@ -83,7 +87,7 @@ final class StationMarks {
     return found < 0 ? OptionalLong.empty() : OptionalLong.of(line.start() + found);
   }
 
-  private static double[] center(View view, Point cell) {
+  private static double @Nullable [] center(View view, Point cell) {
     return view.pixel(cell.x() + 0.5, cell.y() + 0.5, cell.z() + 0.5);
   }
 
@@ -106,7 +110,8 @@ final class StationMarks {
         walk = through(line, view, 0, line.cells().size() - 1, clip);
         walkSource = whole;
       }
-      stroked(g, walk, "cad-snap", "stroke-hairline");
+      // Built with its source, here or on an earlier paint.
+      stroked(g, Objects.requireNonNull(walk), "cad-snap", "stroke-hairline");
       var from = stations.from();
       var at = stations.at();
       if (from.isPresent()) {
@@ -143,12 +148,13 @@ final class StationMarks {
               through(line, view, first, last, source.clip()));
       spanSource = source;
     }
+    var marked = Objects.requireNonNull(span);
     var color = StudioTheme.color("cad-selection");
     g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), SPAN_ALPHA));
-    g.fill(span.squares());
+    g.fill(marked.squares());
     g.setColor(color);
     g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
-    g.draw(span.squares());
+    g.draw(marked.squares());
     stroked(g, span.walk(), "cad-selection", "stroke-selection");
   }
 
@@ -162,9 +168,9 @@ final class StationMarks {
     area.grow(StudioTheme.px("cad-handle"), StudioTheme.px("cad-handle"));
     var path = new Path2D.Double();
     // Where the walk has got to, and whether the path is there too.
-    double[] pen = null;
+    double @Nullable [] pen = null;
     boolean down = false;
-    double[] here = center(view, cells.get(first));
+    double @Nullable [] here = center(view, cells.get(first));
     for (int i = first; i <= last; i++) {
       var next = i == last ? null : center(view, cells.get(i + 1));
       if (here == null) {

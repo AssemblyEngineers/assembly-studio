@@ -17,6 +17,7 @@ import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Canvas-first annotation controller mounted on [View3dPane].
 ///
@@ -33,7 +34,7 @@ public final class AnnotationCanvas implements AutoCloseable {
 
     boolean visible();
 
-    String selectedId();
+    @Nullable String selectedId();
 
     boolean canEdit();
 
@@ -84,23 +85,23 @@ public final class AnnotationCanvas implements AutoCloseable {
   private final AnnotationOverlay overlay = new AnnotationOverlay();
   private final AnnotationBar bar;
   private final AnnotationPopover popover;
-  private Host host;
+  private @Nullable Host host;
   private Phase phase = Phase.IDLE;
-  private String hoveredId;
-  private Annotation.Position hoverCell;
-  private Point pointerPixel;
-  private Annotation.Position firstCorner;
-  private Annotation.Position secondCorner;
+  private @Nullable String hoveredId;
+  private Annotation.@Nullable Position hoverCell;
+  private @Nullable Point pointerPixel;
+  private Annotation.@Nullable Position firstCorner;
+  private Annotation.@Nullable Position secondCorner;
   private int heightAnchorY;
   private int heightStartPixelY;
   private int boxTopY;
-  private Point pressPixel;
-  private Annotation.Position pressCell;
+  private @Nullable Point pressPixel;
+  private Annotation.@Nullable Position pressCell;
   private Optional<String> pickedElement = Optional.empty();
   private boolean draggingBox;
-  private Annotation.Position composingPoint;
-  private Annotation.Box composingBox;
-  private Annotation inspectingNote;
+  private Annotation.@Nullable Position composingPoint;
+  private Annotation.@Nullable Box composingBox;
+  private @Nullable Annotation inspectingNote;
   private boolean keysInstalled;
   private final KeyEventDispatcher keyDispatcher = this::dispatchKey;
 
@@ -189,10 +190,11 @@ public final class AnnotationCanvas implements AutoCloseable {
   /// Called when the notes list or selection changes externally.
   public void notesChanged() {
     if (host == null) return;
-    if (phase == Phase.INSPECTING && inspectingNote != null) {
+    var inspecting = inspectingNote;
+    if (phase == Phase.INSPECTING && inspecting != null) {
       var updated =
           host.notes().stream()
-              .filter(note -> note.id().equals(inspectingNote.id()))
+              .filter(note -> note.id().equals(inspecting.id()))
               .findFirst()
               .orElse(null);
       inspectingNote = updated;
@@ -393,7 +395,7 @@ public final class AnnotationCanvas implements AutoCloseable {
             ? slicePick(event.getX(), event.getY())
             : resolveScenePick(event.getX(), event.getY(), planeY, false);
     hoverCell = pick == null ? null : pick.cell();
-    if (phase == Phase.PLACING_BOX_SECOND && hoverCell != null) {
+    if (phase == Phase.PLACING_BOX_SECOND && hoverCell != null && firstCorner != null) {
       secondCorner = hoverCell;
       boxTopY = firstCorner.y();
     }
@@ -421,7 +423,8 @@ public final class AnnotationCanvas implements AutoCloseable {
       var pick =
           slice
               ? slicePick(event.getX(), event.getY())
-              : resolveScenePick(event.getX(), event.getY(), firstCorner.y(), false);
+              : resolveScenePick(
+                  event.getX(), event.getY(), Objects.requireNonNull(firstCorner).y(), false);
       if (pick != null) secondCorner = pick.cell();
       if (secondCorner == null) secondCorner = firstCorner;
       finishBoxFootprint(event.getY(), slice);
@@ -444,14 +447,16 @@ public final class AnnotationCanvas implements AutoCloseable {
       draggingBox = true;
       firstCorner = pressCell;
     }
+    // A drag sets the first corner as it starts.
+    var first = Objects.requireNonNull(firstCorner);
     var pick =
         slice
             ? slicePick(event.getX(), event.getY())
-            : resolveScenePick(event.getX(), event.getY(), firstCorner.y(), false);
+            : resolveScenePick(event.getX(), event.getY(), first.y(), false);
     if (pick != null) {
       hoverCell = pick.cell();
       secondCorner = pick.cell();
-      boxTopY = firstCorner.y();
+      boxTopY = first.y();
     }
     repaintCanvas();
     return true;
@@ -479,12 +484,14 @@ public final class AnnotationCanvas implements AutoCloseable {
   }
 
   private void finishBoxFootprint(int pixelY, boolean slice) {
+    // Both callers have set the two corners.
+    var first = Objects.requireNonNull(firstCorner);
     if (slice) {
-      openBoxComposer(Annotation.Box.spanning(firstCorner, secondCorner));
+      openBoxComposer(Annotation.Box.spanning(first, Objects.requireNonNull(secondCorner)));
       return;
     }
-    heightAnchorY = firstCorner.y();
-    boxTopY = firstCorner.y();
+    heightAnchorY = first.y();
+    boxTopY = first.y();
     heightStartPixelY = pixelY;
     phase = Phase.PLACING_BOX_HEIGHT;
     updateBar();
@@ -518,19 +525,21 @@ public final class AnnotationCanvas implements AutoCloseable {
     phase = Phase.COMPOSING;
     bar.setVisible(false);
     updateCursor();
-    popover.openNewPoint(at, host.targetLabel(pickedElement));
+    popover.openNewPoint(at, boundHost().targetLabel(pickedElement));
     repositionOverlays();
     repaintCanvas();
     notifyStateChanged();
   }
 
-  private void openBoxComposer(Annotation.Box box) {
+  private void openBoxComposer(Annotation.@Nullable Box drafted) {
+    // Every caller has a first corner set, and so a box.
+    var box = Objects.requireNonNull(drafted);
     composingPoint = null;
     composingBox = box;
     phase = Phase.COMPOSING;
     bar.setVisible(false);
     updateCursor();
-    popover.openNewBox(box, host.targetLabel(pickedElement));
+    popover.openNewBox(box, boundHost().targetLabel(pickedElement));
     repositionOverlays();
     repaintCanvas();
     notifyStateChanged();
@@ -593,7 +602,7 @@ public final class AnnotationCanvas implements AutoCloseable {
     repaintCanvas();
   }
 
-  private AnnotationOverlay.Draft currentDraft() {
+  private AnnotationOverlay.@Nullable Draft currentDraft() {
     return switch (phase) {
       case PLACING_POINT ->
           hoverCell == null
@@ -623,7 +632,7 @@ public final class AnnotationCanvas implements AutoCloseable {
     };
   }
 
-  private Annotation.Box currentDraftBox() {
+  private Annotation.@Nullable Box currentDraftBox() {
     if (firstCorner == null) return null;
     var end = secondCorner == null ? firstCorner : secondCorner;
     var top =
@@ -633,9 +642,9 @@ public final class AnnotationCanvas implements AutoCloseable {
     return Annotation.Box.spanning(firstCorner, top);
   }
 
-  private Rectangle popoverAnchor() {
-    Annotation.Position at = null;
-    Annotation.Box box = null;
+  private @Nullable Rectangle popoverAnchor() {
+    Annotation.@Nullable Position at = null;
+    Annotation.@Nullable Box box = null;
     if (phase == Phase.COMPOSING) {
       at = composingPoint;
       box = composingBox;
@@ -655,15 +664,17 @@ public final class AnnotationCanvas implements AutoCloseable {
     return null;
   }
 
-  private DesignPick resolveScenePick(int x, int y, Integer fixedPlaneY, boolean allowFullWorld) {
+  private @Nullable DesignPick resolveScenePick(
+      int x, int y, @Nullable Integer fixedPlaneY, boolean allowFullWorld) {
     var ray = pane.rayAt(x, y);
     if (fixedPlaneY != null) {
       return new DesignPick(intersectHorizontalOrRay(ray, fixedPlaneY), Optional.empty());
     }
-    var design = pane.canPickSceneCells() ? host.pickDesignCell(ray) : Optional.<DesignPick>empty();
+    var design =
+        pane.canPickSceneCells() ? boundHost().pickDesignCell(ray) : Optional.<DesignPick>empty();
     var terrain = pane.visibleWorldMeshes();
     var groundPoint = GroundFaces.pick(ray, pane.cutRegion(), terrain);
-    Annotation.Position ground =
+    Annotation.@Nullable Position ground =
         groundPoint == null
             ? null
             : new Annotation.Position(
@@ -706,12 +717,12 @@ public final class AnnotationCanvas implements AutoCloseable {
         clampInt(Math.floor(origin[2] + distance * dir[2])));
   }
 
-  private DesignPick slicePick(int x, int y) {
+  private @Nullable DesignPick slicePick(int x, int y) {
     var cell = sliceCell(x, y);
     return cell == null ? null : new DesignPick(cell, Optional.empty());
   }
 
-  private Annotation.Position sliceCell(int x, int y) {
+  private Annotation.@Nullable Position sliceCell(int x, int y) {
     var point = pane.sliceView().placementCell(x, y);
     return point == null
         ? null
@@ -719,6 +730,7 @@ public final class AnnotationCanvas implements AutoCloseable {
   }
 
   private void updateSceneHover(int x, int y) {
+    var host = boundHost();
     if (!host.visible() || !pane.editBounds().contains(x, y)) {
       setHovered(null);
       return;
@@ -730,6 +742,7 @@ public final class AnnotationCanvas implements AutoCloseable {
   }
 
   private void updateSliceHover(int x, int y) {
+    var host = boundHost();
     if (!host.visible()) {
       setHovered(null);
       return;
@@ -738,7 +751,7 @@ public final class AnnotationCanvas implements AutoCloseable {
     setHovered(hit == null ? null : hit.id());
   }
 
-  private void setHovered(String id) {
+  private void setHovered(@Nullable String id) {
     if (Objects.equals(hoveredId, id)) return;
     hoveredId = id;
     updateCursor();
@@ -846,6 +859,12 @@ public final class AnnotationCanvas implements AutoCloseable {
     KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keyDispatcher);
   }
 
+  // Placing, hovering and the popover run only while a host is bound. Each starts behind a check
+  // for one, and closing the canvas ends them.
+  private Host boundHost() {
+    return Objects.requireNonNull(host);
+  }
+
   private void repositionOverlays() {
     pane.layoutAnnotationOverlays();
   }
@@ -864,7 +883,7 @@ public final class AnnotationCanvas implements AutoCloseable {
     if (host != null) host.stateChanged();
   }
 
-  private double[] project(float[] m, double x, double y, double z) {
+  private double @Nullable [] project(float[] m, double x, double y, double z) {
     double w = m[3] * x + m[7] * y + m[11] * z + m[15];
     if (w <= 0) return null;
     double depth = (m[2] * x + m[6] * y + m[10] * z + m[14]) / w;
@@ -898,32 +917,37 @@ public final class AnnotationCanvas implements AutoCloseable {
     @Override
     public CompletableFuture<?> saveNew(AnnotationPopover.Submission submission) {
       if (submission.box().isPresent()) {
-        return host.saveNewBox(
-            submission.box().get(), submission.note(), submission.keepTarget(), pickedElement);
+        return boundHost()
+            .saveNewBox(
+                submission.box().get(), submission.note(), submission.keepTarget(), pickedElement);
       }
-      return host.saveNewPoint(
-          submission.at().orElseThrow(), submission.note(), submission.keepTarget(), pickedElement);
+      return boundHost()
+          .saveNewPoint(
+              submission.at().orElseThrow(),
+              submission.note(),
+              submission.keepTarget(),
+              pickedElement);
     }
 
     @Override
     public CompletableFuture<?> saveEdit(
         Annotation original, AnnotationPopover.Submission submission) {
-      return host.saveEdit(original, submission.at(), submission.box(), submission.note());
+      return boundHost().saveEdit(original, submission.at(), submission.box(), submission.note());
     }
 
     @Override
     public void toggleDone(Annotation note) {
-      host.toggleDone(note);
+      boundHost().toggleDone(note);
     }
 
     @Override
     public void copy(Annotation note) {
-      host.copy(note);
+      boundHost().copy(note);
     }
 
     @Override
     public void remove(Annotation note) {
-      host.remove(note);
+      boundHost().remove(note);
     }
 
     @Override

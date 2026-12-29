@@ -5,6 +5,7 @@ import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
 import java.beans.PropertyChangeListener;
+import org.jspecify.annotations.Nullable;
 
 /// Follows the key that ran a command until it is let go, so one key can be tapped to change
 /// something or held to change it for as long as it is down.
@@ -18,7 +19,7 @@ final class HeldKey implements KeyEventDispatcher {
   private final PropertyChangeListener focusLeft = event -> end(System.currentTimeMillis());
   private int code = KeyEvent.VK_UNDEFINED;
   private long since;
-  private Runnable letGo;
+  private @Nullable Runnable letGo;
 
   /// Whether `event` is the key being followed, repeating.
   boolean isDown(AWTEvent event) {

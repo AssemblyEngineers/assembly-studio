@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
+import org.jspecify.annotations.Nullable;
 
 /// The profile lines for the demo workspace. Tests can replace them and publish a change.
 ///
@@ -76,7 +77,7 @@ public final class TestProfile implements ProfileSource {
   }
 
   private final class Listener implements Registration {
-    private Runnable changed;
+    private @Nullable Runnable changed;
 
     Listener(Runnable changed) {
       this.changed = changed;

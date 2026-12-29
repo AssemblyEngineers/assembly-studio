@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
+import org.jspecify.annotations.Nullable;
+
 /// A half line in block coordinates, which picking walks through the design cells.
 ///
 /// @param origin where it starts, as x, y and z
@@ -17,7 +19,7 @@ public record Ray(double[] origin, double[] direction) {
   /// Where the ray is inside the box from `min` to `max`, as the distances along it, in lengths of
   /// its direction, at which it enters and leaves, or null when it misses. A ray that starts inside
   /// the box enters it at 0, and one behind it misses.
-  double[] crossing(double[] min, double[] max) {
+  double @Nullable [] crossing(double[] min, double[] max) {
     double near = 0;
     double far = Double.POSITIVE_INFINITY;
     for (int axis = 0; axis < 3; axis++) {

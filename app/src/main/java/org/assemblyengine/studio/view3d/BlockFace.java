@@ -1,8 +1,9 @@
 package org.assemblyengine.studio.view3d;
 
-import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// One face of a block's model, in the numbers a scene tile gives a quad.
 ///
@@ -12,7 +13,12 @@ import org.assemblyengine.studio.json.Json;
 /// @param cull the side a neighbor hides the face against, or null for a face that always shows
 /// @param numbers for each of four vertices x, y and z in sixty-fourths of a block from the cell's
 ///   corner, and u and v in sixty-fourths of a model unit
-record BlockFace(String texture, int tintIndex, boolean shade, BlockSide cull, int[] numbers) {
+record BlockFace(
+    @Nullable String texture,
+    int tintIndex,
+    boolean shade,
+    @Nullable BlockSide cull,
+    int[] numbers) {
   /// The width of a cell in the units of a vertex.
   static final int CELL = 64;
 
@@ -34,8 +40,8 @@ record BlockFace(String texture, int tintIndex, boolean shade, BlockSide cull, i
   /// The face `side` of an element of a model, placed by the block state's quarter turns.
   static BlockFace of(
       BlockSide side,
-      Map<String, Object> element,
-      Map<String, Object> face,
+      Map<String, @Nullable Object> element,
+      Map<String, @Nullable Object> face,
       String texture,
       BlockStateFile.Choice turn) {
     var from = numbers(element.get("from"));
@@ -64,7 +70,8 @@ record BlockFace(String texture, int tintIndex, boolean shade, BlockSide cull, i
         out);
   }
 
-  private static BlockSide cull(Map<String, Object> face, BlockStateFile.Choice turn) {
+  private static @Nullable BlockSide cull(
+      Map<String, @Nullable Object> face, BlockStateFile.Choice turn) {
     if (!(face.get("cullface") instanceof String named)) return null;
     for (var side : BlockSide.values())
       if (side.name().equalsIgnoreCase(named))
@@ -104,13 +111,17 @@ record BlockFace(String texture, int tintIndex, boolean shade, BlockSide cull, i
 
   /// Turns a point about the element's own axis. Taking the other two axes in the order that
   /// follows it (y and z for x, z and x for y, x and y for z) lets one formula serve all three.
-  private static void turnElement(double[] point, Map<String, Object> rotation) {
-    int axis = "xyz".indexOf(((String) rotation.get("axis")).toLowerCase(java.util.Locale.ROOT));
+  private static void turnElement(double[] point, Map<String, @Nullable Object> rotation) {
+    int axis =
+        "xyz"
+            .indexOf(
+                ((String) Objects.requireNonNull(rotation.get("axis")))
+                    .toLowerCase(java.util.Locale.ROOT));
     if (axis < 0) throw new IllegalArgumentException("Not an axis: " + rotation.get("axis"));
     int u = (axis + 1) % 3;
     int v = (axis + 2) % 3;
     var origin = numbers(rotation.get("origin"));
-    double angle = Math.toRadians(number(rotation.get("angle")));
+    double angle = Math.toRadians(number(Objects.requireNonNull(rotation.get("angle"))));
     double scale = Boolean.TRUE.equals(rotation.get("rescale")) ? 1 / Math.cos(angle) : 1;
     double fromU = point[u] - origin[u];
     double fromV = point[v] - origin[v];
@@ -131,8 +142,8 @@ record BlockFace(String texture, int tintIndex, boolean shade, BlockSide cull, i
     }
   }
 
-  private static double[] numbers(Object value) {
-    List<Object> items = Json.array(value);
+  private static double[] numbers(@Nullable Object value) {
+    var items = Json.array(Objects.requireNonNull(value));
     return items.stream().mapToDouble(BlockFace::number).toArray();
   }
 

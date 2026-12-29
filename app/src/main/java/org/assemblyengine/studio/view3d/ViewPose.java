@@ -1,5 +1,8 @@
 package org.assemblyengine.studio.view3d;
 
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
+
 /// Where the 3D view looks from and what it cuts away, and the moves that command each.
 ///
 /// Only the pane's event thread reads or changes a pose. A move here returns the camera it would
@@ -29,8 +32,8 @@ final class ViewPose {
   private Camera camera;
   private NavigationStyle style = NavigationStyle.ORBIT;
   // The orbit camera from before walking began, which leaving walk restores.
-  private Camera orbitBeforeWalk;
-  private CutRegion cut;
+  private @Nullable Camera orbitBeforeWalk;
+  private @Nullable CutRegion cut;
   private boolean seeThrough;
   private String lastGoToCoordinates = "";
   private String lastCutHeight = "";
@@ -61,12 +64,13 @@ final class ViewPose {
   /// leaving walk would give back while walking, and the camera itself otherwise. A framing move
   /// leaves walk first, so one built from the walking pose would fit from the wrong view.
   Camera framingCamera() {
-    return walking() ? orbitBeforeWalk : camera;
+    // Walking began from a camera, which is kept until it ends.
+    return walking() ? Objects.requireNonNull(orbitBeforeWalk) : camera;
   }
 
   /// The walking camera's eye, or null while the camera orbits. A reader that streams terrain near
   /// the eye asks this and [#walking] together.
-  double[] walkingEye() {
+  double @Nullable [] walkingEye() {
     return walking() ? camera.eye() : null;
   }
 
@@ -80,7 +84,7 @@ final class ViewPose {
 
   /// Switches back to orbiting and returns the orbit camera to restore, or null when not walking.
   /// It does not place that camera: the caller does, so the move is announced like any other.
-  Camera leaveWalk() {
+  @Nullable Camera leaveWalk() {
     if (!walking()) return null;
     var back = orbitBeforeWalk;
     orbitBeforeWalk = null;
@@ -89,7 +93,7 @@ final class ViewPose {
   }
 
   /// The region that is not drawn, or null for none.
-  CutRegion cut() {
+  @Nullable CutRegion cut() {
     return cut;
   }
 
@@ -98,7 +102,7 @@ final class ViewPose {
   }
 
   /// Sets the cut, and returns whether it differs from the one in force.
-  boolean cutRegion(CutRegion next) {
+  boolean cutRegion(@Nullable CutRegion next) {
     boolean changed = !java.util.Objects.equals(next, cut);
     cut = next;
     // The height prompt offers a height, so only a cut that has a low edge in y gives it one.
@@ -109,7 +113,7 @@ final class ViewPose {
 
   /// The region a step of `blocks` makes. With no cut yet it starts from the camera's height as the
   /// old cutaway did, or is null when the step leaves no cells.
-  CutRegion cutSteppedBy(int blocks) {
+  @Nullable CutRegion cutSteppedBy(int blocks) {
     if (cut != null) return cut.stepped(blocks);
     return CutRegion.above((int) Math.floor(camera.y()) + blocks);
   }

@@ -17,6 +17,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// Draws the parts of the profile chart that stay put under the pointer: the legend, the axes, the
 /// bands, the lines, the selected distance and the markers.
@@ -47,7 +48,7 @@ final class ProfilePainter {
   /// Where the last paint put things, for the pointer.
   ///
   /// @param plot the chart's coordinates, or null when the view is too small to draw it
-  record Layout(ProfilePlot plot, List<ProfileMarkers.Hit> markers) {
+  record Layout(@Nullable ProfilePlot plot, List<ProfileMarkers.Hit> markers) {
     static final Layout NONE = new Layout(null, List.of());
   }
 

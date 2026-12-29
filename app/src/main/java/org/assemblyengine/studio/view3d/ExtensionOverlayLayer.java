@@ -32,6 +32,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// EDT-owned extension snapshots. These are vector overlays, never scene cells or meshes.
 ///
@@ -42,7 +43,7 @@ final class ExtensionOverlayLayer {
   private final long slowCall;
   private boolean queued;
   private final Runnable changed;
-  private final BiConsumer<String, Runnable> failure;
+  private final BiConsumer<@Nullable String, @Nullable Runnable> failure;
   private final OverlayScenePainter painter = new OverlayScenePainter();
   private final OverlayTargets sceneTargets = new OverlayTargets();
   private final OverlayTargets sliceTargets = new OverlayTargets();
@@ -53,14 +54,15 @@ final class ExtensionOverlayLayer {
   private final List<Runnable> switchListeners = new CopyOnWriteArrayList<>();
   // Paint reads only the snapshots already published on the EDT.
   private List<Entry> entries = List.of();
-  private Entry visibleFailure;
+  private @Nullable Entry visibleFailure;
   private boolean closed;
 
-  ExtensionOverlayLayer(Runnable changed, Consumer<String> failure) {
+  ExtensionOverlayLayer(Runnable changed, Consumer<@Nullable String> failure) {
     this(changed, (message, enable) -> failure.accept(message));
   }
 
-  ExtensionOverlayLayer(Runnable changed, BiConsumer<String, Runnable> failure) {
+  ExtensionOverlayLayer(
+      Runnable changed, BiConsumer<@Nullable String, @Nullable Runnable> failure) {
     this(
         changed,
         failure,
@@ -70,7 +72,10 @@ final class ExtensionOverlayLayer {
   }
 
   ExtensionOverlayLayer(
-      Runnable changed, BiConsumer<String, Runnable> failure, LongSupplier clock, long slowCall) {
+      Runnable changed,
+      BiConsumer<@Nullable String, @Nullable Runnable> failure,
+      LongSupplier clock,
+      long slowCall) {
     this.changed = changed;
     this.failure = failure;
     this.clock = clock;
@@ -117,7 +122,7 @@ final class ExtensionOverlayLayer {
     return add(entry, null);
   }
 
-  private Registration add(Entry entry, Viewport.Overlay snapshot) {
+  private Registration add(Entry entry, Viewport.@Nullable Overlay snapshot) {
     requireEdt();
     if (closed) throw new IllegalStateException("The 3D view is closed.");
     Objects.requireNonNull(entry.id, "id");
@@ -165,7 +170,7 @@ final class ExtensionOverlayLayer {
   }
 
   /// What the overlay registered as `id` holds, or null.
-  Viewport.Overlay snapshot(String id) {
+  Viewport.@Nullable Overlay snapshot(String id) {
     for (var entry : entries) if (entry.id.equals(id)) return entry.snapshot;
     return null;
   }
@@ -293,7 +298,7 @@ final class ExtensionOverlayLayer {
   }
 
   /// The layer or section nearest `at` that an extension's shaded cells cross, or null for none.
-  Integer nearestShaded(Mode mode, int at) {
+  @Nullable Integer nearestShaded(Mode mode, int at) {
     requireEdt();
     Integer found = null;
     for (var column : shownColumns().toList()) {
@@ -353,7 +358,7 @@ final class ExtensionOverlayLayer {
   }
 
   /// The pickable drawn at a point of the 3D view or the slice, or null.
-  OverlayTargets.Pick pickAt(boolean slice, double x, double y) {
+  OverlayTargets.@Nullable Pick pickAt(boolean slice, double x, double y) {
     requireEdt();
     var pick = (slice ? sliceTargets : sceneTargets).at(x, y);
     return pick == null || !pick.live().getAsBoolean() ? null : pick;
@@ -376,7 +381,8 @@ final class ExtensionOverlayLayer {
 
     Drawing(Entry entry) {
       this.entry = entry;
-      snapshot = entry.snapshot;
+      // A drawing is made only for an entry that holds a snapshot.
+      snapshot = Objects.requireNonNull(entry.snapshot);
       parts = OverlayMarks.parts(snapshot);
     }
 
@@ -390,7 +396,7 @@ final class ExtensionOverlayLayer {
   /// @param slice draws into a slice, or null for the 3D view
   /// @param design draws what goes over the overlays' geometry and under their labels
   private void paintEntries(
-      Graphics2D graphics, Rectangle scene, OverlaySlicePainter slice, Runnable design) {
+      Graphics2D graphics, Rectangle scene, @Nullable OverlaySlicePainter slice, Runnable design) {
     keys.clear();
     var targets = slice == null ? sceneTargets : sliceTargets;
     targets.reset(shownParts().stream().anyMatch(part -> part.pickable() != null));
@@ -418,7 +424,7 @@ final class ExtensionOverlayLayer {
   private void paintGeometry(
       Graphics2D graphics,
       Rectangle scene,
-      OverlaySlicePainter slice,
+      @Nullable OverlaySlicePainter slice,
       AlphaComposite shading,
       OverlayTargets targets,
       Drawing drawing) {
@@ -442,7 +448,7 @@ final class ExtensionOverlayLayer {
   private void paintLabels(
       Graphics2D graphics,
       Rectangle scene,
-      OverlaySlicePainter slice,
+      @Nullable OverlaySlicePainter slice,
       OverlayTargets targets,
       Drawing drawing) {
     draw(
@@ -474,14 +480,14 @@ final class ExtensionOverlayLayer {
     }
   }
 
-  private OverlayTargets.Pick pick(Entry entry, Viewport.Pickable pickable) {
+  private OverlayTargets.@Nullable Pick pick(Entry entry, Viewport.@Nullable Pickable pickable) {
     if (pickable == null) return null;
     return new OverlayTargets.Pick(pickable, title(entry), entry.guard, entry.live);
   }
 
   // The key describes only primitives that reached this view. A layer keeps its row, switched off
   // or with nothing in this view, so it can be switched again.
-  private void addKey(Entry entry, Drawing drawing) {
+  private void addKey(Entry entry, @Nullable Drawing drawing) {
     if (!entry.active || entry.paintFailed || entry.snapshot == null) return;
     var legend = List.<Viewport.LegendEntry>of();
     var caption = "";
@@ -494,7 +500,7 @@ final class ExtensionOverlayLayer {
       if (entry.disabled)
         caption = caption.isEmpty() ? "Overlay out of date" : caption + " (out of date)";
     }
-    Toggle toggle = null;
+    @Nullable Toggle toggle = null;
     if (entry.name != null && (!shown(entry) || !entry.snapshot.primitives().isEmpty()))
       toggle = new Toggle(entry.id, title(entry), shown(entry));
     if (toggle != null || !legend.isEmpty() || !caption.isEmpty())
@@ -511,17 +517,17 @@ final class ExtensionOverlayLayer {
     return List.copyOf(switchRows);
   }
 
-  private Rectangle paintedKey;
+  private @Nullable Rectangle paintedKey;
 
-  private LegendNote legendNote;
+  private @Nullable LegendNote legendNote;
 
-  LegendNote legendNote() {
+  @Nullable LegendNote legendNote() {
     return legendNote;
   }
 
   /// Where the last pass painted the keys, in the surface's coordinates, or null when it painted
   /// none.
-  Rectangle paintedKeyBounds() {
+  @Nullable Rectangle paintedKeyBounds() {
     return paintedKey == null ? null : new Rectangle(paintedKey);
   }
 
@@ -637,10 +643,14 @@ final class ExtensionOverlayLayer {
   }
 
   private boolean keyPaintReady(
-      Graphics2D g, Rectangle next, Dimension viewport, Consumer<Rectangle> repaint) {
+      Graphics2D g, @Nullable Rectangle next, Dimension viewport, Consumer<Rectangle> repaint) {
     if (Objects.equals(paintedKey, next)) return true;
     var clip = g.getClipBounds();
-    var dirty = paintedKey == null ? next : next == null ? paintedKey : paintedKey.union(next);
+    // The two are unequal, so they are not both null.
+    var dirty =
+        paintedKey == null
+            ? Objects.requireNonNull(next)
+            : next == null ? paintedKey : paintedKey.union(next);
     dirty = dirty.intersection(new Rectangle(viewport));
     // A child repaint can reach the new corner without erasing the old key. Paint the move
     // only when the same pass refreshes both places.
@@ -742,7 +752,7 @@ final class ExtensionOverlayLayer {
 
   // Null when the key has nothing it can show in the room. A switch keeps its row whatever else
   // has to go.
-  private static MeasuredKey measure(Graphics2D g, int maxWidth, int maxHeight, Key key) {
+  private static @Nullable MeasuredKey measure(Graphics2D g, int maxWidth, int maxHeight, Key key) {
     int padding = StudioTheme.px("space-8");
     var metrics = g.getFontMetrics();
     var toggle = key.toggle();
@@ -773,7 +783,7 @@ final class ExtensionOverlayLayer {
   }
 
   /// Null indicates overflow. A caption is shown whole or the key is omitted.
-  private static List<TextLayout> layoutCaption(
+  private static @Nullable List<TextLayout> layoutCaption(
       Graphics2D g, FontMetrics metrics, String caption, int width, int maxRows) {
     if (caption.isEmpty()) return List.of();
     if (shortenCaption(metrics, width, caption)) caption = "Last solve";
@@ -806,7 +816,7 @@ final class ExtensionOverlayLayer {
     return new Dimension(width, Math.max(0, height - gap));
   }
 
-  private static Rectangle clearCorner(
+  private static @Nullable Rectangle clearCorner(
       Rectangle drawing, Rectangle shape, List<Rectangle> floating, Dimension size) {
     if (size.width > drawing.width || size.height > drawing.height) return null;
     if (!shape.isEmpty()) shape.grow(StudioTheme.px("space-8"), StudioTheme.px("space-8"));
@@ -1064,7 +1074,7 @@ final class ExtensionOverlayLayer {
 
   /// @param toggle the layer's switch, or null for a key with nothing to switch
   private record Key(
-      Entry owner, List<Viewport.LegendEntry> entries, String caption, Toggle toggle) {}
+      Entry owner, List<Viewport.LegendEntry> entries, String caption, @Nullable Toggle toggle) {}
 
   private record MeasuredKey(Key key, List<TextLayout> lines, int rows, int width, int height) {}
 
@@ -1076,21 +1086,22 @@ final class ExtensionOverlayLayer {
 
   private static final class Entry {
     final String id;
-    final Supplier<Viewport.Overlay> supplier;
+    final @Nullable Supplier<Viewport.Overlay> supplier;
     Consumer<Runnable> guard = Runnable::run;
-    BooleanSupplier live;
+    // Replaced when the entry is added, before anything can draw or pick it.
+    BooleanSupplier live = () -> false;
     // Both null unless the overlay is a module's layer.
-    String name;
-    String component;
+    @Nullable String name;
+    @Nullable String component;
     // The module's place among the loaded modules.
     int order;
     boolean active = true;
     boolean paintFailed;
     boolean disabled;
-    String failure;
-    Viewport.Overlay snapshot;
+    @Nullable String failure;
+    Viewport.@Nullable Overlay snapshot;
 
-    Entry(String id, Supplier<Viewport.Overlay> supplier) {
+    Entry(String id, @Nullable Supplier<Viewport.Overlay> supplier) {
       this.id = id;
       this.supplier = supplier;
     }

@@ -108,8 +108,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.DoublePredicate;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 import org.lwjgl.system.MemoryStack;
 
 /// Owns a scene's OpenGL resources on the render thread, with the context current.
@@ -168,10 +170,10 @@ final class GlScene {
       int array,
       int buffer,
       Pass pass,
-      Translucent translucent,
-      SkinArena.Slot arena,
+      @Nullable Translucent translucent,
+      SkinArena.@Nullable Slot arena,
       boolean marksChange) {
-    TileMesh source() {
+    @Nullable TileMesh source() {
       return mesh.get();
     }
 
@@ -574,7 +576,7 @@ final class GlScene {
   private final int marginUniform;
   // Made for the first frame that sees through to an element, so a view that never does pays
   // nothing for it.
-  private SeeThroughDepth farDepth;
+  private @Nullable SeeThroughDepth farDepth;
   private final int annotation;
   private final int annotationPixels;
   private final int eyeUniform;
@@ -604,7 +606,7 @@ final class GlScene {
   /// @param target the point the camera orbits, in blocks
   /// @param distance the camera's distance from its target, in blocks
   /// @param gridWeight how strongly to draw the ground grid, from 0 for none to 1
-  record Stage(float[] canvasRgb, double[] target, double distance, float gridWeight) {
+  record Stage(float @Nullable [] canvasRgb, double[] target, double distance, float gridWeight) {
     /// The scene alone, with no fog and no grid, in the exact colors of its cells.
     static final Stage NONE = new Stage(null, new double[3], 0, 0);
   }
@@ -655,14 +657,14 @@ final class GlScene {
 
   private final Map<String, GpuTile> tiles = new HashMap<>();
   private final int atlasTexture;
-  private String atlasFingerprint;
+  private @Nullable String atlasFingerprint;
   // What the atlas texture holds, to send a grown atlas as the rows that changed.
-  private String atlasLineage;
+  private @Nullable String atlasLineage;
   private int atlasSettled;
   private int atlasWidth;
   private int atlasHeight;
   // What the camera sees, set at the start of each draw, for leaving out tiles outside it.
-  private Frustum frustum;
+  private @Nullable Frustum frustum;
   private List<GpuTile> nearToFar = List.of();
   private int sortsLeft;
   // Whether the last draw left out a tile's water because its first sort found no room.
@@ -737,7 +739,7 @@ final class GlScene {
   ///
   /// @return whether more uploads or deletions need another sync
   boolean sync(
-      TextureAtlas atlas,
+      @Nullable TextureAtlas atlas,
       List<TileMesh> world,
       List<TileMesh> design,
       List<TileMesh> plan,
@@ -760,7 +762,7 @@ final class GlScene {
   /// As above, with a comparison to draw over the world. Its cells are hidden from the world once
   /// every block that takes their place is in, so a changed cell is never drawn as a hole.
   boolean sync(
-      TextureAtlas atlas,
+      @Nullable TextureAtlas atlas,
       List<TileMesh> world,
       List<TileMesh> design,
       List<TileMesh> plan,
@@ -785,7 +787,7 @@ final class GlScene {
     return waiting || !toFree.isEmpty();
   }
 
-  private void syncAtlas(TextureAtlas atlas) {
+  private void syncAtlas(@Nullable TextureAtlas atlas) {
     if (atlas == null || atlas.fingerprint().equals(atlasFingerprint)) return;
     long begun = System.nanoTime();
     uploadAtlas(atlas);
@@ -954,7 +956,7 @@ final class GlScene {
   private final SkinArena skins;
   private double[] eyeNow = new double[3];
   private final java.util.ArrayDeque<GpuTile> toFree = new java.util.ArrayDeque<>();
-  private Partial partial;
+  private @Nullable Partial partial;
 
   /// Makes the array and the buffer of a tile, with the room for all of it.
   private Partial begin(String key, TileMesh mesh, Pass pass) {
@@ -1145,8 +1147,9 @@ final class GlScene {
   }
 
   private void free(GpuTile tile) {
-    if (tile.inArena()) {
-      skins.remove(tile.arena());
+    var slot = tile.arena();
+    if (slot != null) {
+      skins.remove(slot);
       return;
     }
     deleteVertexArray(tile.array());
@@ -1327,7 +1330,7 @@ final class GlScene {
   void draw(
       float[] matrix,
       double[] eye,
-      CutRegion cutRegion,
+      @Nullable CutRegion cutRegion,
       float[] markRgb,
       SeeThrough see,
       float pixelX,
@@ -1340,7 +1343,7 @@ final class GlScene {
   void draw(
       float[] matrix,
       double[] eye,
-      CutRegion cutRegion,
+      @Nullable CutRegion cutRegion,
       float[] markRgb,
       SeeThrough see,
       float pixelX,
@@ -1583,7 +1586,8 @@ final class GlScene {
     }
     // The skins are the farthest tiles, and go last.
     if (pass == Pass.WORLD) {
-      stats.opaqueQuads += skins.draw(false, frustum, eyeNow);
+      // The draw that comes here set it first.
+      stats.opaqueQuads += skins.draw(false, Objects.requireNonNull(frustum), eyeNow);
       stats.skinBufferBytes = skins.bytes();
     }
   }
@@ -1621,7 +1625,8 @@ final class GlScene {
   private void drawTranslucentPass(Pass pass, double[] eye) {
     hideFor(pass);
     // The skins are far, so their water is drawn first, the farthest block of it first.
-    if (pass == Pass.WORLD) stats.translucentQuads += skins.draw(true, frustum, eye);
+    if (pass == Pass.WORLD)
+      stats.translucentQuads += skins.draw(true, Objects.requireNonNull(frustum), eye);
     var farToNear = new ArrayList<GpuTile>();
     for (GpuTile tile : tiles.values()) {
       if (tile.pass() == pass
@@ -1640,9 +1645,11 @@ final class GlScene {
       if (!drawn.contains(tile)) continue;
       Bounds bounds = tile.bounds();
       glUniform3f(origin, bounds.ox(), 0, bounds.oz());
-      glBindVertexArray(tile.translucent().array);
-      glDrawElements(GL_TRIANGLES, tile.translucent().count * 6, GL_UNSIGNED_INT, 0L);
-      stats.translucentQuads += tile.translucent().count;
+      // The list above holds only tiles with water.
+      var water = Objects.requireNonNull(tile.translucent());
+      glBindVertexArray(water.array);
+      glDrawElements(GL_TRIANGLES, water.count * 6, GL_UNSIGNED_INT, 0L);
+      stats.translucentQuads += water.count;
     }
   }
 
@@ -1667,7 +1674,7 @@ final class GlScene {
   /// @return whether the tile has indices to draw: false for a tile never sorted, which waits for a
   ///   frame that has room
   private boolean sort(GpuTile tile, double[] eye) {
-    Translucent t = tile.translucent();
+    Translucent t = Objects.requireNonNull(tile.translucent());
     Bounds bounds = tile.bounds();
     boolean first = Double.isNaN(t.sortedX);
     boolean moved =

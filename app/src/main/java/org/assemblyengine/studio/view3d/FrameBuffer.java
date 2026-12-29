@@ -54,6 +54,7 @@ import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.nio.ByteOrder;
 import java.util.ArrayDeque;
+import org.jspecify.annotations.Nullable;
 import org.lwjgl.opengl.GL32C;
 
 /// The offscreen surface a frame is drawn into, and the readback that turns it into an image.
@@ -87,7 +88,7 @@ final class FrameBuffer {
     private final int height;
     private final boolean empty;
     private final long started;
-    private final RenderThread.Params params;
+    private final RenderThread.@Nullable Params params;
 
     private Readback(
         int slot,
@@ -96,7 +97,7 @@ final class FrameBuffer {
         int height,
         boolean empty,
         long started,
-        RenderThread.Params params) {
+        RenderThread.@Nullable Params params) {
       this.slot = slot;
       this.fence = fence;
       this.width = width;
@@ -130,7 +131,7 @@ final class FrameBuffer {
       return started;
     }
 
-    RenderThread.Params params() {
+    RenderThread.@Nullable Params params() {
       return params;
     }
   }
@@ -241,7 +242,7 @@ final class FrameBuffer {
   }
 
   /// Carries the draw parameters through the GPU fence, even if the pane changes in the meantime.
-  void issue(boolean empty, long started, RenderThread.Params params) {
+  void issue(boolean empty, long started, RenderThread.@Nullable Params params) {
     int slot = freeSlot();
     if (multisample != 0) {
       // Resolve the samples into the single-sample surface, which is the one read back.
@@ -281,7 +282,7 @@ final class FrameBuffer {
 
   /// The newest frame the GPU has finished, or null. The frames before it are given up, as it
   /// supersedes them, and one the GPU has not finished stays for a later call.
-  Readback newest() {
+  @Nullable Readback newest() {
     Readback done = null;
     for (var frame : inFlight) {
       int status = GL32C.glClientWaitSync(frame.fence, 0, 0);

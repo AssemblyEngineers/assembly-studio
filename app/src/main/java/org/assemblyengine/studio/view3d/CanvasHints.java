@@ -16,6 +16,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ViewControls;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The two one-line hints that float at the bottom of the 3D canvas: how to use the grips, and how
 /// to turn and zoom the view. At most one shows, and the grip hint wins, since it describes what
@@ -114,7 +115,7 @@ final class CanvasHints {
     return true;
   }
 
-  private Hint visible() {
+  private @Nullable Hint visible() {
     if (grip.isVisible()) return grip;
     return camera.isVisible() ? camera : null;
   }
@@ -145,7 +146,7 @@ final class CanvasHints {
   }
 
   /// The visible hint's bounds in `surface`, or none, for outline labels to keep clear of.
-  Rectangle boundsIn(JLayeredPane canvas, Component surface) {
+  @Nullable Rectangle boundsIn(JLayeredPane canvas, Component surface) {
     var hint = visible();
     if (hint == null || hint.getBounds().isEmpty()) return null;
     return SwingUtilities.convertRectangle(canvas, hint.getBounds(), surface);

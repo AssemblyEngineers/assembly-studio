@@ -10,6 +10,7 @@ import java.util.Map;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
+import org.jspecify.annotations.Nullable;
 
 /// The boxes that mark the cells of the selected element, as meshes in the layout of [VertexLayout]
 /// so the renderer draws them with the same shader as a tile.
@@ -88,7 +89,7 @@ final class HighlightMesh {
     return (tx << 32) ^ (tz & 0xffffffffL);
   }
 
-  private static TileMesh tileMesh(
+  private static @Nullable TileMesh tileMesh(
       String key, int tx, int tz, List<Run> runs, Map<Row, List<Run>> rows, Look look) {
     int margin = look.margin();
     var box = ByteBuffer.allocateDirect(runs.size() * 6 * VertexLayout.BYTES_PER_QUAD);

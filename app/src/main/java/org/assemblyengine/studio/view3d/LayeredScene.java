@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.jspecify.annotations.Nullable;
 
 /// A scene with the plan and finding layers over it: whatever the base draws, plus the boxes of
 /// [PlanLayer] and [FindingLayer].
@@ -78,7 +79,7 @@ public final class LayeredScene implements SceneSource, AutoCloseable {
   }
 
   @Override
-  public TextureAtlas atlas() {
+  public @Nullable TextureAtlas atlas() {
     return base.atlas();
   }
 
@@ -94,7 +95,7 @@ public final class LayeredScene implements SceneSource, AutoCloseable {
   }
 
   @Override
-  public BlockMeshes blocks() {
+  public @Nullable BlockMeshes blocks() {
     return base.blocks();
   }
 

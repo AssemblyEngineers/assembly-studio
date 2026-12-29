@@ -66,6 +66,7 @@ import org.assemblyengine.studio.ui.Popover;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.DesignSlice.Cut;
+import org.jspecify.annotations.Nullable;
 
 /// Top and Side in the preview: a [SchematicView] fed one slice at a time from a [SliceSource],
 /// with the layer and section sliders above it.
@@ -105,34 +106,35 @@ final class SlicePane extends StudioPanel {
   private final JButton chooseArchive =
       Buttons.quiet(Actions.get("scene.choose-assets").name(), Buttons.Height.COMPACT);
   private Consumer<String> requestFilter = this::runFilter;
-  private Runnable toggleOutlines;
+  // Replaced along with the outlines.
+  private Runnable toggleOutlines = () -> {};
   private boolean worldShown = true;
-  private DesignSlice.Conflict conflict;
+  private DesignSlice.@Nullable Conflict conflict;
   private List<CellRun> takenRuns = List.of();
   private boolean takenTruncated;
   private final JLabel emptyTitle = Ui.title("No cells to show yet");
   private final JLabel emptyText = Ui.small("", "text-secondary");
   private final JButton emptyAction =
       Buttons.secondary(Actions.get("engine.settings").name(), Buttons.Height.COMPACT);
-  private Runnable fix;
-  private Runnable newDesignFile;
-  private Runnable openFinding;
+  private @Nullable Runnable fix;
+  private @Nullable Runnable newDesignFile;
+  private @Nullable Runnable openFinding;
   private String findingActionId = "view.findings";
-  private String findingFile;
-  private Runnable emptyStep;
+  private @Nullable String findingFile;
+  private @Nullable Runnable emptyStep;
   private final JPanel cards = new StudioPanel(new CardLayout());
   private final JPanel emptyCards = new StudioPanel(new CardLayout());
-  private Runnable engineDetails;
+  private @Nullable Runnable engineDetails;
   private boolean engineStartingSlowly;
   private final Timer throttle;
   private final Consumer<String> note;
   private final Consumer<Mode> modeChanged;
-  private Consumer<String> hoverElement = name -> {};
+  private Consumer<@Nullable String> hoverElement = name -> {};
   private static final String DESIGN_LEGEND = "Solid: writes · Hatched: clears";
   private static final String PLAN_LEGEND = "Solid: added or replaced · Hatched: removed";
   private final JLabel legendText = Ui.small(DESIGN_LEGEND, "text-secondary");
   private final PaneContent legend;
-  private Runnable noticeChanged;
+  private @Nullable Runnable noticeChanged;
   private final JButton nearestLayer =
       Buttons.secondary("Show nearest design layer", Buttons.Height.COMPACT);
   private Consumer<String> requestNearest =
@@ -140,10 +142,10 @@ final class SlicePane extends StudioPanel {
         if (id.equals("view.nearest-changed-layer")) showNearestChangedLayer();
         else showNearestLayer();
       };
-  private Integer nearestDesignLayer;
+  private @Nullable Integer nearestDesignLayer;
   private final JPanel recoveryActions = Ui.row(StudioTheme.px("space-4"), nearestLayer);
   private final JLabel emptyLayerText = Ui.small("", "text-secondary");
-  private DesignState.Facts designBase;
+  private DesignState.@Nullable Facts designBase;
   private boolean selectedHasOwnSolve = true;
   // Until the workspace says none is, the sentence speaks as it does for a selected element.
   private boolean elementSelected = true;
@@ -154,12 +156,12 @@ final class SlicePane extends StudioPanel {
   private final JButton findingAction = Buttons.secondary("Open finding", Buttons.Height.COMPACT);
   private final JPanel noCellsNotice =
       Ui.column(StudioTheme.px("space-4"), noCells, noCellsReason, findingAction);
-  private OutlineLayer outlines;
-  private Consumer<Graphics2D> grips;
-  private SliceSource.Extent selectedBounds;
-  private SliceSource.Extent selectionFrame;
+  private @Nullable OutlineLayer outlines;
+  private @Nullable Consumer<Graphics2D> grips;
+  private SliceSource.@Nullable Extent selectedBounds;
+  private SliceSource.@Nullable Extent selectionFrame;
   private boolean selectedOutline;
-  private OutlineSelection selectedGeometry;
+  private @Nullable OutlineSelection selectedGeometry;
   // The views the builder already holds a frame in. A view is framed once, on its first arrival or
   // when the builder asks (Fit, Show in view); nothing after that, not a selection, a layer, a
   // pick, a solve or an overlay, moves it.
@@ -168,15 +170,15 @@ final class SlicePane extends StudioPanel {
   /// A place to show, waiting for the view to have a size.
   private record PendingPlace(PlaceHandoff.Place place, int half) {}
 
-  private PendingPlace pendingPlace;
+  private @Nullable PendingPlace pendingPlace;
   // The views the builder has switched to. The pane reads its slice before it is ever shown, so a
   // frame made then is not one the builder has seen; the first switch frames the view again.
   private final EnumSet<Mode> arrived = EnumSet.noneOf(Mode.class);
-  private ExtensionOverlayLayer overlays;
-  private SliceSource.Extent proposalExtent;
-  private SolveSliceChanges proposalChanges;
-  private Span stop;
-  private Span stopSetting;
+  private @Nullable ExtensionOverlayLayer overlays;
+  private SliceSource.@Nullable Extent proposalExtent;
+  private @Nullable SolveSliceChanges proposalChanges;
+  private @Nullable Span stop;
+  private @Nullable Span stopSetting;
 
   void paintHandles(Consumer<Graphics2D> painter) {
     grips = painter;
@@ -194,7 +196,7 @@ final class SlicePane extends StudioPanel {
 
   private boolean footprintSelected;
 
-  private State engineState;
+  private @Nullable State engineState;
   private boolean findings;
   private boolean olderBinding;
   private boolean sliceHasCells;
@@ -204,9 +206,9 @@ final class SlicePane extends StudioPanel {
   private int shownRoles;
   private final NavigableMap<Integer, Integer> planLayers = new TreeMap<>();
   private final NavigableMap<Integer, Integer> planSections = new TreeMap<>();
-  private SliceSource source;
-  private Cut installedCut;
-  private DesignSlice compiledSlice;
+  private @Nullable SliceSource source;
+  private @Nullable Cut installedCut;
+  private @Nullable DesignSlice compiledSlice;
   private boolean planShowing;
   // True while several changes are made together, so they read the slice once at the end.
   private boolean batching;
@@ -324,8 +326,9 @@ final class SlicePane extends StudioPanel {
     cards.add(view, VIEW);
     emptyCards.setOpaque(false);
     emptyCards.add(PaneContent.fill(empty), "no-cells");
-    emptyCards.add(
-        PaneContent.fill(SceneCards.slowEngineLink(() -> engineDetails.run())), "slow-engine");
+    // The card with this link is up only while there are details to show.
+    Runnable details = () -> Objects.requireNonNull(engineDetails).run();
+    emptyCards.add(PaneContent.fill(SceneCards.slowEngineLink(details)), "slow-engine");
     cards.add(emptyCards, EMPTY);
     add(cards, BorderLayout.CENTER);
   }
@@ -370,11 +373,11 @@ final class SlicePane extends StudioPanel {
     updateCellNotice();
   }
 
-  JComponent sliceNotice() {
+  @Nullable JComponent sliceNotice() {
     return legend.isVisible() ? legend : null;
   }
 
-  JComponent sliceRecoveryNotice() {
+  @Nullable JComponent sliceRecoveryNotice() {
     return recoveryActions.isVisible() || !sliceHasCells && emptyLayerText.isVisible()
         ? sliceNotice()
         : null;
@@ -477,7 +480,7 @@ final class SlicePane extends StudioPanel {
 
   /// Takes the step New design file runs, which the empty view offers beside the sentence that asks
   /// for a first element.
-  void onNewDesignFile(Runnable action) {
+  void onNewDesignFile(@Nullable Runnable action) {
     newDesignFile = action;
     updateCellNotice();
   }
@@ -513,7 +516,7 @@ final class SlicePane extends StudioPanel {
       Runnable design =
           () -> {
             if (view.hasOutlineInSlice())
-              outlines.paintSlice(
+              layer.paintSlice(
                   g,
                   transform,
                   top ? SliceSource.Plane.LAYER : SliceSource.Plane.SECTION,
@@ -530,7 +533,7 @@ final class SlicePane extends StudioPanel {
             view.drawingBounds(),
             design);
       if (stop != null)
-        outlines.paintStop(
+        layer.paintStop(
             g,
             stop,
             transform,
@@ -541,7 +544,8 @@ final class SlicePane extends StudioPanel {
   }
 
   void outlinesChanged() {
-    outlinesBox.setSelected(outlines.shown());
+    // The pane is given its outlines as it is built, before a filter can change them.
+    outlinesBox.setSelected(Objects.requireNonNull(outlines).shown());
     // A filter reset can change outline geometry without moving the cut.
     installedCut = null;
     refresh(true);
@@ -557,7 +561,7 @@ final class SlicePane extends StudioPanel {
     view.repaint();
   }
 
-  void revealProposal(SliceSource.Extent extent, SolveSliceChanges changes) {
+  void revealProposal(SliceSource.@Nullable Extent extent, SolveSliceChanges changes) {
     proposalExtent = extent;
     proposalChanges = changes;
     refresh(true);
@@ -577,12 +581,13 @@ final class SlicePane extends StudioPanel {
   }
 
   /// What a stop and the setting it names fill together, so one framing shows both.
-  static SliceSource.Extent stopFrame(Span stop, Span setting) {
+  static SliceSource.Extent stopFrame(Span stop, @Nullable Span setting) {
     var frame = stopExtent(stop);
-    return setting == null ? frame : union(frame, stopExtent(setting));
+    // The union of two extents is an extent.
+    return setting == null ? frame : Objects.requireNonNull(union(frame, stopExtent(setting)));
   }
 
-  void showStop(Span span, Span setting, boolean frameHere) {
+  void showStop(@Nullable Span span, @Nullable Span setting, boolean frameHere) {
     stop = span;
     stopSetting = span == null ? null : setting;
     if (span != null && frameHere) {
@@ -616,7 +621,7 @@ final class SlicePane extends StudioPanel {
     designCheck(state, hasFindings, cellsOlder, null);
   }
 
-  void designCheck(State state, boolean hasFindings, boolean cellsOlder, String file) {
+  void designCheck(State state, boolean hasFindings, boolean cellsOlder, @Nullable String file) {
     engineState = state;
     findings = hasFindings;
     findingFile = file;
@@ -638,7 +643,7 @@ final class SlicePane extends StudioPanel {
         && "view.nearest-design-layer".equals(nearestLayer.getClientProperty("studio.actionId"));
   }
 
-  JComponent reviewNotice() {
+  @Nullable JComponent reviewNotice() {
     return proposalChanges == null || planShowing ? null : sliceNotice();
   }
 
@@ -650,7 +655,7 @@ final class SlicePane extends StudioPanel {
     return (view.mode() == Mode.PLAN ? "Y " : "Z ") + at;
   }
 
-  private Integer nearestChangedCut() {
+  private @Nullable Integer nearestChangedCut() {
     if (planShowing) {
       var cuts = planCuts();
       int at = currentCut();
@@ -673,7 +678,7 @@ final class SlicePane extends StudioPanel {
     if (nearest != null && nearest != currentCut()) showCut(nearest);
   }
 
-  DesignLayer.Surface pickLevel(Ray ray, CutRegion cut) {
+  DesignLayer.@Nullable Surface pickLevel(Ray ray, @Nullable CutRegion cut) {
     return source instanceof DesignLayer design ? design.pickLevel(ray, cut) : null;
   }
 
@@ -689,7 +694,7 @@ final class SlicePane extends StudioPanel {
   }
 
   /// The pixel rectangle the selection covers in this slice, or null when there is no selection.
-  private Rectangle selectionPixels(SliceSource.Extent bounds) {
+  private @Nullable Rectangle selectionPixels(SliceSource.@Nullable Extent bounds) {
     if (bounds == null) return null;
     double[] a, b;
     if (view.mode() == Mode.PLAN) {
@@ -720,22 +725,27 @@ final class SlicePane extends StudioPanel {
     return selectedGeometry != null && selectedGeometry.horizontal();
   }
 
-  private SliceSource.Extent selectionInSlice(int at) {
-    if (!horizontalSelection()) return selectedBounds;
-    var plane = view.mode() == Mode.PLAN ? SliceSource.Plane.LAYER : SliceSource.Plane.SECTION;
-    return selectedGeometry.slice(plane, at);
+  /// The geometry behind a selection that [#horizontalSelection] says is horizontal.
+  private OutlineSelection horizontalGeometry() {
+    return Objects.requireNonNull(selectedGeometry);
   }
 
-  private SliceSource.Extent selectionContext(int at) {
+  private SliceSource.@Nullable Extent selectionInSlice(int at) {
+    if (!horizontalSelection()) return selectedBounds;
+    var plane = view.mode() == Mode.PLAN ? SliceSource.Plane.LAYER : SliceSource.Plane.SECTION;
+    return horizontalGeometry().slice(plane, at);
+  }
+
+  private SliceSource.@Nullable Extent selectionContext(int at) {
     if (!horizontalSelection()) return selectionFrame != null ? selectionFrame : selectedBounds;
     var bounds = selectionInSlice(at);
     return bounds != null ? ViewSelection.withContext(bounds) : null;
   }
 
-  private Integer selectionCut() {
+  private @Nullable Integer selectionCut() {
     int at = currentCut();
     if (horizontalSelection()) {
-      int target = view.mode() == Mode.PLAN ? at : selectedGeometry.nearestSection(at);
+      int target = view.mode() == Mode.PLAN ? at : horizontalGeometry().nearestSection(at);
       return target == at ? null : target;
     }
     if (selectedBounds == null) return null;
@@ -746,7 +756,7 @@ final class SlicePane extends StudioPanel {
     return target == at ? null : target;
   }
 
-  String selectionOutsideSlice(String name) {
+  @Nullable String selectionOutsideSlice(String name) {
     var target = selectionCut();
     return target == null
         ? null
@@ -774,14 +784,14 @@ final class SlicePane extends StudioPanel {
   }
 
   boolean selectionHiddenByOutlines() {
-    return !planShowing && selectionUsesOutlineOnly() && !outlines.shown();
+    return !planShowing && selectionUsesOutlineOnly() && outlines != null && !outlines.shown();
   }
 
   private boolean canFrameSelection() {
     // A different cut cannot reveal an outline that the builder has turned off.
     if (closed || planShowing || selectionHiddenByOutlines()) return false;
     if (!horizontalSelection()) return selectedBounds != null;
-    return view.mode() == Mode.PLAN || selectedGeometry.bounds() != null;
+    return view.mode() == Mode.PLAN || horizontalGeometry().bounds() != null;
   }
 
   void fit() {
@@ -800,7 +810,7 @@ final class SlicePane extends StudioPanel {
 
   /// Takes the cells from `next`, or none for null, and reads the slice again. The old source's
   /// changes are no longer heard.
-  void useSource(SliceSource next) {
+  void useSource(@Nullable SliceSource next) {
     throttle.stop();
     source = next;
     conflict = null;
@@ -931,13 +941,13 @@ final class SlicePane extends StudioPanel {
     else refresh(true);
   }
 
-  SiteState.Slice rememberSlice(Mode mode) {
+  SiteState.@Nullable Slice rememberSlice(Mode mode) {
     return initializedCuts.contains(mode)
         ? view.rememberSlice(mode, arrived.contains(mode) && framedModes.contains(mode))
         : null;
   }
 
-  void restoreSlices(SiteState.Slice top, SiteState.Slice side) {
+  void restoreSlices(SiteState.@Nullable Slice top, SiteState.@Nullable Slice side) {
     if (top == null && side == null) return;
     batching = true;
     try {
@@ -949,7 +959,7 @@ final class SlicePane extends StudioPanel {
     refresh(true);
   }
 
-  private void restoreSlice(Mode mode, SiteState.Slice saved) {
+  private void restoreSlice(Mode mode, SiteState.@Nullable Slice saved) {
     if (saved == null) return;
     initializedCuts.add(mode);
     if (mode == Mode.PLAN) view.setLayerY(saved.at());
@@ -1060,7 +1070,7 @@ final class SlicePane extends StudioPanel {
   }
 
   /// Selects an element from elsewhere without telling the listener, as the editor's caret does.
-  void select(String element) {
+  void select(@Nullable String element) {
     view.select(element);
     // A solve's cells are drawn for the selected element, so with none the sentence says so.
     if (elementSelected == (element != null)) return;
@@ -1068,16 +1078,18 @@ final class SlicePane extends StudioPanel {
     if (!planShowing) updateCellNotice();
   }
 
-  void onElementPick(Consumer<String> listener) {
+  void onElementPick(Consumer<@Nullable String> listener) {
     view.onSelect(name -> {
       if (!planShowing) listener.accept(name);
     });
   }
 
-  OutlineLayer.Identity pickDeclaration(
+  OutlineLayer.@Nullable Identity pickDeclaration(
       int x, int y, Predicate<OutlineLayer.Identity> addressable) {
-    if (planShowing || !view.hasOutlineInSlice() || !view.drawingBounds().contains(x, y))
-      return null;
+    if (planShowing
+        || outlines == null
+        || !view.hasOutlineInSlice()
+        || !view.drawingBounds().contains(x, y)) return null;
     // The schematic offers this fallback on a miss or on a hit of the current element. In
     // either case a drawn cell still owns its pixel.
     var point = view.placementCell(x, y);
@@ -1105,7 +1117,7 @@ final class SlicePane extends StudioPanel {
 
   /// Reports the cell under the pointer as the readout's text and as a cell, both empty when the
   /// pointer is over none.
-  void onPointer(BiConsumer<String, View3dPane.Pointed> listener) {
+  void onPointer(BiConsumer<String, View3dPane.@Nullable Pointed> listener) {
     view.onPointer(pointer -> {
       if (pointer == null) {
         listener.accept("", null);
@@ -1121,7 +1133,7 @@ final class SlicePane extends StudioPanel {
     });
   }
 
-  void onElementHover(Consumer<String> listener) {
+  void onElementHover(Consumer<@Nullable String> listener) {
     hoverElement = listener;
   }
 
@@ -1166,7 +1178,7 @@ final class SlicePane extends StudioPanel {
   }
 
   /// Taken has no extension-facing role, so only the kernel names it.
-  private String contributedName(Role role) {
+  private @Nullable String contributedName(Role role) {
     return role == Role.TAKEN ? null : roleNames.get(cellRole(role));
   }
 
@@ -1295,13 +1307,13 @@ final class SlicePane extends StudioPanel {
         : "";
   }
 
-  private SliceSource.Extent rangeExtent(SliceSource.Extent sourceExtent) {
+  private SliceSource.@Nullable Extent rangeExtent(SliceSource.@Nullable Extent sourceExtent) {
     return sourceExtent == null && compiledSlice != null && waitingForSource()
         ? compiledSlice.extent()
         : sourceExtent;
   }
 
-  private SliceSource.Extent designExtent(SliceSource.Extent sourceExtent) {
+  private SliceSource.@Nullable Extent designExtent(SliceSource.@Nullable Extent sourceExtent) {
     var outlineExtent = outlines == null ? null : outlines.extent();
     if (outlines != null && view.mode() == Mode.PLAN)
       outlineExtent = union(outlineExtent, outlines.horizontalExtent(view.layerY()));
@@ -1316,7 +1328,8 @@ final class SlicePane extends StudioPanel {
     return source != null && (updating || source.loading());
   }
 
-  private DesignSlice readSlice(Cut cut, SliceSource.Extent sourceExtent, boolean keepFrame) {
+  private DesignSlice readSlice(
+      Cut cut, SliceSource.@Nullable Extent sourceExtent, boolean keepFrame) {
     boolean missingWhilePending = sourceExtent == null && waitingForSource();
     // Only the compiled cells are held. Even while they are held, the current cut, outline
     // visibility and finding evidence still control what is installed.
@@ -1353,7 +1366,8 @@ final class SlicePane extends StudioPanel {
     note.accept("");
   }
 
-  private void initializeCuts(SliceSource.Extent designExtent, SliceSource.Extent sourceExtent) {
+  private void initializeCuts(
+      SliceSource.@Nullable Extent designExtent, SliceSource.@Nullable Extent sourceExtent) {
     if (initializedCuts.size() < 2 && designExtent != null) {
       batching = true;
       try {
@@ -1371,7 +1385,8 @@ final class SlicePane extends StudioPanel {
     }
   }
 
-  private int initialLayer(SliceSource.Extent designExtent, SliceSource.Extent sourceExtent) {
+  private int initialLayer(
+      SliceSource.Extent designExtent, SliceSource.@Nullable Extent sourceExtent) {
     // A footprint can be drawn on every layer. Its full drawing range would center Top
     // halfway up the site, so use the same work heights as the first 3D frame.
     var work = outlines != null && outlines.visible() ? outlines.framingExtent() : null;
@@ -1380,9 +1395,10 @@ final class SlicePane extends StudioPanel {
         && outlines != null
         && outlines.shown()
         && outlines.hasHorizontalPaths())
-      return source.nearest(
-          SliceSource.Plane.LAYER, midpoint(sourceExtent.minY(), sourceExtent.maxY()));
-    var extent = work == null ? designExtent : union(work, sourceExtent);
+      return extentSource()
+          .nearest(SliceSource.Plane.LAYER, midpoint(sourceExtent.minY(), sourceExtent.maxY()));
+    // The union of an extent with anything is an extent.
+    var extent = work == null ? designExtent : Objects.requireNonNull(union(work, sourceExtent));
     return nearest(SliceSource.Plane.LAYER, midpoint(extent.minY(), extent.maxY()), sourceExtent);
   }
 
@@ -1418,26 +1434,32 @@ final class SlicePane extends StudioPanel {
     else view.fit();
   }
 
-  private Integer recoveryCut(SliceSource.Extent sourceExtent, Cut cut) {
+  private @Nullable Integer recoveryCut(SliceSource.@Nullable Extent sourceExtent, Cut cut) {
     // Keep the world slice visible even if there are no design cells at this coordinate.
     Integer recovery = null;
-    if (sliceRoles == 0 && sourceExtent != null && !source.loading()) {
-      int nearest = source.nearest(cut.plane(), cut.at());
+    if (sliceRoles == 0 && sourceExtent != null && !extentSource().loading()) {
+      int nearest = extentSource().nearest(cut.plane(), cut.at());
       if (nearest != cut.at()) recovery = nearest;
     }
     return recovery;
   }
 
-  private int nearest(SliceSource.Plane plane, int at, SliceSource.Extent sourceExtent) {
+  /// The source behind an extent the caller holds, which only a source gives.
+  private SliceSource extentSource() {
+    return Objects.requireNonNull(source);
+  }
+
+  private int nearest(SliceSource.Plane plane, int at, SliceSource.@Nullable Extent sourceExtent) {
     if (outlines == null || !outlines.visible())
-      return sourceExtent == null ? at : source.nearest(plane, at);
+      return sourceExtent == null ? at : extentSource().nearest(plane, at);
     int outline = outlines.nearest(plane, at);
     if (sourceExtent == null) return outline;
-    int cell = source.nearest(plane, at);
+    int cell = extentSource().nearest(plane, at);
     return Math.abs((long) outline - at) <= Math.abs((long) cell - at) ? outline : cell;
   }
 
-  static SliceSource.Extent union(SliceSource.Extent first, SliceSource.Extent second) {
+  static SliceSource.@Nullable Extent union(
+      SliceSource.@Nullable Extent first, SliceSource.@Nullable Extent second) {
     if (first == null) return second;
     if (second == null) return first;
     return new SliceSource.Extent(
@@ -1466,7 +1488,9 @@ final class SlicePane extends StudioPanel {
         view.mode() == Mode.PLAN ? "No change on this layer." : "No change in this section.");
     emptyLayerText.setVisible(same);
     nearestLayer.setText("Show nearest changed layer");
-    nearestLayer.setToolTipText(offer ? "Jump to " + coordinate(nearest) : null);
+    // An offer is made only where there is a cut to jump to.
+    nearestLayer.setToolTipText(
+        offer ? "Jump to " + coordinate(Objects.requireNonNull(nearest)) : null);
     nearestLayer.getAccessibleContext().setAccessibleDescription(nearestLayer.getToolTipText());
     nearestLayer.putClientProperty("studio.actionId", "view.nearest-changed-layer");
     nearestLayer.setVisible(offer);
@@ -1568,7 +1592,7 @@ final class SlicePane extends StudioPanel {
       sentence =
           Optional.of(
               "The cell filters hide the " + cells + " at " + coordinate(currentCut()) + ".");
-      offerRole(hiddenRole);
+      offerRole(Objects.requireNonNull(hiddenRole));
       showRecovery = true;
     }
     sentence = describeEmptyCut(state, sentence);
@@ -1677,7 +1701,7 @@ final class SlicePane extends StudioPanel {
     return mask;
   }
 
-  private Role hiddenRole(int roles) {
+  private @Nullable Role hiddenRole(int roles) {
     if (roles == 0 || (roles & visibleRoles()) != 0) return null;
     return Role.values()[Integer.numberOfTrailingZeros(roles)];
   }
@@ -1763,7 +1787,7 @@ final class SlicePane extends StudioPanel {
 
   /// The layer to jump to from one with no cells: the design's nearest, or failing that the nearest
   /// an extension draws cells on, such as the ground of the last solve.
-  private Integer jumpLayer() {
+  private @Nullable Integer jumpLayer() {
     if (nearestDesignLayer != null) return nearestDesignLayer;
     if (overlays == null || sliceRoles != 0 || planShowing) return null;
     var mode = view.mode();
@@ -1816,7 +1840,8 @@ final class SlicePane extends StudioPanel {
     cutBar.sync(mode, range[0], range[1], top ? view.layerY() : view.sectionZ());
     below.setSelected(view.layerBelow());
     roleBoxes.forEach((role, box) -> box.setSelected(view.isShown(role)));
-    var adopt = roleBoxes.get(Role.ADOPT);
+    // Every role has a box.
+    var adopt = Objects.requireNonNull(roleBoxes.get(Role.ADOPT));
     adopt.setToolTipText(
         planShowing ? "Also shows cells where the plan keeps the existing block." : null);
     view.getAccessibleContext()

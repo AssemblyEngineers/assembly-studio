@@ -14,6 +14,7 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// Dimensions count occupied blocks: the two endpoint cells are both part of an engine box.
 final class DrawingMeasurements {
@@ -64,8 +65,8 @@ final class DrawingMeasurements {
   static final class HeightInset extends StudioPanel {
     private final ToolSession session;
     private final Runnable focusCanvas;
-    private Point ground;
-    private Drag drag;
+    private @Nullable Point ground;
+    private @Nullable Drag drag;
     private static final String NO_GROUND = "Ground not loaded";
     private static final String HEIGHT_KEYS =
         "Drag either edge. Up and Down move the top; hold Shift for the bottom. Tab opens the height field.";
@@ -136,7 +137,7 @@ final class DrawingMeasurements {
       addMouseMotionListener(mouse);
     }
 
-    void update(Point surface) {
+    void update(@Nullable Point surface) {
       ground = surface;
       var description =
           "Box top Y "
@@ -203,7 +204,7 @@ final class DrawingMeasurements {
       return bottom ? y + pad : y - pad;
     }
 
-    private Boolean edge(MouseEvent at, Scale scale) {
+    private @Nullable Boolean edge(MouseEvent at, Scale scale) {
       int pad = StudioTheme.px("space-4");
       if (at.getX() < pad || at.getX() > chartRight() + pad) return null;
       int top = Math.abs(at.getY() - edgeY(scale, false));
@@ -263,8 +264,8 @@ final class DrawingMeasurements {
       int py,
       Point a,
       Point b,
-      Point ground,
-      Point firstPick) {
+      @Nullable Point ground,
+      @Nullable Point firstPick) {
     int pad = StudioTheme.px("space-4"), gap = StudioTheme.px("space-8");
     long bottom = Math.min(a.y(), b.y()), top = Math.max(a.y(), b.y());
     var baseline = ground == null ? firstPick : ground;
@@ -324,7 +325,7 @@ final class DrawingMeasurements {
     return (int) Math.round(fraction * span);
   }
 
-  private static void fit(Rectangle r, Rectangle clip) {
+  private static void fit(Rectangle r, @Nullable Rectangle clip) {
     if (clip == null) return;
     r.x = Math.max(clip.x, Math.min(clip.x + clip.width - r.width, r.x));
     r.y = Math.max(clip.y, Math.min(clip.y + clip.height - r.height, r.y));

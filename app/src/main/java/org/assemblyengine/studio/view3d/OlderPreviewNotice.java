@@ -12,6 +12,7 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The warning above a scene that still shows geometry from an earlier check.
 final class OlderPreviewNotice extends StudioPanel {
@@ -65,7 +66,7 @@ final class OlderPreviewNotice extends StudioPanel {
     setVisible(false);
   }
 
-  void present(Caption copy, FindingLink link) {
+  void present(@Nullable Caption copy, @Nullable FindingLink link) {
     if (copy == null) {
       setVisible(false);
       return;

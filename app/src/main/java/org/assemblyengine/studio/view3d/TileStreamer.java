@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -43,6 +44,7 @@ import org.assemblyengine.studio.serve.SceneClient.Tiles;
 import org.assemblyengine.studio.serve.SceneClient.TilesRequest;
 import org.assemblyengine.studio.serve.SceneTile;
 import org.assemblyengine.studio.serve.ServeError;
+import org.jspecify.annotations.Nullable;
 
 /// Streams scene tiles at the detail level needed for the current view.
 ///
@@ -186,7 +188,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   private final ExecutorService notifier;
   private final AtomicBoolean notifying = new AtomicBoolean();
   private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
-  private volatile Runnable worldSettled;
+  @Nullable private volatile Runnable worldSettled;
   private final List<Consumer<Throwable>> failureListeners = new CopyOnWriteArrayList<>();
   private final List<BiConsumer<SceneTile.Layer, Throwable>> loadFailureListeners =
       new CopyOnWriteArrayList<>();
@@ -208,7 +210,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   private final Map<TilePlan.Id, String> builtFor = new HashMap<>();
   private final Set<SceneTile.Layer> hidden = EnumSet.noneOf(SceneTile.Layer.class);
   private Optional<String> compile;
-  private DesignRefusal refusal;
+  @Nullable private DesignRefusal refusal;
   private final Map<TilePlan.Id, Sent> scheduled = new HashMap<>();
   private final Set<Sent> inFlight = new HashSet<>();
   private final Map<TilePlan.Id, Load> loads = new HashMap<>();
@@ -219,7 +221,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   private Map<TilePlan.Id, TilePlan.Wanted> wanted = Map.of();
   private List<TilePlan.Wanted> nearestFirst = List.of();
   private List<TilePlan.Batch> pending = List.of();
-  private volatile AtlasBuilder atlas;
+  @Nullable private volatile AtlasBuilder atlas;
   private double cameraX;
   private double cameraZ;
   private double viewDistance;
@@ -620,14 +622,14 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   }
 
   @Override
-  public TextureAtlas atlas() {
+  public @Nullable TextureAtlas atlas() {
     var current = atlas;
     return current == null ? null : current.atlas();
   }
 
   /// The textures the meshes are drawn with, which say whether a face hides what is behind it. For
   /// tests that read the faces of a mesh.
-  AtlasBuilder textures() {
+  @Nullable AtlasBuilder textures() {
     return atlas;
   }
 
@@ -647,7 +649,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   }
 
   @Override
-  public BlockMeshes blocks() {
+  public @Nullable BlockMeshes blocks() {
     var current = atlas;
     return current == null ? null : current.blocks();
   }
@@ -687,7 +689,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     shown = new Shown(List.copyOf(world), List.copyOf(design), cells);
   }
 
-  private MeshCache.Entry tileToDraw(TilePlan.Id id) {
+  private MeshCache.@Nullable Entry tileToDraw(TilePlan.Id id) {
     var entry = loaded(id);
     if (entry != null) return entry;
     // Until the mesh asked for arrives, another form of the same tile stands in for it.
@@ -725,7 +727,12 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
 
   /// The preview's notice; exact engine/file details stay out of the headline.
   public record PreviewProgress(
-      String message, int completed, int total, String details, Runnable stop, Runnable retry) {}
+      String message,
+      int completed,
+      int total,
+      @Nullable String details,
+      @Nullable Runnable stop,
+      @Nullable Runnable retry) {}
 
   /// The work holding the current world view open, in pipeline order.
   public enum WorldStage {
@@ -773,7 +780,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   }
 
   /// Notifies an opening preview when a world reply contains no meshes to announce.
-  public void onWorldSettled(Runnable listener) {
+  public void onWorldSettled(@Nullable Runnable listener) {
     worldSettled = listener;
   }
 
@@ -936,7 +943,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     return missing;
   }
 
-  private MeshCache.Entry loaded(TilePlan.Id id) {
+  private MeshCache.@Nullable Entry loaded(TilePlan.Id id) {
     String key = known.get(id);
     return key == null ? null : cache.get(key);
   }
@@ -953,14 +960,14 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     final Optional<String> compile;
     volatile boolean reading;
     // Assigned under lock before dispatching the reply task.
-    String fingerprint;
+    @Nullable String fingerprint;
     // Guarded by lock. An unanswered batch keeps failures until its reply identifies the archive.
     final Map<String, Throwable> atlasFailures = new HashMap<>();
     // Cancellation propagates to the connection. It frees the pending slot and signals the Engine
     // if the request is still pending. Settlement still checks whether this batch owns the reply.
-    private volatile CompletableFuture<Tiles> request;
-    private volatile FutureTask<Void> replyTask;
-    private volatile ScheduledFuture<?> deadline;
+    @Nullable private volatile CompletableFuture<Tiles> request;
+    @Nullable private volatile FutureTask<Void> replyTask;
+    @Nullable private volatile ScheduledFuture<?> deadline;
 
     Sent(TilePlan.Batch batch, Optional<String> compile) {
       this.batch = batch;
@@ -1055,23 +1062,26 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     }
   }
 
-  private void dispatchReply(Sent sent, Tiles reply, Throwable failure) {
+  private void dispatchReply(Sent sent, @Nullable Tiles reply, @Nullable Throwable failure) {
     if (failure != null) {
       failBatch(sent, failure);
       return;
     }
     synchronized (lock) {
       if (!inFlight.contains(sent)) return;
-      sent.deadline.cancel(false);
+      var asking = sent.deadline;
+      if (asking != null) asking.cancel(false);
       sent.reading = true;
-      sent.fingerprint = reply.assets().orElse(NO_ARCHIVE);
+      // A request that did not fail has a reply.
+      var tiles = Objects.requireNonNull(reply);
+      sent.fingerprint = tiles.assets().orElse(NO_ARCHIVE);
       sent.atlasFailures.keySet().removeIf(fingerprint -> !fingerprint.equals(sent.fingerprint));
       sent.deadline =
           DEADLINES.schedule(
               () -> timeOut(sent, "The asset archive could not be read in time."),
               30,
               TimeUnit.SECONDS);
-      sent.replyTask = new FutureTask<>(() -> readReply(sent, reply), null);
+      sent.replyTask = new FutureTask<>(() -> readReply(sent, tiles), null);
       publishWorld();
     }
     fire();
@@ -1092,18 +1102,21 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   /// Settles against the published atlas or prepares a replacement off the streamer lock. The
   /// builder stays local until the batch that prepared it publishes it under the streamer lock. A
   /// retired batch drops the builder, even if its read completed successfully.
-  private BatchResult readBatch(Sent sent, Tiles reply) throws Throwable {
+  private @Nullable BatchResult readBatch(Sent sent, Tiles reply) throws Throwable {
     synchronized (lock) {
       if (!inFlight.contains(sent)) return null;
-      if (atlas.fingerprint().equals(sent.fingerprint))
-        return settleBatch(sent, reply, atlas, null);
+      // Closing drops the atlas only once it has taken every batch out of flight.
+      var published = Objects.requireNonNull(atlas);
+      if (published.fingerprint().equals(sent.fingerprint))
+        return settleBatch(sent, reply, published, null);
     }
     atlasMaking.lockInterruptibly();
     try {
       synchronized (lock) {
         if (!inFlight.contains(sent)) return null;
-        if (atlas.fingerprint().equals(sent.fingerprint))
-          return settleBatch(sent, reply, atlas, null);
+        var published = Objects.requireNonNull(atlas);
+        if (published.fingerprint().equals(sent.fingerprint))
+          return settleBatch(sent, reply, published, null);
         var failure = sent.atlasFailures.get(sent.fingerprint);
         if (failure != null) throw failure;
       }
@@ -1118,14 +1131,15 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     }
   }
 
-  private AtlasBuilder readArchive(Sent sent, boolean archive) throws Throwable {
+  private @Nullable AtlasBuilder readArchive(Sent sent, boolean archive) throws Throwable {
     ARCHIVE_READS.acquire();
     try {
       synchronized (lock) {
         if (!inFlight.contains(sent)) return null;
       }
+      // Assigned before the task that reads the reply was made.
       return atlasMaker.make(
-          sent.fingerprint,
+          Objects.requireNonNull(sent.fingerprint),
           archive ? config.assets().map(config.site()::resolve) : Optional.empty());
     } catch (Throwable failure) {
       rememberArchiveFailure(sent, failure);
@@ -1168,18 +1182,23 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     sent.cancel();
   }
 
-  private record BatchResult(List<Load> tasks, Throwable failure) {}
+  private record BatchResult(List<Load> tasks, @Nullable Throwable failure) {}
 
   /// Revokes ownership and updates the scene under lock. Notifications and dispatch follow outside
   /// both locks, so no later archive read has to wait for them.
-  private BatchResult settleBatch(Sent sent, Tiles reply, AtlasBuilder target, Throwable failure) {
+  private @Nullable BatchResult settleBatch(
+      Sent sent,
+      @Nullable Tiles reply,
+      @Nullable AtlasBuilder target,
+      @Nullable Throwable failure) {
     if (!inFlight.remove(sent)) return null;
     sent.atlasFailures.clear();
     if (sent.deadline != null) sent.deadline.cancel(false);
     List<Load> tasks = List.of();
     if (failure == null) {
       try {
-        tasks = acceptTiles(sent, reply, target);
+        // A batch settled without a failure brings its reply and the atlas for it.
+        tasks = acceptTiles(sent, Objects.requireNonNull(reply), Objects.requireNonNull(target));
       } catch (Throwable bad) {
         failure = bad;
       }
@@ -1211,7 +1230,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     completeBatch(sent, result);
   }
 
-  private void completeBatch(Sent sent, BatchResult result) {
+  private void completeBatch(Sent sent, @Nullable BatchResult result) {
     if (result == null) return;
     var failure = result.failure();
     if (failure != null) {
@@ -1259,7 +1278,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
         scheduled.remove(id);
         completed.add(id);
       } else {
-        var task = new Load(ref, id, wanted.get(id).distance(), sent, atlas);
+        var task =
+            new Load(ref, id, Objects.requireNonNull(wanted.get(id)).distance(), sent, target);
         loads.put(id, task);
         tasks.add(task);
       }
@@ -1268,7 +1288,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     return tasks;
   }
 
-  private static void reportFatal(Throwable failure) {
+  private static void reportFatal(@Nullable Throwable failure) {
     if (failure instanceof Error fatal) {
       var thread = Thread.currentThread();
       thread.getUncaughtExceptionHandler().uncaughtException(thread, fatal);
@@ -1300,7 +1320,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     private final Sent sent;
     private final AtlasBuilder target;
     private final FutureTask<Void> task = new FutureTask<>(this::read, null);
-    private ScheduledFuture<?> deadline;
+    @Nullable private ScheduledFuture<?> deadline;
 
     Load(TileRef ref, TilePlan.Id id, double distance, Sent sent, AtlasBuilder target) {
       this.ref = ref;
@@ -1374,7 +1394,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
       settle(built, null);
     }
 
-    private void settle(MeshBuilder.Built built, Throwable failure) {
+    private void settle(MeshBuilder.@Nullable Built built, @Nullable Throwable failure) {
       boolean replanned = false;
       synchronized (lock) {
         // Only the current load can publish data or failure. Cancellation and timeout can revoke
@@ -1384,7 +1404,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
         if (deadline != null) deadline.cancel(false);
         if (failure == null) {
           try {
-            replanned = store(built);
+            // A read that did not fail built a mesh.
+            replanned = store(Objects.requireNonNull(built));
             // Making room may have changed how this tile is wanted, or left it out.
             if (wanted.containsKey(id) && !shed.contains(id)) completed.add(id);
             publishShown();
@@ -1451,7 +1472,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     double reach = wholeReach;
     for (var entry : own) {
       if (!TilePlan.isWholeSized(entry.id().detail())) continue;
-      double distance = wanted.get(entry.id()).distance();
+      double distance = Objects.requireNonNull(wanted.get(entry.id())).distance();
       // Tiles as far as one that goes go with it, since the reach is a distance.
       if (need <= 0 && distance < reach) break;
       reach = Math.min(reach, Math.nextDown(distance));
@@ -1493,7 +1514,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     var own = new ArrayList<MeshCache.Entry>();
     for (var entry : cache.entries()) if (wanted.containsKey(entry.id())) own.add(entry);
     own.sort(
-        Comparator.comparingDouble((MeshCache.Entry e) -> wanted.get(e.id()).distance())
+        Comparator.comparingDouble(
+                (MeshCache.Entry e) -> Objects.requireNonNull(wanted.get(e.id())).distance())
             .reversed()
             .thenComparing(e -> e.mesh().key()));
     return own;

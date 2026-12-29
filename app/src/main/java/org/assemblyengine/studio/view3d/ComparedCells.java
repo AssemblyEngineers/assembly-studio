@@ -4,9 +4,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
+import org.jspecify.annotations.Nullable;
 
 /// The cells of one side of a comparison, drawn as the blocks they hold, with the cells that
 /// changed marked over them.
@@ -84,9 +86,10 @@ final class ComparedCells {
 
   /// How changed cells are marked: by the kind of change, and hatched where they hold no block or
   /// lose it.
-  private record Mark(ReviewLayer.Kind kind, boolean hatched) {
+  private record Mark(ReviewLayer.@Nullable Kind kind, boolean hatched) {
     int swatch() {
-      return switch (kind) {
+      // Only changed cells are marked, and every change has a kind.
+      return switch (Objects.requireNonNull(kind)) {
         case ADDED -> MarkStyle.ADDED;
         case REMOVED -> MarkStyle.REMOVED;
         case CHANGED -> MarkStyle.CHANGED;
@@ -127,7 +130,7 @@ final class ComparedCells {
     return marked;
   }
 
-  private static boolean hatched(ReviewLayer.Box box, Run run) {
+  private static boolean hatched(ReviewLayer.Box box, @Nullable Run run) {
     return box.kind() == ReviewLayer.Kind.REMOVED || run != null && run.role() == Role.CLEAR;
   }
 

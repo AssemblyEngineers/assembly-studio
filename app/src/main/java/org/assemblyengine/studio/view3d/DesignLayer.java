@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -20,6 +21,7 @@ import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.SceneTile;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.Span;
+import org.jspecify.annotations.Nullable;
 
 /// What Studio knows of the design's cells, apart from the tiles that draw them: which element owns
 /// the cell under a ray, and the boxes that mark one element's cells.
@@ -94,7 +96,7 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
   private int inFlight;
   private long epoch;
   private long highlightGeneration;
-  private String highlighted;
+  @Nullable private String highlighted;
   // Written under lock, read with none: the render thread asks for it every frame.
   private volatile List<TileMesh> highlight = List.of();
   private boolean closed;
@@ -159,7 +161,9 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
         for (var tile : batch.missing()) loading.add(tileKey(tile.id().tx(), tile.id().tz()));
       batches = takeRequests();
     }
-    for (var batch : batches) request(forCompile.get(), batch, asked);
+    // The check above matched it with the compile held, which is not empty.
+    var named = forCompile.orElseThrow();
+    for (var batch : batches) request(named, batch, asked);
   }
 
   /// Takes the requests that may be sent now, with the lock held.
@@ -247,8 +251,8 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
       String forCompile,
       TilePlan.Batch batch,
       long asked,
-      DesignIndex prepared,
-      Throwable failure) {
+      @Nullable DesignIndex prepared,
+      @Nullable Throwable failure) {
     boolean current;
     List<TilePlan.Batch> next = List.of();
     synchronized (lock) {
@@ -265,11 +269,13 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
         }
         next = takeRequests();
         if (failure == null) {
+          // A request that did not fail has a prepared index.
+          var ready = Objects.requireNonNull(prepared);
           if (holding) {
-            index = prepared;
+            index = ready;
             holding = false;
           } else {
-            index.mergePrepared(prepared);
+            index.mergePrepared(ready);
           }
         }
       }
@@ -288,7 +294,7 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
 
   /// Whether asking again for this compile cannot change the answer: it has no design cells, or it
   /// is not the engine's retained compile any more.
-  private static boolean refusedForGood(Throwable failure) {
+  private static boolean refusedForGood(@Nullable Throwable failure) {
     var cause = failure == null ? null : unwrap(failure);
     return cause instanceof ServeError.Rejected rejected && rejected.noDesign()
         || cause instanceof ServeError.ContentModified;
@@ -381,7 +387,7 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
 
   /// The first cell of the design the ray enters, outside the cut region, or empty for none. Cells
   /// not read yet cannot be found.
-  public Optional<Picked> pick(Ray ray, CutRegion cut) {
+  public Optional<Picked> pick(Ray ray, @Nullable CutRegion cut) {
     synchronized (lock) {
       if (holding) return Optional.empty();
       return index
@@ -394,7 +400,7 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
     }
   }
 
-  Surface pickLevel(Ray ray, CutRegion cut) {
+  @Nullable Surface pickLevel(Ray ray, @Nullable CutRegion cut) {
     synchronized (lock) {
       if (holding) return null;
       var hit = index.pick(ray, cut).orElse(null);
@@ -407,7 +413,7 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
 
   /// Marks the cells of an element, or clears the mark for null. The marks follow the cells held,
   /// so they grow as more of the design is read. No tile is requested for them.
-  public void highlight(String element) {
+  public void highlight(@Nullable String element) {
     synchronized (lock) {
       if (closed || java.util.Objects.equals(element, highlighted)) return;
       highlighted = element;
@@ -419,7 +425,7 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
   }
 
   /// The element now marked, or null.
-  public String highlighted() {
+  public @Nullable String highlighted() {
     synchronized (lock) {
       return highlighted;
     }

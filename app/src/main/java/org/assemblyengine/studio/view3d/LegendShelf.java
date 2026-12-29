@@ -9,6 +9,7 @@ import javax.swing.JLayeredPane;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The room an extension's legend takes in the status row, and the note that explains a legend the
 /// canvas had to shorten.
@@ -39,7 +40,8 @@ final class LegendShelf {
 
   /// Places the note's tooltip over the painted legend, or moves the note to the shelf when the
   /// legend is not on the canvas.
-  void syncNote(ExtensionOverlayLayer.LegendNote note, Component pane, JLayeredPane canvas) {
+  void syncNote(
+      ExtensionOverlayLayer.@Nullable LegendNote note, Component pane, JLayeredPane canvas) {
     if (note == null) {
       tooltip.setVisible(false);
       shelfTooltip(null);
@@ -67,7 +69,7 @@ final class LegendShelf {
     return true;
   }
 
-  private void shelfTooltip(String text) {
+  private void shelfTooltip(@Nullable String text) {
     if (!Objects.equals(shelf.getToolTipText(), text)) shelf.setToolTipText(text);
   }
 }

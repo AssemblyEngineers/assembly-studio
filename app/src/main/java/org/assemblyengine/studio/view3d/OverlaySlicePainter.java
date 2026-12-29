@@ -14,6 +14,7 @@ import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Draws the part of an overlay inside one layer or section, seen along the slice's axis. The slice
 /// covers one block, from `at` up to but not including `at + 1`. What has some thickness along the
@@ -80,7 +81,7 @@ record OverlaySlicePainter(AffineTransform transform, Mode mode, int at) {
   }
 
   /// Where a label's point falls on screen, or null when it is outside the slice.
-  Point2D.Double anchor(Workspace.Point point) {
+  Point2D.@Nullable Double anchor(Workspace.Point point) {
     OverlayMarks.finite(point);
     double depth = depth(point);
     return depth >= at && depth < at + 1.0 ? screen(point) : null;

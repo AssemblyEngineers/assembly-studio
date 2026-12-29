@@ -7,6 +7,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Where the 3D camera goes and who hears that it went: the builder's moves by pointer, key or
 /// command, moves by code, framing a selection or a finding, and the camera listeners.
@@ -242,13 +243,13 @@ final class ViewNavigation {
 
   /// A move the builder made by orbiting, panning, zooming, flying or going to a place. Fitting and
   /// framing go through [#moveTo], which is not a choice of place.
-  private void builderMove(Camera next, PreviewPointer.ZoomAnchor anchor) {
+  private void builderMove(Camera next, PreviewPointer.@Nullable ZoomAnchor anchor) {
     navigated = true;
     framing.builderMoved();
     place(next, anchor);
   }
 
-  private void place(Camera next, PreviewPointer.ZoomAnchor anchor) {
+  private void place(Camera next, PreviewPointer.@Nullable ZoomAnchor anchor) {
     boolean changed = !next.equals(pose.camera());
     if (mode.get() == ViewMode.SCENE && changed) picker.clearTarget();
     pose.place(next);

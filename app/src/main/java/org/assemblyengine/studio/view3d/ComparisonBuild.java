@@ -7,6 +7,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
+import org.jspecify.annotations.Nullable;
 
 /// Builds the two sides of a [SceneComparison] on a thread of its own and holds the newest result.
 ///
@@ -65,12 +66,12 @@ final class ComparisonBuild implements AutoCloseable {
   // Written under lock, read with none: the render thread asks for the meshes every frame.
   private volatile SceneComparison scene = SceneComparison.NONE;
   // Guarded by lock.
-  private Built built;
+  private @Nullable Built built;
   private long generation;
   private boolean refreshing;
   private boolean closed;
   // The builder thread while it reads for a request, to interrupt when the request is superseded.
-  private Thread reading;
+  private @Nullable Thread reading;
 
   /// @param name the builder thread's name
   /// @param changed called, on no particular thread, when the comparison changes
@@ -192,7 +193,7 @@ final class ComparisonBuild implements AutoCloseable {
   }
 
   /// @param last the build this one replaces, whose blocks are kept when the textures are the same
-  private Built build(Compared compared, Built last) {
+  private Built build(Compared compared, @Nullable Built last) {
     var blocks = ComparedCells.blocksOf(world);
     var cells = last == null ? compared.cells() : last.scene().hidden();
     var tiles = tiles(cells);

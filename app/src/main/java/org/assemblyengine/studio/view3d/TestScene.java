@@ -5,6 +5,7 @@ import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -152,7 +153,9 @@ public final class TestScene implements SceneSource {
           ByteBuffer.allocateDirect(quads.size() * 4 * TileMesh.VERTEX_BYTES)
               .order(ByteOrder.LITTLE_ENDIAN);
       for (int[] quad : quads) {
-        Material material = voxels.get(new Voxel(quad[0], quad[1], quad[2]));
+        // Every quad is a face of one of these voxels.
+        Material material =
+            Objects.requireNonNull(voxels.get(new Voxel(quad[0], quad[1], quad[2])));
         int cellX = material.cell() % GRID;
         int cellY = material.cell() / GRID;
         int flags = material.flags() | TileMesh.SHADED | (quad[23] << 8);

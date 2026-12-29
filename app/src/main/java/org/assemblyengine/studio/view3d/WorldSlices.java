@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.schematic.SchematicView.WorldPatch;
+import org.jspecify.annotations.Nullable;
 
 /// A CPU underlay from the same world meshes already available to 3D. No tile is requested. Looking
 /// down shows the highest exposed upward face at or below the cut. Looking north shows the nearest
@@ -32,7 +33,7 @@ final class WorldSlices implements AutoCloseable {
   private final ExecutorService worker =
       Executors.newSingleThreadExecutor(
           Thread.ofPlatform().daemon().name("studio-slice-world").factory());
-  private volatile Cut wanted;
+  private volatile @Nullable Cut wanted;
   private boolean queued;
   private boolean dirty;
   private boolean closed;
@@ -54,7 +55,7 @@ final class WorldSlices implements AutoCloseable {
   private boolean reported;
 
   // One running projection and one replaceable request, even during a burst of tile arrivals.
-  void show(Cut cut) {
+  void show(@Nullable Cut cut) {
     boolean clear;
     synchronized (this) {
       if (closed || (!held && Objects.equals(wanted, cut))) return;
@@ -112,8 +113,8 @@ final class WorldSlices implements AutoCloseable {
   }
 
   // Worker-owned. Keep at most the world meshes in the latest view and results for just one cut.
-  private Cut cachedCut;
-  private String cachedAtlas;
+  private @Nullable Cut cachedCut;
+  private @Nullable String cachedAtlas;
   private IdentityHashMap<TileMesh, WorldPatch> cache = new IdentityHashMap<>();
 
   private void drain() {
@@ -187,7 +188,7 @@ final class WorldSlices implements AutoCloseable {
     });
   }
 
-  private void report(Cut cut, Throwable failure) {
+  private void report(@Nullable Cut cut, Throwable failure) {
     SwingUtilities.invokeLater(() -> {
       synchronized (this) {
         if (closed || wanted != cut || held) return;
@@ -207,7 +208,8 @@ final class WorldSlices implements AutoCloseable {
     source.removeChangeListener(sourceChanged);
   }
 
-  static WorldPatch project(TileMesh mesh, TextureAtlas atlas, Cut cut, BooleanSupplier canceled) {
+  static @Nullable WorldPatch project(
+      TileMesh mesh, @Nullable TextureAtlas atlas, Cut cut, BooleanSupplier canceled) {
     var bounds = mesh.bounds();
     boolean top = cut.mode() == Mode.PLAN;
     if (top ? bounds.minY() > (long) cut.at() + 1 : bounds.oz() > (long) cut.at() + 1) return null;
@@ -297,7 +299,7 @@ final class WorldSlices implements AutoCloseable {
   private static final class SliceRaster {
     private final BufferedImage image;
     private final DepthLayer opaque;
-    private DepthLayer translucent;
+    private @Nullable DepthLayer translucent;
 
     SliceRaster(int height) {
       image = new BufferedImage(TilePlan.TILE_BLOCKS, height, BufferedImage.TYPE_INT_ARGB);
@@ -307,7 +309,8 @@ final class WorldSlices implements AutoCloseable {
     void paint(QuadFootprint face, int argb, boolean translucentFace) {
       if (translucentFace && translucent == null)
         translucent = new DepthLayer(new int[opaque.depths.length]);
-      var layer = translucentFace ? translucent : opaque;
+      var layer = opaque;
+      if (translucentFace) layer = Objects.requireNonNull(translucent);
       for (int y = face.y0; y < face.y1; y++) {
         for (int x = face.x0; x < face.x1; x++) {
           int pixel = y * TilePlan.TILE_BLOCKS + x;
@@ -332,10 +335,12 @@ final class WorldSlices implements AutoCloseable {
     }
 
     private void blendTranslucent() {
+      // finish blends only when a translucent face made the layer.
+      var above = Objects.requireNonNull(translucent);
       for (int i = 0; i < opaque.depths.length; i++) {
-        int depth = translucent.depths[i];
+        int depth = above.depths[i];
         if (depth != Integer.MIN_VALUE && depth >= opaque.depths[i]) {
-          opaque.pixels[i] = over(translucent.pixels[i], opaque.pixels[i]);
+          opaque.pixels[i] = over(above.pixels[i], opaque.pixels[i]);
           opaque.depths[i] = depth;
         }
       }
@@ -365,7 +370,8 @@ final class WorldSlices implements AutoCloseable {
     return result;
   }
 
-  private static int color(ByteBuffer v, int i, TextureAtlas atlas, int u, int t, int neutral) {
+  private static int color(
+      ByteBuffer v, int i, @Nullable TextureAtlas atlas, int u, int t, int neutral) {
     int flags = Short.toUnsignedInt(v.getShort(i + 10));
     int r = Byte.toUnsignedInt(v.get(i + 12)),
         g = Byte.toUnsignedInt(v.get(i + 13)),

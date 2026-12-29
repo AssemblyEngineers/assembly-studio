@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
 import java.util.OptionalInt;
+import org.jspecify.annotations.Nullable;
 
 /// An axis-aligned box of block cells that the 3D view does not draw, which may be open on any
 /// side.
@@ -40,7 +41,7 @@ public record CutRegion(int minX, int maxX, int minY, int maxY, int minZ, int ma
     MAX_Z;
 
     /// The face by its name, or null for a name no face has.
-    public static Face named(String name) {
+    public static @Nullable Face named(String name) {
       for (var face : values()) if (face.name().equals(name)) return face;
       return null;
     }
@@ -56,7 +57,7 @@ public record CutRegion(int minX, int maxX, int minY, int maxY, int minZ, int ma
 
   /// The region the single cutaway height made: everything above `level`, the highest level drawn,
   /// whatever x and z. Null for no room above the level, which is no region.
-  public static CutRegion above(int level) {
+  public static @Nullable CutRegion above(int level) {
     if (level >= OPEN_HIGH - 1) return null;
     return new CutRegion(
         OPEN_LOW, OPEN_HIGH, level + 1, OPEN_HIGH, OPEN_LOW, OPEN_HIGH, Face.MIN_Y);
@@ -117,7 +118,7 @@ public record CutRegion(int minX, int maxX, int minY, int maxY, int minZ, int ma
   }
 
   /// This region with the active face moved to `at`, or null when that leaves no cells.
-  public CutRegion withActiveAt(int at) {
+  public @Nullable CutRegion withActiveAt(int at) {
     var next =
         switch (active) {
           case MIN_X -> new int[] {at, maxX, minY, maxY, minZ, maxZ};
@@ -133,7 +134,7 @@ public record CutRegion(int minX, int maxX, int minY, int maxY, int minZ, int ma
 
   /// This region with the active face moved by `blocks`, or null when that leaves no cells. A
   /// positive step moves the face toward higher coordinates.
-  public CutRegion stepped(int blocks) {
+  public @Nullable CutRegion stepped(int blocks) {
     return withActiveAt(
         (int) Math.clamp((long) activeAt() + blocks, OPEN_LOW + 1L, OPEN_HIGH - 1L));
   }

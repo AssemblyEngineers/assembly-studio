@@ -8,6 +8,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The bar over the canvas while an element pick is active: what the pick is for, how to choose,
 /// the accepted element under the pointer, and a way out.
@@ -56,7 +57,7 @@ final class ElementPickBanner {
   }
 
   /// Names the accepted element under the pointer, or none for null.
-  void target(String name) {
+  void target(@Nullable String name) {
     target.setText(name == null ? "" : name);
     target.setVisible(name != null);
     target

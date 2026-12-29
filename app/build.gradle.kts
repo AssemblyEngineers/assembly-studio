@@ -132,7 +132,7 @@ tasks.withType<JavaCompile>().configureEach {
 // here, and one that loses its mark fails the build.
 tasks.compileJava {
     val marked =
-        listOf(".", "actions", "agent", "cli", "contracts", "demo", "diff", "editor", "extensions", "forms", "json", "kits", "lsp", "schematic", "serve", "settings", "shapes", "shell", "theme", "tools", "ui", "ui/kit")
+        listOf(".", "actions", "agent", "cli", "contracts", "demo", "diff", "editor", "extensions", "forms", "json", "kits", "lsp", "schematic", "serve", "settings", "shapes", "shell", "theme", "tools", "ui", "ui/kit", "view3d")
     val marks = marked.map { file("src/main/java/org/assemblyengine/studio/$it/package-info.java") }
     inputs.property("nullMarked", marked)
     doFirst {

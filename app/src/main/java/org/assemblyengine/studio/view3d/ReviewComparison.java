@@ -25,6 +25,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
+import org.jspecify.annotations.Nullable;
 
 /// A review in the 3D view: one view of the checkpoint and the proposed files (see [ReviewCanvas]),
 /// what there is to say about the cells of either above it, and a key with the counts below.
@@ -81,8 +82,8 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
       changed = Ui.small("", "warning-text"),
       unknown = Ui.small("", "text-secondary"),
       pointed = Ui.small("", "text-primary");
-  private Review review;
-  private Change selectedAddress;
+  private @Nullable Review review;
+  private @Nullable Change selectedAddress;
   private boolean cellsPending;
   private List<ReviewLayer.Box> boxes = List.of();
   private ReviewMarks marks = ReviewMarks.NONE;
@@ -90,7 +91,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
   private final JLabel beforeKey = key("Before", true), afterKey = key("After", false);
   // Reads today's cells again after they could not be read; hidden until then.
   private final JButton retry = Buttons.quiet("Retry", Buttons.Height.COMPACT);
-  private Runnable retryRead;
+  private @Nullable Runnable retryRead;
 
   ReviewComparison(SceneSource world, Camera camera) {
     super(new BorderLayout());
@@ -135,7 +136,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     revalidate();
   }
 
-  private void showPointed(String change) {
+  private void showPointed(@Nullable String change) {
     pointed.setText(change == null ? "" : change);
     pointed.setVisible(change != null);
   }
@@ -154,7 +155,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
       Review next,
       List<ReviewLayer.Box> changes,
       ReviewMarks drawn,
-      Change selected,
+      @Nullable Change selected,
       boolean pending) {
     boolean framingChanged = review == null || !boxes.equals(changes) || !marks.equals(drawn);
     if (!Objects.equals(selectedAddress, selected)) {
@@ -185,8 +186,10 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
   }
 
   private boolean sameCellComparison(Review next, boolean pending) {
-    return review.before().equals(next.before())
-        && review.after().equals(next.after())
+    // The framing is only unchanged when an earlier review set it.
+    var last = Objects.requireNonNull(review);
+    return last.before().equals(next.before())
+        && last.after().equals(next.after())
         && review.design().equals(next.design())
         && review.designNote().equals(next.designNote())
         && review.beforeUnread().equals(next.beforeUnread())

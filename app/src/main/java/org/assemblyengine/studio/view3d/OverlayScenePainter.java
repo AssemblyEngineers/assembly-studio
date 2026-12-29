@@ -10,6 +10,7 @@ import java.util.List;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Projects overlay geometry into the 3D view. Labels are not drawn here: they go over the whole
 /// overlay, from the screen position [#anchor] gives.
@@ -18,9 +19,10 @@ final class OverlayScenePainter {
     {0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1},
     {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}
   };
-  private Camera camera;
+  private @Nullable Camera camera;
   private boolean walking;
-  private float[] matrix;
+  // All zero until prepare, which runs before anything is drawn.
+  private float[] matrix = new float[16];
   private int width;
   private int height;
   private final Path2D.Double path = new Path2D.Double();
@@ -57,7 +59,7 @@ final class OverlayScenePainter {
   }
 
   /// Where a world position falls on screen, or null when it is past either depth plane.
-  Point2D.Double anchor(Workspace.Point point) {
+  Point2D.@Nullable Double anchor(Workspace.Point point) {
     OverlayMarks.finite(point);
     transform(point.x(), point.y(), point.z(), a, 0);
     if (depth(a, 0, 0) < 0 || depth(a, 0, 1) < 0 || a[3] <= 0) return null;

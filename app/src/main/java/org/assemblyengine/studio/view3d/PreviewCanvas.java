@@ -6,6 +6,7 @@ import java.awt.Rectangle;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
 import javax.swing.JLayer;
@@ -14,6 +15,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.StudioLayers;
+import org.jspecify.annotations.Nullable;
 
 /// The layered canvas of the preview and what floats on it: the element pick banner, the new
 /// elements notice, the canvas hints, and a drawing tool's prompt and inset.
@@ -50,19 +52,19 @@ final class PreviewCanvas {
           layOut();
         }
       };
-  private DrawingPrompt prompt;
-  private JComponent inset;
-  private JComponent palette;
+  private @Nullable DrawingPrompt prompt;
+  private @Nullable JComponent inset;
+  private @Nullable JComponent palette;
   // What the canvas holds for the palette: the palette under the edge that a short canvas needs.
-  private JLayer<JComponent> paletteLayer;
+  private @Nullable JLayer<JComponent> paletteLayer;
   private static final Integer DIVIDER_LAYER = JLayeredPane.PALETTE_LAYER - 1;
-  private PlanChangesBar planBar;
-  private SplitDivider divider;
+  private @Nullable PlanChangesBar planBar;
+  private @Nullable SplitDivider divider;
   // Whether the view on the canvas is one the palette stands over.
   private boolean paletteShown = true;
-  private AnnotationBar annotationBar;
-  private AnnotationPopover annotationPopover;
-  private Supplier<Rectangle> annotationPopoverAnchor;
+  private @Nullable AnnotationBar annotationBar;
+  private @Nullable AnnotationPopover annotationPopover;
+  private @Nullable Supplier<Rectangle> annotationPopoverAnchor;
 
   PreviewCanvas(
       JComponent center,
@@ -84,28 +86,29 @@ final class PreviewCanvas {
   private void layOut() {
     int gap = StudioTheme.px("space-8");
     int available = Math.max(0, canvas.getWidth());
+    var asking = shownPrompt();
+    var annotating = shownAnnotationBar();
     int promptHeight =
-        promptShowing()
-            ? Math.min(prompt.fit(available).height, Math.max(0, canvas.getHeight()))
+        asking != null
+            ? Math.min(asking.fit(available).height, Math.max(0, canvas.getHeight()))
             : 0;
     int barHeight =
-        annotationBarShowing()
+        annotating != null
             ? Math.min(
-                annotationBar.fit(available).height, Math.max(0, canvas.getHeight() - promptHeight))
+                annotating.fit(available).height, Math.max(0, canvas.getHeight() - promptHeight))
             : 0;
     center.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
     int left = Math.max(layout.contentLeft(), layOutPalette(promptHeight + barHeight, gap));
-    if (promptShowing())
-      prompt.setBounds(0, canvas.getHeight() - promptHeight, available, promptHeight);
-    if (annotationBarShowing())
-      annotationBar.setBounds(
-          0, canvas.getHeight() - promptHeight - barHeight, available, barHeight);
+    if (asking != null)
+      asking.setBounds(0, canvas.getHeight() - promptHeight, available, promptHeight);
+    if (annotating != null)
+      annotating.setBounds(0, canvas.getHeight() - promptHeight - barHeight, available, barHeight);
     int top = layout.contentTop() + gap;
     if (planBar != null && planBar.isVisible()) {
       var size = planBar.fit(available - left - 2 * gap);
       planBar.setBounds(left + (available - left - size.width) / 2, top, size.width, size.height);
       top += size.height + gap;
-      if (divider.isVisible()) divider.place(available, canvas.getHeight(), top);
+      if (divider != null && divider.isVisible()) divider.place(available, canvas.getHeight(), top);
     }
     if (banner.bar().isVisible()) {
       var size = banner.bar().getPreferredSize();
@@ -156,7 +159,7 @@ final class PreviewCanvas {
   /// which notices and hints stay clear of it. The scene keeps the whole canvas under it, and only
   /// framing keeps its subject clear of it, through [#paletteClearEdge].
   private int layOutPalette(int bottomReserve, int gap) {
-    if (palette == null) return 0;
+    if (palette == null || paletteLayer == null) return 0;
     var size = palette.getPreferredSize();
     if (!paletteShown || !palette.isVisible() || size.width <= 0 || size.height <= 0) {
       paletteLayer.setBounds(0, 0, 0, 0);
@@ -188,8 +191,9 @@ final class PreviewCanvas {
   }
 
   /// The floating palette's bounds on the canvas, or null while it is hidden or has no size.
-  Rectangle paletteBounds() {
-    if (palette == null || !palette.isVisible() || paletteLayer.getBounds().isEmpty()) return null;
+  @Nullable Rectangle paletteBounds() {
+    if (palette == null || !palette.isVisible()) return null;
+    if (paletteLayer == null || paletteLayer.getBounds().isEmpty()) return null;
     return paletteLayer.getBounds();
   }
 
@@ -248,11 +252,11 @@ final class PreviewCanvas {
     canvas.add(popover, JLayeredPane.POPUP_LAYER);
   }
 
-  JComponent annotationBar() {
+  @Nullable JComponent annotationBar() {
     return annotationBar;
   }
 
-  JComponent annotationPopover() {
+  @Nullable JComponent annotationPopover() {
     return annotationPopover;
   }
 
@@ -263,29 +267,41 @@ final class PreviewCanvas {
   }
 
   boolean promptShowing() {
-    return prompt != null && prompt.isVisible();
+    return shownPrompt() != null;
+  }
+
+  private @Nullable DrawingPrompt shownPrompt() {
+    return prompt != null && prompt.isVisible() ? prompt : null;
   }
 
   boolean annotationBarShowing() {
-    return annotationBar != null && annotationBar.isVisible();
+    return shownAnnotationBar() != null;
+  }
+
+  private @Nullable AnnotationBar shownAnnotationBar() {
+    return annotationBar != null && annotationBar.isVisible() ? annotationBar : null;
   }
 
   /// The combined height of the bottom prompt or annotation bar while visible, or zero.
   int promptInset() {
-    return (promptShowing() ? prompt.getHeight() : 0)
-        + (annotationBarShowing() ? annotationBar.getHeight() : 0);
+    var asking = shownPrompt();
+    var annotating = shownAnnotationBar();
+    return (asking != null ? asking.getHeight() : 0)
+        + (annotating != null ? annotating.getHeight() : 0);
   }
 
   /// The top of the highest bottom bar in the coordinates of the canvas's parent.
   int promptTop() {
-    if (annotationBarShowing()) return canvas.getY() + annotationBar.getY();
-    return canvas.getY() + prompt.getY();
+    var annotating = shownAnnotationBar();
+    if (annotating != null) return canvas.getY() + annotating.getY();
+    // Asked for only while a bar or the prompt takes room, so without the bar it is the prompt.
+    return canvas.getY() + Objects.requireNonNull(prompt).getY();
   }
 
   /// Tells the prompt where a pointer that targets a cell is, so the prompt can stay out of its
   /// way, or that it targets none.
   void promptPointer(MouseEvent event, boolean targetsCell) {
-    if (!prompt.isVisible()) return;
+    if (prompt == null || !prompt.isVisible()) return;
     prompt.throughPointer(
         targetsCell
             ? SwingUtilities.convertPoint(event.getComponent(), event.getPoint(), prompt)
@@ -293,7 +309,8 @@ final class PreviewCanvas {
   }
 
   boolean promptContains(Component component, Point point) {
-    return promptShowing()
+    return prompt != null
+        && prompt.isVisible()
         && prompt.contains(SwingUtilities.convertPoint(component, point, prompt));
   }
 
@@ -312,12 +329,12 @@ final class PreviewCanvas {
 
   /// Shows or hides the inset. Returns whether that changed.
   boolean insetVisible(boolean show) {
-    if (inset.isVisible() == show) return false;
+    if (inset == null || inset.isVisible() == show) return false;
     inset.setVisible(show);
     return true;
   }
 
-  JComponent inset() {
+  @Nullable JComponent inset() {
     return inset;
   }
 
@@ -331,8 +348,10 @@ final class PreviewCanvas {
   List<Rectangle> obstructions(Component surface) {
     var floating = new ArrayList<Rectangle>(6);
     if (planBar != null && planBar.isVisible()) floating.add(boundsIn(planBar, surface));
-    if (promptShowing()) floating.add(boundsIn(prompt, surface));
-    if (annotationBarShowing()) floating.add(boundsIn(annotationBar, surface));
+    var asking = shownPrompt();
+    if (asking != null) floating.add(boundsIn(asking, surface));
+    var annotating = shownAnnotationBar();
+    if (annotating != null) floating.add(boundsIn(annotating, surface));
     if (annotationPopover != null && annotationPopover.isVisible())
       floating.add(boundsIn(annotationPopover, surface));
     if (inset != null && inset.isVisible()) floating.add(boundsIn(inset, surface));

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
+import org.jspecify.annotations.Nullable;
 
 /// Accumulates the cells touched by the same slice wire that is painted and picked.
 final class OutlineBounds implements OutlinePath.Wire {
@@ -12,7 +13,7 @@ final class OutlineBounds implements OutlinePath.Wire {
     include(point.x(), point.y(), point.z());
   }
 
-  void include(Extent extent) {
+  void include(@Nullable Extent extent) {
     if (extent == null) return;
     include(extent.minX(), extent.minY(), extent.minZ());
     include(extent.maxX(), extent.maxY(), extent.maxZ());
@@ -38,7 +39,7 @@ final class OutlineBounds implements OutlinePath.Wire {
     include((long) Math.floor(x), (long) Math.floor(y), (long) Math.floor(z));
   }
 
-  Extent extent() {
+  @Nullable Extent extent() {
     return minX > maxX
         ? null
         : new Extent(clamp(minX), clamp(minY), clamp(minZ), clamp(maxX), clamp(maxY), clamp(maxZ));

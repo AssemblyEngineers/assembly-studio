@@ -13,6 +13,7 @@ import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
@@ -21,6 +22,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import javax.imageio.ImageIO;
 import org.assemblyengine.studio.serve.SceneTile;
+import org.jspecify.annotations.Nullable;
 
 /// The texture atlas of one asset archive, filled in as tiles name textures.
 ///
@@ -94,8 +96,8 @@ final class AtlasBuilder {
   private final Map<Integer, Integer> means = new HashMap<>();
   private int next = 2;
   private int missing;
-  private volatile TextureAtlas published;
-  private BlockMeshes blocks;
+  private volatile @Nullable TextureAtlas published;
+  private @Nullable BlockMeshes blocks;
   private int publishedSlots;
 
   /// An atlas for the archive at `archive`, or for none, whose textures are all the fallback.
@@ -210,7 +212,9 @@ final class AtlasBuilder {
     }
     synchronized (this) {
       publish();
-      for (int i = 0; i < result.length; i++) result[i] = slots.get(names.get(i));
+      // Every name has a slot by now: placed before, placed above or marked missing.
+      for (int i = 0; i < result.length; i++)
+        result[i] = Objects.requireNonNull(slots.get(names.get(i)));
     }
     return result;
   }
@@ -235,7 +239,8 @@ final class AtlasBuilder {
 
   /// The atlas as it is now. The same object until a texture is added.
   TextureAtlas atlas() {
-    return published;
+    // The constructor publishes the first atlas.
+    return Objects.requireNonNull(published);
   }
 
   private void publish() {
@@ -261,7 +266,7 @@ final class AtlasBuilder {
     return new ZipFile(file.toFile());
   }
 
-  static BufferedImage texture(ZipFile zip, String name) {
+  static @Nullable BufferedImage texture(@Nullable ZipFile zip, String name) {
     int colon = name.indexOf(':');
     if (zip == null || colon < 0) return null;
     String entry =
@@ -270,7 +275,7 @@ final class AtlasBuilder {
   }
 
   /// The texture's first frame as `cell` by `cell` pixels of ARGB, by nearest pixel, or null.
-  private int[] resample(BufferedImage image) {
+  private int @Nullable [] resample(@Nullable BufferedImage image) {
     if (image == null) return null;
     int side = Math.min(image.getWidth(), image.getHeight());
     int[] argb = new int[cell * cell];
@@ -281,7 +286,7 @@ final class AtlasBuilder {
     return argb;
   }
 
-  private void place(String name, int[] argb) {
+  private void place(String name, int @Nullable [] argb) {
     if (argb == null) {
       slots.put(name, missed());
       return;
@@ -333,7 +338,7 @@ final class AtlasBuilder {
     return MISSING;
   }
 
-  private static BufferedImage read(ZipFile zip, ZipEntry entry) {
+  private static @Nullable BufferedImage read(ZipFile zip, @Nullable ZipEntry entry) {
     if (entry == null) return null;
     try (InputStream in = zip.getInputStream(entry)) {
       byte[] bytes = in.readNBytes(MAX_ENTRY_BYTES + 1);

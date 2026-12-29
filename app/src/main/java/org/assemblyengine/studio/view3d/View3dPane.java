@@ -96,6 +96,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.PreviewNotices.TerrainNotice;
 import org.assemblyengine.studio.view3d.SceneProjection.Sight;
+import org.jspecify.annotations.Nullable;
 
 /// The 3D view: scene geometry drawn on the GPU, with a camera driven by the pointer and the
 /// keyboard.
@@ -193,7 +194,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     outlines.redrawing = () -> toolLayer != null && toolLayer.redrawingShape();
     outlines.labelObstacles = this::outlineLabelObstacles;
     outlines.labelRoom = this::outlineLabelRoom;
-    outlines.focusCanvas = () -> handles.enterCanvasFromOutline();
+    outlines.focusCanvas =
+        () -> {
+          if (handles != null) handles.enterCanvasFromOutline();
+        };
     disconnectShapes =
         shapes.listen((model, source) -> {
           boolean changed = selection.shapeChanged(model.currentShape().orElse(null));
@@ -311,13 +315,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
               designHasNoElements();
             }
           });
-  private DesignState.Facts designBase;
+  private DesignState.@Nullable Facts designBase;
   private final JLabel updateBadge = Ui.small("Updating", "accent-text");
   private final JPanel sceneHeader = new StudioPanel(new BorderLayout());
   private final JPanel sceneTools = new StudioPanel(new BorderLayout());
   private final PaneContent sceneControls = PaneContent.bar(sceneControls());
   // The layers menu's button once it stands in the mode row, or null while the scene has its own.
-  private JButton layers3d;
+  private @Nullable JButton layers3d;
   private final ProvenanceNote provenance = new ProvenanceNote();
   private boolean updating;
   private final WorldSlices terrain;
@@ -327,10 +331,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JPanel readoutRow = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
   private final LegendShelf legendShelf = new LegendShelf();
   private String readoutText;
-  private String footprintStatus;
+  private @Nullable String footprintStatus;
   private final Runnable unsubscribeTheme;
   private final JPanel center = new StudioPanel(new CardLayout());
-  private JComponent tools;
+  private @Nullable JComponent tools;
   private final CanvasHints hints = new CanvasHints();
 
   /// A cell the pointer is over.
@@ -346,17 +350,18 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// @param change what the open plan does to the cell, in words, or null when it does nothing
   public record Pointed(
       org.assemblyengine.studio.serve.Point cell,
-      String element,
+      @Nullable String element,
       boolean exact,
-      org.assemblyengine.studio.serve.Point solid,
-      String change) {
+      org.assemblyengine.studio.serve.@Nullable Point solid,
+      @Nullable String change) {
     /// A cell with nothing solid in front of it, and that no plan changes.
-    public Pointed(org.assemblyengine.studio.serve.Point cell, String element, boolean exact) {
+    public Pointed(
+        org.assemblyengine.studio.serve.Point cell, @Nullable String element, boolean exact) {
       this(cell, element, exact, cell, null);
     }
 
     /// A cell that is the one drawn.
-    public Pointed(org.assemblyengine.studio.serve.Point cell, String element) {
+    public Pointed(org.assemblyengine.studio.serve.Point cell, @Nullable String element) {
       this(cell, element, true);
     }
 
@@ -367,7 +372,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Why Copy position has nothing to copy, or null when it has a cell.
-  public String copyPositionUnavailable() {
+  public @Nullable String copyPositionUnavailable() {
     var last = pointer.lastPointed();
     if (last == null) return "Point at a cell in the 3D, Top or Side view first.";
     return last.exact()
@@ -419,13 +424,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JLayeredPane canvas = layers.component();
   private final PlanChangesView planChanges =
       new PlanChangesView(PlanChangesView.Subject.PLAN, this::planLookChanged, this::frameChange);
-  private org.assemblyengine.studio.serve.Point drawingPointer;
+  private org.assemblyengine.studio.serve.@Nullable Point drawingPointer;
   private boolean drawingActive;
   private final ModeBar header;
   // Whether the mode bar and the hint now show walking.
   private boolean walkStyleShown;
   private final JPanel footer = new StudioPanel(new BorderLayout());
-  private volatile ReviewComparison comparison;
+  private volatile @Nullable ReviewComparison comparison;
   private final SlicePane slices;
   private final ProfileView profile = new ProfileView();
   // The same chart again, for the panel below the view.
@@ -434,7 +439,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private Consumer<Runnable> profileFrameMove = Runnable::run;
   private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
   private final RenderPanel renders = new RenderPanel();
-  private final List<Consumer<String>> elementPickListeners = new CopyOnWriteArrayList<>();
+  private final List<Consumer<@Nullable String>> elementPickListeners =
+      new CopyOnWriteArrayList<>();
   private final List<Runnable> modeListeners = new CopyOnWriteArrayList<>();
   private final List<Runnable> optionListeners = new CopyOnWriteArrayList<>();
 
@@ -450,11 +456,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final ViewportGeometry viewport;
   private ViewMode mode = ViewMode.SCENE;
   private volatile boolean closed;
-  private Span shownStop;
-  private Span shownSetting;
-  private Span runStop;
-  private HandleLayer handles;
-  private ToolLayer toolLayer;
+  private @Nullable Span shownStop;
+  private @Nullable Span shownSetting;
+  private @Nullable Span runStop;
+  private @Nullable HandleLayer handles;
+  private @Nullable ToolLayer toolLayer;
   private final AnnotationCanvas annotationCanvas;
   private final ExtensionOverlayLayer extensionOverlays =
       new ExtensionOverlayLayer(
@@ -475,7 +481,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final OverlayControls overlayControls =
       new OverlayControls(extensionOverlays, this, canvas, legendShelf.shelf());
 
-  private ActionContext actions;
+  private @Nullable ActionContext actions;
+
+  // For the menus and finding links, which are offered only once the actions are attached.
+  private ActionContext attached() {
+    return Objects.requireNonNull(actions);
+  }
 
   public void attachActions(ActionContext actions) {
     disconnectAvailability.run();
@@ -563,12 +574,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// slice views' empty state then does not repeat.
   public static final String FINDING_NOTICE = "studio.findingNotice";
 
-  public void designMessage(JComponent message) {
+  public void designMessage(@Nullable JComponent message) {
     previewNotices.designMessage(message);
   }
 
   /// Shows a stop with the setting it names, framed together; `setting` is null when it names none.
-  public void showStop(Span span, Span setting) {
+  public void showStop(@Nullable Span span, @Nullable Span setting) {
     shownStop = span;
     shownSetting = setting;
     if (span != null) {
@@ -598,7 +609,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     repaint();
   }
 
-  private void outlineStop(Span span, Span setting) {
+  private void outlineStop(@Nullable Span span, @Nullable Span setting) {
     if (span != null && (mode == ViewMode.RENDER || mode == ViewMode.PROFILE))
       setMode(ViewMode.SCENE);
     slices.showStop(span, setting, mode == ViewMode.PLAN || mode == ViewMode.ELEVATION);
@@ -606,11 +617,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     repaint();
   }
 
-  private Span drawnStop() {
+  private @Nullable Span drawnStop() {
     return runStop != null ? runStop : shownStop;
   }
 
-  private Registration surveyStop;
+  private @Nullable Registration surveyStop;
 
   /// Frames a place a survey stopped at and outlines its cells, until another stop is shown, Escape
   /// is pressed here or [#clearSurveyStop] is called.
@@ -641,7 +652,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The cells of the solve stop that is outlined, or null, for tests.
-  public Span shownStopForTest() {
+  public @Nullable Span shownStopForTest() {
     return drawnStop();
   }
 
@@ -662,11 +673,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The outline of a survey's stop, or null, for tests.
-  public Viewport.Overlay surveyStopForTest() {
+  public Viewport.@Nullable Overlay surveyStopForTest() {
     return extensionOverlays.snapshot("survey-stop");
   }
 
-  public void showPreviewProgress(TileStreamer.PreviewProgress progress) {
+  public void showPreviewProgress(TileStreamer.@Nullable PreviewProgress progress) {
     previewNotices.loading().world(progress);
     if (openingPreview.progress(progress, hasShownMesh())) {
       push();
@@ -677,7 +688,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     refreshEmptyState();
   }
 
-  public void showPreviewProblem(String owner, TileStreamer.PreviewProgress problem) {
+  public void showPreviewProblem(String owner, TileStreamer.@Nullable PreviewProgress problem) {
     if (previewNotices.loading().standingProblem(owner, problem)) refreshPreviewProgress();
   }
 
@@ -691,12 +702,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     previewNotices.useAnnouncementClock(clock);
   }
 
-  public String previewProgressUnavailable(String id) {
+  public @Nullable String previewProgressUnavailable(String id) {
     return previewNotices.progressUnavailable(mode, id);
   }
 
   /// What Details opens for the notice on show, or null when there is none or it has no details.
-  public String previewNoticeDetails() {
+  public @Nullable String previewNoticeDetails() {
     return previewNotices.progressDetails(mode);
   }
 
@@ -706,7 +717,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Names the current shape or selected element while it is outside the frame, or while a new
   /// selection is too small to see. Fit and Show in view are the builder's ways to move the camera.
-  public String selectionOutOfView() {
+  public @Nullable String selectionOutOfView() {
     var sight = selection.sight(selectionSituation(), this::sceneSight, slices::selectionOutOfView);
     return sight.outOfView() ? selection.name() : null;
   }
@@ -718,12 +729,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// A footprint can be framed in Top while its saved-world plane is unavailable elsewhere.
-  public String footprintSelectionUnavailable() {
+  public @Nullable String footprintSelectionUnavailable() {
     return footprintMessage(selection.pathUnavailable(selectionSituation()));
   }
 
   /// Why Show in view cannot frame the selected geometry.
-  public String selectionFramingUnavailable() {
+  public @Nullable String selectionFramingUnavailable() {
     if (sliceSelectionHiddenByOutlines()) return "Design outlines are hidden.";
     var unavailable = footprintMessage(selection.framingUnavailable(selectionSituation()));
     if (unavailable != null || designBase == null) return unavailable;
@@ -733,25 +744,25 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The same settings that the preview names when the selection is hidden.
-  public SelectionObstruction selectionObstruction() {
+  public @Nullable SelectionObstruction selectionObstruction() {
     return selection.obstruction(selectionSituation());
   }
 
   /// A workspace action scoped to the selection described in the preview footer.
   public record SelectionNotice(String message, String actionId, String label, Runnable invoke) {}
 
-  public void selectionNotice(SelectionNotice notice) {
+  public void selectionNotice(@Nullable SelectionNotice notice) {
     previewNotices.selectionOverride(notice);
   }
 
   private record SelectionVisibility(
-      Shown shown,
-      SelectionObstruction obstruction,
-      String blocked,
+      @Nullable Shown shown,
+      @Nullable SelectionObstruction obstruction,
+      @Nullable String blocked,
       boolean canPickCells,
       boolean canPickDeclarations) {}
 
-  private SelectionVisibility selectionVisibility;
+  private @Nullable SelectionVisibility selectionVisibility;
 
   /// Tracks the selection reference and the settings a reveal can restore. The owner removes all
   /// three listeners together when its workspace closes.
@@ -784,7 +795,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Why the overlay's Show and Dismiss commands are unavailable, or null when they can run. A
   /// comparison uses its own frame, so the commands wait for the scene to return.
-  public String newElementsUnavailable() {
+  public @Nullable String newElementsUnavailable() {
     return newElementsNotice.unavailable(selection.unseen(), comparison != null);
   }
 
@@ -806,7 +817,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Dismissal and Show wait for the same conditions, with a message specific to each action.
-  public String dismissNewElementsUnavailable() {
+  public @Nullable String dismissNewElementsUnavailable() {
     return newElementsNotice.dismissUnavailable(selection.unseen(), comparison != null);
   }
 
@@ -854,11 +865,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     publishSelectionVisibility();
   }
 
-  private String noPlaceReason(ViewSelection.Situation situation) {
+  private @Nullable String noPlaceReason(ViewSelection.Situation situation) {
     return designBase == null ? null : selection.absence(situation, designBase.engine());
   }
 
-  private String selectionMessage(ViewSelection.Visibility visibility, String name) {
+  private String selectionMessage(ViewSelection.Visibility visibility, @Nullable String name) {
     if (name == null) return "";
     if (visibility.hidden() == null && (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION)) {
       var outside = slices.selectionOutsideSlice(name);
@@ -893,7 +904,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The text of the notice over the 3D view that names new elements, or null while it is hidden.
-  public String newElementsNotice() {
+  public @Nullable String newElementsNotice() {
     return newElementsNotice.visibleText();
   }
 
@@ -908,7 +919,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Where the selected shape's caption was last painted, for tests: in [#sliceView] coordinates
   /// while a slice shows and in this pane's otherwise, or null when none was painted.
-  public Rectangle selectionCaptionForTest() {
+  public @Nullable Rectangle selectionCaptionForTest() {
     return outlines.currentLabel();
   }
 
@@ -973,7 +984,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
     /// Whether the cut leaves out the whole selection. A selection that is only partly inside the
     /// region still shows, and a footprint that is not known counts as reaching everywhere.
-    public boolean hiddenByCut(CutRegion cut) {
+    public boolean hiddenByCut(@Nullable CutRegion cut) {
       if (cut == null) return false;
       if (horizontalPath) return cut.hidesFace(bottom, minX, minZ, maxX, maxZ, true);
       return cut.hidesBox(minX, bottom, minZ, maxX, top, maxZ);
@@ -981,7 +992,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
     /// The cut with its active face moved just clear of the selection, which shows it whole and
     /// changes nothing else about the cut. Null when that leaves no cut at all.
-    public CutRegion revealedFrom(CutRegion cut) {
+    public @Nullable CutRegion revealedFrom(CutRegion cut) {
       int level = horizontalPath && top > Integer.MIN_VALUE ? top - 1 : top;
       long clear =
           switch (cut.active()) {
@@ -997,7 +1008,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
   }
 
-  public Shown selectionShown() {
+  public @Nullable Shown selectionShown() {
     if (footprintSelectionUnavailable() != null) return null;
     return selection.shown(mode, comparison != null);
   }
@@ -1031,7 +1042,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (mode == ViewMode.SCENE) {
       // Judge what is in sight from the orbit view the framing will fit from.
       navigation.leaveWalk();
-      var frame = selection.withLevels(bounds);
+      // Only a null box comes back as null.
+      var frame = Objects.requireNonNull(selection.withLevels(bounds));
       navigation.frameSelection(frame, sceneSight(frame) == Sight.TOO_SMALL);
     }
     refreshOutOfView();
@@ -1056,7 +1068,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     mountPreviewNotice(noticeContext());
   }
 
-  private TerrainNotice terrainNotice() {
+  private @Nullable TerrainNotice terrainNotice() {
     var situation = selectionSituation();
     groundPaths.trackSelection(
         updating || design.olderBinding() || rendering.failed()
@@ -1091,7 +1103,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   // What the preview says while see-through is on, or null while it is off.
-  private TerrainNotice seeThroughNotice() {
+  private @Nullable TerrainNotice seeThroughNotice() {
     var shown = seeThrough.showing().shown();
     if (shown.nearby()) return TerrainNotice.SEE_THROUGH;
     return shown.element() == null
@@ -1617,17 +1629,18 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     menuDisplay.show(menu, at.x, at.y);
   }
 
-  private JPopupMenu previewMenu(JComponent surface, String name, List<List<String>> groups) {
+  private @Nullable JPopupMenu previewMenu(
+      JComponent surface, String name, List<List<String>> groups) {
     return actions == null ? null : ContextMenus.build(name, actions, surface, groups);
   }
 
   /// The Render view's menu, for tests.
-  JPopupMenu renderMenu() {
+  @Nullable JPopupMenu renderMenu() {
     return previewMenu(renders.cameraKeyTarget(), "Render actions", RENDER_MENU);
   }
 
   /// The Profile view's menu, for tests.
-  JPopupMenu profileMenu() {
+  @Nullable JPopupMenu profileMenu() {
     return previewMenu(profile, "Profile actions", PROFILE_MENU);
   }
 
@@ -1675,12 +1688,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// The canvas menu for `element`, led by its name and its commands, or the scene's commands alone
   /// for null.
-  JPopupMenu sceneMenu(String element) {
+  @Nullable JPopupMenu sceneMenu(@Nullable String element) {
     var groups = new ArrayList<List<String>>();
     if (element != null) groups.addAll(ELEMENT_MENU);
     groups.addAll(SCENE_MENU);
     var name = element == null ? "Preview actions" : "Actions for " + element;
-    return ContextMenus.build(name, actions, this, element, groups, List.of(SHOW_MENU));
+    return ContextMenus.build(name, attached(), this, element, groups, List.of(SHOW_MENU));
   }
 
   /// The menu's keyboard path, for a view that has focus and no pointer over it. It acts on the
@@ -1784,10 +1797,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   // ---- lifecycle ----
   public void compareReview(
-      Review review,
+      @Nullable Review review,
       List<ReviewLayer.Box> boxes,
       ReviewMarks marks,
-      AddressChanges.Change selected,
+      AddressChanges.@Nullable Change selected,
       boolean cellsPending) {
     if (review == null) {
       if (comparison != null) {
@@ -1856,7 +1869,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The camera the review has, or null when no comparison shows, for tests.
-  public Camera reviewCameraForTest() {
+  public @Nullable Camera reviewCameraForTest() {
     var pair = comparison;
     return pair == null ? null : pair.camera();
   }
@@ -1955,7 +1968,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The failure that stopped the render thread from starting, or null, for tests.
-  String failure() {
+  @Nullable String failure() {
     return rendering.failure();
   }
 
@@ -1976,7 +1989,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Takes the readback the event thread has yet to present, or null, for tests.
-  RenderThread.Frame takePendingFrameForTest() {
+  RenderThread.@Nullable Frame takePendingFrameForTest() {
     return rendering.take();
   }
 
@@ -2003,7 +2016,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The cells the view leaves out, or null when nothing is cut.
-  public CutRegion cutRegion() {
+  public @Nullable CutRegion cutRegion() {
     return pose.cut();
   }
 
@@ -2047,7 +2060,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   ///
   /// @param ground the site's area at its ground, or null when there is none to fit
   public void frameCamera(
-      Camera suggestion, double groundHeight, boolean outlinesComing, SliceSource.Extent ground) {
+      Camera suggestion,
+      double groundHeight,
+      boolean outlinesComing,
+      SliceSource.@Nullable Extent ground) {
     // A closed pane has stopped its deadline and must not start another.
     if (closed) return;
     if (!framing.worldArrived(
@@ -2098,7 +2114,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// For a site with no design, keep the fitted ground as the reset pose after later updates.
   ///
   /// @param ground the site's area at its ground, or null when the site has a design
-  public void frameCameraHome(Camera suggestion, SliceSource.Extent ground) {
+  public void frameCameraHome(Camera suggestion, SliceSource.@Nullable Extent ground) {
     var authored = ground == null ? outlines.authoredFramingExtent() : null;
     framing.offerHome(suggestion, ground, authored, framingView());
   }
@@ -2146,7 +2162,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   public void showEmpty(
-      String title, String reason, String action, String actionId, Runnable callback) {
+      String title, String reason, String action, @Nullable String actionId, Runnable callback) {
     if (cards.failed()) return;
     showEmpty(title, reason);
     cards.emptyAction(action, actionId, callback);
@@ -2159,7 +2175,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// A preview input can be missing even while the declaration outlines hide the empty state.
-  public void outlineSetupNotice(String message) {
+  public void outlineSetupNotice(@Nullable String message) {
     if (Objects.equals(outlineSetupNotice.getText(), message)) return;
     outlineSetupNotice.setText(message);
     outlineSetupNotice.setToolTipText(message);
@@ -2182,7 +2198,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Reports an opening stage supplied by the caller. The camera may still be held for outlines.
-  public void siteOpening(String site, boolean drawing, int completed, int total) {
+  public void siteOpening(@Nullable String site, boolean drawing, int completed, int total) {
     if (openingPreview.siteOpening(site, drawing, completed, total, hasShownMesh())) {
       push();
       publishSelectionVisibility();
@@ -2232,7 +2248,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     previewNotices.saveCancel(progress.showCancel());
   }
 
-  public void editSaveNotice(String message, BooleanSupplier stillCurrent, Runnable retry) {
+  public void editSaveNotice(
+      @Nullable String message, @Nullable BooleanSupplier stillCurrent, @Nullable Runnable retry) {
     previewNotices.editSave(message, stillCurrent, retry);
   }
 
@@ -2240,7 +2257,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (previewNotices.editRetryObsolete()) editSaveProgress(EditSaveProgress.DONE);
   }
 
-  public String editRetryUnavailable() {
+  public @Nullable String editRetryUnavailable() {
     return previewNotices.currentEditRetry() == null ? "There’s no preview edit to retry." : null;
   }
 
@@ -2252,16 +2269,21 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// A retry is not onboarding: keep the recovery command visible until the notice clears.
-  public void noticeAction(String text, String label, Runnable callback) {
+  public void noticeAction(@Nullable String text, @Nullable String label, Runnable callback) {
     noticeAction(text, label, null, callback);
   }
 
-  public void noticeAction(String text, String label, String actionId, Runnable callback) {
+  public void noticeAction(
+      @Nullable String text, @Nullable String label, @Nullable String actionId, Runnable callback) {
     noticeAction(text, label, actionId, callback, null);
   }
 
   public void noticeAction(
-      String text, String label, String actionId, Runnable callback, String details) {
+      @Nullable String text,
+      @Nullable String label,
+      @Nullable String actionId,
+      Runnable callback,
+      @Nullable String details) {
     previewNotices.banner(text, label, actionId, callback, details);
     syncReadoutVisibility();
     revalidate();
@@ -2272,7 +2294,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (previewNotices.bannerRuns(actionId)) noticeAction(null, null, null, () -> {});
   }
 
-  public String overlayRetryUnavailable() {
+  public @Nullable String overlayRetryUnavailable() {
     return previewNotices.canRetryOverlay(noticeContext())
         ? null
         : "No extension overlay needs to be retried.";
@@ -2284,7 +2306,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Shows a short line after the camera's numbers, such as a failed request, or clears it for an
   /// empty text.
-  public void notice(String text) {
+  public void notice(@Nullable String text) {
     if (notes.notice(text)) refreshNoticeSlot();
     showReadout();
   }
@@ -2327,13 +2349,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Says on the readout what is true of the design layer, or clears it for null.
-  public void designNote(String text) {
+  public void designNote(@Nullable String text) {
     notes.design(text);
     showReadout();
   }
 
   /// Says on the readout what the last pick found, or clears it for null.
-  public void pickNote(String text) {
+  public void pickNote(@Nullable String text) {
     notes.pick(text);
     showReadout();
   }
@@ -2362,7 +2384,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Says on the readout what the plan and finding layers show, or clears it for null.
-  public void layerNote(String text) {
+  public void layerNote(@Nullable String text) {
     notes.layer(text);
     showReadout();
   }
@@ -2482,19 +2504,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The walking camera's eye as x, y and z in blocks, or null while the camera orbits.
-  public double[] walkingEye() {
+  public double @Nullable [] walkingEye() {
     return pose.walkingEye();
   }
 
   /// Why walking cannot start now, or null when it can.
-  public String walkUnavailable() {
+  public @Nullable String walkUnavailable() {
     if (mode != ViewMode.SCENE) return "Switch to the 3D view to walk.";
     if (comparison != null) return "Walking is not available while comparing a review.";
     return null;
   }
 
   /// Why Walk inside selection cannot run now, or null when it can.
-  public String walkInsideUnavailable() {
+  public @Nullable String walkInsideUnavailable() {
     if (walkUnavailable() != null) return walkUnavailable();
     return selection.bounds() == null ? "Select an element to walk inside it." : null;
   }
@@ -2515,7 +2537,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (cell != null) {
       navigation.walkFromCell(cell.x(), cell.y(), cell.z());
     } else if (pose.walking()) {
-      var eye = pose.walkingEye();
+      var eye = Objects.requireNonNull(pose.walkingEye());
       long footY = Math.round(eye[1] - Camera.EYE_HEIGHT) - 1;
       navigation.walkFromCell((long) Math.floor(eye[0]), footY, (long) Math.floor(eye[2]));
     } else {
@@ -2531,7 +2553,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Walks from inside the selected element's bounds.
   public void walkInsideSelection() {
     if (walkInsideUnavailable() != null) return;
-    walkInside(selection.withLevels(selection.bounds()));
+    // Walking inside needs a selection with bounds, which the levels only widen.
+    walkInside(Objects.requireNonNull(selection.withLevels(selection.bounds())));
   }
 
   void walkInside(SliceSource.Extent box) {
@@ -2596,12 +2619,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Hides everything above a block level, or shows everything again for null. This is the old
   /// single cutaway: the region open on x and z, from just above `level` upward.
-  public void cutAbove(Integer level) {
+  public void cutAbove(@Nullable Integer level) {
     cutRegion(level == null ? null : CutRegion.above(level));
   }
 
   /// Leaves out the cells of a region, or shows everything again for null.
-  public void cutRegion(CutRegion region) {
+  public void cutRegion(@Nullable CutRegion region) {
     if (!Objects.equals(region, pose.cut())) {
       if (mode == ViewMode.SCENE) elementPicker.clearTarget();
       pointer.sceneInputsChanged();
@@ -2701,11 +2724,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return mode;
   }
 
-  public void restoreSlices(SiteState.Slice top, SiteState.Slice side) {
+  public void restoreSlices(SiteState.@Nullable Slice top, SiteState.@Nullable Slice side) {
     slices.restoreSlices(top, side);
   }
 
-  public SiteState.Slice rememberSlice(SchematicView.Mode plane) {
+  public SiteState.@Nullable Slice rememberSlice(SchematicView.Mode plane) {
     return slices.rememberSlice(plane);
   }
 
@@ -2865,7 +2888,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Leaves a single shared options menu when the mode tabs are the only dock header.
-  public void dockOptions(Consumer<JPopupMenu> populate) {
+  public void dockOptions(@Nullable Consumer<JPopupMenu> populate) {
     header.dockOptions(populate);
   }
 
@@ -2901,22 +2924,22 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     menu.addSeparator();
     String id = "scene.choose-assets";
     var archive = new JMenuItem(Actions.get(id).name());
-    var reason = actions.unavailableReason(id);
+    var reason = attached().unavailableReason(id);
     archive.setEnabled(reason == null);
     archive.setToolTipText(reason);
     archive.putClientProperty("studio.actionId", id);
-    archive.addActionListener(event -> MenuBars.dispatch(actions, id));
+    archive.addActionListener(event -> MenuBars.dispatch(attached(), id));
     menu.add(archive);
     return menu;
   }
 
   private void addSceneLayer(JPopupMenu menu, String label, String id) {
-    var item = new JCheckBoxMenuItem(label, actions.isActionSelected(id));
-    var reason = actions.unavailableReason(id);
+    var item = new JCheckBoxMenuItem(label, attached().isActionSelected(id));
+    var reason = attached().unavailableReason(id);
     item.setEnabled(reason == null);
     item.setToolTipText(reason);
     item.putClientProperty("studio.actionId", id);
-    item.addActionListener(choice -> MenuBars.dispatch(actions, id));
+    item.addActionListener(choice -> MenuBars.dispatch(attached(), id));
     menu.add(item);
   }
 
@@ -2989,7 +3012,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       return;
     }
     setMode(ViewMode.SCENE);
-    changeSeeThrough(() -> seeThrough.state().chooseElement(name));
+    // With no element selected the command is unavailable.
+    var chosen = Objects.requireNonNull(name);
+    changeSeeThrough(() -> seeThrough.state().chooseElement(chosen));
   }
 
   /// Whether the selected element is the one see-through shows or the user chose.
@@ -3001,7 +3026,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Why see-through cannot be turned on or off for the selection, or null when it can.
-  public String seeThroughSelectionUnavailable() {
+  public @Nullable String seeThroughSelectionUnavailable() {
     if (seesThroughToSelection()) return null;
     var name = selection.elementName();
     if (name == null) return "Select an element to see through to it.";
@@ -3024,12 +3049,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The element the user chose to see through to, or null, which is saved with the view.
-  public String seeThroughElementChosen() {
+  public @Nullable String seeThroughElementChosen() {
     return seeThrough.state().chosenElement();
   }
 
   /// Puts back a saved choice without ending the requests modules have made.
-  public void restoreSeeThrough(boolean nearby, String element) {
+  public void restoreSeeThrough(boolean nearby, @Nullable String element) {
     if (nearby || element != null) setMode(ViewMode.SCENE);
     changeSeeThrough(() -> seeThrough.state().restore(nearby, element));
   }
@@ -3068,7 +3093,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Draws Top and Side from `cells`, or from none for null. Their cells are read one layer or
   /// section at a time, and the view reads them again whenever the source says they changed.
-  public void useSlices(SliceSource cells) {
+  public void useSlices(@Nullable SliceSource cells) {
     if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) elementPicker.clearTarget();
     pointer.sliceSourceChanged();
     slices.useSource(cells);
@@ -3124,10 +3149,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (design.canOpenFinding())
       slices.onFindingAction(this::openBlockingFinding, "scene.open-blocking-finding");
     else if (actions != null)
-      slices.onFindingAction(() -> MenuBars.dispatch(actions, "view.findings"), "view.findings");
+      slices.onFindingAction(() -> MenuBars.dispatch(attached(), "view.findings"), "view.findings");
   }
 
-  public String blockingFindingUnavailable() {
+  public @Nullable String blockingFindingUnavailable() {
     return design.canOpenFinding()
             && mode != ViewMode.PROFILE
             && mode != ViewMode.RENDER
@@ -3160,7 +3185,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The cells the design's outlines span, or null while there are none.
-  public SliceSource.Extent outlinesExtent() {
+  public SliceSource.@Nullable Extent outlinesExtent() {
     return outlines.extent();
   }
 
@@ -3208,7 +3233,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (designChanged != null) designChanged.run();
   }
 
-  private Runnable designChanged;
+  private @Nullable Runnable designChanged;
 
   /// Runs when the design's standing changed, so a scene can say it again.
   public void onDesignChanged(Runnable listener) {
@@ -3255,7 +3280,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return getWidth() - insets.left - insets.right;
   }
 
-  private OlderPreviewNotice.FindingLink checkedFindingLink() {
+  private OlderPreviewNotice.@Nullable FindingLink checkedFindingLink() {
     // While the engine starts there is no finding behind the drawing, only the wait.
     if (design.engineStarting() || actions == null) return null;
     return blockingFindingUnavailable() == null
@@ -3266,7 +3291,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void showCheckedFinding() {
     switch (checkedFindingLink()) {
       case BLOCKING -> openBlockingFinding();
-      case ALL -> MenuBars.dispatch(actions, "view.findings");
+      case ALL -> MenuBars.dispatch(attached(), "view.findings");
       case null -> {}
     }
   }
@@ -3313,13 +3338,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     planBar.refresh();
   }
 
-  private PlanCells.Cell shownPlanCell() {
+  private PlanCells.@Nullable Cell shownPlanCell() {
     return mode == ViewMode.PLAN || mode == ViewMode.ELEVATION
         ? slices.view().selectedPlanCell()
         : null;
   }
 
-  public String planCellDetailsUnavailable() {
+  public @Nullable String planCellDetailsUnavailable() {
     return shownPlanCell() == null ? "Select a planned cell in Top or Side first." : null;
   }
 
@@ -3335,15 +3360,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Marks an element chosen elsewhere in Top and Side, or none for null. It is not reported back
   /// to [#onElementPick].
-  public void selectElement(String element) {
+  public void selectElement(@Nullable String element) {
     selectElement(element, null);
   }
 
-  public void selectElement(String element, LanguageServer.Box bounds) {
+  public void selectElement(@Nullable String element, LanguageServer.@Nullable Box bounds) {
     selectElement(element, null, bounds);
   }
 
-  public void selectElement(String element, Path file, LanguageServer.Box bounds) {
+  public void selectElement(
+      @Nullable String element, @Nullable Path file, LanguageServer.@Nullable Box bounds) {
     elementPicker.clearTarget();
     selection.select(element, file, bounds);
     slices.select(element);
@@ -3383,7 +3409,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Reads the element at a pixel of the 3D view as the pointer reads it, a buried design cell
   /// behind dimmed ground included. The answer arrives on the event thread, with null for none.
-  void elementAt(int x, int y, Consumer<String> answer) {
+  void elementAt(int x, int y, Consumer<@Nullable String> answer) {
     requirePickEdt();
     pointer.read(
         new PreviewPointer.Pixel(x, y),
@@ -3512,7 +3538,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
 
     @Override
-    public void showTarget(ElementPicker.Target target) {
+    public void showTarget(ElementPicker.@Nullable Target target) {
       String name = target == null ? null : target.name();
       outlines.hoverElement(name);
       pickBanner.target(name);
@@ -3538,7 +3564,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Calls `listener`, on the event thread, with the element the user clicks in Top or Side, or
   /// null when the choice is cleared.
-  public void onElementPick(Consumer<String> listener) {
+  public void onElementPick(Consumer<@Nullable String> listener) {
     elementPickListeners.add(listener);
   }
 
@@ -3575,7 +3601,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Why no profile marker can be picked, or null when one can.
-  public String profileMarkerUnavailableReason() {
+  public @Nullable String profileMarkerUnavailableReason() {
     return profile.markerChoices().isEmpty() ? "The profile has no markers to pick." : null;
   }
 
@@ -3640,7 +3666,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// The Top or Side now showing, with its cut and framing, or null in any other view or while a
   /// saved plan is showing. Reveal keeps it so that a cut Show in view moved can be put back.
-  public SliceSetting sliceSetting() {
+  public @Nullable SliceSetting sliceSetting() {
     if ((mode != ViewMode.PLAN && mode != ViewMode.ELEVATION) || slices.isPlanShowing())
       return null;
     var plane = mode == ViewMode.PLAN ? SchematicView.Mode.PLAN : SchematicView.Mode.ELEVATION;
@@ -3648,7 +3674,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Puts back a cut and framing, but only into the view they came from.
-  public void restoreSliceSetting(SliceSetting setting) {
+  public void restoreSliceSetting(@Nullable SliceSetting setting) {
     if (setting == null || setting.mode() != mode || slices.isPlanShowing()) return;
     boolean top = mode == ViewMode.PLAN;
     slices.restoreSlices(top ? setting.slice() : null, top ? null : setting.slice());
@@ -3722,7 +3748,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Why there is no overlay layer to show or hide, or null.
-  public String overlayLayersUnavailableReason() {
+  public @Nullable String overlayLayersUnavailableReason() {
     return extensionOverlays.layers().isEmpty() ? "No extension has added an overlay." : null;
   }
 
@@ -3736,7 +3762,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Why there is no overlay item to pick in this view, or null.
-  public String overlayPickUnavailableReason() {
+  public @Nullable String overlayPickUnavailableReason() {
     return overlayPicks().isEmpty() ? "Nothing in this view can be picked." : null;
   }
 
@@ -3764,7 +3790,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         && (annotationCanvas == null || !annotationCanvas.isActive());
   }
 
-  private OverlayTargets.Pick sceneOverlayAt(int x, int y) {
+  private OverlayTargets.@Nullable Pick sceneOverlayAt(int x, int y) {
     if (mode != ViewMode.SCENE
         || !takesOverlayPicks()
         || !openingPreview.drawsLayers(drawingActive)
@@ -3773,7 +3799,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return extensionOverlays.pickAt(false, x, y);
   }
 
-  private OverlayTargets.Pick sliceOverlayAt(MouseEvent event) {
+  private OverlayTargets.@Nullable Pick sliceOverlayAt(MouseEvent event) {
     // The rulers and whatever lies over the foot of the view are not the drawing.
     if (!takesOverlayPicks()
         || slices.isPlanShowing()
@@ -3856,12 +3882,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// The boxes a review has up, or null, for tests.
-  public Viewport.Overlay proposedBoxesForTest() {
+  public Viewport.@Nullable Overlay proposedBoxesForTest() {
     return extensionOverlays.snapshot("proposal-boxes");
   }
 
   public static final class ProposalSlices {
-    private final SliceSource.Extent extent;
+    private final SliceSource.@Nullable Extent extent;
     private final SolveSliceChanges changes;
 
     public ProposalSlices(Viewport.Overlay before, Viewport.Overlay proposed) {
@@ -3876,7 +3902,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   // The blocks in which the slices draw something of a preview, labels aside.
-  static SliceSource.Extent proposalExtent(Viewport.Overlay snapshot) {
+  static SliceSource.@Nullable Extent proposalExtent(Viewport.Overlay snapshot) {
     long x0 = Long.MAX_VALUE, y0 = Long.MAX_VALUE, z0 = Long.MAX_VALUE;
     long x1 = Long.MIN_VALUE, y1 = Long.MIN_VALUE, z1 = Long.MIN_VALUE;
     for (var part : OverlayMarks.parts(snapshot)) {
@@ -3981,7 +4007,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (layers.insetVisible(show)) showReadout();
   }
 
-  void drawingPointer(org.assemblyengine.studio.serve.Point point) {
+  void drawingPointer(org.assemblyengine.studio.serve.@Nullable Point point) {
     if (Objects.equals(drawingPointer, point)) return;
     drawingPointer = point;
     showReadout();
@@ -3989,7 +4015,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// The Y of the top solid cell of the loaded world in one column, or null when the 3D view holds
   /// no terrain there.
-  public Integer surface(long x, long z) {
+  public @Nullable Integer surface(long x, long z) {
     return toolLayer == null ? null : toolLayer.surface(x, z);
   }
 
@@ -4003,11 +4029,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return toolLayer != null && toolLayer.active();
   }
 
-  public String previewGripUnavailable() {
+  // For what runs only while hasToolSession holds.
+  private ToolLayer session() {
+    return Objects.requireNonNull(toolLayer);
+  }
+
+  public @Nullable String previewGripUnavailable() {
     return handles == null ? "The preview is still opening." : handles.focusGripsUnavailable();
   }
 
-  public String selectedGripUnavailable() {
+  public @Nullable String selectedGripUnavailable() {
     return handles == null
         ? "Select an editable box or point list."
         : handles.selectedGripUnavailable();
@@ -4041,12 +4072,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
                     || !handles.hasEditableHandles()));
   }
 
-  String toolHandleUnavailableReason(String id) {
-    return toolLayer.unavailableReason(id);
+  @Nullable String toolHandleUnavailableReason(String id) {
+    return session().unavailableReason(id);
   }
 
   void runToolHandleAction(String id) {
-    toolLayer.run(id);
+    session().run(id);
   }
 
   @Override
@@ -4059,7 +4090,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         super.processMouseEvent(event);
       }
       case TOOL_SESSION -> {
-        if (!toolLayer.mouse(event)) super.processMouseEvent(event);
+        if (!session().mouse(event)) super.processMouseEvent(event);
       }
       case SHAPES -> {
         if (mode == ViewMode.SCENE
@@ -4083,7 +4114,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         super.processMouseMotionEvent(event);
       }
       case TOOL_SESSION -> {
-        if (!toolLayer.mouse(event)) super.processMouseMotionEvent(event);
+        if (!session().mouse(event)) super.processMouseMotionEvent(event);
         else overlayControls.hover(this, null);
       }
       case SHAPES -> {
@@ -4147,7 +4178,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             if (!rendering.failed() && outlines.hasSceneGeometry())
               outlines.paintScene(g, viewProjection(), getWidth(), getHeight(), scene);
           });
-      if (hasToolSession()) toolLayer.paint(g);
+      if (hasToolSession()) session().paint(g);
       else if (handles != null) handles.paint(g);
       annotationCanvas.paintScene(g, viewProjection(), getWidth(), getHeight());
       paintSceneMarkers(g);
@@ -4166,7 +4197,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
   }
 
-  private void clipAwayFrom(Graphics2D graphics, JComponent control) {
+  private void clipAwayFrom(Graphics2D graphics, @Nullable JComponent control) {
     if (control == null || !control.isVisible()) return;
     var clip = new Area(graphics.getClip());
     clip.subtract(new Area(layers.boundsIn(control, this)));
@@ -4264,7 +4295,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   @Override
   public void click(int x, int y, int count) {
-    if (hasToolSession() && toolLayer.click(x, y, count)) return;
+    if (hasToolSession() && session().click(x, y, count)) return;
     var item = sceneOverlayAt(x, y);
     if (annotationClicked(x, y)) return;
     // A pickable answers the click alone, so the cell behind it stays unselected.
@@ -4510,7 +4541,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void showReadout() {
     boolean canEdit = showGripHint();
     boolean leads = notes.leads();
-    String grip = canEdit && !leads ? handles.focusedReadout() : "";
+    String grip = canEdit && !leads && handles != null ? handles.focusedReadout() : "";
     if (!grip.isEmpty()) usedGripKeys = true;
     syncGripHint(canEdit);
     readout.grip(grip);
@@ -4547,15 +4578,18 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private String[] readoutParts() {
-    if (footprintReadout()) return new String[] {footprintMessage(footprintStatus)};
+    // The footprint readout holds only with a status, which has a message.
+    if (footprintReadout())
+      return new String[] {Objects.requireNonNull(footprintMessage(footprintStatus))};
     String guidance = gripEditingGuidance();
     String pointed = drawingPointer == null ? pointedNote() : "";
+    var cut = pose.cut();
     return switch (mode) {
       case SCENE ->
           notes.scene(
               guidance,
               pointed,
-              pose.isCut() ? "3D cutaway: " + pose.cut().describe() : "",
+              cut != null ? "3D cutaway: " + cut.describe() : "",
               seeThroughReadout());
       case PLAN, ELEVATION -> {
         var cell = shownPlanCell();
@@ -4572,7 +4606,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// A hidden outline needs its own explanation. For an editable path without a surface, the grip
   /// message also tells the builder where they can still work.
-  private String footprintMessage(String reason) {
+  private @Nullable String footprintMessage(@Nullable String reason) {
     if (reason == null || !outlines.shown()) return reason;
     String guidance = gripEditingGuidance();
     return guidance.isEmpty() ? reason : guidance;
@@ -4614,7 +4648,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
 
     @Override
-    public Accessible getAccessibleChild(int index) {
+    public @Nullable Accessible getAccessibleChild(int index) {
       int components = super.getAccessibleChildrenCount();
       return index < components ? super.getAccessibleChild(index) : grips.node(index - components);
     }

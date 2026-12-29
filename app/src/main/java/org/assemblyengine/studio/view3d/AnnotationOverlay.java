@@ -15,6 +15,7 @@ import java.util.Objects;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Paints annotation boxes, selection highlights, slice markers and live canvas drafts, and tests
 /// screen-space hits on saved annotations in 3D, Top and Side views.
@@ -22,15 +23,15 @@ final class AnnotationOverlay {
   /// Live geometry being placed or held open in the canvas composer.
   record Draft(
       boolean boxMode,
-      Annotation.Position hover,
-      Annotation.Position anchor,
-      Annotation.Box box,
-      Point pointer,
+      Annotation.@Nullable Position hover,
+      Annotation.@Nullable Position anchor,
+      Annotation.@Nullable Box box,
+      @Nullable Point pointer,
       boolean locked) {}
 
   @FunctionalInterface
   private interface Projection {
-    double[] pixel(double x, double y, double z);
+    double @Nullable [] pixel(double x, double y, double z);
   }
 
   private final BasicStroke hairline = new BasicStroke(StudioTheme.px("stroke-hairline"));
@@ -64,9 +65,9 @@ final class AnnotationOverlay {
       int height,
       List<Annotation> notes,
       boolean visible,
-      String selectedId,
-      String hoveredId,
-      Draft draft) {
+      @Nullable String selectedId,
+      @Nullable String hoveredId,
+      @Nullable Draft draft) {
     if ((!visible || notes.isEmpty()) && draft == null) return;
     var g = (Graphics2D) graphics.create();
     try {
@@ -84,9 +85,9 @@ final class AnnotationOverlay {
       SchematicView slice,
       List<Annotation> notes,
       boolean visible,
-      String selectedId,
-      String hoveredId,
-      Draft draft) {
+      @Nullable String selectedId,
+      @Nullable String hoveredId,
+      @Nullable Draft draft) {
     if ((!visible || notes.isEmpty()) && draft == null) return;
     var g = (Graphics2D) graphics.create();
     try {
@@ -105,8 +106,8 @@ final class AnnotationOverlay {
       Graphics2D g,
       Projection projection,
       List<Annotation> notes,
-      String selectedId,
-      String hoveredId) {
+      @Nullable String selectedId,
+      @Nullable String hoveredId) {
     for (var note : notes) {
       if (!note.isSpatial()) continue;
       boolean selected = Objects.equals(note.id(), selectedId);
@@ -174,8 +175,8 @@ final class AnnotationOverlay {
       List<Annotation> notes,
       boolean plan,
       int level,
-      String selectedId,
-      String hoveredId) {
+      @Nullable String selectedId,
+      @Nullable String hoveredId) {
     for (var note : notes) {
       if (!note.isSpatial()) continue;
       boolean selected = Objects.equals(note.id(), selectedId);
@@ -343,7 +344,7 @@ final class AnnotationOverlay {
 
   /// Returns the closest annotation hit in 3D screen coordinates, or null when none is under the
   /// pointer.
-  Annotation hitScene(
+  @Nullable Annotation hitScene(
       int px, int py, float[] matrix, int width, int height, List<Annotation> notes) {
     if (notes.isEmpty() || width < 1 || height < 1) return null;
     Projection projection = (x, y, z) -> project(matrix, width, height, x, y, z);
@@ -392,7 +393,7 @@ final class AnnotationOverlay {
   }
 
   /// Returns the annotation hit in Top or Side slice coordinates, or null for none.
-  Annotation hitSlice(int px, int py, SchematicView slice, List<Annotation> notes) {
+  @Nullable Annotation hitSlice(int px, int py, SchematicView slice, List<Annotation> notes) {
     if (notes.isEmpty()) return null;
     boolean plan = slice.mode() == SchematicView.Mode.PLAN;
     int hitRadius = StudioTheme.px("cad-handle-hit") / 2;
@@ -425,8 +426,12 @@ final class AnnotationOverlay {
   }
 
   /// Projects a point or box annotation into 3D pane screen bounds for floating popovers.
-  Rectangle anchorBoundsInScene(
-      float[] matrix, int width, int height, Annotation.Position at, Annotation.Box box) {
+  @Nullable Rectangle anchorBoundsInScene(
+      float[] matrix,
+      int width,
+      int height,
+      Annotation.@Nullable Position at,
+      Annotation.@Nullable Box box) {
     if (width < 1 || height < 1) return null;
     if (box != null) {
       Projection projection = (x, y, z) -> project(matrix, width, height, x, y, z);
@@ -453,7 +458,8 @@ final class AnnotationOverlay {
   }
 
   /// Projects a point or box annotation into slice view screen bounds for floating popovers.
-  Rectangle anchorBoundsInSlice(SchematicView slice, Annotation.Position at, Annotation.Box box) {
+  @Nullable Rectangle anchorBoundsInSlice(
+      SchematicView slice, Annotation.@Nullable Position at, Annotation.@Nullable Box box) {
     boolean plan = slice.mode() == SchematicView.Mode.PLAN;
     if (box != null) {
       var rect = sliceBoxRect(slice, box, plan);
@@ -469,7 +475,7 @@ final class AnnotationOverlay {
     return null;
   }
 
-  private static Rectangle boundsOf(double[][] corners) {
+  private static @Nullable Rectangle boundsOf(double[] @Nullable [] corners) {
     double minX = Double.POSITIVE_INFINITY;
     double minY = Double.POSITIVE_INFINITY;
     double maxX = Double.NEGATIVE_INFINITY;
@@ -489,9 +495,9 @@ final class AnnotationOverlay {
         Math.max(1, (int) Math.ceil(maxY - minY)));
   }
 
-  private static double[][] boxCorners(
+  private static double[] @Nullable [] boxCorners(
       Projection projection, double x0, double y0, double z0, double x1, double y1, double z1) {
-    var corners = new double[8][];
+    double[] @Nullable [] corners = new double[8][];
     for (int i = 0; i < 8; i++) {
       corners[i] =
           projection.pixel((i & 1) == 0 ? x0 : x1, (i & 2) == 0 ? y0 : y1, (i & 4) == 0 ? z0 : z1);
@@ -500,7 +506,7 @@ final class AnnotationOverlay {
   }
 
   private void drawBoxEdgesWithHalo(
-      Graphics2D g, double[][] corners, Color color, BasicStroke stroke) {
+      Graphics2D g, double[] @Nullable [] corners, Color color, BasicStroke stroke) {
     g.setColor(StudioTheme.color("overlay-halo"));
     g.setStroke(haloStroke);
     drawBoxEdges(g, corners);
@@ -509,20 +515,19 @@ final class AnnotationOverlay {
     drawBoxEdges(g, corners);
   }
 
-  private static void drawBoxEdges(Graphics2D g, double[][] corners) {
+  private static void drawBoxEdges(Graphics2D g, double[] @Nullable [] corners) {
     for (int i = 0; i < corners.length; i++) {
       for (int axis = 1; axis <= 4; axis *= 2) {
-        if ((i & axis) == 0 && corners[i] != null && corners[i | axis] != null) {
-          g.draw(
-              new Line2D.Double(
-                  corners[i][0], corners[i][1], corners[i | axis][0], corners[i | axis][1]));
-        }
+        if ((i & axis) != 0) continue;
+        var from = corners[i];
+        var to = corners[i | axis];
+        if (from != null && to != null) g.draw(new Line2D.Double(from[0], from[1], to[0], to[1]));
       }
     }
   }
 
   private static void paintFaceFill(
-      Graphics2D g, double[][] corners, int a, int b, int c, int d, Color fill) {
+      Graphics2D g, double[] @Nullable [] corners, int a, int b, int c, int d, Color fill) {
     if (corners[a] == null || corners[b] == null || corners[c] == null || corners[d] == null)
       return;
     var face = new Path2D.Double();
@@ -535,7 +540,7 @@ final class AnnotationOverlay {
     g.fill(face);
   }
 
-  private static void paintCornerDots(Graphics2D g, double[][] corners, Color color) {
+  private static void paintCornerDots(Graphics2D g, double[] @Nullable [] corners, Color color) {
     int r = StudioTheme.px("space-2");
     g.setColor(color);
     for (var corner : corners) {
@@ -544,22 +549,22 @@ final class AnnotationOverlay {
     }
   }
 
-  private static double distanceToBoxEdges(int px, int py, double[][] corners) {
+  private static double distanceToBoxEdges(int px, int py, double[] @Nullable [] corners) {
     double best = Double.POSITIVE_INFINITY;
     for (int i = 0; i < corners.length; i++) {
       for (int axis = 1; axis <= 4; axis *= 2) {
-        if ((i & axis) == 0 && corners[i] != null && corners[i | axis] != null) {
-          double d =
-              Line2D.ptSegDist(
-                  corners[i][0], corners[i][1], corners[i | axis][0], corners[i | axis][1], px, py);
-          if (d < best) best = d;
-        }
+        if ((i & axis) != 0) continue;
+        var from = corners[i];
+        var to = corners[i | axis];
+        if (from == null || to == null) continue;
+        double d = Line2D.ptSegDist(from[0], from[1], to[0], to[1], px, py);
+        if (d < best) best = d;
       }
     }
     return best;
   }
 
-  private static Rectangle2D.Double sliceBoxRect(
+  private static Rectangle2D.@Nullable Double sliceBoxRect(
       SchematicView slice, Annotation.Box box, boolean plan) {
     double[] a =
         plan
@@ -609,7 +614,7 @@ final class AnnotationOverlay {
     return new Color(base.getRed(), base.getGreen(), base.getBlue(), alpha);
   }
 
-  private static double[] slicePixel(SchematicView slice, double x, double y, double z) {
+  private static double @Nullable [] slicePixel(SchematicView slice, double x, double y, double z) {
     double[] origin = slice.placementPixel(0, 0, 0);
     double[] unitX = slice.placementPixel(1, 0, 0);
     double[] unitSecond =
@@ -623,7 +628,8 @@ final class AnnotationOverlay {
     };
   }
 
-  private static double[] project(float[] m, int width, int height, double x, double y, double z) {
+  private static double @Nullable [] project(
+      float[] m, int width, int height, double x, double y, double z) {
     double w = m[3] * x + m[7] * y + m[11] * z + m[15];
     if (w <= 0) return null;
     double depth = (m[2] * x + m[6] * y + m[10] * z + m[14]) / w;

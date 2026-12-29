@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
+import org.jspecify.annotations.Nullable;
 
 /// The design cells of one retained compile that Studio has read, kept by the tile whose columns
 /// they lie in.
@@ -51,8 +52,8 @@ final class DesignIndex {
 
   private final Map<Long, Column> columns = new HashMap<>();
   // Null until asked for after the columns change.
-  private Set<String> names;
-  private Set<CellRun.Kind> kinds;
+  private @Nullable Set<String> names;
+  private @Nullable Set<CellRun.Kind> kinds;
 
   // Drops what was worked out from the columns, before they change.
   private void forget() {
@@ -153,7 +154,7 @@ final class DesignIndex {
 
   /// The first cell of the design that the ray enters, among cells outside the cut region, or empty
   /// when it enters none. Of two cells at the same distance the one earlier in the file wins.
-  Optional<Hit> pick(Ray ray, CutRegion cut) {
+  Optional<Hit> pick(Ray ray, @Nullable CutRegion cut) {
     Hit best = null;
     double[] low = new double[3];
     double[] high = new double[3];
@@ -183,7 +184,7 @@ final class DesignIndex {
 
   // The x ranges of a run that are outside the region: the run itself when its row is clear of it,
   // otherwise what is left of either end.
-  private static List<int[]> visiblePieces(Run run, CutRegion cut) {
+  private static List<int[]> visiblePieces(Run run, @Nullable CutRegion cut) {
     int first = run.x();
     int last = run.lastX();
     if (cut == null
@@ -199,8 +200,8 @@ final class DesignIndex {
     return pieces;
   }
 
-  private static Hit nearer(
-      Ray ray, Run run, int first, int last, Hit best, double[] low, double[] high) {
+  private static @Nullable Hit nearer(
+      Ray ray, Run run, int first, int last, @Nullable Hit best, double[] low, double[] high) {
     low[0] = first;
     high[0] = last + 1.0;
     low[1] = run.y();

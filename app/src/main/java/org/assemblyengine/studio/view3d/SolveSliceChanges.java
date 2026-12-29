@@ -8,6 +8,7 @@ import java.util.List;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
+import org.jspecify.annotations.Nullable;
 
 /// The layers and sections where consecutive views of a solve draw different marks. A mark is what
 /// the slice draws of a shaded column, line, shape or box outline on one cut, with the role its
@@ -23,7 +24,7 @@ record SolveSliceChanges(List<CutRange> layers, List<CutRange> sections) {
   /// @param footprint the coordinates drawn, on the slice's two axes, in no particular order
   /// @param style how the stroke is drawn, or null for a fill
   private record Mark(
-      Class<?> kind, List<List<Long>> footprint, Viewport.LineStyle style, String role) {}
+      Class<?> kind, List<List<Long>> footprint, Viewport.@Nullable LineStyle style, String role) {}
 
   private record Edge(long cut, Mark mark, int delta) {}
 
@@ -128,7 +129,10 @@ record SolveSliceChanges(List<CutRange> layers, List<CutRange> sections) {
 
     // `perCut` is null when every crossed cut shows `whole`.
     private void follow(
-        double low, double high, Mark whole, java.util.function.DoubleFunction<Mark> perCut) {
+        double low,
+        double high,
+        Mark whole,
+        java.util.function.@Nullable DoubleFunction<Mark> perCut) {
       double first = OverlaySlicePainter.firstBlock(low);
       double last = OverlaySlicePainter.lastBlock(low, high);
       if (perCut == null || last - first >= FOLLOWED) {
@@ -153,7 +157,8 @@ record SolveSliceChanges(List<CutRange> layers, List<CutRange> sections) {
           Math.round((mode == Mode.PLAN ? point.z() : point.y()) * 1e6));
     }
 
-    private Mark mark(Class<?> kind, List<Workspace.Point> points, Viewport.LineStyle style) {
+    private Mark mark(
+        Class<?> kind, List<Workspace.Point> points, Viewport.@Nullable LineStyle style) {
       var footprint =
           points.stream()
               .map(this::project)
@@ -174,7 +179,7 @@ record SolveSliceChanges(List<CutRange> layers, List<CutRange> sections) {
     return Math.clamp((long) value, Integer.MIN_VALUE, Integer.MAX_VALUE + 1L);
   }
 
-  Integer nearest(Mode mode, int at) {
+  @Nullable Integer nearest(Mode mode, int at) {
     var ranges = mode == Mode.PLAN ? layers : sections;
     int low = 0, high = ranges.size();
     while (low < high) {

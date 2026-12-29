@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import java.util.List;
 import org.assemblyengine.studio.serve.DesignCellsFile;
+import org.jspecify.annotations.Nullable;
 
 /// A run of design cells as the plan and elevation modes draw it: cells `x` through `x + length -
 /// 1` at one `y` and `z`.
@@ -13,7 +14,7 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 /// @param block the block id the cells get, or null for cells that are kept as found and for a
 ///   conflict, which has no content
 public record CellRun(
-    int x, int y, int z, int length, Kind kind, List<String> elements, String block) {
+    int x, int y, int z, int length, Kind kind, List<String> elements, @Nullable String block) {
   /// What a run does to its cells, which is how it is styled.
   public enum Kind {
     /// The element places blocks.

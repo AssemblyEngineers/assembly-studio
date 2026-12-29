@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.lwjgl.opengl.GL15C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
@@ -49,7 +50,7 @@ final class NativeResources {
   }
 
   /// Set by a test, and null in the app.
-  static volatile Watcher watcher;
+  static volatile @Nullable Watcher watcher;
 
   private record Held(Kind kind, long handle) {}
 

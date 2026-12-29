@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /// Supplies the atlas and meshes for the tiles in view.
 ///
@@ -8,7 +9,7 @@ import java.util.List;
 /// snapshots such as [#meshes()] and status such as [#designCells()] while updates are in progress.
 public interface SceneSource {
   /// The texture atlas, or null while there is none.
-  TextureAtlas atlas();
+  @Nullable TextureAtlas atlas();
 
   /// Returns the published world mesh snapshot without blocking or building meshes. A caller can
   /// capture the list reference on the event thread and sample its geometry on a worker.
@@ -27,7 +28,7 @@ public interface SceneSource {
 
   /// Builds cells as blocks with the textures of [#atlas], or null while there are none. The object
   /// changes when the textures do, and meshes made with the one before no longer match them.
-  default BlockMeshes blocks() {
+  default @Nullable BlockMeshes blocks() {
     return null;
   }
 

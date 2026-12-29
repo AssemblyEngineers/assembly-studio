@@ -11,6 +11,7 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.view3d.SceneProjection.Sight;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the selection's extents and decides what can be seen. The pane applies framing only in
 /// response to its existing commands and keeps ownership of every camera move.
@@ -21,7 +22,7 @@ final class ViewSelection {
       boolean comparing,
       boolean editing,
       boolean plan,
-      CutRegion cut) {
+      @Nullable CutRegion cut) {
     private boolean selectionSuppressed() {
       return closed || comparing || editing || plan;
     }
@@ -33,14 +34,19 @@ final class ViewSelection {
   }
 
   record SliceFrame(
-      Extent bounds,
-      Extent context,
+      @Nullable Extent bounds,
+      @Nullable Extent context,
       boolean footprint,
       boolean outline,
       OutlineSelection geometry) {}
 
-  record Visibility(String name, Sight sight, String hidden, boolean newElement, boolean canShow) {
-    String footerName() {
+  record Visibility(
+      @Nullable String name,
+      Sight sight,
+      @Nullable String hidden,
+      boolean newElement,
+      boolean canShow) {
+    @Nullable String footerName() {
       return hidden != null || (sight.outOfView() && !newElement) ? name : null;
     }
 
@@ -53,13 +59,13 @@ final class ViewSelection {
 
   private final OutlineLayer outlines;
   private final UnseenElements unseen = new UnseenElements();
-  private String elementName;
-  private Path elementFile;
-  private Extent elementBounds;
-  private Extent checkedCells;
-  private ElementShapes shapes;
-  private ElementShapes.Shape shape;
-  private Extent site;
+  @Nullable private String elementName;
+  @Nullable private Path elementFile;
+  @Nullable private Extent elementBounds;
+  @Nullable private Extent checkedCells;
+  @Nullable private ElementShapes shapes;
+  private ElementShapes.@Nullable Shape shape;
+  @Nullable private Extent site;
   private boolean designLayerShown = true;
 
   ViewSelection(OutlineLayer outlines) {
@@ -70,7 +76,7 @@ final class ViewSelection {
     shapes = model;
   }
 
-  boolean shapeChanged(ElementShapes.Shape next) {
+  boolean shapeChanged(ElementShapes.@Nullable Shape next) {
     boolean changed =
         !Objects.equals(shape == null ? null : shape.id(), next == null ? null : next.id());
     shape = next;
@@ -81,7 +87,7 @@ final class ViewSelection {
     return shape != null;
   }
 
-  void select(String element, Path file, LanguageServer.Box bounds) {
+  void select(@Nullable String element, @Nullable Path file, LanguageServer.@Nullable Box bounds) {
     elementName = element;
     elementFile = file;
     elementBounds = extent(bounds);
@@ -101,13 +107,13 @@ final class ViewSelection {
     if (matching.size() == 1) checkedCells = extent(matching.getFirst().box());
   }
 
-  private static Extent extent(LanguageServer.Box box) {
+  private static @Nullable Extent extent(LanguageServer.@Nullable Box box) {
     return box == null
         ? null
         : new Extent(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
   }
 
-  Extent terrainFootprint(Situation situation) {
+  @Nullable Extent terrainFootprint(Situation situation) {
     if (!situation.showsScene()
         || situation.selectionSuppressed()
         || !designLayerShown
@@ -116,20 +122,20 @@ final class ViewSelection {
     return SlicePane.union(checkedCells, outlines.selection().bounds());
   }
 
-  String elementName() {
+  @Nullable String elementName() {
     return elementName;
   }
 
-  Extent reportedBounds() {
+  @Nullable Extent reportedBounds() {
     return elementBounds;
   }
 
-  Extent bounds() {
+  @Nullable Extent bounds() {
     var geometry = outlines.selection();
     return geometry.bounds() != null || geometry.horizontal() ? geometry.bounds() : elementBounds;
   }
 
-  String name() {
+  @Nullable String name() {
     return shape != null ? shape.name() : elementName;
   }
 
@@ -150,7 +156,7 @@ final class ViewSelection {
         bounds, frame, shape != null && shape.footprint(), geometry.bounds() != null, geometry);
   }
 
-  Extent withLevels(Extent bounds) {
+  @Nullable Extent withLevels(@Nullable Extent bounds) {
     if (bounds == null || shape == null || shapes == null || outlines.selection().horizontal())
       return bounds;
     int low = bounds.minY(), high = bounds.maxY();
@@ -187,7 +193,7 @@ final class ViewSelection {
     return (int) Math.min(Integer.MAX_VALUE, value + margin);
   }
 
-  void siteBounds(Span bounds) {
+  void siteBounds(@Nullable Span bounds) {
     site =
         bounds == null
             ? null
@@ -231,7 +237,8 @@ final class ViewSelection {
     return switch (situation.mode()) {
       case SCENE -> {
         if (obstruction(situation) != null) yield Sight.IN;
-        yield sceneSight.apply(bounds());
+        // An outline without saved ground is unavailable outside the plan.
+        yield sceneSight.apply(Objects.requireNonNull(bounds()));
       }
       case PLAN, ELEVATION -> sliceAway.getAsBoolean() ? Sight.OUT : Sight.IN;
       default -> Sight.IN;
@@ -259,7 +266,7 @@ final class ViewSelection {
         && outlines.hasUnplacedOutlinesOnly();
   }
 
-  View3dPane.Shown shown(ViewMode mode, boolean comparing) {
+  View3dPane.@Nullable Shown shown(ViewMode mode, boolean comparing) {
     var bounds = bounds();
     if (bounds == null || mode != ViewMode.SCENE || comparing) return null;
     // The builder knows the element by its name. A shape's label may only say Box.
@@ -275,7 +282,7 @@ final class ViewSelection {
         bounds.maxZ());
   }
 
-  SelectionObstruction obstruction(Situation situation) {
+  @Nullable SelectionObstruction obstruction(Situation situation) {
     if (situation.selectionSuppressed() || framingUnavailable(situation) != null) return null;
     var selection = shown(situation.mode(), situation.comparing());
     if (selection == null || name() == null) return null;
@@ -287,7 +294,7 @@ final class ViewSelection {
   /// Why a selected element has no place to show, or null when it has one or nothing is selected.
   /// Each answer says what Studio knows: an engine that is off or still checking cannot say where
   /// the element is, and a ready engine that reports no cells or outline means there are none.
-  String absence(Situation situation, DesignState.Engine engine) {
+  @Nullable String absence(Situation situation, DesignState.Engine engine) {
     if (situation.selectionSuppressed() || situation.mode() == ViewMode.RENDER) return null;
     if (elementName == null || elementBounds != null || unseen.bounds(elementName) != null)
       return null;
@@ -304,7 +311,7 @@ final class ViewSelection {
     };
   }
 
-  String framingUnavailable(Situation situation) {
+  @Nullable String framingUnavailable(Situation situation) {
     var path = pathUnavailable(situation);
     if (path != null) return path;
     return situation.showsScene()
@@ -315,7 +322,7 @@ final class ViewSelection {
         : null;
   }
 
-  String pathUnavailable(Situation situation) {
+  @Nullable String pathUnavailable(Situation situation) {
     if (situation.selectionSuppressed()
         || situation.mode() == ViewMode.RENDER
         || !outlines.selection().horizontal()) return null;
@@ -331,7 +338,7 @@ final class ViewSelection {
     return true;
   }
 
-  Extent takeNewElementsFrame() {
+  @Nullable Extent takeNewElementsFrame() {
     Extent all = null;
     for (var name : unseen.takeNotice()) {
       var box = unseen.bounds(name);

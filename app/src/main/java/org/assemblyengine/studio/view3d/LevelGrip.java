@@ -8,21 +8,23 @@ import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Function;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.shapes.ElementShapes.Level;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// The level's label is a grip even in Top, where no vertical geometry is projected.
 final class LevelGrip {
   @FunctionalInterface
   interface Projection {
-    double[] pixel(double x, double y, double z);
+    double @Nullable [] pixel(double x, double y, double z);
   }
 
   record Footprint(double west, double east, double north, double south) {
-    static Footprint of(MemberValue.Geometry value) {
+    static @Nullable Footprint of(MemberValue.Geometry value) {
       return switch (value) {
         case MemberValue.BoxValue box -> {
           var min = box.span().min();
@@ -33,7 +35,7 @@ final class LevelGrip {
       };
     }
 
-    private static Footprint aroundPoints(List<Point> points) {
+    private static @Nullable Footprint aroundPoints(List<Point> points) {
       long west = Long.MAX_VALUE, east = Long.MIN_VALUE;
       long north = Long.MAX_VALUE, south = Long.MIN_VALUE;
       for (var point : points) {
@@ -54,9 +56,9 @@ final class LevelGrip {
       double x,
       double y,
       Rectangle label,
-      Path2D plane,
-      Line2D line,
-      Path2D bracket,
+      @Nullable Path2D plane,
+      @Nullable Line2D line,
+      @Nullable Path2D bracket,
       List<Line2D.Double> bracketHits,
       List<RangeLabel> rangeLabels) {
     boolean hit(int px, int py) {
@@ -78,7 +80,7 @@ final class LevelGrip {
 
   LevelGrip(Level level) {
     this.level = level;
-    set(level.value().orElseThrow());
+    take(level.value().orElseThrow());
   }
 
   MemberValue value() {
@@ -86,7 +88,10 @@ final class LevelGrip {
   }
 
   void set(MemberValue next) {
-    if (next.equals(value)) return;
+    if (!next.equals(value)) take(next);
+  }
+
+  private void take(MemberValue next) {
     value = next;
     y = Level.height(next);
     label = level.name() + " " + next.toJson();
@@ -98,8 +103,8 @@ final class LevelGrip {
     };
   }
 
-  Mark mark(
-      Footprint area,
+  @Nullable Mark mark(
+      @Nullable Footprint area,
       ViewMode mode,
       Projection project,
       FontMetrics metrics,
@@ -109,9 +114,9 @@ final class LevelGrip {
     return mark(area, null, mode, project, metrics, clip, stack, obstructed);
   }
 
-  Mark mark(
-      Footprint area,
-      Range range,
+  @Nullable Mark mark(
+      @Nullable Footprint area,
+      @Nullable Range range,
       ViewMode mode,
       Projection project,
       FontMetrics metrics,
@@ -140,10 +145,13 @@ final class LevelGrip {
   private static Line2D projectLine(Footprint area, double[] world, Projection project) {
     var from = project.pixel(area.west, world[1], world[2]);
     var to = project.pixel(area.east, world[1], world[2]);
-    return new Line2D.Double(from[0], from[1], to[0], to[1]);
+    // An elevation is drawn on the slice view, which places every point.
+    var start = Objects.requireNonNull(from);
+    var end = Objects.requireNonNull(to);
+    return new Line2D.Double(start[0], start[1], end[0], end[1]);
   }
 
-  private static Path2D projectPlane(Footprint area, double height, Projection project) {
+  private static @Nullable Path2D projectPlane(Footprint area, double height, Projection project) {
     var a = project.pixel(area.west, height, area.north);
     var b = project.pixel(area.east, height, area.north);
     var c = project.pixel(area.east, height, area.south);
@@ -158,19 +166,26 @@ final class LevelGrip {
     return plane;
   }
 
-  private record ReachBracket(Path2D path, List<Line2D.Double> hits, List<RangeLabel> labels) {
+  private record ReachBracket(
+      @Nullable Path2D path, List<Line2D.Double> hits, List<RangeLabel> labels) {
     private static final ReachBracket EMPTY = new ReachBracket(null, List.of(), List.of());
 
     void addSegment(double x1, double y1, double x2, double y2) {
       // Each drawn segment must also be hittable, including the end ticks.
-      path.moveTo(x1, y1);
-      path.lineTo(x2, y2);
+      // Only the empty bracket has no path, and nothing is added to it.
+      var drawn = Objects.requireNonNull(path);
+      drawn.moveTo(x1, y1);
+      drawn.lineTo(x2, y2);
       hits.add(new Line2D.Double(x1, y1, x2, y2));
     }
   }
 
   private static ReachBracket projectBracket(
-      Range range, double[] world, Projection project, GripLabels layout, Rectangle caption) {
+      @Nullable Range range,
+      double[] world,
+      Projection project,
+      GripLabels layout,
+      Rectangle caption) {
     if (range == null || range.max() <= range.min()) return ReachBracket.EMPTY;
     var high = project.pixel(world[0], range.max(), world[2]);
     var low = project.pixel(world[0], range.min(), world[2]);
@@ -219,7 +234,7 @@ final class LevelGrip {
       return metrics.getHeight() + 2 * pad;
     }
 
-    Rectangle caption(String text, int x, int y, int stack) {
+    @Nullable Rectangle caption(String text, int x, int y, int stack) {
       int width = Math.min(clip.width, width(text));
       int height = metrics.getHeight() + pad;
       if (clip.height < height) return null;

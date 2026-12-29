@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// What the preview sees through now: the answer of [SeeThroughState], with the cells of the
 /// element it names as boxes. Call on the event thread.
@@ -34,7 +35,7 @@ final class SeeThroughControl implements SeeThroughState.Design {
 
   private final SeeThroughState state = new SeeThroughState();
   private final Map<String, List<LanguageServer.Run>> answered = new HashMap<>();
-  private LanguageServer server;
+  private @Nullable LanguageServer server;
   private List<LanguageServer.Run> runs = List.of();
   private List<LanguageServer.Box> boxes = List.of();
   private Showing showing = Showing.OFF;
@@ -64,9 +65,9 @@ final class SeeThroughControl implements SeeThroughState.Design {
   }
 
   // Only an element with cells of its own is shown, so its last answer is here.
-  private List<LanguageServer.Box> boxesOf(String element) {
+  private List<LanguageServer.Box> boxesOf(@Nullable String element) {
     if (element == null) return List.of();
-    var next = answered.get(element);
+    var next = Objects.requireNonNull(answered.get(element));
     if (!next.equals(runs)) {
       runs = next;
       boxes = ElementBoxes.of(next);
@@ -88,7 +89,10 @@ final class SeeThroughControl implements SeeThroughState.Design {
   private Cells cellsOf(String element) {
     if (declared(element).allMatch(found -> found.box() == null)) return Cells.NONE;
     // Starts the read when the server holds no cells, and never waits for it.
-    server.elementCells(element).ifPresent(cells -> answered.put(element, cells.runs()));
+    // Without a server nothing is declared, so the line above has returned.
+    Objects.requireNonNull(server)
+        .elementCells(element)
+        .ifPresent(cells -> answered.put(element, cells.runs()));
     var last = answered.get(element);
     if (last == null) return Cells.UNREAD;
     return last.stream().anyMatch(run -> run.takenBy() == null) ? Cells.OWN : Cells.NONE;

@@ -4,6 +4,7 @@ import java.util.Objects;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.WorkspaceClient.ElementTarget;
 import org.assemblyengine.studio.serve.WorkspaceClient.Members;
+import org.jspecify.annotations.Nullable;
 
 /// The declaration and value a grip edit expects to see on its next inspection.
 record GripInspection(ElementTarget target, Members origin, TypedHandles.Change change) {
@@ -14,7 +15,7 @@ record GripInspection(ElementTarget target, Members origin, TypedHandles.Change 
     UNRELATED
   }
 
-  Match compare(ElementTarget nextTarget, Members next) {
+  Match compare(@Nullable ElementTarget nextTarget, @Nullable Members next) {
     if (next == null) return Match.WITHDRAWN;
     if (!target.equals(nextTarget)
         || !origin.element().equals(next.element())
@@ -32,7 +33,8 @@ record GripInspection(ElementTarget target, Members origin, TypedHandles.Change 
     var file = target.path();
     if (!before.keySet().equals(after.keySet())
         || !before.containsKey(file)
-        || after.get(file) <= before.get(file)) return false;
+        // The key sets are equal and hold the file.
+        || Objects.requireNonNull(after.get(file)) <= before.get(file)) return false;
     return before.entrySet().stream()
         .allMatch(entry ->
             entry.getKey().equals(file) || entry.getValue().equals(after.get(entry.getKey())));

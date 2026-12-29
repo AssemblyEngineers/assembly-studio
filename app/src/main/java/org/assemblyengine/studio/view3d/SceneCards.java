@@ -12,6 +12,7 @@ import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// What stands in for the 3D scene when there is no frame to show: the empty card, the slow engine
 /// link, the opening and the card that says the site is out of view.
@@ -116,7 +117,7 @@ final class SceneCards {
 
   /// Offers `label` on the empty card, which runs `callback`. The action id is for tests, the
   /// loading notice and the command the button stands for.
-  void emptyAction(String label, String actionId, Runnable callback) {
+  void emptyAction(String label, @Nullable String actionId, Runnable callback) {
     emptyCallback = callback;
     emptyAction.setText(label);
     emptyAction.getAccessibleContext().setAccessibleName(label);
@@ -163,7 +164,7 @@ final class SceneCards {
   /// footer's loading notice takes both actions while it shows the world's progress.
   ///
   /// @param caption the opening's caption, or null to leave it while the opening is hidden
-  void syncOpening(String caption, boolean canStop, boolean footerHasProgress) {
+  void syncOpening(@Nullable String caption, boolean canStop, boolean footerHasProgress) {
     if (caption != null) openingText.setText(caption);
     openingStop.setVisible(canStop && !footerHasProgress);
     if (offersOpeningRetry()) emptyAction.setVisible(!footerHasProgress);

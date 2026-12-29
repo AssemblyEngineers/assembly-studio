@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
+import org.jspecify.annotations.Nullable;
 
 /// The cells a plan changes, to find one by its place and to go through them in groups.
 ///
@@ -34,7 +35,7 @@ public final class PlanChangeIndex {
   private final List<Group> groups;
   // The pane asks about each of its rows, and there can be a group for every cell.
   private final Set<String> elements = new HashSet<>();
-  private final SliceSource.Extent extent;
+  private final SliceSource.@Nullable Extent extent;
 
   private PlanChangeIndex(List<Change> cells) {
     this.cells = cells;
@@ -59,12 +60,12 @@ public final class PlanChangeIndex {
   }
 
   /// The box the changed cells fill, or null when there are none.
-  public SliceSource.Extent extent() {
+  public SliceSource.@Nullable Extent extent() {
     return extent;
   }
 
   /// The change at a cell, or null when the plan leaves it alone.
-  Change at(long x, long y, long z) {
+  @Nullable Change at(long x, long y, long z) {
     int found = from(x, y, z);
     return found < cells.size() && holds(found, x, y, z) ? cells.get(found) : null;
   }
@@ -92,7 +93,7 @@ public final class PlanChangeIndex {
 
   /// The first changed cell a ray enters that `drawn` accepts, or null. Every cell counts as whole,
   /// as the design's cells do, whatever its block's model fills.
-  Hit first(Ray ray, Predicate<Change> drawn) {
+  @Nullable Hit first(Ray ray, Predicate<Change> drawn) {
     if (extent == null) return null;
     var span =
         ray.crossing(
@@ -159,7 +160,7 @@ public final class PlanChangeIndex {
       totals.merge(name(group), group.cells(), Integer::sum);
     }
     found.sort(
-        Comparator.comparingInt((Group group) -> -totals.get(name(group)))
+        Comparator.comparingInt((Group group) -> -Objects.requireNonNull(totals.get(name(group))))
             .thenComparing(PlanChangeIndex::name)
             .thenComparingInt(group -> -group.cells()));
     return List.copyOf(found);

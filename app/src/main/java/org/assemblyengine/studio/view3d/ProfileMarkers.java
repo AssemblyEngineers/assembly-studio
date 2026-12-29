@@ -11,6 +11,7 @@ import java.util.List;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.ProfileSource.MarkerState;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// The vertical marks of the profile chart. Each state has its own head, and a skipped mark has a
 /// dashed stem, so the states are told apart without color.
@@ -36,7 +37,7 @@ final class ProfileMarkers {
       int x,
       int y,
       Rectangle reach,
-      Rectangle label) {
+      @Nullable Rectangle label) {
     boolean contains(int px, int py) {
       return reach.contains(px, py) || label != null && label.contains(px, py);
     }

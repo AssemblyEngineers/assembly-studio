@@ -5,6 +5,7 @@ import java.nio.ByteOrder;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import org.assemblyengine.studio.serve.SceneTile;
+import org.jspecify.annotations.Nullable;
 
 /// Packs [SceneTile] geometry into the [VertexLayout] used by [TileMesh].
 ///
@@ -69,7 +70,7 @@ final class MeshBuilder {
     var quads = tile.quads();
     int[] slots = atlas.slots(tile.textures());
     boolean skin = form == Form.SKIN;
-    boolean[] keep = null;
+    boolean @Nullable [] keep = null;
     Added added = Added.NONE;
     if (skin) {
       var skinned = skinQuads(quads, tile.tx(), tile.tz(), slots, atlas);
@@ -91,7 +92,7 @@ final class MeshBuilder {
     return writer.finish(key, tile, opaque);
   }
 
-  private static int selectedCount(SceneTile.Quads quads, boolean[] keep, Added added) {
+  private static int selectedCount(SceneTile.Quads quads, boolean @Nullable [] keep, Added added) {
     if (keep == null) return quads.count() + added.count();
     int capacity = added.count();
     for (boolean one : keep) if (one) capacity++;
@@ -124,7 +125,7 @@ final class MeshBuilder {
               .order(ByteOrder.LITTLE_ENDIAN);
     }
 
-    void writeTileQuads(boolean[] keep, boolean translucent) {
+    void writeTileQuads(boolean @Nullable [] keep, boolean translucent) {
       for (int q = 0; q < quads.count(); q++) {
         if ((quads.translucent(q) != 0) != translucent || (keep != null && !keep[q])) continue;
         if (!corners(quads, q, originX, originZ, x, y, z)) {
@@ -253,7 +254,7 @@ final class MeshBuilder {
   ///
   /// @param keep the tile's quads that are tops
   /// @param walls the walls that close the steps between them
-  private record Skin(boolean[] keep, Added walls) {}
+  private record Skin(boolean @Nullable [] keep, Added walls) {}
 
   /// The tint of a floor, which nothing reads: the renderer draws a quad marked with
   /// [VertexLayout#FLAG_BACKSTOP] in the theme's own dark color.

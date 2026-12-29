@@ -12,6 +12,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// The one thread that touches OpenGL for a 3D view.
 ///
@@ -48,7 +49,7 @@ final class RenderThread implements AutoCloseable {
   ///   with the frame's, so give the same list while the cells stay the same
   record Params(
       Camera camera,
-      CutRegion cut,
+      @Nullable CutRegion cut,
       int width,
       int height,
       float scale,
@@ -64,7 +65,7 @@ final class RenderThread implements AutoCloseable {
       List<LanguageServer.Box> element) {
     Params(
         Camera camera,
-        CutRegion cut,
+        @Nullable CutRegion cut,
         int width,
         int height,
         float scale,
@@ -95,7 +96,7 @@ final class RenderThread implements AutoCloseable {
 
     Params(
         Camera camera,
-        CutRegion cut,
+        @Nullable CutRegion cut,
         int width,
         int height,
         float scale,
@@ -138,7 +139,8 @@ final class RenderThread implements AutoCloseable {
       return seeThrough > 0 || !element.isEmpty();
     }
 
-    boolean matchesViewport(int pixelsWide, int pixelsHigh, float pixelScale, CutRegion cutRegion) {
+    boolean matchesViewport(
+        int pixelsWide, int pixelsHigh, float pixelScale, @Nullable CutRegion cutRegion) {
       return width == Math.max(MIN_SIZE, pixelsWide)
           && height == Math.max(MIN_SIZE, pixelsHigh)
           && scale == pixelScale
@@ -213,12 +215,12 @@ final class RenderThread implements AutoCloseable {
 
   /// One frame's pixels, recycled through the thread so a moving camera allocates nothing.
   static final class Frame {
-    private BufferedImage image;
+    private @Nullable BufferedImage image;
     private boolean empty;
-    private Params params;
+    private @Nullable Params params;
 
     /// The rendered pixels, valid until the frame is returned.
-    BufferedImage image() {
+    @Nullable BufferedImage image() {
       return image;
     }
 
@@ -228,7 +230,8 @@ final class RenderThread implements AutoCloseable {
     }
 
     Params params() {
-      return params;
+      // Only a frame that the render thread has filled is asked what drew it.
+      return Objects.requireNonNull(params);
     }
   }
 
@@ -237,14 +240,14 @@ final class RenderThread implements AutoCloseable {
   private static final int MIN_SIZE = 16;
 
   private final SceneSource source;
-  private volatile Sink sink;
+  private volatile @Nullable Sink sink;
   private final CompletableFuture<Void> stopped = new CompletableFuture<>();
-  private final FrameLog frameLog;
+  private final @Nullable FrameLog frameLog;
   private final Thread thread;
   private final ArrayBlockingQueue<Frame> free = new ArrayBlockingQueue<>(3);
   private final Object lock = new Object();
   private volatile Params params;
-  private volatile Timing timing;
+  private volatile @Nullable Timing timing;
   private long drawNanos;
   private long readNanos;
   // How long an idle thread waits before it asks again whether the GPU has finished a frame.
@@ -282,7 +285,7 @@ final class RenderThread implements AutoCloseable {
   }
 
   /// Reports the time of each frame from now on to `next`, or to none for null.
-  void timing(Timing next) {
+  void timing(@Nullable Timing next) {
     timing = next;
   }
 
@@ -406,7 +409,7 @@ final class RenderThread implements AutoCloseable {
     SYNC_AND_DRAW
   }
 
-  private record Turn(Work work, Params draw) {
+  private record Turn(Work work, @Nullable Params draw) {
     private static final Turn STOP = new Turn(Work.STOP, null);
     private static final Turn READBACK = new Turn(Work.READBACK, null);
   }
@@ -454,7 +457,9 @@ final class RenderThread implements AutoCloseable {
     scene.stats.reset();
     boolean more = turn.work() == Work.SYNC_AND_DRAW && sync(scene);
     long synced = System.nanoTime();
-    var drawn = more ? turn.draw().withSceneRevision(INCOMPLETE_SCENE) : turn.draw();
+    // Only a turn that draws comes here, and it has what to draw.
+    var next = Objects.requireNonNull(turn.draw());
+    var drawn = more ? next.withSceneRevision(INCOMPLETE_SCENE) : next;
     draw(scene, frameBuffer, drawn, started);
     turns++;
     // Draw between upload batches so a camera change never waits for every tile.
@@ -503,7 +508,10 @@ final class RenderThread implements AutoCloseable {
   }
 
   private static void releaseGraphics(
-      FrameBuffer frameBuffer, GlScene scene, NativeResources.Start start, GlContext context) {
+      @Nullable FrameBuffer frameBuffer,
+      @Nullable GlScene scene,
+      NativeResources.Start start,
+      @Nullable GlContext context) {
     // Even when deletion fails, release the remaining objects before closing their context.
     try {
       if (frameBuffer != null) frameBuffer.release();

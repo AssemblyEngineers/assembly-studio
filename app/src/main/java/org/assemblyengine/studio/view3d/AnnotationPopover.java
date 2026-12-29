@@ -36,6 +36,7 @@ import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Non-modal inline card anchored to a point or box annotation on the canvas.
 ///
@@ -129,8 +130,8 @@ final class AnnotationPopover extends StudioPanel {
           Buttons.Height.COMPACT);
   private final JButton removeButton = Buttons.quiet("Remove", Buttons.Height.COMPACT);
 
-  private Annotation editing;
-  private Annotation inspecting;
+  @Nullable private Annotation editing;
+  @Nullable private Annotation inspecting;
   private boolean boxMode;
   private boolean hasSpatial = true;
   private boolean keepTarget;
@@ -480,7 +481,7 @@ final class AnnotationPopover extends StudioPanel {
     SwingUtilities.invokeLater(noteArea::requestFocusInWindow);
   }
 
-  private void setCoordinates(Annotation.Position at, Annotation.Box box) {
+  private void setCoordinates(Annotation.@Nullable Position at, Annotation.@Nullable Box box) {
     updatingFields = true;
     try {
       if (box != null) {
@@ -584,7 +585,7 @@ final class AnnotationPopover extends StudioPanel {
         (result, failure) -> SwingUtilities.invokeLater(() -> saveFinished(failure)));
   }
 
-  private void saveFinished(Throwable failure) {
+  private void saveFinished(@Nullable Throwable failure) {
     saving = false;
     if (!isVisible()) return;
     if (failure == null) {
@@ -600,7 +601,7 @@ final class AnnotationPopover extends StudioPanel {
     notifyResized();
   }
 
-  private Annotation.Position validatePoint(
+  private Annotation.@Nullable Position validatePoint(
       String prefix, JTextField fx, JTextField fy, JTextField fz) {
     Integer x = parseIntField(prefix + " X", fx);
     if (x == null) return null;
@@ -611,7 +612,7 @@ final class AnnotationPopover extends StudioPanel {
     return new Annotation.Position(x, y, z);
   }
 
-  private Annotation.Box validateBox() {
+  private Annotation.@Nullable Box validateBox() {
     var min = validatePoint("Min", minX, minY, minZ);
     if (min == null) return null;
     var max = validatePoint("Max", maxX, maxY, maxZ);
@@ -627,7 +628,7 @@ final class AnnotationPopover extends StudioPanel {
     return new Annotation.Box(min, max);
   }
 
-  private Integer parseIntField(String label, JTextField field) {
+  private @Nullable Integer parseIntField(String label, JTextField field) {
     var text = field.getText().strip();
     try {
       return Integer.parseInt(text);
@@ -641,7 +642,8 @@ final class AnnotationPopover extends StudioPanel {
     }
   }
 
-  private Annotation.Position parsePointSilent(JTextField fx, JTextField fy, JTextField fz) {
+  private Annotation.@Nullable Position parsePointSilent(
+      JTextField fx, JTextField fy, JTextField fz) {
     try {
       return new Annotation.Position(
           Integer.parseInt(fx.getText().strip()),
@@ -652,7 +654,7 @@ final class AnnotationPopover extends StudioPanel {
     }
   }
 
-  private Annotation.Box parseBoxSilent() {
+  private Annotation.@Nullable Box parseBoxSilent() {
     var min = parsePointSilent(minX, minY, minZ);
     var max = parsePointSilent(maxX, maxY, maxZ);
     if (min == null || max == null) return null;

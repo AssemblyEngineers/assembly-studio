@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import javax.swing.Timer;
 import org.assemblyengine.studio.theme.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// The short lines the 3D view's readout carries after its numbers, and the order each mode says
 /// them in.
@@ -17,7 +18,7 @@ final class ReadoutNotes {
 
   private final Timer leadTime;
   private String notice = "";
-  private String leading;
+  private @Nullable String leading;
   // What the design layer says (stale, missing, hidden layers) and what the last pick found.
   private String design = "";
   private String pick = "";
@@ -44,7 +45,7 @@ final class ReadoutNotes {
   }
 
   /// Replaces the notice, or clears it for null, and returns whether that ended a lead.
-  boolean notice(String text) {
+  boolean notice(@Nullable String text) {
     boolean led = leads();
     notice = text == null ? "" : text;
     return led && !leads();
@@ -61,15 +62,15 @@ final class ReadoutNotes {
     return leading != null && leading.equals(notice) && leadTime.isRunning();
   }
 
-  void design(String text) {
+  void design(@Nullable String text) {
     design = text == null ? "" : text;
   }
 
-  void pick(String text) {
+  void pick(@Nullable String text) {
     pick = text == null ? "" : text;
   }
 
-  void layer(String text) {
+  void layer(@Nullable String text) {
     layer = text == null ? "" : text;
   }
 
@@ -91,7 +92,7 @@ final class ReadoutNotes {
   ///
   /// @param planCell the selected planned cell's description, or null
   /// @param coordinates the slice's coordinates under the pointer, or empty
-  String[] slice(String guidance, String planCell, String coordinates, String pointed) {
+  String[] slice(String guidance, @Nullable String planCell, String coordinates, String pointed) {
     return led(
         new String[] {
           guidance,

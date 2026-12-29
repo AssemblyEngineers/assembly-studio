@@ -11,12 +11,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.SceneTile;
+import org.jspecify.annotations.Nullable;
 
 /// The faces of block states, read from the block state and model files of an asset archive.
 ///
@@ -104,7 +106,9 @@ final class BlockModels {
     fresh.removeAll(known.keySet());
     if (!fresh.isEmpty()) read(fresh, atlas);
     var found = new HashMap<State, Drawing>();
-    for (var state : states) known.get(state).ifPresent(drawing -> found.put(state, drawing));
+    // Reading put every state, with a drawing or without one.
+    for (var state : states)
+      Objects.requireNonNull(known.get(state)).ifPresent(drawing -> found.put(state, drawing));
     return found;
   }
 
@@ -147,7 +151,8 @@ final class BlockModels {
       for (var choice : BlockStateFile.choose(file, state.properties())) {
         var model = files.model(choice.model());
         if (model == null) return List.of();
-        for (var item : model.elements()) addFaces(faces, files, model, Json.object(item), choice);
+        for (var item : model.elements())
+          addFaces(faces, files, model, Json.object(Objects.requireNonNull(item)), choice);
       }
       return faces;
     } catch (IOException | RuntimeException unlike) {
@@ -160,14 +165,14 @@ final class BlockModels {
       List<BlockFace> into,
       Files files,
       Model model,
-      Map<String, Object> element,
+      Map<String, @Nullable Object> element,
       BlockStateFile.Choice choice)
       throws IOException {
-    var faces = Json.object(element.get("faces"));
+    var faces = Json.object(Objects.requireNonNull(element.get("faces")));
     for (var side : BlockSide.values()) {
       if (!(faces.get(side.name().toLowerCase(Locale.ROOT)) instanceof Map<?, ?> found)) continue;
       var face = Json.object(found);
-      var texture = model.texture((String) face.get("texture"));
+      var texture = model.texture((String) Objects.requireNonNull(face.get("texture")));
       if (!files.has("textures", texture, ".png"))
         throw new IOException("The archive lacks the texture " + texture);
       into.add(BlockFace.of(side, element, face, texture, choice));
@@ -175,7 +180,7 @@ final class BlockModels {
   }
 
   /// A model's elements and the textures its chain of parents names.
-  private record Model(List<Object> elements, Map<String, Object> textures) {
+  private record Model(List<@Nullable Object> elements, Map<String, @Nullable Object> textures) {
     /// The texture a face names, following `#name` until it is no variable.
     String texture(String reference) throws IOException {
       var current = reference;
@@ -195,13 +200,13 @@ final class BlockModels {
   /// The files of an open archive, each read once.
   private static final class Files {
     private final ZipFile zip;
-    private final Map<String, Object> read = new HashMap<>();
+    private final Map<String, @Nullable Object> read = new HashMap<>();
 
     Files(ZipFile zip) {
       this.zip = zip;
     }
 
-    private ZipEntry entry(String kind, String name, String extension) {
+    private @Nullable ZipEntry entry(String kind, String name, String extension) {
       var located = located(name);
       int colon = located.indexOf(':');
       return zip.getEntry(
@@ -219,7 +224,7 @@ final class BlockModels {
     }
 
     /// The file's value, or null when the archive has none.
-    Object json(String kind, String name) throws IOException {
+    @Nullable Object json(String kind, String name) throws IOException {
       var entry = entry(kind, name, ".json");
       if (entry == null) return null;
       var known = read.get(entry.getName());
@@ -235,9 +240,9 @@ final class BlockModels {
 
     /// The model with the nearest elements and textures up its parents, or null when no model of
     /// the chain has elements.
-    Model model(String name) throws IOException {
-      List<Object> elements = null;
-      var textures = new HashMap<String, Object>();
+    @Nullable Model model(String name) throws IOException {
+      List<@Nullable Object> elements = null;
+      var textures = new HashMap<String, @Nullable Object>();
       var next = name;
       for (int step = 0; next != null && !next.isEmpty() && step < MAX_PARENTS; step++) {
         var file = json("models", next);

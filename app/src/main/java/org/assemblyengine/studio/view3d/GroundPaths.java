@@ -21,6 +21,7 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 import org.assemblyengine.studio.view3d.GroundColumns.Heights;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
+import org.jspecify.annotations.Nullable;
 
 /// Caches resident world planes for outlines, the active drawing and the 3D selection. The event
 /// thread owns demand and published heights. The worker alone reads the sampled meshes' vertices.
@@ -28,13 +29,13 @@ final class GroundPaths implements AutoCloseable {
   private static final int MAX_SELECTION_COLUMNS = 16;
 
   record Column(long x, long z) {
-    static Column center(Shape shape) {
+    static @Nullable Column center(Shape shape) {
       if (!shape.footprint() || !(shape.value() instanceof MemberValue.PositionsValue path))
         return null;
       return center(path.points());
     }
 
-    static Column center(List<Point> points) {
+    static @Nullable Column center(List<Point> points) {
       if (points.isEmpty()) return null;
       long minX = Long.MAX_VALUE, maxX = Long.MIN_VALUE;
       long minZ = Long.MAX_VALUE, maxZ = Long.MIN_VALUE;
@@ -54,7 +55,7 @@ final class GroundPaths implements AutoCloseable {
   }
 
   // Null heights are pending. A completed miss is cached just like a face.
-  private record Sample(Set<TileMesh> meshes, Heights heights) {
+  private record Sample(Set<TileMesh> meshes, @Nullable Heights heights) {
     Sample(Set<TileMesh> meshes) {
       this(meshes, meshes.isEmpty() ? Heights.NONE : null);
     }
@@ -64,7 +65,8 @@ final class GroundPaths implements AutoCloseable {
     }
   }
 
-  private record Work(Map<Column, Sample> samples, TextureAtlas atlas, AtomicBoolean cancelled) {
+  private record Work(
+      Map<Column, Sample> samples, @Nullable TextureAtlas atlas, AtomicBoolean cancelled) {
     boolean obsolete(Map<Column, Sample> current) {
       // Dropping one request must not discard other work from the same batch.
       return samples.entrySet().stream().noneMatch(e -> current.get(e.getKey()) == e.getValue());
@@ -73,18 +75,18 @@ final class GroundPaths implements AutoCloseable {
 
   private final ExecutorService worker;
   private final Map<Shape, Column> centers = new IdentityHashMap<>();
-  private Column draftColumn;
+  private @Nullable Column draftColumn;
   private Set<Column> pathColumns = Set.of();
-  private Extent selection;
+  private @Nullable Extent selection;
   private Set<Column> selectionColumns = Set.of();
   private Map<Column, Sample> columns = Map.of();
-  private SceneSource source;
+  private @Nullable SceneSource source;
   private Runnable changed = () -> {};
   private Runnable selectionChanged = () -> {};
   private List<TileMesh> world = List.of();
   private GroundTileIndex tiles = new GroundTileIndex(world);
-  private Span editingExtent;
-  private Work running;
+  private @Nullable Span editingExtent;
+  private @Nullable Work running;
   private boolean changeQueued;
   private boolean closed;
 
@@ -112,19 +114,19 @@ final class GroundPaths implements AutoCloseable {
     return height(center);
   }
 
-  OptionalLong height(Column column) {
+  OptionalLong height(@Nullable Column column) {
     var sample = column == null ? null : columns.get(column);
     return sample == null ? OptionalLong.empty() : sample.pathHeight();
   }
 
-  void trackSelection(Extent extent) {
+  void trackSelection(@Nullable Extent extent) {
     if (closed || Objects.equals(selection, extent)) return;
     selection = extent;
     selectionColumns = footprint(extent);
     updateDemand(false);
   }
 
-  private static Set<Column> footprint(Extent extent) {
+  private static Set<Column> footprint(@Nullable Extent extent) {
     if (extent == null || extent.maxY() < extent.minY()) return Set.of();
     long width = (long) extent.maxX() - extent.minX() + 1;
     long depth = (long) extent.maxZ() - extent.minZ() + 1;
@@ -141,15 +143,17 @@ final class GroundPaths implements AutoCloseable {
 
   /// Every column must have a surface above the selection and still included by the cutaway.
   /// Equality would count a selected block's own top as terrain over it.
-  boolean selectionBelowTerrain(CutRegion cut) {
+  boolean selectionBelowTerrain(@Nullable CutRegion cut) {
     if (selectionColumns.isEmpty()) return false;
     // The scene can republish the same tiles before its notification reaches the event thread.
     // Reconcile the sample owners before using them, retaining unchanged mesh instances.
     var meshes = residentMeshes();
     if (world != meshes) updateDemand(meshes, false);
-    long top = (long) selection.maxY() + 1;
+    // Only a tracked selection has columns, and every one of them has a sample since demand was
+    // last synced.
+    long top = (long) Objects.requireNonNull(selection).maxY() + 1;
     for (var column : selectionColumns) {
-      var heights = columns.get(column).heights();
+      var heights = Objects.requireNonNull(columns.get(column)).heights();
       if (heights == null || heights.terrain().isEmpty()) return false;
       long surface = heights.terrain().getAsLong();
       if (surface <= top
@@ -160,13 +164,13 @@ final class GroundPaths implements AutoCloseable {
   }
 
   /// Draft demand shares any matching outline sample and expires when the drawing ends.
-  void trackDraft(Column column) {
+  void trackDraft(@Nullable Column column) {
     if (closed || Objects.equals(draftColumn, column)) return;
     draftColumn = column;
     updateDemand(false);
   }
 
-  void track(Stream<Shape> shapes, Span extent) {
+  void track(Stream<Shape> shapes, @Nullable Span extent) {
     if (closed) return;
     var tracked = new IdentityHashMap<Shape, Column>();
     shapes.forEach(shape -> {

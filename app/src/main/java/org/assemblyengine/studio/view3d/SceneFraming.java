@@ -1,10 +1,12 @@
 package org.assemblyengine.studio.view3d;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.Timer;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
+import org.jspecify.annotations.Nullable;
 
 /// Decides when site and design inputs may place the 3D camera. The pane owns the live transform
 /// and applies placements synchronously on the event thread. A builder placement protects that
@@ -15,15 +17,15 @@ import org.assemblyengine.studio.view3d.SliceSource.Extent;
 final class SceneFraming {
   /// The persistent scene area excludes chrome that also has to fit around the reset pose.
   record View(ViewMode mode, SceneProjection projection, int padding) {
-    Camera fitRecorded(Camera recorded, Extent subject) {
+    @Nullable Camera fitRecorded(Camera recorded, @Nullable Extent subject) {
       return mode == ViewMode.SCENE ? projection.frameRecorded(recorded, subject, padding) : null;
     }
 
-    Camera fit(Extent extent) {
+    @Nullable Camera fit(@Nullable Extent extent) {
       return fitFrom(projection.camera(), extent);
     }
 
-    Camera fitFrom(Camera from, Extent extent) {
+    @Nullable Camera fitFrom(Camera from, @Nullable Extent extent) {
       if (mode != ViewMode.SCENE || extent == null) return null;
       return projection.withCamera(from).frameCentered(extent, padding);
     }
@@ -54,17 +56,17 @@ final class SceneFraming {
   // already placed, which protects the live view from a rough suggestion in the meantime.
   // A completed fit always has a designFrame.
   private boolean designFitPending = true;
-  private DesignFrame designFrame;
-  private Double groundHeight;
-  private Extent firstGroundedExtent;
-  private Extent terrainOrCells;
-  private Camera extentFrame;
+  @Nullable private DesignFrame designFrame;
+  @Nullable private Double groundHeight;
+  @Nullable private Extent firstGroundedExtent;
+  @Nullable private Extent terrainOrCells;
+  @Nullable private Camera extentFrame;
   private boolean extentFitted;
-  private Camera heldSuggestion;
+  @Nullable private Camera heldSuggestion;
   private final Timer outlineDeadline;
   // The camera a recorded sample opened with, framed for no window in particular, while no fitted
   // or suggested home has replaced it. Layout and Fit to site fit its subject to the pane.
-  private Camera recorded;
+  @Nullable private Camera recorded;
 
   /// @param outlineDeadlinePassed runs on the event thread when a held first frame has waited for
   ///   outlines as long as it may
@@ -122,7 +124,7 @@ final class SceneFraming {
     return recordHome(suggestion, designFrame == null, false);
   }
 
-  void offerHome(Camera suggestion, Extent ground, Extent authored, View view) {
+  void offerHome(Camera suggestion, @Nullable Extent ground, @Nullable Extent authored, View view) {
     if (ground != null) terrainOrCells = ground;
     var fitted = view.fitFrom(suggestion, ground != null ? ground : designExtent(authored));
     recordHome(fitted == null ? suggestion : fitted, false, false);
@@ -146,8 +148,8 @@ final class SceneFraming {
       Camera suggestion,
       double height,
       boolean outlinesExpected,
-      Extent ground,
-      Extent authored,
+      @Nullable Extent ground,
+      @Nullable Extent authored,
       View view) {
     groundHeight = height;
     if (preferOutlines(authored, view)) {
@@ -187,7 +189,7 @@ final class SceneFraming {
     return outlineDeadline.isRunning();
   }
 
-  void finishWaitingForOutlines(Extent authored, View view) {
+  void finishWaitingForOutlines(@Nullable Extent authored, View view) {
     var suggestion = heldSuggestion;
     cancelWait();
     if (suggestion != null && !readyToDraw() && !preferOutlines(authored, view)) offer(suggestion);
@@ -195,7 +197,7 @@ final class SceneFraming {
 
   /// A stopped opening may still have terrain and a home computed from it before the design
   /// finished checking. Show that scene without waiting for declarations that may never arrive.
-  void openingInterrupted(Extent authored, View view) {
+  void openingInterrupted(@Nullable Extent authored, View view) {
     finishWaitingForOutlines(authored, view);
     if (!readyToDraw() && homeReady && !homeProvisional) offer(home);
   }
@@ -231,12 +233,16 @@ final class SceneFraming {
     recordExtentFrame(fitted == null ? suggestion : fitted, fitted != null);
   }
 
-  void noDesignElements(Extent authored, View view) {
+  void noDesignElements(@Nullable Extent authored, View view) {
     firstElementExpected = true;
     finishWaitingForOutlines(authored, view);
   }
 
-  void outlinesPublished(Extent authored, Extent grounded, boolean declarationsPresent, View view) {
+  void outlinesPublished(
+      @Nullable Extent authored,
+      @Nullable Extent grounded,
+      boolean declarationsPresent,
+      View view) {
     // The outlines are the first box a recorded sample's fit can measure; until now its sphere
     // stood in, which is larger than the subject it holds.
     if (!moved && view.mode() == ViewMode.SCENE) followRecordedHome(authored, view);
@@ -265,7 +271,7 @@ final class SceneFraming {
       firstGroundedExtent = null;
   }
 
-  private boolean preferOutlines(Extent authored, View view) {
+  private boolean preferOutlines(@Nullable Extent authored, View view) {
     var extent = SlicePane.union(authored, firstGroundedExtent);
     if (moved || extent == null) return false;
     designFitPending = true;
@@ -292,11 +298,11 @@ final class SceneFraming {
     return new Camera(x, y, z, from.yaw(), from.pitch(), Math.max(12, span * 2));
   }
 
-  private Extent designExtent(Extent authored) {
+  private @Nullable Extent designExtent(@Nullable Extent authored) {
     return SlicePane.union(authoredWithGround(authored), firstGroundedExtent);
   }
 
-  private Extent authoredWithGround(Extent authored) {
+  private @Nullable Extent authoredWithGround(@Nullable Extent authored) {
     if (authored == null || groundHeight == null) return authored;
     int ground = (int) Math.floor(groundHeight);
     return new Extent(
@@ -308,7 +314,8 @@ final class SceneFraming {
         authored.maxZ());
   }
 
-  Camera fitWithCurrentFootprints(Extent authored, Extent grounded, View view) {
+  @Nullable Camera fitWithCurrentFootprints(
+      @Nullable Extent authored, @Nullable Extent grounded, View view) {
     var extent = SlicePane.union(authoredWithGround(authored), grounded);
     return view.fit(extent == null ? terrainOrCells : extent);
   }
@@ -319,14 +326,14 @@ final class SceneFraming {
   ///
   /// A recorded camera brings no box, so `authored` (the design's outlines) stands for its subject
   /// once they have arrived.
-  void refitRecordedHome(View view, Extent authored) {
+  void refitRecordedHome(View view, @Nullable Extent authored) {
     if (recorded == null) return;
     var fitted = view.fitRecorded(recorded, authored);
     home = fitted != null ? fitted : recorded;
   }
 
   /// Refits a recorded home the pane still shows, or an earlier fit of it, and places the result.
-  private void followRecordedHome(Extent authored, View view) {
+  private void followRecordedHome(@Nullable Extent authored, View view) {
     if (recorded == null || !home.equals(view.projection().camera())) return;
     refitRecordedHome(view, authored);
     if (!home.equals(view.projection().camera())) place.accept(home);
@@ -347,19 +354,21 @@ final class SceneFraming {
       placeDesignFrame(designExtent(authored.get()), view);
   }
 
-  private void placeDesignFrame(Extent extent, View view) {
+  private void placeDesignFrame(@Nullable Extent extent, View view) {
     var fitted = view.fit(extent);
-    if (fitted == null) return;
+    if (fitted == null || extent == null) return;
     designFitPending = false;
     designFrame = new DesignFrame(fitted, extent);
     recordHome(fitted, true, false);
   }
 
   private void refitDesign(Supplier<Extent> authored, View view) {
-    if (designFitPending || !designFrame.pose().equals(view.projection().camera())) return;
+    if (designFitPending) return;
+    var made = Objects.requireNonNull(designFrame);
+    if (!made.pose().equals(view.projection().camera())) return;
     // A changed design does not chase the builder around the site as the pane lays out.
     var extent = designExtent(authored.get());
-    if (designFrame.extent().equals(extent) && !view.fits(extent)) placeDesignFrame(extent, view);
+    if (made.extent().equals(extent) && !view.fits(made.extent())) placeDesignFrame(extent, view);
   }
 
   private void recordExtentFrame(Camera pose, boolean fitted) {
@@ -376,9 +385,11 @@ final class SceneFraming {
     // A rough frame still needs its first fit. An actual fit that still fits the pane never backs
     // away, but it comes nearer once the pane has grown since: a pane that was narrow for a moment
     // while it opened would otherwise leave the site small in the wider pane that follows.
-    var fitted = view.fit(terrainOrCells);
+    var ground = terrainOrCells;
+    if (ground == null) return;
+    var fitted = view.fit(ground);
     if (fitted == null) return;
-    boolean holds = extentFitted && view.fits(terrainOrCells);
+    boolean holds = extentFitted && view.fits(ground);
     if (holds && fitted.distance() >= extentFrame.distance() * NEARER_FIT) return;
     recordExtentFrame(fitted, true);
   }

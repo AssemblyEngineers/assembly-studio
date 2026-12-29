@@ -2,7 +2,9 @@ package org.assemblyengine.studio.view3d;
 
 import java.awt.Rectangle;
 import java.awt.geom.Rectangle2D;
+import java.util.Objects;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
+import org.jspecify.annotations.Nullable;
 
 /// Projects inclusive cell extents into the part of the pane unobstructed by controls. The area
 /// uses full viewport coordinates, so the lens stays centered even when one side is covered.
@@ -91,7 +93,8 @@ record SceneProjection(
       if (project(box, corner, matrix).depth() <= 0) behind++;
     // An extent crossing the camera plane has the builder in or at it.
     if (behind > 0) return behind == 8 ? Sight.OUT : Sight.IN;
-    var projected = screenBounds(box);
+    // No corner is at or behind the camera plane here.
+    var projected = Objects.requireNonNull(screenBounds(box));
     if (!projected.intersects(area)) return Sight.OUT;
     return projected.width < minimumMark && projected.height < minimumMark
         ? Sight.TOO_SMALL
@@ -100,7 +103,7 @@ record SceneProjection(
 
   /// The pane rectangle the box's corners project to, or null when a corner is at or behind the
   /// camera plane, where it has no place on screen.
-  Rectangle2D.Double screenBounds(Extent box) {
+  Rectangle2D.@Nullable Double screenBounds(Extent box) {
     var matrix = camera.viewProjection((double) width / height, walking);
     double left = Double.MAX_VALUE, right = -Double.MAX_VALUE;
     double top = Double.MAX_VALUE, bottom = -Double.MAX_VALUE;
@@ -116,7 +119,7 @@ record SceneProjection(
   }
 
   /// A box already inside the frame is left alone unless the builder asked to see it closer.
-  Camera frameClipped(Extent box, int padding, boolean evenInside) {
+  @Nullable Camera frameClipped(Extent box, int padding, boolean evenInside) {
     if (!hasRoom()) return null;
     var padded = paddedArea(padding);
     if (!evenInside && contains(box, padded)) return null;
@@ -138,7 +141,7 @@ record SceneProjection(
 
   /// A centered fit has to clear the controls on both sides of the projection's center. Beside a
   /// floating palette it fits the clear area's width and is then slid to that area's middle.
-  Camera frameCentered(Extent box, int padding) {
+  @Nullable Camera frameCentered(Extent box, int padding) {
     if (!hasRoom()) return null;
     var padded = paddedArea(padding);
     double x = width / 2.0, y = height / 2.0;
@@ -156,7 +159,7 @@ record SceneProjection(
   /// the box it shows, or null where none is known: then the sphere that `framed` was made to show
   /// by [Camera#framing] stands in for it. Returns null where the recorded camera stands as it was
   /// made: with its subject already inside the padded clear area, or with no room.
-  Camera frameRecorded(Camera framed, Extent subject, int padding) {
+  @Nullable Camera frameRecorded(Camera framed, @Nullable Extent subject, int padding) {
     if (!hasRoom()) return null;
     var box = subject == null ? null : withinSphere(subject, framed);
     if (box == null) return frameRecordedSphere(framed, padding);
@@ -180,7 +183,7 @@ record SceneProjection(
 
   /// The part of `subject` inside the cube around the sphere `framed` was made to show, or null
   /// when they miss. An authored element far from the recorded view cannot widen the fit.
-  private static Extent withinSphere(Extent subject, Camera framed) {
+  private static @Nullable Extent withinSphere(Extent subject, Camera framed) {
     double radius = framed.framedRadius();
     var clipped =
         new Extent(
@@ -199,7 +202,7 @@ record SceneProjection(
 
   /// Fits the whole sphere a recorded camera was framed to, margin included, when its subject, the
   /// sphere less that margin, does not show whole in the clear area.
-  private Camera frameRecordedSphere(Camera framed, int padding) {
+  private @Nullable Camera frameRecordedSphere(Camera framed, int padding) {
     var sphere = new SphereFit(width, height);
     if (sphere.shows(framed.distance(), framed.subjectRadius(), clearArea())) return null;
     return sphere.fitInto(framed, framed.framedRadius(), paddedArea(padding), obscured());

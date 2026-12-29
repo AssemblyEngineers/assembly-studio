@@ -8,6 +8,7 @@ import java.util.concurrent.Executor;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
+import org.jspecify.annotations.Nullable;
 
 /// What a review of a proposal draws over the design: the cells that changed, in one color for each
 /// way a cell changes, or the design cells of the checkpoint or of today, whichever the reviewer is
@@ -40,7 +41,7 @@ public final class ReviewLayer implements AutoCloseable {
   /// @param index which of the element's changed boxes this is, or -1 for design cells
   /// @param kind how the cells changed, or null for design cells
   public record Box(
-      String element, int index, Kind kind, int x, int y, int z, int length, int depth) {}
+      String element, int index, @Nullable Kind kind, int x, int y, int z, int length, int depth) {}
 
   /// The most boxes the layer draws, so the mesh is of bounded size however large the design is.
   static final int MAX_RUNS = 100_000;
@@ -61,7 +62,7 @@ public final class ReviewLayer implements AutoCloseable {
   private volatile boolean visible = true;
 
   /// The runs retain the design's marks. A null run list means the boxes describe changes.
-  private record Contents(List<Box> boxes, List<Run> runs) {
+  private record Contents(List<Box> boxes, @Nullable List<Run> runs) {
     static final Contents EMPTY = new Contents(List.of(), null);
 
     List<TileMesh> meshes() {
@@ -142,7 +143,7 @@ public final class ReviewLayer implements AutoCloseable {
   }
 
   /// The box the ray enters first outside the cut region, or empty for none.
-  public Optional<Box> pick(Ray ray, CutRegion cut) {
+  public Optional<Box> pick(Ray ray, @Nullable CutRegion cut) {
     double[] low = new double[3];
     double[] high = new double[3];
     double best = Double.POSITIVE_INFINITY;
@@ -200,7 +201,7 @@ public final class ReviewLayer implements AutoCloseable {
                     box.length(),
                     box.kind() == Kind.REMOVED ? Role.CLEAR : Role.WRITE,
                     List.of(),
-                    null,
+                    "",
                     false,
                     false));
       }

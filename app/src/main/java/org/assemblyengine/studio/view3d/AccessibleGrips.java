@@ -10,6 +10,7 @@ import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
 import javax.accessibility.AccessibleState;
 import javax.accessibility.AccessibleStateSet;
+import org.jspecify.annotations.Nullable;
 
 /// The grips the 3D pane reports to assistive technology as children after its components: the
 /// selected shape's visible handles first, then an active tool's, under one ordinal.
@@ -38,7 +39,7 @@ final class AccessibleGrips {
   }
 
   /// The node for `ordinal`, or null past the last grip.
-  Accessible node(int ordinal) {
+  @Nullable Accessible node(int ordinal) {
     if (ordinal < 0 || ordinal >= count()) return null;
     while (nodes.size() <= ordinal) nodes.add(new Grip(nodes.size()));
     return nodes.get(ordinal);
@@ -154,7 +155,7 @@ final class AccessibleGrips {
     }
 
     @Override
-    public Accessible getAccessibleChild(int index) {
+    public @Nullable Accessible getAccessibleChild(int index) {
       return null;
     }
 
@@ -172,7 +173,7 @@ final class AccessibleGrips {
         }
 
         @Override
-        public String getAccessibleActionDescription(int index) {
+        public @Nullable String getAccessibleActionDescription(int index) {
           return index == 0 && indexOf(ordinal) >= 0 ? "Focus handle" : null;
         }
 

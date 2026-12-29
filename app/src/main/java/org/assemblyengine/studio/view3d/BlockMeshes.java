@@ -8,11 +8,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.ToIntFunction;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 import org.assemblyengine.studio.serve.SceneTile;
+import org.jspecify.annotations.Nullable;
 
 /// Builds design cells as the blocks they set, for a design the engine draws no tiles of, such as a
 /// checkpoint's.
@@ -87,7 +89,7 @@ public final class BlockMeshes {
       String key,
       List<Run> runs,
       Map<BlockModels.State, BlockModels.Drawing> drawings,
-      ToIntFunction<Run> paint) {
+      @Nullable ToIntFunction<Run> paint) {
     var left = new ArrayList<Run>();
     var drawn = new ArrayList<Run>();
     for (var run : runs)
@@ -101,7 +103,8 @@ public final class BlockMeshes {
         left.add(run);
         continue;
       }
-      var drawing = drawings.get(state(run));
+      // Only runs whose state is a key are in this list.
+      var drawing = Objects.requireNonNull(drawings.get(state(run)));
       if (paint != null && BlockModels.isCube(drawing))
         drawing = BlockModels.cube(paint.applyAsInt(run));
       var shown = drawing;
@@ -154,7 +157,11 @@ public final class BlockMeshes {
       Neighbor of, RunIndex cells, Map<BlockModels.State, BlockModels.Drawing> drawings) {
     var side = of.side();
     var run = cells.at(of.x() + side.dx, of.y() + side.dy, of.z() + side.dz);
-    return run != null && drawings.get(state(run)).hides(side.opposite());
+    if (run == null) return false;
+    // The index holds drawn runs only, each with a drawing. This runs for every face, so no check.
+    @SuppressWarnings("NullAway")
+    boolean hides = drawings.get(state(run)).hides(side.opposite());
+    return hides;
   }
 
   private record Tile(int x, int z) {

@@ -16,13 +16,17 @@ import java.util.Set;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
+import org.jspecify.annotations.Nullable;
 
 /// Distinguishes additions from renames, moves and declarations that the engine first reads after
 /// an error clears. The history belongs to one open site, independent of its camera.
 public final class ElementDiscovery {
   /// An element without a lowered shape still has a name and a declaration. Its extent is null.
   public record Update(
-      Map<String, Extent> boxes, Set<String> missingSources, List<String> added, boolean current) {
+      Map<String, @Nullable Extent> boxes,
+      Set<String> missingSources,
+      List<String> added,
+      boolean current) {
     public Update {
       boxes = Collections.unmodifiableMap(new LinkedHashMap<>(boxes));
       missingSources = Set.copyOf(missingSources);
@@ -65,7 +69,7 @@ public final class ElementDiscovery {
     // pre-existing declarations look new once the engine finally reads the whole site.
     if (!initialized && !current) return Optional.empty();
     var places = new LinkedHashMap<Location, Element>();
-    var boxes = new LinkedHashMap<String, Extent>();
+    var boxes = new LinkedHashMap<String, @Nullable Extent>();
     for (var element : elements) {
       var file = site.resolve(element.path()).normalize();
       places.put(new Location(file, element.first(), element.firstCharacter()), element);
@@ -117,7 +121,7 @@ public final class ElementDiscovery {
     return missing;
   }
 
-  private static Extent extent(LanguageServer.Box box) {
+  private static @Nullable Extent extent(LanguageServer.@Nullable Box box) {
     return box == null
         ? null
         : new Extent(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());

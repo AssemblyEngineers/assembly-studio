@@ -12,13 +12,14 @@ import java.util.List;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// The marks the 3D view and the slices draw alike: strokes, their dashes and label chips.
 final class OverlayMarks {
   private OverlayMarks() {}
 
   /// One primitive to draw, with the pickable it is a part of, or null.
-  record Part(Viewport.Primitive primitive, Viewport.Pickable pickable) {}
+  record Part(Viewport.Primitive primitive, Viewport.@Nullable Pickable pickable) {}
 
   /// The primitives of an overlay in drawing order, with each pickable replaced by its parts.
   static List<Part> parts(Viewport.Overlay overlay) {
@@ -59,7 +60,7 @@ final class OverlayMarks {
 
   /// Whether a point is there and finite. What reads geometry outside a paint pass asks this and
   /// leaves the rest out, since the pass is what reports it.
-  static boolean isPlaced(Workspace.Point point) {
+  static boolean isPlaced(Workspace.@Nullable Point point) {
     return point != null
         && Double.isFinite(point.x())
         && Double.isFinite(point.y())
@@ -143,7 +144,7 @@ final class OverlayMarks {
   }
 
   // The fractions of the segment that lie in `box`, by Liang and Barsky's clip, or null.
-  private static double[] within(Line2D.Double line, Rectangle2D.Double box) {
+  private static double @Nullable [] within(Line2D.Double line, Rectangle2D.Double box) {
     double dx = line.x2 - line.x1;
     double dy = line.y2 - line.y1;
     double[] step = {-dx, dx, -dy, dy};

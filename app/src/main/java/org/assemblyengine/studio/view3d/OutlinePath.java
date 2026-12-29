@@ -5,6 +5,7 @@ import java.util.OptionalLong;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
 import org.assemblyengine.studio.view3d.SliceSource.Plane;
+import org.jspecify.annotations.Nullable;
 
 /// The wire for a point list. A horizontal path has an X/Z extent even before its saved-world plane
 /// is available. The source points are shared with the declaration and never re-elevated.
@@ -21,7 +22,7 @@ final class OutlinePath {
   private final OptionalLong ground;
   private final Point min;
   private final Point max;
-  private final Extent scene;
+  private final @Nullable Extent scene;
 
   OutlinePath(List<Point> points, boolean closed, boolean horizontal, OptionalLong ground) {
     this.points = points;
@@ -46,7 +47,7 @@ final class OutlinePath {
             : extent(height(min), height(max));
   }
 
-  Extent sceneExtent() {
+  @Nullable Extent sceneExtent() {
     return scene;
   }
 
@@ -58,7 +59,7 @@ final class OutlinePath {
     return horizontal && !points.isEmpty();
   }
 
-  Extent horizontalExtent(int layer) {
+  @Nullable Extent horizontalExtent(int layer) {
     return hasFootprint() ? extent(layer, layer) : null;
   }
 
@@ -72,19 +73,19 @@ final class OutlinePath {
         OutlineBounds.clamp(max.z()));
   }
 
-  boolean visibleAtCut(CutRegion cut) {
+  boolean visibleAtCut(@Nullable CutRegion cut) {
     if (scene == null) return false;
     if (!horizontal || cut == null) return true;
     return !cut.hidesFace(ground.getAsLong(), min.x(), min.z(), max.x(), max.z(), hasFootprint());
   }
 
-  Integer nearest(Plane plane, int at) {
+  @Nullable Integer nearest(Plane plane, int at) {
     if (points.isEmpty()) return null;
     if (plane == Plane.LAYER && horizontal) return at;
     return OutlineBounds.clamp(Math.clamp((long) at, axis(min, plane), axis(max, plane)));
   }
 
-  void scene(CutRegion cut, Wire wire) {
+  void scene(@Nullable CutRegion cut, Wire wire) {
     if (visibleAtCut(cut)) emit(null, 0, wire);
   }
 
@@ -93,18 +94,19 @@ final class OutlinePath {
     emit(plane, at, wire);
   }
 
-  private void emit(Plane plane, int at, Wire wire) {
+  private void emit(@Nullable Plane plane, int at, Wire wire) {
     boolean topFootprint = horizontal && plane == Plane.LAYER;
-    boolean sliced = plane != null && !topFootprint;
+    // The plane the path is cut by, or null when it is drawn whole.
+    var across = topFootprint ? null : plane;
     double center = plane == null ? 0 : 0.5;
     Point previous = closed ? points.getLast() : null;
     for (int i = 0; i < points.size(); i++) {
       var point = points.get(i);
       if (previous != null) {
-        if (sliced) sliceEdge(previous, point, plane, at, wire);
+        if (across != null) sliceEdge(previous, point, across, at, wire);
         else edge(previous, point, topFootprint, at, center, wire);
       }
-      if (!sliced || axis(point, plane) == at) {
+      if (across == null || axis(point, across) == at) {
         double y = topFootprint ? at : height(point) + (horizontal ? 0 : center);
         wire.vertex(point.x() + center, y, point.z() + center);
       }

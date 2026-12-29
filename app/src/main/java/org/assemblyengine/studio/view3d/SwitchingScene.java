@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.jspecify.annotations.Nullable;
 
 /// A [SceneSource] whose source can be replaced while the pane that draws it keeps running.
 ///
@@ -13,7 +14,7 @@ public final class SwitchingScene implements SceneSource {
   private static final SceneSource NOTHING =
       new SceneSource() {
         @Override
-        public TextureAtlas atlas() {
+        public @Nullable TextureAtlas atlas() {
           return null;
         }
 
@@ -30,14 +31,14 @@ public final class SwitchingScene implements SceneSource {
   private volatile SceneSource current;
 
   /// Starts with `first`, or with nothing to draw for null.
-  public SwitchingScene(SceneSource first) {
+  public SwitchingScene(@Nullable SceneSource first) {
     current = first == null ? NOTHING : first;
     subscribe(current);
   }
 
   /// Draws `next` from now on, or nothing for null. Its meshes replace the old source's in the
   /// view, and a change in the old source is no longer passed on.
-  public void use(SceneSource next) {
+  public void use(@Nullable SceneSource next) {
     var replacement = next == null ? NOTHING : next;
     current = replacement;
     subscribe(replacement);
@@ -56,7 +57,7 @@ public final class SwitchingScene implements SceneSource {
   }
 
   @Override
-  public TextureAtlas atlas() {
+  public @Nullable TextureAtlas atlas() {
     return current.atlas();
   }
 
@@ -71,7 +72,7 @@ public final class SwitchingScene implements SceneSource {
   }
 
   @Override
-  public BlockMeshes blocks() {
+  public @Nullable BlockMeshes blocks() {
     return current.blocks();
   }
 

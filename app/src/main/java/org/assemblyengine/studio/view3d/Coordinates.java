@@ -1,13 +1,14 @@
 package org.assemblyengine.studio.view3d;
 
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// A place in the world, as typed in the go to coordinates box.
 ///
 /// @param x the east-west block
 /// @param y the height, or null to keep the camera's own
 /// @param z the north-south block
-public record Coordinates(double x, Double y, double z) {
+public record Coordinates(double x, @Nullable Double y, double z) {
   private static final Pattern SEPARATORS = Pattern.compile("[\\s,]+");
 
   /// Reads two numbers as x and z, keeping the height, or three as x, y and z. Spaces and commas

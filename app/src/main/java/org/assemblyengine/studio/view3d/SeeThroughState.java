@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.api.Registration;
+import org.jspecify.annotations.Nullable;
 
 /// Which see-through the preview shows: the user's own choice, or while the user has none the
 /// newest open request of a module whose element has cells to show. Call on the event thread.
@@ -32,7 +33,7 @@ final class SeeThroughState {
   /// @param nearby whether the terrain near the camera's target is the see-through
   /// @param element the element seen through to, or null
   /// @param extension the module whose request shows the element, or null for the user's choice
-  record Shown(boolean nearby, String element, String extension) {
+  record Shown(boolean nearby, @Nullable String element, @Nullable String extension) {
     static final Shown OFF = new Shown(false, null, null);
     static final Shown NEARBY = new Shown(true, null, null);
 
@@ -53,7 +54,7 @@ final class SeeThroughState {
   }
 
   private boolean nearby;
-  private String element;
+  private @Nullable String element;
   private final List<Request> requests = new ArrayList<>();
   private final Set<String> refused = new HashSet<>();
 
@@ -75,7 +76,7 @@ final class SeeThroughState {
   }
 
   /// The element the user chose to see through to, or null.
-  String chosenElement() {
+  @Nullable String chosenElement() {
     return element;
   }
 
@@ -92,7 +93,7 @@ final class SeeThroughState {
 
   /// Puts back a saved choice. It is not the user turning anything off, so requests are left as
   /// they are.
-  void restore(boolean savedNearby, String savedElement) {
+  void restore(boolean savedNearby, @Nullable String savedElement) {
     nearby = savedNearby;
     element = savedNearby ? null : savedElement;
   }

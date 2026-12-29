@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -17,6 +18,7 @@ import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.view3d.OutlineLayer.Declaration;
 import org.assemblyengine.studio.view3d.OutlineLayer.Identity;
+import org.jspecify.annotations.Nullable;
 
 /// Reads declared members independently of design cells. One request at a time keeps the engine's
 /// request queue available to the editor even in a large site.
@@ -34,7 +36,7 @@ final class DeclaredGeometry {
       long connection,
       long revision,
       long source,
-      String snapshot,
+      @Nullable String snapshot,
       List<Path> files,
       long compile,
       Map<String, Integer> versions) {}
@@ -43,9 +45,9 @@ final class DeclaredGeometry {
   private final WorkspaceClient members;
   private final Path root;
   private final Outlines target;
-  private Reading reading;
+  private @Nullable Reading reading;
   private List<Declaration> outlines = List.of();
-  private Reading addressed;
+  private @Nullable Reading addressed;
   private Map<Identity, Integer> lines = Map.of();
 
   DeclaredGeometry(LanguageServer lsp, Path root, Outlines target) {
@@ -98,8 +100,7 @@ final class DeclaredGeometry {
   }
 
   private boolean current(Reading request) {
-    return request != null
-        && reading == request
+    return reading == request
         && request.connection() == lsp.connectionGeneration()
         && request.revision() == lsp.elementsRevision()
         && request.source() == lsp.designSourceRevision()
@@ -109,9 +110,10 @@ final class DeclaredGeometry {
   /// A retained wire can remain visible while the builder edits its file. Navigation requires a
   /// unique source position confirmed for the current text and connection.
   Map<Identity, Integer> sourceLines() {
-    if (!current(addressed) || !settled()) return Map.of();
+    var shown = addressed;
+    if (shown == null || !current(shown) || !settled()) return Map.of();
     long compile = lsp.completedDesignCheck().map(LanguageServer.DesignCheck::compile).orElse(-1L);
-    return compile == addressed.compile() ? lines : Map.of();
+    return compile == shown.compile() ? lines : Map.of();
   }
 
   private static Map<Identity, Integer> sourceLines(List<LanguageServer.Element> elements) {
@@ -120,7 +122,7 @@ final class DeclaredGeometry {
     for (var element : elements) names.merge(element.name(), 1, Integer::sum);
     var positions = new HashMap<Identity, Integer>();
     for (var element : elements) {
-      if (names.get(element.name()) == 1)
+      if (names.getOrDefault(element.name(), 0) == 1)
         positions.put(new Identity(Path.of(element.path()), element.name()), element.first());
     }
     return positions;
@@ -213,14 +215,15 @@ final class DeclaredGeometry {
   static Map<String, Integer> symbolLines(URI uri, Object reply) {
     var lines = new HashMap<String, Integer>();
     for (var row : Json.array(reply)) {
-      var symbol = Json.object(row);
-      var location = Json.object(symbol.get("location"));
+      var symbol = Json.object(Objects.requireNonNull(row));
+      var location = Json.object(Objects.requireNonNull(symbol.get("location")));
       if (!(symbol.get("name") instanceof String name)
           || name.isBlank()
           || !(location.get("uri") instanceof String reported)
           || !Path.of(URI.create(reported)).equals(Path.of(uri)))
         throw new IllegalArgumentException("Invalid document symbol");
-      var start = Json.object(Json.object(location.get("range")).get("start"));
+      var range = Json.object(Objects.requireNonNull(location.get("range")));
+      var start = Json.object(Objects.requireNonNull(range.get("start")));
       if (!(start.get("line") instanceof Long line) || line < 0 || line >= Integer.MAX_VALUE)
         throw new IllegalArgumentException("Invalid document symbol line");
       lines.merge(name, line.intValue(), (first, second) -> -1);
@@ -228,7 +231,8 @@ final class DeclaredGeometry {
     return Map.copyOf(lines);
   }
 
-  private void publish(Reading request, List<Declaration> next, Map<Identity, Integer> positions) {
+  private void publish(
+      @Nullable Reading request, List<Declaration> next, Map<Identity, Integer> positions) {
     addressed = request;
     var unique = new HashMap<Identity, Integer>();
     for (var declaration : next) {

@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
+import org.jspecify.annotations.Nullable;
 
 /// The meshes of tiles, by the engine's key for the tile, held within a budget of bytes.
 ///
@@ -32,7 +33,7 @@ final class MeshCache {
     this.budget = budget;
   }
 
-  Entry get(String key) {
+  @Nullable Entry get(String key) {
     return entries.get(key);
   }
 

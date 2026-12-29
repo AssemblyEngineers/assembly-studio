@@ -20,6 +20,7 @@ import org.assemblyengine.studio.api.ProfileSource.MarkerState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.theme.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// The drawing of a [ProfileView] and what the pointer does in it.
 ///
@@ -32,12 +33,12 @@ final class ProfileChart extends JComponent {
   private final ProfileView view;
   private List<ProfileData> data = List.of();
   private ProfilePainter.Layout layout = ProfilePainter.Layout.NONE;
-  private BufferedImage image;
-  private Theme theme;
+  private @Nullable BufferedImage image;
+  private @Nullable Theme theme;
   private double scale;
   private int renders;
-  private Point pointer;
-  private Point pressed;
+  private @Nullable Point pointer;
+  private @Nullable Point pressed;
 
   ProfileChart(ProfileView view) {
     this.view = view;
@@ -179,10 +180,10 @@ final class ProfileChart extends JComponent {
       g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
       g.drawLine(pointer.x, plot.top(), pointer.x, plot.bottom());
     }
-    paintReadout(g, text);
+    paintReadout(g, text, pointer);
   }
 
-  private void paintReadout(Graphics2D g, List<String> text) {
+  private void paintReadout(Graphics2D g, List<String> text, Point pointer) {
     g.setFont(StudioTheme.mono(LABEL_SIZE));
     var metrics = g.getFontMetrics();
     int across = StudioTheme.px("space-6");
@@ -207,7 +208,7 @@ final class ProfileChart extends JComponent {
           text.get(i), x + across, y + down + i * metrics.getHeight() + metrics.getAscent());
   }
 
-  private void point(Point at) {
+  private void point(@Nullable Point at) {
     pointer = at;
     setCursor(
         at != null && markerAt(at.x, at.y).isPresent()

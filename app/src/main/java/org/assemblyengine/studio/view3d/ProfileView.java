@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.StringJoiner;
 import java.util.function.BiConsumer;
@@ -26,6 +27,7 @@ import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// A vertical section whose lines, bands and markers share the same distance and height axes. With
 /// nothing to draw, the empty state takes the place of the chart. Everything runs on the event
@@ -42,7 +44,7 @@ final class ProfileView extends StudioPanel {
   private final JLabel emptyText = Ui.small("", "text-secondary");
   private boolean awaitsSelection;
   private final javax.swing.JButton emptyAction = Buttons.secondary("Show 3D view");
-  private Runnable fix;
+  private @Nullable Runnable fix;
 
   ProfileView() {
     super(new BorderLayout());
@@ -60,7 +62,8 @@ final class ProfileView extends StudioPanel {
     emptyAction.setAlignmentX(CENTER_ALIGNMENT);
     emptyAction.putClientProperty("studio.actionId", "scene.mode-3d");
     emptyAction.setVisible(false);
-    emptyAction.addActionListener(event -> fix.run());
+    // The button shows only once onEmptyAction has given it something to run.
+    emptyAction.addActionListener(event -> Objects.requireNonNull(fix).run());
     stack.add(javax.swing.Box.createVerticalStrut(StudioTheme.px("space-8")));
     stack.add(emptyAction);
     empty.add(stack);
@@ -156,7 +159,7 @@ final class ProfileView extends StudioPanel {
   }
 
   /// The legend's labels and the number of markers, for a reader who does not see the chart.
-  private String description() {
+  private @Nullable String description() {
     var legend = new StringJoiner(", ");
     for (var entry : series()) legend.add(entry.label());
     bandLabels().forEach(legend::add);

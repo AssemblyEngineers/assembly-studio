@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoublePredicate;
 import org.assemblyengine.studio.serve.Point;
+import org.jspecify.annotations.Nullable;
 
 /// Finds the cell of the world a ray reaches first, from the faces the scene already holds.
 ///
@@ -24,7 +25,7 @@ public final class WorldCellPick {
   ///   each two by two blocks the height of the highest and stands walls between them, so its faces
   ///   say where the ground is across and not how high: `x` and `z` are the column under the
   ///   pointer and `y` is no cell's level.
-  public record Hit(Point cell, double distance, boolean exact) {
+  public record Hit(@Nullable Point cell, double distance, boolean exact) {
     /// The cell as a hit to show, or nothing where the ray ended on no cell.
     public Optional<Hit> named() {
       return cell == null ? Optional.empty() : Optional.of(this);
@@ -51,9 +52,9 @@ public final class WorldCellPick {
   /// @param dimmed the distances along the ray at which see-through dims a face
   public static boolean showsThrough(
       Ray ray,
-      CutRegion cut,
+      @Nullable CutRegion cut,
       List<TileMesh> meshes,
-      Hit nearest,
+      @Nullable Hit nearest,
       double distance,
       DoublePredicate dimmed,
       BooleanSupplier cancelled) {
@@ -65,18 +66,20 @@ public final class WorldCellPick {
   /// The nearest cell whose face the ray crosses, or null when it crosses none.
   ///
   /// @param cut the cells the view leaves out, or null for no cutaway
-  public static Hit pick(Ray ray, CutRegion cut, List<TileMesh> meshes) {
+  public static @Nullable Hit pick(Ray ray, @Nullable CutRegion cut, List<TileMesh> meshes) {
     return pick(ray, cut, meshes, () -> false);
   }
 
   /// As [#pick(Ray, CutRegion, List)], for a worker: `cancelled` is asked before each tile, and a
   /// cancelled pick answers null. A ray that grazes the ground reads every face of every tile it
   /// passes over, which is too long for the thread that paints.
-  public static Hit pick(Ray ray, CutRegion cut, List<TileMesh> meshes, BooleanSupplier cancelled) {
+  public static @Nullable Hit pick(
+      Ray ray, @Nullable CutRegion cut, List<TileMesh> meshes, BooleanSupplier cancelled) {
     return scan(new RayPick(ray, cut, distance -> false), meshes, cancelled);
   }
 
-  private static Hit scan(RayPick pick, List<TileMesh> meshes, BooleanSupplier cancelled) {
+  private static @Nullable Hit scan(
+      RayPick pick, List<TileMesh> meshes, BooleanSupplier cancelled) {
     for (var mesh : meshes) {
       if (cancelled.getAsBoolean()) return null;
       pick.scan(mesh);
@@ -90,7 +93,7 @@ public final class WorldCellPick {
     private final Ray ray;
     private final double[] origin, direction;
     private final double ceiling;
-    private final CutRegion cut;
+    private final @Nullable CutRegion cut;
     // The distances at which the search looks past a face.
     private final DoublePredicate passed;
     private final double[][] corners = new double[4][3];
@@ -98,7 +101,7 @@ public final class WorldCellPick {
     private double normalX, normalY, normalZ;
     private boolean exact, floor;
 
-    RayPick(Ray ray, CutRegion cut, DoublePredicate passed) {
+    RayPick(Ray ray, @Nullable CutRegion cut, DoublePredicate passed) {
       this.ray = ray;
       this.cut = cut;
       this.passed = passed;
@@ -199,7 +202,7 @@ public final class WorldCellPick {
       return true;
     }
 
-    Hit hit() {
+    @Nullable Hit hit() {
       if (best == Double.POSITIVE_INFINITY) return null;
       if (floor) return new Hit(null, best, false);
       // Step behind the wound face before flooring, so viewing a block's face from inside a

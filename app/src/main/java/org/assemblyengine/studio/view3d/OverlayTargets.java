@@ -10,6 +10,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// What one view last painted of the overlays, in that view's coordinates, so a click answers for
 /// what is drawn under it. Overlays are drawn over the blocks with no depth test, so a pickable
@@ -44,7 +45,7 @@ final class OverlayTargets {
 
   // A stroke is a line with a width. Anything else is filled, and `opaque` says whether it hides
   // what was painted before it.
-  private record Target(Shape shape, float width, boolean opaque, Pick pick) {
+  private record Target(Shape shape, float width, boolean opaque, @Nullable Pick pick) {
     boolean covers(double x, double y) {
       return shape instanceof Line2D line
           ? line.ptSegDist(x, y) <= width / 2
@@ -73,7 +74,7 @@ final class OverlayTargets {
 
   private final List<Target> targets = new ArrayList<>();
   private boolean recording;
-  private Pick owner;
+  private @Nullable Pick owner;
 
   void reset(boolean record) {
     targets.clear();
@@ -82,7 +83,7 @@ final class OverlayTargets {
   }
 
   /// Names the pickable that the marks painted next belong to, or null for none.
-  void owner(Pick pick) {
+  void owner(@Nullable Pick pick) {
     owner = pick;
   }
 
@@ -103,7 +104,7 @@ final class OverlayTargets {
   /// The pickable at a point, or null. What is drawn on top there decides: its own pickable
   /// answers, and an opaque mark of another kind hides what is under it. A translucent column hides
   /// nothing. Over empty view, the nearest pickable within a grip's reach answers.
-  Pick at(double x, double y) {
+  @Nullable Pick at(double x, double y) {
     for (int i = targets.size() - 1; i >= 0; i--) {
       var target = targets.get(i);
       if (!target.covers(x, y)) continue;

@@ -35,6 +35,7 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.ShapeStroke;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.view3d.GripInspection.Match;
+import org.jspecify.annotations.Nullable;
 
 /// An EDT-owned, screen-space overlay. A gesture previews movement until the Engine's printed edit
 /// lands. A horizontal path projects the preview onto saved ground and edits only X and Z.
@@ -49,16 +50,16 @@ public final class HandleLayer {
         ElementShapes.ShapeId address,
         MemberValue value,
         BooleanSupplier unchanged,
-        Consumer<String> done);
+        Consumer<@Nullable String> done);
   }
 
   private record PointerSample(int x, int y, boolean shift) {}
 
   private record Grip(
       ElementShapes.ShapeId shape,
-      ElementShapes.ShapeId selection,
-      TypedHandles.Handle handle,
-      ElementShapes.LevelId level) {}
+      ElementShapes.@Nullable ShapeId selection,
+      TypedHandles.@Nullable Handle handle,
+      ElementShapes.@Nullable LevelId level) {}
 
   private enum FocusIntent {
     INITIAL,
@@ -71,18 +72,21 @@ public final class HandleLayer {
   private final class GripEdit {
     final long request = generation;
     final GripInspection inspection;
-    final Grip grip;
+    final @Nullable Grip grip;
     // The edit address can differ from the Inspector selection held by the focus guard.
     final ElementShapes.ShapeId address;
     final String before;
     final String label;
     final int index;
     boolean follow = true;
-    String savedText;
+    @Nullable String savedText;
     Match match = Match.ORIGINAL;
 
     GripEdit(TypedHandles.Change change, String before, String label, int index) {
-      inspection = new GripInspection(shownTarget, shownMembers, change);
+      // A grip moves only under the design file of a shown selection, which has its members.
+      inspection =
+          new GripInspection(
+              Objects.requireNonNull(shownTarget), Objects.requireNonNull(shownMembers), change);
       this.before = before;
       this.label = label;
       this.index = index;
@@ -98,7 +102,8 @@ public final class HandleLayer {
       return inspection.target().path();
     }
 
-    void inspect(WorkspaceClient.ElementTarget target, WorkspaceClient.Members members) {
+    void inspect(
+        WorkspaceClient.@Nullable ElementTarget target, WorkspaceClient.@Nullable Members members) {
       match = inspection.compare(target, members);
       if (match == Match.UNRELATED) follow = false;
     }
@@ -109,57 +114,60 @@ public final class HandleLayer {
   }
 
   private final View3dPane pane;
-  private final Function<String, String> text;
+  private final Function<String, @Nullable String> text;
   private final Commit commit;
-  private TypedHandles model;
+  private @Nullable TypedHandles model;
   private final ElementShapes shapes;
-  private final BiFunction<Member, Boolean, String> names;
-  private ElementShapes.Shape active;
+  private final @Nullable BiFunction<Member, Boolean, String> names;
+  private ElementShapes.@Nullable Shape active;
   private List<LevelGrip> levels = List.of();
-  private LevelGrip.Footprint footprint;
-  private MemberValue levelBefore;
+  private LevelGrip.@Nullable Footprint footprint;
+  private @Nullable MemberValue levelBefore;
   private boolean readOnly;
   private Set<String> uneditableMembers = Set.of();
   private final Runnable unsubscribe;
-  private String path;
-  private WorkspaceClient.ElementTarget shownTarget;
-  private WorkspaceClient.Members shownMembers;
-  private ElementShapes.ShapeId selectedAddress;
-  private Consumer<Path> openDesignFile;
-  private String fileToOpen;
+  private @Nullable String path;
+  private WorkspaceClient.@Nullable ElementTarget shownTarget;
+  private WorkspaceClient.@Nullable Members shownMembers;
+  private ElementShapes.@Nullable ShapeId selectedAddress;
+  private @Nullable Consumer<Path> openDesignFile;
+  private @Nullable String fileToOpen;
   // The grip belongs to the current binding. Temporary focus loss only suspends its input and ring.
   private int focused = -1;
   private FocusIntent focusIntent = FocusIntent.INITIAL;
   private int hovered = -1;
   private int dragging = -1;
-  private PointerSample press;
-  private PointerSample lastDragSample;
+  private @Nullable PointerSample press;
+  private @Nullable PointerSample lastDragSample;
   private int pressCut;
-  private double[] anchor;
-  private String expected;
-  private String cancelledFile;
-  private String cancelledText;
-  private GripEdit gripEdit;
+  private double @Nullable [] anchor;
+  private @Nullable String expected;
+  private @Nullable String cancelledFile;
+  private @Nullable String cancelledText;
+  private @Nullable GripEdit gripEdit;
   private int refusedIndex = -1;
-  private String refusedMessage;
+  private @Nullable String refusedMessage;
   private long generation;
   // A cancelled gesture still owns its release, so Escape never turns it into a design pick.
   private boolean pointerOwned;
 
-  public HandleLayer(View3dPane pane, Function<String, String> text, Commit commit) {
+  public HandleLayer(View3dPane pane, Function<String, @Nullable String> text, Commit commit) {
     this(pane, new ElementShapes(), text, commit);
   }
 
   public HandleLayer(
-      View3dPane pane, ElementShapes shapes, Function<String, String> text, Commit commit) {
+      View3dPane pane,
+      ElementShapes shapes,
+      Function<String, @Nullable String> text,
+      Commit commit) {
     this(pane, shapes, null, text, commit);
   }
 
   public HandleLayer(
       View3dPane pane,
       ElementShapes shapes,
-      BiFunction<Member, Boolean, String> names,
-      Function<String, String> text,
+      @Nullable BiFunction<Member, Boolean, String> names,
+      Function<String, @Nullable String> text,
       Commit commit) {
     this.shapes = shapes;
     this.names = names;
@@ -250,14 +258,16 @@ public final class HandleLayer {
 
   /// A null reply clears the selection. Locked shapes retain their disabled grips.
   public void show(
-      WorkspaceClient.ElementTarget target, WorkspaceClient.Members members, boolean readOnly) {
+      WorkspaceClient.@Nullable ElementTarget target,
+      WorkspaceClient.@Nullable Members members,
+      boolean readOnly) {
     show(target, members, readOnly, Set.of());
   }
 
   /// A replay can show a shape whose member has no recorded print. Its grips are omitted.
   public void show(
-      WorkspaceClient.ElementTarget target,
-      WorkspaceClient.Members members,
+      WorkspaceClient.@Nullable ElementTarget target,
+      WorkspaceClient.@Nullable Members members,
       boolean readOnly,
       Set<String> uneditableMembers) {
     boolean locked =
@@ -281,7 +291,7 @@ public final class HandleLayer {
   }
 
   private boolean sameBinding(
-      WorkspaceClient.ElementTarget target, WorkspaceClient.Members members) {
+      WorkspaceClient.@Nullable ElementTarget target, WorkspaceClient.@Nullable Members members) {
     return members != null
         && shownMembers != null
         && Objects.equals(target, shownTarget)
@@ -293,9 +303,13 @@ public final class HandleLayer {
 
   /// Changes to solved facts can leave the current preview and its write guard in place.
   private boolean keepsPreview(
-      WorkspaceClient.Members members, boolean locked, Set<String> uneditableMembers) {
+      WorkspaceClient.@Nullable Members members, boolean locked, Set<String> uneditableMembers) {
+    // The caller found the same binding, so both selections have their members.
     return previewWorkInFlight()
-        && members.retained().snapshot().equals(shownMembers.retained().snapshot())
+        && Objects.requireNonNull(members)
+            .retained()
+            .snapshot()
+            .equals(Objects.requireNonNull(shownMembers).retained().snapshot())
         && locked == readOnly
         && this.uneditableMembers.equals(uneditableMembers);
   }
@@ -325,7 +339,7 @@ public final class HandleLayer {
     return gripEdit != null && gripEdit.savedText == null;
   }
 
-  public String openDesignFileUnavailable() {
+  public @Nullable String openDesignFileUnavailable() {
     return openDesignFile != null && fileToOpen != null
         ? null
         : "There is no design file to open for the preview grips.";
@@ -335,7 +349,8 @@ public final class HandleLayer {
     if (openDesignFileUnavailable() != null) return;
     var file = Path.of(fileToOpen);
     clearFileNotice();
-    openDesignFile.accept(file);
+    // Nothing is unavailable, so there is an action.
+    Objects.requireNonNull(openDesignFile).accept(file);
   }
 
   private void clearFileNotice() {
@@ -387,7 +402,7 @@ public final class HandleLayer {
     if (gripEdit != null) gripEdit.follow = false;
   }
 
-  private void resetModel(ElementShapes.Shape next) {
+  private void resetModel(ElementShapes.@Nullable Shape next) {
     var previous = gripAt(focused);
     cancel();
     clearFileNotice();
@@ -423,29 +438,29 @@ public final class HandleLayer {
             .toList();
   }
 
-  private int focusAfterRefresh(Grip previous) {
+  private int focusAfterRefresh(@Nullable Grip previous) {
     if (pending() || !hasEditableHandles()) return -1;
     if (previous != null) return findGrip(previous);
     return focusIntent == FocusIntent.INITIAL && canvas().isFocusOwner() ? firstVisible() : -1;
   }
 
-  private Grip gripAt(int index) {
+  private @Nullable Grip gripAt(int index) {
     if (index < 0 || index >= count()) return null;
     var level = levelGrip(index);
     return level == null
-        ? new Grip(active.id(), selectedAddress, model.handles().get(index), null)
-        : new Grip(active.id(), selectedAddress, null, level.level.id());
+        ? new Grip(shape().id(), selectedAddress, grips().handles().get(index), null)
+        : new Grip(shape().id(), selectedAddress, null, level.level.id());
   }
 
-  private int findGrip(Grip grip) {
+  private int findGrip(@Nullable Grip grip) {
     if (grip == null
         || active == null
         || !grip.shape().equals(active.id())
         || !Objects.equals(grip.selection(), selectedAddress)) return -1;
     if (grip.level() == null)
-      return showsGeometryGrips() ? model.handles().indexOf(grip.handle()) : -1;
+      return showsGeometryGrips() ? grips().handles().indexOf(grip.handle()) : -1;
     for (int i = gripCount(); i < count(); i++)
-      if (grip.level().equals(levelGrip(i).level.id())) return i;
+      if (grip.level().equals(levelAt(i).level.id())) return i;
     return -1;
   }
 
@@ -458,7 +473,7 @@ public final class HandleLayer {
   }
 
   private boolean showsGeometryGrips() {
-    return gripCount() > 0 && !uneditableMembers.contains(active.id().member());
+    return gripCount() > 0 && !uneditableMembers.contains(shape().id().member());
   }
 
   boolean hasVisibleHandles() {
@@ -473,18 +488,33 @@ public final class HandleLayer {
     return model == null ? 0 : model.handles().size();
   }
 
+  /// The handles behind an index within [#count], which only a model gives.
+  private TypedHandles grips() {
+    return Objects.requireNonNull(model);
+  }
+
+  /// The shape behind the model, which is made only for one.
+  private ElementShapes.Shape shape() {
+    return Objects.requireNonNull(active);
+  }
+
+  /// The level grip at an index past the geometry grips and within [#count].
+  private LevelGrip levelAt(int index) {
+    return Objects.requireNonNull(levelGrip(index));
+  }
+
   private boolean horizontalPath() {
     return active != null && active.horizontalPath();
   }
 
-  private String pathViewUnavailable() {
+  private @Nullable String pathViewUnavailable() {
     if (!horizontalPath() || pane.mode() == ViewMode.PLAN) return null;
-    if (pane.footprintHeight(active).isEmpty())
+    if (pane.footprintHeight(shape()).isEmpty())
       return "Saved ground height unavailable. Edit points in Top.";
     return pane.mode() == ViewMode.ELEVATION ? "Edit path points in Top or 3D." : null;
   }
 
-  String pathEditingGuidance() {
+  @Nullable String pathEditingGuidance() {
     if (readOnly
         || !showsGeometryGrips()
         || pane.hasToolSession()
@@ -492,7 +522,7 @@ public final class HandleLayer {
     return pathViewUnavailable();
   }
 
-  private LevelGrip levelGrip(int index) {
+  private @Nullable LevelGrip levelGrip(int index) {
     int at = index - gripCount();
     return model != null && at >= 0 && at < levels.size() ? levels.get(at) : null;
   }
@@ -521,14 +551,14 @@ public final class HandleLayer {
     pane.repaint();
   }
 
-  String focusGripsUnavailable() {
+  @Nullable String focusGripsUnavailable() {
     if (pane.hasToolSession()) return "Finish or cancel the edit already in the preview.";
     if (pane.slicePane().isPlanShowing()) return "Switch back to the design to edit grips.";
     if (pending()) return "Wait for this edit to finish.";
     return selectedGripUnavailable();
   }
 
-  String selectedGripUnavailable() {
+  @Nullable String selectedGripUnavailable() {
     if (path != null && readOnly) return readOnlyReason();
     return hasGrips() ? pathViewUnavailable() : noEditableGrip();
   }
@@ -556,7 +586,7 @@ public final class HandleLayer {
     var view = pane.sliceView();
     boolean top = pane.mode() == ViewMode.PLAN;
     int at = sliceCut();
-    var value = model.value();
+    var value = grips().value();
     long closest = at;
     if (value instanceof MemberValue.BoxValue box) {
       var min = box.span().min();
@@ -587,10 +617,10 @@ public final class HandleLayer {
     if (!slice()) return pane.mode() == ViewMode.SCENE;
     boolean top = pane.mode() == ViewMode.PLAN;
     int at = sliceCut();
-    var handle = model.handles().get(index);
-    if (model.value() instanceof MemberValue.BoxValue box)
+    var handle = grips().handles().get(index);
+    if (grips().value() instanceof MemberValue.BoxValue box)
       return boxGripVisible(box, handle, top, at);
-    var point = ((MemberValue.PositionsValue) model.value()).points().get(handle.index());
+    var point = ((MemberValue.PositionsValue) grips().value()).points().get(handle.index());
     return (top ? point.y() : point.z()) == at;
   }
 
@@ -599,7 +629,7 @@ public final class HandleLayer {
       MemberValue.BoxValue box, TypedHandles.Handle handle, boolean top, int at) {
     var min = box.span().min();
     var max = box.span().max();
-    if (active.footprint()) {
+    if (shape().footprint()) {
       if (top) return true;
       if (at < min.z() || at > max.z() || handle.shape() != TypedHandles.Shape.CORNER) return false;
       return ((handle.sides() & 4) != 0) == (max.z() - (double) at < at - (double) min.z());
@@ -626,7 +656,7 @@ public final class HandleLayer {
     return -1;
   }
 
-  public String unavailableReason(String id) {
+  public @Nullable String unavailableReason(String id) {
     if (pane.hasToolSession()) return pane.toolHandleUnavailableReason(id);
     var editReason = editUnavailableReason(id);
     if (editReason != null) return editReason;
@@ -640,7 +670,7 @@ public final class HandleLayer {
     return id.equals("handles.next") || id.equals("handles.previous");
   }
 
-  private String editUnavailableReason(String id) {
+  private @Nullable String editUnavailableReason(String id) {
     if (path != null && readOnly) return readOnlyReason();
     if (!hasGrips()) return noEditableGrip();
     if (pane.slicePane().isPlanShowing()) return "Switch back to the design to edit grips.";
@@ -666,9 +696,9 @@ public final class HandleLayer {
         : "Select an editable box or point list.";
   }
 
-  private String axisUnavailableReason(String id) {
+  private @Nullable String axisUnavailableReason(String id) {
     if (levelGrip(focused) == null) {
-      if (!active.footprint()) return null;
+      if (!shape().footprint()) return null;
       boolean movesY =
           pane.mode() == ViewMode.ELEVATION
               ? id.equals("handles.forward") || id.equals("handles.back")
@@ -736,10 +766,10 @@ public final class HandleLayer {
   private ElementShapes.ShapeId gripAddress(int index) {
     var level = levelGrip(index);
     if (level != null) return level.level.id().address();
-    var handle = model.handles().get(index);
-    if (handle.shape() == TypedHandles.Shape.POINT && active.id().row() < 0)
-      return new ElementShapes.ShapeId(active.id().member(), handle.index(), null);
-    return active.id();
+    var handle = grips().handles().get(index);
+    if (handle.shape() == TypedHandles.Shape.POINT && shape().id().row() < 0)
+      return new ElementShapes.ShapeId(shape().id().member(), handle.index(), null);
+    return shape().id();
   }
 
   private void nudge(int dx, int dy, int dz) {
@@ -747,8 +777,9 @@ public final class HandleLayer {
     chooseGrip(dragging);
     try {
       var level = levelGrip(dragging);
-      if (level == null) model.move(dx, dy, dz);
-      else level.set(ElementShapes.Level.shifted(levelBefore, dy));
+      if (level == null) grips().move(dx, dy, dz);
+      // A level drag holds the value it started from.
+      else level.set(ElementShapes.Level.shifted(Objects.requireNonNull(levelBefore), dy));
     } catch (IllegalArgumentException | ArithmeticException failure) {
       String label = gripName(focused);
       cancel();
@@ -780,19 +811,20 @@ public final class HandleLayer {
     dragging = index;
     var level = levelGrip(index);
     if (level == null) {
-      var handle = model.handles().get(index);
+      var handle = grips().handles().get(index);
       anchor = displayedPosition(handle);
-      model.begin(handle);
+      grips().begin(handle);
     } else {
       levelBefore = level.value();
-      anchor = level.anchor(footprint);
+      // Level grips are counted only with a footprint.
+      anchor = level.anchor(Objects.requireNonNull(footprint));
     }
     return true;
   }
 
   private String gripName(int index) {
     var level = levelGrip(index);
-    return level == null ? active.name() : level.level.name();
+    return level == null ? shape().name() : level.level.name();
   }
 
   private void release() {
@@ -802,7 +834,7 @@ public final class HandleLayer {
     String label = gripName(target);
     var change =
         level == null
-            ? model.release()
+            ? grips().release()
             : level.value().equals(levelBefore)
                 ? null
                 : new TypedHandles.Change(
@@ -810,8 +842,9 @@ public final class HandleLayer {
     levelBefore = null;
     dragging = -1;
     if (change == null) return;
-    String before = expected;
-    String file = path;
+    // A drag begins only under a design file and its text.
+    String before = Objects.requireNonNull(expected);
+    String file = Objects.requireNonNull(path);
     var current = text.apply(file);
     if (!before.equals(current)) {
       if (current == null)
@@ -835,7 +868,7 @@ public final class HandleLayer {
     pane.repaint();
   }
 
-  private void finishWrite(GripEdit edit, String refusal) {
+  private void finishWrite(GripEdit edit, @Nullable String refusal) {
     String now = text.apply(edit.file());
     if (gripEdit == edit) {
       if (refusal != null || edit.before.equals(now)) gripEdit = null;
@@ -846,7 +879,7 @@ public final class HandleLayer {
     pane.repaint();
   }
 
-  private void acceptGripWrite(GripEdit edit, String now) {
+  private void acceptGripWrite(GripEdit edit, @Nullable String now) {
     edit.savedText = now;
     if (edit.match == Match.ORIGINAL) {
       // The old interpretation is unusable as soon as the writer changes the buffer.
@@ -875,13 +908,14 @@ public final class HandleLayer {
   private boolean canResumeGripEdit(GripEdit edit) {
     return edit.follow
         && edit.match == Match.EDITED
-        && edit.savedText.equals(text.apply(edit.file()))
+        // An edit that is no longer pending has its saved text.
+        && Objects.requireNonNull(edit.savedText).equals(text.apply(edit.file()))
         && !readOnly
         && !pane.hasToolSession()
         && !pane.slicePane().isPlanShowing();
   }
 
-  private void handleRefusal(GripEdit edit, String refusal, String now) {
+  private void handleRefusal(GripEdit edit, String refusal, @Nullable String now) {
     String file = edit.file();
     boolean fileChanged = now != null && !now.equals(edit.before);
     if (edit.request != generation) {
@@ -928,7 +962,8 @@ public final class HandleLayer {
   public void cancel() {
     if (model != null) model.cancel();
     var level = levelGrip(dragging);
-    if (level != null) level.set(levelBefore);
+    // A drag of a level grip holds the value it started from.
+    if (level != null) level.set(Objects.requireNonNull(levelBefore));
     levelBefore = null;
     if (dragging >= 0) {
       var current = path == null ? null : text.apply(path);
@@ -938,7 +973,8 @@ public final class HandleLayer {
           cancelledFile = path;
           cancelledText = expected;
         }
-      } else pane.leadingNotice(changedWhileDragging(path));
+        // Text was read, so there is a path.
+      } else pane.leadingNotice(changedWhileDragging(Objects.requireNonNull(path)));
     }
     dragging = -1;
     pane.repaint();
@@ -955,7 +991,7 @@ public final class HandleLayer {
   void groundPathChanged() {
     if (!horizontalPath()) return;
     // A retired plane cancels its gesture. Grip keys remain unavailable until a plane returns.
-    if (pane.mode() == ViewMode.SCENE && pane.footprintHeight(active).isEmpty()) {
+    if (pane.mode() == ViewMode.SCENE && pane.footprintHeight(shape()).isEmpty()) {
       cancelPathDrag();
       hovered = -1;
     }
@@ -1028,7 +1064,8 @@ public final class HandleLayer {
 
   private void finishPointerDrag(MouseEvent event) {
     // The release supplies the final position. Only the press or a drag sample chooses the axis.
-    if (dragging >= 0) movePointer(event, lastDragSample.shift());
+    // A pointer drag has the sample of its press.
+    if (dragging >= 0) movePointer(event, Objects.requireNonNull(lastDragSample).shift());
     pointerOwned = false;
     cancelledFile = null;
     cancelledText = null;
@@ -1091,28 +1128,33 @@ public final class HandleLayer {
 
   private void drag(PointerSample pointer) {
     var level = levelGrip(dragging);
+    // A pointer moves a grip only after a press took hold of it.
+    var start = Objects.requireNonNull(press);
     try {
       if (level != null) {
         if (pane.mode() == ViewMode.PLAN) return;
         double delta =
             slice()
-                ? (press.y() - (double) pointer.y()) / pane.sliceView().cellSize()
+                ? (start.y() - (double) pointer.y()) / pane.sliceView().cellSize()
                 : verticalDelta(pointer.y());
-        level.set(ElementShapes.Level.shifted(levelBefore, TypedHandles.snap(delta)));
+        level.set(
+            ElementShapes.Level.shifted(
+                Objects.requireNonNull(levelBefore), TypedHandles.snap(delta)));
         pane.handleReadoutChanged();
       } else if (slice()) {
         double cell = pane.sliceView().cellSize();
-        double dx = (pointer.x() - (double) press.x()) / cell;
-        double dv = (pointer.y() - (double) press.y()) / cell;
-        if (pane.mode() == ViewMode.PLAN) model.move(dx, 0, dv);
-        else model.move(dx, -dv, 0);
-      } else if (!active.footprint()
-          && (pointer.shift() || model.handles().get(dragging).axes() == 2)) {
-        model.move(0, verticalDelta(pointer.y()), 0);
+        double dx = (pointer.x() - (double) start.x()) / cell;
+        double dv = (pointer.y() - (double) start.y()) / cell;
+        if (pane.mode() == ViewMode.PLAN) grips().move(dx, 0, dv);
+        else grips().move(dx, -dv, 0);
+      } else if (!shape().footprint()
+          && (pointer.shift() || grips().handles().get(dragging).axes() == 2)) {
+        grips().move(0, verticalDelta(pointer.y()), 0);
       } else {
-        var from = horizontal(press.x(), press.y(), anchor[1]);
-        var to = horizontal(pointer.x(), pointer.y(), anchor[1]);
-        if (from != null && to != null) model.move(to[0] - from[0], 0, to[1] - from[1]);
+        double height = Objects.requireNonNull(anchor)[1];
+        var from = horizontal(start.x(), start.y(), height);
+        var to = horizontal(pointer.x(), pointer.y(), height);
+        if (from != null && to != null) grips().move(to[0] - from[0], 0, to[1] - from[1]);
       }
       if (horizontalPath()) pane.handleReadoutChanged();
       pane.repaint();
@@ -1124,13 +1166,14 @@ public final class HandleLayer {
   }
 
   private double verticalDelta(int y) {
-    var a = project(anchor[0], anchor[1], anchor[2]);
-    var b = project(anchor[0], anchor[1] + 1, anchor[2]);
+    var from = Objects.requireNonNull(anchor);
+    var a = project(from[0], from[1], from[2]);
+    var b = project(from[0], from[1] + 1, from[2]);
     double scale = a == null || b == null ? 0 : b[1] - a[1];
-    return Math.abs(scale) > 0.001 ? (y - (double) press.y()) / scale : 0;
+    return Math.abs(scale) > 0.001 ? (y - (double) Objects.requireNonNull(press).y()) / scale : 0;
   }
 
-  private double[] horizontal(int x, int y, double height) {
+  private double @Nullable [] horizontal(int x, int y, double height) {
     var ray =
         pane.camera()
             .rayThrough(
@@ -1153,7 +1196,7 @@ public final class HandleLayer {
     float[] matrix = projectionMatrix();
     for (int index = 0; index < gripCount(); index++) {
       if (!visible(index)) continue;
-      var screen = gripPixel(matrix, model.handles().get(index));
+      var screen = gripPixel(matrix, grips().handles().get(index));
       if (screen == null) continue;
       double distance = Math.hypot(x - screen[0], y - screen[1]);
       // Keep the focused grip only to break a tie between coincident grips.
@@ -1166,7 +1209,8 @@ public final class HandleLayer {
   }
 
   /// A level label claims the hit even when a position grip is closer.
-  private int hitLevelGrip(int x, int y, int radius, float[] matrix, int found, double nearest) {
+  private int hitLevelGrip(
+      int x, int y, int radius, float @Nullable [] matrix, int found, double nearest) {
     if (!levels.isEmpty()) {
       var obstacles = gripBounds(matrix);
       var marks = levelMarks(matrix, obstacles);
@@ -1188,7 +1232,7 @@ public final class HandleLayer {
       return "";
     var level = levelGrip(focused);
     if (level != null)
-      return active.name()
+      return shape().name()
           + ", "
           + level.level.name()
           + " "
@@ -1196,7 +1240,7 @@ public final class HandleLayer {
           + ". "
           + levelKeys()
           + " move Y.";
-    var grip = model.handles().get(focused);
+    var grip = grips().handles().get(focused);
     String title = horizontalPath() ? grip.label() + ". " + gripCoordinates(grip) : grip.label();
     return title + ". " + movementKeys(grip);
   }
@@ -1221,22 +1265,22 @@ public final class HandleLayer {
   String accessibleHandleName(int index) {
     var level = levelGrip(index);
     return level == null
-        ? model.handles().get(index).label()
-        : active.name() + ", " + level.level.name();
+        ? grips().handles().get(index).label()
+        : shape().name() + ", " + level.level.name();
   }
 
   String accessibleHandleValue(int index) {
     var level = levelGrip(index);
     if (level != null) return String.valueOf(level.value().toJson());
-    return gripCoordinates(model.handles().get(index));
+    return gripCoordinates(grips().handles().get(index));
   }
 
   private String gripCoordinates(TypedHandles.Handle grip) {
     if (horizontalPath()) {
-      var authored = model.pointAt(grip);
+      var authored = grips().pointAt(grip);
       return "X " + authored.x() + ", Z " + authored.z();
     }
-    var point = model.position(grip);
+    var point = grips().position(grip);
     return "X "
         + coordinate(point[0])
         + ", Y "
@@ -1245,7 +1289,7 @@ public final class HandleLayer {
         + coordinate(point[2]);
   }
 
-  String accessibleHandleUnavailableReason(int index) {
+  @Nullable String accessibleHandleUnavailableReason(int index) {
     if (index < 0 || index >= count() || !visible(index))
       return "This handle is not visible in the current view.";
     if (readOnly) return readOnlyReason();
@@ -1274,7 +1318,7 @@ public final class HandleLayer {
     var level = levelGrip(index);
     if (level != null)
       return "Use " + levelKeys() + " to move this level. Tab moves between handles.";
-    var handle = model.handles().get(index);
+    var handle = grips().handles().get(index);
     String refusal = index == refusedIndex ? refusedMessage : null;
     return (refusal == null ? "" : refusal + " ")
         + movementKeys(handle)
@@ -1299,11 +1343,11 @@ public final class HandleLayer {
     return pane.mode() == ViewMode.PLAN ? "Shift Up and Down" : "Up and Down";
   }
 
-  private double[] project(double x, double y, double z) {
+  private double @Nullable [] project(double x, double y, double z) {
     return project(pane.viewProjection(), x, y, z);
   }
 
-  private double[] project(float[] matrix, double x, double y, double z) {
+  private double @Nullable [] project(float[] matrix, double x, double y, double z) {
     double w = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
     if (w <= 0) return null;
     double depth = (matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14]) / w;
@@ -1314,35 +1358,36 @@ public final class HandleLayer {
     };
   }
 
-  private double[] screen(float[] matrix, double[] point) {
-    if (!slice()) return project(matrix, point[0], point[1], point[2]);
-    double center = model.value() instanceof MemberValue.PositionsValue ? 0.5 : 0;
+  /// Only a slice draws without a projection matrix, so 3D has one.
+  private double @Nullable [] screen(float @Nullable [] matrix, double[] point) {
+    if (!slice()) return project(Objects.requireNonNull(matrix), point[0], point[1], point[2]);
+    double center = grips().value() instanceof MemberValue.PositionsValue ? 0.5 : 0;
     return pane.sliceView().shapePixel(point[0] + center, point[1] + center, point[2] + center);
   }
 
   /// Top projects X and Z independently of the layer. In 3D only, visible path grips share the
   /// terrain plane of the accepted shape throughout a move.
   private double[] displayedPosition(TypedHandles.Handle handle) {
-    var point = model.position(handle);
+    var point = grips().position(handle);
     if (horizontalPath() && pane.mode() == ViewMode.SCENE)
-      point[1] = pane.footprintHeight(active).orElseThrow();
+      point[1] = pane.footprintHeight(shape()).orElseThrow();
     return point;
   }
 
-  private double[] gripPixel(float[] matrix, TypedHandles.Handle handle) {
+  private double @Nullable [] gripPixel(float @Nullable [] matrix, TypedHandles.Handle handle) {
     return screen(matrix, displayedPosition(handle));
   }
 
-  private float[] projectionMatrix() {
+  private float @Nullable [] projectionMatrix() {
     return slice() ? null : pane.viewProjection();
   }
 
-  private List<Rectangle> gripBounds(float[] matrix) {
+  private List<Rectangle> gripBounds(float @Nullable [] matrix) {
     var bounds = new ArrayList<Rectangle>();
     int radius = StudioTheme.px("cad-handle-hit") / 2, gap = StudioTheme.px("space-2");
     for (int index = 0; index < gripCount(); index++) {
       if (!visible(index)) continue;
-      var point = gripPixel(matrix, model.handles().get(index));
+      var point = gripPixel(matrix, grips().handles().get(index));
       if (point == null) continue;
       int reach = index == focused && canvas().isFocusOwner() ? radius + gap : radius;
       bounds.add(
@@ -1365,17 +1410,19 @@ public final class HandleLayer {
     bounds.add(paintedBounds);
   }
 
-  private LevelGrip.Range levelRange() {
+  private LevelGrip.@Nullable Range levelRange() {
     if (model == null || !(model.value() instanceof MemberValue.BoxValue box)) return null;
     return new LevelGrip.Range(box.span().min().y(), box.span().max().y());
   }
 
-  private List<LevelGrip.Mark> levelMarks(float[] matrix, List<Rectangle> occupied) {
+  private List<LevelGrip.Mark> levelMarks(float @Nullable [] matrix, List<Rectangle> occupied) {
     if (levels.isEmpty() || !levelInSlice()) return List.of();
     var clip = slice() ? pane.sliceView().drawingBounds() : pane.editBounds();
     if (clip.isEmpty()) return List.of();
     LevelGrip.Projection project =
-        slice() ? pane.sliceView()::shapePixel : (x, y, z) -> project(matrix, x, y, z);
+        slice()
+            ? pane.sliceView()::shapePixel
+            : (x, y, z) -> project(Objects.requireNonNull(matrix), x, y, z);
     var metrics = canvas().getFontMetrics(StudioTheme.font("ui-caption"));
     var marks = new ArrayList<LevelGrip.Mark>(levels.size());
     for (int index = 0; index < levels.size(); index++) {
@@ -1413,7 +1460,7 @@ public final class HandleLayer {
     float[] matrix = projectionMatrix();
     int radius = StudioTheme.px("cad-handle") / 2;
     int ring = StudioTheme.px("stroke-focus");
-    String role = ShapeStroke.ink(active.role(), shapes.shapes().size());
+    String role = ShapeStroke.ink(shape().role(), shapes.shapes().size());
     paintMovingWire(g, matrix);
     // Draw the focused grip last so it stays legible over coincident marks.
     for (int index = 0; index < gripCount(); index++) {
@@ -1424,7 +1471,7 @@ public final class HandleLayer {
     g.dispose();
   }
 
-  private void paintMovingWire(Graphics2D g, float[] matrix) {
+  private void paintMovingWire(Graphics2D g, float @Nullable [] matrix) {
     // Trace only the moving wire; the outline layer owns the complete resting shape.
     if (dragging < 0 || dragging >= gripCount()) return;
     g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
@@ -1433,6 +1480,7 @@ public final class HandleLayer {
       if (pane.outlinesShown()) paintMovingPathEdges(g, matrix);
       return;
     }
+    var model = grips();
     for (int index = 0; index < model.handles().size(); index++) {
       var handle = model.handles().get(index);
       if (handle.shape() != TypedHandles.Shape.CORNER) continue;
@@ -1449,12 +1497,12 @@ public final class HandleLayer {
     }
   }
 
-  private void paintMovingPathEdges(Graphics2D g, float[] matrix) {
-    var handles = model.handles();
+  private void paintMovingPathEdges(Graphics2D g, float @Nullable [] matrix) {
+    var handles = grips().handles();
     var moving = gripPixel(matrix, handles.get(dragging));
     if (moving == null) return;
     int last = handles.size() - 1;
-    boolean wraps = active.closed() && last > 1;
+    boolean wraps = shape().closed() && last > 1;
     if (dragging > 0 || wraps)
       paintPathEdge(g, matrix, moving, handles.get(dragging > 0 ? dragging - 1 : last));
     if (dragging < last || wraps)
@@ -1462,15 +1510,15 @@ public final class HandleLayer {
   }
 
   private void paintPathEdge(
-      Graphics2D g, float[] matrix, double[] moving, TypedHandles.Handle neighbor) {
+      Graphics2D g, float @Nullable [] matrix, double[] moving, TypedHandles.Handle neighbor) {
     var end = gripPixel(matrix, neighbor);
     if (end != null) g.draw(new Line2D.Double(moving[0], moving[1], end[0], end[1]));
   }
 
   private void paintGrip(
-      Graphics2D g, float[] matrix, int index, int radius, int ring, String role) {
+      Graphics2D g, float @Nullable [] matrix, int index, int radius, int ring, String role) {
     if (index < 0 || index >= gripCount() || !visible(index)) return;
-    var handle = model.handles().get(index);
+    var handle = grips().handles().get(index);
     var screen = gripPixel(matrix, handle);
     if (screen == null) return;
     double x = screen[0], y = screen[1];
@@ -1508,7 +1556,7 @@ public final class HandleLayer {
         index == refusedIndex && refusedMessage != null);
   }
 
-  private void paintLevels(Graphics2D g, float[] matrix) {
+  private void paintLevels(Graphics2D g, float @Nullable [] matrix) {
     if (levels.isEmpty()) return;
     var marks = levelMarks(matrix, gripBounds(matrix));
     for (int index = 0; index < marks.size(); index++) {

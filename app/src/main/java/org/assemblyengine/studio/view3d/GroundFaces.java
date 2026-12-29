@@ -3,13 +3,14 @@ package org.assemblyengine.studio.view3d;
 import java.nio.ByteBuffer;
 import java.util.List;
 import org.assemblyengine.studio.serve.Point;
+import org.jspecify.annotations.Nullable;
 
 /// Shared upward-face detection for resident world meshes. Each caller specifies which meshes and
 /// elevations are eligible for its pick.
 final class GroundFaces {
   private GroundFaces() {}
 
-  static Point pick(Ray ray, CutRegion cut, List<TileMesh> meshes) {
+  static @Nullable Point pick(Ray ray, @Nullable CutRegion cut, List<TileMesh> meshes) {
     var origin = ray.origin();
     var direction = ray.direction();
     if (direction[1] >= 0) return null;

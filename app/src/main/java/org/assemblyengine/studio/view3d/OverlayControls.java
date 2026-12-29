@@ -20,6 +20,7 @@ import javax.swing.UIManager;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.QuickPicker;
+import org.jspecify.annotations.Nullable;
 
 /// The controls for what modules draw over the view: the check boxes in the key, the hand and
 /// tooltip over a pickable, and what the two overlay commands open.
@@ -35,12 +36,12 @@ final class OverlayControls {
   private final Map<String, Switch> switches = new LinkedHashMap<>();
   private List<ExtensionOverlayLayer.SwitchRow> placed = List.of();
   private boolean placing;
-  private JComponent pointing;
+  private @Nullable JComponent pointing;
   // A cursor of its own, so this hand is told apart from one a tool puts up.
   private final Cursor hand = new Cursor(Cursor.HAND_CURSOR);
-  private Cursor cursorBefore;
-  private String tooltip;
-  private String tooltipBefore;
+  private @Nullable Cursor cursorBefore;
+  private @Nullable String tooltip;
+  private @Nullable String tooltipBefore;
 
   OverlayControls(
       ExtensionOverlayLayer overlays, JComponent pane, JLayeredPane canvas, JPanel shelf) {
@@ -73,7 +74,7 @@ final class OverlayControls {
       box.setToolTipText((layer.shown() ? "Hide " : "Show ") + layer.name());
     }
     for (var id : gone) {
-      var box = switches.remove(id);
+      var box = Objects.requireNonNull(switches.remove(id));
       var parent = box.getParent();
       if (parent != null) parent.remove(box);
     }
@@ -141,7 +142,7 @@ final class OverlayControls {
   /// Shows that the thing under the pointer can be picked, or takes that back.
   ///
   /// @param pick what is under the pointer on `surface`, or null
-  void hover(JComponent surface, OverlayTargets.Pick pick) {
+  void hover(JComponent surface, OverlayTargets.@Nullable Pick pick) {
     if (pick == null) {
       if (pointing == surface) leave();
       return;

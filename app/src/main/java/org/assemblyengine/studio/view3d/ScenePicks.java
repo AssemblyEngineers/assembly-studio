@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /// Who has asked for clicks on the 3D view, the order in which a click is offered to them, and
 /// choosing a declaration outline in the scene or a slice.
@@ -30,8 +31,8 @@ final class ScenePicks {
   private final SlicePane slices;
   private final ElementPicker picker;
   private final Consumer<String> pickNote;
-  private BiConsumer<Ray, Boolean> scenePick;
-  private Consumer<View3dPane.DeclarationPick> declarationPick;
+  private @Nullable BiConsumer<Ray, Boolean> scenePick;
+  private @Nullable Consumer<View3dPane.DeclarationPick> declarationPick;
   private BooleanSupplier annotationArmed = () -> false;
   private Consumer<Optional<Ray>> annotationClick = ray -> {};
   private Supplier<List<String>> elementNames = List::of;
@@ -114,7 +115,8 @@ final class ScenePicks {
 
   /// Offers `ray` to the live design. A near miss can keep the selected element.
   void pickScene(Ray ray, boolean nearSelected) {
-    scenePick.accept(ray, nearSelected);
+    // click() asks hasScenePick first.
+    Objects.requireNonNull(scenePick).accept(ray, nearSelected);
   }
 
   /// Whether a declaration pick is registered and its reader has started.
@@ -129,13 +131,14 @@ final class ScenePicks {
 
   /// Reports `identity` with its source line unless it is already selected. Returns false when it
   /// has no confirmed line, so the click can go on to another pick.
-  boolean chooseDeclaration(OutlineLayer.Identity identity) {
+  boolean chooseDeclaration(OutlineLayer.@Nullable Identity identity) {
     if (identity == null) return false;
     Integer line = design.sourceLines().get(identity);
     if (line == null) return false;
     if (!outlines.isSelected(identity)) {
-      declarationPick.accept(
-          new View3dPane.DeclarationPick(identity.file(), identity.name(), line));
+      // Both callers come here only while takesDeclarations holds.
+      Objects.requireNonNull(declarationPick)
+          .accept(new View3dPane.DeclarationPick(identity.file(), identity.name(), line));
       pickNote.accept("Selected " + identity.name() + ".");
     }
     return true;

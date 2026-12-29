@@ -3,9 +3,11 @@ package org.assemblyengine.studio.view3d;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.jspecify.annotations.Nullable;
 
 /// What the last design check says about the preview, and the reader of the design's declared
 /// members.
@@ -30,9 +32,9 @@ final class PreviewDesignCheck {
       List<LanguageServer.Element> elements) {}
 
   private final DeclaredGeometry.Outlines outlines;
-  private DeclaredGeometry declaredGeometry;
-  private LanguageServer.Diagnostic blockingFinding;
-  private Consumer<LanguageServer.Diagnostic> openDesignFinding;
+  private @Nullable DeclaredGeometry declaredGeometry;
+  private LanguageServer.@Nullable Diagnostic blockingFinding;
+  private @Nullable Consumer<LanguageServer.Diagnostic> openDesignFinding;
   private boolean engineStarting;
   private boolean engineStartingSlowly;
   private boolean olderBinding;
@@ -93,11 +95,12 @@ final class PreviewDesignCheck {
   }
 
   void openFinding() {
-    openDesignFinding.accept(blockingFinding);
+    // A caller asks canOpenFinding first.
+    Objects.requireNonNull(openDesignFinding).accept(Objects.requireNonNull(blockingFinding));
   }
 
   /// The file of the finding that blocks the preview, or null.
-  String blockingFile() {
+  @Nullable String blockingFile() {
     return blockingFinding == null ? null : blockingFinding.file();
   }
 

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.view3d.RenderThread.Frame;
+import org.jspecify.annotations.Nullable;
 
 /// Which frame is on screen, and which scene it was drawn from.
 ///
@@ -18,7 +19,7 @@ import org.assemblyengine.studio.view3d.RenderThread.Frame;
 final class DisplayedFrame {
   // Advanced when the scene source changes. A frame drawn under an earlier revision never matches.
   private final AtomicLong sceneRevision = new AtomicLong();
-  private volatile Frame shown;
+  private volatile @Nullable Frame shown;
 
   /// The revision the next frame must be drawn under to match.
   long revision() {
@@ -31,19 +32,19 @@ final class DisplayedFrame {
   }
 
   /// The frame on screen, or null before the first and after [#clear].
-  Frame current() {
+  @Nullable Frame current() {
     return shown;
   }
 
   /// Puts `fresh` on screen and returns the frame it replaces, which the caller recycles.
-  Frame show(Frame fresh) {
+  @Nullable Frame show(@Nullable Frame fresh) {
     var previous = shown;
     shown = fresh;
     return previous;
   }
 
   /// Takes the frame off screen and returns it, or null when there was none.
-  Frame clear() {
+  @Nullable Frame clear() {
     return show(null);
   }
 
@@ -78,7 +79,7 @@ final class DisplayedFrame {
       int pixelsWide,
       int pixelsHigh,
       float pixelScale,
-      CutRegion cut) {
+      @Nullable CutRegion cut) {
     var frame = shown;
     if (frame == null || frame.isEmpty()) return false;
     var drawn = frame.params();

@@ -2,7 +2,9 @@ package org.assemblyengine.studio.view3d;
 
 import java.awt.Component;
 import java.awt.event.MouseEvent;
+import java.util.Objects;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// Decides which layer of the 3D pane receives each pointer event, and keeps a left-button gesture
 /// with the layer that took its press.
@@ -28,11 +30,11 @@ final class PointerOwnership {
   }
 
   // The component whose press began a gesture that belongs to the pick.
-  private Component pickGesture;
+  @Nullable private Component pickGesture;
   // The component whose left press began the gesture in progress, and the layer that took it. Both
   // are null between gestures.
-  private Component gesture;
-  private Owner gestureOwner;
+  @Nullable private Component gesture;
+  @Nullable private Owner gestureOwner;
 
   /// Who receives `event`. The answer advances the latch, so ask once per event.
   Owner ownerOf(MouseEvent event, boolean picking, boolean toolSession) {
@@ -62,7 +64,9 @@ final class PointerOwnership {
   // button down means that gesture ended without a click.
   private Owner latched(MouseEvent event, Owner ranked) {
     if (event.getID() == MouseEvent.MOUSE_MOVED) gesture = null;
-    return gesture != null && gesture == event.getComponent() ? gestureOwner : ranked;
+    if (gesture == null || gesture != event.getComponent()) return ranked;
+    // The press that latches a gesture names its owner with it.
+    return Objects.requireNonNull(gestureOwner);
   }
 
   /// Whether the pick owns `event`. The release can finish a pick before Swing sends the click that

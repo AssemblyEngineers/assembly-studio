@@ -8,6 +8,7 @@ import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
+import org.jspecify.annotations.Nullable;
 
 /// The sources of the sections the profile chart draws: the demo's, then each extension's in the
 /// order it registered.
@@ -22,11 +23,11 @@ import org.assemblyengine.studio.api.Registration;
 final class ProfileFeeds {
   private final Runnable linesChanged;
   private final LinkedHashMap<String, Feed> extensions = new LinkedHashMap<>();
-  private Feed demo;
+  private @Nullable Feed demo;
   // The element selected now, which a source may name only later.
-  private String selected;
+  private @Nullable String selected;
   // The element whose sources the chart shows.
-  private String followed;
+  private @Nullable String followed;
   private volatile boolean closed;
 
   /// @param linesChanged runs on the event thread after any feed is read or closed, until [#close]
@@ -79,7 +80,7 @@ final class ProfileFeeds {
 
   /// Follows the selection to its element's sources. A selection that no source names, or none at
   /// all, leaves the chart as it was.
-  void select(String element) {
+  void select(@Nullable String element) {
     requireEdt();
     selected = element;
     if (!closed && follow()) linesChanged.run();
@@ -148,15 +149,15 @@ final class ProfileFeeds {
 
   private final class Feed implements Registration {
     // Null for the demo's feed.
-    private final String id;
+    private final @Nullable String id;
     private final ProfileSource source;
     private final AtomicBoolean pending = new AtomicBoolean();
     private ProfileData data = ProfileData.NONE;
     private boolean published;
-    private Registration listener;
+    private @Nullable Registration listener;
     private volatile boolean active = true;
 
-    Feed(String id, ProfileSource source) {
+    Feed(@Nullable String id, ProfileSource source) {
       this.id = id;
       this.source = source;
     }

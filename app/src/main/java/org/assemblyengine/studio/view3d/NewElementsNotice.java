@@ -19,6 +19,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The overlay stays near the work even when the camera is far from the new elements.
 ///
@@ -35,7 +36,7 @@ final class NewElementsNotice extends StudioPanel {
       Buttons.quiet(Icons.get("close"), "Dismiss the new elements notice", Buttons.Height.COMPACT);
   private final Timer recheck;
   private int rechecks;
-  private Boolean stacked;
+  private @Nullable Boolean stacked;
 
   /// @param recheck asks again where the new elements are, on the event thread
   NewElementsNotice(Runnable showElements, Runnable dismissNotice, Runnable recheck) {
@@ -94,7 +95,7 @@ final class NewElementsNotice extends StudioPanel {
     return true;
   }
 
-  String visibleText() {
+  @Nullable String visibleText() {
     return isVisible() ? text.getText() : null;
   }
 
@@ -120,13 +121,13 @@ final class NewElementsNotice extends StudioPanel {
 
   /// Why Show and Dismiss are unavailable, or null when they can run. A review's comparison uses
   /// its own frame, so the commands wait for the scene to return.
-  String unavailable(UnseenElements unseen, boolean reviewing) {
+  @Nullable String unavailable(UnseenElements unseen, boolean reviewing) {
     if (unseen.notice().names().isEmpty() || !isVisible()) return View3dPane.NO_NEW_ELEMENTS;
     return reviewing ? View3dPane.NEW_ELEMENTS_AFTER_REVIEW : null;
   }
 
   /// Dismissal waits for the same conditions as Show, with a message of its own.
-  String dismissUnavailable(UnseenElements unseen, boolean reviewing) {
+  @Nullable String dismissUnavailable(UnseenElements unseen, boolean reviewing) {
     var reason = unavailable(unseen, reviewing);
     return View3dPane.NEW_ELEMENTS_AFTER_REVIEW.equals(reason)
         ? View3dPane.DISMISS_AFTER_REVIEW

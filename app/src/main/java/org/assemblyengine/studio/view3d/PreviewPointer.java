@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -13,6 +14,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.view3d.View3dPane.Pointed;
 import org.assemblyengine.studio.view3d.View3dPane.PointerPick;
+import org.jspecify.annotations.Nullable;
 
 /// Owns pointing in the preview from rest and pick through display, copy and zoom.
 ///
@@ -74,16 +76,16 @@ final class PreviewPointer implements AutoCloseable {
   private final Timer rest = new Timer(REST_MILLIS, event -> pick(worker));
 
   private long observedPublication;
-  private Function<Ray, Optional<PointerPick>> sceneCells;
+  private @Nullable Function<Ray, Optional<PointerPick>> sceneCells;
   private ViewMode mode = ViewMode.SCENE;
   private boolean comparing;
   private boolean closed;
-  private Pixel scenePixel;
-  private Request pending;
-  private SceneHit sceneHit;
-  private ZoomAnchor anchor;
-  private SlicePoint sliceHit;
-  private CopyPosition copy;
+  private @Nullable Pixel scenePixel;
+  private @Nullable Request pending;
+  private @Nullable SceneHit sceneHit;
+  private @Nullable ZoomAnchor anchor;
+  private @Nullable SlicePoint sliceHit;
+  private @Nullable CopyPosition copy;
 
   PreviewPointer(Supplier<SceneProjection> projection, Runnable readoutChanged) {
     this.projection = projection;
@@ -101,7 +103,7 @@ final class PreviewPointer implements AutoCloseable {
     if (sceneActive() && scenePixel != null && pending == null && !rest.isRunning()) rest.start();
   }
 
-  Pointed shown() {
+  @Nullable Pointed shown() {
     if (mode == ViewMode.SCENE) return sceneHit == null ? null : sceneHit.cell();
     return sliceHit == null ? null : sliceHit.cell();
   }
@@ -110,7 +112,7 @@ final class PreviewPointer implements AutoCloseable {
     return sliceHit == null ? "" : sliceHit.coordinates();
   }
 
-  Pointed lastPointed() {
+  @Nullable Pointed lastPointed() {
     return copy == null ? null : copy.cell();
   }
 
@@ -144,7 +146,7 @@ final class PreviewPointer implements AutoCloseable {
     if (shown) copy = null;
   }
 
-  void slicePointed(SlicePoint next) {
+  void slicePointed(@Nullable SlicePoint next) {
     if (closed || comparing || !isSlice(mode)) return;
     sliceHit = next;
     if (next != null) copy = new CopyPosition(mode, next.cell());
@@ -203,7 +205,7 @@ final class PreviewPointer implements AutoCloseable {
     return scenePixel == null ? 0 : (double) scenePixel.x() / projection.get().width();
   }
 
-  ZoomAnchor zoomAnchorAt(Pixel pixel) {
+  @Nullable ZoomAnchor zoomAnchorAt(Pixel pixel) {
     if (anchor == null || !sceneActive() || publication.get() != observedPublication) return null;
     var view = projection.get();
     return pixel.near(anchor.pixel()) && pixel.inside(view) && sameProjection(anchor.view(), view)
@@ -213,8 +215,8 @@ final class PreviewPointer implements AutoCloseable {
 
   /// Only the zoom that consumed the current anchor can carry it into the new camera. Applying this
   /// before notifying camera listeners prevents a listener's invalidation from being undone.
-  void cameraMoved(ZoomAnchor used) {
-    ZoomAnchor carried = null;
+  void cameraMoved(@Nullable ZoomAnchor used) {
+    @Nullable ZoomAnchor carried = null;
     if (used != null && used == anchor && observedPublication == publication.get()) {
       var view = projection.get();
       if (sameDimensions(used.view(), view) && used.pixel().inside(view))
@@ -223,7 +225,7 @@ final class PreviewPointer implements AutoCloseable {
     resetScene(carried);
   }
 
-  private boolean resetScene(ZoomAnchor nextAnchor) {
+  private boolean resetScene(@Nullable ZoomAnchor nextAnchor) {
     cancelPick();
     boolean expired = sceneHit != null;
     sceneHit = null;
@@ -267,7 +269,8 @@ final class PreviewPointer implements AutoCloseable {
     var request = beginPick();
     if (expired) readoutChanged.run();
     if (request == null || isCancelled(request)) return;
-    var search = sceneCells.apply(request.ray()).orElse(null);
+    // A request is made only with a source, and closing cancels it.
+    var search = Objects.requireNonNull(sceneCells).apply(request.ray()).orElse(null);
     if (search == null) {
       // An incompatible frame defers the query. It does not miss the cell or retire a zoom anchor.
       if (request == pending) pending = null;
@@ -277,7 +280,7 @@ final class PreviewPointer implements AutoCloseable {
     if (!isCancelled(request)) executor.execute(() -> search(request, search));
   }
 
-  private Request beginPick() {
+  private @Nullable Request beginPick() {
     if (!sceneActive() || scenePixel == null || sceneCells == null) return null;
     var view = projection.get();
     if (!scenePixel.inside(view)) {
@@ -329,7 +332,7 @@ final class PreviewPointer implements AutoCloseable {
     return first.width() == second.width() && first.height() == second.height();
   }
 
-  private static ZoomAnchor anchorAt(Request request, Pointed found) {
+  private static @Nullable ZoomAnchor anchorAt(Request request, Pointed found) {
     // Zooming puts the camera's target at the anchor's depth, and nearby see-through is a sphere
     // about the target. At the depth of a cell seen through the ground, the sphere would leave the
     // ground over it and hide the cell, and the camera would end up under the ground.

@@ -9,6 +9,7 @@ import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
 import org.assemblyengine.studio.artifacts.PlanCells.Content;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
+import org.jspecify.annotations.Nullable;
 
 /// The world before and after the selected plan: the blocks the plan changes, as they were and as
 /// they would be, with the changed cells marked over them.
@@ -28,7 +29,7 @@ public final class PlanLayer implements AutoCloseable {
   ///   not, Before draws the blocks the plan recorded and not the world's own.
   /// @param failure why nothing could be drawn, or null
   public record Loaded(
-      List<Change> cells, boolean truncated, boolean worldIsBefore, String failure) {
+      List<Change> cells, boolean truncated, boolean worldIsBefore, @Nullable String failure) {
     public Loaded {
       cells = List.copyOf(cells);
     }
@@ -53,9 +54,9 @@ public final class PlanLayer implements AutoCloseable {
       boolean drawnInFull,
       PlanChangeIndex changes,
       boolean worldIsBefore,
-      String failure) {
+      @Nullable String failure) {
     /// The box the changed cells fill, or null when none could be drawn.
-    public SliceSource.Extent extent() {
+    public SliceSource.@Nullable Extent extent() {
       return changes.extent();
     }
   }
@@ -67,7 +68,7 @@ public final class PlanLayer implements AutoCloseable {
   private final Runnable changed;
   private final int maxRuns;
   private final ComparisonBuild build;
-  private volatile State state;
+  private volatile @Nullable State state;
   private volatile boolean visible = true;
 
   /// @param world the scene the plan is drawn over, whose textures its blocks take
@@ -127,7 +128,7 @@ public final class PlanLayer implements AutoCloseable {
   }
 
   /// What the layer says about its plan, or null when none is selected or the read is still going.
-  public State state() {
+  public @Nullable State state() {
     return state;
   }
 

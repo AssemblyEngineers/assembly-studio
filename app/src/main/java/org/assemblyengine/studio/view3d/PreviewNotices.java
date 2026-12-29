@@ -34,6 +34,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 import org.assemblyengine.studio.view3d.View3dPane.SelectionNotice;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the shared footer slot and the notices that compete for it on the event thread.
 ///
@@ -66,7 +67,7 @@ final class PreviewNotices {
     /// The notice while see-through shows an element.
     ///
     /// @param extension the module whose request shows it, or null when the user chose it
-    static TerrainNotice through(String element, String extension) {
+    static TerrainNotice through(String element, @Nullable String extension) {
       var told = "terrain in front of " + element + " partly transparent.";
       String message;
       if (extension == null) message = "Terrain in front of " + element + " is partly transparent.";
@@ -88,7 +89,7 @@ final class PreviewNotices {
       boolean pathEditHint,
       boolean readoutLeads,
       boolean drawing,
-      DesignState.Facts design) {
+      DesignState.@Nullable Facts design) {
     boolean sliced() {
       return mode == ViewMode.PLAN || mode == ViewMode.ELEVATION;
     }
@@ -126,10 +127,10 @@ final class PreviewNotices {
   private final JPanel bannerActions = new StudioPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
   private final JPanel banner = new BannerRow();
   private final PaneContent bannerBar = PaneContent.bar(banner);
-  private AssetCopy assetCopy;
-  private PreviewProgress bannerDiagnostic;
+  private @Nullable AssetCopy assetCopy;
+  private @Nullable PreviewProgress bannerDiagnostic;
   private Runnable bannerCallback = () -> {};
-  private Runnable dismissAsset;
+  private @Nullable Runnable dismissAsset;
   private boolean assetHint;
 
   private final Prose saveText = Prose.small("", "text-secondary");
@@ -137,23 +138,23 @@ final class PreviewNotices {
   private final JButton saveCancel = Buttons.link("Cancel", Buttons.Height.COMPACT);
   private final PaneContent saveBar =
       PaneContent.bar(new WrappingNoticeRow(saveText, Ui.row(0, saveRetry, saveCancel)));
-  private BooleanSupplier canRetryEdit;
-  private Runnable editRetry;
+  private @Nullable BooleanSupplier canRetryEdit;
+  private @Nullable Runnable editRetry;
 
   private final Prose selectionText = Prose.small("", "text-secondary");
   private final JButton selectionAction =
       Buttons.link(Actions.get(SHOW_SELECTION).name(), Buttons.Height.COMPACT);
   private final PaneContent selectionBar =
       PaneContent.bar(new WrappingNoticeRow(selectionText, selectionAction, true));
-  private String selectionName;
+  private @Nullable String selectionName;
   private String selectionMessage = "";
-  private SelectionNotice selectionOverride;
+  private @Nullable SelectionNotice selectionOverride;
 
   private final Prose terrainText = Prose.small("", "text-secondary");
   private final JButton terrainAction = Buttons.link("", Buttons.Height.COMPACT);
   private final PaneContent terrainBar =
       PaneContent.bar(new WrappingNoticeRow(terrainText, terrainAction, true));
-  private TerrainNotice terrainNotice;
+  private @Nullable TerrainNotice terrainNotice;
 
   private final Prose absenceText = Prose.small("", "text-secondary");
   private final PaneContent absenceBar =
@@ -201,7 +202,10 @@ final class PreviewNotices {
     dismissAssetHint.setName("previewDismissAssetHint");
     dismissAssetHint.putClientProperty("studio.actionId", "scene.dismiss-asset-hint");
     dismissAssetHint.setFocusable(true);
-    dismissAssetHint.addActionListener(event -> dismissAsset.run());
+    dismissAssetHint.addActionListener(event -> {
+      // The hint shows only after the way to dismiss it is given.
+      Objects.requireNonNull(dismissAsset).run();
+    });
     bannerDetails.setName("previewBannerDetails");
     bannerDetails.setVisible(false);
     bannerActions.setOpaque(false);
@@ -285,7 +289,7 @@ final class PreviewNotices {
     return loading;
   }
 
-  void designMessage(JComponent message) {
+  void designMessage(@Nullable JComponent message) {
     address.removeAll();
     if (message != null) address.add(message, BorderLayout.CENTER);
     designFinding = message != null && message.getClientProperty(View3dPane.FINDING_NOTICE) != null;
@@ -303,14 +307,14 @@ final class PreviewNotices {
     refreshSlot.run();
   }
 
-  void selection(String name, String message) {
+  void selection(@Nullable String name, String message) {
     if (Objects.equals(name, selectionName) && message.equals(selectionMessage)) return;
     selectionName = name;
     selectionMessage = message;
     if (selectionOverride == null) updateSelectionRow();
   }
 
-  void selectionOverride(SelectionNotice notice) {
+  void selectionOverride(@Nullable SelectionNotice notice) {
     selectionOverride = notice;
     updateSelectionRow();
     refreshSlot.run();
@@ -318,7 +322,7 @@ final class PreviewNotices {
 
   /// Says why the selection has no place to show, or clears it with null. It carries no action:
   /// there is nothing to reveal until the engine knows where the element is.
-  void absence(String message) {
+  void absence(@Nullable String message) {
     String text = message == null ? "" : message;
     if (absenceText.getText().equals(text)) return;
     absenceText.setText(text);
@@ -327,7 +331,7 @@ final class PreviewNotices {
     absenceBar.repaint();
   }
 
-  void terrainNotice(TerrainNotice notice) {
+  void terrainNotice(@Nullable TerrainNotice notice) {
     if (Objects.equals(terrainNotice, notice)) return;
     terrainNotice = notice;
     Buttons.cancelPress(terrainAction);
@@ -356,7 +360,8 @@ final class PreviewNotices {
     selectionBar.repaint();
   }
 
-  void editSave(String message, BooleanSupplier stillCurrent, Runnable retry) {
+  void editSave(
+      @Nullable String message, @Nullable BooleanSupplier stillCurrent, @Nullable Runnable retry) {
     editRetry = retry;
     canRetryEdit = stillCurrent;
     saveCancel.setVisible(false);
@@ -375,8 +380,11 @@ final class PreviewNotices {
     return canRetryEdit != null && !canRetryEdit.getAsBoolean();
   }
 
-  Runnable currentEditRetry() {
-    return editRetry != null && canRetryEdit.getAsBoolean() && saveBar.getParent() == slot
+  @Nullable Runnable currentEditRetry() {
+    // A retry comes with the check that says whether it still holds.
+    return editRetry != null
+            && Objects.requireNonNull(canRetryEdit).getAsBoolean()
+            && saveBar.getParent() == slot
         ? editRetry
         : null;
   }
@@ -390,7 +398,12 @@ final class PreviewNotices {
     assetHint = visible;
   }
 
-  void banner(String text, String label, String id, Runnable callback, String details) {
+  void banner(
+      @Nullable String text,
+      @Nullable String label,
+      @Nullable String id,
+      Runnable callback,
+      @Nullable String details) {
     assetHint = false;
     bannerCallback = callback;
     dismissAssetHint.setVisible(false);
@@ -409,7 +422,10 @@ final class PreviewNotices {
         .setAccessibleName(assetCopy == null ? null : assetCopy.status());
     bannerAction.putClientProperty("studio.actionId", id);
     bannerDiagnostic =
-        details == null ? null : new PreviewProgress(text, 0, 0, details, null, null);
+        details == null
+            ? null
+            // A notice with details has a message to head them.
+            : new PreviewProgress(Objects.requireNonNull(text), 0, 0, details, null, null);
     bannerAction.setVisible(label != null);
     bannerDetails.setVisible(details != null);
     banner.setVisible(label != null || details != null);
@@ -430,6 +446,8 @@ final class PreviewNotices {
     }
 
     private void fitAssetCopy(String compactStatus, String compactAction) {
+      // The row is fitted only while it shows an offer of assets.
+      var copy = Objects.requireNonNull(assetCopy);
       // Measure the full copy and the other actions separately so the visible strings
       // cannot move the breakpoint.
       int otherActions =
@@ -437,11 +455,11 @@ final class PreviewNotices {
       int fullWidth =
           otherActions
               + ((BorderLayout) getLayout()).getHgap()
-              + textControlWidth(bannerText, assetCopy.status())
-              + textControlWidth(bannerAction, assetCopy.action());
+              + textControlWidth(bannerText, copy.status())
+              + textControlWidth(bannerAction, copy.action());
       boolean full = fullWidth <= getWidth();
-      String status = full ? assetCopy.status() : compactStatus;
-      String action = full ? assetCopy.action() : compactAction;
+      String status = full ? copy.status() : compactStatus;
+      String action = full ? copy.action() : compactAction;
       if (!status.equals(bannerText.getText())) bannerText.setText(status);
       if (!action.equals(bannerAction.getText())) bannerAction.setText(action);
     }
@@ -521,7 +539,7 @@ final class PreviewNotices {
     return display != null && display.standing();
   }
 
-  private Component nextNotice(Context context) {
+  private @Nullable Component nextNotice(Context context) {
     // Fixing the source can unblock the design even while the world is loading.
     if (designFinding) return address;
     if (!saveText.getText().isEmpty()) return saveBar;
@@ -536,7 +554,7 @@ final class PreviewNotices {
     return secondaryNotice(context);
   }
 
-  private Component secondaryNotice(Context context) {
+  private @Nullable Component secondaryNotice(Context context) {
     if (showSolveOwner(context)) return solveBar;
     if (!absenceText.getText().isEmpty()) return absenceBar;
     boolean bannerShown = showBanner(context);
@@ -547,7 +565,7 @@ final class PreviewNotices {
         : null;
   }
 
-  private Component selectionNotice(Context context) {
+  private @Nullable Component selectionNotice(Context context) {
     if (selectionOverride != null) return selectionBar;
     if (selectionName == null) return null;
     // With only declarations to draw, the selected outline's cut is the useful destination.
@@ -621,28 +639,33 @@ final class PreviewNotices {
     announceLater.stop();
   }
 
-  String progressDetails(ViewMode mode) {
+  @Nullable String progressDetails(ViewMode mode) {
     var display = loading.display(mode);
     return display == null ? null : display.progress().details();
   }
 
-  String progressUnavailable(ViewMode mode, String id) {
+  @Nullable String progressUnavailable(ViewMode mode, String id) {
     return PreviewLoading.unavailable(id, progressForAction(mode, id));
   }
 
-  private PreviewProgress progressForAction(ViewMode mode, String id) {
+  private @Nullable PreviewProgress progressForAction(ViewMode mode, String id) {
     return loading.forAction(mode, id, bannerBar.getParent() == slot ? bannerDiagnostic : null);
   }
 
   void runProgress(ViewMode mode, String id) {
     var progress = progressForAction(mode, id);
     if (PreviewLoading.unavailable(id, progress) != null) return;
+    // Without a task, or without what the action needs, the check above has returned.
+    var task = Objects.requireNonNull(progress);
     switch (id) {
-      case PreviewLoading.CANCEL -> progress.stop().run();
-      case PreviewLoading.RETRY -> progress.retry().run();
+      case PreviewLoading.CANCEL -> Objects.requireNonNull(task.stop()).run();
+      case PreviewLoading.RETRY -> Objects.requireNonNull(task.retry()).run();
       case PreviewLoading.DETAILS ->
           showDetails(
-              "Preview details", progress.message(), progress.details(), tileCount(progress));
+              "Preview details",
+              task.message(),
+              Objects.requireNonNull(task.details()),
+              tileCount(task));
       default -> throw new IllegalArgumentException(id);
     }
   }

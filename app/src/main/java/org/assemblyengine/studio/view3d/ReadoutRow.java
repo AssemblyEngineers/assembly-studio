@@ -12,6 +12,7 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The numbers and notes along the bottom of the 3D view: the camera's or the pointer's
 /// coordinates, the camera's distance and the readout's notes, or a focused grip's line in place of
@@ -38,10 +39,10 @@ final class ReadoutRow {
   private final JPanel card = new Card();
   private final JPanel row = new Row();
   // The camera the numbers show, so a pose that did not change formats nothing.
-  private Camera shownCamera;
+  private @Nullable Camera shownCamera;
   private String[] parts = {};
-  private String override;
-  private String leading;
+  private @Nullable String override;
+  private @Nullable String leading;
   private boolean scene;
   private boolean scenePose;
   private boolean pointing;
@@ -112,8 +113,8 @@ final class ReadoutRow {
       boolean scene,
       boolean scenePose,
       boolean drawing,
-      Point cell,
-      View3dPane.Pointed pointed,
+      @Nullable Point cell,
+      View3dPane.@Nullable Pointed pointed,
       Camera camera) {
     this.scene = scene;
     this.scenePose = scenePose;
@@ -151,7 +152,8 @@ final class ReadoutRow {
   ///
   /// @param override a footprint's note that replaces the numbers and every part, or null
   /// @param leading the notice that leads, kept first even when it must be clipped, or null
-  String show(String gripLine, String[] parts, String override, String leading) {
+  String show(
+      String gripLine, String[] parts, @Nullable String override, @Nullable String leading) {
     this.parts = parts;
     this.override = override;
     this.leading = leading;

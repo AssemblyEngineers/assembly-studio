@@ -5,6 +5,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.view3d.RenderThread.Frame;
+import org.jspecify.annotations.Nullable;
 
 /// The 3D view's render thread, the mailbox its frames come through and the frame on screen.
 ///
@@ -20,8 +21,8 @@ final class SceneRendering {
   private final SceneSource source;
   private final FrameMailbox frameMailbox;
   private final DisplayedFrame displayed = new DisplayedFrame();
-  private volatile RenderThread thread;
-  private volatile String failure;
+  private volatile @Nullable RenderThread thread;
+  private volatile @Nullable String failure;
 
   /// @param framesAvailable runs on the event thread when a drawn frame waits to be presented
   /// @param failed runs on the event thread when the renderer reports that graphics failed
@@ -66,7 +67,7 @@ final class SceneRendering {
   }
 
   /// Takes the newest frame waiting to be presented, or null.
-  Frame take() {
+  @Nullable Frame take() {
     return frameMailbox.take();
   }
 
@@ -81,7 +82,7 @@ final class SceneRendering {
   }
 
   /// The frame on screen, or null.
-  Frame shown() {
+  @Nullable Frame shown() {
     return displayed.current();
   }
 
@@ -100,7 +101,7 @@ final class SceneRendering {
       int pixelsWide,
       int pixelsHigh,
       float pixelScale,
-      CutRegion cut) {
+      @Nullable CutRegion cut) {
     return displayed.answersInput(
         camera, seeThrough, element, pixelsWide, pixelsHigh, pixelScale, cut);
   }
@@ -119,7 +120,7 @@ final class SceneRendering {
   }
 
   /// Why graphics failed, or null.
-  String failure() {
+  @Nullable String failure() {
     return failure;
   }
 

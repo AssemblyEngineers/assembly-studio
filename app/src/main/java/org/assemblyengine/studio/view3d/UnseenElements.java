@@ -10,6 +10,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.view3d.SceneProjection.Sight;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
+import org.jspecify.annotations.Nullable;
 
 /// Tracks elements made since the site opened until the builder sees or acknowledges them.
 final class UnseenElements {
@@ -23,20 +24,20 @@ final class UnseenElements {
     }
   }
 
-  private final Map<String, Extent> cells = new LinkedHashMap<>();
+  private final Map<String, @Nullable Extent> cells = new LinkedHashMap<>();
   private Notice notice = new Notice(List.of(), true, false);
 
-  boolean add(String name, Extent box) {
+  boolean add(@Nullable String name, @Nullable Extent box) {
     if (name == null || name.isBlank()) return false;
     cells.put(name, box);
     return true;
   }
 
-  boolean contains(String name) {
+  boolean contains(@Nullable String name) {
     return cells.containsKey(name);
   }
 
-  Extent bounds(String name) {
+  @Nullable Extent bounds(@Nullable String name) {
     return cells.get(name);
   }
 
@@ -50,7 +51,8 @@ final class UnseenElements {
 
   /// A late report cannot settle membership. An omitted element keeps its place in the tracker with
   /// no reported cells, and a deleted source file can settle removal even then.
-  boolean updateCells(Map<String, Extent> boxes, boolean current, Predicate<String> gone) {
+  boolean updateCells(
+      Map<String, @Nullable Extent> boxes, boolean current, Predicate<String> gone) {
     boolean changed = false;
     for (var iterator = cells.entrySet().iterator(); iterator.hasNext(); ) {
       var entry = iterator.next();
@@ -70,9 +72,12 @@ final class UnseenElements {
   }
 
   Notice refresh(
-      String selected, Sight selectedSight, boolean scanScene, Function<Extent, Sight> sceneSight) {
+      @Nullable String selected,
+      Sight selectedSight,
+      boolean scanScene,
+      Function<Extent, Sight> sceneSight) {
     var names = new ArrayList<String>();
-    boolean selectedAway = contains(selected) && selectedSight.outOfView();
+    boolean selectedAway = selected != null && contains(selected) && selectedSight.outOfView();
     if (selectedAway) names.add(selected);
     boolean selectedTooSmall = !selectedAway || selectedSight == Sight.TOO_SMALL;
     boolean awaitingSelection = contains(selected) && selectedSight == Sight.UNKNOWN;
@@ -101,7 +106,7 @@ final class UnseenElements {
     return notice;
   }
 
-  void forget(String name) {
+  void forget(@Nullable String name) {
     cells.remove(name);
   }
 

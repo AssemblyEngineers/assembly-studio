@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the first published drawing. The render worker may prepare meshes before a usable camera
 /// exists. Only a readback for the current placement can take over the empty view.
@@ -21,8 +22,8 @@ final class OpeningPreview {
 
   private final SceneFraming framing;
   private Stage stage = Stage.ORDINARY;
-  private PreviewProgress progress;
-  private String explicitProgress;
+  private @Nullable PreviewProgress progress;
+  private @Nullable String explicitProgress;
   private boolean endAfterOutlines;
   private boolean waitingForWorld;
   private Camera camera;
@@ -63,7 +64,7 @@ final class OpeningPreview {
     return guarded() && !placed;
   }
 
-  boolean progress(PreviewProgress next, boolean hasMesh) {
+  boolean progress(@Nullable PreviewProgress next, boolean hasMesh) {
     progress = next != null && next.stop() != null ? next : null;
     // A retryable outcome ends the progress surface even when no mesh will arrive. A cleared
     // notice can mean the source finished loading before its first readback is published.
@@ -76,7 +77,8 @@ final class OpeningPreview {
     return progress != null && begin(hasMesh);
   }
 
-  boolean siteOpening(String site, boolean drawing, int completed, int total, boolean hasMesh) {
+  boolean siteOpening(
+      @Nullable String site, boolean drawing, int completed, int total, boolean hasMesh) {
     if (site != null) {
       endAfterOutlines = false;
       explicitProgress = siteStage(site, drawing, completed, total);

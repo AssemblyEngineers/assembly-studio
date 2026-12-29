@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.serve.Span;
+import org.jspecify.annotations.Nullable;
 
 /// A see-through solid inside each box the selected element declares, drawn where the scene draws
 /// no cells in that box. A selection whose plan renders nothing then reads as an object under its
@@ -112,7 +113,7 @@ final class SelectionFill implements SceneSource {
   }
 
   @Override
-  public TextureAtlas atlas() {
+  public @Nullable TextureAtlas atlas() {
     return scene.atlas();
   }
 
@@ -127,7 +128,7 @@ final class SelectionFill implements SceneSource {
   }
 
   @Override
-  public BlockMeshes blocks() {
+  public @Nullable BlockMeshes blocks() {
     return scene.blocks();
   }
 

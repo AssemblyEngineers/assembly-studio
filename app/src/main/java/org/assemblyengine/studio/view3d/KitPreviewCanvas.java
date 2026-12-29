@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
@@ -27,6 +28,7 @@ import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// One bay of a kit section as the blocks its cells set, drawn off the main scene by a renderer of
 /// its own, with the textures the window's 3D view has.
@@ -54,7 +56,7 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
       String block,
       Map<String, String> properties,
       int paint,
-      Set<String> written) {
+      @Nullable Set<String> written) {
     /// A cell as the kit writes it.
     public Cell(int column, int row, String block, Map<String, String> properties, int paint) {
       this(column, row, block, properties, paint, null);
@@ -84,8 +86,8 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
 
   private record Built(
       List<TileMesh> meshes,
-      BlockMeshes blocks,
-      Bay bay,
+      @Nullable BlockMeshes blocks,
+      @Nullable Bay bay,
       List<String> plain,
       List<String> unlisted,
       List<String> answeredWithout) {}
@@ -113,17 +115,17 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   private long shown;
   // Guards the build that waits and whether one is running.
   private final Object queue = new Object();
-  private Runnable next;
+  @Nullable private Runnable next;
   private boolean building;
-  private volatile RenderThread renderer;
-  private volatile BlockList listed;
+  @Nullable private volatile RenderThread renderer;
+  @Nullable private volatile BlockList listed;
   private final Timer expiry = new Timer(KEPT_HIDDEN_MILLIS, event -> release());
   // Whether a build is one the renderer has not been told of. Only a paint tells it.
   private boolean unsent;
-  private RenderThread.Frame frame;
+  private RenderThread.@Nullable Frame frame;
   private Camera camera = FIRST_VIEW;
-  private Bay wanted;
-  private BlockMeshes textures;
+  @Nullable private Bay wanted;
+  @Nullable private BlockMeshes textures;
   private boolean closed;
 
   /// @param world the scene whose textures the blocks take, plain cubes while it has none
@@ -219,7 +221,8 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   }
 
   private void build() {
-    var bay = wanted;
+    // Only a canvas that was shown a bay builds one.
+    var bay = Objects.requireNonNull(wanted);
     var blocks = ComparedCells.blocksOf(world);
     textures = blocks;
     long number = ++asked;
@@ -238,7 +241,7 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
         build = next;
         next = null;
         building = build != null;
-        if (!building) return;
+        if (build == null) return;
       }
       build.run();
     }
@@ -321,7 +324,7 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   // ---- what is drawn ----
 
   @Override
-  public TextureAtlas atlas() {
+  public @Nullable TextureAtlas atlas() {
     var blocks = drawn.blocks();
     return blocks == null ? null : blocks.atlas();
   }
@@ -515,7 +518,7 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   }
 
   /// What was last asked to be drawn, for tests.
-  Bay wanted() {
+  @Nullable Bay wanted() {
     return wanted;
   }
 
@@ -523,7 +526,8 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   boolean settled() throws InterruptedException {
     if (shown != asked || getWidth() <= 0 || getHeight() <= 0) return false;
     update();
-    return renderer.awaitRest(1) && frame != null;
+    // The update above starts a renderer for a canvas that has a size.
+    return Objects.requireNonNull(renderer).awaitRest(1) && frame != null;
   }
 
   /// How long a hidden preview keeps its renderer, for tests.
@@ -537,7 +541,7 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   }
 
   /// The renderer while there is one, for tests of its release.
-  RenderThread rendererForTest() {
+  @Nullable RenderThread rendererForTest() {
     return renderer;
   }
 }

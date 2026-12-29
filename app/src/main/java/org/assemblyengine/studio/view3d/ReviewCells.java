@@ -8,6 +8,7 @@ import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
 import org.assemblyengine.studio.artifacts.PlanCells.Content;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
+import org.jspecify.annotations.Nullable;
 
 /// The design cells of a review, as the checkpoint has them and as the proposed files do, drawn as
 /// the two sides of one [SceneComparison].
@@ -25,7 +26,7 @@ final class ReviewCells implements AutoCloseable {
   private final ComparisonBuild build;
   private volatile List<Run> before = List.of();
   private volatile List<Run> after = List.of();
-  private volatile PlanLayer.State state;
+  private volatile PlanLayer.@Nullable State state;
 
   /// @param world the scene whose textures draw the cells
   /// @param changed called, on no particular thread, when what is drawn changes
@@ -84,7 +85,7 @@ final class ReviewCells implements AutoCloseable {
   }
 
   /// The block a run sets, or null when it sets none.
-  private static Content block(Run run) {
+  private static @Nullable Content block(@Nullable Run run) {
     if (run == null || run.role() == Role.CLEAR) return null;
     return new Content(run.block(), run.properties(), null);
   }
@@ -99,7 +100,7 @@ final class ReviewCells implements AutoCloseable {
   }
 
   /// What is drawn, or null before the first build is ready.
-  PlanLayer.State state() {
+  PlanLayer.@Nullable State state() {
     return state;
   }
 

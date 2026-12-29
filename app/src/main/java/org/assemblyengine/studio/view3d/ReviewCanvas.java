@@ -19,6 +19,7 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.AddressChanges.Change;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The 3D view of a review: the world with the design as the checkpoint has it, as the proposed
 /// files do, or the two split by a divider, under the same bar an open plan has.
@@ -29,7 +30,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 final class ReviewCanvas extends StudioPanel implements SceneSource, AutoCloseable {
   private final SceneSource world;
   private final Consumer<Throwable> failed;
-  private final Consumer<String> pointed;
+  private final Consumer<@Nullable String> pointed;
   private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
   private final ReviewCells cells;
   private final PlanChangesView changes =
@@ -37,30 +38,33 @@ final class ReviewCanvas extends StudioPanel implements SceneSource, AutoCloseab
   private final PreviewPointer pointer = new PreviewPointer(this::projection, this::showPointed);
   private final FrameMailbox frameMailbox =
       new FrameMailbox(this::presentLatestFrame, this::graphicsFailed);
-  private volatile RenderThread renderer;
+  private volatile @Nullable RenderThread renderer;
   private volatile boolean closed;
   private boolean graphicsFailed;
   // Nothing is drawn before the first review arrives, which says where to look.
   private boolean available;
-  RenderThread.Frame frame;
-  RenderThread.Params lastParams;
-  private Color lastBackground;
-  private ComparisonLook lastLook;
+  RenderThread.@Nullable Frame frame;
+  RenderThread.@Nullable Params lastParams;
+  private @Nullable Color lastBackground;
+  private @Nullable ComparisonLook lastLook;
 
   private Camera camera;
   // The cells the camera frames, fitted to the room the view has once it is laid out.
-  private SliceSource.Extent framed;
-  private Dimension fittedTo;
+  private SliceSource.@Nullable Extent framed;
+  private @Nullable Dimension fittedTo;
   // Whether the reviewer has moved the camera since the last framing, which a resize keeps.
   private boolean cameraMoved;
 
   private ReviewMarks marks = ReviewMarks.NONE;
-  private Change selected;
+  private @Nullable Change selected;
 
   /// @param failed called once when the view cannot be drawn
   /// @param pointed takes what happens to the changed block under the pointer, or null for none
   ReviewCanvas(
-      SceneSource world, Camera camera, Consumer<Throwable> failed, Consumer<String> pointed) {
+      SceneSource world,
+      Camera camera,
+      Consumer<Throwable> failed,
+      Consumer<@Nullable String> pointed) {
     super(null);
     this.world = world;
     this.camera = camera;
@@ -113,7 +117,7 @@ final class ReviewCanvas extends StudioPanel implements SceneSource, AutoCloseab
     repaint();
   }
 
-  void selectAddress(Change next) {
+  void selectAddress(@Nullable Change next) {
     selected = next;
     getAccessibleContext().setAccessibleDescription(next == null ? null : next.address());
     repaint();
@@ -143,7 +147,7 @@ final class ReviewCanvas extends StudioPanel implements SceneSource, AutoCloseab
   }
 
   @Override
-  public TextureAtlas atlas() {
+  public @Nullable TextureAtlas atlas() {
     return world.atlas();
   }
 
@@ -355,7 +359,7 @@ final class ReviewCanvas extends StudioPanel implements SceneSource, AutoCloseab
           g,
           spans,
           chosen,
-          chosen == null ? null : selected.address(),
+          selected == null || chosen == null ? null : selected.address(),
           camera,
           getWidth(),
           getHeight(),

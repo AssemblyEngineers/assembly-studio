@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import java.util.LinkedHashMap;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
+import org.jspecify.annotations.Nullable;
 
 /// Loading can affect a particular view or the world shared by several views. Standing reports
 /// describe an already drawn preview and yield to any work or failure for the current view.
@@ -13,11 +14,11 @@ final class PreviewLoading {
   record Display(PreviewProgress progress, boolean standing) {}
 
   private final LinkedHashMap<String, PreviewProgress> standingProblems = new LinkedHashMap<>();
-  private PreviewProgress world;
-  private PreviewProgress slices;
-  private PreviewProgress graphics;
+  private @Nullable PreviewProgress world;
+  private @Nullable PreviewProgress slices;
+  private @Nullable PreviewProgress graphics;
 
-  void world(PreviewProgress progress) {
+  void world(@Nullable PreviewProgress progress) {
     world = progress;
   }
 
@@ -25,7 +26,7 @@ final class PreviewLoading {
     return world != null;
   }
 
-  boolean standingProblem(String owner, PreviewProgress problem) {
+  boolean standingProblem(String owner, @Nullable PreviewProgress problem) {
     if (problem == null) return standingProblems.remove(owner) != null;
     standingProblems.putLast(owner, problem);
     return true;
@@ -58,7 +59,7 @@ final class PreviewLoading {
     return true;
   }
 
-  Display display(ViewMode mode) {
+  @Nullable Display display(ViewMode mode) {
     var active =
         switch (mode) {
           case SCENE -> graphics != null ? graphics : world;
@@ -73,13 +74,14 @@ final class PreviewLoading {
   }
 
   /// A banner's diagnostic is a fallback only while that banner is mounted.
-  PreviewProgress forAction(ViewMode mode, String id, PreviewProgress mountedDiagnostic) {
+  @Nullable PreviewProgress forAction(
+      ViewMode mode, String id, @Nullable PreviewProgress mountedDiagnostic) {
     var shown = display(mode);
     if (shown != null) return shown.progress();
     return DETAILS.equals(id) ? mountedDiagnostic : null;
   }
 
-  static String unavailable(String id, PreviewProgress progress) {
+  static @Nullable String unavailable(String id, @Nullable PreviewProgress progress) {
     if (progress == null) return "No preview loading task.";
     return switch (id) {
       case CANCEL -> progress.stop() == null ? "Preview loading cannot be cancelled now." : null;
