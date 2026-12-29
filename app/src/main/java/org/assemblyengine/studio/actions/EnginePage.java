@@ -19,6 +19,7 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The Engine page of Settings: which engine Studio runs, whether it works, and how to change it.
 ///
@@ -49,20 +50,20 @@ final class EnginePage {
   private final JButton retrySave = Buttons.link("Retry", Buttons.Height.COMPACT);
   private final JComponent retryRow;
   private final JComponent saveRow;
-  private Runnable unsubscribe;
-  private Engine checked;
-  private EngineCheck.Result result;
+  private @Nullable Runnable unsubscribe;
+  private @Nullable Engine checked;
+  private EngineCheck.@Nullable Result result;
   private long check;
   private Optional<Engine> found = Optional.empty();
   private boolean attached;
-  private String shownDetails;
+  private @Nullable String shownDetails;
   private Picker picker =
       (parent, start) ->
           FilePickers.file(parent, "Choose the ae program", "Use this engine", start);
 
   /// The native file panel, which a test replaces.
   interface Picker {
-    Optional<Path> pick(Component owner, Path start);
+    Optional<Path> pick(Component owner, @Nullable Path start);
   }
 
   void picker(Picker picker) {
@@ -189,7 +190,7 @@ final class EnginePage {
     repaintPage();
   }
 
-  private void refreshEngineState(Engine engine, boolean demo) {
+  private void refreshEngineState(@Nullable Engine engine, boolean demo) {
     if (demo) {
       show(
           "Recorded engine replies",
@@ -206,7 +207,7 @@ final class EnginePage {
       showChecking(engine);
       checkEngine(engine);
     } else if (result != null) {
-      showResult(engine);
+      showResult(engine, result);
     } else {
       showChecking(engine);
     }
@@ -237,12 +238,13 @@ final class EnginePage {
         outcome -> {
           if (mine != check || !attached) return;
           result = outcome;
-          showResult(engine);
+          showResult(engine, outcome);
           repaintPage();
         });
   }
 
-  private void refreshAlternatives(Engine engine, boolean demo, String unavailable) {
+  private void refreshAlternatives(
+      @Nullable Engine engine, boolean demo, @Nullable String unavailable) {
     var foundNow = found.filter(candidate -> !candidate.equals(engine));
     boolean overridesDefault = !demo && engines.hasEngineOverride();
     SettingsDialog.setAvailability(context, DEFAULT_ENGINE, useDefault, overridesDefault);
@@ -281,8 +283,7 @@ final class EnginePage {
         null);
   }
 
-  private void showResult(Engine engine) {
-    var outcome = result;
+  private void showResult(Engine engine, EngineCheck.Result outcome) {
     var versionText = outcome.version() == null ? "Not reported by this engine" : outcome.version();
     if (outcome.ready()) {
       show(engine.executable().toString(), true, versionText, "Ready", "success-text", null, null);
@@ -301,11 +302,11 @@ final class EnginePage {
   private void show(
       String location,
       boolean exactLocation,
-      String versionText,
+      @Nullable String versionText,
       String stateText,
       String stateToken,
-      String fixText,
-      String detailsText) {
+      @Nullable String fixText,
+      @Nullable String detailsText) {
     // A path is exact text, in the mono face; a sentence about there being none is not.
     path.setFont(StudioTheme.font(exactLocation ? "code-small" : "ui-body"));
     setText(path, location);

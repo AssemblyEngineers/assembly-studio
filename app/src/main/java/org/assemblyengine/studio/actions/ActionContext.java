@@ -2,6 +2,7 @@ package org.assemblyengine.studio.actions;
 
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import org.jspecify.annotations.Nullable;
 
 /// What a window offers the menus and the palette: running an action and naming its command.
 ///
@@ -24,7 +25,7 @@ public interface ActionContext {
   default void clearStatus(String text) {}
 
   /// Why this action is unavailable in the current window, or null when it is available.
-  default String unavailableReason(String id) {
+  default @Nullable String unavailableReason(String id) {
     return null;
   }
 
@@ -42,9 +43,9 @@ public interface ActionContext {
     CommandTargets LIVE = id -> null;
 
     /// The captured target for a scoped action, or null for an action that resolves when invoked.
-    DisplayedTarget target(String actionId);
+    @Nullable DisplayedTarget target(String actionId);
 
-    default String unavailableReason(String actionId) {
+    default @Nullable String unavailableReason(String actionId) {
       var target = target(actionId);
       return target == null ? null : target.unavailableReason();
     }
@@ -63,13 +64,13 @@ public interface ActionContext {
       return current == ABSENT;
     }
 
-    boolean sameBinding(DisplayedTarget other) {
+    boolean sameBinding(@Nullable DisplayedTarget other) {
       if (other == null) return false;
       if (isAbsent()) return other.isAbsent();
       return !other.isAbsent() && current.getAsBoolean();
     }
 
-    String unavailableReason() {
+    @Nullable String unavailableReason() {
       return current.getAsBoolean() ? null : changedReason;
     }
   }
@@ -90,7 +91,7 @@ public interface ActionContext {
   }
 
   /// The window to use when the active window does not belong to this context.
-  default java.awt.Window actionWindow() {
+  default java.awt.@Nullable Window actionWindow() {
     return null;
   }
 
@@ -100,19 +101,19 @@ public interface ActionContext {
   }
 
   /// Whether Undo and Redo act on the site's last design edit at this focus.
-  default boolean designUndoAt(java.awt.Component focused) {
+  default boolean designUndoAt(java.awt.@Nullable Component focused) {
     return false;
   }
 
   /// The history of its own that `focused` works on without being text, as a kit's grid works on
   /// its text, or null. Undo and Redo there act on it and never on the site's design.
-  default OwnHistory ownHistoryAt(java.awt.Component focused) {
+  default @Nullable OwnHistory ownHistoryAt(java.awt.@Nullable Component focused) {
     return null;
   }
 
   interface OwnHistory {
     /// Why Undo, or Redo, has no step to take now, or null when it has one.
-    String unavailableReason(boolean redo);
+    @Nullable String unavailableReason(boolean redo);
 
     void step(boolean redo);
   }
@@ -131,7 +132,7 @@ public interface ActionContext {
   /// toolbar keeps such a command in place, disabled, with this as its reason: a step that left and
   /// came back each time the engine restarts would make the toolbar flicker, and at times leave it
   /// empty.
-  default String toolbarWaitReason(String id) {
+  default @Nullable String toolbarWaitReason(String id) {
     return null;
   }
 

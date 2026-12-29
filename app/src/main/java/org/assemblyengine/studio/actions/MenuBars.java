@@ -53,6 +53,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.jspecify.annotations.Nullable;
 
 /// Builds a window's menu bar.
 ///
@@ -134,7 +135,9 @@ public final class MenuBars {
   private static final String CLOSE_WINDOW = "window.close";
   private static final String WELCOME_WINDOW = "window.welcome";
   private static final String TOGGLE_FULL_SCREEN = "window.full-screen";
-  private static final KeyStroke PRIMARY_CLOSE_KEY = Actions.get(CLOSE_TAB).keyStroke();
+  // The close-tab action is registered with a key on every platform.
+  private static final KeyStroke PRIMARY_CLOSE_KEY =
+      Objects.requireNonNull(Actions.get(CLOSE_TAB).keyStroke());
   private static final String PRIMARY_CLOSE_HINT = Actions.get(CLOSE_TAB).keyText();
   private static final String WINDOW_CLOSE_HINT = Actions.get(CLOSE_WINDOW).keyText();
   private static final Set<String> FOCUSED_TEXT_ACTIONS =
@@ -160,7 +163,7 @@ public final class MenuBars {
     private static final String PACKAGE = "com.apple.eawt";
     private static final boolean EXPORTED =
         Desktop.class.getModule().isExported(PACKAGE, MenuBars.class.getModule());
-    private static final NativeFullScreen ACCESS = load();
+    private static final @Nullable NativeFullScreen ACCESS = load();
     private final Object application;
     private final Method toggle;
     private final Class<?> listenerType;
@@ -174,7 +177,7 @@ public final class MenuBars {
       this.addListener = addListener;
     }
 
-    private static NativeFullScreen load() {
+    private static @Nullable NativeFullScreen load() {
       if (!StudioAction.MAC || !EXPORTED || !Desktop.isDesktopSupported()) return null;
       try {
         var applicationType = Class.forName(PACKAGE + ".Application");
@@ -267,7 +270,7 @@ public final class MenuBars {
 
   /// A native callback can outlive the item in the popup. Its target travels with that item.
   private record MenuChoice(JMenu menu, DisplayedTarget target) {
-    private String refusal(JMenuItem item, ActionContext context, String id) {
+    private @Nullable String refusal(JMenuItem item, ActionContext context, String id) {
       // A Swing accelerator runs during its shortcut key event. A mouse or keyboard menu choice
       // uses the displayed target, including when Aqua delivers it later as an action event.
       if (EventQueue.getCurrentEvent() instanceof KeyEvent key
@@ -985,7 +988,8 @@ public final class MenuBars {
 
   private static void dispatchAppMenu(String id) {
     var frame = studioFrame(activeWindow());
-    if (frame != null) dispatch(frameContext(frame), id);
+    // A Studio frame is one whose menu bar holds a context.
+    if (frame != null) dispatch(Objects.requireNonNull(frameContext(frame)), id);
   }
 
   private static Window activeWindow() {
@@ -994,7 +998,7 @@ public final class MenuBars {
     return focused == null ? focus.getActiveWindow() : focused;
   }
 
-  static Component focusedComponent() {
+  static @Nullable Component focusedComponent() {
     var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
     var focusedWindow = keyboardWindow(keys);
     if (focusedWindow == null)
@@ -1006,8 +1010,10 @@ public final class MenuBars {
             candidate.isShowing() && SwingUtilities.getWindowAncestor(candidate) == focusedWindow);
   }
 
-  static Component focusedComponent(
-      Component current, Component permanent, Predicate<Component> inFocusedWindow) {
+  static @Nullable Component focusedComponent(
+      @Nullable Component current,
+      @Nullable Component permanent,
+      Predicate<Component> inFocusedWindow) {
     // AppKit can invoke a frame's menu while an owned dialog has focus. Its former focus owner
     // must not receive the native command, even during the handoff between the two windows.
     if (current != null
@@ -1047,7 +1053,7 @@ public final class MenuBars {
     return keyboardWindow(KeyboardFocusManager.getCurrentKeyboardFocusManager()) instanceof JDialog;
   }
 
-  private static ActionContext frameContext(JFrame frame) {
+  private static @Nullable ActionContext frameContext(JFrame frame) {
     var bar = frame.getJMenuBar();
     return bar == null ? null : (ActionContext) bar.getClientProperty(ACTION_CONTEXT);
   }
@@ -1056,14 +1062,14 @@ public final class MenuBars {
     return frame.isDisplayable() && frame.isVisible() && frameContext(frame) != null;
   }
 
-  private static JFrame studioFrame(Window window) {
+  private static @Nullable JFrame studioFrame(@Nullable Window window) {
     for (Window owner = window; owner != null; owner = owner.getOwner()) {
       if (owner instanceof JFrame frame && isOpenStudioFrame(frame)) return frame;
     }
     return null;
   }
 
-  private static Window actionWindow(ActionContext context) {
+  private static @Nullable Window actionWindow(ActionContext context) {
     var active = activeWindow();
     var frame = studioFrame(active);
     return frame != null && frameContext(frame) == context ? active : context.actionWindow();
@@ -1078,7 +1084,7 @@ public final class MenuBars {
 
   /// Frame actions are available in both welcome and site windows; detached panes have the same
   /// context as their site but keep their own window controls.
-  public static String windowActionUnavailableReason(String id, ActionContext context) {
+  public static @Nullable String windowActionUnavailableReason(String id, ActionContext context) {
     var window = actionWindow(context);
     if (window == null || !window.isDisplayable()) return "There is no open window.";
     if (id.equals(CLOSE_WINDOW)) return null;
@@ -1103,7 +1109,7 @@ public final class MenuBars {
     };
   }
 
-  private static String fullScreenUnavailableReason(JFrame frame) {
+  private static @Nullable String fullScreenUnavailableReason(JFrame frame) {
     if (!StudioAction.MAC) return "Native full screen is only available on macOS.";
     if (!NativeFullScreen.EXPORTED) {
       return "Full screen is turned off for this launch of Studio.";
@@ -1157,7 +1163,7 @@ public final class MenuBars {
     frame.setExtendedState((state & mask) == mask ? state & ~mask : state | mask);
   }
 
-  private static JFrame nextStudioFrame(JFrame current) {
+  private static @Nullable JFrame nextStudioFrame(JFrame current) {
     var frames = Frame.getFrames();
     for (int i = 0; i < frames.length; i++) {
       if (frames[i] != current) continue;
@@ -1405,7 +1411,7 @@ public final class MenuBars {
   }
 
   private static JMenuItem item(
-      StudioAction action, ActionContext context, Surface surface, MenuChoice choice) {
+      StudioAction action, ActionContext context, Surface surface, @Nullable MenuChoice choice) {
     var id = action.id();
     if (surface.pathsOnly()) {
       var placement = new JMenuItem();
@@ -1541,7 +1547,7 @@ public final class MenuBars {
   }
 
   /// What to say of a key that works only while one component has focus, or null for any other.
-  private static String focusedKeyHint(StudioAction action) {
+  private static @Nullable String focusedKeyHint(StudioAction action) {
     if (KeyBindings.renderShortcut(action.id()))
       return "Key " + action.keyText() + " while the render image has focus.";
     if (KeyBindings.kitShortcut(action.id()))
@@ -1551,7 +1557,7 @@ public final class MenuBars {
 
   /// A screen reader names a disabled item without its tooltip, so the reason joins the shortcut in
   /// the description it reads.
-  private static void describe(JMenuItem item, StudioAction action, String reason) {
+  private static void describe(JMenuItem item, StudioAction action, @Nullable String reason) {
     var keys = Actions.shortcuts(action).stream().map(StudioAction::keyText).toList();
     var shortcut = String.join(" / ", keys);
     item.getAccessibleContext()
@@ -1606,7 +1612,7 @@ public final class MenuBars {
       ActionContext context,
       Surface surface,
       String id,
-      String reason,
+      @Nullable String reason,
       boolean focusedEdit) {
     var accelerator = (KeyStroke) item.getClientProperty(KeyStroke.class);
     // A key that moves a render camera or a kit preview acts only on the focused one. A menu
@@ -1631,7 +1637,7 @@ public final class MenuBars {
   }
 
   private static boolean releasesNativeAccelerator(
-      JMenuItem item, String reason, boolean focusedEdit) {
+      JMenuItem item, @Nullable String reason, boolean focusedEdit) {
     if (reason != null) return true;
     if (item.getClientProperty(MenuChoice.class) instanceof MenuChoice choice
         && !choice.menu().isSelected()) return true;
@@ -1640,8 +1646,8 @@ public final class MenuBars {
     return focusedEdit && dialogOwnsKeyboard();
   }
 
-  static String actionReasonAtFocus(
-      ActionContext context, String id, Component focus, boolean focusedEdit) {
+  static @Nullable String actionReasonAtFocus(
+      ActionContext context, String id, @Nullable Component focus, boolean focusedEdit) {
     var direction = Direction.forAction(id);
     var own = direction == null ? null : context.ownHistoryAt(focus);
     if (own != null) return own.unavailableReason(direction == Direction.REDO);
@@ -1655,7 +1661,7 @@ public final class MenuBars {
     return reason == null ? context.unavailableReason(id) : reason;
   }
 
-  static void dispatchMenu(ActionContext context, String id, Component focusOwner) {
+  static void dispatchMenu(ActionContext context, String id, @Nullable Component focusOwner) {
     var direction = Direction.forAction(id);
     var own = direction == null ? null : context.ownHistoryAt(focusOwner);
     if (own != null) {
@@ -1669,7 +1675,8 @@ public final class MenuBars {
     }
     if (isFocusedTextAction(id)) {
       var reason = focusedTextUnavailableReason(id, context, focusOwner);
-      if (reason == null) editText(id, (JTextComponent) focusOwner);
+      // Only a text component has no reason against the action.
+      if (reason == null) editText(id, (JTextComponent) Objects.requireNonNull(focusOwner));
       else context.status(reason);
       return;
     }
@@ -1687,7 +1694,8 @@ public final class MenuBars {
     else context.status(reason);
   }
 
-  static String contextualDesignEdit(String id, ActionContext context, Component focus) {
+  static @Nullable String contextualDesignEdit(
+      String id, ActionContext context, @Nullable Component focus) {
     var direction = Direction.forAction(id);
     if (direction == null) return null;
     var history = FieldHistory.at(focus);
@@ -1706,8 +1714,8 @@ public final class MenuBars {
     dispatch(context, context.hasOpenTab() ? CLOSE_TAB : CLOSE_WINDOW);
   }
 
-  private static String focusedTextUnavailableReason(
-      String id, ActionContext context, Component focusOwner) {
+  private static @Nullable String focusedTextUnavailableReason(
+      String id, @Nullable ActionContext context, @Nullable Component focusOwner) {
     if (!(focusOwner instanceof JTextComponent text) || !text.isEnabled()) {
       return "Focus a text field or editor first.";
     }
@@ -1748,8 +1756,8 @@ public final class MenuBars {
     }
   }
 
-  private static String undoUnavailable(String id, JTextComponent text) {
-    var direction = Direction.forAction(id);
+  private static @Nullable String undoUnavailable(String id, JTextComponent text) {
+    var direction = Objects.requireNonNull(Direction.forAction(id));
     boolean redo = direction == Direction.REDO;
     var designField = FieldHistory.at(text);
     boolean available;
@@ -1765,7 +1773,7 @@ public final class MenuBars {
   }
 
   private static void undoText(String id, JTextComponent text) {
-    var direction = Direction.forAction(id);
+    var direction = Objects.requireNonNull(Direction.forAction(id));
     boolean redo = direction == Direction.REDO;
     var designField = FieldHistory.at(text);
     if (designField != null) {
@@ -1774,13 +1782,14 @@ public final class MenuBars {
       if (redo) area.redoLastAction();
       else area.undoLastAction();
     } else {
-      var history = fieldUndo(text);
+      // Callers edit only after undoUnavailable found a history with a step to take.
+      var history = Objects.requireNonNull(fieldUndo(text));
       if (redo) history.redo();
       else history.undo();
     }
   }
 
-  private static UndoManager fieldUndo(JTextComponent text) {
+  private static @Nullable UndoManager fieldUndo(JTextComponent text) {
     return text.getDocument().getProperty(TEXT_UNDO) instanceof UndoManager manager
         ? manager
         : null;

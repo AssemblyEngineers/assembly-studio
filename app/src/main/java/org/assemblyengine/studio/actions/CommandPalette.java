@@ -17,6 +17,7 @@ import org.assemblyengine.studio.actions.ActionContext.CommandTargets;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.QuickPicker;
+import org.jspecify.annotations.Nullable;
 
 /// A searchable view of the action registry for commands without a menu or dedicated shortcut.
 ///
@@ -34,7 +35,7 @@ public final class CommandPalette {
   private CommandPalette() {}
 
   /// The palette returns focus to the control it covered when a choice closes it.
-  public static Component focusBeforePalette(Component focus) {
+  public static @Nullable Component focusBeforePalette(@Nullable Component focus) {
     if (focus == null) return null;
     var picker = SwingUtilities.getAncestorOfClass(QuickPicker.class, focus);
     return picker instanceof QuickPicker<?> palette
@@ -99,10 +100,10 @@ public final class CommandPalette {
   /// The origin is captured before the picker takes focus. Action routing and dock navigation both
   /// use that control while focus is in the picker.
   static QuickPicker<StudioAction> createPicker(
-      ActionContext context, QuickPicker.Recents recents, Component origin) {
+      ActionContext context, QuickPicker.Recents recents, @Nullable Component origin) {
     var paths = new HashMap<>(MenuBars.actionPaths(context));
     var targets = context.captureCommandTargets();
-    Function<StudioAction, String> reason =
+    Function<StudioAction, @Nullable String> reason =
         action -> unavailableReason(context, action.id(), origin, targets);
     var picker =
         new QuickPicker<>(
@@ -154,7 +155,8 @@ public final class CommandPalette {
     return new ArrayList<>(registered.values());
   }
 
-  private static String actionTitle(ActionContext context, StudioAction action, Component origin) {
+  private static String actionTitle(
+      ActionContext context, StudioAction action, @Nullable Component origin) {
     if (isPermissionChoice(action.id())) {
       return switch (action.id()) {
         case "agent.allow" -> "Go to permission request to allow a command";
@@ -177,7 +179,11 @@ public final class CommandPalette {
   }
 
   private static ListRows.Cell cell(
-      ActionContext context, StudioAction action, String path, Component origin, String reason) {
+      ActionContext context,
+      StudioAction action,
+      @Nullable String path,
+      @Nullable Component origin,
+      @Nullable String reason) {
     var shortcut =
         String.join(" / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList());
     var title = actionTitle(context, action, origin);
@@ -190,7 +196,8 @@ public final class CommandPalette {
     return new ListRows.Cell(title, shortcut, null, reason, supporting, supporting);
   }
 
-  private static String actionDetail(ActionContext context, String id, Component origin) {
+  private static @Nullable String actionDetail(
+      ActionContext context, String id, @Nullable Component origin) {
     if (isSiteHistory(id)) return "Uses this site’s design history from any pane.";
     if (isFocusedHistory(id)) {
       if (origin == null) return "Uses the open editor’s history.";
@@ -209,8 +216,8 @@ public final class CommandPalette {
     return id.equals("edit.undo-workspace-edit") || id.equals("edit.redo-workspace-edit");
   }
 
-  private static String unavailableReason(
-      ActionContext context, String id, Component origin, CommandTargets targets) {
+  private static @Nullable String unavailableReason(
+      ActionContext context, String id, @Nullable Component origin, CommandTargets targets) {
     // A row listed before its action left the site still answers when chosen.
     var hidden = Availability.hidden(context, id);
     if (hidden != null) return hidden.reason();
@@ -228,7 +235,10 @@ public final class CommandPalette {
 
   /// Runs the chosen action, or says why it cannot run and leaves the palette open.
   private static boolean run(
-      ActionContext context, StudioAction action, Component origin, String reason) {
+      ActionContext context,
+      StudioAction action,
+      @Nullable Component origin,
+      @Nullable String reason) {
     if (reason != null) {
       MenuBars.reportRefusal(context, action.id(), reason);
       return false;

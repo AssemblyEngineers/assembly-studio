@@ -10,6 +10,7 @@ import org.assemblyengine.studio.ui.InspectorGroup;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// One group of settings on a Settings page, drawn the way the Inspector draws an element's
 /// settings: a quiet card with the group's name, its controls, then a line of help in secondary
@@ -21,7 +22,7 @@ final class SettingsGroup {
   /// A group named `title` holding `controls`, with `help` under them when it is not null.
   ///
   /// @param width the width of the page column the group fills, for help text that wraps
-  static InspectorGroup of(String title, String help, int width, JComponent... controls) {
+  static InspectorGroup of(String title, @Nullable String help, int width, JComponent... controls) {
     var name = Ui.title(title);
     var rows = new ArrayList<Component>(List.of(controls));
     if (controls.length > 0) name.setLabelFor(controls[0]);

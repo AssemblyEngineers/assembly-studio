@@ -8,6 +8,7 @@ import javax.swing.AbstractAction;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.undo.UndoManager;
+import org.jspecify.annotations.Nullable;
 
 /// The history of a design field's draft, up to the spelling last accepted by the control.
 public final class FieldHistory {
@@ -31,7 +32,7 @@ public final class FieldHistory {
     return history;
   }
 
-  public static FieldHistory at(Component component) {
+  public static @Nullable FieldHistory at(@Nullable Component component) {
     return component instanceof JComponent control
             && control.getClientProperty(FieldHistory.class) instanceof FieldHistory history
         ? history
@@ -97,7 +98,7 @@ public final class FieldHistory {
       this.designActionId = designActionId;
     }
 
-    static Direction forAction(String id) {
+    static @Nullable Direction forAction(String id) {
       return switch (id) {
         case "edit.undo" -> UNDO;
         case "edit.redo" -> REDO;

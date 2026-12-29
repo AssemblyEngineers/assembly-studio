@@ -31,6 +31,7 @@ import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneCard;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Studio's settings: one window with a page for each kind of preference, the way a JetBrains IDE
 /// has one. The window is a rounded card in the family of the sheets, centred over the window that
@@ -58,7 +59,7 @@ public final class SettingsDialog {
     }
   }
 
-  private static SettingsPanel shown;
+  private static @Nullable SettingsPanel shown;
   // The page Settings opens on again, as it does in an IDE.
   private static Page last = Page.APPEARANCE;
 
@@ -70,8 +71,8 @@ public final class SettingsDialog {
       Component parent,
       ActionContext context,
       EngineChoice engine,
-      Supplier<String> agent,
-      Page page) {
+      Supplier<@Nullable String> agent,
+      @Nullable Page page) {
     var wanted = page == null ? last : page;
     var owner = parent instanceof Window window ? window : SwingUtilities.getWindowAncestor(parent);
     StudioDiagnostics.record("settings window requested page=" + wanted + " from " + caller());
@@ -104,7 +105,7 @@ public final class SettingsDialog {
   }
 
   /// The window Settings shows now, or null when there is none, for tests.
-  static JDialog window() {
+  static @Nullable JDialog window() {
     return shown == null ? null : shown.dialog();
   }
 
@@ -128,15 +129,15 @@ public final class SettingsDialog {
 
   /// Builds settings content showing `page`, without opening a native window.
   public static DialogScaffold createPanel(
-      ActionContext context, EngineChoice engine, Supplier<String> agent, Page page) {
+      ActionContext context, EngineChoice engine, Supplier<@Nullable String> agent, Page page) {
     var panel = createPanel(context, engine, agent);
     panel.select(page);
     return panel;
   }
 
   static SettingsPanel createPanel(
-      ActionContext context, EngineChoice engine, Supplier<String> agent) {
-    var panel = new SettingsPanel();
+      ActionContext context, EngineChoice engine, Supplier<@Nullable String> agent) {
+    var panel = new SettingsPanel(context, engine, agent);
     var group = new ButtonGroup();
     for (var theme : Theme.values()) {
       String id = "view.theme-" + theme.id();
@@ -185,7 +186,6 @@ public final class SettingsDialog {
                 "Choose a command for the agent, then connect it to your site.",
                 width,
                 panel.agent.row()));
-    panel.enginePage = new EnginePage(engine, context, panel, SettingsGroup.contentWidth(width));
     panel.addPage(Page.GENERAL, general);
     panel.addPage(Page.APPEARANCE, SettingsGroup.page(appearance.toArray(Component[]::new)));
     panel.addPage(
@@ -268,12 +268,16 @@ public final class SettingsDialog {
     private final JList<Page> list = new JList<>(Page.values());
     private EnginePage enginePage;
     private ActionContext context;
-    private Supplier<String> agentCommand;
-    private Runnable removeThemeListener;
-    private Runnable removeAvailabilityListener;
+    private Supplier<@Nullable String> agentCommand;
+    private @Nullable Runnable removeThemeListener;
+    private @Nullable Runnable removeAvailabilityListener;
 
-    private SettingsPanel() {
+    private SettingsPanel(
+        ActionContext context, EngineChoice engine, Supplier<@Nullable String> agentCommand) {
       super(Width.WIDE, Risk.ORDINARY);
+      this.context = context;
+      this.agentCommand = agentCommand;
+      enginePage = new EnginePage(engine, context, this, SettingsGroup.contentWidth(pageWidth()));
       // The card has no title bar, so its heading names it.
       heading("Settings");
       intro("Choose how Studio looks and which tools it runs.");
@@ -397,7 +401,8 @@ public final class SettingsDialog {
       return enginePage;
     }
 
-    private void use(ActionContext context, EngineChoice engine, Supplier<String> agentCommand) {
+    private void use(
+        ActionContext context, EngineChoice engine, Supplier<@Nullable String> agentCommand) {
       detachAvailability();
       this.context = context;
       this.agentCommand = agentCommand;

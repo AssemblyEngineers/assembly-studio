@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -25,6 +26,7 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Shared layout and link actions for offline documentation dialogs.
 final class DocumentationPanel {
@@ -39,7 +41,7 @@ final class DocumentationPanel {
       List<Source> sources,
       Browser browser) {
     var scaffold = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
-    var intro = scaffold.heading(heading).intro(description).introText();
+    var intro = Objects.requireNonNull(scaffold.heading(heading).intro(description).introText());
     intro.setName(componentPrefix + "Description");
     scaffold.closeButton().setName(componentPrefix + "Close");
 
@@ -169,14 +171,14 @@ final class DocumentationPanel {
       }.execute();
     }
 
-    private void showBrowserFailure(JButton copy, Throwable problem) {
+    private void showBrowserFailure(JButton copy, @Nullable Throwable problem) {
       revealLinks();
       status.setText("Studio couldn’t open the browser.");
       copy.requestFocusInWindow();
       showDetails(problem);
     }
 
-    private void showDetails(Throwable problem) {
+    private void showDetails(@Nullable Throwable problem) {
       errorDetails.removeAll();
       if (problem != null) {
         var message = problem.getMessage();

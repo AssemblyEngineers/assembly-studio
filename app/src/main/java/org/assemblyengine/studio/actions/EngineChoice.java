@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineCheck;
+import org.jspecify.annotations.Nullable;
 
 /// The engine Studio runs its commands with, as the Engine page of Settings reads and changes it.
 ///
@@ -28,7 +29,7 @@ public interface EngineChoice {
   }
 
   /// The running workspace's engine state, or null outside a workspace.
-  default State sessionState() {
+  default @Nullable State sessionState() {
     return null;
   }
 

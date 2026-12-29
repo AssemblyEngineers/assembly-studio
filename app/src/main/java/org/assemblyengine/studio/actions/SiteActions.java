@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// The actions one workspace window adds on top of the built-in [Actions].
 ///
@@ -44,11 +45,11 @@ public final class SiteActions {
   public record SiteAction(
       String id,
       String name,
-      String mac,
-      String other,
-      String menu,
+      @Nullable String mac,
+      @Nullable String other,
+      @Nullable String menu,
       Runnable handler,
-      Supplier<String> unavailableReason) {
+      Supplier<@Nullable String> unavailableReason) {
     public SiteAction {
       Objects.requireNonNull(id, "id");
       Objects.requireNonNull(name, "name");
@@ -68,7 +69,7 @@ public final class SiteActions {
     }
 
     /// This action with keystrokes. Either may be null when the platform has none.
-    public SiteAction withKeys(String mac, String other) {
+    public SiteAction withKeys(@Nullable String mac, @Nullable String other) {
       return new SiteAction(id, name, mac, other, menu, handler, unavailableReason);
     }
 
@@ -78,7 +79,7 @@ public final class SiteActions {
     }
 
     /// This action with an availability function that returns why it is unavailable, or null.
-    public SiteAction availableWhen(Supplier<String> unavailableReason) {
+    public SiteAction availableWhen(Supplier<@Nullable String> unavailableReason) {
       return new SiteAction(id, name, mac, other, menu, handler, unavailableReason);
     }
 
@@ -238,7 +239,7 @@ public final class SiteActions {
   /// repaint, so the action reads as unavailable instead.
   ///
   /// @throws IllegalArgumentException if the layer has no action with the id
-  public String unavailableReason(String id) {
+  public @Nullable String unavailableReason(String id) {
     var action = require(id);
     String reason;
     RuntimeException failed = null;
@@ -255,7 +256,7 @@ public final class SiteActions {
     return reason;
   }
 
-  RuntimeException availabilityFailure(String id) {
+  @Nullable RuntimeException availabilityFailure(String id) {
     return availabilityFailures.get(id);
   }
 

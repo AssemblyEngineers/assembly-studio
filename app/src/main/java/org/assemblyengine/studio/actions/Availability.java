@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.actions;
 
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /// Whether one action can run now, as every surface that offers it must answer.
 ///
@@ -54,7 +55,7 @@ public sealed interface Availability {
   /// first, so it does not work out a reason for a row it will leave out.
   ///
   /// @return why the action is left out, or null when surfaces offer it
-  static Hidden hidden(ActionContext context, String id) {
+  static @Nullable Hidden hidden(ActionContext context, String id) {
     if (!Actions.has(id) && !context.siteActions().has(id)) {
       return new Hidden("This action is no longer available.");
     }
@@ -65,7 +66,7 @@ public sealed interface Availability {
   }
 
   /// Why the action cannot run, or null when it can.
-  default String reason() {
+  default @Nullable String reason() {
     return switch (this) {
       case Ready() -> null;
       case Hidden(var reason) -> reason;

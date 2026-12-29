@@ -12,6 +12,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// A route on Welcome: a lead (icon or preview), a title, a sentence that wraps, and one button.
 ///
@@ -62,7 +63,7 @@ final class RouteLine extends StudioPanel {
   }
 
   /// A second line under the description, such as why the route is blocked. Null or empty hides it.
-  void note(String text) {
+  void note(@Nullable String text) {
     boolean shown = text != null && !text.isEmpty();
     note.setText(shown ? text : "");
     note.setVisible(shown);

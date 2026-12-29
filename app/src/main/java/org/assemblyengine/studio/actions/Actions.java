@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import javax.swing.KeyStroke;
 import org.assemblyengine.studio.ui.CellRoleWords;
+import org.jspecify.annotations.Nullable;
 
 /// Every command Studio offers, by action id.
 ///
@@ -723,12 +724,13 @@ public final class Actions {
 
   /// Registers an action with keystrokes that runs no `ae` command. Either keystroke may be null
   /// when the platform has none.
-  private static void addKeyedLocal(String id, String name, String mac, String other) {
+  private static void addKeyedLocal(
+      String id, String name, @Nullable String mac, @Nullable String other) {
     register(new StudioAction(id, name, mac, other, null, StudioAction.WorldEffect.NONE));
   }
 
   private static void addKeyedLocal(
-      String id, String name, String mac, String other, String keywords) {
+      String id, String name, @Nullable String mac, @Nullable String other, String keywords) {
     register(new StudioAction(id, name, mac, other, null, StudioAction.WorldEffect.NONE, keywords));
   }
 
@@ -779,7 +781,10 @@ public final class Actions {
   }
 
   private static boolean usesKeystroke(
-      KeyStroke key, String registeredId, String primary, String paletteAlternate) {
+      @Nullable KeyStroke key,
+      String registeredId,
+      @Nullable String primary,
+      String paletteAlternate) {
     return key != null
         && (key.equals(parseKeyStroke(primary, registeredId))
             || registeredId.equals(PALETTE)
@@ -803,7 +808,7 @@ public final class Actions {
     return new LinkedHashMap<>(ALL);
   }
 
-  private static KeyStroke parseKeyStroke(String spec, String id) {
+  private static @Nullable KeyStroke parseKeyStroke(@Nullable String spec, String id) {
     if (spec == null) {
       return null;
     }

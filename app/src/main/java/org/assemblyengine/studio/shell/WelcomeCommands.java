@@ -5,6 +5,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.ui.Buttons;
+import org.jspecify.annotations.Nullable;
 
 /// Ties a Welcome button to an action in the registry: it runs the action, and while the action is
 /// unavailable it is blocked, not disabled, so it stays focusable and carries the reason in its
@@ -32,7 +33,7 @@ final class WelcomeCommands {
     Buttons.block(button, reason);
   }
 
-  static String reason(ActionContext actions, String id) {
+  static @Nullable String reason(ActionContext actions, String id) {
     return Availability.of(actions, id).reason();
   }
 }

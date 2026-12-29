@@ -1,9 +1,11 @@
 package org.assemblyengine.studio.actions;
 
+import org.jspecify.annotations.Nullable;
+
 /// What the app, rather than one window, does with its windows. The app installs it once; a
 /// window's menus and key bindings reach it through the action registry.
 public final class AppWindows {
-  private static volatile Runnable welcome;
+  private static volatile @Nullable Runnable welcome;
 
   private AppWindows() {}
 
@@ -13,7 +15,7 @@ public final class AppWindows {
   }
 
   /// Why the welcome window cannot be shown here, or null when it can.
-  static String welcomeUnavailableReason() {
+  static @Nullable String welcomeUnavailableReason() {
     return welcome == null ? "The welcome window is not available in this session." : null;
   }
 

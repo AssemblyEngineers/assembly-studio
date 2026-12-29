@@ -13,6 +13,7 @@ import javax.swing.JComponent;
 import javax.swing.KeyStroke;
 import javax.swing.text.JTextComponent;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.jspecify.annotations.Nullable;
 
 /// Routes registered shortcuts through the same availability check as menus and the palette.
 public final class KeyBindings {
@@ -26,13 +27,13 @@ public final class KeyBindings {
 
   private KeyBindings() {}
 
-  static boolean conflictsWithTextFocus(String id, Component focusOwner) {
+  static boolean conflictsWithTextFocus(String id, @Nullable Component focusOwner) {
     return EDITOR_MUTATIONS.contains(id)
         && focusOwner instanceof JTextComponent
         && !(focusOwner instanceof RSyntaxTextArea);
   }
 
-  static String textFocusUnavailableReason(String id, Component focusOwner) {
+  static @Nullable String textFocusUnavailableReason(String id, @Nullable Component focusOwner) {
     return conflictsWithTextFocus(id, focusOwner) ? "Focus the editor to use this action." : null;
   }
 

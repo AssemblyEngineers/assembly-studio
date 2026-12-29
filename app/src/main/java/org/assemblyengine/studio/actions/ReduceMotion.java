@@ -2,6 +2,7 @@ package org.assemblyengine.studio.actions;
 
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.ui.Motion;
+import org.jspecify.annotations.Nullable;
 
 /// The `app.reduce-motion` command: a preference that keeps every transition instant.
 ///
@@ -17,14 +18,14 @@ public final class ReduceMotion {
 
   // Read and written on the event dispatch thread only, like Motion's own switch. Null until Studio
   // starts, so tests and captures that never call [#use] cannot change the person's preferences.
-  private static StudioPreferences preferences;
+  private static @Nullable StudioPreferences preferences;
 
   private ReduceMotion() {}
 
   /// Reads the preference from `stored` and applies it to [Motion]. Studio's main entry point calls
   /// this once its preferences have loaded; a test passes its own isolated preferences and then
   /// null to detach them.
-  public static void use(StudioPreferences stored) {
+  public static void use(@Nullable StudioPreferences stored) {
     preferences = stored;
     Motion.enable(stored != null && !stored.reduceMotion());
   }
@@ -35,7 +36,7 @@ public final class ReduceMotion {
   }
 
   /// Why the command cannot run, or null when it can.
-  public static String unavailableReason() {
+  public static @Nullable String unavailableReason() {
     return preferences == null
         ? "Studio can’t save preferences without its settings folder."
         : null;

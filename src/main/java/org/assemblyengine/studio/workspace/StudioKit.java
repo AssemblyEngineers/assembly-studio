@@ -226,10 +226,9 @@ final class StudioKit {
     }
 
     private void explain(Prose explanation) {
-      boolean blocked = availability instanceof Availability.Blocked;
-      var text = blocked ? availability.reason() : "";
+      var text = availability instanceof Availability.Blocked(var reason) ? reason : "";
       if (!text.equals(explanation.getText())) explanation.setText(text);
-      explanation.setVisible(blocked && isVisible());
+      explanation.setVisible(availability instanceof Availability.Blocked && isVisible());
     }
 
     /// The surface's offer. The button still stays out while the action is hidden in this site.

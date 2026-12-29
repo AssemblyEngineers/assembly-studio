@@ -3,6 +3,7 @@ package org.assemblyengine.studio.actions;
 import java.util.Objects;
 import javax.swing.KeyStroke;
 import org.assemblyengine.studio.theme.KeyText;
+import org.jspecify.annotations.Nullable;
 
 /// A command Studio offers, by its action id.
 ///
@@ -19,9 +20,9 @@ import org.assemblyengine.studio.theme.KeyText;
 public record StudioAction(
     String id,
     String name,
-    String mac,
-    String other,
-    String command,
+    @Nullable String mac,
+    @Nullable String other,
+    @Nullable String command,
     WorldEffect worldEffect,
     String searchKeywords) {
   public StudioAction {
@@ -30,7 +31,12 @@ public record StudioAction(
   }
 
   public StudioAction(
-      String id, String name, String mac, String other, String command, WorldEffect worldEffect) {
+      String id,
+      String name,
+      @Nullable String mac,
+      @Nullable String other,
+      @Nullable String command,
+      WorldEffect worldEffect) {
     this(id, name, mac, other, command, worldEffect, "");
   }
 
@@ -51,7 +57,7 @@ public record StudioAction(
   /// The keystroke for the platform Studio runs on, or null when the action has none there.
   ///
   /// @throws IllegalStateException if the platform's keystroke text does not parse
-  public KeyStroke keyStroke() {
+  public @Nullable KeyStroke keyStroke() {
     var spec = MAC ? mac : other;
     if (spec == null) {
       return null;

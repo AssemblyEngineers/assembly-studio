@@ -26,6 +26,7 @@ import javax.swing.border.EmptyBorder;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// Builds the right-click menu of a row from groups of action ids.
 ///
@@ -45,13 +46,13 @@ public final class ContextMenus {
 
   /// What a menu acts on: its name, such as an element's, and optional quiet detail, such as the
   /// element's kind or size.
-  public record Header(String name, String detail) {
+  public record Header(String name, @Nullable String detail) {
     public Header {
       if (name == null || name.isBlank()) throw new IllegalArgumentException("a header has a name");
     }
 
     /// A header of `name` alone, or null when there is no name.
-    public static Header of(String name) {
+    public static @Nullable Header of(@Nullable String name) {
       return name == null ? null : new Header(name, null);
     }
   }
@@ -73,7 +74,7 @@ public final class ContextMenus {
   /// A menu of `groups` for `target`, or null when no group offers any row.
   ///
   /// @param name what a screen reader calls the menu, such as "Actions for east.ae"
-  public static JPopupMenu build(
+  public static @Nullable JPopupMenu build(
       String name, ActionContext context, JComponent target, List<List<String>> groups) {
     return build(name, context, target, null, groups, List.of());
   }
@@ -84,11 +85,11 @@ public final class ContextMenus {
   /// @param header what the menu acts on, such as an element's name, shown as a title that cannot
   ///   be chosen
   /// @throws IllegalArgumentException if any id names a command that changes a world
-  public static JPopupMenu build(
+  public static @Nullable JPopupMenu build(
       String name,
       ActionContext context,
       JComponent target,
-      String header,
+      @Nullable String header,
       List<List<String>> groups,
       List<Submenu> submenus) {
     return titled(name, context, target, Header.of(header), groups, submenus);
@@ -97,11 +98,11 @@ public final class ContextMenus {
   /// A menu as [#build(String, ActionContext, JComponent, String, List, List)] builds it, led by a
   /// header that may carry detail beside the name. It has its own name so that a literal null
   /// header still picks one method.
-  public static JPopupMenu titled(
+  public static @Nullable JPopupMenu titled(
       String name,
       ActionContext context,
       JComponent target,
-      Header header,
+      @Nullable Header header,
       List<List<String>> groups,
       List<Submenu> submenus) {
     for (var group : groups) refuseWorldChanges(context, group);
@@ -164,7 +165,8 @@ public final class ContextMenus {
 
   /// A submenu of the ids it offers here, or null when it offers none. A separator shows only
   /// between two offered rows.
-  private static JMenu submenu(Submenu submenu, ActionContext context, JComponent target) {
+  private static @Nullable JMenu submenu(
+      Submenu submenu, ActionContext context, JComponent target) {
     var menu = new JMenu(submenu.title());
     boolean separate = false;
     for (var id : offered(context, submenu.ids())) {
@@ -223,7 +225,7 @@ public final class ContextMenus {
   }
 
   /// The name in a menu's header, or null when the menu has none.
-  public static String header(JPopupMenu menu) {
+  public static @Nullable String header(@Nullable JPopupMenu menu) {
     if (menu == null || menu.getComponentCount() == 0) return null;
     return menu.getComponent(0) instanceof JComponent row
             && row.getClientProperty(HEADER) instanceof String name
