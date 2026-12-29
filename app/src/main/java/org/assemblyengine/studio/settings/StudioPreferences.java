@@ -477,7 +477,7 @@ public final class StudioPreferences {
 
   /// Remembers the selection immediately and reports when the disk write finishes.
   public CompletableFuture<Void> setSiteContextObserved(
-      Path site, String snapshot, String registry) {
+      Path site, @Nullable String snapshot, @Nullable String registry) {
     return queueChange(siteContextEdit(site, snapshot, registry), false, false);
   }
 

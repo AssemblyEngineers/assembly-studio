@@ -33,7 +33,7 @@ public final class DescribedMenu<T> extends StudioPanel implements Refusable {
   private final JLabel error = StudioTheme.fg(new JLabel(), "danger-text");
   private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
   private final PendingStrip strip = new PendingStrip();
-  private Consumer<T> commit = value -> {};
+  private Consumer<@Nullable T> commit = value -> {};
   private boolean updating;
   private boolean pending;
   private @Nullable String disabledReason;
@@ -118,7 +118,7 @@ public final class DescribedMenu<T> extends StudioPanel implements Refusable {
     return combo;
   }
 
-  public void onCommit(Consumer<T> listener) {
+  public void onCommit(Consumer<@Nullable T> listener) {
     commit = listener;
   }
 
@@ -206,7 +206,7 @@ public final class DescribedMenu<T> extends StudioPanel implements Refusable {
     showDescription();
     int index = combo.getSelectedIndex();
     if (updating || !combo.isEnabled() || index < 0) return;
-    T next = combo.getItemAt(index).value();
+    @Nullable T next = combo.getItemAt(index).value();
     firePropertyChange("kit.edit", false, true);
     beforeMixed = null;
     commit.accept(next);

@@ -355,7 +355,7 @@ public final class Buttons {
   /// What a blocked button says, and what it said before, to give back when it is unblocked.
   private record Blocked(@Nullable String reason, Own own) {}
 
-  private record Own(String tooltip, String description) {}
+  private record Own(@Nullable String tooltip, @Nullable String description) {}
 
   /// Whether a button is blocked by [#block].
   public static boolean isBlocked(AbstractButton button) {
