@@ -3,6 +3,7 @@ package org.assemblyengine.studio.contracts;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import org.jspecify.annotations.Nullable;
 
 /// The world cells a finding points at, as the finding positions contract gives them: up to 16
 /// distinct cells in ascending order of y, then z, then x, and how many more the engine found and
@@ -45,12 +46,12 @@ public record FindingCells(List<Cell> cells, int omitted) {
   /// @param cells an array of `[x, y, z]` integer arrays, or null when absent
   /// @param omitted an integer, or null when absent
   /// @throws IllegalArgumentException for anything the contract does not allow
-  public static FindingCells parse(Object cells, Object omitted) {
+  public static FindingCells parse(@Nullable Object cells, @Nullable Object omitted) {
     if (cells == null && omitted == null) return NONE;
     return new FindingCells(readCells(cells), readOmitted(omitted));
   }
 
-  private static List<Cell> readCells(Object cells) {
+  private static List<Cell> readCells(@Nullable Object cells) {
     if (cells == null) return List.of();
     if (!(cells instanceof List<?> list)) throw new IllegalArgumentException("invalid cells");
     var read = new ArrayList<Cell>();
@@ -72,7 +73,7 @@ public record FindingCells(List<Cell> cells, int omitted) {
     return coordinate.intValue();
   }
 
-  private static int readOmitted(Object value) {
+  private static int readOmitted(@Nullable Object value) {
     if (value == null) return 0;
     if (!(value instanceof Long count) || count < 0 || count > Integer.MAX_VALUE)
       throw new IllegalArgumentException("invalid count of omitted cells");

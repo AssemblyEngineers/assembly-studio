@@ -12,7 +12,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.StringJoiner;
+import org.jspecify.annotations.Nullable;
 
 /// Observes a site's files without following links and checks their identities around reads.
 public final class SitePath {
@@ -22,7 +24,7 @@ public final class SitePath {
     private final Path path;
     private final boolean folder;
 
-    public ReadFailure(Path path, boolean folder, Throwable cause) {
+    public ReadFailure(Path path, boolean folder, @Nullable Throwable cause) {
       super(
           "Studio can’t read " + (path.toString().isEmpty() ? "the site folder" : path) + ".",
           cause);
@@ -103,7 +105,8 @@ public final class SitePath {
     if (caseVariant(relative)) throw unsafe(relative);
     if (!relative.startsWith("data")) return;
     var site = Path.of("");
-    var owner = observeDirectory(root, site);
+    // The site is not an entry that may be missing, so it has an observation.
+    var owner = Objects.requireNonNull(observeDirectory(root, site));
     checkSpelling(root, root, "data");
     verifyDirectory(owner, site);
     var dataPath = Path.of("data");
@@ -116,7 +119,8 @@ public final class SitePath {
     }
   }
 
-  private static Observation observeDirectory(Path root, Path relative) throws IOException {
+  private static @Nullable Observation observeDirectory(Path root, Path relative)
+      throws IOException {
     try {
       return observe(root, relative);
     } catch (IOException | DirectoryIteratorException failure) {
@@ -148,17 +152,18 @@ public final class SitePath {
   }
 
   /// Null means absent, including a reserved directory found only under a different name.
-  public static Observation observe(Path root, Path relative) throws IOException {
+  public static @Nullable Observation observe(Path root, Path relative) throws IOException {
     return observe(root, relative, false);
   }
 
   /// Checks that an offer's existing directories can be read, even without any companion files.
-  public static BasicFileAttributes checkReadable(Path root, Path relative) throws IOException {
+  public static @Nullable BasicFileAttributes checkReadable(Path root, Path relative)
+      throws IOException {
     var observation = observe(root, relative, true);
     return observation == null ? null : observation.attributes();
   }
 
-  private static Observation observe(Path root, Path relative, boolean checkDirectories)
+  private static @Nullable Observation observe(Path root, Path relative, boolean checkDirectories)
       throws IOException {
     requireRelative(relative);
     if (caseVariant(relative)) return null;
@@ -192,7 +197,7 @@ public final class SitePath {
       throw new IOException("Path is outside the site: " + relative);
   }
 
-  private static BasicFileAttributes observeEntry(
+  private static @Nullable BasicFileAttributes observeEntry(
       Path root,
       Path relative,
       Path entry,
@@ -238,7 +243,7 @@ public final class SitePath {
     }
   }
 
-  private static BasicFileAttributes attributes(
+  private static @Nullable BasicFileAttributes attributes(
       Path root, Path path, boolean folder, boolean checked) throws IOException {
     try {
       return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -265,7 +270,8 @@ public final class SitePath {
         "Cannot safely access " + relative + ". It may be a link or have changed.");
   }
 
-  public static byte[] readBytes(Path root, Path relative, long maximum) throws IOException {
+  public static byte @Nullable [] readBytes(Path root, Path relative, long maximum)
+      throws IOException {
     var file = observe(root, relative);
     return file == null ? null : file.readBytes(maximum);
   }

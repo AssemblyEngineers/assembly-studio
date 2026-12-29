@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Objects;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 
 /// Puts a temporary file in place of its target so that a power cut leaves the old bytes or the new
@@ -78,7 +79,7 @@ public final class DurableFiles {
   /// @throws IOException if the rename fails, leaving the target as it was
   public static void replace(Path temporary, Path target) throws IOException {
     rename(temporary, target);
-    forceFolder(target.getParent());
+    forceFolder(Objects.requireNonNull(target.getParent()));
   }
 
   /// Renames a forced `temporary` over `target` atomically and leaves the folder to the caller, who
@@ -111,7 +112,7 @@ public final class DurableFiles {
   /// @throws IOException if the rename fails
   public static void publishFolder(Path staged, Path target) throws IOException {
     steps().move(staged, target, StandardCopyOption.ATOMIC_MOVE);
-    forceFolder(target.getParent());
+    forceFolder(Objects.requireNonNull(target.getParent()));
   }
 
   /// Renames a forced `temporary` to a `target` that must not exist, then forces their folder.
@@ -120,7 +121,7 @@ public final class DurableFiles {
   /// @throws IOException if the rename fails
   public static void create(Path temporary, Path target) throws IOException {
     steps().move(temporary, target);
-    forceFolder(target.getParent());
+    forceFolder(Objects.requireNonNull(target.getParent()));
   }
 
   private static Steps steps() {

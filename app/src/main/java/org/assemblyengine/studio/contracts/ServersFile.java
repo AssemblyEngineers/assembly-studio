@@ -18,12 +18,14 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.JsonSpans.Span;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Identity;
 import org.assemblyengine.studio.contracts.ServerConfiguration.ReadException;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// A `servers.json` that Studio can change, and the changes it can plan.
 ///
@@ -131,12 +133,12 @@ public final class ServersFile {
         name, new Server(current.name(), current.port(), current.sandbox(), sites, current.key()));
   }
 
-  private Server find(String name) {
+  private @Nullable Server find(String name) {
     for (var server : configuration.servers()) if (server.name().equals(name)) return server;
     return null;
   }
 
-  private Plan plan(String replacing, Server server) {
+  private Plan plan(@Nullable String replacing, Server server) {
     var current = replacing == null ? null : find(replacing);
     var problems = new ArrayList<Problem>();
     if (replacing != null && current == null) {
@@ -154,7 +156,7 @@ public final class ServersFile {
                   Field.FILE,
                   "Studio couldn’t prepare this change. The servers file hasn’t changed.")));
     }
-    boolean keyChanged = current != null && !current.key().equals(server.key());
+    boolean keyChanged = current != null && !Objects.equals(current.key(), server.key());
     return new Plan(
         this,
         server.identity(),
@@ -165,7 +167,7 @@ public final class ServersFile {
         warnings(current, server));
   }
 
-  private boolean readsBack(byte[] changed, Server current, Server replacement) {
+  private boolean readsBack(byte[] changed, @Nullable Server current, Server replacement) {
     if (changed.length > LIMIT) return false;
     var expected = new ArrayList<>(configuration.servers());
     if (current != null) expected.remove(current);
@@ -178,7 +180,7 @@ public final class ServersFile {
     }
   }
 
-  private static String describeChange(Server current, Server replacement) {
+  private static String describeChange(@Nullable Server current, Server replacement) {
     if (current == null) return "This adds the server " + replacement.name() + ".";
     if (current.name().equals(replacement.name())) {
       return "This updates the server " + replacement.name() + ".";
@@ -186,7 +188,8 @@ public final class ServersFile {
     return "This updates " + current.name() + " and renames it to " + replacement.name() + ".";
   }
 
-  private List<Problem> problems(String replacing, Server current, Server server) {
+  private List<Problem> problems(
+      @Nullable String replacing, @Nullable Server current, Server server) {
     var problems = new ArrayList<Problem>();
     if (!ServerConfiguration.validName(server.name())) {
       problems.add(
@@ -211,7 +214,8 @@ public final class ServersFile {
     return problems;
   }
 
-  private Problem portProblem(String replacing, Server current, int port) {
+  private @Nullable Problem portProblem(
+      @Nullable String replacing, @Nullable Server current, int port) {
     if (port < 1 || port > 65535) {
       return new Problem(Field.PORT, "The port is a whole number from 1 to 65535.");
     }
@@ -251,7 +255,7 @@ public final class ServersFile {
     return site;
   }
 
-  private List<String> warnings(Server current, Server server) {
+  private List<String> warnings(@Nullable Server current, Server server) {
     var warnings = new ArrayList<String>();
     for (var site : server.sites()) {
       if (current != null && current.sites().contains(site)) continue;
@@ -302,8 +306,10 @@ public final class ServersFile {
     if (!current.name().equals(server.name())) {
       edits.add(new Edit(entry.key(), quote(server.name())));
     }
-    if (!current.key().equals(server.key())) {
-      edits.add(new Edit(member(inner, "key").value(), quote(server.key().reveal())));
+    if (!Objects.equals(current.key(), server.key())) {
+      edits.add(
+          new Edit(
+              member(inner, "key").value(), quote(Objects.requireNonNull(server.key()).reveal())));
     }
     if (current.port() != server.port()) {
       edits.add(new Edit(member(inner, "port").value(), Integer.toString(server.port())));
@@ -403,7 +409,7 @@ public final class ServersFile {
                 + "]";
     var members =
         List.of(
-            quote("key") + colon + quote(server.key().reveal()),
+            quote("key") + colon + quote(Objects.requireNonNull(server.key()).reveal()),
             quote("port") + colon + server.port(),
             quote("sandbox") + colon + server.sandbox(),
             quote("sites") + colon + siteArray);
@@ -464,7 +470,7 @@ public final class ServersFile {
 
   /// The text with every entry's key replaced, so a person can read the change without a key
   /// reaching the screen. `edited` names the entry whose mask is `editedMask`.
-  private static String mask(String text, String edited, String editedMask) {
+  private static String mask(String text, @Nullable String edited, String editedMask) {
     var top = JsonSpans.object(text, 0);
     var spans = new ArrayList<Edit>();
     for (var entry : top.members()) {
@@ -507,12 +513,12 @@ public final class ServersFile {
   /// A plan that is not [#valid] holds the reasons and no text. A valid one holds the new text,
   /// which includes the key, so it is shown only through [#maskedBefore] and [#maskedAfter].
   public static final class Plan {
-    private final ServersFile file;
-    private final Identity server;
-    private final byte[] after;
-    private final String summary;
-    private final String maskedBefore;
-    private final String maskedAfter;
+    private final @Nullable ServersFile file;
+    private final @Nullable Identity server;
+    private final byte @Nullable [] after;
+    private final @Nullable String summary;
+    private final @Nullable String maskedBefore;
+    private final @Nullable String maskedAfter;
     private final List<Problem> problems;
     private final List<String> warnings;
 
@@ -599,10 +605,10 @@ public final class ServersFile {
 
     /// Whether the new text is the old one, which a change that sets what is already set gives.
     public boolean changesNothing() {
-      return valid() && Arrays.equals(file.bytes, after);
+      return valid() && Arrays.equals(require(file).bytes, after);
     }
 
-    private static <T> T require(T value) {
+    private static <T> T require(@Nullable T value) {
       if (value == null) throw new IllegalStateException("the plan was refused");
       return value;
     }
@@ -616,6 +622,8 @@ public final class ServersFile {
     /// @throws IOException if the file cannot be written; the message holds no key
     public void write() throws IOException {
       if (!valid()) throw new IllegalStateException("the plan was refused");
+      var file = require(this.file);
+      var after = require(this.after);
       var target = file.path;
       Set<PosixFilePermission> mode = null;
       if (file.absent) {

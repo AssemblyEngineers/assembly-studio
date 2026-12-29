@@ -6,7 +6,9 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
+import org.jspecify.annotations.Nullable;
 
 /// Files of a site that Studio writes whole, through a temporary file moved over the target.
 ///
@@ -82,7 +84,7 @@ public final class DesignFiles {
   /// `path` below the site, or below the folder of the locked library that holds it. Null when the
   /// engine takes no such path: outside the site, through a link, or in the store of libraries and
   /// in none that the lock names.
-  private static Path below(Path site, Path path) {
+  private static @Nullable Path below(Path site, Path path) {
     if (path.isAbsolute() || path.startsWith("..") || path.toString().isEmpty()) return null;
     Path library = null;
     if (path.startsWith(LIBRARIES)) {
@@ -105,7 +107,7 @@ public final class DesignFiles {
   ///   recognizable
   /// @throws IOException if the file cannot be created
   public static Path temporaryBeside(Path target, String prefix) throws IOException {
-    var folder = target.getParent();
+    var folder = Objects.requireNonNull(target.getParent());
     while (true) {
       var temporary =
           folder.resolve(

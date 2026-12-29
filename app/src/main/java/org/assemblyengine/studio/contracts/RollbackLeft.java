@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /// Cells the Engine records as left during a rollback, in receipt order. An empty value represents
 /// an omitted `left` member.
@@ -92,7 +93,7 @@ public record RollbackLeft(List<Cell> cells) {
     throw new IllegalArgumentException("Expected a left cell integer coordinate");
   }
 
-  private static Cause cause(Object value) {
+  private static Cause cause(@Nullable Object value) {
     if (!(value instanceof String text))
       throw new IllegalArgumentException("Expected a left cell cause");
     return switch (text) {

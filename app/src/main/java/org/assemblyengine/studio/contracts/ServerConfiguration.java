@@ -14,8 +14,10 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The servers of a pinned Engine servers configuration. A server holds its key, but the key prints
@@ -30,14 +32,15 @@ public record ServerConfiguration(List<Server> servers) {
   }
 
   /** One entry of the file: the schema's four members and the entry's name. */
-  public record Server(String name, int port, boolean sandbox, List<String> sites, ServerKey key) {
+  public record Server(
+      String name, int port, boolean sandbox, List<String> sites, @Nullable ServerKey key) {
     public Server {
       sites = List.copyOf(sites);
     }
 
     /// An entry can gain and lose unrelated site paths while representing the same server.
     public Identity identity() {
-      return new Identity(name, port, sandbox, key.comparisonToken());
+      return new Identity(name, port, sandbox, Objects.requireNonNull(key).comparisonToken());
     }
   }
 
@@ -122,7 +125,7 @@ public record ServerConfiguration(List<Server> servers) {
     }
   }
 
-  private static Object parseJson(String text) throws ReadException {
+  private static @Nullable Object parseJson(String text) throws ReadException {
     try {
       return Json.parse(text);
     } catch (IllegalArgumentException e) {
@@ -147,7 +150,7 @@ public record ServerConfiguration(List<Server> servers) {
         name, port.intValue(), sandbox, parseSites(value.get("sites")), new ServerKey(key));
   }
 
-  private static List<String> parseSites(Object value) throws ReadException {
+  private static List<String> parseSites(@Nullable Object value) throws ReadException {
     if (!(value instanceof List<?> sites) || sites.isEmpty()) {
       throw new ReadException(Reason.INVALID_SCHEMA);
     }

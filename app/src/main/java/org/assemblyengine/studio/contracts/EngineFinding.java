@@ -3,16 +3,17 @@ package org.assemblyengine.studio.contracts;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /** A finding from the pinned Engine event and render contracts. */
 public record EngineFinding(
     String code,
     String cause,
     String message,
-    String path,
-    Long line,
-    Long column,
-    String name,
+    @Nullable String path,
+    @Nullable Long line,
+    @Nullable Long column,
+    @Nullable String name,
     FindingCells cells) {
   public EngineFinding {
     if (code == null || cause == null || message == null)
@@ -49,7 +50,7 @@ public record EngineFinding(
   /// Reads the shared finding shape. This is the one list of the members a finding may have, so
   /// every reader of an event's findings leaves the check to it, and an unknown member is refused
   /// as unsupported.
-  public static EngineFinding parse(Map<String, Object> value) {
+  public static EngineFinding parse(Map<String, @Nullable Object> value) {
     Set<String> allowed =
         Set.of(
             "code",
@@ -91,7 +92,7 @@ public record EngineFinding(
   }
 
   /// Checks the commands that an `ambiguous_solver` finding offers. Studio does not show them yet.
-  private static void requireSteps(Map<String, Object> value) {
+  private static void requireSteps(Map<String, @Nullable Object> value) {
     if (!value.containsKey("steps")) return;
     if (!(value.get("steps") instanceof List<?> steps) || steps.size() < 2)
       throw new IllegalArgumentException("invalid finding steps");
@@ -103,20 +104,20 @@ public record EngineFinding(
     }
   }
 
-  private static String string(Map<String, Object> value, String key) {
+  private static String string(Map<String, @Nullable Object> value, String key) {
     if (!(value.get(key) instanceof String text))
       throw new IllegalArgumentException("expected string: " + key);
     return text;
   }
 
-  private static String optionalString(Map<String, Object> value, String key) {
+  private static @Nullable String optionalString(Map<String, @Nullable Object> value, String key) {
     if (!value.containsKey(key)) return null;
     String text = string(value, key);
     if (text.isEmpty()) throw new IllegalArgumentException("empty finding " + key);
     return text;
   }
 
-  private static Long position(Map<String, Object> value, String key) {
+  private static @Nullable Long position(Map<String, @Nullable Object> value, String key) {
     if (!value.containsKey(key)) return null;
     if (!(value.get(key) instanceof Long number) || number < 1)
       throw new IllegalArgumentException("invalid position: " + key);

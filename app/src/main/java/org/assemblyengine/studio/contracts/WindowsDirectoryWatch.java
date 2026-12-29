@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
+import java.util.Objects;
 
 /// Java's Windows provider does not expose a file key in basic attributes. Its NTFS watch
 /// registration holds an open directory handle and reuses the registration by volume and file ID.
@@ -23,7 +24,8 @@ record WindowsDirectoryWatch(WatchService service, WatchKey key) implements Auto
   static WindowsDirectoryWatch open(Path folder) throws IOException {
     var service = folder.getFileSystem().newWatchService();
     try {
-      var parent = folder.getParent().register(service, ENTRY_CREATE);
+      // A drive root has no parent; the catch below refuses it.
+      var parent = Objects.requireNonNull(folder.getParent()).register(service, ENTRY_CREATE);
       var key = folder.register(service, ENTRY_CREATE);
       // Some volumes return the same placeholder identity for different directories.
       if (key == parent || !key.isValid()) throw new IOException("No distinct directory identity.");

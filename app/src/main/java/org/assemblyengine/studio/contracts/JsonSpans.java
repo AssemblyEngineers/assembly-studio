@@ -2,6 +2,7 @@ package org.assemblyengine.studio.contracts;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import org.assemblyengine.studio.json.Json;
 
 /// Where the members of a JSON object and the elements of an array sit in their text.
@@ -30,7 +31,7 @@ final class JsonSpans {
     int i = skipSpace(text, open + 1);
     while (text.charAt(i) != '}') {
       int keyEnd = skipString(text, i);
-      var name = (String) Json.parse(text.substring(i, keyEnd));
+      var name = (String) Objects.requireNonNull(Json.parse(text.substring(i, keyEnd)));
       int colon = skipSpace(text, keyEnd);
       int valueStart = skipSpace(text, colon + 1);
       int valueEnd = skipValue(text, valueStart);

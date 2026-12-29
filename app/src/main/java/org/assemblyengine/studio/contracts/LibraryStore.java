@@ -4,9 +4,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The store of a site's locked libraries, `.ae/libraries`. A library's files are fixed by its
 /// fingerprint, so Studio reads them and never writes them.
@@ -34,7 +36,7 @@ public final class LibraryStore {
   }
 
   /// Why Studio opens `file` read-only, or null when it is not in the store.
-  public static String readOnlyReason(Path root, Path file) {
+  public static @Nullable String readOnlyReason(Path root, Path file) {
     if (!holds(root, file)) return null;
     var what = String.valueOf(file.getFileName()).endsWith(".aekit") ? "kit" : "file";
     var library = libraryOf(root, file);
@@ -47,7 +49,7 @@ public final class LibraryStore {
   }
 
   /// The id of the locked library whose data holds `file`, or null when the lock names none.
-  public static String libraryOf(Path root, Path file) {
+  public static @Nullable String libraryOf(Path root, Path file) {
     var store = root.resolve(FOLDER);
     if (!file.startsWith(store)) return null;
     var relative = store.relativize(file);
@@ -60,7 +62,7 @@ public final class LibraryStore {
 
   /// The folder that holds `file`, a path relative to the site in its store, when the lock names
   /// that library, or null.
-  static Path libraryFolderOf(Path root, Path file) {
+  static @Nullable Path libraryFolderOf(Path root, Path file) {
     var relative = FOLDER.relativize(file);
     var digest = relative.getName(0).toString();
     return libraries(root).containsValue(digest) ? FOLDER.resolve(digest) : null;
@@ -78,8 +80,10 @@ public final class LibraryStore {
   private static Map<String, String> libraries(Path root) {
     var found = new TreeMap<String, String>();
     try {
-      var lock = Json.object(Json.parse(Files.readString(root.resolve("ae.lock"))));
-      for (var entry : Json.object(lock.get("libraries")).entrySet()) {
+      var parsed = Json.parse(Files.readString(root.resolve("ae.lock")));
+      // A lock of the wrong shape ends in the catch below, as an unreadable one does.
+      var lock = Json.object(Objects.requireNonNull(parsed));
+      for (var entry : Json.object(Objects.requireNonNull(lock.get("libraries"))).entrySet()) {
         var fingerprint = FINGERPRINT.matcher(String.valueOf(entry.getValue()));
         if (fingerprint.matches()) found.put(entry.getKey(), fingerprint.group(1));
       }

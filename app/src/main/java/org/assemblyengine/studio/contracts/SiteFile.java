@@ -12,8 +12,10 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// The `site.ae` of a site Studio creates, and the folder it lives in.
 ///
@@ -129,7 +131,7 @@ public final class SiteFile {
   /// is a replacement even if the link leads to the original directory.
   public record FolderIdentity(Path real, Object key) implements AutoCloseable {
     /// Returns null for a link, a missing or unreadable directory, or a filesystem with no key.
-    public static FolderIdentity of(Path folder) {
+    public static @Nullable FolderIdentity of(Path folder) {
       try {
         var attributes =
             Files.readAttributes(folder, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -195,7 +197,7 @@ public final class SiteFile {
 
   /// There is no stable identity for the folder at the path Studio was asked to use.
   public static final class UnverifiableFolderException extends IOException {
-    private UnverifiableFolderException(Path folder, Throwable cause) {
+    private UnverifiableFolderException(Path folder, @Nullable Throwable cause) {
       super("No stable directory identity at " + folder, cause);
     }
   }
@@ -278,7 +280,7 @@ public final class SiteFile {
   /// Publishes a complete file beside its temporary name. An atomic move can replace an existing
   /// target even when REPLACE_EXISTING was omitted. A new hard link claims the name exclusively.
   static void publishNewSiteFile(Path prepared, FolderIdentity identity) throws IOException {
-    var folder = prepared.getParent();
+    var folder = Objects.requireNonNull(prepared.getParent());
     var file = folder.resolve(NAME);
     requireSameFolder(folder, identity);
     try {
