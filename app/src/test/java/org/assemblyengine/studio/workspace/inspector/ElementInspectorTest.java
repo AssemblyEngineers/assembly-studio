@@ -1653,7 +1653,7 @@ public class ElementInspectorTest {
     var stop =
         new JobClient(channel).result(job).get(5, TimeUnit.SECONDS).report().stops().getFirst();
     assertEquals(
-        "The terrain change at Y -63 is below Area 1, which starts at Y -61.",
+        "The terrain change at Y -63 is below Area 1, which starts at Y -61. At 5, -63, 5.",
         JobReport.stopSummary("Area 1", stop, true));
     var box =
         new MemberValue.BoxValue(
@@ -1736,7 +1736,9 @@ public class ElementInspectorTest {
       assertEquals(new ElementShapes.ShapeId("fits", row, null), address.part());
       String name = MemberNames.address(reply, address.part(), "berm"::equals);
       assertEquals(rowNames.get(row), name);
-      assertEquals(name + " could not be solved here.", JobReport.stopSummary(name, stop, false));
+      assertEquals(
+          name + " could not be solved here. At 4, -61, 6.",
+          JobReport.stopSummary(name, stop, false));
     }
   }
 

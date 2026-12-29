@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
+import org.assemblyengine.studio.artifacts.AppliedWorld;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
 
@@ -29,18 +30,35 @@ public final class CommandFlowFacts {
     var stored = StoredInputs.list(site);
     var designMatches = PlanDesignMatches.read(site, designs, artifacts.plans(), confirmed);
     var plan = designMatches.preferred();
-    return new CommandFlow.Facts(
+    var snapshots =
         stored.snapshots().stream()
             .sorted(
                 Comparator.comparing(StoredInputs.Stored::modified)
                     .reversed()
                     .thenComparing(StoredInputs.Stored::digest))
-            .toList(),
-        !stored.registries().isEmpty(),
-        plan == null ? null : plan.id(),
-        plan != null && plan.applied(),
-        lastMadeFrom(plan, confirmed),
-        designMatches.matches());
+            .toList();
+    var madeFrom = lastMadeFrom(plan, confirmed);
+    boolean applied = plan != null && plan.applied();
+    var facts =
+        new CommandFlow.Facts(
+            snapshots,
+            !stored.registries().isEmpty(),
+            plan == null ? null : plan.id(),
+            applied,
+            madeFrom,
+            designMatches.matches());
+    if (!applied || facts.design(plan.id()) != PlanDesignMatch.CONFIRMED) return facts;
+    return facts.withBuiltSnapshot(built(site, plan.id(), madeFrom.snapshot(), snapshots));
+  }
+
+  /// The newest fetched snapshot when it holds the plan and no other change, or null. Only that one
+  /// is read, since it is the one the fetch after an apply saves.
+  private static String built(
+      Path site, String planId, String before, List<StoredInputs.Stored> snapshots) {
+    var newest = snapshots.stream().filter(file -> !file.partOfFetch()).findFirst().orElse(null);
+    return newest != null && AppliedWorld.holds(site, planId, before, newest.digest())
+        ? newest.digest()
+        : null;
   }
 
   /// The confirmation for this generation, or null when the manifest has newer evidence.

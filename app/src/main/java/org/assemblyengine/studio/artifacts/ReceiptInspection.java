@@ -9,7 +9,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 import org.assemblyengine.studio.contracts.RollbackLeft;
 
 /// Inspects a selected receipt and its request without verifying the receipt store.
@@ -124,7 +127,64 @@ public final class ReceiptInspection {
     }
   }
 
+  /// The first position at which a failed change found other content than its request expected.
+  ///
+  /// @param expected the block state that the request expected there
+  /// @param others how many more such positions the server named or counted
+  public record Blocked(long x, long y, long z, String expected, long others) {}
+
   private ReceiptInspection() {}
+
+  /// Where a change that failed with `expectation_failed` stopped. Empty unless the saved record
+  /// and its request both say it. The server does not report what it found there.
+  public static Optional<Blocked> blocked(Path site, String receiptId) {
+    var read = read(site, receiptId, true, RecordLimits.DEFAULT);
+    if (read.request() == null
+        || !(read.header().members().get("result") instanceof Map<?, ?> transaction)
+        || !(transaction.get("failure") instanceof Map<?, ?> failure)
+        || !"expectation_failed".equals(failure.get("code"))) return Optional.empty();
+    var places =
+        ((List<?>) failure.get("places"))
+            .stream()
+                .map(place -> ((Map<?, ?>) place).get("cell"))
+                .filter(Objects::nonNull)
+                .toList();
+    if (places.isEmpty()) return Optional.empty();
+    var first = (List<?>) places.getFirst();
+    var expected = new String[1];
+    try {
+      RecordReader.request(
+          site.resolve("receipts").resolve(receiptId).resolve("request.json"),
+          RecordLimits.DEFAULT,
+          cell -> {
+            if (first.equals(cell.get("at"))) expected[0] = state((Map<?, ?>) cell.get("expect"));
+          },
+          read.header().originalTransaction(),
+          read.header().runningWater());
+    } catch (IOException | IllegalArgumentException | SecurityException e) {
+      return Optional.empty();
+    }
+    if (expected[0] == null) return Optional.empty();
+    return Optional.of(
+        new Blocked(
+            (Long) first.get(0),
+            (Long) first.get(1),
+            (Long) first.get(2),
+            expected[0],
+            places.size() - 1 + (Long) failure.get("unlisted")));
+  }
+
+  private static String state(Map<?, ?> content) {
+    var properties = new TreeMap<String, Object>();
+    ((Map<?, ?>) content.get("properties"))
+        .forEach((name, value) -> properties.put((String) name, value));
+    var block = (String) content.get("block");
+    return properties.isEmpty()
+        ? block
+        : properties.entrySet().stream()
+            .map(entry -> entry.getKey() + "=" + entry.getValue())
+            .collect(Collectors.joining(",", block + "[", "]"));
+  }
 
   public static Discovery discover(Path site) {
     Path dir = site.toAbsolutePath().normalize().resolve("receipts");

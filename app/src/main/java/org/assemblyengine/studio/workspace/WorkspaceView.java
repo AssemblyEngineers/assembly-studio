@@ -564,7 +564,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns, deliveries);
       elementDiscovery = new ElementDiscovery(site.root());
       this.lsp = site.lsp();
-      pendingSolves = new PendingSolves(lsp);
+      pendingSolves = new PendingSolves(lsp, this::onlyPlanBuilt);
       solves = createElementSolves();
       tasks = createTasksPopover();
       memory = openMemory(siteMemory);
@@ -2621,6 +2621,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// What the proposal controller asks of this window.
   private final class ProposalLinks implements ProposalController.Links {
     @Override
+    public void showStop(Span span) {
+      showStopInView(span, null);
+    }
+
+    @Override
     public ActionContext actions() {
       return WorkspaceView.this;
     }
@@ -4200,6 +4205,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (agent != null && agent.turnRunning()) return "Wait for the agent turn to finish.";
     if (proposals.isOpen()) return "Finish the open review before " + action + ".";
     return null;
+  }
+
+  /// Unsaved text is a change the facts read from disk have not seen.
+  private boolean onlyPlanBuilt() {
+    return savedArtifacts.facts().builtSince(inputs.used()) && !editor.hasUnsavedDesignFiles();
   }
 
   private String stagingReason() {

@@ -72,7 +72,7 @@ final class SolveReviews {
       INSTANCE
     }
 
-    record CloseFile(Path design) implements Block {}
+    record Unsaved(Path design) implements Block {}
 
     record EditorUnavailable(SolveAdmission admission) implements Block {}
   }
@@ -166,13 +166,14 @@ final class SolveReviews {
     return needsRerun() || designGeneration != batch.generation();
   }
 
-  Block batchBlock(long designGeneration, Predicate<Path> open, Supplier<SolveAdmission> editor) {
+  Block batchBlock(
+      long designGeneration, Predicate<Path> unsaved, Supplier<SolveAdmission> editor) {
     var batch = batch();
     if (outOfDate(batch, designGeneration)) return Block.OutOfDate.INSTANCE;
     for (var member : batch.members()) {
       var design = member.offer().design();
-      // The command line solved the saved file and supplied no open document version.
-      if (open.test(design)) return new Block.CloseFile(design);
+      // The command line solved the saved file, so an open one may hold only that text.
+      if (unsaved.test(design)) return new Block.Unsaved(design);
     }
     var admission = editor.get();
     return admission == SolveAdmission.READY ? null : new Block.EditorUnavailable(admission);

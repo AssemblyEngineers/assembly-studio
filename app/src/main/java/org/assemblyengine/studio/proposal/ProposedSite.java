@@ -118,7 +118,8 @@ final class ProposedSite {
     Check.VERSION_MODIFIED.require(
         buffer == null
             ? offer.version() == null
-            : buffer.version() != null && buffer.version().equals(offer.version()));
+            : offer.version() == null && host.solvedSavedFiles()
+                || buffer.version() != null && buffer.version().equals(offer.version()));
     var text =
         Check.DESIGN_MODIFIED.reading(
             path,

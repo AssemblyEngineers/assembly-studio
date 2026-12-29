@@ -349,6 +349,10 @@ final class SolveAcceptPress {
             .orElse(null);
       }
 
+      public boolean solvedSavedFiles() {
+        return review instanceof SolveReviews.Batch;
+      }
+
       public org.assemblyengine.studio.cli.Invocation checkInvocation() {
         return results.check();
       }

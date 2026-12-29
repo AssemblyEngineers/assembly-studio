@@ -120,13 +120,23 @@ public final class PlanEvents {
 
   public static String solveNextStep(List<String> elements) {
     if (elements.isEmpty()) return "Solve the elements that need it first.";
-    String names =
-        elements.size() == 1
-            ? elements.getFirst()
-            : String.join(", ", elements.subList(0, elements.size() - 1))
-                + " and "
-                + elements.getLast();
-    return "Solve " + names + " first.";
+    return "Solve " + names(elements) + " first.";
+  }
+
+  /// The next step when a solve is out of date only because its plan is now in the world, so that
+  /// it does not read as a failed apply.
+  public static String solveAfterBuild(List<String> elements) {
+    return "The build is in the world. Solve "
+        + names(elements)
+        + " once more before the next plan.";
+  }
+
+  private static String names(List<String> elements) {
+    return elements.size() == 1
+        ? elements.getFirst()
+        : String.join(", ", elements.subList(0, elements.size() - 1))
+            + " and "
+            + elements.getLast();
   }
 
   public record EngineFailure(String invariant, String message) implements Result {}

@@ -55,6 +55,7 @@ import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -150,6 +151,9 @@ public final class ProposalController
 
     /// Why the run widget cannot solve the current selection.
     String solveUnavailableReason();
+
+    /// Outlines and frames the cells a solve stopped at, or takes the outline away for null.
+    void showStop(Span span);
   }
 
   /// Where today's design cells are: the file `ae/scene/designCells` wrote, which is read for the
@@ -323,9 +327,7 @@ public final class ProposalController
             links,
             comparison);
     this.jobs = jobResults();
-    this.staleRun =
-        new StaleSolveRun(
-            results, solves, editor, status, steps, pane, scene, solveView, open, reviewReturn);
+    this.staleRun = staleSolveRun();
     this.acceptPress = acceptPress();
     var dialogs = new CheckpointDialogs(pane);
     undoConfirmation = dialogs::confirmUndo;
@@ -338,6 +340,21 @@ public final class ProposalController
     scene.onPick(this::picked);
     if (!site.isDemo() && preferences != null) results.connect();
     followPaneVisibility();
+  }
+
+  private StaleSolveRun staleSolveRun() {
+    return new StaleSolveRun(
+        results,
+        solves,
+        editor,
+        status,
+        steps,
+        pane,
+        scene,
+        solveView,
+        open,
+        reviewReturn,
+        links::showStop);
   }
 
   /// Built once the decision's return exists, which an acceptance holds and ends.
@@ -652,12 +669,12 @@ public final class ProposalController
             status.message("Studio couldn’t open the proposed kit. " + failure.getMessage()));
   }
 
-  /// The pane offers a way to close a file only when that is what blocks acceptance.
+  /// The pane shows a notice only when an unsaved change is what blocks acceptance.
   record SetBlock(Kind kind, String text) {
     enum Kind {
       WAIT,
       OUT_OF_DATE,
-      CLOSE_FILE
+      UNSAVED_FILE
     }
   }
 
@@ -1449,17 +1466,17 @@ public final class ProposalController
     var block =
         solves.batchBlock(
             editor.designEditGeneration(),
-            design -> editor.hasTab(design) || editor.openVersion(design) != null,
+            design -> editor.dirtyFiles().contains(design),
             editor::solveAdmission);
     return switch (block) {
       case null -> null;
       case SolveReviews.Block.OutOfDate ignored ->
           new SetBlock(SetBlock.Kind.OUT_OF_DATE, SET_CHANGED);
-      case SolveReviews.Block.CloseFile close ->
+      case SolveReviews.Block.Unsaved file ->
           new SetBlock(
-              SetBlock.Kind.CLOSE_FILE,
-              "Close "
-                  + close.design()
+              SetBlock.Kind.UNSAVED_FILE,
+              "Save or discard the change in "
+                  + file.design()
                   + " to accept. These solves were made from the saved file.");
       case SolveReviews.Block.EditorUnavailable blocked ->
           new SetBlock(SetBlock.Kind.WAIT, blocked.admission().reason());
@@ -2254,7 +2271,7 @@ public final class ProposalController
     @Override
     public String setAcceptNotice() {
       var block = acceptBlock();
-      return block != null && block.kind() == SetBlock.Kind.CLOSE_FILE ? block.text() : null;
+      return block != null && block.kind() == SetBlock.Kind.UNSAVED_FILE ? block.text() : null;
     }
 
     @Override

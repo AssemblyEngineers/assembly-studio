@@ -3379,15 +3379,42 @@ class JobResultWorkspaceTest {
         ui(() -> component(view.statusBar(), JButton.class, "statusRecovery").getText()));
   }
 
+  // Plants: a headline that leaves a stop's position to Details, and one that makes a single
+  // cell of an area or says a position twice.
+  @Test
+  void aStopHeadlineSaysWhereTheSolveStopped() {
+    var cell = new org.assemblyengine.studio.serve.Point(83, -42, 75);
+    var area = new Span(cell, new org.assemblyengine.studio.serve.Point(90, -40, 80));
+    assertEquals(
+        "The deck is blocked. At 83, -42, 75.",
+        JobReport.stopSummary(
+            "Span 1",
+            new JobClient.Stop("The deck is blocked. Clear it.", new Span(cell, cell)),
+            true));
+    assertEquals(
+        "The deck is blocked.",
+        JobReport.stopSummary(
+            "Span 1", new JobClient.Stop("The deck is blocked. Clear it.", area), true));
+    var named = new JobClient.Stop("The check failed. It found [1, 2, 3]. Clear it.", area);
+    assertEquals(
+        "The check failed. It found [1, 2, 3].", JobReport.stopSummary("Span 1", named, true));
+    assertEquals(
+        "The check at [1, 2, 3] failed.",
+        JobReport.stopSummary(
+            "Span 1", new JobClient.Stop("The check at [1, 2, 3] failed.", area), true));
+  }
+
   @Test
   void stopHeadlineUsesOnlyDeclaredBuilderCopy() {
     var point = new org.assemblyengine.studio.serve.Point(1, 2, 3);
     var stop =
         new JobClient.Stop("The pad is too high. The ground ends at Y 2.", new Span(point, point));
     assertTrue(stop.subject().isEmpty());
-    assertEquals("The pad is too high.", JobReport.stopSummary("Pad grade", stop, true));
     assertEquals(
-        "Pad grade could not be solved here.", JobReport.stopSummary("Pad grade", stop, false));
+        "The pad is too high. At 1, 2, 3.", JobReport.stopSummary("Pad grade", stop, true));
+    assertEquals(
+        "Pad grade could not be solved here. At 1, 2, 3.",
+        JobReport.stopSummary("Pad grade", stop, false));
     assertTrue(JobReport.stopDetail(stop).startsWith(stop.reason()));
   }
 

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.editor;
 
 import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.assemblyengine.studio.editor.AeEditor;
@@ -59,5 +60,11 @@ public final class EditorTestHooks {
   public static void completionDisplay(
       EditorPanel editor, BiConsumer<AeEditor, LanguageServer.Completions> display) {
     editor.completionDisplayForTest(display);
+  }
+
+  /// Counts `edits` as unsaved work of the current tab, as a kit's painted cells are on their way
+  /// to its text.
+  public static void comingEdits(EditorPanel editor, BooleanSupplier edits) {
+    editor.current().buffer.countComing(edits);
   }
 }

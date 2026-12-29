@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.workspace.command.CommandFlow.Activity;
 import org.assemblyengine.studio.workspace.command.CommandFlow.Design;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,30 @@ public class CommandFlowTest {
 
   private static List<String> next(CommandFlow.Facts facts, Design design) {
     return new CommandFlow(facts, CommandFlow.Inputs.UNKNOWN, Activity.READY, design).next();
+  }
+
+  @Test
+  void theNewestPlanIsBuiltOnlyInTheWorldThatWasCheckedForIt() {
+    var made = new CommandFlow.Inputs("before", "registry");
+    var used = new CommandFlow.Inputs("after", "registry");
+    var facts = built(true, PlanDesignMatch.CONFIRMED, made);
+
+    assertTrue(facts.builtSince(used));
+    assertFalse(facts.builtSince(new CommandFlow.Inputs("another", "registry")));
+    assertFalse(facts.builtSince(new CommandFlow.Inputs("after", "another")));
+    assertFalse(built(false, PlanDesignMatch.CONFIRMED, made).builtSince(used));
+    assertFalse(built(true, PlanDesignMatch.CHANGED, made).builtSince(used));
+    assertFalse(built(true, PlanDesignMatch.DATES, made).builtSince(used));
+    assertFalse(built(true, PlanDesignMatch.UNCONFIRMED, made).builtSince(used));
+    // Newer word of another plan leaves nothing known about this one.
+    var other = new SiteArtifacts.Plan("next", TIME, false, true);
+    assertFalse(facts.preferring(other, made).builtSince(used));
+  }
+
+  private static CommandFlow.Facts built(
+      boolean applied, PlanDesignMatch match, CommandFlow.Inputs made) {
+    return new CommandFlow.Facts(
+        List.of(SNAPSHOT), true, "current", applied, made, Map.of("current", match), "after");
   }
 
   @Test

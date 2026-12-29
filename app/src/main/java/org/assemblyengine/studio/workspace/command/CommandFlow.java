@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.command;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 
@@ -69,9 +70,35 @@ public record CommandFlow(Facts facts, Inputs used, Activity activity, Design de
       String newestPlan,
       boolean applied,
       Inputs planInputs,
-      Map<String, PlanDesignMatch> designs) {
+      Map<String, PlanDesignMatch> designs,
+      String builtSnapshot) {
+    /// Facts with no snapshot that is known to hold the newest plan.
+    public Facts(
+        List<StoredInputs.Stored> snapshots,
+        boolean registry,
+        String newestPlan,
+        boolean applied,
+        Inputs planInputs,
+        Map<String, PlanDesignMatch> designs) {
+      this(snapshots, registry, newestPlan, applied, planInputs, designs, null);
+    }
+
+    /// Whether the world in use is the one the newest plan was made from with that plan built in
+    /// it, under the design and block list it was made with.
+    public boolean builtSince(Inputs used) {
+      return applied
+          && builtSnapshot != null
+          && design(newestPlan) == PlanDesignMatch.CONFIRMED
+          && builtSnapshot.equals(used.snapshot())
+          && Objects.equals(planInputs.registry(), used.registry());
+    }
+
     public static final Facts EMPTY =
         new Facts(List.of(), false, null, false, Inputs.UNKNOWN, Map.of());
+
+    Facts withBuiltSnapshot(String digest) {
+      return new Facts(snapshots, registry, newestPlan, applied, planInputs, designs, digest);
+    }
 
     public PlanDesignMatch design(String plan) {
       return plan == null
@@ -80,18 +107,23 @@ public record CommandFlow(Facts facts, Inputs used, Activity activity, Design de
     }
 
     public Facts withoutDesignEvidence() {
-      return new Facts(snapshots, registry, newestPlan, applied, planInputs, Map.of());
+      return new Facts(
+          snapshots, registry, newestPlan, applied, planInputs, Map.of(), builtSnapshot);
     }
 
     public Facts preferring(SiteArtifacts.Plan plan, Inputs madeFrom) {
-      return new Facts(snapshots, registry, plan.id(), plan.applied(), madeFrom, designs);
+      // What was found for one plan says nothing of another, or of other inputs.
+      var built =
+          plan.id().equals(newestPlan) && madeFrom.equals(planInputs) ? builtSnapshot : null;
+      return new Facts(snapshots, registry, plan.id(), plan.applied(), madeFrom, designs, built);
     }
 
     public Facts checkingDesign(Set<String> affected) {
       if (affected.stream().allMatch(id -> design(id) == PlanDesignMatch.CHECKING)) return this;
       var pending = new HashMap<>(designs);
       for (var id : affected) pending.put(id, PlanDesignMatch.CHECKING);
-      return new Facts(snapshots, registry, newestPlan, applied, planInputs, Map.copyOf(pending));
+      return new Facts(
+          snapshots, registry, newestPlan, applied, planInputs, Map.copyOf(pending), builtSnapshot);
     }
   }
 

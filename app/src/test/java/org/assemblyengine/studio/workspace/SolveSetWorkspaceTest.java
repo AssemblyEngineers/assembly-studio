@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Window;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -24,7 +25,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.StaleSetSite;
@@ -33,11 +36,14 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
@@ -602,6 +608,71 @@ class SolveSetWorkspaceTest {
     assertEquals(before, files());
   }
 
+  // Plant: a headline without the stop's position leaves the builder to open Details for it.
+  @Test
+  void aStopAfterSolveStaleSaysWhereItStopped() throws Exception {
+    solve(stoppedAtACell());
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    var said = statusText();
+    assertTrue(
+        said.contains("bridge stopped, so no solve is offered. At 83, -42, 75."), () -> said);
+  }
+
+  // Plants: details that drop the cells lose the position, and a stop with no action to show it
+  // leaves the view unmarked.
+  @Test
+  void inAWindowAStopAfterSolveStaleCanBeShownInTheView() throws Exception {
+    solve(stoppedAtACell());
+    SwingUtilities.invokeLater(
+        () -> ((JButton) named(view.statusBar(), "statusRecovery")).doClick());
+    until("open Details", () -> ui(() -> dialogButton("Show in view") != null));
+    var details = ui(() -> dialogText());
+    assertTrue(details.contains("(cells 83, -42, 75 to 83, -42, 75)"), () -> details);
+    assertNull(
+        ui(() -> view.view3dPane().shownStopForTest()), "nothing is marked before the click");
+
+    SwingUtilities.invokeLater(() -> dialogButton("Show in view").doClick());
+    var cell = new Point(83, -42, 75);
+    until(
+        "mark the cell",
+        () -> ui(() -> new Span(cell, cell).equals(view.view3dPane().shownStopForTest())));
+  }
+
+  private static JButton dialogButton(String text) {
+    for (var window : Window.getWindows())
+      if (window.isShowing())
+        for (var button : buttons(window)) if (text.equals(button.getText())) return button;
+    return null;
+  }
+
+  private static List<JButton> buttons(Container root) {
+    var found = new ArrayList<JButton>();
+    for (var child : root.getComponents()) {
+      if (child instanceof JButton button) found.add(button);
+      if (child instanceof Container container) found.addAll(buttons(container));
+    }
+    return found;
+  }
+
+  private static String dialogText() {
+    var text = new StringBuilder();
+    for (var window : Window.getWindows()) if (window.isShowing()) collect(window, text);
+    return text.toString();
+  }
+
+  private static StaleSolveEvents.Outcome stoppedAtACell() throws IOException {
+    try (InputStream in =
+        SolveSetWorkspaceTest.class.getResourceAsStream("/contracts/solve-stale/stopped.jsonl")) {
+      var stop =
+          "\"stops\":[{\"box\":{\"max\":[83,-42,75],\"min\":[83,-42,75]},\"reason\":\"This block"
+              + " changed since the Saved solution was accepted.\"}]";
+      var stdout =
+          new String(Objects.requireNonNull(in).readAllBytes(), StandardCharsets.UTF_8)
+              .replace("\"stops\":[]", stop);
+      return StaleSolveEvents.parse(stdout, 1);
+    }
+  }
+
   // Plants: a set that ignores design edits stays acceptable, and Accept writes proposals solved
   // from a design that no longer exists; a notice shown for every kind of block repeats the
   // banner and asks for a close that would not help.
@@ -644,24 +715,78 @@ class SolveSetWorkspaceTest {
     assertEquals(before, after);
   }
 
-  // Plant: a guard that only asks the engine's version of the file misses a tab the engine has
-  // not checked, and Accept stays available; a reason only in the tooltip leaves the pane silent.
+  // Plant: a set that wants every solved design closed blocks a file with nothing to lose, and a
+  // tab that keeps the text it had would save it over what the set wrote.
   @Test
-  void anOpenDesignFileIsNamedInReviewAndBlocksAccept() throws Exception {
-    solve(StaleSolveEvents.parse(set.stdout(), 0));
-    // The design check that follows the solve ends on its own thread.
+  void anOpenDesignFileThatMatchesItsFileIsAcceptedAndShowsTheNewText() throws Exception {
+    var file = Path.of("design.ae");
+    var saved = Files.readString(site.resolve(file));
+    // The site watcher polls, so the acceptance has the tabs take the written text itself.
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    solve(StaleSolveEvents.parse(editing(set.stdout(), "design.ae", saved), 0));
+    openDesign(file);
     until("offer the acceptance", () -> reason("proposal.accept") == null);
     assertEquals("", blockedText());
+
+    runWhenAvailable("proposal.accept");
+    until("show Solve accepted", () -> statusText().contains("Solve accepted."));
+    until("settle", this::settled);
+    assertEquals("\n" + saved, Files.readString(site.resolve(file)));
+    assertEquals("\n" + saved, ui(() -> view.editorPanel().currentText()));
+  }
+
+  // Plant: a check that asks only whether the file is open, or nothing at all, lets the set write
+  // under text the file doesn't hold. The unsaved work is painted cells still on their way to the
+  // text, which changes no text and so leaves the set in date.
+  @Test
+  void anUnsavedChangeBlocksAcceptUntilItIsGone() throws Exception {
     var file = Path.of("design.ae");
+    var before = files();
+    openDesign(file);
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    until("offer the acceptance", () -> reason("proposal.accept") == null);
+    var coming = new AtomicBoolean(true);
+    SwingUtilities.invokeAndWait(
+        () -> EditorTestHooks.comingEdits(view.editorPanel(), coming::get));
+    assertEquals(
+        "Save or discard the change in design.ae to accept. These solves were made from the saved"
+            + " file.",
+        reason("proposal.accept"));
+
+    coming.set(false);
+    runWhenAvailable("proposal.accept");
+    until("show Solve accepted", () -> statusText().contains("Solve accepted."));
+    until("settle", this::settled);
+    assertEquals(before.get("design.ae"), files().get("design.ae"));
+  }
+
+  // Plant: Accept answering with what it knew when the pane was last drawn takes the set anyway.
+  @Test
+  void textTypedBetweenTheOfferAndTheClickRefusesAccept() throws Exception {
+    var file = Path.of("design.ae");
+    var before = files();
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    openDesign(file);
+    until("offer the acceptance", () -> reason("proposal.accept") == null);
+    SwingUtilities.invokeAndWait(() -> {
+      view.editorPanel().selectedEditor().area().insert("# typed\n", 0);
+      view.run("proposal.accept");
+    });
+    until("settle", this::settled);
+    until(
+        "say the set is out of date",
+        () -> ReviewTestHooks.SET_CHANGED.equals(reason("proposal.accept")));
+    assertEquals(before, files());
+    assertTrue(ui(() -> view.editorPanel().currentText()).startsWith("# typed\n"));
+  }
+
+  private void openDesign(Path file) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
-    until("open the design", () -> ui(() -> file.equals(view.editorPanel().currentFile())));
-    String closeFirst = "Close design.ae to accept. These solves were made from the saved file.";
-    until("block Accept", () -> closeFirst.equals(reason("proposal.accept")));
-    until("say why in Review", () -> closeFirst.equals(blockedText()));
-    // The tab shows before the editor is done opening it, and a press until then is refused.
-    runWhenAvailable("file.close-tab");
-    until("allow Accept again", () -> reason("proposal.accept") == null);
-    until("clear the reason", () -> blockedText().isEmpty());
+    until(
+        "open the design",
+        () ->
+            ui(() ->
+                file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
   }
 
   private String blockedText() throws Exception {

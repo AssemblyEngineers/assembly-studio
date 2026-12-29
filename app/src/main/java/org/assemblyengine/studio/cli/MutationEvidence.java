@@ -51,7 +51,8 @@ public final class MutationEvidence {
       List<Match> events,
       List<String> newReceipts,
       List<String> changedReceipts,
-      List<Receipt> reversals) {
+      List<Receipt> reversals,
+      Optional<ReceiptInspection.Blocked> blocked) {
     public Result(
         Instant observedAt,
         Status status,
@@ -73,11 +74,35 @@ public final class MutationEvidence {
           List.of());
     }
 
+    public Result(
+        Instant observedAt,
+        Status status,
+        String reason,
+        ReceiptStoreInspection.Result store,
+        OwnershipIndexInspection.Result index,
+        List<Match> events,
+        List<String> newReceipts,
+        List<String> changedReceipts,
+        List<Receipt> reversals) {
+      this(
+          observedAt,
+          status,
+          reason,
+          store,
+          index,
+          events,
+          newReceipts,
+          changedReceipts,
+          reversals,
+          Optional.empty());
+    }
+
     public Result {
       events = List.copyOf(events);
       newReceipts = List.copyOf(newReceipts);
       changedReceipts = List.copyOf(changedReceipts);
       reversals = List.copyOf(reversals);
+      Objects.requireNonNull(blocked);
     }
   }
 
@@ -104,6 +129,7 @@ public final class MutationEvidence {
       if (events != null && events.reportedStages().size() > MAX_EVENTS)
         return unknown(observed, "Event inspection limit");
       var matches = matchEvents(review, saved, events);
+      var blocked = blocked(review, events, changes);
 
       // Use both fingerprints to reject an observation assembled across a concurrent disk change.
       hook.run();
@@ -124,10 +150,28 @@ public final class MutationEvidence {
           matches,
           changes.added(),
           changes.changed(),
-          reversals);
+          reversals,
+          blocked);
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
       return unknown(observed, "Could not read saved results within the file limits");
     }
+  }
+
+  // Only a record that this command wrote: it can also report on an earlier change.
+  private static Optional<ReceiptInspection.Blocked> blocked(
+      MutationReview review, MutationEvents.Evidence events, ReceiptChanges changes) {
+    if (review.mode() != MutationReview.Mode.APPLY
+        || events == null
+        || events.reportedTerminal() == null) return Optional.empty();
+    for (var finding : events.reportedTerminal().findings()) {
+      if (!"AE6007".equals(finding.code())
+          || !"expectation_failed".equals(finding.cause())
+          || finding.path() == null) continue;
+      var id = finding.path().replaceFirst("^receipts/", "");
+      if (changes.added().contains(id) || changes.changed().contains(id))
+        return ReceiptInspection.blocked(review.site(), id);
+    }
+    return Optional.empty();
   }
 
   private static List<Receipt> reversalBindings(

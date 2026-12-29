@@ -606,6 +606,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     };
   }
 
+  /// The cells of the solve stop that is outlined, or null, for tests.
+  public Span shownStopForTest() {
+    return shownStop;
+  }
+
   boolean surveyStopShown() {
     return surveyStop != null;
   }

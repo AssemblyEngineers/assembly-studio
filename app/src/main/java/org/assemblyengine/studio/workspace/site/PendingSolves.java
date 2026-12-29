@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.site;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
@@ -14,9 +15,16 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 /// from the engine, so it holds no state of its own.
 public final class PendingSolves {
   private final LanguageServer lsp;
+  private final BooleanSupplier planBuilt;
 
   public PendingSolves(LanguageServer lsp) {
+    this(lsp, () -> false);
+  }
+
+  /// @param planBuilt whether the newest plan's build is all that has changed since it was made
+  public PendingSolves(LanguageServer lsp, BooleanSupplier planBuilt) {
     this.lsp = lsp;
+    this.planBuilt = planBuilt;
   }
 
   /// Whether any element needs a solve. The engine's count is used when it gives one, since it also
@@ -40,6 +48,17 @@ public final class PendingSolves {
 
   /// What to do before a plan, naming the elements to solve.
   public String nextStep() {
-    return PlanEvents.solveNextStep(blockingPlan());
+    var names = blockingPlan();
+    return !names.isEmpty() && onlyOutOfDate() && planBuilt.getAsBoolean()
+        ? PlanEvents.solveAfterBuild(names)
+        : PlanEvents.solveNextStep(names);
+  }
+
+  /// An element that was never solved did not get that way from a build.
+  private boolean onlyOutOfDate() {
+    return lsp.diagnostics().stream()
+        .map(SolveStanding::of)
+        .filter(SolveStanding::direct)
+        .allMatch(standing -> standing == SolveStanding.STALE);
   }
 }

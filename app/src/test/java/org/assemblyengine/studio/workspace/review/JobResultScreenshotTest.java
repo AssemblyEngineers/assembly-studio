@@ -103,7 +103,8 @@ class JobResultScreenshotTest {
   void aReviewSetBlockedByAnOpenDesignFile(Theme theme) throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(theme));
     var entries = setEntries();
-    var notice = "Close design.ae to accept. These solves were made from the saved file.";
+    var notice =
+        "Save or discard the change in design.ae to accept. These solves were made from the saved file.";
     var pane = ReviewPaneScreenshotTest.pane(notice);
     SwingUtilities.invokeAndWait(() -> pane.showStoreSet(entries));
     ReviewScreenshotTest.shoot("review-solve-set-blocked", theme, pane, new Dimension(460, 620));

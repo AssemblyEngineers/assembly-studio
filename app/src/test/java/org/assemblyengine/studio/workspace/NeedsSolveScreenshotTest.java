@@ -820,7 +820,9 @@ class NeedsSolveScreenshotTest {
       assertEquals(StudioTheme.color("warning-text"), state.getForeground());
       String headline = text(inspector, "designMessageText");
       assertEquals(
-          "Pad 1's level of -59 is above what Area 1's slopes can reach (highest -60).", headline);
+          "Pad 1's level of -59 is above what Area 1's slopes can reach (highest -60)."
+              + " At 4, -61, 6.",
+          headline);
       assertEquals(headline, text(preview, "designMessageText"));
       assertTrue(
           SwingUtilities.isDescendingFrom(
@@ -993,7 +995,8 @@ class NeedsSolveScreenshotTest {
     // The previous pick left the pad at -60; moving it to the edge makes that same level fail.
     var pad = new ShapeId("pads", 0, "level");
     var headline =
-        "Pad 1's level -60 would move ground at the edge of Area 1, which must stay at Y -61.";
+        "Pad 1's level -60 would move ground at the edge of Area 1, which must stay at Y -61."
+            + " At 4, -60, 6.";
     await(() -> edt(() -> text(view.elementInspector(), "field-pads-0-level").endsWith("-60")));
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(view.elementInspector().revealAddress(new ShapeId("areas", 0, "box")));
@@ -1114,7 +1117,8 @@ class NeedsSolveScreenshotTest {
   /// original ground. Raising Area 1's floor makes that write stop at the area's box.
   private static void captureAreaFloorStop(WorkspaceView view, Theme theme) throws Exception {
     var box = new ShapeId("areas", 0, "box");
-    var headline = "The terrain change at Y -63 is below Area 1, which starts at Y -61.";
+    var headline =
+        "The terrain change at Y -63 is below Area 1, which starts at Y -61. At 5, -63, 5.";
     changeText(view, "[4, -64, 6]", "[6, -64, 6]");
     changeText(view, "level = -61", "level = -60");
     changeText(view, "[4, -64, 4]", "[4, -61, 4]");

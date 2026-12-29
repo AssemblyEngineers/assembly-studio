@@ -68,6 +68,7 @@ class SolverAcceptanceTest {
   private boolean retired;
   private int checkpoints;
   private String editDuringCheckpoint;
+  private boolean savedSolve;
   private final SolverAcceptance.Host host =
       new SolverAcceptance.Host() {
         public boolean current() {
@@ -77,6 +78,10 @@ class SolverAcceptanceTest {
         public SolverAcceptance.Buffer buffer(Path path) {
           assertEquals(Path.of("design.ae"), path);
           return buffer;
+        }
+
+        public boolean solvedSavedFiles() {
+          return savedSolve;
         }
 
         public String checkpoint() throws IOException {
@@ -529,6 +534,23 @@ class SolverAcceptanceTest {
     reopened.reject();
     assertTrue(Files.isDirectory(site.resolve(STORE + "/other")));
     assertEquals("new store", Files.readString(owner.resolve("ground.bin")));
+  }
+
+  /// `ae solve --stale` reads the saved files, so an offer of it has no version of an open design.
+  @Test
+  void aSolveOfTheSavedFilesTakesAnOpenDesignOnlyWhileItHoldsThem() throws Exception {
+    var request = offer(Map.of("noStore", true, "emptyCapture", true, "companions", List.of()));
+    savedSolve = true;
+    buffer = new SolverAcceptance.Buffer("typed since", 2L);
+    var before = snapshot();
+    assertEquals(
+        SolverAcceptance.Check.BUFFER_MODIFIED,
+        assertThrows(SolverAcceptance.Refusal.class, () -> accept.accept(request, host)).check);
+    assertEquals(before, snapshot());
+
+    buffer = new SolverAcceptance.Buffer("old design", 2L);
+    accept.accept(request, host);
+    assertEquals("new solved", Files.readString(site.resolve(DATA)));
   }
 
   @ParameterizedTest

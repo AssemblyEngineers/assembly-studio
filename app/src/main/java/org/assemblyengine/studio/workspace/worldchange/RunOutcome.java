@@ -2,6 +2,8 @@ package org.assemblyengine.studio.workspace.worldchange;
 
 import java.util.Optional;
 import java.util.OptionalLong;
+import org.assemblyengine.studio.artifacts.ReceiptInspection.Blocked;
+import org.assemblyengine.studio.cli.MutationEvidence;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
@@ -115,7 +117,38 @@ sealed interface RunOutcome {
   /// have changed, so the world must be read before anything is assumed.
   ///
   /// @param recovery what the person can inspect, or [RecoveryEligibility#NOT_NEEDED]
-  record WorldUnknown(Cause cause, RecoveryEligibility recovery) implements RunOutcome {}
+  /// @param blocked where the saved record says the apply stopped at other content, when it does
+  record WorldUnknown(Cause cause, RecoveryEligibility recovery, Optional<Blocked> blocked)
+      implements RunOutcome {
+    WorldUnknown(Cause cause, RecoveryEligibility recovery) {
+      this(cause, recovery, Optional.empty());
+    }
+
+    private String blockedGuidance() {
+      return blocked
+          .map(at ->
+              " The block at "
+                  + at.x()
+                  + ", "
+                  + at.y()
+                  + ", "
+                  + at.z()
+                  + " isn’t what the apply expected there, which is "
+                  + at.expected()
+                  + ". The engine doesn’t report what stands there."
+                  + more(at.others())
+                  + " Fetch the world, then remove that block or change the design, and solve"
+                  + " again.")
+          .orElse("");
+    }
+
+    private static String more(long others) {
+      if (others == 0) return "";
+      return others == 1
+          ? " 1 more position differs too."
+          : " " + others + " more positions differ too.";
+    }
+  }
 
   /// Why a completed command is not yet verified.
   enum Pending {
@@ -168,7 +201,10 @@ sealed interface RunOutcome {
       return new WorldUnknown(Cause.STOPPED_UNCONFIRMED, recovery);
     if (evidence.onlyEarlierCellsLeft()) return EarlierCellsLeft.of(evidence, run.review());
     if (!evidence.reportedSuccess())
-      return new WorldUnknown(causeOf(evidence.reported().status()), recovery);
+      return new WorldUnknown(
+          causeOf(evidence.reported().status()),
+          recovery,
+          evidence.saved().flatMap(MutationEvidence.Result::blocked));
     if (!evidence.savedRecordsAgree()) return new WorldUnknown(Cause.RECORDS_DISAGREE, recovery);
     return completed(run.readChoice(), verification);
   }
@@ -320,7 +356,7 @@ sealed interface RunOutcome {
           "The last check before sending did not pass, so nothing was sent to "
               + subject.server()
               + " and this command changed no cells. Review the command again.";
-      case WorldUnknown u -> unknown(u, subject);
+      case WorldUnknown u -> unknown(u, subject) + u.blockedGuidance();
       case VerificationPending p -> pending(p.why(), subject, choice, live);
     };
   }

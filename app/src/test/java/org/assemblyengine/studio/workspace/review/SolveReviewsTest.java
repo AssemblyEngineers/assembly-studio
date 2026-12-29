@@ -107,7 +107,7 @@ class SolveReviewsTest {
         SolveReviews.Block.OutOfDate.INSTANCE,
         reviews.batchBlock(8, file -> true, () -> SolveAdmission.BUSY));
     assertEquals(
-        new SolveReviews.Block.CloseFile(Path.of("ramp.ae")),
+        new SolveReviews.Block.Unsaved(Path.of("ramp.ae")),
         reviews.batchBlock(7, Path.of("ramp.ae")::equals, () -> SolveAdmission.BUSY));
     assertEquals(
         new SolveReviews.Block.EditorUnavailable(SolveAdmission.BUSY),

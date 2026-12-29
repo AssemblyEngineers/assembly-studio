@@ -2,9 +2,11 @@ package org.assemblyengine.studio.workspace.run;
 
 import java.text.BreakIterator;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.Span;
 
@@ -25,6 +27,7 @@ public record JobReport(
     List<String> stops,
     String reason) {
   private static final String CELLS = " (cells ";
+  private static final Pattern POSITION = Pattern.compile("\\[-?\\d+, -?\\d+, -?\\d+]");
 
   public JobReport {
     stops = List.copyOf(stops);
@@ -91,15 +94,35 @@ public record JobReport(
   }
 
   public static String stopSummary(String element, JobClient.Stop stop, boolean builderReason) {
-    if (!builderReason || stop.reason().isBlank())
-      return element.isEmpty()
-          ? "The solve could not finish here."
-          : element + " could not be solved here.";
-    var reason = stop.reason().strip();
-    var sentences = BreakIterator.getSentenceInstance(Locale.ENGLISH);
-    sentences.setText(reason);
-    int end = sentences.next();
-    return reason.substring(0, end).stripTrailing();
+    var unexplained =
+        element.isEmpty()
+            ? "The solve could not finish here."
+            : element + " could not be solved here.";
+    var said =
+        !builderReason || stop.reason().isBlank() ? unexplained : sentences(stop.reason()).get(0);
+    return said + stopPlace(said, stop);
+  }
+
+  /// Where the solve stopped, to add to a message that does not say: the reason's own sentence with
+  /// a position in it, or the one cell the stop is about.
+  public static String stopPlace(String said, JobClient.Stop stop) {
+    if (POSITION.matcher(said).find()) return "";
+    for (var sentence : sentences(stop.reason()))
+      if (POSITION.matcher(sentence).find()) return " " + sentence;
+    var box = stop.box();
+    if (!box.min().equals(box.max())) return "";
+    return " At " + box.min().x() + ", " + box.min().y() + ", " + box.min().z() + ".";
+  }
+
+  private static List<String> sentences(String text) {
+    var reason = text.strip();
+    var breaks = BreakIterator.getSentenceInstance(Locale.ENGLISH);
+    breaks.setText(reason);
+    var found = new ArrayList<String>();
+    for (int start = breaks.first(), end = breaks.next();
+        end != BreakIterator.DONE;
+        start = end, end = breaks.next()) found.add(reason.substring(start, end).stripTrailing());
+    return found;
   }
 
   private static String box(Span span) {

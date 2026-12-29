@@ -56,6 +56,12 @@ public final class SolverAcceptance {
   public interface Host {
     Buffer buffer(Path design) throws IOException;
 
+    /// Whether the results were solved from the saved files, as `ae solve --stale` solves them. An
+    /// offer then has no version of a design that is open, and only its text can be compared.
+    default boolean solvedSavedFiles() {
+      return false;
+    }
+
     /// A host that cannot supply its current Engine and all buffers refuses guarded offers.
     default Invocation checkInvocation() {
       return null;

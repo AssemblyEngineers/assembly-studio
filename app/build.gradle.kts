@@ -180,6 +180,7 @@ val displayTests = listOf(
     "*PicturePickerFocusWindowTest",
     "*ModuleQuestionWindowTest",
     "*MemberDataFileTest.inAWindow*",
+    "*SolveSetWorkspaceTest.inAWindow*",
     "*ToolGestureEditorsTest.rangeSheetGrowsToShowTheRangeLineNote",
     "*WelcomeActionsTest.reopeningAnOpenEarthworksSiteRaisesItsOriginalWindow",
 )

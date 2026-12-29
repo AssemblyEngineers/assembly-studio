@@ -15,6 +15,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -29,8 +30,10 @@ import javax.swing.JComboBox;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.RealTerrainFixture;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.artifacts.BuiltSnapshots;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -129,6 +132,59 @@ class PlanFreshnessWorkspaceTest {
         forms.forEach(PlanGenerationPanel::close);
         view.dispose();
       });
+    }
+  }
+
+  /// The apply and the fetch after it are stood in for by the records they leave: a finished
+  /// receipt, and a snapshot with the plan's blocks in it. The Engine judges the solve itself.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void afterAnApplyTheNextStepSaysTheBuildIsThereUnlessTheWorldChangedToo(boolean alsoChanged)
+      throws Exception {
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var site = fixture.site();
+    var model = DemoSite.openLocal(site);
+    var view = fixture.open(Theme.LIGHT, model);
+    var engine = (LanguageServerSession) model.lsp();
+    try {
+      openGrade(view, engine, fixture);
+      editAndAccept(view, engine);
+      // With no stage limit, one receipt finishes the whole plan.
+      var plan = createPlan(view, site, "");
+      awaitCurrent(view, plan);
+
+      var before = EarthworksSite.digest(site.resolve(".ae/snapshots"));
+      var blocks = new ArrayList<>(BuiltSnapshots.of(site, plan));
+      // Under the pad, where the grade's solve reads the ground and the plan writes nothing.
+      if (alsoChanged) blocks.add(new BuiltSnapshots.Block(2, -64, 2, "minecraft:gold_block"));
+      var fetched = BuiltSnapshots.save(site, before, blocks);
+      new ApplyReceiptFixture("r-000000000001", plan, "sandbox").save(site);
+      var registry = EarthworksSite.selector(site.resolve(".ae/registry"));
+      new EarthworksWorkspaceFixture.Inputs(fetched.substring(0, 12), registry).select(engine);
+      SwingUtilities.invokeAndWait(view::refreshArtifacts);
+
+      var expected =
+          alsoChanged
+              ? SOLVE_STEP
+              : "The build is in the world. Solve grade once more before the next plan.";
+      try {
+        awaitState(
+            () -> needsSolve(engine) && expected.equals(view.currentDesignPlan().text()),
+            "the Plan pane to say " + expected,
+            60);
+      } catch (AssertionError failure) {
+        throw new AssertionError(
+            onEdt(() ->
+                "Pane: "
+                    + view.currentDesignPlan().text()
+                    + " | findings: "
+                    + engine.diagnostics()
+                    + " | status: "
+                    + view.statusBar().message()),
+            failure);
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
     }
   }
 
@@ -352,11 +408,16 @@ class PlanFreshnessWorkspaceTest {
   }
 
   private static String createPlan(WorkspaceView view, Path site) throws Exception {
+    return createPlan(view, site, "5");
+  }
+
+  private static String createPlan(WorkspaceView view, Path site, String stageLimit)
+      throws Exception {
     var defaults = openForm(view, CommandForm.PLAN, CommandFlow.PLAN, null);
     var panel =
         onEdt(() -> prepare(PlanTestHooks.planGenerationPanel(site, () -> {}), view, defaults));
     try {
-      SwingUtilities.invokeAndWait(() -> field(panel, "planGenerationStage").setText("5"));
+      SwingUtilities.invokeAndWait(() -> field(panel, "planGenerationStage").setText(stageLimit));
       startForm(panel, "planGenerationRun");
       var completed = completed(view, site, "planGeneration");
       assertNotNull(completed.planConfirmation(), completed.report().summary());

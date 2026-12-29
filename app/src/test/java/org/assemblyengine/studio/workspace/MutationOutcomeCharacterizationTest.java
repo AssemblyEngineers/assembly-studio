@@ -308,6 +308,63 @@ class MutationOutcomeCharacterizationTest {
     assertFalse(shown.summary().contains("Inspect"), shown.summary());
   }
 
+  // Plant: a result that drops the saved record's failure leaves a person with no block to remove.
+  @Test
+  void aStoppedApplyNamesTheBlockItsSavedRecordStoppedAt(@TempDir Path temporary) throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var recorded =
+        Path.of("src/test/resources/contracts/receipt-store/failed-not-put-back/receipts");
+    var result =
+        new ProcessRunner.Nonzero(
+            1,
+            recorded("apply-failed-not-put-back-json", plan.id()),
+            "",
+            ProcessLifecycleFixtures.exited());
+    var runs =
+        MutationTestRuns.create(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    // The engine saves the failed change's record before it ends.
+                    var saved = fixture.site.resolve("receipts/r-000000000001");
+                    try {
+                      Files.createDirectories(saved);
+                      for (var name : List.of("receipt.json", "request.json"))
+                        Files.copy(
+                            recorded.resolve("r-000000000001").resolve(name), saved.resolve(name));
+                    } catch (IOException e) {
+                      throw new UncheckedIOException(e);
+                    }
+                    return result;
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofMinutes(1),
+            MutationEvidence::inspect);
+    var run =
+        runs.submit(
+            MutationReview.capture(
+                MutationReview.Mode.APPLY,
+                fixture.engines.current().orElseThrow(),
+                fixture.site,
+                fixture.config,
+                "sandbox",
+                plan.id()));
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+    var shown = open(fixture, runs, run);
+    assertTrue(
+        shown
+            .banner()
+            .contains(
+                "The block at 0, 0, 4 isn\u2019t what the apply expected there, which is"
+                    + " minecraft:air. The engine doesn\u2019t report what stands there. Fetch the"
+                    + " world, then remove that block or change the design, and solve again."),
+        shown.banner());
+  }
+
   @Test
   void aWarnedApplyShowsItsWarningsAndStillSucceeds(@TempDir Path temporary) throws Exception {
     var shown =
