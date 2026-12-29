@@ -83,9 +83,10 @@ See `build/reports/checkstyle/javaQuality.html` for the full report.
 
 Compiling main source also runs NullAway, and a null mistake fails the build. `studio-api`,
 `studio-testkit` and the desktop module under `src/` are checked whole. In `app` only a package
-whose `package-info.java` is `@NullMarked` is checked, and the mark doesn't reach the packages
-under it. In checked code a value is non-null unless marked `@Nullable`, and `@NotNull` isn't used.
-Tests and test fixtures aren't checked.
+whose `package-info.java` is `@NullMarked` is checked, and the mark doesn't reach the packages under
+it. Add a package you mark to the list in `app/build.gradle.kts`, which fails the build when a
+listed package loses its mark. In checked code a value is non-null unless marked `@Nullable`, and
+`@NotNull` isn't used. Tests and test fixtures aren't checked.
 
 Write comments, tests and examples that a reader can understand from this checkout alone.
 Use portable paths and synthetic examples. Keep credentials and personal data out of commits.
