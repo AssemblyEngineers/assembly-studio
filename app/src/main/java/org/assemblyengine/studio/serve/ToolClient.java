@@ -658,7 +658,10 @@ public final class ToolClient {
   private static Optional<String> explanation(Object json) {
     var text = Wire.optionalString(json, "text");
     // The JSON reader preserves unpaired surrogates, which are invalid in explanations.
-    if (text.isPresent() && text.get().codePoints().anyMatch(c -> c >= 0xd800 && c <= 0xdfff))
+    if (text.isPresent()
+        && text.get()
+            .codePoints()
+            .anyMatch(c -> c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE))
       throw new IllegalArgumentException("Invalid preview text.");
     return text;
   }
