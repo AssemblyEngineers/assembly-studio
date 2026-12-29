@@ -195,8 +195,8 @@ final class FieldRefusals {
   }
 
   /// Puts the save feedback back above its refusal after the rows were built again.
-  void remount(@Nullable ShapeId changeAddress) {
-    if (savingMember != null) mount(changeAddress);
+  void remount(Function<String, @Nullable ShapeId> changeAddress) {
+    if (savingMember != null) mount(changeAddress.apply(savingMember));
   }
 
   private void mount(@Nullable ShapeId changeAddress) {

@@ -53,6 +53,11 @@ final class ElementSettingsForm {
 
     /// Listens to a new form before it is shown.
     void observe(MemberForm form);
+
+    /// Whether an edit would be taken on behind the one already saving.
+    default boolean queuesEdits() {
+      return false;
+    }
   }
 
   private final LanguageServer lsp;
@@ -130,6 +135,7 @@ final class ElementSettingsForm {
             focusRequest,
             controls(binding.selected(), repairable),
             previous);
+    form.queuesEdits(parts::queuesEdits);
     parts.observe(form);
     if (live != null) live.dispose();
     live = form;

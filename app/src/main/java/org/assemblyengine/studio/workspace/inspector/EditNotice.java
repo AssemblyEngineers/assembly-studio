@@ -36,6 +36,15 @@ final class EditNotice extends StudioPanel {
     return this.request == request;
   }
 
+  /// Takes the notice for an edit that started behind another, unless it already tells of a
+  /// failure.
+  boolean claim(Request request) {
+    if (owns(request)) return true;
+    if (action != null) return false;
+    begin(request);
+    return true;
+  }
+
   void clear() {
     request = null;
     hideRecovery();

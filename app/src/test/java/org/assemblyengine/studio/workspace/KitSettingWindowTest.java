@@ -237,23 +237,15 @@ class KitSettingWindowTest {
   }
 
   /// Types `path` and waits for the design to take it. Opening a kit makes the Engine check the
-  /// design again, and an edit offered meanwhile is turned down with the text left in the field.
-  /// Enter is pressed again for that answer, and any other answer fails the test.
+  /// design again, and an edit made meanwhile waits for that check, so one Enter is enough.
   private static void typeAndWait(ExtensionUiFixture.Open open, String path) throws Exception {
     var view = open.view();
     type(view, path);
     until(
         "the design to take " + path,
         () -> {
-          if (text(open).contains(path)) return true;
-          var answer = answer(view);
-          if (!answer.isEmpty()) {
-            assertEquals("Kit wasn’t updated because the design changed.", answer);
-            var field = (JTextField) named(view, "field-kit");
-            assertEquals(path, field.getText(), "the typed text stays after that answer");
-            field.postActionEvent();
-          }
-          return false;
+          assertEquals("", answer(view), "the Inspector turns nothing down");
+          return text(open).contains(path);
         });
   }
 

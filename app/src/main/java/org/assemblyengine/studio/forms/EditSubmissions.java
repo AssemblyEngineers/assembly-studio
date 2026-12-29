@@ -1,6 +1,10 @@
 package org.assemblyengine.studio.forms;
 
 import java.awt.Component;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
@@ -23,6 +27,9 @@ import org.jspecify.annotations.Nullable;
 /// address and its submitted text are recorded before the host is called. An answer that arrives
 /// after [#close] still ends the write, clears the controls' pending state, tells the host about an
 /// applied unchecked level and settles the edit; it changes nothing else.
+///
+/// A save that waited for a design check and was then not made leaves typed text in its field, so
+/// the person can send it again, and puts every other control back to the design's value.
 final class EditSubmissions {
   /// What the form does with a decided or answered edit.
   interface Outcome {
@@ -35,6 +42,9 @@ final class EditSubmissions {
     /// Whether edits are staged for the site's required setup instead of sent.
     boolean staging();
 
+    /// Whether the host takes another edit while a write is in flight.
+    boolean queues();
+
     void staged(MemberInputs.Edit edit, Member member, boolean structural);
 
     void accepted(Accepted accepted);
@@ -43,6 +53,9 @@ final class EditSubmissions {
     void settled(MemberInputs.Edit edit, boolean applied);
 
     void refused(String message);
+
+    /// A control shows a value that was never saved, so the form has to show the design's again.
+    void reverted();
   }
 
   /// An applied edit, with the spelling that was saved when a text field submitted it.
@@ -65,12 +78,17 @@ final class EditSubmissions {
   private static final class SubmittedInput {
     final RenderedControls.@Nullable FocusTarget target;
     final String text;
+
+    /// Whether the person typed the value, as opposed to dragging it.
+    final boolean typed;
+
     JTextField field;
 
     SubmittedInput(RenderedControls.@Nullable FocusTarget target, JTextField field) {
       this.target = target;
       this.field = field;
       text = field.getText();
+      typed = !Boolean.TRUE.equals(field.getClientProperty(NumberField.SCRUBBED));
     }
 
     void rebind(JTextField replacement, BooleanSupplier lifetime) {
@@ -93,6 +111,12 @@ final class EditSubmissions {
     }
   }
 
+  /// Typed text whose save was refused, which outlasts the field it was typed in.
+  private record Kept(RenderedControls.FocusTarget target, String text) {}
+
+  /// A control that shows a save as pending.
+  private record Shown(@Nullable SubmittedInput input, @Nullable JComponent kit) {}
+
   private final MemberForm.Submit submit;
   private final FormValues values;
   private final PendingWrite write;
@@ -100,8 +124,11 @@ final class EditSubmissions {
   private final Supplier<RenderedControls> controls;
   private final Outcome outcome;
   private Runnable uncheckedLevel = () -> {};
-  private @Nullable ShapeId changeAddress;
-  private @Nullable SubmittedInput submittedInput;
+  private final Map<String, ShapeId> changeAddresses = new HashMap<>();
+  private final Map<String, SubmittedInput> submitted = new HashMap<>();
+  private final Map<String, List<Shown>> shown = new HashMap<>();
+  private final Map<String, Kept> kept = new HashMap<>();
+  private boolean reverting;
   private boolean closed;
 
   /// @param controls the current tree's controls, read when a save needs them
@@ -124,35 +151,65 @@ final class EditSubmissions {
     uncheckedLevel = listener;
   }
 
-  /// The address of the latest sent edit, or null before the first.
-  @Nullable ShapeId changeAddress() {
-    return changeAddress;
+  /// The address of the setting's latest sent edit, or null before the first.
+  @Nullable ShapeId changeAddress(String member) {
+    return changeAddresses.get(member);
   }
 
-  /// Whether `field` is the text field of the save in flight.
+  /// Whether `field` is the text field of a save in flight.
   boolean submits(@Nullable Component field) {
-    return submittedInput != null && field == submittedInput.field;
+    return submitted.values().stream().anyMatch(input -> field == input.field);
   }
 
-  /// Rebinds the save in flight to the field that replaced its own in a new tree.
+  /// Rebinds the saves in flight to the fields that replaced their own in a new tree.
   void rebind(
       Function<RenderedControls.@Nullable FocusTarget, @Nullable JComponent> destination,
       BooleanSupplier life) {
-    if (submittedInput != null
-        && destination.apply(submittedInput.target) instanceof JTextField field
-        && field.isEnabled()
-        && field.isEditable()) submittedInput.rebind(field, life);
+    for (var input : submitted.values())
+      if (destination.apply(input.target) instanceof JTextField field
+          && field.isEnabled()
+          && field.isEditable()) input.rebind(field, life);
   }
 
-  /// Offers or withdraws Escape on the field of the save in flight.
-  void cancelWith(@Nullable Runnable cancel) {
-    if (submittedInput != null) submittedInput.cancelWith(cancel);
+  /// Offers or withdraws Escape on the field of the setting's save.
+  void cancelWith(String member, @Nullable Runnable cancel) {
+    var input = submitted.get(member);
+    if (input != null) input.cancelWith(cancel);
   }
 
   /// Later answers end their write and settle their edit, and change nothing else.
   void close() {
     closed = true;
-    cancelWith(null);
+    submitted.values().forEach(input -> input.cancelWith(null));
+  }
+
+  /// Drops kept text the person has changed since; called while its field is still the tree's.
+  void forgetChanged(
+      Function<RenderedControls.@Nullable FocusTarget, @Nullable JComponent> destination) {
+    kept.values()
+        .removeIf(entry ->
+            destination.apply(entry.target) instanceof JTextField field
+                && !field.getText().equals(entry.text));
+  }
+
+  /// Puts kept text back into the fields of a new tree.
+  void restoreKept(
+      Function<RenderedControls.@Nullable FocusTarget, @Nullable JComponent> destination) {
+    for (var entry : kept.values())
+      if (destination.apply(entry.target) instanceof JTextField field
+          && field.isEnabled()
+          && field.isEditable()) {
+        if (!field.getText().equals(entry.text)) field.setText(entry.text);
+        ValueControl.holdDraft(field);
+      }
+  }
+
+  /// Takes over the text a predecessor of this form kept.
+  void carry(
+      EditSubmissions previous,
+      Function<RenderedControls.@Nullable FocusTarget, @Nullable JComponent> destination) {
+    previous.forgetChanged(destination);
+    kept.putAll(previous.kept);
   }
 
   void submit(Member m, MemberInputs.Edit edit, boolean structural) {
@@ -171,9 +228,11 @@ final class EditSubmissions {
   }
 
   private Decision decide(Member m, @Nullable MemberValue next) {
-    if (!outcome.accepting(m, next) || write.pending()) return Decision.DECLINED;
+    if (!outcome.accepting(m, next) || write.pending() && !outcome.queues())
+      return Decision.DECLINED;
     if (outcome.staging()) return Decision.STAGED;
-    if (unchanged(m, next)) return Decision.UNCHANGED;
+    // A save still waiting will change the value, so going back to today's is an edit too.
+    if (!write.pending(m.name()) && unchanged(m, next)) return Decision.UNCHANGED;
     return Decision.SENT;
   }
 
@@ -183,22 +242,29 @@ final class EditSubmissions {
   }
 
   private void send(Member m, MemberInputs.Edit edit, boolean structural) {
+    // A refused field is followed across relayouts only until the next save.
+    submitted.keySet().removeIf(name -> name.equals(m.name()) || !write.pending(name));
+    kept.remove(m.name());
     // The host may answer inside change, so everything the answer reads is set first.
-    write.begin();
+    write.begin(m.name());
     outcome.writingChanged();
-    changeAddress = edit.address();
+    changeAddresses.put(m.name(), edit.address());
     var input =
         edit.text() == null
             ? null
             : new SubmittedInput(controls.get().focusTarget(edit.text()), edit.text());
-    present(input == null ? null : numberOf(input.field), edit.kit(), true);
-    submittedInput = input;
+    var presented = new Shown(input, edit.kit());
+    present(presented, true);
+    shown.computeIfAbsent(m.name(), name -> new ArrayList<>()).add(presented);
+    if (input != null) submitted.put(m.name(), input);
     int version = write.version(m.name());
+    // A closed form's fields are gone; only a newer input makes its held save stale.
     BooleanSupplier current =
         () ->
-            !closed
-                && write.version(m.name()) == version
-                && (input == null || controls.get().owns(input.field) && input.isCurrent());
+            write.version(m.name()) == version
+                && (input == null
+                    || closed
+                    || controls.get().owns(input.field) && input.isCurrent());
     submit.change(
         m.name(),
         Optional.ofNullable(edit.value()),
@@ -213,29 +279,48 @@ final class EditSubmissions {
       @Nullable SubmittedInput input,
       boolean current,
       MemberForm.Submission result) {
-    write.end();
+    write.end(m.name());
     outcome.writingChanged();
     var number = input == null ? null : numberOf(input.field);
-    present(number, edit.kit(), false);
+    if (!write.pending(m.name())) {
+      var presented = shown.remove(m.name());
+      if (presented != null) presented.forEach(each -> present(each, false));
+    }
     if (edit.unchecked() && result.applied()) uncheckedLevel.run();
     outcome.settled(edit, result.applied());
     if (closed) return;
     if (!result.applied()) {
       if (result.inlineError() != null && (input == null || current))
         refuse(edit, input, number, result.inlineError());
-      return;
+      else if (result.waited()) keepOrRevert(m.name(), input, current);
+    } else {
+      accept(number, edit.kit());
+      applied(m, edit, structural, input);
     }
-    accept(number, edit.kit());
-    applied(m, edit, structural, input);
+    // Rebuilding the controls now would take the pending state from a save still waiting.
+    if (reverting && !write.pending()) {
+      reverting = false;
+      outcome.reverted();
+    }
+  }
+
+  private void keepOrRevert(String member, @Nullable SubmittedInput input, boolean current) {
+    if (input == null || !input.typed) {
+      submitted.remove(member);
+      reverting = true;
+    } else if (current && input.target != null) {
+      submitted.remove(member);
+      kept.put(member, new Kept(input.target, input.field.getText()));
+      ValueControl.holdDraft(input.field);
+    }
   }
 
   private void applied(
       Member m, MemberInputs.Edit edit, boolean structural, @Nullable SubmittedInput input) {
     // A text save can change the rows while the writer is finishing. Keep its field through that
     // render so a later draft and selection survive alongside the now-accepted spelling.
-    if (submittedInput == input
-        && (!structural || input == null || !ValueControl.tracksText(input.field)))
-      submittedInput = null;
+    if (input != null && (!structural || !ValueControl.tracksText(input.field)))
+      submitted.remove(m.name(), input);
     outcome.accepted(
         new Accepted(
             m,
@@ -244,7 +329,7 @@ final class EditSubmissions {
             structural,
             input == null ? null : input.field,
             input == null ? null : input.text));
-    if (submittedInput == input) submittedInput = null;
+    if (input != null) submitted.remove(m.name(), input);
   }
 
   private void refuse(
@@ -260,10 +345,11 @@ final class EditSubmissions {
   }
 
   /// Shows or clears the pending state of the controls that submitted a save.
-  private static void present(
-      @Nullable NumberField number, @Nullable JComponent kit, boolean pending) {
+  private static void present(Shown shown, boolean pending) {
+    // A relayout can have moved the save to another field.
+    var number = shown.input == null ? null : numberOf(shown.input.field);
     if (number != null) number.setPending(pending);
-    MemberInputs.pending(kit, pending);
+    MemberInputs.pending(shown.kit, pending);
   }
 
   private static void accept(@Nullable NumberField number, @Nullable JComponent kit) {

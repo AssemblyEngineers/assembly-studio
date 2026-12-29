@@ -81,6 +81,9 @@ final class SiteSettingsPage extends StudioPanel {
   private RecoveryNavigation navigation = RecoveryNavigation.NONE;
   private Address pending;
   private long revealAfter;
+  private BooleanSupplier holding = () -> false;
+  private BooleanSupplier queues = () -> false;
+  private boolean deferred;
 
   private record Reply(Settings settings, EditSource source) {}
 
@@ -93,7 +96,7 @@ final class SiteSettingsPage extends StudioPanel {
   record Address(GroupKey group, String member) {}
 
   record Edit(
-      Supplier<CompletableFuture<WorkspaceClient.PrintResult>> print,
+      WaitingPrint print,
       EditSource source,
       String readOnly,
       String historyName,
@@ -148,6 +151,18 @@ final class SiteSettingsPage extends StudioPanel {
     cancelSave.putClientProperty("studio.actionId", "design.cancel-save");
   }
 
+  /// @param holding whether an edit of these forms waits for the design check
+  /// @param queues whether another edit would be taken on behind it
+  void holdWhile(BooleanSupplier holding, BooleanSupplier queues) {
+    this.holding = holding;
+    this.queues = queues;
+  }
+
+  /// Whether a reading was put off for a waiting edit and hasn't been made since.
+  boolean deferred() {
+    return deferred;
+  }
+
   JPanel content() {
     return content;
   }
@@ -185,13 +200,30 @@ final class SiteSettingsPage extends StudioPanel {
   }
 
   void refresh(ReadState read, boolean force) {
-    if (force || !read.checking()) request(read, force);
+    if (holds(read)) defer();
+    else if (force || !read.checking()) request(read, force);
     notice.refresh();
+  }
+
+  /// The forms that hold a waiting edit stay as they are until it is answered.
+  private boolean holds(ReadState read) {
+    return holding.getAsBoolean()
+        && accepted != null
+        && accepted.source().connection() == read.connection();
+  }
+
+  private void defer() {
+    deferred = true;
+    requested = null;
+    requestNumber++;
+    if (inFlight != null) inFlight.cancel(false);
+    inFlight = null;
   }
 
   private void request(ReadState read, boolean force) {
     if (disposed || workspace == null || !force && read.equals(requested)) return;
     requested = read;
+    deferred = false;
     long ticket = ++requestNumber;
     var source = read.siteSource();
     if (accepted != null && accepted.source().connection() != source.connection()) {
@@ -213,6 +245,10 @@ final class SiteSettingsPage extends StudioPanel {
   private void deliver(long ticket, EditSource source, Settings settings, Throwable failure) {
     if (disposed || requestNumber != ticket) return;
     inFlight = null;
+    if (holds(requested)) {
+      defer();
+      return;
+    }
     // A new check of a closed file can precede both a new snapshot and its EDT notification.
     if (!source.current(lsp) || requested.designCheckRevision() != lsp.designCheckRevision())
       return;
@@ -472,6 +508,7 @@ final class SiteSettingsPage extends StudioPanel {
     private final JPanel slot;
     private final MemberForm control;
     private Reply binding;
+    private final SeenValues seen = new SeenValues();
     private boolean locallySaved;
     private boolean retired;
 
@@ -509,6 +546,7 @@ final class SiteSettingsPage extends StudioPanel {
               before != null && before.canRestore(group) ? before.control : null);
       control.onInputChanged(notice::refresh);
       control.onHelp(text -> {});
+      control.queuesEdits(queues);
       if (before != null) before.retire();
       replace(slot, control);
     }
@@ -520,6 +558,7 @@ final class SiteSettingsPage extends StudioPanel {
       this.group = group;
       binding = reply;
       locallySaved = false;
+      seen.clear();
       return true;
     }
 
@@ -565,18 +604,35 @@ final class SiteSettingsPage extends StudioPanel {
       var request =
           new WorkspaceClient.PrintRequest(
               target, member, value, Optional.of(reply.settings().retained().snapshot()));
+      var address = new Address(key, member);
+      var print =
+          new WaitingPrint(
+              lsp,
+              label,
+              address,
+              reply.source(),
+              () -> MemberPrint.print(workspace, request, declarations),
+              reprint(
+                  Map.of(member, shown(member)),
+                  label,
+                  (now, snapshot) ->
+                      MemberPrint.print(
+                          workspace,
+                          new WorkspaceClient.PrintRequest(
+                              target, member, value, Optional.of(snapshot)),
+                          now.members())));
       edit.accept(
           new Edit(
-              () -> MemberPrint.print(workspace, request, declarations),
+              print,
               reply.source(),
               access.reason(),
               "Set " + label,
               label,
               label + " updated.",
-              current(reply, unchanged),
+              current(print, reply, unchanged),
               progress -> control.saveProgress(member, progress),
-              new Address(key, member),
-              afterSave(done)));
+              address,
+              afterSave(Map.of(member, value), done)));
     }
 
     private void submitSetup(
@@ -585,29 +641,77 @@ final class SiteSettingsPage extends StudioPanel {
         Consumer<MemberForm.Submission> done) {
       var reply = binding;
       var snapshot = reply.settings().retained().snapshot();
+      var shown = new LinkedHashMap<String, Supplier<Optional<MemberValue>>>();
+      var written = new LinkedHashMap<String, Optional<MemberValue>>();
+      values.forEach((name, value) -> {
+        shown.put(name, shown(name));
+        written.put(name, Optional.of(value));
+      });
+      var address = new Address(key, required.getFirst().name());
+      boolean hadBlock = group.block().isPresent();
+      var print =
+          new WaitingPrint(
+              lsp,
+              "Site settings",
+              key,
+              reply.source(),
+              () -> workspace.printInitialSettings(target, values, snapshot),
+              reprint(
+                  shown,
+                  "Site settings",
+                  // The settings block this would add may have been added meanwhile.
+                  (now, latest) ->
+                      now.block().isPresent() == hadBlock
+                          ? workspace.printInitialSettings(target, values, latest)
+                          : WaitingPrint.refused(
+                              "Site settings wasn’t updated because the design changed.")));
       edit.accept(
           new Edit(
-              () -> workspace.printInitialSettings(target, values, snapshot),
+              print,
               reply.source(),
               access.reason(),
               "Set site settings",
               "Site settings",
               "Site settings updated.",
-              current(reply, unchanged),
+              current(print, reply, unchanged),
               SiteSettingsPage.this::showSetupProgress,
-              new Address(key, required.getFirst().name()),
-              afterSave(done)));
+              address,
+              afterSave(written, done)));
     }
 
-    private Consumer<MemberForm.Submission> afterSave(Consumer<MemberForm.Submission> done) {
+    private Supplier<Optional<MemberValue>> shown(String member) {
+      return seen.of(
+          member,
+          SiteReprint.named(group, member).flatMap(Member::written).map(Member.Written::value));
+    }
+
+    private SiteReprint reprint(
+        Map<String, Supplier<Optional<MemberValue>>> shown,
+        String label,
+        BiFunction<SettingsGroup, String, CompletableFuture<WorkspaceClient.PrintResult>> print) {
+      return new SiteReprint(
+          workspace,
+          group,
+          shown,
+          (now, retained) -> SiteSettingsPage.this.access(now, retained).reason(),
+          label,
+          print);
+    }
+
+    private Consumer<MemberForm.Submission> afterSave(
+        Map<String, Optional<MemberValue>> written, Consumer<MemberForm.Submission> done) {
       return result -> {
-        locallySaved |= result.applied();
+        if (result.applied()) {
+          locallySaved = true;
+          written.forEach(seen::saved);
+        }
         done.accept(result);
       };
     }
 
-    private BooleanSupplier current(Reply reply, BooleanSupplier unchanged) {
-      return () -> accepted == reply && forms.get(key) == this && unchanged.getAsBoolean();
+    private BooleanSupplier current(WaitingPrint print, Reply reply, BooleanSupplier unchanged) {
+      return () ->
+          (print.held() || accepted == reply && forms.get(key) == this) && unchanged.getAsBoolean();
     }
 
     void dispose() {

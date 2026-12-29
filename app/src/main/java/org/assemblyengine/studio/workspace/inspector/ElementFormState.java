@@ -107,6 +107,7 @@ final class ElementFormState {
   static final class Form {
     private final Declaration declaration;
     private Binding binding;
+    private final SeenValues seen = new SeenValues();
 
     private Form(Declaration declaration, Binding binding) {
       this.declaration = declaration;
@@ -129,6 +130,11 @@ final class ElementFormState {
 
     Binding binding() {
       return binding;
+    }
+
+    /// What the person sees each setting of this form hold.
+    SeenValues seen() {
+      return seen;
     }
   }
 
@@ -292,6 +298,7 @@ final class ElementFormState {
     accepted = null;
     if (canKeep(next, displays)) {
       form.binding = next;
+      form.seen.clear();
       return FormChange.KEEP;
     }
     var change = form == null ? FormChange.REPLACE : FormChange.RESTORE;

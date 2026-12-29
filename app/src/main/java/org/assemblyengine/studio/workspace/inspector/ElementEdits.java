@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.inspector;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
@@ -45,6 +46,9 @@ final class ElementEdits {
 
     /// Shows the setting at `address` after a failed edit, reading it again.
     void goToSetting(ShapeId address);
+
+    /// Makes the reading that a waiting edit put off, if it did.
+    void resumeReading();
   }
 
   private final InspectorEdits edits;
@@ -56,6 +60,8 @@ final class ElementEdits {
   private WorkspaceClient workspace;
   private EditSource completingShapeWrite;
   private Consumer<String> designEdited = text -> {};
+  private Consumer<String> withdrawn = text -> {};
+  private String announced;
   private Consumer<MemberChange> memberWritten = edit -> {};
   private Consumer<EditSaveProgress> previewSaving = progress -> {};
   private boolean closed;
@@ -93,6 +99,11 @@ final class ElementEdits {
 
   void onPreviewSaving(Consumer<EditSaveProgress> show) {
     previewSaving = show;
+  }
+
+  /// @param listener takes down an announced success that a later refusal would contradict
+  void onDesignEditWithdrawn(Consumer<String> listener) {
+    withdrawn = listener;
   }
 
   /// Tells the host that the design was edited, in the words the undo history uses.
@@ -235,23 +246,35 @@ final class ElementEdits {
             && reply.members().stream()
                 .filter(m -> m.name().equals(member))
                 .anyMatch(m -> place.presentation(m).inherits().isPresent());
-    if (!edits.busy()) forms.retainDraft(owner);
+    if (!edits.busy() || edits.queues()) forms.retainDraft(owner);
+    var shown = owner.seen().of(member, Optional.ofNullable(writtenMemberValue(reply, member)));
+    var print =
+        new WaitingPrint(
+            lsp,
+            label,
+            List.of(owner, member),
+            binding.source(),
+            () -> MemberPrint.print(workspace, request, reply.members()),
+            new ElementReprint(lsp, workspace, access, selected, member, shown, value, label));
     edit(
         notice,
         new Request(
             binding.source(),
-            () -> forms.ownsInput(owner, binding) && inputCurrent.getAsBoolean(),
+            () -> (print.held() || forms.ownsInput(owner, binding)) && inputCurrent.getAsBoolean(),
             binding.readOnly() == null
                 ? selected.printUnavailable(member, value.isEmpty())
                 : binding.readOnly(),
             label,
             useSiteValue ? "Use site value for " + label : "Set " + label,
             useSiteValue ? label + " uses the site value again." : label + " updated.",
-            () -> MemberPrint.print(workspace, request, reply.members())),
+            print,
+            print),
         progress,
         () -> place.goToSetting(address),
+        reply.element().name(),
         result -> {
           if (result == MemberForm.Submission.APPLIED) {
+            owner.seen().saved(member, value);
             forms.accepted(owner, binding);
             memberWritten(reply, member, value.orElse(null));
           }
@@ -260,11 +283,14 @@ final class ElementEdits {
   }
 
   /// Runs one settings edit whose failure `notice` offers to retry or recover.
+  ///
+  /// @param subject what was edited, to name it when `notice` can no longer be seen
   void edit(
       EditNotice notice,
       Request request,
       Consumer<EditSaveProgress> progress,
       Runnable goToSetting,
+      String subject,
       Consumer<MemberForm.Submission> done) {
     beginSettingEdit(notice, request);
     edits.start(
@@ -274,24 +300,45 @@ final class ElementEdits {
           if (failure == null) {
             if (ownsNotice(notice, request)) notice.clear();
             done.accept(MemberForm.Submission.APPLIED);
-            if (!closed) designEdited.accept(request.success() + " " + Actions.designUndoHint());
-            return;
+            if (!closed) announceSaved(request.success() + " " + Actions.designUndoHint());
+          } else {
+            done.accept(
+                request.held()
+                    ? MemberForm.Submission.NOT_APPLIED_AFTER_WAITING
+                    : MemberForm.Submission.NOT_APPLIED);
+            report(notice, request, failure, goToSetting, subject);
           }
-          done.accept(MemberForm.Submission.NOT_APPLIED);
-          if (failure == InspectorEdits.BUSY || !ownsNotice(notice, request)) return;
-          var retry = failure.retry();
-          notice.recover(
-              failure,
-              () -> retry != null && retry.current(),
-              () -> {
-                if (retry != null && ownsNotice(notice, request))
-                  retry.run(() -> beginSettingEdit(notice, request));
-              },
-              () -> {
-                if (!ownsNotice(notice, request)) return;
-                notice.clear();
-                goToSetting.run();
-              });
+          place.resumeReading();
+        });
+  }
+
+  private void announceSaved(String text) {
+    announced = text;
+    designEdited.accept(text);
+  }
+
+  /// Says why an edit wasn't made, next to what was edited while that is shown.
+  private void report(
+      EditNotice notice, Request request, Failure failure, Runnable goToSetting, String subject) {
+    if (InspectorEdits.silent(failure) || closed) return;
+    if (announced != null) withdrawn.accept(announced);
+    announced = null;
+    if (!onShow(notice, request) || !notice.claim(request)) {
+      designEdited.accept(subject + ": " + failure.message());
+      return;
+    }
+    var retry = failure.retry();
+    notice.recover(
+        failure,
+        () -> retry != null && retry.current(),
+        () -> {
+          if (retry != null && ownsNotice(notice, request))
+            retry.run(() -> beginSettingEdit(notice, request));
+        },
+        () -> {
+          if (!ownsNotice(notice, request)) return;
+          notice.clear();
+          goToSetting.run();
         });
   }
 
@@ -301,9 +348,11 @@ final class ElementEdits {
   }
 
   private boolean ownsNotice(EditNotice notice, Request request) {
-    return !closed
-        && notice.owns(request)
-        && (notice != this.notice || forms.owns(request.source()) && place.currentDeclaration());
+    return !closed && notice.owns(request) && onShow(notice, request);
+  }
+
+  private boolean onShow(EditNotice notice, Request request) {
+    return notice != this.notice || forms.owns(request.source()) && place.currentDeclaration();
   }
 
   /// Whether the host could print block `id` for the selected element.

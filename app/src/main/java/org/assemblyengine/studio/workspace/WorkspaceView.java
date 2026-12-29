@@ -1843,6 +1843,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           design -> new SiteDataFiles(site.root(), design, lsp, this::openSiteFile));
     inspector.configureGripFocus(this::previewGripUnavailable);
     inspector.onDesignEdit(this::notice);
+    inspector.onDesignEditWithdrawn(this::clearStatus);
     tools.onStateChanged(this::refreshExtensionAvailability);
     tools.onDrawingOpened(this::returnToDesign);
     tools.afterPreviewChanges(work -> previewCommands.after(work));
@@ -4302,7 +4303,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         mutationRuns.active(site.root()),
         mutationRuns.awaitingHandoff(site.root()),
         proposals.solveAcceptanceDeferred(),
-        editor.isBusy() || editor.writes().pending() || proposals.changingFiles());
+        editor.isBusy()
+            || editor.writes().pending()
+            || inspector.editWaiting()
+            || proposals.changingFiles());
   }
 
   /// What holds the site when it can't close. It keeps nothing, so each use reads the runs afresh.

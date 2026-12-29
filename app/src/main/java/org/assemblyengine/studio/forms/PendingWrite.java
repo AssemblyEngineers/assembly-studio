@@ -3,14 +3,16 @@ package org.assemblyengine.studio.forms;
 import java.util.HashMap;
 import java.util.Map;
 
-/// The one write a form has in flight, and the versions of its inputs.
+/// The writes a form has in flight, and the versions of its inputs.
 ///
-/// A form sends at most one write at a time: a setting's edit or the site's required setup. Each
-/// can start only while no write is pending, and staging an edit never sends one, so one flag
-/// serves both. Input versions only increase; a write compares the version it started with to tell
-/// whether the person typed again before the host answered.
+/// A form sends one write at a time, a setting's edit or the site's required setup, except while
+/// its host holds a save for a design check. Edits made meanwhile are sent behind it, so settings
+/// are counted by name. Staging an edit never sends one. Input versions only increase; a write
+/// compares the version it started with to tell whether the person typed again before the host
+/// answered.
 final class PendingWrite {
   private final Map<String, Integer> memberVersions = new HashMap<>();
+  private final Map<String, Integer> writing = new HashMap<>();
   private int version;
   private boolean pending;
 
@@ -18,12 +20,26 @@ final class PendingWrite {
     pending = true;
   }
 
+  void begin(String member) {
+    writing.merge(member, 1, Integer::sum);
+  }
+
   void end() {
     pending = false;
   }
 
+  void end(String member) {
+    var left = writing.getOrDefault(member, 0) - 1;
+    if (left > 0) writing.put(member, left);
+    else writing.remove(member);
+  }
+
   boolean pending() {
-    return pending;
+    return pending || !writing.isEmpty();
+  }
+
+  boolean pending(String member) {
+    return writing.containsKey(member);
   }
 
   /// Records that the person changed a setting's input.

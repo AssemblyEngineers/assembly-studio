@@ -106,9 +106,16 @@ public final class MemberForm extends StudioPanel {
   /// Marks the component whose rows share one label width.
   private static final String LABEL_GROUP = "memberForm.labelGroup";
 
-  public record Submission(boolean applied, @Nullable String inlineError) {
+  public record Submission(boolean applied, @Nullable String inlineError, boolean waited) {
     public static final Submission APPLIED = new Submission(true, null);
     public static final Submission NOT_APPLIED = new Submission(false, null);
+
+    /// The edit waited for a design check and was then not made.
+    public static final Submission NOT_APPLIED_AFTER_WAITING = new Submission(false, null, true);
+
+    public Submission(boolean applied, @Nullable String inlineError) {
+      this(applied, inlineError, false);
+    }
   }
 
   /// Candidates and their presentation are installed together before any reference control.
@@ -205,6 +212,7 @@ public final class MemberForm extends StudioPanel {
   private long lastInteraction;
   private final PendingWrite write = new PendingWrite();
   private Runnable inputChanged = () -> {};
+  private BooleanSupplier queues = () -> false;
   private final @Nullable JButton readOnlyAction;
   private @Nullable ChoiceRepair choiceRepair;
   private boolean rendering;
@@ -542,7 +550,7 @@ public final class MemberForm extends StudioPanel {
     old.forEach(parent::remove);
     alignLabelGroup(parent);
     if (refused != null) refusals.showAt(choice.address(), refused);
-    refusals.remount(submissions.changeAddress());
+    refusals.remount(submissions::changeAddress);
     // Tiles take the width of what they replace, so they are first measured with the columns they
     // will have.
     if (choice.control() instanceof PicturePicker tiles) tiles.fitColumns(width);
@@ -688,8 +696,14 @@ public final class MemberForm extends StudioPanel {
   /// Keeps save feedback with its setting, even when this form lays its fields out again.
   public void saveProgress(String member, EditSaveProgress progress) {
     submissions.cancelWith(
+        member,
         progress.awaitingPrint() && !disposed ? () -> actions.accept("design.cancel-save") : null);
-    refusals.progress(disposed ? null : member, progress, submissions.changeAddress());
+    refusals.progress(disposed ? null : member, progress, submissions.changeAddress(member));
+  }
+
+  /// @param queues whether the host takes another edit while it holds one for a design check
+  public void queuesEdits(BooleanSupplier queues) {
+    this.queues = queues;
   }
 
   public long lastInteraction() {
@@ -792,6 +806,7 @@ public final class MemberForm extends StudioPanel {
       SettingPicker.@Nullable State disclosure,
       InheritedSettingRequest.@Nullable Input inheritedInput) {
     if (disposed) return;
+    submissions.forgetChanged(controls::focusDestination);
     resetRenderedForm();
     var addable =
         setup.staging() ? List.<Member>of() : members.stream().filter(this::canAddSetting).toList();
@@ -805,7 +820,7 @@ public final class MemberForm extends StudioPanel {
     if (disclosure != null && editable() && !unset.isEmpty()) mountPicker(unset, disclosure);
     else renderSettings(unset);
     restoreInheritedInput(inheritedInput);
-    if (picker == null) refusals.remount(submissions.changeAddress());
+    if (picker == null) refusals.remount(submissions::changeAddress);
     rendering = false;
     lastSelection = shapes.current().orElse(null);
     highlight();
@@ -831,6 +846,7 @@ public final class MemberForm extends StudioPanel {
     // Bound to this render's lifetime, not whichever render is current later.
     var lifetime = inputs;
     submissions.rebind(controls::focusDestination, lifetime::isOpen);
+    submissions.restoreKept(controls::focusDestination);
   }
 
   private InheritedSettingRequest.@Nullable Input captureInheritedInput() {
@@ -2217,6 +2233,11 @@ public final class MemberForm extends StudioPanel {
       }
 
       @Override
+      public boolean queues() {
+        return queues.getAsBoolean();
+      }
+
+      @Override
       public void staged(MemberInputs.Edit edit, Member member, boolean structural) {
         if (edit.text() != null || edit.kit() != null)
           setup.accepted(MemberInputs.fieldName(edit.address()));
@@ -2238,7 +2259,21 @@ public final class MemberForm extends StudioPanel {
       public void refused(String message) {
         guidance.show(message);
       }
+
+      @Override
+      public void reverted() {
+        if (!disposed) showDesignValues();
+      }
     };
+  }
+
+  /// Builds the controls again from the values the form has, none of which a refused save changed.
+  private void showDesignValues() {
+    var focus = captureStructuralFocus();
+    var displaced = DisplacedFocus.before(focus.owner(), body);
+    render(picker == null ? null : picker.state(), focus.inheritedInput());
+    if (focus.insideForm()) restoreFocus(focus.control(), displaced);
+    else displaced.close();
   }
 
   private void stageChange(
@@ -2633,6 +2668,7 @@ public final class MemberForm extends StudioPanel {
     // The host removes the predecessor after this form is built, which displaces its focus.
     var displaced = DisplacedFocus.before(owner, previous);
     if (editable()) setup.restore(previous.setup, previous.values);
+    submissions.carry(previous.submissions, previous.controls::focusDestination);
     restoreDraft(previous);
     commands.restore(previous.commands, previous.values);
     requestedFocus = previous.requestedFocus;

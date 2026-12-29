@@ -42,6 +42,10 @@ public final class NumberField extends StudioPanel implements Refusable {
           return AnchorPlacement.tip(this, event);
         }
       };
+
+  /// The client property set on the input while dragging commits it, so the value wasn't typed.
+  public static final String SCRUBBED = "kit.scrubbed";
+
   private final JLabel unit = new JLabel();
   private final Timer timer;
   private LongConsumer commit = value -> {};
@@ -66,6 +70,7 @@ public final class NumberField extends StudioPanel implements Refusable {
   private @Nullable String sourceDescription;
   private String guidance = "";
   private boolean commitOnFocusLost = true;
+  private @Nullable String keptDraft;
   private boolean selectOnFocus;
   private boolean updatingText;
   private boolean editing;
@@ -159,7 +164,8 @@ public final class NumberField extends StudioPanel implements Refusable {
             // A refusal belongs to an earlier draft, so typing the accepted value again has to be
             // submitted too. Nothing else would take the message away.
             boolean unsettled = invalidMessage() != null || !input.getText().equals(acceptedText());
-            if (!e.isTemporary() && commitOnFocusLost && !pending && unsettled) commit();
+            boolean kept = input.getText().equals(keptDraft);
+            if (!e.isTemporary() && commitOnFocusLost && !pending && unsettled && !kept) commit();
             repaint();
           }
 
@@ -484,6 +490,11 @@ public final class NumberField extends StudioPanel implements Refusable {
     return pending;
   }
 
+  /// Keeps the present draft, whose save was refused, from being saved by losing focus.
+  public void holdDraft() {
+    keptDraft = input.getText();
+  }
+
   /// Allows a later commit of the same draft when the owner declines to start a save.
   public void submissionDeclined() {
     if (!pending) submittedText = null;
@@ -656,7 +667,12 @@ public final class NumberField extends StudioPanel implements Refusable {
             if (scrubbing) {
               scrubbing = false;
               repaint();
-              commit();
+              input.putClientProperty(SCRUBBED, Boolean.TRUE);
+              try {
+                commit();
+              } finally {
+                input.putClientProperty(SCRUBBED, null);
+              }
             }
           }
         };

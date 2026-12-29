@@ -119,6 +119,7 @@ public final class ElementInspector extends ToolWindow {
   private String emptyActionId = "go.element";
   private String shown;
   private boolean disposed;
+  private boolean deferredReading;
   private WorkspaceClient workspace;
 
   @FunctionalInterface
@@ -283,6 +284,7 @@ public final class ElementInspector extends ToolWindow {
     siteSettings =
         new SiteSettingsPage(
             lsp, access, workspace, actions, this::editSiteSetting, this::levelSettingsChanged);
+    siteSettings.holdWhile(() -> edits.waiting(EditSource.SITE_SCOPE), edits::queues);
     var settingsPage = new InspectorPage(PaneContent.fill(siteSettings.content()));
     siteSettings.add(scrollPage(settingsPage), BorderLayout.CENTER);
     tabs.addTab("Site settings", siteSettings);
@@ -497,6 +499,16 @@ public final class ElementInspector extends ToolWindow {
     elementEdits.onDesignEdit(listener);
   }
 
+  /// @param listener takes down an announced success that a later refusal would contradict
+  public void onDesignEditWithdrawn(Consumer<String> listener) {
+    elementEdits.onDesignEditWithdrawn(listener);
+  }
+
+  /// Whether an edit still waits for the design check before it can be written.
+  public boolean editWaiting() {
+    return edits.waiting();
+  }
+
   public void onMemberWritten(Consumer<MemberChange> listener) {
     elementEdits.onMemberWritten(listener);
   }
@@ -622,6 +634,12 @@ public final class ElementInspector extends ToolWindow {
       @Override
       public void goToSetting(ShapeId address) {
         recoverMemberSetting(address);
+      }
+
+      @Override
+      public void resumeReading() {
+        if (deferredReading || siteSettings != null && siteSettings.deferred())
+          SwingUtilities.invokeLater(ElementInspector.this::readDeferred);
       }
     };
   }
@@ -952,11 +970,19 @@ public final class ElementInspector extends ToolWindow {
       clearSolved();
     }
     showElementFacts(selected);
+    // A form that holds a waiting edit stays as it is until the edit is answered.
+    deferredReading =
+        !selectionChanged && !declarationChanged && edits.waiting(formState.session());
+    if (deferredReading) return;
     if (force || !read.checking()) {
       loadMembers(read.elementSource(formState.session()), selectionChanged || declarationChanged);
     } else if (selectionChanged || declarationChanged) {
       replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
     }
+  }
+
+  private void readDeferred() {
+    if (!disposed) show(held.subject(), readState(), false);
   }
 
   private void resetDeclaration() {
@@ -1188,6 +1214,11 @@ public final class ElementInspector extends ToolWindow {
       public void observe(MemberForm form) {
         observeForm(form);
       }
+
+      @Override
+      public boolean queuesEdits() {
+        return edits.queues();
+      }
     };
   }
 
@@ -1295,6 +1326,7 @@ public final class ElementInspector extends ToolWindow {
             edit.label(),
             edit.historyName(),
             edit.success(),
+            edit.print(),
             edit.print()),
         edit.progress(),
         () -> {
@@ -1302,6 +1334,7 @@ public final class ElementInspector extends ToolWindow {
           tabs.setSelectedComponent(siteSettings);
           refresh();
         },
+        "Site settings",
         edit.done());
   }
 

@@ -29,6 +29,7 @@ public final class ValueControl {
   private static final String CANCEL_PENDING_SAVE = "studio.cancelPendingSave";
   private static final String ACCEPTED_TEXT = "studio.acceptedText";
   private static final String EXPLICIT_COMMIT = "studio.explicitCommit";
+  private static final String KEPT_DRAFT = "studio.keptDraft";
 
   private static final java.util.regex.Pattern PROPERTY_NAME =
       java.util.regex.Pattern.compile("[a-z][a-z0-9_]{0,63}");
@@ -210,7 +211,7 @@ public final class ValueControl {
   private static void listen(JTextField field, Consumer<JTextField> commit, Runnable reverted) {
     field.putClientProperty(ACCEPTED_TEXT, field.getText());
     field.addActionListener(e -> {
-      if (field.getClientProperty(CANCEL_PENDING_SAVE) != null) return;
+      if (saving(field)) return;
       submit(field, commit);
     });
     field.getInputMap().put(javax.swing.KeyStroke.getKeyStroke("ENTER"), "commitValue");
@@ -247,12 +248,27 @@ public final class ValueControl {
           public void focusLost(FocusEvent e) {
             if (!e.isTemporary()
                 && !Boolean.TRUE.equals(field.getClientProperty(EXPLICIT_COMMIT))
-                && field.getClientProperty(CANCEL_PENDING_SAVE) == null
+                && !saving(field)
+                && !field.getText().equals(field.getClientProperty(KEPT_DRAFT))
                 && !field.getText().equals(field.getClientProperty(ACCEPTED_TEXT))) {
               submit(field, commit);
             }
           }
         });
+  }
+
+  /// Whether the field's own text is the one being saved. Other text is a newer edit.
+  private static boolean saving(JTextField field) {
+    return field.getClientProperty(CANCEL_PENDING_SAVE) instanceof PendingCancellation pending
+        && field.getText().equals(pending.spelling());
+  }
+
+  /// Keeps the field's text, whose save was refused, from being saved by losing focus. The person
+  /// sends it again with Enter, having seen why it was not made.
+  static void holdDraft(JTextField field) {
+    field.putClientProperty(KEPT_DRAFT, field.getText());
+    var number = EditSubmissions.numberOf(field);
+    if (number != null) number.holdDraft();
   }
 
   private static void submit(JTextField field, Consumer<JTextField> commit) {
