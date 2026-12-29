@@ -6,6 +6,7 @@ import org.assemblyengine.studio.api.Contributions.ReachableLevels;
 import org.assemblyengine.studio.api.Contributions.UncheckedLevel;
 import org.assemblyengine.studio.serve.ExactNumber;
 import org.assemblyengine.studio.serve.MemberValue;
+import org.jspecify.annotations.Nullable;
 
 /// One reachable range and refusal for numeric fields, surface picks and drawing defaults.
 public final class LevelValidation {
@@ -28,7 +29,7 @@ public final class LevelValidation {
   }
 
   /// Why `level` cannot be set, or null when nothing was checked or the level is reachable.
-  public static String refusal(long level, ReachableLevels reach) {
+  public static @Nullable String refusal(long level, @Nullable ReachableLevels reach) {
     return switch (reach) {
       case null -> null;
       case UncheckedLevel _ -> null;
@@ -40,7 +41,8 @@ public final class LevelValidation {
     };
   }
 
-  public static String refusal(MemberValue value, ReachableLevels reach) {
+  public static @Nullable String refusal(
+      @Nullable MemberValue value, @Nullable ReachableLevels reach) {
     if (reach == null) return null;
     return switch (value) {
       case MemberValue.IntegerValue integer -> refusal(integer.value(), reach);

@@ -1725,15 +1725,17 @@ public final class MemberForm extends StudioPanel {
     var next = edit.value();
     // A record field is edited in a row of a written list.
     var records = Objects.requireNonNull((MemberValue.RecordsValue) value(m));
+    // And its address names that field.
+    var field = Objects.requireNonNull(address.field());
     boolean structural =
         addresses.shapeOf(m, address.row()) != null
             || m.fields().stream().anyMatch(f -> p(m).field(f.name()).appliesWhen().isPresent())
-            || p(m).field(address.field()).inherits().isPresent()
+            || p(m).field(field).inherits().isPresent()
             || next instanceof MemberValue.BoxValue
             || next instanceof MemberValue.PositionsValue;
     submissions.submit(
         m,
-        edit.withValue(MemberCollections.setField(records, address.row(), address.field(), next)),
+        edit.withValue(MemberCollections.setField(records, address.row(), field, next)),
         structural);
   }
 

@@ -8,6 +8,7 @@ import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.jspecify.annotations.Nullable;
 
 /// Default builder-facing names when a member declares no presentation label or singular.
 public final class MemberNames {
@@ -56,7 +57,7 @@ public final class MemberNames {
     return row;
   }
 
-  private static String referenceAt(Member member, int row) {
+  private static @Nullable String referenceAt(Member member, int row) {
     if (member.type() != MemberType.ELEMENTS) return null;
     var value = member.written().map(Member.Written::value).orElse(null);
     if (value instanceof MemberValue.ElementsValue refs && row < refs.names().size())
@@ -65,7 +66,10 @@ public final class MemberNames {
   }
 
   private static String fieldAddress(
-      Member member, String name, WorkspaceClient.MemberFacts facts, String row) {
+      Member member,
+      @Nullable String name,
+      WorkspaceClient.@Nullable MemberFacts facts,
+      String row) {
     if (name == null) return row;
     for (var field : member.fields()) {
       if (!field.name().equals(name)) continue;

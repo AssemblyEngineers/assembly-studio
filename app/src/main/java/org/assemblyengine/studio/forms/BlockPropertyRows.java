@@ -116,15 +116,16 @@ final class BlockPropertyRows extends StudioPanel {
     for (var value : allowed)
       options.add(new DescribedMenu.Option<>(value, MemberNames.label(value), ""));
     var set = written.get().get(name);
-    boolean unknown = set != null && !allowed.contains(set);
-    if (unknown) options.add(new DescribedMenu.Option<>(set, MemberNames.label(set), ""));
+    var unknown = set != null && !allowed.contains(set) ? set : null;
+    if (unknown != null)
+      options.add(new DescribedMenu.Option<>(unknown, MemberNames.label(unknown), ""));
     var menu = new DescribedMenu<>(MemberNames.label(name), options, set == null ? UNSET : set);
     menu.combo().setName(MemberInputs.fieldName(name));
     menu.setSearchable(options.size() > SEARCHABLE);
     if (start != null)
       menu.setGuidance(
           name + " starts as " + start + " when it is not set. Neighboring blocks can change it.");
-    if (unknown)
+    if (unknown != null)
       menu.setInvalidMessage(
           allowed.isEmpty() ? "Not a property of this block." : "Not a value this block allows.");
     return menu;

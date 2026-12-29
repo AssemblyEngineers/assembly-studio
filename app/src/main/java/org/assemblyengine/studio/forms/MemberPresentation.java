@@ -12,6 +12,7 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.MemberNames;
+import org.jspecify.annotations.Nullable;
 
 /// Builder-facing facts, separate from the declaration names and values sent to the printer.
 public record MemberPresentation(
@@ -163,7 +164,7 @@ public record MemberPresentation(
     return field == null ? fallback(name) : field;
   }
 
-  public Optional<ElementShapes.LevelPresentation> level(String field) {
+  public Optional<ElementShapes.LevelPresentation> level(@Nullable String field) {
     var p = field == null ? this : fields.get(field);
     if (p == null || p.coordinate().filter("y"::equals).isEmpty()) return Optional.empty();
     return Optional.of(

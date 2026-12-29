@@ -15,6 +15,7 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.jspecify.annotations.Nullable;
 
 /// What changed in a design, said as the builder reads it: by element and address, from the members
 /// replies before and after, with the names the Inspector uses ([MemberNames]).
@@ -45,7 +46,7 @@ public final class AddressChanges {
   /// @param after where its box is, when it has one and has one
   public record Change(
       String element,
-      ShapeId part,
+      @Nullable ShapeId part,
       String address,
       String sentence,
       Kind kind,
@@ -115,7 +116,8 @@ public final class AddressChanges {
     for (var name : order) {
       var old = before.get(name);
       var now = after.get(name);
-      var member = now != null ? now : old;
+      // The name came from one of the two replies, so a member gone from the new one is in the old.
+      var member = now != null ? now : Objects.requireNonNull(old);
       var reply = now != null ? is : was;
       compareMember(element, member, reply, value(old), value(now), known, changes);
     }
@@ -125,8 +127,8 @@ public final class AddressChanges {
       String element,
       Member member,
       WorkspaceClient.Members reply,
-      MemberValue oldValue,
-      MemberValue newValue,
+      @Nullable MemberValue oldValue,
+      @Nullable MemberValue newValue,
       Predicate<String> known,
       List<Change> changes) {
     if (Objects.equals(oldValue, newValue)) return;
@@ -158,7 +160,7 @@ public final class AddressChanges {
             Optional.empty()));
   }
 
-  private static MemberValue value(Member member) {
+  private static @Nullable MemberValue value(@Nullable Member member) {
     return member == null ? null : member.written().map(Member.Written::value).orElse(null);
   }
 
@@ -166,17 +168,17 @@ public final class AddressChanges {
       String element,
       Member member,
       WorkspaceClient.Members reply,
-      MemberValue.RecordsValue was,
-      MemberValue.RecordsValue is,
+      MemberValue.@Nullable RecordsValue was,
+      MemberValue.@Nullable RecordsValue is,
       Predicate<String> known,
       List<Change> changes) {
-    int before = was == null ? 0 : was.rows().size();
-    int after = is == null ? 0 : is.rows().size();
-    for (int row = 0; row < Math.max(before, after); row++) {
+    var before = was == null ? List.<Map<String, MemberValue>>of() : was.rows();
+    var after = is == null ? List.<Map<String, MemberValue>>of() : is.rows();
+    for (int row = 0; row < Math.max(before.size(), after.size()); row++) {
       var shape = new ShapeId(member.name(), row, null);
       var name = MemberNames.address(reply, shape, known);
-      var old = row < before ? was.rows().get(row) : null;
-      var now = row < after ? is.rows().get(row) : null;
+      var old = row < before.size() ? before.get(row) : null;
+      var now = row < after.size() ? after.get(row) : null;
       var span = box(now != null ? now : old, member);
       if (old == null) {
         changes.add(
@@ -220,7 +222,7 @@ public final class AddressChanges {
     }
   }
 
-  private static Optional<Span> box(Map<String, MemberValue> row, Member member) {
+  private static Optional<Span> box(@Nullable Map<String, MemberValue> row, Member member) {
     if (row == null) return Optional.empty();
     for (var field : member.fields())
       if (field.type() == MemberType.BOX && row.get(field.name()) instanceof MemberValue.BoxValue b)
@@ -232,8 +234,8 @@ public final class AddressChanges {
       String element,
       ShapeId id,
       String address,
-      MemberValue was,
-      MemberValue is,
+      @Nullable MemberValue was,
+      @Nullable MemberValue is,
       List<Change> changes) {
     var before = was instanceof MemberValue.BoxValue b ? b.span() : null;
     var after = is instanceof MemberValue.BoxValue b ? b.span() : null;
@@ -287,7 +289,7 @@ public final class AddressChanges {
     return count + (count == 1 ? " block " : " blocks ") + direction;
   }
 
-  private static String corner(String name, Point was, Point is) {
+  private static @Nullable String corner(String name, Point was, Point is) {
     if (was.equals(is)) return null;
     int differing =
         (was.x() != is.x() ? 1 : 0) + (was.y() != is.y() ? 1 : 0) + (was.z() != is.z() ? 1 : 0);
@@ -303,7 +305,8 @@ public final class AddressChanges {
     return point.x() + ", " + point.y() + ", " + point.z();
   }
 
-  private static String valueChange(MemberValue was, MemberValue is, MemberType type) {
+  private static String valueChange(
+      @Nullable MemberValue was, @Nullable MemberValue is, MemberType type) {
     if (type == MemberType.POSITIONS
         && was instanceof MemberValue.PositionsValue a
         && is instanceof MemberValue.PositionsValue b) {
@@ -317,7 +320,7 @@ public final class AddressChanges {
     return text(was) + " → " + text(is);
   }
 
-  private static String text(MemberValue value) {
+  private static String text(@Nullable MemberValue value) {
     return switch (value) {
       case null -> "not set";
       case MemberValue.IntegerValue n -> Long.toString(n.value());

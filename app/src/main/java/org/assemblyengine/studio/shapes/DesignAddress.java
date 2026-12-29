@@ -7,28 +7,31 @@ import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.jspecify.annotations.Nullable;
 
 /// An element and, optionally, an address within it.
-public record DesignAddress(String element, ShapeId part) {
+public record DesignAddress(String element, @Nullable ShapeId part) {
   public DesignAddress {
     Objects.requireNonNull(element);
   }
 
   /// Finds the most specific written address. Only member ranges are returned by the engine;
   /// inspect the source inside a known record-list range for its rows and fields.
-  public static DesignAddress finding(WorkspaceClient.Members reply, Range range, String source) {
+  public static DesignAddress finding(
+      WorkspaceClient.Members reply, @Nullable Range range, @Nullable String source) {
     String element = reply.element().name();
     if (range == null) return new DesignAddress(element, null);
     for (var member : reply.members()) {
       var written = member.written().orElse(null);
-      if (written == null || !contains(written.range(), range)) continue;
+      if (written == null) continue;
+      var span = written.range();
+      if (span == null || !contains(span, range)) continue;
       var part = new ShapeId(member.name(), -1, null);
       if (source != null
           && (member.type() == MemberType.RECORDS
               || member.type() == MemberType.ELEMENTS
               || member.type() == MemberType.POSITIONS)) {
-        int start = offset(source, written.range().start()),
-            end = offset(source, written.range().end());
+        int start = offset(source, span.start()), end = offset(source, span.end());
         int from = offset(source, range.start()), to = offset(source, range.end());
         if (start >= 0 && end >= start && from >= start && to >= from && to <= end) {
           var nested = new ListSource(source, end, from, to).address(member, start);
@@ -74,7 +77,7 @@ public record DesignAddress(String element, ShapeId part) {
   }
 
   private record ListSource(String source, int limit, int from, int to) {
-    ShapeId address(Member member, int start) {
+    @Nullable ShapeId address(Member member, int start) {
       if (!at(start, '[')) return null;
       int row = 0;
       int cursor = skip(start + 1);
@@ -97,7 +100,7 @@ public record DesignAddress(String element, ShapeId part) {
       return null;
     }
 
-    private String field(Member member, int start, int end) {
+    private @Nullable String field(Member member, int start, int end) {
       int cursor = skip(start + 1);
       while (cursor < end - 1) {
         int nameStart = cursor;

@@ -17,11 +17,12 @@ import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.MemberValue.Geometry;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.jspecify.annotations.Nullable;
 
 /// The editable geometry of one selection, shared by its inspector and drawing. EDT only.
 public final class ElementShapes {
   /// The member, zero-based record row if present, and optional field within the row.
-  public record ShapeId(String member, int row, String field) {}
+  public record ShapeId(String member, int row, @Nullable String field) {}
 
   public enum ShapeKind {
     BOX,
@@ -56,7 +57,7 @@ public final class ElementShapes {
     }
   }
 
-  public record LevelId(String member, int row, String field) {
+  public record LevelId(String member, int row, @Nullable String field) {
     public ShapeId address() {
       return new ShapeId(member, row, field);
     }
@@ -67,7 +68,7 @@ public final class ElementShapes {
   /// Label and effective fallback for a Y coordinate. A null field denotes the member itself.
   @FunctionalInterface
   public interface LevelFields {
-    Optional<LevelPresentation> level(String field);
+    Optional<LevelPresentation> level(@Nullable String field);
   }
 
   public record Level(LevelId id, String name, MemberType type, Optional<MemberValue> value) {
@@ -116,9 +117,9 @@ public final class ElementShapes {
   private final Map<String, Member> members = new LinkedHashMap<>();
   private final Map<LevelId, Level> levels = new LinkedHashMap<>();
   private List<Shape> shapes = List.of();
-  private ShapeId current;
-  private Shape selectedShape;
-  private ShapeId hovered;
+  private @Nullable ShapeId current;
+  private @Nullable Shape selectedShape;
+  private @Nullable ShapeId hovered;
   private boolean loaded;
 
   public List<Shape> shapes() {
@@ -133,7 +134,7 @@ public final class ElementShapes {
     return Optional.ofNullable(hovered);
   }
 
-  public void select(ShapeId id, Object source) {
+  public void select(@Nullable ShapeId id, Object source) {
     if (Objects.equals(current, id) || id != null && !contains(id)) return;
     selectPart(id);
     changed(source);
@@ -146,12 +147,12 @@ public final class ElementShapes {
     changed(SelectionOrigin.CANVAS);
   }
 
-  private void selectPart(ShapeId id) {
+  private void selectPart(@Nullable ShapeId id) {
     current = id;
     selectedShape = shapeAt(id);
   }
 
-  public void hover(ShapeId id, Object source) {
+  public void hover(@Nullable ShapeId id, Object source) {
     if (Objects.equals(hovered, id) || (id != null && !contains(id))) return;
     hovered = id;
     changed(source);
@@ -178,7 +179,7 @@ public final class ElementShapes {
     for (var listener : listeners) listener.changed(this, source);
   }
 
-  public boolean contains(ShapeId id) {
+  public boolean contains(@Nullable ShapeId id) {
     if (id == null) return false;
     var member = members.get(id.member());
     if (member == null) return false;
@@ -198,7 +199,7 @@ public final class ElementShapes {
     return Optional.ofNullable(selectedShape);
   }
 
-  private Shape shapeAt(ShapeId id) {
+  private @Nullable Shape shapeAt(@Nullable ShapeId id) {
     if (id == null) return null;
     var exact = shapeWithId(id);
     if (exact != null) return exact;
@@ -209,7 +210,7 @@ public final class ElementShapes {
     return previous != null ? previous : firstShape();
   }
 
-  private Shape shapeForRow(ShapeId id) {
+  private @Nullable Shape shapeForRow(ShapeId id) {
     if (id.field() == null) {
       // Individual point rows select their parent sequence.
       var sequence =
@@ -233,11 +234,11 @@ public final class ElementShapes {
     return levels.containsKey(new LevelId(id.member(), id.row(), id.field()));
   }
 
-  private Shape shapeWithId(ShapeId id) {
+  private @Nullable Shape shapeWithId(ShapeId id) {
     return shapes.stream().filter(shape -> shape.id().equals(id)).findFirst().orElse(null);
   }
 
-  private Shape firstShape() {
+  private @Nullable Shape firstShape() {
     return shapes.isEmpty() ? null : shapes.getFirst();
   }
 
@@ -250,7 +251,7 @@ public final class ElementShapes {
     return Optional.ofNullable(levels.get(id));
   }
 
-  public List<Level> levelsFor(ShapeId shape) {
+  public List<Level> levelsFor(@Nullable ShapeId shape) {
     if (shape == null) return List.of();
     return levels.values().stream()
         .filter(level ->
@@ -274,7 +275,8 @@ public final class ElementShapes {
     rebuild(reply, null, null);
   }
 
-  public void rebuild(WorkspaceClient.Members reply, BiFunction<Member, Boolean, String> names) {
+  public void rebuild(
+      WorkspaceClient.Members reply, @Nullable BiFunction<Member, Boolean, String> names) {
     rebuild(reply, names, null);
   }
 
@@ -284,8 +286,8 @@ public final class ElementShapes {
 
   public void rebuild(
       WorkspaceClient.Members reply,
-      BiFunction<Member, Boolean, String> names,
-      Function<Member, LevelFields> presentation) {
+      @Nullable BiFunction<Member, Boolean, String> names,
+      @Nullable Function<Member, LevelFields> presentation) {
     rebuild(
         reply.members(),
         names == null ? (m, row) -> MemberNames.shape(reply, m, row) : names,
@@ -296,15 +298,15 @@ public final class ElementShapes {
   public void rebuild(
       List<Member> declared,
       BiFunction<Member, Boolean, String> names,
-      Function<Member, LevelFields> presentation) {
+      @Nullable Function<Member, LevelFields> presentation) {
     rebuild(declared, names, presentation, null);
   }
 
   private void rebuild(
       List<Member> declared,
       BiFunction<Member, Boolean, String> names,
-      Function<Member, LevelFields> presentation,
-      WorkspaceClient.Members reply) {
+      @Nullable Function<Member, LevelFields> presentation,
+      WorkspaceClient.@Nullable Members reply) {
     members.clear();
     levels.clear();
     shapes = collectShapes(declared, names, reply);
@@ -316,7 +318,7 @@ public final class ElementShapes {
   private List<Shape> collectShapes(
       List<Member> declared,
       BiFunction<Member, Boolean, String> names,
-      WorkspaceClient.Members reply) {
+      WorkspaceClient.@Nullable Members reply) {
     var found = new ArrayList<Shape>();
     int role = 0;
     for (var member : declared) {
@@ -346,7 +348,7 @@ public final class ElementShapes {
       MemberValue value,
       String label,
       int role,
-      WorkspaceClient.Members reply) {
+      WorkspaceClient.@Nullable Members reply) {
     if (!(value instanceof MemberValue.RecordsValue records)) {
       add(found, new ShapeId(member, -1, null), value, label, role, reply);
       return;
@@ -372,17 +374,19 @@ public final class ElementShapes {
     if (!contains(hovered)) hovered = null;
   }
 
-  private ShapeId firstShapeId() {
+  private @Nullable ShapeId firstShapeId() {
     var first = firstShape();
     return first == null ? null : first.id();
   }
 
-  private ShapeId nearestShapeId(ShapeId removed) {
-    return shapes.stream()
-        .map(Shape::id)
-        .filter(id -> id.member().equals(removed.member()))
-        .min(Comparator.comparingInt(id -> Math.abs(id.row() - removed.row())))
-        .orElseGet(this::firstShapeId);
+  private @Nullable ShapeId nearestShapeId(ShapeId removed) {
+    var near =
+        shapes.stream()
+            .map(Shape::id)
+            .filter(id -> id.member().equals(removed.member()))
+            .min(Comparator.comparingInt(id -> Math.abs(id.row() - removed.row())))
+            .orElse(null);
+    return near != null ? near : firstShapeId();
   }
 
   private void findLevels(List<Member> declared, Function<Member, LevelFields> presentation) {
@@ -408,7 +412,8 @@ public final class ElementShapes {
     }
   }
 
-  private void addLevel(LevelId id, MemberType type, LevelFields fields, MemberValue written) {
+  private void addLevel(
+      LevelId id, MemberType type, LevelFields fields, @Nullable MemberValue written) {
     if (type != MemberType.INTEGER && type != MemberType.NUMBER) return;
     var presentation = fields.level(id.field()).orElse(null);
     if (presentation == null) return;
@@ -426,14 +431,14 @@ public final class ElementShapes {
       MemberValue value,
       String name,
       int role,
-      WorkspaceClient.Members reply) {
+      WorkspaceClient.@Nullable Members reply) {
     if (!(value instanceof Geometry geometry)) return;
     var facts = facts(reply, id);
     boolean footprint = facts != null && facts.footprint();
     var shape =
         switch (geometry) {
           case MemberValue.BoxValue box -> {
-            double y = footprint ? footprintLevel(reply, id) : Double.NaN;
+            double y = footprint && reply != null ? footprintLevel(reply, id) : Double.NaN;
             boolean hasLevel = !Double.isNaN(y);
             yield new Shape(
                 id,
@@ -459,8 +464,9 @@ public final class ElementShapes {
     found.add(shape);
   }
 
-  private static boolean closed(WorkspaceClient.Members reply, WorkspaceClient.MemberFacts facts) {
-    if (facts == null) return false;
+  private static boolean closed(
+      WorkspaceClient.@Nullable Members reply, WorkspaceClient.@Nullable MemberFacts facts) {
+    if (facts == null || reply == null) return false;
     var when = facts.closedWhen().orElse(null);
     if (when == null) return false;
     for (var choice : reply.members()) {
@@ -473,7 +479,8 @@ public final class ElementShapes {
     return false;
   }
 
-  private static WorkspaceClient.MemberFacts facts(WorkspaceClient.Members reply, ShapeId id) {
+  private static WorkspaceClient.@Nullable MemberFacts facts(
+      WorkspaceClient.@Nullable Members reply, ShapeId id) {
     if (reply == null) return null;
     var facts = reply.presentation().get(id.member());
     return facts != null && id.field() != null ? facts.fields().get(id.field()) : facts;
@@ -506,8 +513,8 @@ public final class ElementShapes {
     return Double.NaN;
   }
 
-  private static MemberValue presentedLevel(
-      WorkspaceClient.MemberFacts facts, MemberValue written) {
+  private static @Nullable MemberValue presentedLevel(
+      WorkspaceClient.@Nullable MemberFacts facts, @Nullable MemberValue written) {
     if (facts == null || facts.coordinate().filter("y"::equals).isEmpty()) return null;
     var value =
         written == null ? facts.inheritedValue().or(facts::defaultValue).orElse(null) : written;
@@ -522,20 +529,23 @@ public final class ElementShapes {
     var member = members.get(id.member());
     if (member == null) throw new IllegalArgumentException("Unknown shape member");
     if (id.row() == -1 && id.field() == null) return geometry(member.type(), newValue);
-    var type =
+    var field =
         member.fields().stream()
             .filter(f -> f.name().equals(id.field()))
             .findFirst()
-            .orElseThrow(() -> new IllegalArgumentException("Unknown shape field"))
-            .type();
-    return replaceField(member, id.row(), id.field(), geometry(type, newValue));
+            .orElseThrow(() -> new IllegalArgumentException("Unknown shape field"));
+    return replaceField(member, id.row(), field.name(), geometry(field.type(), newValue));
   }
 
   public MemberValue withLevel(LevelId id, MemberValue replacement) {
     if (!levels.containsKey(id)) throw new IllegalArgumentException("Unknown level");
-    return id.row() < 0
-        ? replacement
-        : replaceField(members.get(id.member()), id.row(), id.field(), replacement);
+    if (id.row() < 0) return replacement;
+    // A level inside a row was found through its member's fields, so both are here.
+    return replaceField(
+        Objects.requireNonNull(members.get(id.member())),
+        id.row(),
+        Objects.requireNonNull(id.field()),
+        replacement);
   }
 
   private static MemberValue replaceField(

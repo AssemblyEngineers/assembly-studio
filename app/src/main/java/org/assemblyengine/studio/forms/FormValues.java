@@ -266,7 +266,7 @@ final class FormValues {
         : record(member, address.row()).get(address.field());
   }
 
-  static Member.@Nullable Field declaredField(Member member, String name) {
+  static Member.@Nullable Field declaredField(Member member, @Nullable String name) {
     for (var field : member.fields()) if (field.name().equals(name)) return field;
     return null;
   }
