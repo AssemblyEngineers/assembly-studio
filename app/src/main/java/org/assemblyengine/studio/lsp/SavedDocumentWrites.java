@@ -44,7 +44,8 @@ public final class SavedDocumentWrites {
   private final ReentrantLock disk = new ReentrantLock();
   private final Map<Path, byte[]> saved = new ConcurrentHashMap<>();
 
-  // Nothing ends these, unlike `saved`: every answer asks the file system again.
+  // Neither a new connection nor another version ends these, unlike `saved`: every answer asks the
+  // file system again, and only [#endDates] takes them back.
   private final Map<Path, Written> dated = new ConcurrentHashMap<>();
 
   /// What the file system said of a file Studio wrote, and the [System#nanoTime] just after.
@@ -109,11 +110,23 @@ public final class SavedDocumentWrites {
 
   /// A time, by [System#nanoTime], at which `target` was already as it is now, for a file Studio
   /// wrote. Empty when anything has written, replaced or touched it since, even with the same
-  /// bytes, and for any other file.
+  /// bytes, and for any other file. It waits for a save in progress: a watcher can hear of the
+  /// replacement before it is dated.
   public OptionalLong writtenAt(Path target) {
-    var written = dated.get(target);
-    if (written == null || !written.stamp().equals(stamp(target))) return OptionalLong.empty();
-    return OptionalLong.of(written.at());
+    disk.lock();
+    try {
+      var written = dated.get(target);
+      if (written == null || !written.stamp().equals(stamp(target))) return OptionalLong.empty();
+      return OptionalLong.of(written.at());
+    } finally {
+      disk.unlock();
+    }
+  }
+
+  /// Takes back every date, for a watcher that cannot vouch for them: a folder moved away and back
+  /// leaves each file in it as Studio left it, after another stood in its place.
+  public void endDates() {
+    dated.clear();
   }
 
   private void date(Path target) {

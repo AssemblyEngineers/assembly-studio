@@ -111,6 +111,7 @@ public final class ArtifactWatcher implements AutoCloseable {
 
   private final Path root;
   private final Function<Path, OptionalLong> writtenAt;
+  private final Runnable endDates;
   private final SiteWatcher watcher;
   private final Batches batches;
   private final CopyOnWriteArrayList<Consumer<java.util.List<Path>>> listeners =
@@ -123,11 +124,16 @@ public final class ArtifactWatcher implements AutoCloseable {
   private volatile boolean closed;
 
   /// @param writtenAt when Studio wrote a file that still is as it left it
+  /// @param endDates makes `writtenAt` answer for no file written until now
   public ArtifactWatcher(
-      Path root, Function<Path, OptionalLong> writtenAt, Consumer<Exception> failure)
+      Path root,
+      Function<Path, OptionalLong> writtenAt,
+      Runnable endDates,
+      Consumer<Exception> failure)
       throws IOException {
     this.root = root;
     this.writtenAt = writtenAt;
+    this.endDates = endDates;
     batches =
         new Batches(
             System::nanoTime,
@@ -149,7 +155,7 @@ public final class ArtifactWatcher implements AutoCloseable {
                       .map(change -> Path.of(java.net.URI.create((String) change.get("uri"))))
                       .toList());
             },
-            () -> reportFiles(java.util.List.of(), OptionalLong.empty()),
+            this::lost,
             exception ->
                 SwingUtilities.invokeLater(() -> {
                   if (!closed) failure.accept(exception);
@@ -182,14 +188,28 @@ public final class ArtifactWatcher implements AutoCloseable {
   /// What the watch thread does with a notice. A test calls it for one that comes late.
   void seen(java.util.List<Path> paths) {
     long observed = System.nanoTime();
+    var dates =
+        paths.stream()
+            .filter(path -> path.startsWith(root) && designFile(root.relativize(path)))
+            .map(writtenAt)
+            .toList();
+    // A folder moved away and back leaves each file's stamp as it was, and what stood there in
+    // between is reported under the other folder's name. So one design file without a date ends
+    // them all.
+    if (dates.stream().anyMatch(OptionalLong::isEmpty)) endDates.run();
     // A notice can come long after its write. A file Studio wrote and nothing has touched since
     // changed no later than that write. The latest change among the design files counts.
     var changed =
-        paths.stream()
-            .filter(path -> path.startsWith(root) && designFile(root.relativize(path)))
-            .mapToLong(path -> writtenAt.apply(path).orElse(observed))
+        dates.stream()
+            .mapToLong(date -> date.orElse(observed))
             .reduce((first, second) -> first - second >= 0 ? first : second);
     reportFiles(paths, changed);
+  }
+
+  /// What the watch thread does when events were lost: a design file may have changed, or moved.
+  void lost() {
+    endDates.run();
+    reportFiles(java.util.List.of(), OptionalLong.of(System.nanoTime()));
   }
 
   private void reportFiles(java.util.List<Path> paths, OptionalLong changed) {

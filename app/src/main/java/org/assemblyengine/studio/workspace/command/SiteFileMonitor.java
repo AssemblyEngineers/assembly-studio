@@ -39,7 +39,10 @@ public final class SiteFileMonitor implements AutoCloseable {
           try {
             var opened =
                 new ArtifactWatcher(
-                    site.root(), writes::writtenAt, failure -> watchFailed(failure, failed));
+                    site.root(),
+                    writes::writtenAt,
+                    writes::endDates,
+                    failure -> watchFailed(failure, failed));
             SwingUtilities.invokeLater(() -> {
               // Opening a native watcher can finish after the window has closed.
               if (stopped) {

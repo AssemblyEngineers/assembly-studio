@@ -5,7 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -78,5 +81,18 @@ class SavedDocumentWritesDatingTest {
     writes.recordWritten(site, link);
 
     assertEquals(OptionalLong.empty(), writes.writtenAt(link));
+  }
+
+  // A watcher that hears of a write at once can ask before it is dated.
+  @Test
+  void aNoticeDuringASaveWaitsForTheDate() throws Exception {
+    var asked = new CompletableFuture<OptionalLong>();
+    try (var recording = writes.beginWrite(file)) {
+      Files.writeString(file, "# again\n");
+      var asking = Thread.ofPlatform().start(() -> asked.complete(writes.writtenAt(file)));
+      asking.join(Duration.ofMillis(200));
+      recording.saved("# again\n");
+    }
+    assertTrue(asked.get(5, TimeUnit.SECONDS).isPresent());
   }
 }
