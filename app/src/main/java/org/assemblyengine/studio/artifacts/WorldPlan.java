@@ -56,7 +56,7 @@ record WorldPlan(WorldFormat world, Path manifest, @Nullable String importedFing
       byte[] bytes = limits.document(plan.manifest(), "manifest.json");
       String fingerprint = ArtifactSha256.fingerprint(bytes);
       if (plan.historical() && !fingerprint.equals(plan.importedFingerprint()))
-        throw new IOException("Historical manifest fingerprint mismatch");
+        throw new IOException("The imported plan’s manifest has a different fingerprint");
       if (!(ArtifactJson.parse(ArtifactJson.decode(bytes, limits.documentBytes()))
               instanceof Map<?, ?> fields)
           || ArtifactJson.hasNull(fields)
@@ -111,11 +111,12 @@ record WorldPlan(WorldFormat world, Path manifest, @Nullable String importedFing
     if (Files.isSymbolicLink(file)) throw new IllegalArgumentException("Linked plan manifest");
     if (declared != null && declared.isEmpty()) {
       if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS))
-        throw new IllegalArgumentException("Unexpected manifest in historical plan");
+        throw new IllegalArgumentException("Unexpected manifest in imported plan");
       return null;
     }
     if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
-      if (declared != null) throw new IllegalArgumentException("Missing historical manifest");
+      if (declared != null)
+        throw new IllegalArgumentException("Missing manifest for imported plan");
       return null;
     }
     return new WorldPlan(world, file, declared == null ? null : declared.orElseThrow());

@@ -951,7 +951,8 @@ public final class SolverAcceptance {
       plain(table.from());
       plain(table.to());
       var evidence = table.from().resolveSibling("evidence.json");
-      require(disk.size(evidence) != null, "The solve evidence is missing. Solve again.");
+      require(
+          disk.size(evidence) != null, "A required file is missing from the solve. Solve again.");
     }
     for (var file : offer.solved()) SitePath.requireWritable(disk.site, file.file().to());
     if (offer.design() != null) plain(offer.design());

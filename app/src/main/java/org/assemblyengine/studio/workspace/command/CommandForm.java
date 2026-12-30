@@ -160,7 +160,7 @@ public enum CommandForm {
           available,
           this == PLAN
               ? "Create a new plan before changing the stage limit."
-              : "Create a new plan before applying a historical plan.");
+              : "This plan was imported. Create a new plan for this assembly.");
     if (target.changed(plan.version()))
       return new Selection(
           available, "This plan changed. Read it again before opening the command.");

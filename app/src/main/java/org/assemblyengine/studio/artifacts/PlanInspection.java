@@ -268,7 +268,7 @@ public final class PlanInspection {
       var declared = legacy == null ? Set.<String>of() : legacy.plans().keySet();
       if (!declared.equals(new HashSet<>(history.planIds())))
         return discovery(
-            DiscoveryStatus.REFUSED, "Historical plan directories disagree with the declaration");
+            DiscoveryStatus.REFUSED, "Imported plan directories disagree with the declaration");
       if (current.planIds().size() + history.planIds().size() > MAX_PLAN_ENTRIES)
         return discovery(DiscoveryStatus.TOO_LARGE, "Plans directory exceeds entry limit");
       var ids = new java.util.TreeSet<>(current.planIds());
@@ -536,7 +536,7 @@ public final class PlanInspection {
         && plan.importedFingerprint() != null
         && !plan.importedFingerprint().equals(ArtifactSha256.fingerprint(bytes)))
       return result(
-          Status.REFUSED, "Historical manifest fingerprint does not match the declaration");
+          Status.REFUSED, "The imported manifest fingerprint disagrees with the declaration");
     var text = ArtifactJson.decode(bytes, limits.documentBytes());
     return parse(
         text,

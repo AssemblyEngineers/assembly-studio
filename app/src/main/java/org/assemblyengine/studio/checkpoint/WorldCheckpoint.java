@@ -39,7 +39,7 @@ record WorldCheckpoint(WorldFormat world) {
   String privateDirectory(String directory) {
     var base = ".ae-world/studio/" + prefix("");
     if (!directory.startsWith(base))
-      throw new IllegalArgumentException("Outside the open assembly's stores: " + directory);
+      throw new IllegalArgumentException("Outside the open assembly’s stores: " + directory);
     var local = directory.substring(base.length());
     var component = local.split("/", 2)[0];
     if (List.of("jobs", "stores", "scene", "studio").contains(component))

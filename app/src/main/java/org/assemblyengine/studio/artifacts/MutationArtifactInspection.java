@@ -69,7 +69,7 @@ public final class MutationArtifactInspection {
     var inspected =
         world == null ? PlanInspection.inspect(site, id) : PlanInspection.inspect(world, id);
     if (inspected.manifest() != null && inspected.manifest().historical())
-      return refused("Create a new plan before applying a historical plan.");
+      return refused("This plan was imported. Create a new plan for this assembly.");
     if (inspected.status() != PlanInspection.Status.UNVERIFIED)
       return refused("Plan inspection failed");
     Path dir =

@@ -182,7 +182,7 @@ public final class WorldConversion {
         findings.add(
             new Finding(root.toString(), "Resolve the unfinished world command in Studio first."));
     } catch (CompletionException failure) {
-      throw new IOException("Could not check Studio's recovery records.", failure);
+      throw new IOException("Could not check Studio’s recovery records.", failure);
     }
     return List.copyOf(findings);
   }

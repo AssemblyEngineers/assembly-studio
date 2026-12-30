@@ -333,7 +333,7 @@ public final class OwnershipIndexInspection {
       priorReceipt = acceptance.receipt();
       if (receipt.equals(priorReceipt) && (!upgrade || !imported)) latestAfter = acceptance.after();
     }
-    if (upgrade && latestAfter == null) throw bad("Missing evidence of ownership upgrade");
+    if (upgrade && latestAfter == null) throw bad("Missing record of the ownership upgrade");
     return latestAfter;
   }
 
