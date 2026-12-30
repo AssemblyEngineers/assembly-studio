@@ -93,7 +93,11 @@ public final class ServeRefusal extends IOException {
     if (code == 0 || code == -32700 || code == -32600 || code == -32601 || code == -32603) {
       return Optional.empty();
     }
-    return Optional.of(message()).filter(said -> !said.isBlank() && !said.equals("Unknown error"));
+    // The protocol answers bad parameters under -32602 too, in a bare phrase such as "Invalid
+    // params", so with that code only a whole sentence, ending in a period, was written for people.
+    return Optional.of(message())
+        .filter(said -> !said.isBlank() && !said.equals("Unknown error"))
+        .filter(said -> code != -32602 || said.endsWith("."));
   }
 
   /// Verbatim engine reason and structured data, for copyable Details only.

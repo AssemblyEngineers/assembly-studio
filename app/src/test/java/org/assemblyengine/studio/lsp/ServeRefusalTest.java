@@ -132,6 +132,10 @@ class ServeRefusalTest {
       assertEquals(Optional.empty(), refusal(code, said, Map.of()).messageForPeople());
     }
     assertEquals(Optional.empty(), refusal(-32602L, " ", Map.of()).messageForPeople());
+    // The protocol and today's engine name bad parameters in a phrase under the same code.
+    for (var bare : List.of("Invalid params", "Unknown element", "missing field `rootUri`")) {
+      assertEquals(Optional.empty(), refusal(-32602L, bare, Map.of()).messageForPeople(), bare);
+    }
     assertEquals(Optional.empty(), ServeRefusal.of("broken").messageForPeople());
   }
 }
