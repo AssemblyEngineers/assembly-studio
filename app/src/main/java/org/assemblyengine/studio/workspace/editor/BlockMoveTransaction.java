@@ -179,7 +179,7 @@ final class BlockMoveTransaction {
     try {
       var uri = root.resolve(file).toUri().toString();
       return open == null
-          ? new BlockMove.Source(uri, null, StudioDocument.openInSite(root, file).text())
+          ? new BlockMove.Source(uri, null, owners.editing().open(file).text())
           : new BlockMove.Source(uri, open.version(), open.text());
     } catch (IOException | RuntimeException unreadable) {
       return null;
@@ -329,7 +329,7 @@ final class BlockMoveTransaction {
 
   private boolean destinationHoldsBlock() {
     try {
-      return BlockMove.holds(StudioDocument.openInSite(root, to()).text(), plan.moved());
+      return BlockMove.holds(owners.editing().open(to()).text(), plan.moved());
     } catch (IOException | RuntimeException unreadable) {
       return false;
     }

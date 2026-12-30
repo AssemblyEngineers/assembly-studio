@@ -23,7 +23,14 @@ final class LocalDocumentWrite {
   private final Path file;
   private final List<Path> made = new ArrayList<>();
 
+  private final @Nullable WorldDesigns designs;
+
   LocalDocumentWrite(Path root, Path file) {
+    this(root, file, null);
+  }
+
+  LocalDocumentWrite(Path root, Path file, @Nullable WorldDesigns designs) {
+    this.designs = designs;
     this.root = root;
     this.file = file;
   }
@@ -48,21 +55,47 @@ final class LocalDocumentWrite {
 
   void write(@Nullable String expected, @Nullable String text, DiskWrites diskWrites)
       throws IOException {
-    NewerWorld.requireOlderForm(root);
-    confined(root, file);
+    if (designs == null) {
+      NewerWorld.requireOlderForm(root);
+      writeChecked(expected, text, diskWrites);
+    } else {
+      designs
+          .lock()
+          .locked(() -> {
+            writeChecked(expected, text, diskWrites);
+            return null;
+          });
+    }
+  }
+
+  void check() throws IOException {
+    if (designs == null) confined(root, file);
+    else designs.check(file);
+  }
+
+  void checkChange(@Nullable String expected, @Nullable String text) throws IOException {
+    check();
+    if (designs != null && designs.mapped(file) && (expected == null || text == null))
+      throw new IOException("The relocated design can only be edited in place.");
+  }
+
+  private void writeChecked(@Nullable String expected, @Nullable String text, DiskWrites diskWrites)
+      throws IOException {
+    checkChange(expected, text);
     var target = root.resolve(file);
-    var locked = LibraryStore.readOnlyReason(root, target);
+    var locked = designs == null ? LibraryStore.readOnlyReason(root, target) : null;
     if (locked != null) throw new IOException(locked);
     if (!Objects.equals(diskText(target), expected))
       throw new IOException("the saved document changed");
     if (text == null) {
+      check();
       Files.delete(target);
       diskWrites.changed(file);
       return;
     }
     if (expected != null) {
       if (expected.equals(text)) return;
-      var document = StudioDocument.openInSite(root, file);
+      var document = designs == null ? StudioDocument.openInSite(root, file) : designs.open(file);
       if (!document.text().equals(expected)) throw new IOException("the saved document changed");
       document.setText(text);
       if (document.save() == StudioDocument.SaveResult.CONFLICT)
@@ -70,6 +103,10 @@ final class LocalDocumentWrite {
       diskWrites.changed(root.relativize(document.path()));
       return;
     }
+    create(target, text, diskWrites);
+  }
+
+  private void create(Path target, String text, DiskWrites diskWrites) throws IOException {
     var missing = new ArrayDeque<Path>();
     // The walk up ends at a folder that exists, at the latest the top of the file system.
     for (var dir = Objects.requireNonNull(target.getParent());
@@ -86,7 +123,7 @@ final class LocalDocumentWrite {
       try {
         Files.writeString(temporary, text, StandardCharsets.UTF_8);
         DurableFiles.force(temporary);
-        confined(root, file);
+        check();
         DurableFiles.create(temporary, target);
         diskWrites.changed(file);
       } finally {
@@ -99,7 +136,26 @@ final class LocalDocumentWrite {
   }
 
   void removeMade(DiskWrites diskWrites) {
+    if (made.isEmpty()) return;
+    if (designs != null) {
+      try {
+        designs
+            .lock()
+            .restoring(() -> {
+              check();
+              removeDirectories(diskWrites);
+              return null;
+            });
+      } catch (IOException changed) {
+        made.clear();
+      }
+      return;
+    }
     if (NewerWorld.at(root)) made.clear();
+    removeDirectories(diskWrites);
+  }
+
+  private void removeDirectories(DiskWrites diskWrites) {
     for (int i = made.size() - 1; i >= 0; i--) {
       try {
         var dir = made.get(i);

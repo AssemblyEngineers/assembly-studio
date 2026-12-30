@@ -133,6 +133,13 @@ final class DesignFileWorkflow {
   }
 
   void createInFolder(@Nullable Path folder) {
+    if (site.world().isPresent()) {
+      var assembly = Path.of(site.world().orElseThrow().assembly().name());
+      folder =
+          folder == null || !folder.startsWith(assembly) || folder.equals(assembly)
+              ? null
+              : assembly.relativize(folder);
+    }
     var prefix = folder == null ? "" : folder.toString().replace('\\', '/') + "/";
     // Site tree rows under data and other reserved directories start at the site root.
     createNamed(
@@ -148,7 +155,7 @@ final class DesignFileWorkflow {
     if (!canAskToCreate()) return;
     showCreation(
         NewDesignFileDialog.exampleScaffold(
-            site.root(),
+            new NewDesignFile.Names(site),
             this::creationUnavailableReason,
             editor::siteIo,
             bounds -> ExampleDesign.text(bounds, surface),
@@ -329,7 +336,7 @@ final class DesignFileWorkflow {
       NewDesignFileDialog.Mover mover) {
     var dialog =
         NewDesignFileDialog.moveScaffold(
-            site.root(),
+            new NewDesignFile.Names(site),
             request.suggested(),
             request.existing(),
             request.unsaved(),
@@ -347,7 +354,7 @@ final class DesignFileWorkflow {
       Consumer<Path> created) {
     showCreation(
         NewDesignFileDialog.createScaffold(
-            site.root(), suggested, blocked, io, created, this::leftOnDisk));
+            new NewDesignFile.Names(site), suggested, blocked, io, created, this::leftOnDisk));
   }
 
   private void showCreation(DialogScaffold dialog) {

@@ -1,6 +1,5 @@
 package org.assemblyengine.studio.documents;
 
-import static org.assemblyengine.studio.documents.LocalDocumentWrite.confined;
 import static org.assemblyengine.studio.documents.LocalDocumentWrite.diskText;
 
 import java.io.IOException;
@@ -16,6 +15,7 @@ import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.OpenBuffers;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
 import org.assemblyengine.studio.serve.WorkspaceEdit.LocalFile;
+import org.jspecify.annotations.Nullable;
 
 /// The files a local proposal left on disk. A refusal with outstanding changes requires Review: a
 /// later writer may have prevented the transaction from safely rolling back one of its steps.
@@ -36,11 +36,15 @@ public record ReviewDraft(
   }
 
   static ReviewDraft save(
-      Path root, Map<Path, LocalFile> files, OpenBuffers open, BooleanSupplier active) {
+      Path root,
+      @Nullable WorldDesigns designs,
+      Map<Path, LocalFile> files,
+      OpenBuffers open,
+      BooleanSupplier active) {
     var steps = new ArrayList<DraftWrite>();
     try {
       for (var entry : files.entrySet()) {
-        var step = new DraftWrite(root, entry.getKey(), entry.getValue(), open, active);
+        var step = new DraftWrite(root, designs, entry.getKey(), entry.getValue(), open, active);
         step.check();
         steps.add(step);
       }
@@ -71,13 +75,19 @@ public record ReviewDraft(
     private final LocalDocumentWrite target;
     private boolean applied;
 
-    DraftWrite(Path root, Path path, LocalFile change, OpenBuffers open, BooleanSupplier active) {
+    DraftWrite(
+        Path root,
+        @Nullable WorldDesigns designs,
+        Path path,
+        LocalFile change,
+        OpenBuffers open,
+        BooleanSupplier active) {
       this.root = root;
       this.path = path;
       this.change = change;
       this.open = open;
       this.active = active;
-      this.target = new LocalDocumentWrite(root, path);
+      this.target = new LocalDocumentWrite(root, path, designs);
     }
 
     @Override
@@ -86,7 +96,7 @@ public record ReviewDraft(
     }
 
     void check() throws IOException {
-      confined(root, path);
+      target.checkChange(change.diskText(), change.text());
       if (!Objects.equals(change.expectedText(), change.diskText())
           || !Objects.equals(diskText(root.resolve(path)), change.diskText()))
         throw new IOException("The saved file changed: " + path);

@@ -195,7 +195,8 @@ public final class WorkspaceEditApplier {
     }
 
     private Replay undoEdit() {
-      if (converted()) return Replay.refused(NewerWorld.SENTENCE);
+      var scope = scopeRefusal();
+      if (scope != null) return Replay.refused(scope);
       if (undone) return Replay.refused("The edit has been undone already.");
       var blocked = diskRefusal();
       if (blocked.isPresent()) return Replay.refused(blocked.orElseThrow());
@@ -218,7 +219,8 @@ public final class WorkspaceEditApplier {
     }
 
     private Replay redoEdit() {
-      if (converted()) return Replay.refused(NewerWorld.SENTENCE);
+      var scope = scopeRefusal();
+      if (scope != null) return Replay.refused(scope);
       if (!undone) return Replay.refused("Undo the design edit before redoing it.");
       var changedOnDisk = diskRefusal();
       if (changedOnDisk.isPresent()) return Replay.refused(changedOnDisk.orElseThrow());
@@ -259,7 +261,8 @@ public final class WorkspaceEditApplier {
 
     private Replay replayTextEdit(boolean redo, String title) {
       if (!textOnly()) throw new IllegalStateException("This edit is not a text edit.");
-      if (converted()) return Replay.refused(NewerWorld.SENTENCE);
+      var scope = scopeRefusal();
+      if (scope != null) return Replay.refused(scope);
       if (redo != undone)
         return Replay.refused(
             redo ? "Undo the design edit before redoing it." : "The edit has been undone already.");
@@ -290,8 +293,20 @@ public final class WorkspaceEditApplier {
 
     /// Undo and redo write the design files as the edit did, so each open file is checked against
     /// its disk first in the same way.
-    private boolean converted() {
-      return steps.stream().anyMatch(step -> NewerWorld.at(step.root()));
+    private @Nullable String scopeRefusal() {
+      for (var step : steps) {
+        var designs = step.designs();
+        if (designs == null) {
+          if (NewerWorld.at(step.root())) return NewerWorld.SENTENCE;
+        } else {
+          try {
+            designs.check(step.file());
+          } catch (IOException e) {
+            return "The world or its design files changed. Reopen the world before replaying the edit.";
+          }
+        }
+      }
+      return null;
     }
 
     private Optional<String> diskRefusal() {
@@ -306,6 +321,7 @@ public final class WorkspaceEditApplier {
   }
 
   private final Path siteRoot;
+  private final @Nullable WorldDesigns designs;
   private final OpenBuffers open;
   private final Set<Path> created;
 
@@ -317,6 +333,17 @@ public final class WorkspaceEditApplier {
   /// @param created the settings files this site's edits have created, shared by every applier the
   ///   site makes, so an edit that empties one of them can remove it again
   public WorkspaceEditApplier(Path siteRoot, OpenBuffers open, Set<Path> created) {
+    this(siteRoot, open, created, null);
+  }
+
+  /// Only an inspected session can authorize writes to physical world designs.
+  public WorkspaceEditApplier(StudioDocument.WorldSite site, OpenBuffers open, Set<Path> created) {
+    this(site.root(), open, created, site.world().isPresent() ? new WorldDesigns(site) : null);
+  }
+
+  private WorkspaceEditApplier(
+      Path siteRoot, OpenBuffers open, Set<Path> created, @Nullable WorldDesigns designs) {
+    this.designs = designs;
     this.siteRoot = siteRoot;
     this.open = open;
     this.created = created;
@@ -336,7 +363,8 @@ public final class WorkspaceEditApplier {
   /// Publishes a local proposal to disk as one guarded edit. The editor reconciles open tabs from
   /// the saved files only after all writes succeed.
   public synchronized ReviewDraft saveDraft(WorkspaceEdit edit, BooleanSupplier active) {
-    if (NewerWorld.at(siteRoot)) return ReviewDraft.refused(new Refused(NewerWorld.SENTENCE));
+    if (designs == null && NewerWorld.at(siteRoot))
+      return ReviewDraft.refused(new Refused(NewerWorld.SENTENCE));
     try {
       var root = realSiteRoot();
       var files = new LinkedHashMap<Path, WorkspaceEdit.LocalFile>();
@@ -347,7 +375,7 @@ public final class WorkspaceEditApplier {
         if (files.putIfAbsent(file, local) != null)
           throw new Refusal(name(file) + " is named twice by the edit.");
       }
-      return ReviewDraft.save(root, files, open, active);
+      return ReviewDraft.save(root, designs, files, open, active);
     } catch (Refusal refusal) {
       // Every Refusal is made with a message.
       var message = Objects.requireNonNull(refusal.getMessage());
@@ -357,7 +385,7 @@ public final class WorkspaceEditApplier {
 
   private Outcome apply(WorkspaceEdit edit, boolean printed) {
     // Said before planning, which would miss the files the conversion took away.
-    if (NewerWorld.at(siteRoot)) return new Refused(NewerWorld.SENTENCE);
+    if (designs == null && NewerWorld.at(siteRoot)) return new Refused(NewerWorld.SENTENCE);
     try {
       var plan = plan(edit, printed);
       var result = run(plan.steps(), true);
@@ -444,7 +472,10 @@ public final class WorkspaceEditApplier {
 
   private Path realSiteRoot() throws Refusal {
     try {
-      return siteRoot.toRealPath();
+      var root = siteRoot.toRealPath();
+      if (designs != null && !root.equals(siteRoot))
+        throw new IOException("The world folder moved.");
+      return root;
     } catch (IOException e) {
       throw new Refusal(
           "Studio couldn’t apply the edit because the site folder is unavailable.", e.toString());
@@ -575,7 +606,8 @@ public final class WorkspaceEditApplier {
 
   private LocalStep localStep(Path root, Path file, WorkspaceEdit.LocalFile change) throws Refusal {
     try {
-      confined(root, file);
+      var step = new LocalStep(root, file, change);
+      step.diskWrite.checkChange(change.expectedText(), change.text());
       var disk = diskText(root.resolve(file));
       if (!Objects.equals(disk, change.diskText()))
         throw new IOException("the saved file changed after the proposal was captured");
@@ -593,7 +625,8 @@ public final class WorkspaceEditApplier {
       }
       if (change.expectedText() == null && (buffer != null || disk != null))
         throw new IOException("the document to create already exists");
-      return new LocalStep(root, file, change, buffer != null);
+      step.initiallyOpen = buffer != null;
+      return step;
     } catch (IOException e) {
       throw new Refusal("Studio couldn’t prepare the change to " + name(file) + ".", e.toString());
     }
@@ -606,7 +639,13 @@ public final class WorkspaceEditApplier {
       var parsed = URI.create(uri);
       if (!"file".equals(parsed.getScheme()))
         throw new Refusal("The edit doesn’t point to a design file.", uri);
-      absolute = Path.of(parsed).toAbsolutePath().normalize();
+      var path = Path.of(parsed).toAbsolutePath();
+      absolute = path.normalize();
+      if (designs != null
+          && (!absolute.equals(path)
+              || !absolute.equals(Path.of(absolute.toUri()))
+              || !parsed.getPath().equals(absolute.toUri().getPath())))
+        throw new Refusal("The edit uses an ambiguous world path.", uri);
     } catch (IllegalArgumentException | FileSystemNotFoundException e) {
       throw new Refusal("The edit points to a file Studio couldn’t reach.", uri + "\n" + e);
     }
@@ -615,7 +654,14 @@ public final class WorkspaceEditApplier {
     if (base == null || absolute.equals(base))
       throw new Refusal(absolute + " is not inside the site, so the edit was not applied.");
     var relative = base.relativize(absolute);
-    requireNotInLibrary(root, relative);
+    if (designs != null) {
+      try {
+        designs.check(relative);
+      } catch (IOException e) {
+        throw new Refusal(
+            "Studio couldn’t verify the design " + name(relative) + ".", e.toString());
+      }
+    } else requireNotInLibrary(root, relative);
     return relative;
   }
 
@@ -660,8 +706,8 @@ public final class WorkspaceEditApplier {
       return new Working(file, buffer.get(), text);
     }
     try {
-      var document = StudioDocument.openInSite(root, file);
-      requireNotInLibrary(root, root.relativize(document.path()));
+      var document = designs == null ? StudioDocument.openInSite(root, file) : designs.open(file);
+      if (designs == null) requireNotInLibrary(root, root.relativize(document.path()));
       return new Working(file, null, document.text());
     } catch (IOException e) {
       throw new Refusal("Studio couldn’t open " + name(file) + " to apply the edit.", e.toString());
@@ -757,6 +803,8 @@ public final class WorkspaceEditApplier {
     /// The site's directory.
     Path root();
 
+    @Nullable WorldDesigns designs();
+
     @Override
     default String name() {
       return WorkspaceEditApplier.name(file());
@@ -776,24 +824,24 @@ public final class WorkspaceEditApplier {
     private final Path root;
     private final Path file;
     private final WorkspaceEdit.LocalFile change;
-    private final boolean initiallyOpen;
+    private boolean initiallyOpen;
     private @Nullable RemovableBuffer detached;
     private final LocalDocumentWrite diskWrite;
     private boolean appliedBefore;
 
-    LocalStep(Path root, Path file, WorkspaceEdit.LocalFile change, boolean initiallyOpen) {
+    LocalStep(Path root, Path file, WorkspaceEdit.LocalFile change) {
       this.root = root;
-      diskWrite = new LocalDocumentWrite(root, file);
+      diskWrite = new LocalDocumentWrite(root, file, designs);
       this.file = file;
       this.change = change;
-      this.initiallyOpen = initiallyOpen;
     }
 
     @Override
     public void apply(DiskWrites diskWrites) throws IOException {
+      if (designs != null) diskWrite.check();
       var buffer = liveBuffer();
       if (!appliedBefore) {
-        confined(root, file);
+        diskWrite.check();
         if ((buffer != null) != initiallyOpen
             || !Objects.equals(diskText(root.resolve(file)), change.diskText()))
           throw new IOException("the saved document or its open buffer changed");
@@ -810,6 +858,7 @@ public final class WorkspaceEditApplier {
 
     @Override
     public void revert(DiskWrites diskWrites) throws IOException {
+      if (designs != null) diskWrite.check();
       var buffer = liveBuffer();
       var original = change.expectedText();
       var text = change.text();
@@ -892,11 +941,16 @@ public final class WorkspaceEditApplier {
       if (replacement() && live != null) return true;
       var saved = before && !replacement() ? change.diskText() : expected;
       try {
-        confined(root, file);
+        diskWrite.check();
         return Objects.equals(saved, diskText(root.resolve(file)));
       } catch (IOException ignored) {
         return false;
       }
+    }
+
+    @Override
+    public @Nullable WorldDesigns designs() {
+      return designs;
     }
 
     @Override
@@ -951,7 +1005,8 @@ public final class WorkspaceEditApplier {
       String target = redo ? replayAfter : replayBefore;
       var buffer = open.find(file).orElse(null);
       if (buffer == null) {
-        confined(root, file);
+        if (designs == null) confined(root, file);
+        else designs.check(file);
         if (!expected.equals(diskText(root.resolve(file))))
           throw new IOException("the file changed on disk");
         return Optional.of(new TextReplay(this, expected, target, null));
@@ -991,6 +1046,7 @@ public final class WorkspaceEditApplier {
         DiskWrites diskWrites)
         throws IOException {
       if (expected.equals(text)) return;
+      if (designs != null) designs.check(file);
       var buffer = open.find(file);
       if (initial && buffer.isPresent() != (initialVersion != null))
         throw new IOException("the file was opened or closed before the edit");
@@ -1005,7 +1061,7 @@ public final class WorkspaceEditApplier {
         return;
       }
       confined(root, file);
-      var document = StudioDocument.openInSite(root, file);
+      var document = designs == null ? StudioDocument.openInSite(root, file) : designs.open(file);
       if (!document.text().equals(expected)) throw new IOException("the file changed on disk");
       document.setText(text);
       if (document.save() == StudioDocument.SaveResult.CONFLICT)
@@ -1017,7 +1073,8 @@ public final class WorkspaceEditApplier {
       var buffer = open.find(file);
       if (buffer.isPresent()) return text.equals(buffer.orElseThrow().text());
       try {
-        confined(root, file);
+        if (designs == null) confined(root, file);
+        else designs.check(file);
         return text.equals(diskText(root.resolve(file)));
       } catch (IOException ignored) {
         return false;
@@ -1038,6 +1095,11 @@ public final class WorkspaceEditApplier {
     public DiskCheck checkDisk() {
       var buffer = open.find(file);
       return buffer.isPresent() ? buffer.orElseThrow().checkDisk() : DiskCheck.SAME;
+    }
+
+    @Override
+    public @Nullable WorldDesigns designs() {
+      return designs;
     }
 
     @Override

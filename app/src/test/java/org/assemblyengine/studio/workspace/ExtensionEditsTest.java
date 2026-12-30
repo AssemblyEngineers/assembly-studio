@@ -14,8 +14,10 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -425,6 +427,18 @@ class ExtensionEditsTest {
       assertEquals(site.resolve("bay/assembly_design.ae").toUri().toString(), change.uri());
       assertEquals("old", change.diskText());
       assertEquals("new", change.text());
+      var applier =
+          new WorkspaceEditApplier(
+              DemoSite.openWorld(world), path -> Optional.empty(), new HashSet<>());
+      var applied =
+          assertInstanceOf(
+              WorkspaceEditApplier.Applied.class,
+              applier.apply(new WorkspaceEdit(List.of(change))));
+      assertEquals("new", read("bay/assembly_design.ae"));
+      assertTrue(applied.undo().isEmpty());
+      assertEquals("old", read("bay/assembly_design.ae"));
+      assertTrue(applied.redo().isEmpty());
+      assertEquals("new", read("bay/assembly_design.ae"));
       assertTrue(read("bay/assembly.ae").startsWith("assembly bay"));
     }
   }

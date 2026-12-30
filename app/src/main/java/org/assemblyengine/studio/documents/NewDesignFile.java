@@ -224,11 +224,74 @@ public final class NewDesignFile {
     return variant;
   }
 
+  /// The dialog accepts names relative to the assembly, but returns paths relative to the world for
+  /// the editor, language service and history. A root-only caller retains the legacy guard.
+  public static final class Names {
+    private final Path root;
+    private final StudioDocument.@Nullable WorldSite site;
+    private final @Nullable WorldDesigns designs;
+
+    public Names(Path root) {
+      this.root = root;
+      site = null;
+      designs = null;
+    }
+
+    public Names(StudioDocument.WorldSite site) {
+      root = site.root();
+      this.site = site;
+      designs = site.world().isPresent() ? new WorldDesigns(site) : null;
+    }
+
+    public Path root() {
+      return root;
+    }
+
+    public String suggestion(String name) {
+      if (designs == null) return name;
+      var prefix = designs.assembly() + "/";
+      return name.startsWith(prefix) ? name.substring(prefix.length()) : name;
+    }
+
+    public Answer check(String typed) {
+      if (designs == null) return NewDesignFile.check(root, typed);
+      var spelling = spelled(typed);
+      if (!(spelling instanceof Accepted accepted)) return spelling;
+      var file = designs.assembly().resolve(accepted.file());
+      try {
+        designs.check(file);
+        var taken = taken(root, file);
+        return taken == null ? new Accepted(file) : new Refused(taken);
+      } catch (IOException failure) {
+        return new Refused("Choose a new design file inside the assembly.");
+      }
+    }
+
+    public Created create(Path file, String text) throws IOException {
+      if (designs == null) return NewDesignFile.create(root, file, text);
+      var scoped = designs;
+      return scoped
+          .lock()
+          .locked(() -> {
+            scoped.check(file);
+            var checked = check(shown(root.resolve(scoped.assembly()), root.resolve(file)));
+            if (!(checked instanceof Accepted accepted) || !accepted.file().equals(file))
+              throw new IOException("Choose a new design file inside the assembly.");
+            var made = writeChecked(root, file, text);
+            return new Created(file, made.added(), site);
+          });
+    }
+  }
+
   /// What [#create] added to the site, so that a creation nobody is waiting for can be taken back.
   ///
   /// @param file the created file, relative to the site folder
   /// @param added the file and the folders made for it, as absolute paths, deepest first
-  public record Created(Path file, List<Path> added) {
+  public record Created(Path file, List<Path> added, StudioDocument.@Nullable WorldSite site) {
+    public Created(Path file, List<Path> added) {
+      this(file, added, null);
+    }
+
     public Created {
       added = List.copyOf(added);
     }
@@ -239,7 +302,33 @@ public final class NewDesignFile {
       if (added.isEmpty()) return;
       var root = added.getFirst();
       for (var i = 0; i < file.getNameCount(); i++) root = Objects.requireNonNull(root.getParent());
+      if (site != null) {
+        var scoped = new WorldDesigns(site);
+        try {
+          scoped
+              .lock()
+              .locked(() -> {
+                scoped.check(file);
+                if (scoped.mapped(file)) return null;
+                var path = site.root().resolve(file);
+                for (var entry : added) {
+                  if (!path.equals(entry) || path.equals(site.root().resolve(scoped.assembly())))
+                    return null;
+                  path = Objects.requireNonNull(path.getParent());
+                }
+                removeEmpty();
+                return null;
+              });
+        } catch (IOException changed) {
+          // A changed world or a busy writer leaves the file for the next scan.
+        }
+        return;
+      }
       if (NewerWorld.at(root)) return;
+      removeEmpty();
+    }
+
+    private void removeEmpty() {
       if (!removeEmptyFile(added.getFirst())) return;
       for (var folder : added.subList(1, added.size())) {
         try {
@@ -290,6 +379,10 @@ public final class NewDesignFile {
   /// any file that took the name.
   static Created write(Path root, Path file, String text) throws IOException {
     NewerWorld.requireOlderForm(root);
+    return writeChecked(root, file, text);
+  }
+
+  private static Created writeChecked(Path root, Path file, String text) throws IOException {
     byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
     var made = new ArrayList<Path>();
     try {

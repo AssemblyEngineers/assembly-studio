@@ -28,7 +28,7 @@ final class HistoryConfirmations {
     void run() throws IOException;
   }
 
-  private final Path siteRoot;
+  private final StudioDocument.WorldSite site;
   private final EditorFileQueue queue;
   private final Function<Path, @Nullable String> savedText;
   private Consumer<DialogScaffold> present;
@@ -37,11 +37,11 @@ final class HistoryConfirmations {
   /// @param savedText gives an open file's saved text, or null when it is not open
   /// @param parent is the component a sheet opens over until [#onConfirmation] replaces that
   HistoryConfirmations(
-      Path siteRoot,
+      StudioDocument.WorldSite site,
       EditorFileQueue queue,
       Function<Path, @Nullable String> savedText,
       Component parent) {
-    this.siteRoot = siteRoot;
+    this.site = site;
     this.queue = queue;
     this.savedText = savedText;
     present =
@@ -73,7 +73,11 @@ final class HistoryConfirmations {
         name,
         () -> {
           for (var path : files) {
-            if (!StudioDocument.openInSite(siteRoot, path).text().equals(saved.get(path)))
+            var document =
+                site.world().isPresent()
+                    ? StudioDocument.openWorld(site, path)
+                    : StudioDocument.openInSite(site.root(), path);
+            if (!document.text().equals(saved.get(path)))
               throw new IOException(path + " changed on disk. Your changes are kept.");
           }
           if (check != null) check.check(null);

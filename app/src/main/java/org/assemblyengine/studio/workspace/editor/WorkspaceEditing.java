@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.editor;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -11,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
@@ -34,6 +36,7 @@ final class WorkspaceEditing {
   static final String REPLAYING = "Wait for the current file operation.";
 
   private final Path siteRoot;
+  private final StudioDocument.WorldSite site;
   private final Supplier<List<Path>> designFiles;
   private final EditorFileQueue queue;
   private final DiskActivity disk;
@@ -54,7 +57,7 @@ final class WorkspaceEditing {
   /// @param designFiles the site's design files as last listed
   /// @param close closes a tab without asking, as the editor does for a file a replay deleted
   WorkspaceEditing(
-      Path siteRoot,
+      StudioDocument.WorldSite site,
       Supplier<List<Path>> designFiles,
       EditorFileQueue queue,
       DiskActivity disk,
@@ -63,7 +66,8 @@ final class WorkspaceEditing {
       TabBuffers buffers,
       DesignHistory history,
       Consumer<Tab> close) {
-    this.siteRoot = siteRoot;
+    this.site = site;
+    siteRoot = site.root();
     this.designFiles = designFiles;
     this.queue = queue;
     this.disk = disk;
@@ -308,7 +312,13 @@ final class WorkspaceEditing {
 
   /// An applier over `buffers` that may remove the settings files this owner's edits created.
   WorkspaceEditApplier applier(WorkspaceEditApplier.OpenBuffers buffers) {
-    return new WorkspaceEditApplier(siteRoot, buffers, createdSettings);
+    return new WorkspaceEditApplier(site, buffers, createdSettings);
+  }
+
+  StudioDocument open(Path file) throws IOException {
+    return site.world().isPresent()
+        ? StudioDocument.openWorld(site, file)
+        : StudioDocument.openInSite(siteRoot, file);
   }
 
   private void apply(

@@ -340,7 +340,7 @@ public final class EditorPanel extends ToolWindow
     diagnosticDelivery = openDelivery::post;
     fileQueue = new EditorFileQueue(operations);
     disk = new DiskActivity(languageServer);
-    confirmations = new HistoryConfirmations(site.root(), fileQueue, this::historySavedText, this);
+    confirmations = new HistoryConfirmations(site, fileQueue, this::historySavedText, this);
     editing = new EditorEditingState(site.root());
     fileOperations =
         new EditorFileOperations(
@@ -365,7 +365,7 @@ public final class EditorPanel extends ToolWindow
             this::refreshTab);
     workspaceEditing =
         new WorkspaceEditing(
-            site.root(),
+            site,
             site::designFiles,
             fileQueue,
             disk,
@@ -1052,7 +1052,7 @@ public final class EditorPanel extends ToolWindow
     var buffer = buffers.findingFix(tab, verified, target.disk());
     // A finding fix can empty an open buffer. The settings cleanup used by drawings may delete
     // a file, so this transaction has no settings files eligible for cleanup.
-    var applier = new WorkspaceEditApplier(site.root(), buffer::find);
+    var applier = workspaceEditing.applier(buffer::find);
     applyNamedEdit(
         fix.workspaceEdit(version),
         fix.title(),
@@ -1149,7 +1149,7 @@ public final class EditorPanel extends ToolWindow
       return;
     }
     var revisions = TabRevisions.capture(openTabs);
-    var applier = new WorkspaceEditApplier(site.root(), buffers::open);
+    var applier = workspaceEditing.applier(buffers::open);
     gate.setBusy(true);
     gate.changed();
     fileQueue.submit(

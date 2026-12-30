@@ -209,7 +209,7 @@ public final class StudioDocument {
     return bytes;
   }
 
-  private static void checkWorldPath(WorldSite site, Path relative) throws IOException {
+  static void checkWorldPath(WorldSite site, Path relative) throws IOException {
     try {
       site.resolve(relative);
     } catch (UncheckedIOException e) {
@@ -374,7 +374,7 @@ public final class StudioDocument {
   private Optional<SaveConflict> replace(DiskVersion expected) throws IOException {
     if (world != null) {
       var lock = new SiteWriteLock(world.root(), world.world().orElseThrow().format());
-      return lock.locked(() -> replaceChecked(expected));
+      return lock.restoring(() -> replaceChecked(expected));
     }
     requireOlderForm();
     return replaceChecked(expected);

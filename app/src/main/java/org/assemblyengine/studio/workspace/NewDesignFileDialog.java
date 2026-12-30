@@ -17,6 +17,7 @@ import javax.swing.JButton;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.NewDesignFile;
+import org.assemblyengine.studio.documents.NewDesignFile.Names;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
@@ -74,7 +75,17 @@ final class NewDesignFileDialog {
       Io io,
       Consumer<Path> created,
       Consumer<Path> left) {
-    return createScaffold(root, suggested, blocked, io, created, left, null);
+    return createScaffold(new Names(root), suggested, blocked, io, created, left, null);
+  }
+
+  static DialogScaffold createScaffold(
+      Names names,
+      String suggested,
+      Supplier<@Nullable String> blocked,
+      Io io,
+      Consumer<Path> created,
+      Consumer<Path> left) {
+    return createScaffold(names, suggested, blocked, io, created, left, null);
   }
 
   /// Reads bounds on the site worker, then renders the example using the view on the event thread.
@@ -85,11 +96,21 @@ final class NewDesignFileDialog {
       Function<SnapshotExtent.@Nullable SiteBounds, String> example,
       Consumer<Path> created,
       Consumer<Path> left) {
-    return createScaffold(root, "example.ae", blocked, io, created, left, example);
+    return exampleScaffold(new Names(root), blocked, io, example, created, left);
+  }
+
+  static DialogScaffold exampleScaffold(
+      Names names,
+      Supplier<@Nullable String> blocked,
+      Io io,
+      Function<SnapshotExtent.@Nullable SiteBounds, String> example,
+      Consumer<Path> created,
+      Consumer<Path> left) {
+    return createScaffold(names, "example.ae", blocked, io, created, left, example);
   }
 
   private static DialogScaffold createScaffold(
-      Path root,
+      Names names,
       String suggested,
       Supplier<@Nullable String> blocked,
       Io io,
@@ -100,8 +121,9 @@ final class NewDesignFileDialog {
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading("What should the design file be named?")
             .closeLabel("Cancel");
+    suggested = names.suggestion(suggested);
     var submission = namedSubmission(dialog, "Create", suggested, PROBLEM);
-    var creation = new Creation(root, io, submission, blocked, created, left, example);
+    var creation = new Creation(names, io, submission, blocked, created, left, example);
     // Read by the worker, which must not start writing for a dialog that has been cancelled.
     var cancelled = new AtomicBoolean();
     dialog.onDismiss(() -> cancelled.set(true));
@@ -111,7 +133,7 @@ final class NewDesignFileDialog {
   }
 
   private record Creation(
-      Path root,
+      Names names,
       Io io,
       Submission submission,
       Supplier<@Nullable String> blocked,
@@ -123,7 +145,7 @@ final class NewDesignFileDialog {
       if (suggested.isBlank() || suggested.endsWith("/")) return;
       try {
         io.run(
-            () -> refusalOf(root, suggested),
+            () -> refusalOf(names, suggested),
             problem -> {
               // Said only while the suggestion is still in the field and nothing is being created,
               // so a name typed since is not blamed for it.
@@ -150,7 +172,7 @@ final class NewDesignFileDialog {
     private void prepareExample(String typed, AtomicBoolean cancelled) {
       try {
         io.run(
-            () -> SnapshotExtent.readSiteBounds(root).orElse(null),
+            () -> SnapshotExtent.readSiteBounds(names.root()).orElse(null),
             bounds -> exampleBoundsRead(typed, bounds, cancelled));
       } catch (RuntimeException notStarted) {
         submission.retry(CANNOT_CHECK);
@@ -175,7 +197,7 @@ final class NewDesignFileDialog {
 
     private void write(String typed, String text, AtomicBoolean cancelled) {
       try {
-        io.run(() -> attempt(root, typed, text, cancelled), this::completed);
+        io.run(() -> attempt(names, typed, text, cancelled), this::completed);
       } catch (RuntimeException notStarted) {
         submission.retry(CANNOT_CHECK);
       }
@@ -231,6 +253,18 @@ final class NewDesignFileDialog {
       Supplier<@Nullable String> blocked,
       Io io,
       Mover mover) {
+    return moveScaffold(new Names(root), suggested, existing, unsaved, problem, blocked, io, mover);
+  }
+
+  static DialogScaffold moveScaffold(
+      Names names,
+      String suggested,
+      @Nullable Path existing,
+      @Nullable String unsaved,
+      @Nullable String problem,
+      Supplier<@Nullable String> blocked,
+      Io io,
+      Mover mover) {
     var dialog =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading(
@@ -242,15 +276,15 @@ final class NewDesignFileDialog {
     var label = unsaved == null ? "Move" : "Save and move";
     var submission =
         existing == null
-            ? namedSubmission(dialog, label, suggested, MOVE_PROBLEM)
+            ? namedSubmission(dialog, label, names.suggestion(suggested), MOVE_PROBLEM)
             : existingFileSubmission(dialog, label);
     if (problem != null) submission.showRefusal(problem);
-    var movement = new Movement(root, io, submission, mover);
+    var movement = new Movement(names, io, submission, mover);
     submission.action().addActionListener(event -> movement.submit(existing, blocked));
     return dialog;
   }
 
-  private record Movement(Path root, Io io, Submission submission, Mover mover) {
+  private record Movement(Names names, Io io, Submission submission, Mover mover) {
     void submit(@Nullable Path existing, Supplier<@Nullable String> blocked) {
       if (!submission.ready() || !submission.allowed(blocked)) return;
       if (existing != null) {
@@ -262,7 +296,7 @@ final class NewDesignFileDialog {
       if (submission.refuseSpelling(typed)) return;
       submission.working(true);
       try {
-        io.run(() -> checked(root, typed), answer -> nameChecked(answer, blocked));
+        io.run(() -> checked(names, typed), answer -> nameChecked(answer, blocked));
       } catch (RuntimeException notStarted) {
         submission.retry(CANNOT_CHECK);
       }
@@ -389,38 +423,36 @@ final class NewDesignFileDialog {
   }
 
   /// The site's answer for a name, read on the worker. A name that can't be checked is refused.
-  private static NewDesignFile.Answer checked(Path root, String typed) {
+  private static NewDesignFile.Answer checked(Names names, String typed) {
     try {
-      return NewDesignFile.check(root, typed);
+      return names.check(typed);
     } catch (RuntimeException unknown) {
       return new NewDesignFile.Refused(CANNOT_CHECK);
     }
   }
 
   /// Why the site cannot hold a name, or null when it can. Runs on the worker.
-  private static @Nullable String refusalOf(Path root, String name) {
+  private static @Nullable String refusalOf(Names names, String name) {
     try {
-      return NewDesignFile.check(root, name) instanceof NewDesignFile.Refused refused
-          ? refused.reason()
-          : null;
+      return names.check(name) instanceof NewDesignFile.Refused refused ? refused.reason() : null;
     } catch (RuntimeException unknown) {
       return null;
     }
   }
 
   /// Checks the name against the site folder and creates the file. Runs on the worker.
-  private static Attempt attempt(Path root, String typed, String text, AtomicBoolean cancelled) {
+  private static Attempt attempt(Names names, String typed, String text, AtomicBoolean cancelled) {
     if (cancelled.get()) return new Attempt.Cancelled();
-    return switch (checked(root, typed)) {
+    return switch (checked(names, typed)) {
       case NewDesignFile.Refused no -> new Attempt.Refused(no.reason());
       case NewDesignFile.Accepted named ->
-          cancelled.get() ? new Attempt.Cancelled() : create(root, named.file(), text);
+          cancelled.get() ? new Attempt.Cancelled() : create(names, named.file(), text);
     };
   }
 
-  private static Attempt create(Path root, Path file, String text) {
+  private static Attempt create(Names names, Path file, String text) {
     try {
-      return new Attempt.Made(NewDesignFile.create(root, file, text));
+      return new Attempt.Made(names.create(file, text));
     } catch (NewDesignFile.Incomplete incomplete) {
       return new Attempt.Refused(
           "Studio couldn’t finish writing " + file + ". Check the file in the site tree.", file);
