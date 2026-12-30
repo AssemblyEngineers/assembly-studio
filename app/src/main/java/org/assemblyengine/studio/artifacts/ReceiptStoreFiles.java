@@ -6,6 +6,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.TreeMap;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Failure;
@@ -19,6 +20,10 @@ final class ReceiptStoreFiles {
       Set.of("receipt.json", "request.json", "review.json");
 
   record EntryFiles(Path receipt, @Nullable Path request, boolean reviewPresent) {}
+
+  static String sequenceId(int sequence) {
+    return String.format(Locale.ROOT, "r-%012d", sequence);
+  }
 
   static void checkStorePath(Path site, Path store) throws Failure {
     for (Path part = site; part != null; part = part.getParent()) {

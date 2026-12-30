@@ -249,10 +249,12 @@ public final class ReceiptInspection {
       if (scope.format() != null) scope.checkReceiptPath();
       if (Files.isSymbolicLink(dir))
         return discovery(DiscoveryStatus.REFUSED, "Symbolic link in receipts path");
-      if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS))
+      if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) {
+        scope.checkCurrent();
         return scope.importedReceipts() > 0
             ? discovery(DiscoveryStatus.REFUSED, "Missing imported receipts")
             : discovery(DiscoveryStatus.ABSENT, "Receipts directory is absent");
+      }
       if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS))
         return discovery(DiscoveryStatus.UNREADABLE, "Receipts path is not a directory");
       var ids = new ArrayList<String>();
@@ -271,6 +273,10 @@ public final class ReceiptInspection {
       ids.sort(String::compareTo);
       if (scope.importedReceipts() > ids.size())
         return discovery(DiscoveryStatus.REFUSED, "Missing imported receipts");
+      for (int i = 0; i < scope.importedReceipts(); i++) {
+        if (!ids.get(i).equals(ReceiptStoreFiles.sequenceId(i + 1)))
+          return discovery(DiscoveryStatus.REFUSED, "Missing imported receipts");
+      }
       scope.checkCurrent();
       return new Discovery(
           DiscoveryStatus.AVAILABLE, "Saved receipts found. Select one to read its result.", ids);

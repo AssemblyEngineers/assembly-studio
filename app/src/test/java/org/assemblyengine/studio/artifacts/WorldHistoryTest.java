@@ -29,7 +29,7 @@ class WorldHistoryTest {
 
   @BeforeEach
   void prepare() throws IOException {
-    root = root.toRealPath();
+    root = Files.createDirectory(root.toRealPath().resolve("hall"));
     declaration = Files.createDirectories(root.resolve(".ae-world")).resolve("format.json");
   }
 
@@ -98,6 +98,83 @@ class WorldHistoryTest {
         Files.readString(history().resolve("entries").resolve(FIRST).resolve("receipt.json")));
     assertEquals(
         ReceiptInspection.Status.UNVERIFIED, ReceiptInspection.inspect(world, SECOND).status());
+  }
+
+  @Test
+  void refusesUnverifiedReversalAndPreservesImportedApply() throws IOException {
+    var world = world(LEGACY);
+    var apply = RecordFixtures.apply(history(), 1, 2).resolve("receipt.json");
+    String original = Files.readString(apply);
+    var reversal = RecordFixtures.rollback(history(), 2, 1, 2);
+    Files.writeString(apply, original);
+    qualify(reversal, "bay", null);
+    publish();
+
+    var defaults = RecordLimits.DEFAULT;
+    var limits =
+        defaults.records(
+            1, defaults.requestBytes(), defaults.receiptBytes(), defaults.entryBytes());
+    var result = ReceiptStoreInspection.inspect(world, limits);
+    assertEquals(ReceiptStoreInspection.Status.REFUSED, result.status(), result.reason());
+    assertTrue(result.receipts().isEmpty());
+    assertTrue(result.acceptedReceipts().isEmpty());
+    assertEquals(
+        original,
+        Files.readString(history().resolve("entries").resolve(FIRST).resolve("receipt.json")));
+    assertEquals("done", ReceiptInspection.recordedStatus(world, FIRST).state());
+  }
+
+  @Test
+  void refusesGapInImportedPrefixEvenWhenLaterRecordsFillTheCount() throws IOException {
+    var world = world(LEGACY);
+    qualify(RecordFixtures.apply(history(), 2, 1), "bay", null);
+    publish();
+    var discovery = ReceiptInspection.discover(world);
+    assertEquals(ReceiptInspection.DiscoveryStatus.REFUSED, discovery.status());
+    assertTrue(discovery.receiptIds().isEmpty());
+    assertEquals(
+        ReceiptStoreInspection.Status.MALFORMED, ReceiptStoreInspection.inspect(world).status());
+  }
+
+  @Test
+  void fencesInterruptedConversionAndUndoEvenForAnAbsentStore() throws IOException {
+    var world = world(FRESH);
+    assertEquals(
+        ReceiptStoreInspection.Status.ABSENT, ReceiptStoreInspection.inspect(world).status());
+    for (Path operation :
+        List.of(
+            root.resolve(".ae-conversion"),
+            root.resolveSibling(".hall.ae-conversion"),
+            root.resolveSibling(".hall.ae-conversion.complete"))) {
+      if (operation.getParent().equals(root)) Files.createFile(operation);
+      else Files.createDirectory(operation);
+      assertThrows(IOException.class, () -> WorldFormat.read(root, "hall", "bay"));
+      assertTrue(ReceiptStoreInspection.inspect(world).acceptedReceipts().isEmpty());
+      assertEquals(
+          ReceiptInspection.DiscoveryStatus.UNREADABLE, ReceiptInspection.discover(world).status());
+      Files.delete(operation);
+    }
+    qualify(RecordFixtures.apply(history(), 1, 1), "bay", null);
+    publish();
+    Files.createFile(root.resolve(".ae-conversion"));
+    assertNull(ReceiptInspection.inspect(world, FIRST).receipt());
+    assertTrue(ReceiptStoreInspection.inspect(world).acceptedReceipts().isEmpty());
+  }
+
+  @Test
+  void checksPendingIndexOnlyInTheWorldStore() throws IOException {
+    var world = world(FRESH);
+    Files.createFile(Files.createDirectories(root.resolve(".ae/index")).resolve("pending.json"));
+    assertFalse(ReceiptStoreInspection.inspect(world).pendingIndex());
+    Path pending =
+        Files.createDirectories(root.resolve(".ae-world/ownership")).resolve("pending.json");
+    Files.createFile(pending);
+    assertTrue(ReceiptStoreInspection.inspect(world).pendingIndex());
+    qualify(RecordFixtures.apply(history(), 1, 1), "bay", null);
+    publish();
+    assertTrue(ReceiptStoreInspection.inspect(world).pendingIndex());
+    Files.delete(pending);
+    assertFalse(ReceiptStoreInspection.inspect(world).pendingIndex());
   }
 
   @Test

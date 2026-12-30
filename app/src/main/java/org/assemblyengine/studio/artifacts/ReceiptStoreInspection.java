@@ -14,7 +14,6 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
@@ -296,7 +295,11 @@ public final class ReceiptStoreInspection {
   }
 
   public static Result inspect(WorldFormat world) {
-    return inspectStore(ArtifactScope.world(world), RecordLimits.DEFAULT).result();
+    return inspect(world, RecordLimits.DEFAULT);
+  }
+
+  static Result inspect(WorldFormat world, RecordLimits limits) {
+    return inspectStore(ArtifactScope.world(world), limits).result();
   }
 
   static Result inspect(@Nullable Path site, RecordLimits limits) {
@@ -310,12 +313,13 @@ public final class ReceiptStoreInspection {
       scope.checkCurrent();
       ReceiptStoreFiles.checkStorePath(scope.root(), dir);
       boolean pending = ReceiptStoreFiles.pendingIndex(scope);
-      if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS) && scope.importedReceipts() == 0)
+      if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) {
+        if (scope.importedReceipts() > 0)
+          throw new Failure(Status.MALFORMED, "Missing imported receipts");
+        scope.checkCurrent();
         return absent(scope, pending);
-      var directories =
-          Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)
-              ? List.<Path>of()
-              : ReceiptStoreFiles.receiptDirectories(dir);
+      }
+      var directories = ReceiptStoreFiles.receiptDirectories(dir);
       if (directories.size() < scope.importedReceipts())
         throw new Failure(Status.MALFORMED, "Missing imported receipts");
       var entries = decodeEntries(directories, limits, scope.format());
@@ -346,7 +350,7 @@ public final class ReceiptStoreInspection {
     try (var reads = new ReadAhead(directories, limits, format)) {
       for (Path directory : directories) {
         String id = directory.getFileName().toString();
-        if (!id.equals(String.format(Locale.ROOT, "r-%012d", ++sequence)))
+        if (!id.equals(ReceiptStoreFiles.sequenceId(++sequence)))
           throw new Failure(Status.MALFORMED, "Receipt sequence has a gap");
         var decoded = reads.next();
         var entry = decoded.entry();

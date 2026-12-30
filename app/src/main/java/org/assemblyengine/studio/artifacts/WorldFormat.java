@@ -69,9 +69,27 @@ public final class WorldFormat {
     Path file = root.resolve(FORMAT);
     for (Path part = file; part != null; part = part.getParent())
       if (Files.isSymbolicLink(part)) throw new IOException("Linked world path: " + part);
+    checkConversion(root);
     if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
       throw new IOException("Missing world declaration: " + file);
-    return ArtifactJson.read(file);
+    String text = ArtifactJson.read(file);
+    checkConversion(root);
+    return text;
+  }
+
+  /// Staging and cleanup can outlast the marker. Refuse even an unreadable operation path.
+  private static void checkConversion(Path root) throws IOException {
+    Path name = root.getFileName();
+    if (name == null) throw new IOException("A world must have a named root");
+    String sibling = "." + name + ".ae-conversion";
+    for (Path path :
+        List.of(
+            root.resolve(".ae-conversion"),
+            root.resolveSibling(sibling),
+            root.resolveSibling(sibling + ".complete"))) {
+      if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
+        throw new IOException("World conversion or undo may be in progress: " + path);
+    }
   }
 
   /// A read must not straddle conversion or take its scope from an earlier declaration.

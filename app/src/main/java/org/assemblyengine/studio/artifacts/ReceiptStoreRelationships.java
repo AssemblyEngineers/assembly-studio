@@ -49,8 +49,8 @@ final class ReceiptStoreRelationships {
         List.copyOf(entries.values()), Map.copyOf(activeRollbacks));
   }
 
-  /// Checks a rollback against the Apply it names. The cells of a record past a limit were not
-  /// read, so only the two receipts are compared then.
+  /// A world must prove the inverse before projecting a rollback onto a saved apply. Site
+  /// inspection can still report the headers alone when a request exceeds the limit.
   ///
   /// @param mine the rollback's cells, or null when it sends no request or was not read
   /// @param theirs the Apply's cells when they were kept, or null to read them again, which refuses
@@ -63,7 +63,11 @@ final class ReceiptStoreRelationships {
       throws IOException, Failure {
     if (target == null || !namesEarlierApply(rollback.receipt(), target.receipt()))
       throw malformed("Invalid rollback relationship");
-    if (rollback.receipt().tooLarge() != null || target.receipt().tooLarge() != null) return;
+    if (rollback.receipt().tooLarge() != null || target.receipt().tooLarge() != null) {
+      if (rollback.receipt().assembly() != null)
+        throw new Failure(Status.REFUSED, "Cannot verify rollback against an oversized request");
+      return;
+    }
     var original = target.request();
     var reversal = rollback.request();
     if (original == null) {
