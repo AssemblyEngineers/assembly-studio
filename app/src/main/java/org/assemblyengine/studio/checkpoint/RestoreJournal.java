@@ -130,9 +130,9 @@ record RestoreJournal(
     return withProgress(confirmedFiles(), true, null);
   }
 
-  RestoreJournal retrying(String path) {
+  RestoreJournal retrying(Set<String> paths) {
     var versions = new LinkedHashMap<>(confirmedFiles());
-    versions.remove(path);
+    versions.keySet().removeAll(paths);
     return withProgress(versions, true, null);
   }
 

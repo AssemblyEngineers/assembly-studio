@@ -770,7 +770,7 @@ public final class CheckpointStore {
     var table = world.table();
     if (!siteRestore.present(table).equals(versionIn(expected, table)))
       throw new IOException(
-          "The solution bindings at " + table + " changed. Nothing was restored.");
+          "The solution bindings at " + table + " changed. Check them before continuing.");
   }
 
   /// Keep the proposed bytes before restoring. Copying may take time, so verify the reviewed inputs
@@ -1786,7 +1786,33 @@ public final class CheckpointStore {
 
   private void load() throws IOException {
     layout.checkLayout();
-    if (!Files.isDirectory(folder)) return;
+    if (layout.reconciling()) {
+      reconcile();
+      return;
+    }
+    try {
+      layout.opening(() -> {
+        if (layout.reconciling()) reconcile();
+        else if (!restoreRecord.absent())
+          layout.restoring(() -> {
+            reconcile();
+            return null;
+          });
+        else {
+          readState();
+          layout.checkOpening();
+        }
+        return null;
+      });
+    } catch (SiteWriteLock.Busy busy) {
+      if (restoreRecord.absent()) throw busy;
+      readState();
+      waitingForRestore = true;
+    }
+  }
+
+  private void readState() throws IOException {
+    state = StoreState.EMPTY;
     var stateFile = folder.resolve(STATE);
     if (Files.isRegularFile(stateFile)) {
       try {
@@ -1811,26 +1837,24 @@ public final class CheckpointStore {
         throw new IOException("The checkpoint state is unreadable: " + stateFile, unreadable);
       }
     }
+  }
+
+  private void reconcile() throws IOException {
+    readState();
+    if (!Files.isDirectory(folder)) return;
     try (Stream<Path> children = Files.list(folder)) {
       for (var child : children.toList())
         if (child.getFileName().toString().endsWith(".tmp")) Files.deleteIfExists(child);
     }
-    if (!restoreRecord.absent()) resumeOnOpen();
-    if (!waitingForRestore) sweep();
-  }
-
-  private void resumeOnOpen() throws IOException {
     try {
       interruptedRestore = null;
-      layout.restoring(this::finishRestore);
-      waitingForRestore = false;
-    } catch (SiteWriteLock.Busy busy) {
-      waitingForRestore = true;
+      finishRestore();
     } catch (RestoreConflict conflict) {
       // A legacy site can show the conflict. A world must not open with a partial solve.
       interruptedRestore = conflict;
     }
     if (world != null && interruptedRestore != null) throw interruptedRestore;
+    sweep();
   }
 
   /// The caller can show the site for reading and retry once its writer becomes available.
@@ -1839,16 +1863,41 @@ public final class CheckpointStore {
   }
 
   public synchronized boolean retryPendingRestore() throws IOException {
-    if (waitingForRestore) {
-      resumeOnOpen();
-      if (!waitingForRestore) sweep();
+    if (!waitingForRestore) return true;
+    try {
+      layout.restoring(() -> {
+        reconcile();
+        waitingForRestore = false;
+        return null;
+      });
+    } catch (SiteWriteLock.Busy busy) {
+      return false;
     }
-    return !waitingForRestore;
+    return true;
   }
 
   public synchronized void requireWritable() throws IOException {
     if (waitingForRestore) throw new IOException(WAITING);
     if (world != null && interruptedRestore != null) throw interruptedRestore;
+  }
+
+  /// A restore from an older Studio can have a record but no lock file. If recovery created the
+  /// lock, reacquire it and verify the recovered state before the proposal uses that report.
+  public synchronized <T extends @Nullable Object> T finishOpening(SiteWriteLock.Action<T> action)
+      throws IOException {
+    if (layout.reconciling()) return action.run();
+    return layout.opening(() -> {
+      if (layout.reconciling()) {
+        var opened = state;
+        readState();
+        var pending = world == null ? SiteWriteLock.PENDING : SiteWriteLock.WORLD_PENDING;
+        if (!state.equals(opened)
+            || !restoreRecord.absent()
+            || !Files.notExists(site.resolve(pending), LinkOption.NOFOLLOW_LINKS))
+          throw new IOException("The checkpoint changed while opening. Reopen the site.");
+      } else layout.checkOpening();
+      return action.run();
+    });
   }
 
   private @Nullable RestoreJournal readJournal() throws IOException {
@@ -2174,9 +2223,22 @@ public final class CheckpointStore {
         Restoration completed,
         @Nullable IOException cause)
         throws IOException {
-      var resolution = world == null ? null : resolution(source, progress, path);
+      var changes =
+          world == null ? Map.<String, String>of() : changedVersions(source, progress, path);
+      var journal = progress;
+      RestoreConflict.@Nullable Resolution resolution =
+          changes.isEmpty()
+              ? null
+              : keepCopy -> resolveConflict(source, journal, path, changes, keepCopy);
       var conflict =
-          new RestoreConflict(path, source, completed, progress.backup(), cause, resolution);
+          new RestoreConflict(
+              path,
+              source,
+              completed,
+              progress.backup(),
+              cause,
+              changes.isEmpty() ? List.of(path) : List.copyOf(changes.keySet()),
+              resolution);
       // Keep the stopped outcome in the live continuation if it cannot reach disk yet.
       progress = progress.stoppedAt(conflict);
       try {
@@ -2189,46 +2251,65 @@ public final class CheckpointStore {
     }
   }
 
-  private RestoreConflict.@Nullable Resolution resolution(
+  private Map<String, String> changedVersions(
       Checkpoint source, RestoreJournal journal, String path) throws IOException {
-    if (!journal.plan().filePaths().contains(path)) return null;
-    var version = siteRestore.standing(path);
-    return keepCopy -> resolveConflict(source, journal, path, version, keepCopy);
+    if (!journal.plan().filePaths().contains(path)) return Map.of();
+    var changes = new LinkedHashMap<String, String>();
+    var approved = Objects.requireNonNull(journal.approved());
+    for (var file : journal.plan().filePaths()) {
+      var actual = siteRestore.standing(file);
+      if (file.equals(path)
+          || !actual.equals(versionIn(source, file))
+              && (journal.confirmedFiles().containsKey(file) || !actual.equals(approved.get(file))))
+        changes.put(file, actual);
+    }
+    return changes;
   }
 
-  private synchronized Optional<Path> resolveConflict(
-      Checkpoint source, RestoreJournal journal, String path, String version, boolean keepCopy)
+  private synchronized Map<String, Path> resolveConflict(
+      Checkpoint source,
+      RestoreJournal journal,
+      String path,
+      Map<String, String> changes,
+      boolean keepCopy)
       throws IOException {
     return layout.restoring(() -> {
+      readState();
       var record = readJournal();
       if (record == null
           || record.conflict() == null
           || !record.conflict().path().equals(path)
-          || !record.retrying(path).equals(journal.retrying(path))
+          || !record.beginning().equals(journal.beginning())
           || !source.equals(restoreSource(record))
-          || !siteRestore.standing(path).equals(version))
+          || !changedVersions(source, record, path).equals(changes))
         throw new IOException("The restore changed. Reopen the assembly and review it again.");
-      var retry = record.retrying(path);
+      var retry = record.retrying(changes.keySet());
       var plan = retry.plan();
       restoreScope.check(source, plan, leaving(retry));
       checkUnchangedTable(source, plan);
       verifyJournalBackup(retry);
       var output = inspectConfirmedOutput(source, retry);
       var observed = observePendingFiles(retry);
-      observed.put(path, versionIn(source, path));
+      for (var file : changes.keySet()) observed.put(file, versionIn(source, file));
       if (output.change() != null || changedWorldRestore(source, retry, observed).isPresent())
         throw new IOException("Another file changed. Reopen the assembly and review it again.");
-      Optional<Path> copy = Optional.empty();
-      if (keepCopy && !MISSING_FILE.equals(version)) {
-        var saved = saveBackup(source, plan);
-        checkBackup(saved, Map.of(path, version));
-        copy = Optional.of(savedVersions(saved.id()).resolve(path));
-      }
-      observed.put(path, version);
+      var copies = keepCopy ? keepChangedFiles(source, plan, changes) : Map.<String, Path>of();
+      observed.putAll(changes);
       applyRecorded(source, new RestoreAttempt(record, retry), observed, true);
       interruptedRestore = null;
-      return copy;
+      return copies;
     });
+  }
+
+  private Map<String, Path> keepChangedFiles(
+      Checkpoint source, Restoration plan, Map<String, String> changes) throws IOException {
+    var saved = saveBackup(source, plan);
+    checkBackup(saved, changes);
+    var copies = new LinkedHashMap<String, Path>();
+    for (var entry : changes.entrySet())
+      if (!MISSING_FILE.equals(entry.getValue()))
+        copies.put(entry.getKey(), savedVersions(saved.id()).resolve(entry.getKey()));
+    return Map.copyOf(copies);
   }
 
   /// A world restore has a durable prefix. Later steps still have their original approvals.

@@ -149,6 +149,16 @@ public final class SolverAcceptance {
     lock.checkLayout();
   }
 
+  <T extends @Nullable Object> T opening(Rollback rollback, SiteWriteLock.Action<T> action)
+      throws IOException {
+    return lock.opening(() -> {
+      if (lock.reconciling()) recoverLocked(rollback);
+      else if (disk.stat(pending) != null)
+        throw new IOException("The solver acceptance lock is missing for " + pending + ".");
+      return action.run();
+    });
+  }
+
   enum Check {
     PENDING_JOURNAL("Studio couldn’t finish restoring the earlier solve."),
     UNSUPPORTED("Studio can’t save these changes together."),

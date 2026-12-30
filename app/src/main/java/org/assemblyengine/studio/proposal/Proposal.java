@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -196,8 +197,15 @@ public final class Proposal {
                 recovered.checkpointRolledBack(before);
               }
             };
-    acceptance.recover(rollback);
-    return readProposal(root, site, writes, world).finishOpen();
+    try {
+      return acceptance.opening(
+          rollback, () -> readProposal(root, site, writes, world).finishOpen());
+    } catch (SiteWriteLock.Busy busy) {
+      // A pending restore permits a read-only view. An accept in flight cannot be reconciled.
+      var waiting = readProposal(root, site, writes, world);
+      if (waiting.store.waitingForRestore().isEmpty()) throw busy;
+      return waiting.finishOpen();
+    }
   }
 
   private Proposal finishOpen() throws IOException {
@@ -205,7 +213,13 @@ public final class Proposal {
       publishView();
       return this;
     }
+    return store.finishOpening(this::reconcileOpen);
+  }
+
+  private Proposal reconcileOpen() throws IOException {
     if (hasGuardedCheckpoint()) {
+      if (Files.notExists(site.resolve(SolverAcceptance.LOCK)))
+        throw new IOException("The solver acceptance lock is missing. Keep the pending files.");
       if (store.previous().isPresent()) keepGuardedCheckpoint();
       else discardGuardedCheckpoint();
     }
@@ -221,9 +235,18 @@ public final class Proposal {
 
   public synchronized boolean retryPendingRestore() throws IOException {
     if (store.waitingForRestore().isEmpty()) return true;
-    if (!store.retryPendingRestore()) return false;
-    finishOpen();
-    return true;
+    try {
+      return solverAcceptance()
+          .opening(
+              this::checkpointRolledBack,
+              () -> {
+                if (!store.retryPendingRestore()) return false;
+                finishOpen();
+                return true;
+              });
+    } catch (SiteWriteLock.Busy busy) {
+      return false;
+    }
   }
 
   private static Proposal readProposal(

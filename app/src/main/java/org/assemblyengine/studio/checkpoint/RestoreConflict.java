@@ -2,6 +2,8 @@ package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -13,6 +15,7 @@ import org.jspecify.annotations.Nullable;
 /// already applied can be reconciled with the editor, and the saved copy can be recovered.
 public final class RestoreConflict extends IOException {
   private final String path;
+  private final List<String> paths;
   private final @Nullable Checkpoint source;
   private final Restoration completed;
   private final long backup;
@@ -20,7 +23,7 @@ public final class RestoreConflict extends IOException {
 
   @FunctionalInterface
   interface Resolution {
-    Optional<Path> resolve(boolean keepCopy) throws IOException;
+    Map<String, Path> resolve(boolean keepCopy) throws IOException;
   }
 
   RestoreConflict(
@@ -29,7 +32,7 @@ public final class RestoreConflict extends IOException {
       Restoration completed,
       long backup,
       @Nullable IOException cause) {
-    this(path, source, completed, backup, cause, null);
+    this(path, source, completed, backup, cause, List.of(path), null);
   }
 
   RestoreConflict(
@@ -38,18 +41,20 @@ public final class RestoreConflict extends IOException {
       Restoration completed,
       long backup,
       @Nullable IOException cause,
+      List<String> paths,
       @Nullable Resolution resolution) {
     super(
         "The restore stopped because Studio couldn’t verify the reviewed version of "
-            + path
+            + String.join(", ", paths)
             + "."
             + (resolution == null
                 ? ""
-                : " Keep a copy of the changed file or put the earlier version back. "
+                : " Keep a copy of the changed files or put the earlier versions back. "
                     + "Reopen the assembly to finish the restore."),
         cause);
     this.resolution = resolution;
     this.path = Objects.requireNonNull(path);
+    this.paths = List.copyOf(paths);
     this.source = source;
     this.completed = Objects.requireNonNull(completed);
     this.backup = backup;
@@ -60,6 +65,11 @@ public final class RestoreConflict extends IOException {
     return path;
   }
 
+  /// Every conflicting file that must be reviewed together.
+  public List<String> paths() {
+    return paths;
+  }
+
   /// A partial world restore must settle the solved files and their bindings together.
   public boolean canResolve() {
     return resolution != null;
@@ -68,6 +78,12 @@ public final class RestoreConflict extends IOException {
   /// After confirmation, finish the restore, optionally keeping the changed bytes in Studio’s saved
   /// copies. The choice applies only to the exact version reported by this conflict.
   public Optional<Path> resolve(boolean keepCopy) throws IOException {
+    if (paths.size() != 1) throw new IOException("Review all the changed files together.");
+    return Optional.ofNullable(resolveAll(keepCopy).get(path));
+  }
+
+  /// One confirmation for the listed versions. A later edit invalidates the entire choice.
+  public Map<String, Path> resolveAll(boolean keepCopy) throws IOException {
     if (resolution == null) throw new IOException("Reopen the site to check the restore again.");
     return resolution.resolve(keepCopy);
   }

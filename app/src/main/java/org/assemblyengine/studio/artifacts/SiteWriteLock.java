@@ -24,6 +24,7 @@ public record SiteWriteLock(Path root, @Nullable WorldFormat world) {
   public static final Path WORLD_PENDING = Path.of(".ae-world").resolve(PENDING.getFileName());
   private static final Set<Path> ACTIVE = ConcurrentHashMap.newKeySet();
   private static final ScopedValue<SiteWriteLock> HELD = ScopedValue.newInstance();
+  private static final ScopedValue<SiteWriteLock> OPENING = ScopedValue.newInstance();
 
   @FunctionalInterface
   public interface Action<T extends @Nullable Object> {
@@ -65,12 +66,35 @@ public record SiteWriteLock(Path root, @Nullable WorldFormat world) {
     return locked(action);
   }
 
+  /// An opener may reconcile a crashed writer's checkpoint only under that writer's lock. A site
+  /// that has never had a writer needs no lock file just to open.
+  public <T extends @Nullable Object> T opening(Action<T> action) throws IOException {
+    checkLayout();
+    if (!checkLockFile()) return action.run();
+    return locked(() -> ScopedValue.where(OPENING, this).call(action::run), false);
+  }
+
+  public boolean reconciling() {
+    return OPENING.isBound() && sameScope(OPENING.get());
+  }
+
+  /// The first writer can create the lock between opening and reading the checkpoint state. Never
+  /// reconcile that writer's tentative checkpoint outside the critical section.
+  public void checkOpening() throws IOException {
+    if (!reconciling() && checkLockFile()) throw busy(null);
+  }
+
   public <T extends @Nullable Object> T locked(Action<T> action) throws IOException {
+    return locked(action, true);
+  }
+
+  private <T extends @Nullable Object> T locked(Action<T> action, boolean create)
+      throws IOException {
     checkLayout();
     // Closing a second descriptor for the same inode can release a process-owned POSIX lock.
     if (!ACTIVE.add(root))
       throw new Busy("Another window is accepting a result for this site.", null);
-    try (var channel = lockChannel();
+    try (var channel = create ? lockChannel() : open(LOCK, false);
         var lock = channel.tryLock()) {
       if (lock == null) throw busy(null);
       if (!checkLockFile()) throw new IOException("The solver acceptance lock disappeared.");
@@ -112,14 +136,14 @@ public record SiteWriteLock(Path root, @Nullable WorldFormat world) {
     }
     try {
       Files.createDirectories(root.resolve(".ae"));
-      return open(LOCK);
+      return open(LOCK, true);
     } catch (IOException failure) {
       throw new IOException(
           "Studio can’t open " + LOCK + ". Check the file’s permissions.", failure);
     }
   }
 
-  private FileChannel open(Path file) throws IOException {
+  private FileChannel open(Path file, boolean create) throws IOException {
     try (var directory = Files.newDirectoryStream(root)) {
       if (!(directory instanceof SecureDirectoryStream<Path> parent))
         throw new IOException("This filesystem cannot open the solver files safely.");
@@ -127,10 +151,12 @@ public record SiteWriteLock(Path root, @Nullable WorldFormat world) {
         var channel =
             metadata.newByteChannel(
                 file.getFileName(),
-                Set.of(
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.WRITE,
-                    LinkOption.NOFOLLOW_LINKS));
+                create
+                    ? Set.of(
+                        StandardOpenOption.CREATE,
+                        StandardOpenOption.WRITE,
+                        LinkOption.NOFOLLOW_LINKS)
+                    : Set.of(StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS));
         if (channel instanceof FileChannel result) return result;
         channel.close();
         throw new IOException("The filesystem cannot lock the solver files.");

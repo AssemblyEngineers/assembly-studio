@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -53,6 +54,7 @@ class WorldOfferTest implements SolverAcceptance.Host {
   private Path target;
   private Path solution;
   private Path pending;
+  private Runnable onCurrent = () -> {};
   private final Map<String, Object> table = new LinkedHashMap<>();
   private final Map<String, Object> solved = new LinkedHashMap<>();
   private final List<Object> changes = new ArrayList<>();
@@ -166,6 +168,7 @@ class WorldOfferTest implements SolverAcceptance.Host {
 
   @Override
   public boolean current() {
+    onCurrent.run();
     return true;
   }
 
@@ -194,6 +197,27 @@ class WorldOfferTest implements SolverAcceptance.Host {
     var result = JobClient.Result.ofStandalone(Json.parse(raw));
     var binding = new JobClient.Binding("bay/back.ae", "bay.back", Set.of("shape"));
     return new SolverOffer.Request(job, "test.component", binding, result, null, check);
+  }
+
+  @Test
+  void aSecondOpenerCannotDiscardTheGuardedCheckpointBeforePublication() throws IOException {
+    publisher(true);
+    var folder = CheckpointStore.open(root, world, FileWrites.ATOMIC).directory();
+    var marker = folder.resolve("proposal-before-guard-1.json");
+    var checked = new AtomicBoolean();
+    onCurrent =
+        () -> {
+          if (!Files.exists(marker) || Files.exists(pending)) return;
+          assertThrows(SiteWriteLock.Busy.class, () -> Proposal.open(root, world));
+          assertThrows(
+              SiteWriteLock.Busy.class, () -> CheckpointStore.open(root, world, FileWrites.ATOMIC));
+          assertTrue(Files.exists(marker));
+          checked.set(true);
+        };
+    acceptance.accept(request(), this);
+    assertTrue(checked.get());
+    Proposal.open(root, world).undoSolve();
+    assertEquals("before", Files.readString(solution));
   }
 
   @Test
@@ -412,6 +436,65 @@ class WorldOfferTest implements SolverAcceptance.Host {
   }
 
   @Test
+  void aSingleChoiceCoversBothOutsideEditsAndAnyLaterEditInvalidatesIt() throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    interruptBeforeSecondMutation();
+    Files.writeString(target, "outside table");
+    Files.writeString(solution, "outside solve");
+    var conflict = assertThrows(RestoreConflict.class, () -> Proposal.open(root, world));
+    var solvedPath = "bay/data/solved/front.shape";
+    assertEquals(List.of(TABLE, solvedPath), conflict.paths());
+    assertTrue(conflict.getMessage().contains(solvedPath));
+    assertThrows(IOException.class, () -> conflict.resolve(false));
+    Files.writeString(solution, "later");
+    assertThrows(IOException.class, () -> conflict.resolveAll(false));
+    assertEquals("outside table", Files.readString(target));
+    assertEquals("later", Files.readString(solution));
+    var fresh = assertThrows(RestoreConflict.class, () -> Proposal.open(root, world));
+    var copies = fresh.resolveAll(true);
+    assertEquals("outside table", Files.readString(copies.get(TABLE)));
+    assertEquals("later", Files.readString(copies.get(solvedPath)));
+    assertEquals("before", Files.readString(target));
+    assertEquals("before", Files.readString(solution));
+    assertFalse(Proposal.open(root, world).canUndoSolve());
+  }
+
+  @Test
+  void anUnchangedTableEditedAfterTheSolvedFileWasRestoredReportsTheInterruption()
+      throws IOException {
+    publisher(true);
+    Files.writeString(target, "{}");
+    table.put("previousFingerprint", HASH);
+    acceptance.accept(request(), this);
+    var writes =
+        new FileWrites() {
+          @Override
+          public void put(SitePath.Observation source, Path path) throws IOException {
+            FileWrites.ATOMIC.put(source, path);
+            if (path.equals(solution)) Files.writeString(target, "outside");
+          }
+
+          @Override
+          public void delete(Path path) throws IOException {
+            FileWrites.ATOMIC.delete(path);
+          }
+        };
+    var store = CheckpointStore.open(root, world, writes);
+    var failure =
+        assertThrows(
+            IOException.class,
+            () -> store.restorePreviousSolve(List.of(TABLE, "bay/data/solved/front.shape")));
+    assertEquals("before", Files.readString(solution));
+    assertTrue(failure.getMessage().contains(TABLE));
+    assertFalse(failure.getMessage().contains("Nothing was restored"));
+    var reopened = assertThrows(IOException.class, () -> Proposal.open(root, world));
+    assertFalse(reopened.getMessage().contains("Nothing was restored"));
+    Files.writeString(target, "{}");
+    assertFalse(Proposal.open(root, world).canUndoSolve());
+  }
+
+  @Test
   void aSaveDuringUndoCanBeResolvedOnReopen() throws IOException {
     publisher(true);
     acceptance.accept(request(), this);
@@ -474,6 +557,32 @@ class WorldOfferTest implements SolverAcceptance.Host {
     assertTrue(proposal.waitingForRestore().isEmpty());
     assertEquals("before", Files.readString(solution));
     assertFalse(proposal.canUndoSolve());
+  }
+
+  @Test
+  void aWaitingOpenerReloadsTheStateAfterAnotherOpenerFinishesUndo() throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    interruptBeforeSecondMutation();
+    Proposal waiting;
+    try (var channel =
+            FileChannel.open(site.resolve(SolverAcceptance.LOCK), StandardOpenOption.WRITE);
+        var lock = channel.lock()) {
+      assertTrue(lock.isValid());
+      waiting = Proposal.open(root, world);
+      assertTrue(waiting.waitingForRestore().isPresent());
+    }
+    var finished = Proposal.open(root, world);
+    assertFalse(finished.canUndoSolve());
+    var fresh = CheckpointStore.open(root, world, FileWrites.ATOMIC);
+    var current = fresh.current().orElseThrow();
+    assertFalse(Files.exists(fresh.directory().resolve("restore.json")));
+    assertTrue(waiting.retryPendingRestore());
+    assertFalse(waiting.canUndoSolve());
+    assertTrue(Files.isDirectory(current.directory()));
+    assertEquals(
+        current, CheckpointStore.open(root, world, FileWrites.ATOMIC).current().orElseThrow());
+    assertEquals("before", Files.readString(solution));
   }
 
   @Test
