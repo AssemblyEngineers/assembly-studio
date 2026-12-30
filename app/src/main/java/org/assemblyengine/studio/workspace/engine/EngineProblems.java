@@ -77,14 +77,16 @@ public final class EngineProblems {
 
   private void showDetails() {
     var issue = issues.current();
-    if (issue == null || issue.problem().details() == null) return;
+    if (issue == null) return;
     var problem = issue.problem();
+    var details = problem.details();
+    if (details == null) return;
     var headline =
         problem.reason() == null ? problem.headline() : problem.headline() + " " + problem.reason();
     problems.details(
         "Engine problem details",
         headline,
-        problem.details(),
+        details,
         problem.actionId(),
         problem.actionLabel(),
         issues.recovery(issue, actions, chooseSnapshot));

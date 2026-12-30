@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.site;
 
 import java.awt.Component;
 import java.nio.file.Path;
+import java.util.Objects;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.PathText;
@@ -18,7 +19,8 @@ public final class TrustDialog {
   public static boolean ask(Component parent, Path site) {
     var scaffold = createScaffold(site);
     var trusted = new boolean[1];
-    scaffold.primaryButton().addActionListener(event -> trusted[0] = true);
+    // createScaffold gives it a primary button.
+    Objects.requireNonNull(scaffold.primaryButton()).addActionListener(event -> trusted[0] = true);
     scaffold.showModal(parent, "Trust site");
     return trusted[0];
   }
@@ -30,7 +32,9 @@ public final class TrustDialog {
         "The engine checks your designs and builds the preview. It receives unsaved edits "
             + "and can run code from this site’s extensions. Studio can also load extensions "
             + "you’ve already approved. Trust only sites you know.");
-    scaffold.introText().getAccessibleContext().setAccessibleName("What trusting this site allows");
+    Objects.requireNonNull(scaffold.introText())
+        .getAccessibleContext()
+        .setAccessibleName("What trusting this site allows");
     // One line with the home folder as ~: a wrapped absolute path took three lines and showed the
     // account name. The full path stays in the tooltip, the accessible description and Copy.
     var path = PathText.of(site, "text-primary");

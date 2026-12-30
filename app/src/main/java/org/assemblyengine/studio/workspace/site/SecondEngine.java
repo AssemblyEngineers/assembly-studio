@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// A question put to a second engine that was given other text than the files on disk, as Review
 /// does to read what a checkpoint or an agent's saved files hold.
@@ -27,7 +28,7 @@ public final class SecondEngine {
   public static <T> CompletableFuture<T> ask(
       LanguageServer engine,
       Map<String, String> texts,
-      LanguageContext inputs,
+      @Nullable LanguageContext inputs,
       int seconds,
       Consumer<CompletableFuture<T>> ask) {
     var result = new CompletableFuture<T>();
@@ -57,7 +58,8 @@ public final class SecondEngine {
     return result;
   }
 
-  private static boolean matches(LanguageContext expected, LanguageContext actual) {
+  private static boolean matches(
+      @Nullable LanguageContext expected, @Nullable LanguageContext actual) {
     return expected == null
         || expected.empty()
         || actual != null
@@ -65,7 +67,7 @@ public final class SecondEngine {
             && Objects.equals(selector(expected.registry()), selector(actual.registry()));
   }
 
-  private static String selector(LanguageContext.Input input) {
+  private static @Nullable String selector(LanguageContext.@Nullable Input input) {
     return input == null ? null : input.selector();
   }
 }

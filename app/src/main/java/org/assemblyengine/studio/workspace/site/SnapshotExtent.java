@@ -153,14 +153,16 @@ public record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
   /// The extent of the boxes a manifest lists, or empty when it lists none that read.
   public static Optional<SnapshotExtent> parseManifest(String text) {
     try {
-      var tiles = Json.object(Json.parse(text)).get("tiles");
+      if (!(Json.parse(text) instanceof java.util.Map<?, ?> manifest)) return Optional.empty();
+      var tiles = manifest.get("tiles");
       if (!(tiles instanceof java.util.List<?> listed) || listed.isEmpty()) return Optional.empty();
       long minX = Long.MAX_VALUE;
       long minZ = Long.MAX_VALUE;
       long maxX = Long.MIN_VALUE;
       long maxZ = Long.MIN_VALUE;
       for (var tile : listed) {
-        var box = Json.object(Json.object(tile).get("box"));
+        if (!(Json.object(tile).get("box") instanceof java.util.Map<?, ?> box))
+          return Optional.empty();
         if (!(box.get("cx") instanceof Long cx)
             || !(box.get("cz") instanceof Long cz)
             || !(box.get("count_x") instanceof Long countX)
@@ -183,7 +185,7 @@ public record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
     var match = BOX.matcher(head);
     if (!match.find()) return Optional.empty();
     try {
-      var box = Json.object(Json.parse(match.group(1)));
+      if (!(Json.parse(match.group(1)) instanceof java.util.Map<?, ?> box)) return Optional.empty();
       if (!(box.get("cx") instanceof Long cx)
           || !(box.get("cz") instanceof Long cz)
           || !(box.get("count_x") instanceof Long countX)

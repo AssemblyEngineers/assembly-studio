@@ -2772,7 +2772,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The element selected, for tests.
-  String selectedElementForTest() {
+  @Nullable String selectedElementForTest() {
     return selection.current();
   }
 

@@ -6,6 +6,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionException;
@@ -27,6 +28,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.ProblemDetails;
+import org.jspecify.annotations.Nullable;
 
 /// The engine a Studio window offers for its commands.
 ///
@@ -42,7 +44,7 @@ public final class WorkspaceEngine implements EngineChoice {
     Optional<Engine> locate() throws Exception;
   }
 
-  private final StudioPreferences preferences;
+  private final @Nullable StudioPreferences preferences;
   private final Locator locator;
   private final Supplier<Optional<Path>> chooser;
   private final Consumer<String> refused;
@@ -50,23 +52,27 @@ public final class WorkspaceEngine implements EngineChoice {
   private final Executor background;
   private final Executor foreground;
   private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
-  private volatile BackgroundRead<Optional<Located>> discovery;
-  private volatile Engine current;
+  private volatile @Nullable BackgroundRead<Optional<Located>> discovery;
+  private volatile @Nullable Engine current;
   private volatile boolean searching;
-  private Runnable settings;
-  private Supplier<State> sessionState = () -> null;
-  private Component parent;
-  private Problem searchProblem;
-  private Problem preferenceProblem;
+  private @Nullable Runnable settings;
+  private Supplier<@Nullable State> sessionState = () -> null;
+  private @Nullable Component parent;
+  private @Nullable Problem searchProblem;
+  private @Nullable Problem preferenceProblem;
   private boolean savingPreferences;
   private long preferenceWrite;
 
   /// What went wrong in finding or choosing the engine, as a problem notice shows it, with the
   /// action that fixes it.
   public record Problem(
-      String headline, String reason, String details, String actionId, String actionLabel) {}
+      String headline,
+      @Nullable String reason,
+      @Nullable String details,
+      @Nullable String actionId,
+      @Nullable String actionLabel) {}
 
-  private record Located(Engine engine, Path remembered) {}
+  private record Located(Engine engine, @Nullable Path remembered) {}
 
   /// @param preferences where the engine is remembered, or null to remember nothing
   /// @param locator finds an engine when none is set
@@ -74,7 +80,7 @@ public final class WorkspaceEngine implements EngineChoice {
   /// @param refused tells the user why what they chose is not an engine
   /// @param report says what went wrong in remembering it
   public WorkspaceEngine(
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       Locator locator,
       Supplier<Optional<Path>> chooser,
       Consumer<String> refused,
@@ -93,7 +99,9 @@ public final class WorkspaceEngine implements EngineChoice {
   /// The engine of a Studio window: found where the preferences say, and chosen with the platform's
   /// file chooser over `parent`.
   public static WorkspaceEngine forWindow(
-      StudioPreferences preferences, Component parent, Consumer<String> report) {
+      @Nullable StudioPreferences preferences,
+      @Nullable Component parent,
+      Consumer<String> report) {
     var engines =
         new WorkspaceEngine(
             preferences,
@@ -128,7 +136,7 @@ public final class WorkspaceEngine implements EngineChoice {
         Runnable::run);
   }
 
-  private static Optional<Path> ask(Component parent) {
+  private static Optional<Path> ask(@Nullable Component parent) {
     if (GraphicsEnvironment.isHeadless()) return Optional.empty();
     return FilePickers.file(parent, "Choose the ae program", "Use this engine", null);
   }
@@ -148,7 +156,7 @@ public final class WorkspaceEngine implements EngineChoice {
     return preferences != null && preferences.enginePath().isPresent();
   }
 
-  public String defaultEngineUnavailable() {
+  public @Nullable String defaultEngineUnavailable() {
     if (searching) return "Studio is looking for the engine.";
     return hasEngineOverride() ? null : "No custom engine program is set.";
   }
@@ -156,7 +164,7 @@ public final class WorkspaceEngine implements EngineChoice {
   @Override
   public Optional<String> defaultEngineProblem() {
     var problem = searchProblem;
-    return problem != null && problem.actionId().equals("language.use-default-engine")
+    return problem != null && "language.use-default-engine".equals(problem.actionId())
         ? Optional.of(problem.headline())
         : Optional.empty();
   }
@@ -167,12 +175,12 @@ public final class WorkspaceEngine implements EngineChoice {
     discover(this::locateDefault, null, true, engine -> {});
   }
 
-  public void sessionState(Supplier<State> state) {
+  public void sessionState(Supplier<@Nullable State> state) {
     sessionState = state;
   }
 
   @Override
-  public State sessionState() {
+  public @Nullable State sessionState() {
     return sessionState.get();
   }
 
@@ -208,7 +216,10 @@ public final class WorkspaceEngine implements EngineChoice {
   }
 
   private void discover(
-      Callable<Optional<Located>> read, Path chosen, boolean useDefault, Consumer<Engine> applied) {
+      Callable<Optional<Located>> read,
+      @Nullable Path chosen,
+      boolean useDefault,
+      Consumer<Engine> applied) {
     cancelDiscovery();
     searching = true;
     changed();
@@ -251,9 +262,12 @@ public final class WorkspaceEngine implements EngineChoice {
     current = engine;
     searchProblem = null;
     if (useDefault) {
-      observePreferenceWrite(preferences.setEnginePathObserved(null));
+      // useDefault() goes on only when the preferences hold an engine to replace.
+      observePreferenceWrite(Objects.requireNonNull(preferences).setEnginePathObserved(null));
     } else if (migratesOverride(located)) {
-      observePreferenceWrite(preferences.setEnginePathObserved(engine.executable()));
+      // Only the preferences remember a path.
+      observePreferenceWrite(
+          Objects.requireNonNull(preferences).setEnginePathObserved(engine.executable()));
     }
     changed();
   }
@@ -263,10 +277,11 @@ public final class WorkspaceEngine implements EngineChoice {
     var remembered = located.remembered();
     return remembered != null
         && !remembered.equals(located.engine().executable())
-        && preferences.enginePath().filter(remembered::equals).isPresent();
+        && Objects.requireNonNull(preferences).enginePath().filter(remembered::equals).isPresent();
   }
 
-  private void reportDiscoveryFailure(Path chosen, boolean useDefault, Throwable failure) {
+  private void reportDiscoveryFailure(
+      @Nullable Path chosen, boolean useDefault, @Nullable Throwable failure) {
     if (chosen != null) {
       changed();
       showRefusal(chosen, failure);
@@ -291,13 +306,13 @@ public final class WorkspaceEngine implements EngineChoice {
     }
   }
 
-  private void showRefusal(Path chosen, Throwable failure) {
-    var cause = unwrap(failure);
+  private void showRefusal(Path chosen, @Nullable Throwable failure) {
+    var cause = failure == null ? null : unwrap(failure);
     boolean validation = cause instanceof IllegalArgumentException;
     var problem =
         new Problem(
             "Studio couldn’t use the engine at " + chosen + ".",
-            validation ? cause.getMessage() : null,
+            cause instanceof IllegalArgumentException ? cause.getMessage() : null,
             cause == null || validation ? null : cause.toString(),
             "language.choose-engine",
             "Choose engine…");
@@ -318,7 +333,8 @@ public final class WorkspaceEngine implements EngineChoice {
     if (problem.reason() != null) panel.intro(problem.reason());
     if (problem.details() != null)
       panel.body(ProblemDetails.disclosure("engineChoiceDetails", problem.details()));
-    var choose = panel.primary(problem.actionLabel());
+    // Both problems shown this way offer to choose an engine again.
+    var choose = panel.primary(Objects.requireNonNull(problem.actionLabel()));
     choose.putClientProperty("studio.actionId", problem.actionId());
     choose.addActionListener(event -> {
       panel.dismiss();
@@ -331,7 +347,7 @@ public final class WorkspaceEngine implements EngineChoice {
   @Override
   public void use(Engine engine) {
     cancelDiscovery();
-    java.util.Objects.requireNonNull(engine);
+    Objects.requireNonNull(engine);
     current = engine;
     searchProblem = null;
     if (preferences != null)
@@ -339,7 +355,7 @@ public final class WorkspaceEngine implements EngineChoice {
     changed();
   }
 
-  public Problem problem() {
+  public @Nullable Problem problem() {
     return preferenceProblem != null ? preferenceProblem : searchProblem;
   }
 
@@ -348,7 +364,9 @@ public final class WorkspaceEngine implements EngineChoice {
   }
 
   public void retryPreferences() {
-    if (canRetryPreferences()) observePreferenceWrite(preferences.retryPersist());
+    // Only a write to the preferences leaves a problem to retry.
+    if (canRetryPreferences())
+      observePreferenceWrite(Objects.requireNonNull(preferences).retryPersist());
   }
 
   @Override
@@ -392,7 +410,8 @@ public final class WorkspaceEngine implements EngineChoice {
                 done.accept(
                     Optional.of(
                         cause instanceof IllegalArgumentException
-                            ? cause.getMessage()
+                            // Each refusal of Engine.of says why.
+                            ? Objects.requireNonNull(cause.getMessage())
                             : "Studio couldn’t read " + picked + "."));
                 return;
               }
@@ -452,7 +471,7 @@ public final class WorkspaceEngine implements EngineChoice {
                   preferenceProblem.headline(),
                   null,
                   preferenceProblem.details(),
-                  preferenceProblem.actionId(),
+                  Objects.requireNonNull(preferenceProblem.actionId()),
                   this::retryPreferences);
           }
         }));
@@ -462,7 +481,7 @@ public final class WorkspaceEngine implements EngineChoice {
   /// engine is chosen, including the choice in the problem dialogs. Only a flow with no Settings
   /// window to open keeps its own file chooser.
   public void bindSettings(Runnable open) {
-    settings = java.util.Objects.requireNonNull(open);
+    settings = Objects.requireNonNull(open);
   }
 
   /// Opens bound workspace settings, or asks directly for an engine in a standalone flow. Invalid

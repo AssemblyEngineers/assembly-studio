@@ -6,6 +6,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import org.assemblyengine.studio.documents.StudioDocument;
+import org.jspecify.annotations.Nullable;
 
 /// Builds a short recovery message for a failed local reload.
 final class ReloadFailureMessage {
@@ -21,7 +22,7 @@ final class ReloadFailureMessage {
         + (context == null ? "" : "\n" + context);
   }
 
-  private static String reason(IOException error) {
+  private static @Nullable String reason(IOException error) {
     if (error instanceof StudioDocument.SiteFileFailure) return error.getMessage();
     if (error instanceof NoSuchFileException || error.getCause() instanceof NoSuchFileException)
       return "Restore the file to reload it.";

@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.JDialog;
+import org.jspecify.annotations.Nullable;
 
 /// The single-instance windows a site opens for a command, such as Servers, Recovery and the
 /// formatting checks.
@@ -22,7 +23,7 @@ public final class CommandWindows {
     private final Predicate<W> open;
     private final Consumer<W> front;
     private final Consumer<W> close;
-    private W window;
+    private @Nullable W window;
 
     private Slot(Predicate<W> open, Consumer<W> front, Consumer<W> close) {
       this.open = open;
@@ -35,7 +36,7 @@ public final class CommandWindows {
     /// @param opener makes the window, or returns null when the builder cancelled its opening
     /// @param opened runs once for a window `opener` made
     /// @return the window, or null when none is open
-    public W show(Supplier<W> opener, Consumer<W> opened) {
+    public @Nullable W show(Supplier<@Nullable W> opener, Consumer<W> opened) {
       if (closed) return null;
       if (window != null && open.test(window)) {
         front.accept(window);
@@ -47,7 +48,7 @@ public final class CommandWindows {
     }
 
     /// The window last opened, which may since have been closed by the builder, or null.
-    public W window() {
+    public @Nullable W window() {
       return window;
     }
 

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.site;
 import java.awt.Component;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.concurrent.CompletionException;
 import java.util.function.UnaryOperator;
 import javax.swing.SwingUtilities;
@@ -11,6 +12,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.jspecify.annotations.Nullable;
 
 /// One window's hold on its site's remembered state: what was saved when it opened, and the saving
 /// of what changes, a moment after it changes and once more when the window closes.
@@ -33,7 +35,7 @@ public final class SiteMemory {
   @FunctionalInterface
   public interface SaveFeedback {
     /// A null failure clears the last problem.
-    void update(Throwable failure, Runnable retry);
+    void update(@Nullable Throwable failure, @Nullable Runnable retry);
   }
 
   /// The disk result passed from site opening into the new window.
@@ -44,13 +46,13 @@ public final class SiteMemory {
   private final Timer pause;
   private final SiteState saved;
   private SiteState current;
-  private SiteState written;
-  private UnaryOperator<SiteState> capture;
+  private @Nullable SiteState written;
+  private @Nullable UnaryOperator<SiteState> capture;
   private boolean closed;
   private boolean reported;
   private boolean retrying;
   private long saveGeneration;
-  private ServerUpdate latestServer;
+  private @Nullable ServerUpdate latestServer;
 
   /// Every form and the Servers window update the same destination. Reserve the choice when it is
   /// made, before its disk check. Even a refused later choice retires all earlier replies.
@@ -68,7 +70,7 @@ public final class SiteMemory {
       return !closed && this == latestServer;
     }
 
-    public void remember(Path file, String name, SiteState.ServerFacts facts) {
+    public void remember(Path file, String name, SiteState.@Nullable ServerFacts facts) {
       if (!current()) return;
       latestServer = null;
       update(state -> state.withServers(file, name, facts));
@@ -182,8 +184,10 @@ public final class SiteMemory {
   }
 
   private void read() {
+    // Both callers are behind saving(), which is false until a reader is there.
+    var reader = Objects.requireNonNull(capture);
     try {
-      current = capture.apply(current);
+      current = reader.apply(current);
     } catch (RuntimeException unreadable) {
       // A window that cannot say what it shows leaves the state as it was. The message can name
       // the site's files, so only where the failure happened is recorded.
@@ -206,7 +210,7 @@ public final class SiteMemory {
             (ignored, failure) -> saved(generation, failure), SwingUtilities::invokeLater);
   }
 
-  private void saved(long generation, Throwable failure) {
+  private void saved(long generation, @Nullable Throwable failure) {
     if (generation != saveGeneration) return;
     if (closed) {
       if (failure != null) {

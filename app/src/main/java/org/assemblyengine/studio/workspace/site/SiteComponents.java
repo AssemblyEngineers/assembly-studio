@@ -34,9 +34,9 @@ public final class SiteComponents {
       if (Files.size(file) > MAX_BYTES) return List.of();
       var uses = USES.matcher(withoutComments(Files.readString(file)));
       if (!uses.find()) return List.of();
-      var names = Json.array(Json.parse(uses.group(1)));
-      if (names.stream()
-          .anyMatch(name -> !(name instanceof String id) || !ID.matcher(id).matches()))
+      if (!(Json.parse(uses.group(1)) instanceof List<?> names)
+          || names.stream()
+              .anyMatch(name -> !(name instanceof String id) || !ID.matcher(id).matches()))
         return List.of();
       return names.stream().map(String.class::cast).distinct().sorted().toList();
     } catch (IOException

@@ -169,7 +169,7 @@ final class SiteTree extends ToolWindow {
   private final Map<Path, List<Declaration>> symbols = new HashMap<>();
   private boolean disposed;
   private @Nullable TreePath hovered;
-  private SiteStatus status;
+  private @Nullable SiteStatus status;
   private final Prose statusText = Prose.small("", "text-secondary");
   private final JButton newFile = Buttons.secondary("New design file…", Buttons.Height.COMPACT);
   private final JPanel statusBar =

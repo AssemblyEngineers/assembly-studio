@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.site;
 import java.util.Optional;
 import org.assemblyengine.studio.lsp.LanguageServer.CheckStop;
 import org.assemblyengine.studio.lsp.LanguageServer.State;
+import org.jspecify.annotations.Nullable;
 
 /// Why the Site tree has nothing to list under its design files. Each case names a different next
 /// step, so none stands in for another.
@@ -30,7 +31,7 @@ public record SiteStatus(Kind kind, String text, boolean offersNewFile) {
   ///   do next
   /// @param hasFindings whether the engine reports any finding
   /// @return null when there are rows to show
-  public static SiteStatus of(
+  public static @Nullable SiteStatus of(
       boolean hasFiles,
       boolean hasDesigns,
       boolean hasElements,

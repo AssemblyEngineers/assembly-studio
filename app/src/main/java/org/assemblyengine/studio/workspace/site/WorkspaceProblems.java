@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.site;
 import java.awt.Component;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
@@ -12,6 +13,7 @@ import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// A retry offered in a details dialog belongs to the window that reported the failure.
 public final class WorkspaceProblems {
@@ -25,7 +27,8 @@ public final class WorkspaceProblems {
     this.disposed = disposed;
   }
 
-  public void report(String key, String title, String headline, Throwable failure, Runnable retry) {
+  public void report(
+      String key, String title, String headline, Throwable failure, @Nullable Runnable retry) {
     var said = NewerWorld.words(failure, headline, null);
     status.problem(
         key,
@@ -52,9 +55,9 @@ public final class WorkspaceProblems {
       String title,
       String headline,
       String details,
-      String actionId,
-      String actionLabel,
-      Runnable action) {
+      @Nullable String actionId,
+      @Nullable String actionLabel,
+      @Nullable Runnable action) {
     reportDialog(NewerWorld.words(headline, null), null, details, actionId, actionLabel, action)
         .showModal(owner, title);
   }
@@ -62,11 +65,11 @@ public final class WorkspaceProblems {
   /// @param said what the dialog says, from [NewerWorld#words] while the failure is still at hand
   public DialogScaffold reportDialog(
       NewerWorld.Words said,
-      JComponent context,
+      @Nullable JComponent context,
       String details,
-      String actionId,
-      String actionLabel,
-      Runnable action) {
+      @Nullable String actionId,
+      @Nullable String actionLabel,
+      @Nullable Runnable action) {
     var dialog = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
     // A converted world refuses every write alike, so a retry is not offered.
     var next = said.again() ? action : null;
@@ -88,11 +91,11 @@ public final class WorkspaceProblems {
   public static DialogScaffold dialog(
       DialogScaffold.Risk risk,
       String headline,
-      String choice,
+      @Nullable String choice,
       String details,
       String actionId,
       String actionLabel,
-      Runnable action) {
+      @Nullable Runnable action) {
     var dialog = new DialogScaffold(DialogScaffold.Width.WIDE, risk).heading(headline);
     if (choice != null) dialog.intro(choice).closeLabel("Cancel").cancelByDefault();
     return withDetails(dialog, null, details, actionId, actionLabel, action);
@@ -100,17 +103,18 @@ public final class WorkspaceProblems {
 
   private static DialogScaffold withDetails(
       DialogScaffold dialog,
-      JComponent context,
+      @Nullable JComponent context,
       String details,
-      String actionId,
-      String actionLabel,
-      Runnable action) {
+      @Nullable String actionId,
+      @Nullable String actionLabel,
+      @Nullable Runnable action) {
     var disclosure = (Disclosure) ProblemDetails.disclosure("workspaceDetails", details);
     disclosure.toggle().setActionCommand("status.details");
     disclosure.setExpanded(dialog.introText() == null);
     dialog.body(context == null ? disclosure : Ui.stack(DialogScaffold.gap(), context, disclosure));
     if (action != null) {
-      var recover = dialog.primary(actionLabel);
+      // Whoever has an action to offer names it too.
+      var recover = dialog.primary(Objects.requireNonNull(actionLabel));
       recover.setActionCommand(actionId);
       recover.addActionListener(event -> {
         dialog.dismiss();

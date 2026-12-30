@@ -12,6 +12,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// The element a workspace window has selected, whichever surface chose it.
 ///
@@ -35,31 +36,31 @@ public final class ElementSelection {
   }
 
   /// An element the builder picked, with its source file when the picking surface knew it.
-  public record Pick(String element, Path file) {
+  public record Pick(String element, @Nullable Path file) {
     public Pick {
       Objects.requireNonNull(element, "element");
     }
   }
 
-  private final List<Consumer<String>> listeners = new CopyOnWriteArrayList<>();
+  private final List<Consumer<@Nullable String>> listeners = new CopyOnWriteArrayList<>();
   private final List<Consumer<Pick>> pickListeners = new CopyOnWriteArrayList<>();
   // Hear of what the engine says about the selected element, which arrives after the selection.
   private final List<Runnable> factListeners = new CopyOnWriteArrayList<>();
   private Map<String, SolveState> solved = Map.of();
   private Map<String, String> dataFiles = Map.of();
   private Runnable dataFileAsked = () -> {};
-  private String element;
-  private Path file;
+  private @Nullable String element;
+  private @Nullable Path file;
   private long navigationRevision;
   private boolean disposed;
 
   /// The selected element's name, or null when nothing is selected.
-  public String current() {
+  public @Nullable String current() {
     return element;
   }
 
   /// The source file when the surface selecting the element already knows it.
-  public Path file() {
+  public @Nullable Path file() {
     return file;
   }
 
@@ -74,12 +75,12 @@ public final class ElementSelection {
   }
 
   /// Selects an element as [Origin#FOLLOWED], or clears the selection with null.
-  public void select(String name) {
+  public void select(@Nullable String name) {
     select(name, null, Origin.FOLLOWED);
   }
 
   /// Selects an element in a known file as [Origin#FOLLOWED].
-  public void select(String name, Path source) {
+  public void select(@Nullable String name, @Nullable Path source) {
     select(name, source, Origin.FOLLOWED);
   }
 
@@ -87,7 +88,7 @@ public final class ElementSelection {
   /// a listener that selects the same element back cannot loop. Pick listeners hear every pick of
   /// an element after the change listeners, including a pick of the element already selected,
   /// because a held Inspector may be showing another one.
-  public void select(String name, Path source, Origin origin) {
+  public void select(@Nullable String name, @Nullable Path source, Origin origin) {
     if (!SwingUtilities.isEventDispatchThread()) {
       SwingUtilities.invokeLater(() -> select(name, source, origin));
       return;
@@ -110,7 +111,7 @@ public final class ElementSelection {
   /// Calls the listener with the new selection each time it changes.
   ///
   /// @return a handle that removes the listener
-  public Runnable onChange(Consumer<String> listener) {
+  public Runnable onChange(Consumer<@Nullable String> listener) {
     listeners.add(listener);
     return () -> listeners.remove(listener);
   }

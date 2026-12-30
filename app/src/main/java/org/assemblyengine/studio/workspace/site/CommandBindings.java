@@ -9,6 +9,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.ReduceMotion;
+import org.jspecify.annotations.Nullable;
 
 /// Connects built-in action IDs to the open site's owners. A binding keeps a command and its
 /// availability check together. Targets and availability are resolved at invocation.
@@ -21,10 +22,10 @@ public final class CommandBindings {
 
   private record Binding(
       Target target,
-      Consumer<String> invoke,
-      Supplier<String> reason,
-      BiFunction<String, String, String> checkTarget) {
-    String dispatch(String plan, String receipt) {
+      Consumer<@Nullable String> invoke,
+      Supplier<@Nullable String> reason,
+      BiFunction<@Nullable String, @Nullable String, @Nullable String> checkTarget) {
+    @Nullable String dispatch(@Nullable String plan, @Nullable String receipt) {
       String id =
           switch (target) {
             case PLAN -> plan;
@@ -51,18 +52,20 @@ public final class CommandBindings {
     bind(id, invoke, () -> null);
   }
 
-  public void bind(String id, Runnable invoke, Supplier<String> reason) {
+  public void bind(String id, Runnable invoke, Supplier<@Nullable String> reason) {
     Objects.requireNonNull(invoke);
     register(id, Target.NONE, ignored -> invoke.run(), reason, (target, refusal) -> refusal);
   }
 
-  public void bindReceipt(String id, Consumer<String> invoke, Supplier<String> reason) {
+  public void bindReceipt(
+      String id, Consumer<@Nullable String> invoke, Supplier<@Nullable String> reason) {
     register(id, Target.RECEIPT, invoke, reason, (receipt, refusal) -> refusal);
   }
 
   /// The toolbar, plan list and comparison can target different plans. Resolve the destination at
   /// the caller and pass that exact ID into the command that opens the review.
-  public void bindPlan(String id, Consumer<String> invoke, Supplier<String> reason) {
+  public void bindPlan(
+      String id, Consumer<@Nullable String> invoke, Supplier<@Nullable String> reason) {
     bindPlan(id, invoke, reason, (plan, refusal) -> refusal);
   }
 
@@ -70,18 +73,18 @@ public final class CommandBindings {
   /// particular plan, even when that plan is different from the one selected in the list.
   public void bindPlan(
       String id,
-      Consumer<String> invoke,
-      Supplier<String> reason,
-      BiFunction<String, String, String> checkPlan) {
+      Consumer<@Nullable String> invoke,
+      Supplier<@Nullable String> reason,
+      BiFunction<@Nullable String, @Nullable String, @Nullable String> checkPlan) {
     register(id, Target.PLAN, invoke, reason, checkPlan);
   }
 
   private void register(
       String id,
       Target target,
-      Consumer<String> invoke,
-      Supplier<String> reason,
-      BiFunction<String, String, String> checkTarget) {
+      Consumer<@Nullable String> invoke,
+      Supplier<@Nullable String> reason,
+      BiFunction<@Nullable String, @Nullable String, @Nullable String> checkTarget) {
     Actions.get(id);
     var binding =
         new Binding(
@@ -94,7 +97,8 @@ public final class CommandBindings {
     }
   }
 
-  public void delegate(Consumer<String> invoke, Function<String, String> reason, String... ids) {
+  public void delegate(
+      Consumer<String> invoke, Function<String, @Nullable String> reason, String... ids) {
     for (var id : ids) bind(id, () -> invoke.accept(id), () -> reason.apply(id));
   }
 
@@ -116,7 +120,7 @@ public final class CommandBindings {
     }
   }
 
-  public String unavailableReason(String id) {
+  public @Nullable String unavailableReason(String id) {
     var binding = bindings.get(id);
     if (binding != null) return binding.reason().get();
     Actions.get(id);
@@ -124,7 +128,7 @@ public final class CommandBindings {
   }
 
   /// Availability can change while a menu or the command palette is open.
-  public String dispatch(String id, String plan, String receipt) {
+  public @Nullable String dispatch(String id, @Nullable String plan, @Nullable String receipt) {
     var binding = bindings.get(id);
     return binding == null ? unavailableReason(id) : binding.dispatch(plan, receipt);
   }
