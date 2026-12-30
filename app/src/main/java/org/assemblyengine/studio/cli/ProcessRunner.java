@@ -345,13 +345,19 @@ public final class ProcessRunner {
   private record Inspection(
       @Nullable Map<String, String> environment,
       WorldConversion.@Nullable Command conversion,
-      WorldInspection.@Nullable World world) {}
+      WorldInspection.@Nullable World world,
+      boolean probe) {
+    boolean canInspect(Path root) throws IOException {
+      return probe ? WorldInspect.empty(root) : WorldInspect.isRoot(root);
+    }
+  }
 
   /// Construct the entire argument list here so the read permission cannot carry over to another
   /// invocation.
-  Result inspect(Path executable, Path root, @Nullable Map<String, String> environment) {
+  Result inspect(
+      Path executable, Path root, @Nullable Map<String, String> environment, boolean probe) {
     var invocation = new Invocation(executable, root, List.of("world", "inspect", "--json"));
-    return run(invocation, null, null, null, new Inspection(environment, null, null));
+    return run(invocation, null, null, null, new Inspection(environment, null, null, probe));
   }
 
   /// Only a reviewed conversion can supply the command. Ordinary invocations still require the
@@ -363,7 +369,7 @@ public final class ProcessRunner {
         null,
         null,
         null,
-        new Inspection(command.engine().environment(), command, null));
+        new Inspection(command.engine().environment(), command, null, false));
   }
 
   /// Permission to compile one inspected assembly cannot authorize another local command.
@@ -383,7 +389,8 @@ public final class ProcessRunner {
     if (engine == null || !world.format().root().equals(invocation.directory()))
       return new StartupFailure(
           new IOException("World command scope mismatch."), Lifecycle.notLaunched());
-    return run(invocation, output, null, null, new Inspection(engine.environment(), null, world));
+    return run(
+        invocation, output, null, null, new Inspection(engine.environment(), null, world, false));
   }
 
   private static void verifyLayout(
@@ -401,7 +408,7 @@ public final class ProcessRunner {
           throw new IOException("Settle the world before continuing.");
         plan.checkCurrent();
         new SiteWriteLock(root, plan.format()).checkLayout();
-      } else if (!WorldInspect.isRoot(root))
+      } else if (!inspection.canInspect(root))
         throw new IOException("The world folder changed: " + root);
       return;
     }

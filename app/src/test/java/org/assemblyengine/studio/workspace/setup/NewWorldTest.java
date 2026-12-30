@@ -33,6 +33,12 @@ class NewWorldTest {
       "kind":"world","operation":null,"path":"world.ae","reason":null,"settlement":null,"world":"hall"}
       """;
 
+  private static final String EMPTY =
+      """
+      {"assemblies":[],"engine":{"features":[],"read":[2],"write":[2]},"features":[],\
+      "kind":"invalid","operation":null,"path":"world.ae","reason":"Missing header","settlement":null,"world":null}
+      """;
+
   @TempDir Path temporary;
 
   private NewWorld world() throws IOException {
@@ -40,9 +46,18 @@ class NewWorldTest {
   }
 
   private Engine inspector(String command) throws IOException {
+    return inspector("printf '%s' '" + EMPTY + "'", command);
+  }
+
+  private Engine inspector(String probe, String command) throws IOException {
     Path executable = temporary.resolve("ae");
     Files.writeString(
-        executable, "#!/bin/sh\nset -eu\n[ \"$*\" = 'world inspect --json' ]\n" + command);
+        executable,
+        "#!/bin/sh\nset -eu\n[ \"$*\" = 'world inspect --json' ]\n"
+            + "if [ ! -f world.ae ]; then "
+            + probe
+            + "; exit; fi\n"
+            + command);
     assertTrue(executable.toFile().setExecutable(true));
     return Engine.of(executable);
   }
@@ -96,7 +111,7 @@ class NewWorldTest {
   @Test
   void thePinnedLegacyEngineCannotOpenTheNewWorld() throws IOException {
     var runtime = TestEngine.runtime();
-    assumeTrue(runtime.endsWith("bea7cefe98e1d346822006459ff35d2e0f31daa5"));
+    assumeTrue(runtime.endsWith("9fc6bcc4c27d2eb00dce095c9c89d367d05639c3"));
     assumeTrue(Files.isExecutable(runtime.resolve("ae")));
     var request = world();
     var creation = request.creation(Engine.of(runtime));
@@ -151,7 +166,7 @@ class NewWorldTest {
     first.cancel();
     assertThrows(InterruptedIOException.class, first::create);
     assertFalse(Files.exists(request.root()));
-    var second = request.creation(Engine.of(temporary.resolve("ae")));
+    var second = request.creation(matching());
     var steps =
         new Steps() {
           @Override
@@ -213,6 +228,46 @@ class NewWorldTest {
     assertEquals("someone else", Files.readString(request.root().resolve("world.ae")));
     assertFalse(Files.exists(request.root().resolve("bay")));
     assertFalse(Files.exists(request.root().resolve(".ae-world")));
+  }
+
+  @Test
+  void cancelDuringCapabilityCheckLeavesDestinationAbsent() throws Exception {
+    var request = world();
+    var marker = temporary.resolve("probing");
+    var creation = request.creation(inspector("touch '" + marker + "'; exec sleep 12", "exit 2"));
+    var result =
+        CompletableFuture.supplyAsync(
+            () -> assertThrows(NewWorld.Cancelled.class, creation::create));
+    try {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (!Files.exists(marker) && System.nanoTime() < deadline) Thread.sleep(10);
+      assertTrue(Files.exists(marker));
+    } finally {
+      creation.cancel();
+    }
+    assertEquals(0, result.get(5, TimeUnit.SECONDS).getSuppressed().length);
+    assertFalse(Files.exists(request.root()));
+  }
+
+  @Test
+  void unsupportedEngineCannotStartPublication() throws IOException {
+    var request = world();
+    for (var probe : List.of("malformed", EMPTY.replace("[2]", "[1]"), INSPECTION)) {
+      var creation = request.creation(inspector("printf '%s' '" + probe + "'", "exit 2"));
+      var steps =
+          new Steps() {
+            @Override
+            public void forceFile(Path path) {
+              throw new AssertionError("Unexpected publication of " + path);
+            }
+          };
+      ScopedValue.where(DurableFiles.STEPS, steps)
+          .run(() -> {
+            var failure = assertThrows(IOException.class, creation::create);
+            assertTrue(failure.getMessage().contains("world format 2"));
+          });
+      assertFalse(Files.exists(request.root()));
+    }
   }
 
   @Test

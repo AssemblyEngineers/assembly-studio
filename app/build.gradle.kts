@@ -184,7 +184,8 @@ val displayTests = listOf(
     "*SolveSetWorkspaceTest.inAWindow*",
     "*ToolGestureEditorsTest.rangeSheetGrowsToShowTheRangeLineNote",
     "*WelcomeActionsTest.reopeningAnOpenEarthworksSiteRaisesItsOriginalWindow",
-    "*WelcomeActionsTest.openingAConvertedFolderSaysThatItNeedsANewerStudio",
+    "*WelcomeActionsTest.openingANewerFormatSaysThatItNeedsANewerStudio",
+    "*WorldWindowTest",
     "*WelcomeActionsTest.aRefusedWriteIsTitledForWhatItIsAndOffersNoRetry",
 )
 
@@ -997,7 +998,9 @@ val shellScreenshots = tasks.register<Test>("shellScreenshots") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     // This selection test also exercises a useful headless path in the regular test task.
-    val nativeTests = displayTests + "*NeedsSolveScreenshotTest.firstSelectionSettlesFromEitherSurface"
+    val nativeTests = displayTests.filterNot { it == "*WorldWindowTest" } +
+        (if (providers.gradleProperty("worldWindows").isPresent) listOf("*WorldWindowTest") else emptyList()) +
+        "*NeedsSolveScreenshotTest.firstSelectionSettlesFromEitherSurface"
     // Filter class files before forking. With one JVM per class, a JUnit method filter alone
     // can launch a worker for every test class, even those without a window.
     nativeTests.forEach { selector ->

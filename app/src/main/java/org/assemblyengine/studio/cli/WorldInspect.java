@@ -22,6 +22,12 @@ public final class WorldInspect implements Inspection {
   // Name the first compatible release here once it has a version.
   private static final String REQUIRED = "Use an Engine that reads and writes world format 2.";
 
+  private enum Selection {
+    WORLD,
+    ORIGINAL_ALLOWED,
+    PROBE
+  }
+
   private final ProcessRunner runner = new ProcessRunner(LIMIT);
 
   public WorldInspection.Result read(Engine engine, Path selected) throws IOException {
@@ -36,12 +42,33 @@ public final class WorldInspect implements Inspection {
     var root =
         NewerWorld.inspectionRoot(selected)
             .orElseThrow(() -> new IOException("No world found at " + selected));
-    return read(executable, selected, root, environment, false);
+    return read(executable, selected, root, environment, Selection.WORLD);
   }
 
   /// Conversion explicitly inspects an original site as well as a world or interruption.
   public WorldInspection.Result readRoot(Engine engine, Path root) throws IOException {
-    return read(engine.executable(), root, root, engine.environment(), true);
+    return read(engine.executable(), root, root, engine.environment(), Selection.ORIGINAL_ALLOWED);
+  }
+
+  /// The Engine reports its capabilities even for a folder with no headers. Probe away from the
+  /// destination so an unsupported Engine never sees a partially published world.
+  public void checkSupport(Engine engine) throws IOException {
+    var empty = Files.createTempDirectory("studio-world-inspection-");
+    try {
+      var root = empty.toRealPath();
+      var reply = read(engine.executable(), root, root, engine.environment(), Selection.PROBE);
+      if (!(reply instanceof WorldInspection.Invalid))
+        throw new IOException(REQUIRED + " Unexpected inspection of an empty folder.");
+    } finally {
+      Files.delete(empty);
+    }
+  }
+
+  static boolean empty(Path root) throws IOException {
+    if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return false;
+    try (var entries = Files.list(root)) {
+      return entries.findAny().isEmpty();
+    }
   }
 
   static boolean isRoot(Path root) {
@@ -56,19 +83,22 @@ public final class WorldInspect implements Inspection {
       Path selected,
       Path root,
       @Nullable Map<String, String> environment,
-      boolean originalAllowed)
+      Selection selection)
       throws IOException {
     var deadline = Thread.ofVirtual().start(this::cancelAfterTimeout);
     try {
-      var result = runner.inspect(executable, root, environment);
+      var result = runner.inspect(executable, root, environment, selection == Selection.PROBE);
       if (!(result instanceof ProcessRunner.Completed completed)
           || !completed.stderr().isEmpty()
           || !completed.lifecycle().terminationConfirmed())
         throw new IOException("The inspection did not finish with a clean reply.");
-      if (!(originalAllowed
-          ? isRoot(root)
-          : NewerWorld.inspectionRoot(selected).equals(Optional.of(root))))
-        throw new IOException("The selected folder changed during inspection.");
+      boolean current =
+          switch (selection) {
+            case ORIGINAL_ALLOWED -> isRoot(root);
+            case WORLD -> NewerWorld.inspectionRoot(selected).equals(Optional.of(root));
+            case PROBE -> empty(root);
+          };
+      if (!current) throw new IOException("The selected folder changed during inspection.");
       return WorldInspection.read(selected, completed.stdout().getBytes(StandardCharsets.UTF_8));
     } catch (IOException failure) {
       throw new IOException(

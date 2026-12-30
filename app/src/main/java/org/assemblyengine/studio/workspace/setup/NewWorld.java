@@ -77,6 +77,8 @@ public record NewWorld(Path root, String world, Assembly assembly) {
   /// inspection. The caller can open the returned world through the normal session handshake.
   public final class Creation {
     private final Engine engine;
+    // Each process runner is single-use. Cancellation must reach whichever read is in progress.
+    private final WorldInspect probe = new WorldInspect();
     private final WorldInspect inspect = new WorldInspect();
     private boolean started;
     private boolean cancelled;
@@ -94,6 +96,7 @@ public record NewWorld(Path root, String world, Assembly assembly) {
       }
       var publication = new WorldFiles(root);
       try {
+        probe.checkSupport(engine);
         publication.write(files(), this::checkCancelled);
         checkCancelled();
         var result = inspect.read(engine, root);
@@ -146,7 +149,11 @@ public record NewWorld(Path root, String world, Assembly assembly) {
         cancelled = true;
       }
       // Stopping a process can block. Record the decision before returning to the dialog.
-      Thread.ofVirtual().start(inspect::cancel);
+      Thread.ofVirtual()
+          .start(() -> {
+            probe.cancel();
+            inspect.cancel();
+          });
     }
 
     private synchronized void checkCancelled() throws IOException {

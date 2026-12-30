@@ -42,11 +42,9 @@ import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
 import org.assemblyengine.studio.artifacts.WorldInspection.Point;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.NewerWorld;
-import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shell.NewWorldDialog;
 import org.assemblyengine.studio.shell.WelcomePanel;
-import org.assemblyengine.studio.shell.WorldOpening;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -83,35 +81,19 @@ final class WelcomeActionsTest {
   }
 
   @Test
-  void onlyWorldEnabledWelcomeRegistersTheNewWorldCommand() throws Exception {
+  void welcomeRegistersWorldCommands() throws Exception {
     var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
-    try (var writes = java.util.concurrent.Executors.newSingleThreadExecutor()) {
-      SwingUtilities.invokeAndWait(() -> {
-        var gated =
-            new Screens(ROOT, preferences)
-            .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
-        assertFalse(gated.siteActions().has(NewWorldDialog.ID));
-        var enabled =
-            new Screens(
-                ROOT,
-                preferences,
-                () -> {},
-                new QuitCoordinator(),
-                writes,
-                null,
-                new ReopenAfterQuit(() -> {}),
-                WorldOpening.WORLDS)
-            .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
-        assertTrue(enabled.siteActions().has(NewWorldDialog.ID));
-        for (var id : List.of("file.convert-world", "file.undo-conversion", "file.recover-world")) {
-          assertTrue(enabled.siteActions().has(id));
-          assertFalse(gated.siteActions().has(id));
-        }
-        assertEquals(
-            "Choose an engine before creating a world.",
-            enabled.unavailableReason(NewWorldDialog.ID));
-      });
-    }
+    SwingUtilities.invokeAndWait(() -> {
+      var actions =
+          new Screens(ROOT, preferences)
+          .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
+      assertTrue(actions.siteActions().has(NewWorldDialog.ID));
+      for (var id : List.of("file.convert-world", "file.undo-conversion", "file.recover-world"))
+        assertTrue(actions.siteActions().has(id));
+      assertEquals(
+          "Choose an engine before creating a world.",
+          actions.unavailableReason(NewWorldDialog.ID));
+    });
   }
 
   @Test
@@ -455,7 +437,9 @@ final class WelcomeActionsTest {
       awaitOnEdt(() -> button(welcome.get(), "openRecentSite") != null);
       SwingUtilities.invokeAndWait(() -> {
         button(welcome.get(), "openRecentSite").doClick();
-        assertFalse(welcome.get().isDisplayable());
+      });
+      awaitOnEdt(() -> !welcome.get().isDisplayable());
+      SwingUtilities.invokeAndWait(() -> {
         assertEquals(frame, openWorkspace());
         welcome.set(screens.welcome());
         welcome.get().setVisible(true);
@@ -483,10 +467,23 @@ final class WelcomeActionsTest {
   }
 
   @Test
-  void openingAConvertedFolderSaysThatItNeedsANewerStudio() throws Exception {
+  void openingANewerFormatSaysThatItNeedsANewerStudio() throws Exception {
     assumeFalse(GraphicsEnvironment.isHeadless());
     var folder = ConvertedWorld.convert(temp.toRealPath().resolve("hall"));
     var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    Files.createDirectory(folder.resolve(".ae-world"));
+    Files.writeString(
+        folder.resolve(".ae-world/format.json"),
+        "{\"features\":[],\"format\":3,\"world\":\"hall\"}");
+    var engine = temp.resolve("ae");
+    Files.writeString(
+        engine,
+        """
+        #!/bin/sh
+        printf '%s\n' '{"assemblies":[],"engine":{"features":[],"read":[2],"write":[2]},"features":[],"kind":"invalid","operation":null,"path":"world.ae","reason":"Unsupported format","settlement":null,"world":null}'
+        """);
+    assertTrue(engine.toFile().setExecutable(true));
+    preferences.setEnginePath(engine);
     var exited = new CompletableFuture<Void>();
     var screens = new Screens(ROOT, preferences, () -> exited.complete(null));
     try {
@@ -514,7 +511,7 @@ final class WelcomeActionsTest {
     }
   }
 
-  private static JDialog dialogSaying(String words) {
+  static JDialog dialogSaying(String words) {
     for (var window : Window.getWindows()) {
       if (window instanceof JDialog dialog
           && dialog.isShowing()
@@ -523,7 +520,7 @@ final class WelcomeActionsTest {
     return null;
   }
 
-  private static String text(Container root) {
+  static String text(Container root) {
     var said = new StringBuilder();
     for (var child : root.getComponents()) {
       if (child instanceof JLabel label) said.append(label.getText()).append('\n');
@@ -549,7 +546,7 @@ final class WelcomeActionsTest {
     return site;
   }
 
-  private static WorkspaceFrame openWorkspace() {
+  static WorkspaceFrame openWorkspace() {
     var windows =
         Arrays.stream(Window.getWindows())
             .filter(WorkspaceFrame.class::isInstance)
@@ -559,7 +556,7 @@ final class WelcomeActionsTest {
     return windows.isEmpty() ? null : (WorkspaceFrame) windows.getFirst();
   }
 
-  private static void awaitOnEdt(BooleanSupplier condition) throws Exception {
+  static void awaitOnEdt(BooleanSupplier condition) throws Exception {
     var done = new AtomicReference<>(false);
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
     while (!done.get() && System.nanoTime() < deadline) {
@@ -576,7 +573,7 @@ final class WelcomeActionsTest {
     target.getActionMap().get(binding).actionPerformed(null);
   }
 
-  private static JButton button(Container root, String name) {
+  static JButton button(Container root, String name) {
     for (var child : root.getComponents()) {
       if (child instanceof JButton button && name.equals(button.getName())) return button;
       if (child instanceof Container container) {
@@ -588,7 +585,7 @@ final class WelcomeActionsTest {
   }
 
   @Test
-  void aConvertedRecentSiteSaysWhyItCannotBeOpened() throws Exception {
+  void aConvertedRecentSiteCanBeSelectedForInspection() throws Exception {
     var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
     var converted = ConvertedWorld.convert(temp.resolve("hall"));
     preferences.recordSuccessfulOpen(converted, Instant.parse("2026-11-18T12:00:00Z"), false, null);
@@ -603,9 +600,8 @@ final class WelcomeActionsTest {
     });
     panel.get().recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
-      var why = NewerWorld.TITLE + ".";
-      assertEquals(why, actions.get().unavailableReason(OPEN_RECENT));
-      assertEquals(why, actions.get().unavailableReason(LOCATE));
+      assertNull(actions.get().unavailableReason(OPEN_RECENT));
+      assertTrue(panel.get().selectedRecent().available());
     });
   }
 

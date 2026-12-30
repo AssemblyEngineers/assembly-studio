@@ -180,7 +180,6 @@ public final class Screens {
       ExecutorService preferenceWrites,
       @Nullable Runnable hardExit,
       ReopenAfterQuit reopenAfterQuit) {
-    // Enable together with conversion and the workspace integration checks.
     this(
         root,
         preferences,
@@ -189,7 +188,7 @@ public final class Screens {
         preferenceWrites,
         hardExit,
         reopenAfterQuit,
-        WorldOpening.LEGACY);
+        WorldOpening.WORLDS);
   }
 
   Screens(
@@ -533,6 +532,14 @@ public final class Screens {
 
   /// The welcome window. Choosing a recent site replaces it with that site's workspace.
   public JFrame welcome() {
+    return welcome(Screens::chooseWorldParent);
+  }
+
+  private static Optional<Path> chooseWorldParent(Component owner) {
+    return FilePickers.folder(owner, "Where to create the world", "Choose parent folder", null);
+  }
+
+  JFrame welcome(Function<Component, Optional<Path>> chooseWorldParent) {
     var frame = new JFrame(MacWelcomeAccessibility.WELCOME_TITLE);
     welcomeFrame = frame;
     AppIcon.applyTo(frame);
@@ -545,7 +552,12 @@ public final class Screens {
             unregister.run();
           }
         });
-    var actions = new WelcomeActions(frame, selection -> openWorkspace(selection, frame));
+    var actions =
+        new WelcomeActions(
+            frame,
+            selection -> openWorkspace(selection, frame),
+            moved -> WelcomeActions.chooseSiteFolder(frame, moved),
+            chooseWorldParent);
     var panel = actions.createPanel();
     frame.setJMenuBar(MenuBars.build(actions));
     KeyBindings.install(
@@ -1205,6 +1217,7 @@ public final class Screens {
     private final Consumer<SiteSelection> open;
     private final WorkspaceEngine engine;
     private final Function<@Nullable Path, Optional<Path>> browseSite;
+    private final Function<Component, Optional<Path>> chooseWorldParent;
     private final SiteActions actions = new SiteActions();
     private @Nullable WelcomePanel panel;
 
@@ -1216,9 +1229,18 @@ public final class Screens {
         @Nullable JFrame frame,
         Consumer<SiteSelection> open,
         Function<@Nullable Path, Optional<Path>> browseSite) {
+      this(frame, open, browseSite, Screens::chooseWorldParent);
+    }
+
+    private WelcomeActions(
+        @Nullable JFrame frame,
+        Consumer<SiteSelection> open,
+        Function<@Nullable Path, Optional<Path>> browseSite,
+        Function<Component, Optional<Path>> chooseWorldParent) {
       this.frame = frame;
       this.open = open;
       this.browseSite = browseSite;
+      this.chooseWorldParent = chooseWorldParent;
       engine = WorkspaceEngine.forWindow(preferences, frame, this::status);
       engine.bindSettings(() -> run("engine.settings"));
       if (worlds == WorldOpening.WORLDS) {
@@ -1426,7 +1448,9 @@ public final class Screens {
 
     private void newWorld() {
       var selected = engine.current().orElseThrow();
-      NewWorldDialog.choose(window(), selected)
+      chooseWorldParent
+          .apply(window())
+          .flatMap(parent -> NewWorldDialog.review(window(), selected, parent))
           .ifPresent(request -> {
             if (reopenAfterQuit.quitting() || !window().isDisplayable()) return;
             if (operations.formatLocked() || !engine.current().equals(Optional.of(selected))) {

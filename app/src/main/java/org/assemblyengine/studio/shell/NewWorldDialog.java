@@ -9,7 +9,6 @@ import org.assemblyengine.studio.artifacts.WorldInspection.Point;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.ui.DialogScaffold;
-import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.BoxField;
@@ -35,9 +34,8 @@ public final class NewWorldDialog {
     bounds.onCommit(bounds::setValues);
   }
 
-  public static Optional<NewWorld> choose(Component owner, Engine engine) {
-    return FilePickers.folder(owner, "Where to create the world", "Choose parent folder", null)
-        .flatMap(parent -> new NewWorldDialog(parent).review(owner, engine));
+  public static Optional<NewWorld> review(Component owner, Engine engine, Path parent) {
+    return new NewWorldDialog(parent).review(owner, engine);
   }
 
   private Optional<NewWorld> review(Component owner, Engine engine) {
