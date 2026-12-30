@@ -52,6 +52,7 @@ import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointTestHooks;
 import org.assemblyengine.studio.checkpoint.FileChange;
@@ -62,6 +63,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
+import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
@@ -91,6 +93,7 @@ import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorSearch;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.preview.SceneMarks;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
@@ -3510,6 +3513,86 @@ class ProposalWorkspaceTest {
     SwingUtilities.invokeAndWait(editor.textCommands()::undo);
     assertEquals(original, ui(editor::currentText));
     assertEquals(file.equals("plots/west.ae"), ui(editor::currentDirty));
+  }
+
+  @Test
+  void anotherOpenerFinishingTheRestoreKeepsWritesBlockedUntilTabPublication() throws Exception {
+    interruptRestore();
+    var opened = new AtomicInteger();
+    var release = new CompletableFuture<Void>();
+    var delivery = new CompletableFuture<Runnable>();
+    try {
+      var lockFile = site.resolve(".ae/solver-store-accept.lock");
+      try (var channel = FileChannel.open(lockFile, StandardOpenOption.WRITE);
+          var lock = channel.lock()) {
+        assertTrue(lock.isValid());
+        openWindow(opened::incrementAndGet);
+        SwingUtilities.invokeAndWait(() -> {
+          view.stopWatchingSiteForTest();
+          proposals(view.proposals()).holdWorkerForTest(release);
+        });
+        openGateSource();
+      }
+      var other = Proposal.open(preferences.checkpointsDirectory(), site);
+      assertTrue(other.recovered().isPresent());
+      SwingUtilities.invokeAndWait(() -> {
+        EditorTestHooks.reloadDelivery(
+            view.editorPanel(),
+            publish -> {
+              if (!delivery.complete(publish)) SwingUtilities.invokeLater(publish);
+            });
+        view.run("checkpoint.recover");
+      });
+      release.complete(null);
+      var publish = delivery.get(10, TimeUnit.SECONDS);
+      // Let the worker's exit reach the event thread while its read is still unpublished.
+      SwingUtilities.invokeAndWait(() -> {});
+      var waiting = ui(() -> view.proposals().restoreReason());
+      assertNotNull(waiting);
+      assertEquals(waiting, reason("file.save"));
+      assertEquals(waiting, reason("proposal.accept"));
+      assertEquals(0, opened.get());
+      assertExtensionJobsBlocked(waiting);
+      SwingUtilities.invokeAndWait(publish);
+      until(() -> ui(() -> view.proposals().restoreReason() == null && opened.get() == 1));
+      assertNull(reason("checkpoint.save"));
+    } finally {
+      release.complete(null);
+      SwingUtilities.invokeAndWait(
+          () -> EditorTestHooks.reloadDelivery(view.editorPanel(), SwingUtilities::invokeLater));
+    }
+  }
+
+  private void assertExtensionJobsBlocked(String waiting) throws Exception {
+    try (var language = DemoSite.openLocal(site).lsp()) {
+      SwingUtilities.invokeAndWait(() -> {
+        var jobs =
+            new ExtensionJobs(
+                "fixture",
+                language,
+                view.editorPanel(),
+                view.runLog(),
+                view.proposals().previews(),
+                view::status,
+                problem -> {},
+                id -> {},
+                () -> {});
+        try {
+          var host = view.extensionHost();
+          var job = new Jobs.Request("profile", Map.of("path", "gate.ae"));
+          var survey =
+              new Jobs.SurveyRequest("ridge", Jobs.SurveyArea.SELECTION, Map.of(), "new.ae");
+          var refused = assertThrows(ExtensionCalls.Refusal.class, () -> host.startJob(jobs, job));
+          assertEquals(waiting, refused.getMessage());
+          refused =
+              assertThrows(ExtensionCalls.Refusal.class, () -> host.startSurvey(jobs, survey));
+          assertEquals(waiting, refused.getMessage());
+          assertFalse(jobs.busy());
+        } finally {
+          jobs.close();
+        }
+      });
+    }
   }
 
   @Test

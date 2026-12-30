@@ -62,6 +62,7 @@ import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.kits.KitDocument;
@@ -2152,8 +2153,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       // After the window is shown, so a question has a window to sit over.
       SwingUtilities.invokeLater(startup::begin);
     }
-    SwingUtilities.invokeLater(
-        () -> proposals.begin(() -> operations.whenIdle(this::checkpointsOpened)));
+    SwingUtilities.invokeLater(() -> proposals.begin(this::checkpointsOpened));
   }
 
   private Runnable checkpointsOpenedForTest = () -> {};
@@ -2696,6 +2696,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// What the proposal controller asks of this window.
   private final class ProposalLinks implements ProposalController.Links {
+    @Override
+    public void afterFilePublication(Runnable ready) {
+      operations.whenIdle(ready);
+    }
+
     @Override
     public Registration outlineRunStop(Span span) {
       if (!view3d.isShowing()) dock.revealPreview();
@@ -4909,6 +4914,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request) {
+      requireRestoreComplete();
       var started = jobs.start(request);
       solves.cancelPending();
       return started;
@@ -4916,10 +4922,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public Jobs.OwnedJob startSurvey(ExtensionJobs jobs, Jobs.SurveyRequest request) {
+      requireRestoreComplete();
       var started = jobs.startSurvey(request);
       solves.cancelPending();
       clearSurveyStop();
       return started;
+    }
+
+    private void requireRestoreComplete() {
+      var waiting = proposals.restoreReason();
+      if (waiting != null) throw new ExtensionCalls.Refusal(waiting);
     }
 
     @Override

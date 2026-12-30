@@ -147,6 +147,9 @@ public final class ProposalController
 
   /// What the controller asks of its window.
   public interface Links extends SolvePresentation.Surface, ReviewReturn.Panes {
+    /// Waits for file operations, including reads, to publish their results to the editor.
+    void afterFilePublication(Runnable ready);
+
     /// Opens the place of a finding in the editor.
     void openFinding(Finding finding);
 
@@ -623,8 +626,9 @@ public final class ProposalController
     }
     if (isOpen() && pane.isShowing()) refreshSoon();
     else showIdleReview();
-    // The site's write reservation and any restored tab reloads finish after this publication.
-    editor.writes().whenIdle(this::finishedOpening);
+    // When another opener finished the journal, the tab refresh is a read. Its publication
+    // must precede both lifting the write barrier and starting the extension session.
+    links.afterFilePublication(this::finishedOpening);
   }
 
   private void finishedOpening() {
