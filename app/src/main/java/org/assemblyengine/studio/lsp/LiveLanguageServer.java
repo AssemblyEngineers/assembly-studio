@@ -34,6 +34,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -89,6 +90,9 @@ public final class LiveLanguageServer implements LanguageServer {
 
   /// The site's real path, the key of its processes in [#SITES].
   private final Path site;
+
+  private final @Nullable WorldLaunch worldLaunch;
+  private WorldInspection.@Nullable World activeWorld;
 
   /// The whole environment the process gets, or null to give it the one Studio has.
   private final @Nullable Map<String, String> environment;
@@ -302,6 +306,17 @@ public final class LiveLanguageServer implements LanguageServer {
       @Nullable LanguageContext inherited,
       EngineTimer timer,
       SavedDocumentWrites written) {
+    this(argv, cwd, environment, inherited, timer, written, null);
+  }
+
+  LiveLanguageServer(
+      List<String> argv,
+      Path cwd,
+      @Nullable Map<String, String> environment,
+      @Nullable LanguageContext inherited,
+      EngineTimer timer,
+      SavedDocumentWrites written,
+      WorldInspection.@Nullable World expected) {
     this(
         argv,
         cwd,
@@ -311,7 +326,8 @@ public final class LiveLanguageServer implements LanguageServer {
         ProcessBuilder::start,
         null,
         timer,
-        written);
+        written,
+        expected);
   }
 
   private LiveLanguageServer(
@@ -355,6 +371,20 @@ public final class LiveLanguageServer implements LanguageServer {
       @Nullable LaunchDeadline launchDeadline,
       EngineTimer timer,
       SavedDocumentWrites written) {
+    this(argv, cwd, environment, inherited, clock, starter, launchDeadline, timer, written, null);
+  }
+
+  private LiveLanguageServer(
+      List<String> argv,
+      Path cwd,
+      @Nullable Map<String, String> environment,
+      @Nullable LanguageContext inherited,
+      Clock clock,
+      ProcessStarter starter,
+      @Nullable LaunchDeadline launchDeadline,
+      EngineTimer timer,
+      SavedDocumentWrites written,
+      WorldInspection.@Nullable World expected) {
     this.timer = timer;
     this.written = written;
     this.starter = starter;
@@ -375,7 +405,8 @@ public final class LiveLanguageServer implements LanguageServer {
     if (argv.isEmpty()) throw new IllegalArgumentException("Empty command");
     this.argv = List.copyOf(argv);
     this.cwd = cwd.toAbsolutePath().normalize();
-    this.site = realPath(this.cwd);
+    this.worldLaunch = expected == null ? null : new WorldLaunch(this.cwd, expected);
+    this.site = expected == null ? realPath(this.cwd) : expected.format().root();
     this.decoder = new DiagnosticDecoder(site);
     this.siteWatch =
         new SiteWatch(
@@ -491,8 +522,13 @@ public final class LiveLanguageServer implements LanguageServer {
             && target.process() != null
             && !target.terminal()
             && !target.retiring()
+            && (worldLaunch == null || initialized)
         ? Optional.of(site)
         : Optional.empty();
+  }
+
+  synchronized Optional<WorldInspection.World> world() {
+    return initialized ? Optional.ofNullable(activeWorld) : Optional.empty();
   }
 
   @Override
@@ -515,6 +551,7 @@ public final class LiveLanguageServer implements LanguageServer {
     process = null;
     state = State.RELOADING;
     initialized = false;
+    activeWorld = null;
     var next = new ServeTransport(++generation, ids, timer, connectionOwner);
     transport = next;
     var earlier = SITES.enter(site, next);
@@ -599,6 +636,15 @@ public final class LiveLanguageServer implements LanguageServer {
   /// The engine's own reason for not starting, or null when `failure` isn't a refusal it explained.
   private @Nullable Refusal refusalIn(@Nullable Throwable failure) {
     var cause = failure instanceof CompletionException ? failure.getCause() : failure;
+    if (cause instanceof IOException problem
+        && !(problem instanceof ServeRefusal)
+        && (worldLaunch != null || problem instanceof NewerWorld.Refused)) {
+      var message = Objects.toString(problem.getMessage(), START_FAILURE);
+      boolean retry =
+          !(problem instanceof NewerWorld.Refused)
+              && (!(problem instanceof WorldLaunch.Closed closedWorld) || closedWorld.retry);
+      return new Refusal(message, problem.toString(), retry);
+    }
     if (!(cause instanceof ServeRefusal refusal)) return null;
     // A folder in the newer form stays one however often the engine starts.
     return refusal
@@ -652,6 +698,7 @@ public final class LiveLanguageServer implements LanguageServer {
     }
     Process spawned = null;
     try {
+      var world = worldLaunch == null ? null : worldLaunch.inspect(target, argv, environment);
       // Launch, initialize and watch the same site used for process succession. A caller's
       // alias may be redirected after the session chose its site.
       var builder = new ProcessBuilder(argv).directory(site.toFile());
@@ -661,6 +708,12 @@ public final class LiveLanguageServer implements LanguageServer {
       }
       // Before the process exists, so that a file saved while it reads the site counts as untold.
       var designs = SavedDocumentWrites.designs(site);
+      if (world == null) NewerWorld.requireOlderForm(site);
+      else world.checkCurrent();
+      if (target.closing()) {
+        target.ended().complete(null);
+        return;
+      }
       Process p = spawned = starter.start(builder);
       target.markLaunchReturned();
       registerChildProcess(p, target);
@@ -676,10 +729,11 @@ public final class LiveLanguageServer implements LanguageServer {
       }
       startTransportWorkers(p, target);
       target
-          .request("initialize", ServeHandshake.parameters(site), null, false)
+          .request("initialize", ServeHandshake.parameters(site, world), null, false)
           .whenComplete(
               onReader(
-                  target, (result, failure) -> completeInitialization(p, target, result, failure)));
+                  target,
+                  (result, failure) -> completeInitialization(p, target, world, result, failure)));
     } catch (IOException | RuntimeException e) {
       if (spawned == null) target.ended().complete(null);
       else if (target.process() == null) kill(spawned);
@@ -726,7 +780,11 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private void completeInitialization(
-      Process p, ServeTransport target, Object result, Throwable failure) {
+      Process p,
+      ServeTransport target,
+      WorldInspection.@Nullable World world,
+      Object result,
+      Throwable failure) {
     if (failure != null) {
       startupFailed(target, INITIALIZE_FAILURE, failure);
       return;
@@ -740,6 +798,7 @@ public final class LiveLanguageServer implements LanguageServer {
         target.started();
         namespaces = advertised;
         notifyMessage("initialized", Map.of());
+        activeWorld = world;
         initialized = true;
         restoreInputs();
         documents.openBuffers().forEach(this::sendOpen);
@@ -1644,10 +1703,21 @@ public final class LiveLanguageServer implements LanguageServer {
     if (!initialized || state == State.RELOADING)
       return CompletableFuture.failedFuture(
           new RequestFailure("The engine isn’t ready.", "Server not ready"));
-    // A job writes into the site, and the engine that was started before a conversion would still
-    // write the old files. Cancelling one is let through.
-    if (("ae/job/start".equals(method) || "ae/job/discard".equals(method)) && NewerWorld.at(site))
-      return CompletableFuture.failedFuture(new NewerWorld.Refused());
+    // Solve jobs use the Engine's own scratch directory. A legacy process must never write its
+    // old layout into a converted world, even when the folder changed after initialization.
+    if ("ae/job/start".equals(method) || "ae/job/discard".equals(method)) {
+      try {
+        if (worldLaunch == null) NewerWorld.requireOlderForm(site);
+        else {
+          var world = world();
+          if (world.isEmpty())
+            return CompletableFuture.failedFuture(new EngineRestartedException());
+          world.orElseThrow().checkCurrent();
+        }
+      } catch (IOException failure) {
+        return CompletableFuture.failedFuture(failure);
+      }
+    }
     var stopped = notices.worker();
     var result = target.request(method, params, null, background);
     if (stopped != null && (method.startsWith("ae/tool/") || method.startsWith("ae/job/"))) {

@@ -1410,7 +1410,7 @@ class LiveLanguageServerTest {
   }
 
   /// An engine that answers `initialize` with an error written for people and keeps running.
-  private LiveLanguageServer refusingServer(Path site) throws Exception {
+  private LiveLanguageServer refusingServer(boolean converted) throws Exception {
     Path script = dir.resolve("refusing.py");
     Files.writeString(
         script,
@@ -1429,18 +1429,23 @@ class LiveLanguageServerTest {
         while True:
           m=recv(); method=m.get('method'); i=m.get('id')
           if method=='initialize':
+            if sys.argv[1]=='true':
+              import os
+              os.mkdir('.ae-world')
             send({'jsonrpc':'2.0','id':i,'error':{'code':-32602,'message':'This folder cannot be served. Your files are unchanged.'}})
           elif method=='shutdown': send({'jsonrpc':'2.0','id':i,'result':None})
           elif method=='exit': sys.exit(0)
         """);
-    return servers.track(new LiveLanguageServer(List.of("python3", script.toString()), site));
+    return servers.track(
+        new LiveLanguageServer(
+            List.of("python3", script.toString(), Boolean.toString(converted)), dir));
   }
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void anEngineThatRefusesToStartSaysWhyWithoutAnExceptionName(boolean converted) throws Exception {
-    var site = converted ? ConvertedWorld.convert(dir.resolve("hall")) : dir;
-    try (var server = refusingServer(site)) {
+    // A folder already converted is refused before launch. Here it changes during initialize.
+    try (var server = refusingServer(converted)) {
       server.openDocument(Path.of("test.ae"), "one");
       await(() -> server.refusal().isPresent());
       var refusal = server.refusal().orElseThrow();

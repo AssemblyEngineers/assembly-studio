@@ -1,0 +1,61 @@
+package org.assemblyengine.studio.lsp;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.cli.WorldInspect;
+import org.assemblyengine.studio.contracts.NewerWorld;
+import org.jspecify.annotations.Nullable;
+
+/// A session is bound to its original selection. Every generation asks the same executable to
+/// inspect it afresh, including after an unexpected process exit.
+record WorldLaunch(Path selected, WorldInspection.World expected) {
+  WorldInspection.World inspect(
+      ServeTransport target, List<String> argv, @Nullable Map<String, String> environment)
+      throws IOException {
+    if (argv.size() != 2 || !"serve".equals(argv.get(1)) || !Path.of(argv.getFirst()).isAbsolute())
+      throw new Closed("Expected an absolute Engine executable followed by serve.", false);
+    var command = new WorldInspect();
+    target.inspecting(command);
+    try {
+      if (target.closing()) throw new IOException("The connection closed.");
+      var reply = command.read(Path.of(argv.getFirst()), selected, environment);
+      return switch (reply) {
+        case WorldInspection.World world -> verify(world);
+        case WorldInspection.Newer newer ->
+            throw new Closed(newer.path() + ": " + NewerWorld.SENTENCE, false);
+        case WorldInspection.Interrupted interrupted ->
+            throw new Closed(
+                interrupted.path()
+                    + ": "
+                    + interrupted.reason()
+                    + " Run "
+                    + interrupted.recovery()
+                    + ".",
+                true);
+        case WorldInspection.Invalid invalid ->
+            throw new Closed(invalid.path() + ": " + invalid.reason(), true);
+        case WorldInspection.Convertible site -> throw new Closed(site.reason(), false);
+      };
+    } finally {
+      target.inspecting(null);
+    }
+  }
+
+  private WorldInspection.World verify(WorldInspection.World world) throws IOException {
+    if (!expected.sameScope(world))
+      throw new Closed("The inspected world or assembly changed: " + selected, false);
+    return world;
+  }
+
+  static final class Closed extends IOException {
+    final boolean retry;
+
+    Closed(String message, boolean retry) {
+      super(message);
+      this.retry = retry;
+    }
+  }
+}

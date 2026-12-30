@@ -4,7 +4,9 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The `initialize` exchange with `ae serve`: what Studio asks for, and what it accepts back.
 ///
@@ -18,6 +20,10 @@ final class ServeHandshake {
 
   /// The `initialize` parameters for a process serving `site`.
   static Map<String, Object> parameters(Path site) {
+    return parameters(site, null);
+  }
+
+  static Map<String, Object> parameters(Path site, WorldInspection.@Nullable World world) {
     var init = new LinkedHashMap<String, Object>();
     init.put("processId", ProcessHandle.current().pid());
     init.put("rootUri", site.toUri().toString());
@@ -31,9 +37,14 @@ final class ServeHandshake {
             // Without this the service sends no ae/status after a compile.
             "experimental",
             Map.of("ae", Map.of("status", true))));
-    init.put(
-        "initializationOptions",
-        Map.of("ae", Map.of("serve", Map.of("compileLimit", COMPILE_LIMIT_SECONDS))));
+    var ae = new LinkedHashMap<String, Object>();
+    ae.put("serve", Map.of("compileLimit", COMPILE_LIMIT_SECONDS));
+    if (world != null) {
+      ae.put("worldFormat", 2);
+      ae.put("world", world.format().world());
+      ae.put("assembly", world.format().assembly());
+    }
+    init.put("initializationOptions", Map.of("ae", ae));
     return init;
   }
 

@@ -7,9 +7,11 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -325,7 +327,7 @@ public final class ProcessRunner {
    * limit, so what it has seen is a prefix of the captured stdout.
    */
   Result run(Invocation invocation, @Nullable Consumer<byte[]> stdoutTap) {
-    return run(invocation, stdoutTap, null, null);
+    return run(invocation, stdoutTap, null, null, null);
   }
 
   /// Sends a complete request and EOF while both output pipes drain. A command that exits before
@@ -336,14 +338,45 @@ public final class ProcessRunner {
 
   /// Only the read-only check for an inspected assembly can run on the new layout.
   Result runWithInput(Invocation invocation, byte[] input, @Nullable WorldFormat world) {
-    return run(invocation, null, Objects.requireNonNull(input), world);
+    return run(invocation, null, Objects.requireNonNull(input), world, null);
+  }
+
+  private record Inspection(@Nullable Map<String, String> environment) {}
+
+  /// Construct the entire argument list here so the read permission cannot carry over to another
+  /// invocation.
+  Result inspect(Path executable, Path root, @Nullable Map<String, String> environment) {
+    var invocation = new Invocation(executable, root, List.of("world", "inspect", "--json"));
+    return run(invocation, null, null, null, new Inspection(environment));
+  }
+
+  private static void verifyLayout(
+      Invocation invocation, @Nullable WorldFormat world, @Nullable Inspection inspection)
+      throws IOException {
+    var root = invocation.directory();
+    if (inspection != null) {
+      if (!NewerWorld.inspectionRoot(root).equals(Optional.of(root)))
+        throw new IOException("The world folder changed: " + root);
+      return;
+    }
+    if (world == null) {
+      NewerWorld.requireOlderForm(root);
+      return;
+    }
+    var arguments = invocation.arguments();
+    if (invocation.engine() == null
+        || arguments.size() < 2
+        || !arguments.subList(0, 2).equals(List.of("--json", "check-solve")))
+      throw new NewerWorld.Refused();
+    new SiteWriteLock(root, world).checkLayout();
   }
 
   private Result run(
       Invocation invocation,
       @Nullable Consumer<byte[]> stdoutTap,
       byte @Nullable [] input,
-      @Nullable WorldFormat world) {
+      @Nullable WorldFormat world,
+      @Nullable Inspection inspection) {
     if (!claimRun()) return new Cancelled(evidence(OptionalInt.empty()), Lifecycle.notLaunched());
     var engine = invocation.engine();
     IOException setupFailure;
@@ -352,16 +385,9 @@ public final class ProcessRunner {
       if (cancelled) return new Cancelled(evidence(OptionalInt.empty()), Lifecycle.notLaunched());
       // A command run in a converted world could write the old files back.
       try {
-        if (world == null) NewerWorld.requireOlderForm(invocation.directory());
-        else {
-          var arguments = invocation.arguments();
-          if (invocation.engine() == null
-              || arguments.size() < 2
-              || !arguments.subList(0, 2).equals(List.of("--json", "check-solve")))
-            throw new NewerWorld.Refused();
-          new SiteWriteLock(invocation.directory(), world).checkLayout();
-        }
-        startProcess(invocation, engine);
+        verifyLayout(invocation, world, inspection);
+        var environment = engine == null ? null : engine.environment();
+        startProcess(invocation, inspection == null ? environment : inspection.environment());
       } catch (IOException e) {
         return new StartupFailure(e, Lifecycle.notLaunched());
       }
@@ -423,14 +449,15 @@ public final class ProcessRunner {
     return !cancelled;
   }
 
-  private void startProcess(Invocation invocation, @Nullable Engine engine) throws IOException {
+  private void startProcess(Invocation invocation, @Nullable Map<String, String> environment)
+      throws IOException {
     var command = new ArrayList<String>();
     command.add(invocation.executable().toString());
     command.addAll(invocation.arguments());
     var builder = new ProcessBuilder(command).directory(invocation.directory().toFile());
-    if (engine != null) {
+    if (environment != null) {
       builder.environment().clear();
-      builder.environment().putAll(engine.environment());
+      builder.environment().putAll(environment);
     }
     process = launcher.start(builder);
     tracking =

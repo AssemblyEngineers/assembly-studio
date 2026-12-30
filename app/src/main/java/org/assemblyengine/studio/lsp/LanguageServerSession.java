@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.jspecify.annotations.Nullable;
 
 /// A stable service handle that can connect or disconnect a live server.
@@ -91,6 +92,24 @@ public final class LanguageServerSession implements LanguageServer {
   /// As above, giving the process exactly `environment` as its environment, or Studio's own when it
   /// is null.
   public void connect(List<String> argv, Path cwd, @Nullable Map<String, String> environment) {
+    connect(argv, cwd, environment, null);
+  }
+
+  /// Open the inspected assembly, rechecking the selection before every launch. Documents are
+  /// relative to the world root, even if the user selected its assembly folder.
+  public void connectWorld(
+      List<String> argv,
+      Path selected,
+      @Nullable Map<String, String> environment,
+      WorldInspection.World expected) {
+    connect(argv, selected, environment, Objects.requireNonNull(expected));
+  }
+
+  private void connect(
+      List<String> argv,
+      Path cwd,
+      @Nullable Map<String, String> environment,
+      WorldInspection.@Nullable World expected) {
     synchronized (this) {
       if (closed) throw new IllegalStateException("Session closed");
       var old = delegate;
@@ -100,7 +119,8 @@ public final class LanguageServerSession implements LanguageServer {
       retainAndClose(old);
       var selected = List.copyOf(argv);
       var next =
-          new LiveLanguageServer(selected, cwd, environment, retained, timers.get(), written);
+          new LiveLanguageServer(
+              selected, cwd, environment, retained, timers.get(), written, expected);
       documents.forEach(next::openDocument);
       unsubscribe.run();
       replaceConnection(next, selected);
@@ -193,6 +213,11 @@ public final class LanguageServerSession implements LanguageServer {
   /// The most recently selected command, or an empty list before connection.
   public List<String> command() {
     return command;
+  }
+
+  /// The current generation's inspection, available only after initialize succeeded.
+  public Optional<WorldInspection.World> world() {
+    return delegate instanceof LiveLanguageServer live ? live.world() : Optional.empty();
   }
 
   /// Whether a live service is connected.

@@ -22,7 +22,24 @@ public final class WorldInspection {
   public sealed interface Result permits World, Convertible, Interrupted, Invalid, Newer {}
 
   public record World(WorldFormat format, Assembly assembly, @Nullable Pending pending)
-      implements Result {}
+      implements Result {
+    /// Settlement can change between launches. The declaration and assembly must still describe the
+    /// same scope before Studio reopens any documents.
+    public boolean sameScope(World other) {
+      return format.sameScope(other.format) && assembly.equals(other.assembly);
+    }
+
+    public void checkCurrent() throws IOException {
+      var root = format.root();
+      if (!format.assembly().equals(assembly.name()))
+        throw new IOException("Assembly identity mismatch: " + root);
+      requireHeader(root, Path.of("world.ae"));
+      requireHeader(root, Path.of(assembly.name(), "assembly.ae"));
+      if (!Files.notExists(root.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS))
+        throw new IOException("Competing site header: " + root.resolve(SiteFile.NAME));
+      format.checkCurrent();
+    }
+  }
 
   public record Assembly(String name, String dimension, Point min, Point max) {}
 
@@ -122,12 +139,10 @@ public final class WorldInspection {
     Pending pending = pending(fields, path);
     if (!selected.equals(root) && !selected.equals(root.resolve(assembly.name())))
       throw new IOException("The selected folder is not the inspected assembly: " + selected);
-    if (!Files.notExists(root.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS))
-      throw new IOException("Competing site header: " + root.resolve(SiteFile.NAME));
-    requireHeader(root, Path.of("world.ae"));
-    requireHeader(root, Path.of(assembly.name(), "assembly.ae"));
     var format = WorldFormat.read(root, name(fields.get("world")), assembly.name());
-    return new World(format, assembly, pending);
+    var world = new World(format, assembly, pending);
+    world.checkCurrent();
+    return world;
   }
 
   private static void requireHeader(Path root, Path path) throws IOException {

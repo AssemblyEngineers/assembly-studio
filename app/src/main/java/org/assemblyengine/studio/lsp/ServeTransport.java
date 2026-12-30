@@ -14,6 +14,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
@@ -102,6 +103,7 @@ final class ServeTransport implements SiteSuccession.Member {
   // Completes once the process and its descendants have ended, or at once if none started.
   private final CompletableFuture<Void> ended = new CompletableFuture<>();
   private volatile @Nullable Process process;
+  private volatile @Nullable WorldInspect inspection;
   private volatile boolean retiring;
   private volatile boolean terminal;
   private volatile boolean launchReturned;
@@ -149,6 +151,10 @@ final class ServeTransport implements SiteSuccession.Member {
   /// Whether the connection has ended and takes nothing.
   boolean terminal() {
     return terminal;
+  }
+
+  void inspecting(@Nullable WorldInspect command) {
+    inspection = command;
   }
 
   CompletableFuture<Void> exitWritten() {
@@ -243,6 +249,8 @@ final class ServeTransport implements SiteSuccession.Member {
   /// `ending`.
   void finish(ConnectionEnding ending) {
     terminal = true;
+    var command = inspection;
+    if (command != null) Thread.ofVirtual().start(command::cancel);
     cancelDeadline.run();
     startup.close();
     outbox.removeIf(out -> true);
