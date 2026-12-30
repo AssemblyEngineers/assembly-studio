@@ -311,7 +311,7 @@ public final class EditorComparison {
     return display != Authoring.INSTANCE;
   }
 
-  boolean hasFocus(Component focus) {
+  boolean hasFocus(@Nullable Component focus) {
     return comparing() && inside(focus, card);
   }
 

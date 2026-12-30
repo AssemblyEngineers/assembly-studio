@@ -140,7 +140,7 @@ public final class Findings {
 
   /// A position supplied by an event, after syntactic path and coordinate validation. The editor
   /// must still check containment, symlinks and bounds against the current document.
-  public record SourceLocation(Path path, int line, int column) {
+  public record SourceLocation(@Nullable Path path, int line, int column) {
     private static @Nullable SourceLocation from(@Nullable EngineFinding finding) {
       if (finding == null) return null;
       Long line = finding.line();

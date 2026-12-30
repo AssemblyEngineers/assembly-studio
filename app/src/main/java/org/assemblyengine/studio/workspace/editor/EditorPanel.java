@@ -284,7 +284,7 @@ public final class EditorPanel extends ToolWindow
     return comparison.reviewAfterLine(path);
   }
 
-  public boolean comparisonHasFocus(Component focus) {
+  public boolean comparisonHasFocus(@Nullable Component focus) {
     return comparison.hasFocus(focus);
   }
 

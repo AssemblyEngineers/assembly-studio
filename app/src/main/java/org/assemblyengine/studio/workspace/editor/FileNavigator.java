@@ -8,6 +8,7 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.QuickPicker;
+import org.jspecify.annotations.Nullable;
 
 /// Searches the current site's known text files without probing the filesystem.
 ///
@@ -23,13 +24,16 @@ public final class FileNavigator {
 
   /// The picker over a site's text files, not yet in a window.
   public static QuickPicker<Path> createPicker(
-      List<Path> files, Consumer<Path> open, ActionContext actions) {
+      List<Path> files, Consumer<Path> open, @Nullable ActionContext actions) {
     return createPicker(files, open, actions, RECENTS);
   }
 
   /// The same picker ranking against a given set of recently opened files.
   public static QuickPicker<Path> createPicker(
-      List<Path> files, Consumer<Path> open, ActionContext actions, QuickPicker.Recents recents) {
+      List<Path> files,
+      Consumer<Path> open,
+      @Nullable ActionContext actions,
+      QuickPicker.Recents recents) {
     var picker =
         new QuickPicker<Path>(
             "fileNavigator",

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /// Freezes the buffer revisions covered by a save or restore decision. A reopened tab or a
 /// replacement document needs its own approval even when its path and text match.
@@ -43,7 +44,7 @@ public final class TabRevisions {
     return revisions.containsKey(tab);
   }
 
-  public boolean includes(Tab tab) {
+  public boolean includes(@Nullable Tab tab) {
     if (tab == null) return false;
     var revision = revisions.get(tab);
     return revision != null && revision.matches(tab.buffer) && revision.strokes() == strokes(tab);
