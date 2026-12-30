@@ -547,7 +547,8 @@ public final class ElementRename {
       throw new Refusal(
           "Studio couldn’t finish the rename or restore "
               + unrestored
-              + ". Check those files before trying again.",
+              + ". Check those files before trying again."
+              + (NewerWorld.stopped(failed) ? " " + NewerWorld.ADVICE : ""),
           failed);
   }
 

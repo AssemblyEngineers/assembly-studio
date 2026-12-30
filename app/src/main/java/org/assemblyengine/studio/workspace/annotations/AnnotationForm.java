@@ -243,9 +243,7 @@ final class AnnotationForm {
         Ui.column(
             StudioTheme.px("space-4"),
             Prose.small(
-                NewerWorld.saidIn(failure.toString())
-                    ? NewerWorld.SENTENCE
-                    : "Studio couldn’t save the annotation.",
+                NewerWorld.words(failure, "Studio couldn’t save the annotation.", null).line(),
                 "danger-text"),
             ProblemDetails.disclosure("annotationSaveDetails", failure.toString())));
     failureDetails.setVisible(true);

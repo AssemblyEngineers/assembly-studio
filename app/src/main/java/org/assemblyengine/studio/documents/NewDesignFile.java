@@ -13,6 +13,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.jspecify.annotations.Nullable;
 
@@ -235,7 +236,10 @@ public final class NewDesignFile {
     /// Removes the file and the folders made for it. The file is removed only while it is still
     /// empty, and a folder only while nothing else is in it.
     public void remove() {
-      if (added.isEmpty() || NewerWorld.holds(added.getFirst())) return;
+      if (added.isEmpty()) return;
+      var root = added.getFirst();
+      for (var i = 0; i < file.getNameCount(); i++) root = Objects.requireNonNull(root.getParent());
+      if (NewerWorld.at(root)) return;
       if (!removeEmptyFile(added.getFirst())) return;
       for (var folder : added.subList(1, added.size())) {
         try {

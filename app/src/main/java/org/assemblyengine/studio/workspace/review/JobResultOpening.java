@@ -190,11 +190,11 @@ final class JobResultOpening {
     var shortId = query.id().substring(0, SolveResults.SHORT_JOB);
     var unsupported = SolverAcceptance.unsupportedMessage(problem);
     if (unsupported.isPresent()) {
-      steps.problem(unsupported.get(), problem.toString(), null, null, null);
+      steps.problem(unsupported.get(), problem, null, null, null);
     } else if (problem instanceof ServeError.Unknown) {
       steps.problem(
           "The engine doesn’t have a result for job " + shortId + ".",
-          problem.toString(),
+          problem,
           "Review job result…",
           ProposalController.PREVIEW_JOB,
           this::choose);
@@ -202,14 +202,14 @@ final class JobResultOpening {
       var origin = query.origin();
       steps.problem(
           "Studio couldn’t open this " + origin.kind() + " result. " + origin.again(),
-          problem.toString(),
+          problem,
           null,
           null,
           null);
     } else {
       steps.problem(
           "Studio couldn’t open the result for job " + shortId + ".",
-          problem.toString(),
+          problem,
           "Review job result…",
           ProposalController.PREVIEW_JOB,
           this::choose);
@@ -261,8 +261,7 @@ final class JobResultOpening {
     String outcome = "Solved. Same result as before.";
     if (failure == null) status.message(outcome);
     else
-      steps.problem(
-          outcome + " The engine couldn’t discard the job.", failure.toString(), null, null, null);
+      steps.problem(outcome + " The engine couldn’t discard the job.", failure, null, null, null);
   }
 
   private Optional<String> ask(String suggested) {
@@ -304,7 +303,7 @@ final class JobResultOpening {
             tabs.endDecision();
             steps.problem(
                 "The engine couldn’t discard this job. Try Reject again.",
-                failure.toString(),
+                failure,
                 null,
                 null,
                 null);

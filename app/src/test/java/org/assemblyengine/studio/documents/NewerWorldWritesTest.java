@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.documents;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -92,6 +94,62 @@ final class NewerWorldWritesTest {
 
     assertEquals(before, TreeSnapshot.of(site));
     assertEquals(SITE, open.get(Path.of("site.ae")).text(), "an open tab is not edited either");
+  }
+
+  @Test
+  void anEditOfSeveralFilesConvertedPartwayNamesWhatIsLeftChanged() throws IOException {
+    Files.writeString(site.resolve("walls.ae"), DESIGN);
+    var roads = step("roads.ae", () -> {});
+    var walls = step("walls.ae", () -> ConvertedWorld.convert(site));
+
+    var refused = EditTransaction.run(List.of(roads, walls), true).refusal().orElseThrow();
+
+    assertEquals("road b {\n}\n", Files.readString(site.resolve("roads.ae")));
+    var said = NewerWorld.words(refused.message(), null);
+    assertEquals(
+        "Studio couldn’t apply the edit to walls.ae. Studio couldn’t restore roads.ae."
+            + " Check those files before trying again. "
+            + NewerWorld.ADVICE,
+        said.headline());
+    assertNull(said.reason());
+    assertFalse(said.again());
+  }
+
+  @Test
+  void anAbandonedFileIsStillTakenBackWhateverItIsCalled() throws IOException {
+    var made = NewDesignFile.create(site, Path.of("extra/assembly.ae"), "");
+
+    made.remove();
+
+    assertFalse(Files.exists(site.resolve("extra")));
+  }
+
+  private interface First {
+    void run() throws IOException;
+  }
+
+  /// A step that changes `name` from [#DESIGN], after doing `first`. Its change is not put back in
+  /// a converted world, as the real writes' are not.
+  private EditTransaction.Write step(String name, First first) {
+    return new EditTransaction.Write() {
+      private final LocalDocumentWrite write = new LocalDocumentWrite(site, Path.of(name));
+
+      @Override
+      public void apply(EditTransaction.DiskWrites diskWrites) throws IOException {
+        first.run();
+        write.write(DESIGN, "road b {\n}\n", diskWrites);
+      }
+
+      @Override
+      public void revert(EditTransaction.DiskWrites diskWrites) throws IOException {
+        write.write("road b {\n}\n", DESIGN, diskWrites);
+      }
+
+      @Override
+      public String name() {
+        return name;
+      }
+    };
   }
 
   @Test

@@ -13,10 +13,12 @@ import javax.swing.JMenuItem;
 import javax.swing.SwingUtilities;
 import javax.swing.text.Document;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.editor.AeEditor.HoverRequest;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// Event-thread language interactions. A reply belongs to its captured source through presentation,
 /// including the time spent choosing a location or reading a destination from disk.
@@ -59,7 +61,13 @@ final class EditorLanguageActions {
     }
   }
 
-  record Problem(String actionId, String title, String headline, String details, Runnable retry) {}
+  record Problem(
+      String actionId,
+      String title,
+      String headline,
+      @Nullable String reason,
+      String details,
+      @Nullable Runnable retry) {}
 
   enum PositionalAction {
     DEFINITION("go.definition", "textDocument/definition"),
@@ -288,7 +296,15 @@ final class EditorLanguageActions {
   private void reportRequestProblem(
       String actionId, String headline, Throwable failure, Runnable retry) {
     var title = Actions.get(actionId).name().replace("…", "");
-    view.showProblem(new Problem(actionId, title, headline, failure.toString(), retry));
+    var said = NewerWorld.words(failure, headline, null);
+    view.showProblem(
+        new Problem(
+            actionId,
+            title,
+            said.headline(),
+            said.reason(),
+            failure.toString(),
+            said.again() ? retry : null));
   }
 
   void complete() {
@@ -380,7 +396,12 @@ final class EditorLanguageActions {
         };
     view.showProblem(
         new Problem(
-            action.id, action.title(), location.label() + " is no longer available.", null, retry));
+            action.id,
+            action.title(),
+            location.label() + " is no longer available.",
+            null,
+            null,
+            retry));
   }
 
   Menu menu(AeEditor editor, int offset, Point point) {

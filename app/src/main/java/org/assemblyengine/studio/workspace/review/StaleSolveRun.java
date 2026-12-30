@@ -92,7 +92,7 @@ final class StaleSolveRun {
           steps.problem(
               SolverAcceptance.unsupportedMessage(problem)
                   .orElse("Studio couldn’t open these solves. No files changed. Solve again."),
-              problem.toString(),
+              problem,
               null,
               null,
               null);

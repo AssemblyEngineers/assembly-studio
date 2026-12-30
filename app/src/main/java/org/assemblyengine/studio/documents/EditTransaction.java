@@ -52,16 +52,18 @@ final class EditTransaction {
         done.add(step);
       } catch (IOException | RuntimeException e) {
         var stuck = new ArrayList<String>();
+        var converted = NewerWorld.stopped(e);
         for (int i = done.size() - 1; i >= 0; i--) {
           try {
             if (forward) done.get(i).revert(diskWrites);
             else done.get(i).apply(diskWrites);
           } catch (IOException | RuntimeException again) {
+            converted |= NewerWorld.stopped(again);
             stuck.add(done.get(i).name());
           }
         }
-        // The refusal of a converted world says it all, when there was nothing to put back.
-        if (e instanceof NewerWorld.Refused && done.isEmpty())
+        // The refusal of a converted world says it all, when nothing had been written.
+        if (e instanceof NewerWorld.Refused && done.isEmpty() && diskWrites.paths().isEmpty())
           return new Result(Optional.of(new Refused(NewerWorld.SENTENCE, e.toString())), List.of());
         var message =
             (forward ? "Studio couldn’t apply the edit to " : "Studio couldn’t undo the edit to ")
@@ -77,6 +79,7 @@ final class EditTransaction {
               done.isEmpty()
                   ? " Nothing was changed."
                   : " Studio restored the files it had changed.";
+        if (converted) message += " " + NewerWorld.ADVICE;
         return new Result(Optional.of(new Refused(message, e.toString())), List.of());
       }
     }

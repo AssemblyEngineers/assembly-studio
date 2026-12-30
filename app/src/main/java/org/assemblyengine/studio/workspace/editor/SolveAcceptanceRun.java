@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
@@ -97,9 +98,12 @@ final class SolveAcceptanceRun {
   }
 
   static WorkspaceEditApplier.Refused refusal(List<SolverOffer.Request> requests, Exception e) {
-    String reason = SolverAcceptance.refusalMessage(e);
     var details = new StringWriter();
     e.printStackTrace(new PrintWriter(details));
+    // A conversion that left every file alone is the whole answer.
+    if (NewerWorld.stopped(e) && !SolverAcceptance.mayHaveChanged(e))
+      return new WorkspaceEditApplier.Refused(NewerWorld.SENTENCE, details.toString());
+    String reason = SolverAcceptance.refusalMessage(e);
     boolean set = requests.size() > 1;
     String headline = set ? setHeadline(e) : singleHeadline(requests.getFirst());
     // A set's refusal always says whether files changed, and so does one with no reason to give.

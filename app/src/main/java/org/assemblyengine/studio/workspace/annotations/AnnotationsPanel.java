@@ -1031,15 +1031,16 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     var title = Actions.get(id).name();
     change(title, outcome, operation)
         .whenComplete((saved, failure) -> {
-          if (!closed && failure != null)
-            ProblemDetails.show(
-                this,
-                title,
-                "Studio couldn’t save the annotation change.",
-                null,
-                failure.toString(),
-                id,
-                () -> perform(id, outcome, operation));
+          if (closed || failure == null) return;
+          var said = NewerWorld.words(failure, "Studio couldn’t save the annotation change.", null);
+          ProblemDetails.show(
+              this,
+              title,
+              said.headline(),
+              said.reason(),
+              failure.toString(),
+              id,
+              said.again() ? () -> perform(id, outcome, operation) : null);
         });
   }
 

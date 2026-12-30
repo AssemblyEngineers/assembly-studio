@@ -23,6 +23,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.ConvertedWorld;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.junit.jupiter.api.BeforeEach;
@@ -840,6 +842,34 @@ class SolverAcceptanceDesignTest {
 
     proposal = Proposal.open(temp.resolve("checkpoints"), site);
     assertEquals(before, snapshot());
+  }
+
+  // Plant: the sentence of a converted world alone would deny that any file had changed.
+  @Test
+  void aSolveStoppedByAConversionSaysWhichFilesAreStillChanged() throws Exception {
+    var refusal =
+        assertThrows(
+            SolverAcceptance.Refusal.class,
+            () ->
+                new SolverAcceptance(site)
+                    .accept(
+                        solve(),
+                        host,
+                        step -> {
+                          if (step.equals("data/solved/trunk.shape")) ConvertedWorld.convert(site);
+                        }));
+
+    assertTrue(SolverAcceptance.mayHaveChanged(refusal));
+    var said = SolverAcceptance.refusalMessage(refusal);
+    assertTrue(
+        said.startsWith("Studio couldn’t put every file back. These are still changed: "), said);
+    assertTrue(said.contains("data/solved/trunk.answer"), said);
+    assertTrue(said.endsWith(". " + NewerWorld.ADVICE), said);
+    assertFalse(said.contains("Your files are unchanged"), said);
+    assertFalse(said.contains("Check their permissions"), said);
+    var words = NewerWorld.words(said, null);
+    assertEquals(said, words.headline());
+    assertFalse(words.again());
   }
 
   // Plant: checking the second offer against the file on disk refuses a set the engine built.

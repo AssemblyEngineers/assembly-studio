@@ -9,6 +9,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.checkpoint.RestoreInterrupted;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.workspace.editor.EditorFileOperations.DiskRead;
 import org.assemblyengine.studio.workspace.editor.EditorFileOperations.OpenDocument;
@@ -44,6 +45,9 @@ final class CheckpointReplayRun {
           failure.getMessage() == null
               ? "This acceptance could not be replayed."
               : failure.getMessage();
+      // A converted world's refusal says the files are unchanged, which these are not.
+      if (failure instanceof RestoreInterrupted stopped && NewerWorld.stopped(stopped))
+        problem = RestoreSummary.stopped(stopped);
       return new Replay(completed, problem, pending);
     }
   }

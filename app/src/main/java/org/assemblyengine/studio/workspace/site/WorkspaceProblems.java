@@ -26,12 +26,15 @@ public final class WorkspaceProblems {
   }
 
   public void report(String key, String title, String headline, Throwable failure, Runnable retry) {
+    var said = NewerWorld.words(failure, headline, null);
     status.problem(
         key,
-        headline,
+        said.line(),
         "status.details",
         "Details",
-        () -> details(title, headline, failureText(failure), "status.retry", "Retry", retry));
+        () ->
+            reportDialog(said, null, failureText(failure), "status.retry", "Retry", retry)
+                .showModal(owner, title));
   }
 
   /// Retires the problem reported under `key`, once what failed has worked or been replaced.
@@ -52,22 +55,23 @@ public final class WorkspaceProblems {
       String actionId,
       String actionLabel,
       Runnable action) {
-    reportDialog(headline, null, details, actionId, actionLabel, action).showModal(owner, title);
+    reportDialog(NewerWorld.words(headline, null), null, details, actionId, actionLabel, action)
+        .showModal(owner, title);
   }
 
+  /// @param said what the dialog says, from [NewerWorld#words] while the failure is still at hand
   public DialogScaffold reportDialog(
-      String headline,
+      NewerWorld.Words said,
       JComponent context,
       String details,
       String actionId,
       String actionLabel,
       Runnable action) {
     var dialog = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
-    // A converted world refuses every write alike: the refusal is the message, with no retry.
-    var converted = NewerWorld.saidIn(details);
-    var next = converted ? null : action;
-    if (converted) dialog.heading(NewerWorld.TITLE).intro(NewerWorld.TEXT);
-    else dialog.heading(headline);
+    // A converted world refuses every write alike, so a retry is not offered.
+    var next = said.again() ? action : null;
+    dialog.heading(said.headline());
+    if (said.reason() != null) dialog.intro(said.reason());
     return withDetails(
         dialog,
         context,

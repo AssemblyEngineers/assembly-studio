@@ -200,15 +200,28 @@ final class ReviewSteps implements AutoCloseable {
 
   /// Says on the status bar that a Review action could not finish.
   void failed(Throwable failure) {
-    problem("Studio couldn’t finish this Review action.", failure.toString(), null, null, null);
+    problem("Studio couldn’t finish this Review action.", failure, null, null, null);
   }
 
   void problem(String headline, String detail, String label, String actionId, Runnable action) {
     problem(headline, null, detail, label, actionId, action);
   }
 
-  /// Shows a problem in the status bar whose Details open a dialog, with one next action when
-  /// `action` is given.
+  void problem(String headline, Throwable failure, String label, String actionId, Runnable action) {
+    problem(headline, null, failure, label, actionId, action);
+  }
+
+  void problem(
+      String headline,
+      String guidance,
+      Throwable failure,
+      String label,
+      String actionId,
+      Runnable action) {
+    var said = NewerWorld.words(failure, headline, guidance);
+    problem(said, failure.toString(), label, actionId, action);
+  }
+
   void problem(
       String headline,
       String guidance,
@@ -216,26 +229,29 @@ final class ReviewSteps implements AutoCloseable {
       String label,
       String actionId,
       Runnable action) {
+    problem(NewerWorld.words(headline, guidance), detail, label, actionId, action);
+  }
+
+  /// Shows a problem in the status bar whose Details open a dialog, with one next action when
+  /// `action` is given and trying again can help.
+  void problem(
+      NewerWorld.Words said, String detail, String label, String actionId, Runnable action) {
     status.message(null);
     // What cannot be read and what to do about it belong in the message, not only under Details.
-    var said = UnreadableFiles.says(detail) && !headline.contains(detail) ? detail : guidance;
-    // A converted world refuses every write alike: the refusal is the message, with no next step.
-    var converted = NewerWorld.saidIn(detail);
-    var heading = converted ? NewerWorld.TITLE : headline;
-    var intro = converted ? NewerWorld.TEXT : guidance;
-    var step = converted ? null : action;
-    var line = said == null ? headline : headline + " " + said;
+    var unreadable =
+        said.again() && UnreadableFiles.says(detail) && !said.headline().contains(detail);
+    var step = said.again() ? action : null;
     status.problem(
         PROBLEM,
-        converted ? NewerWorld.SENTENCE : line,
+        unreadable ? said.headline() + " " + detail : said.line(),
         "status.details",
         "Details",
         () -> {
           if (GraphicsEnvironment.isHeadless()) return;
           var dialog =
               new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
-          dialog.heading(heading);
-          if (intro != null) dialog.intro(intro);
+          dialog.heading(said.headline());
+          if (said.reason() != null) dialog.intro(said.reason());
           dialog.body(ProblemDetails.disclosure("reviewProblemDetails", detail));
           if (step != null) {
             var next = dialog.primary(label);

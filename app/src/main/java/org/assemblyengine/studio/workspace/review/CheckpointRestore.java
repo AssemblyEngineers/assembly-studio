@@ -153,7 +153,7 @@ final class CheckpointRestore {
       steps.problem(
           "Studio couldn’t save a local backup. No site files changed.",
           "Check disk space and write access to the backup folder, then try again.",
-          backup.getCause().toString(),
+          backup.getCause(),
           null,
           null,
           null);
@@ -162,20 +162,11 @@ final class CheckpointRestore {
     // A refusal is in words for the builder, so it shows without opening Details.
     if (failure instanceof CheckpointStore.Refused) {
       steps.problem(
-          "Studio couldn’t restore these files.",
-          failure.getMessage(),
-          failure.toString(),
-          null,
-          null,
-          null);
+          "Studio couldn’t restore these files.", failure.getMessage(), failure, null, null, null);
       return;
     }
     steps.problem(
-        "Studio couldn’t restore these files. Review them again.",
-        failure.toString(),
-        null,
-        null,
-        null);
+        "Studio couldn’t restore these files. Review them again.", failure, null, null, null);
   }
 
   /// The restore ended, so Review's commands and waiting work can follow.

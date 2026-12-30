@@ -23,6 +23,8 @@ import org.jspecify.annotations.Nullable;
 /// outside save made after the check that planned the restore stops it as a [RestoreConflict]
 /// instead of being overwritten. Any other failure after a change is a [RestoreInterrupted].
 ///
+/// Another program can convert the folder while this runs, so each step asks [NewerWorld] again.
+///
 /// Not locked: the store calls it only under its own lock, after the plan has been checked and the
 /// restore recorded.
 final class SiteRestore {
@@ -55,7 +57,7 @@ final class SiteRestore {
   Restoration apply(
       Checkpoint from, Restoration plan, Map<String, String> approved, long backup, boolean resumed)
       throws IOException {
-    NewerWorld.requireOlderForm(site);
+    unconverted();
     var written = new ArrayList<String>();
     var deleted = new ArrayList<String>();
     var created = new ArrayList<String>();
@@ -63,6 +65,7 @@ final class SiteRestore {
     var folders = new LinkedHashSet<Path>();
     try {
       for (var path : plan.createFolders()) {
+        unconverted();
         checkFolderTarget(path);
         Files.createDirectories(site.resolve(path));
         respellFolders(path + "/", folders);
@@ -81,6 +84,7 @@ final class SiteRestore {
           deleted.add(path);
       }
       for (var path : plan.removeFolders()) {
+        unconverted();
         if (checkFolderTarget(path)) removeFolder(path);
         removed.add(path);
       }
@@ -94,7 +98,7 @@ final class SiteRestore {
       if (completed.empty()) throw failure;
       throw new RestoreInterrupted(from, completed, backup, failure);
     }
-    removeTemporaries(from, folders);
+    if (!NewerWorld.at(site)) removeTemporaries(from, folders);
     return new Restoration(written, deleted, created, removed);
   }
 
@@ -143,9 +147,20 @@ final class SiteRestore {
       var found = otherSpelling(wanted);
       if (found.isEmpty()) continue;
       var target = site.resolve(wanted);
+      unconverted();
       writes.rename(site.resolve(found.get()), target);
       folders.add(target.getParent());
     }
+  }
+
+  private void unconverted() throws NewerWorld.Refused {
+    NewerWorld.requireOlderForm(site);
+  }
+
+  /// [#requireApproved] at the moment of a write or delete, with the folder's form asked again.
+  private void requireUnconverted(String path, @Nullable String approved) throws IOException {
+    unconverted();
+    requireApproved(path, approved);
   }
 
   /// Checks that the file at `path` is still the `approved` version and can be written.
@@ -179,6 +194,7 @@ final class SiteRestore {
   private boolean put(
       Checkpoint from, String path, @Nullable String approved, boolean resumed, Set<Path> folders)
       throws IOException {
+    unconverted();
     if (resumed
         && from.digests().getOrDefault(path, CheckpointStore.MISSING_FILE).equals(approved)) {
       requireApproved(path, approved);
@@ -199,6 +215,7 @@ final class SiteRestore {
       // It appeared after the approval. It is replaced only when nothing in it would be lost.
       if (!SiteFiles.digest(site, Path.of(other.get())).equals(from.digests().get(path)))
         throw new TargetChanged(other.get(), null);
+      unconverted();
       writes.rename(site.resolve(other.get()), site.resolve(path));
       return true;
     }
@@ -208,7 +225,7 @@ final class SiteRestore {
     writes.put(
         SiteFiles.required(folder, folder.relativize(copy)),
         site.resolve(path),
-        () -> requireApproved(path, approved));
+        () -> requireUnconverted(path, approved));
     return true;
   }
 
@@ -229,11 +246,12 @@ final class SiteRestore {
 
   private boolean delete(Checkpoint from, String path, @Nullable String approved, boolean resumed)
       throws IOException {
+    unconverted();
     var target = site.resolve(path);
     boolean mutate = !resumed || !CheckpointStore.MISSING_FILE.equals(approved);
     // With nothing approved there is nothing to remove, and the name may now find another file.
     if (CheckpointStore.MISSING_FILE.equals(approved)) requireApproved(path, approved);
-    else writes.delete(target, () -> requireApproved(path, approved));
+    else writes.delete(target, () -> requireUnconverted(path, approved));
     var store = SiteFiles.coveringStore(from.storePaths(), path);
     var parent = Objects.requireNonNull(target.getParent());
     if (!SiteFiles.solveDirectory(SiteFiles.relative(site, parent)))

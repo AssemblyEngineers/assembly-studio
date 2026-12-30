@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletionException;
 import org.assemblyengine.studio.ConvertedWorld;
 import org.assemblyengine.studio.TreeSnapshot;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
@@ -30,9 +31,6 @@ final class NewerWorldTest {
         "This world needs a newer Studio. It was made with a newer version of Assembly."
             + " Update Studio to open it. Your files are unchanged.",
         refused.getMessage());
-    assertTrue(NewerWorld.saidIn(refused.toString()));
-    assertFalse(NewerWorld.saidIn("java.io.IOException: disk full"));
-    assertFalse(NewerWorld.saidIn(null));
   }
 
   @Test
@@ -62,20 +60,89 @@ final class NewerWorldTest {
     assertFalse(NewerWorld.at(directory.resolve("gone")));
   }
 
+  // Plant: a search that goes on above the site refuses a site for what an ancestor holds.
+  @Test
+  void aSiteInTodaysFormEndsTheSearchForAWorldAboveAFile() throws Exception {
+    var world = ConvertedWorld.convert(directory.resolve("hall"));
+    var site = Files.createDirectory(world.resolve("old"));
+    Files.writeString(site.resolve("site.ae"), "site old {\n}\n");
+    var design = Files.createDirectory(site.resolve("extra"));
+    Files.writeString(
+        design.resolve("assembly.ae"), "a design file that happens to have this name");
+
+    assertFalse(NewerWorld.holds(site.resolve("servers.json")), "below a folder with world.ae");
+    assertFalse(NewerWorld.holds(design.resolve("servers.json")), "beside a design of that name");
+    assertTrue(NewerWorld.holds(world.resolve("data/servers.json")));
+    var servers = design.resolve("servers.json");
+    server(servers, site).write();
+    assertTrue(Files.isRegularFile(servers));
+  }
+
+  @Test
+  void studiosOwnFolderBelongsToNoSite() throws Exception {
+    var home = Files.createDirectory(directory.resolve("home"));
+    Files.writeString(home.resolve("world.ae"), "a stray file");
+    var servers = home.resolve(".config/assembly-studio/servers.json");
+    Files.createDirectories(servers.getParent());
+    var before = System.getProperty("user.home");
+    System.setProperty("user.home", home.toString());
+    try {
+      assertFalse(NewerWorld.holds(servers));
+      server(servers, home).write();
+      assertTrue(Files.isRegularFile(servers));
+    } finally {
+      System.setProperty("user.home", before);
+    }
+  }
+
+  // Plant: passing a refusal's sentence on as the failure denies what was written before it.
+  @Test
+  void onlyARefusalThatIsTheWholeFailureSaysTheFilesAreUnchanged() {
+    var refused = new NewerWorld.Refused();
+
+    var alone = NewerWorld.words(new CompletionException(refused), "Studio couldn’t save.", null);
+    assertEquals(NewerWorld.TITLE, alone.headline());
+    assertEquals(NewerWorld.TEXT, alone.reason());
+    assertFalse(alone.again());
+
+    var wrapped = new IOException("Studio couldn’t finish.", refused);
+    for (var said :
+        List.of(
+            NewerWorld.words(wrapped, "Studio couldn’t save a.ae.", "b.ae was saved."),
+            NewerWorld.afterWrite(refused, "Studio couldn’t save a.ae.", "b.ae was saved."))) {
+      assertEquals("Studio couldn’t save a.ae.", said.headline());
+      assertEquals("b.ae was saved. " + NewerWorld.ADVICE, said.reason());
+      assertFalse(said.again());
+    }
+
+    // What a dialog is handed once the words are chosen reads the same, and offers no retry.
+    assertEquals(alone, NewerWorld.words(alone.headline(), alone.reason()));
+    assertEquals(alone, NewerWorld.words("Studio couldn’t save.", refused.getMessage()));
+    assertFalse(NewerWorld.words("Studio couldn’t save.", NewerWorld.ADVICE).again());
+
+    var other = NewerWorld.words(new IOException("disk full"), "Studio couldn’t save.", "Full.");
+    assertEquals("Studio couldn’t save. Full.", other.line());
+    assertTrue(other.again());
+  }
+
+  private static ServersFile.Plan server(Path file, Path site)
+      throws IOException, ServerConfiguration.ReadException {
+    return ServersFile.openOrNew(file)
+        .add(
+            new Server(
+                "main",
+                25575,
+                false,
+                List.of(site.toString()),
+                new ServerKey("bWFpbi1rZXktZm9yLXRlc3RzLW9ubHk=")));
+  }
+
   @Test
   void theSiteFileAndTheServerListAreNotWrittenIntoIt() throws Exception {
     var world = directory.resolve("hall");
     Files.createDirectories(world);
     var servers = world.resolve("servers.json");
-    var plan =
-        ServersFile.openOrNew(servers)
-            .add(
-                new Server(
-                    "main",
-                    25575,
-                    false,
-                    List.of(world.toString()),
-                    new ServerKey("bWFpbi1rZXktZm9yLXRlc3RzLW9ubHk=")));
+    var plan = server(servers, world);
     ConvertedWorld.convert(world);
     var before = TreeSnapshot.of(world);
 

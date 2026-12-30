@@ -74,11 +74,11 @@ public final class ProblemDetails {
       @Nullable String detail,
       String actionId,
       @Nullable Runnable retry) {
-    // A converted world refuses every write alike: the refusal is the message, with no retry.
-    var converted = NewerWorld.saidIn(reason) || NewerWorld.saidIn(detail);
-    var heading = converted ? NewerWorld.TITLE : headline;
-    var intro = converted ? NewerWorld.TEXT : reason;
-    var again = converted ? null : retry;
+    // A converted world refuses every write alike, so a retry is not offered.
+    var said = NewerWorld.words(headline, reason);
+    var heading = said.headline();
+    var intro = said.reason();
+    var again = said.again() ? retry : null;
     var dialog = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
     dialog.heading(heading);
     if (intro != null) dialog.intro(intro);

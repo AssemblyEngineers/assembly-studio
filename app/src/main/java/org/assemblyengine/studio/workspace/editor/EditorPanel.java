@@ -56,6 +56,7 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.RowMenuPlacement;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.contracts.DesignFiles;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -857,7 +858,7 @@ public final class EditorPanel extends ToolWindow
           EditorPanel.this,
           problem.title(),
           problem.headline(),
-          null,
+          problem.reason(),
           problem.details(),
           problem.actionId(),
           problem.retry());
@@ -2635,7 +2636,7 @@ public final class EditorPanel extends ToolWindow
       String actionId,
       Runnable retry) {
     if (!isShowing()) {
-      caretStatus.accept(headline);
+      caretStatus.accept(NewerWorld.TITLE.equals(headline) ? NewerWorld.SENTENCE : headline);
       return;
     }
     ProblemDetails.show(parent, title, headline, reason, details, actionId, retry);

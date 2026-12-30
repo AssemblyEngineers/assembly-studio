@@ -312,7 +312,12 @@ public final class SolverAcceptance {
     var unsupported = unsupportedMessage(failure);
     if (unsupported.isPresent()) return unsupported.get();
     if (refused.check == Check.PENDING_JOURNAL)
-      return "Studio couldn’t restore the earlier solve. Keep the pending files, check their permissions, and reopen the site.";
+      return NewerWorld.stopped(failure)
+          ? "Studio couldn’t restore the earlier solve. Its earlier text is kept in "
+              + SitePath.slashed(PENDING)
+              + ". "
+              + NewerWorld.ADVICE
+          : "Studio couldn’t restore the earlier solve. Keep the pending files, check their permissions, and reopen the site.";
     var reason = Refusal.reason(refused.check, refused.survey);
     var again = Refusal.again(refused.survey);
     if (refused.getCause() instanceof SitePath.ReadFailure read)
@@ -646,10 +651,18 @@ public final class SolverAcceptance {
       });
     } catch (Refusal restoring) {
       var changed = stillChanged(journal);
+      var converted = NewerWorld.stopped(failure) || NewerWorld.stopped(restoring);
+      if (converted && changed.isEmpty()) {
+        // Every file is as it was, so this is the conversion's refusal and nothing more.
+        var untouched = new NewerWorld.Refused();
+        untouched.addSuppressed(restoring);
+        untouched.addSuppressed(failure);
+        throw untouched;
+      }
       var refused =
           changed.isEmpty()
               ? restoring
-              : new Refusal(Check.PENDING_JOURNAL, new Told(partial(changed)));
+              : new Refusal(Check.PENDING_JOURNAL, new Told(partial(changed, converted)));
       if (refused != restoring) refused.addSuppressed(restoring);
       refused.addSuppressed(failure);
       throw refused;
@@ -670,12 +683,15 @@ public final class SolverAcceptance {
     return changed;
   }
 
-  private static String partial(List<String> changed) {
+  private static String partial(List<String> changed, boolean converted) {
     return "Studio couldn’t put every file back. These are still changed: "
         + String.join(", ", changed)
         + ". Their earlier text is kept in "
         + SitePath.slashed(PENDING)
-        + ". Check their permissions, then reopen the site.";
+        // Neither permissions nor reopening helps in a converted world.
+        + (converted
+            ? ". " + NewerWorld.ADVICE
+            : ". Check their permissions, then reopen the site.");
   }
 
   /// Private work under the site lock. Each destination has one original backup and one final
@@ -1181,8 +1197,8 @@ public final class SolverAcceptance {
         rollback.checkpoint(j.checkpoint());
       }
       retire();
-    } catch (Told told) {
-      throw told;
+    } catch (Told | NewerWorld.Refused said) {
+      throw said;
     } catch (IOException | RuntimeException invalid) {
       throw new IOException(
           "Studio couldn’t restore the earlier solve. "

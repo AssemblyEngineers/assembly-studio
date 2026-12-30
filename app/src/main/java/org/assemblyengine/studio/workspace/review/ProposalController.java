@@ -38,6 +38,7 @@ import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.checkpoint.SavedKits;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
@@ -1369,7 +1370,8 @@ public final class ProposalController
         problem -> {
           steps.endFileChange();
           steps.problem(
-              "The proposal is open, but Studio couldn’t refresh its files.",
+              NewerWorld.afterWrite(
+                  problem, "The proposal is open, but Studio couldn’t refresh its files.", null),
               problem.toString(),
               "Retry",
               REFRESH,
@@ -1393,7 +1395,10 @@ public final class ProposalController
         problem -> {
           steps.endFileChange();
           steps.problem(
-              "Studio couldn’t close the unused checkpoint. Review the site files.",
+              NewerWorld.afterWrite(
+                  problem,
+                  "Studio couldn’t close the unused checkpoint. Review the site files.",
+                  null),
               problem.toString(),
               null,
               null,
@@ -1732,7 +1737,7 @@ public final class ProposalController
     if (problem instanceof CheckpointStore.StaleReview) {
       status.message(problem.getMessage());
       refresh();
-    } else steps.problem(headline, problem.toString(), "Refresh review", REFRESH, this::refresh);
+    } else steps.problem(headline, problem, "Refresh review", REFRESH, this::refresh);
   }
 
   private void keepCheckpoint(Decision decision, DecisionSubject subject) {
@@ -1769,8 +1774,7 @@ public final class ProposalController
           "Refresh review",
           REFRESH,
           this::refresh);
-    else
-      steps.problem("Studio couldn’t accept these changes.", problem.toString(), null, null, null);
+    else steps.problem("Studio couldn’t accept these changes.", problem, null, null, null);
   }
 
   private void sendBack() {
@@ -2250,7 +2254,7 @@ public final class ProposalController
     if (problem != null) {
       displayed.refreshFailed();
       steps.problem(
-          "Studio couldn’t refresh Review.",
+          NewerWorld.words(problem, "Studio couldn’t refresh Review.", null),
           problem.getMessage() == null ? problem.toString() : problem.getMessage(),
           "Retry",
           REFRESH,

@@ -9,6 +9,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
@@ -27,7 +28,7 @@ final class DocumentActions implements AutoCloseable {
   private final Consumer<String> run;
   private final ToIntFunction<Path> reloadDecision;
   private final ToIntFunction<Path> conflictDecision;
-  private final BiConsumer<EditorPanel.SaveOutcome, Boolean> saveFailureReporter;
+  private final BiConsumer<EditorPanel.SaveOutcome, SaveRequest> saveFailureReporter;
   private final Consumer<EditorPanel.SaveOutcome> reloadFailureReporter;
   private final Consumer<Runnable> reloadSaveContinuation;
   private boolean disposed;
@@ -55,7 +56,7 @@ final class DocumentActions implements AutoCloseable {
     saveFailureReporter =
         saveFailure == null
             ? this::showSaveFailure
-            : (outcome, batch) -> saveFailure.accept(outcome);
+            : (outcome, request) -> saveFailure.accept(outcome);
     reloadFailureReporter =
         Objects.requireNonNullElse(prompts.reloadFailure(), this::showReloadFailure);
     reloadSaveContinuation = reloadAfterSave;
@@ -85,7 +86,8 @@ final class DocumentActions implements AutoCloseable {
                     () -> result.complete(Optional.empty()),
                     () -> result.complete(Optional.of("Studio didn’t save " + file + ".")),
                     Scope.ONE,
-                    null)));
+                    null,
+                    List.of())));
     return result;
   }
 
@@ -259,7 +261,8 @@ final class DocumentActions implements AutoCloseable {
                           () -> closeSaved(tab, origin),
                           () -> reselect(origin, tab),
                           Scope.ONE,
-                          null)));
+                          null,
+                          List.of())));
       case DISCARD -> {
         editor.removeTab(tab);
         reselect(origin, tab);
@@ -315,11 +318,11 @@ final class DocumentActions implements AutoCloseable {
     // Conflict resolution can restart the batch after another tab has acquired edits.
     var dirty = editor.openTabs().stream().filter(tab -> tab.buffer.dirty()).toList();
     var approval = TabRevisions.capture(dirty);
-    startBatch(new SaveRequest(afterSave, cancelled, Scope.ALL, approval));
+    startBatch(new SaveRequest(afterSave, cancelled, Scope.ALL, approval, editor.dirtyFiles()));
   }
 
   void saveAllForClose(TabRevisions approval, Runnable afterSave, Runnable cancelled) {
-    startBatch(new SaveRequest(afterSave, cancelled, Scope.ALL, approval));
+    startBatch(new SaveRequest(afterSave, cancelled, Scope.ALL, approval, editor.dirtyFiles()));
   }
 
   private void startBatch(SaveRequest request) {
@@ -327,7 +330,7 @@ final class DocumentActions implements AutoCloseable {
   }
 
   private void saved(EditorPanel.SaveOutcome outcome, Runnable afterSave) {
-    completeSave(outcome, new SaveRequest(afterSave, () -> {}, Scope.ONE, null));
+    completeSave(outcome, new SaveRequest(afterSave, () -> {}, Scope.ONE, null, List.of()));
   }
 
   private enum Scope {
@@ -336,15 +339,20 @@ final class DocumentActions implements AutoCloseable {
     SINGLE_CONFLICT_IN_BATCH
   }
 
+  /// @param unsaved the files with unsaved text when Save all began
   private record SaveRequest(
-      Runnable accepted, Runnable cancelled, Scope scope, TabRevisions approval) {
+      Runnable accepted,
+      Runnable cancelled,
+      Scope scope,
+      TabRevisions approval,
+      List<Path> unsaved) {
     boolean batch() {
       return scope != Scope.ONE;
     }
 
     SaveRequest resolvingConflict() {
       return scope == Scope.ALL
-          ? new SaveRequest(accepted, cancelled, Scope.SINGLE_CONFLICT_IN_BATCH, approval)
+          ? new SaveRequest(accepted, cancelled, Scope.SINGLE_CONFLICT_IN_BATCH, approval, unsaved)
           : this;
     }
 
@@ -363,7 +371,7 @@ final class DocumentActions implements AutoCloseable {
       newerEditsBeforeSave(outcome.path(), request.batch());
       request.cancel();
     } else if (outcome.error() != null) {
-      saveFailureReporter.accept(outcome, request.batch());
+      saveFailureReporter.accept(outcome, request);
       request.cancel();
     } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
       resolveConflict(outcome, request);
@@ -376,7 +384,12 @@ final class DocumentActions implements AutoCloseable {
   private void resume(SaveRequest request) {
     if (request.scope() == Scope.SINGLE_CONFLICT_IN_BATCH)
       startBatch(
-          new SaveRequest(request.accepted(), request.cancelled(), Scope.ALL, request.approval()));
+          new SaveRequest(
+              request.accepted(),
+              request.cancelled(),
+              Scope.ALL,
+              request.approval(),
+              request.unsaved()));
     else request.accepted().run();
   }
 
@@ -496,11 +509,19 @@ final class DocumentActions implements AutoCloseable {
         () -> retryFileAction("file.save", file));
   }
 
-  private void showSaveFailure(EditorPanel.SaveOutcome outcome, boolean batch) {
+  private void showSaveFailure(EditorPanel.SaveOutcome outcome, SaveRequest request) {
+    var batch = request.batch();
     var title = batch ? "Save all" : "Save file";
+    var headline = "Studio couldn’t save this file. Your edits are still open.";
+    // A Save all that already saved a file must not say that the files are unchanged.
+    var wrote = !editor.dirtyFiles().containsAll(request.unsaved());
+    var said =
+        wrote
+            ? NewerWorld.afterWrite(outcome.error(), headline, null)
+            : NewerWorld.words(outcome.error(), headline, null);
     var dialog =
         problems.reportDialog(
-            "Studio couldn’t save this file. Your edits are still open.",
+            said,
             DocumentDialogs.saveFailureDetails(
                 root, outcome.path(), batch ? editor.dirtyFiles() : List.of()),
             WorkspaceProblems.failureText(outcome.error()),

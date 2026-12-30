@@ -36,6 +36,7 @@ import org.assemblyengine.studio.contracts.DiskOrder;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.serve.MalformedReply;
+import org.assemblyengine.studio.workspace.editor.RestoreSummary;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -2542,6 +2543,29 @@ class CheckpointStoreTest {
     assertEquals(before, TreeSnapshot.of(site), "world.ae stays and no old file comes back");
   }
 
+  // Plant: a restore that asks once writes every file into a folder converted under it.
+  @Test
+  void aRestoreStopsAtAConversionAndNamesWhatItHadRestored() throws Exception {
+    var store =
+        CheckpointStore.open(
+            cache, site, afterWriting("floor.ae", () -> ConvertedWorld.convert(site)));
+    write(site.resolve("floor.ae"), "# saved floor");
+    write(site.resolve("plots/east.ae"), "# saved east");
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "# changed floor");
+    write(site.resolve("plots/east.ae"), "# changed east");
+
+    var stopped = assertThrows(RestoreInterrupted.class, store::restore);
+
+    assertEquals("# saved floor", read("floor.ae"));
+    assertEquals("# changed east", read("plots/east.ae"));
+    var said = RestoreSummary.stopped(stopped);
+    assertTrue(said.startsWith("Restore stopped part way. Studio had restored floor.ae."), said);
+    assertTrue(said.endsWith(" " + NewerWorld.ADVICE), said);
+    assertFalse(said.contains("Reopen the site"), said);
+    assertFalse(NewerWorld.words(said, null).again());
+  }
+
   @Test
   void anInterruptedRestoreIsNotFinishedIntoAConvertedFolder() throws Exception {
     var store = CheckpointStore.open(cache, site, failingAfter(1, Integer.MAX_VALUE));
@@ -2556,7 +2580,7 @@ class CheckpointStoreTest {
 
     var refused = assertThrows(IOException.class, this::open);
 
-    assertTrue(NewerWorld.saidIn(refused.toString()), refused.toString());
+    assertTrue(NewerWorld.stopped(refused), refused.toString());
     assertEquals(before, TreeSnapshot.of(site));
   }
 

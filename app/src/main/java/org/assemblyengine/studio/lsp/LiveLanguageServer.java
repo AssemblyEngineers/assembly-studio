@@ -1647,7 +1647,7 @@ public final class LiveLanguageServer implements LanguageServer {
     // A job writes into the site, and the engine that was started before a conversion would still
     // write the old files. Cancelling one is let through.
     if (("ae/job/start".equals(method) || "ae/job/discard".equals(method)) && NewerWorld.at(site))
-      return CompletableFuture.failedFuture(new RequestFailure(NewerWorld.SENTENCE, method));
+      return CompletableFuture.failedFuture(new NewerWorld.Refused());
     var stopped = notices.worker();
     var result = target.request(method, params, null, background);
     if (stopped != null && (method.startsWith("ae/tool/") || method.startsWith("ae/job/"))) {

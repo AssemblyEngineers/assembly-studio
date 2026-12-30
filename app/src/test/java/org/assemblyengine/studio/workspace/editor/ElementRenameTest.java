@@ -618,7 +618,7 @@ class ElementRenameTest {
 
     var refused = assertThrows(IOException.class, () -> prepared.commit(() -> {}));
 
-    assertTrue(NewerWorld.saidIn(refused.getMessage()), refused.getMessage());
+    assertTrue(NewerWorld.stopped(refused), refused.getMessage());
     assertEquals(before, TreeSnapshot.of(root));
     assertEquals(untouched, Files.getLastModifiedTime(solved), "nothing moved, not even and back");
   }

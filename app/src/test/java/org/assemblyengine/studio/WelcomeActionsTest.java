@@ -562,7 +562,7 @@ final class WelcomeActionsTest {
           null,
           "Save",
           "Studio couldn’t save roads.ae.",
-          "Check that the folder is writable.",
+          new NewerWorld.Refused().getMessage(),
           new NewerWorld.Refused().toString(),
           "file.save",
           () -> {});
@@ -572,7 +572,7 @@ final class WelcomeActionsTest {
       var dialog = dialogSaying(NewerWorld.TITLE);
       var said = text(dialog.getContentPane());
       assertTrue(said.contains(NewerWorld.TEXT), said);
-      assertFalse(said.contains("writable"), said);
+      assertFalse(said.contains("roads.ae"), said);
       assertNull(button(dialog, "problemRetry"));
       dialog.dispose();
     });
