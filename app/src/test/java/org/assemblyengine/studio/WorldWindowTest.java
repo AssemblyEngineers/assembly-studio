@@ -219,19 +219,31 @@ final class WorldWindowTest {
   }
 
   private static WorkspaceView workspace(String action) throws Exception {
-    awaitOnEdt(() -> {
-      for (var window : Window.getWindows()) {
-        if (window instanceof JDialog dialog && dialog.isShowing()) {
+    var messages = new StringBuilder();
+    try {
+      awaitOnEdt(() -> {
+        boolean loading = false;
+        for (var window : Window.getWindows()) {
+          if (!(window instanceof JDialog dialog) || !dialog.isShowing()) continue;
+          if ("Studio is opening this site.".equals(heading(dialog))) {
+            loading = true;
+            continue;
+          }
+          messages.append(dialog.getTitle()).append('\n').append(text(dialog).strip()).append('\n');
           var close = button(dialog, "messageClose");
-          if (close != null) close.doClick();
+          if (close == null) throw new AssertionError(messages.toString());
+          close.doClick();
           return false;
         }
-      }
-      return openWorkspace() != null;
-    });
+        return !loading && openWorkspace() != null;
+      });
+    } catch (AssertionError timeout) {
+      throw new AssertionError("Waiting for " + action + "\n" + messages, timeout);
+    }
     var view = (WorkspaceView) openWorkspace().getContentPane();
     WorkspaceTestSupport.awaitLoaded(view);
-    SwingUtilities.invokeAndWait(() -> assertTrue(view.siteActions().has(action)));
+    SwingUtilities.invokeAndWait(
+        () -> assertTrue(view.siteActions().has(action), messages::toString));
     return view;
   }
 
@@ -241,10 +253,8 @@ final class WorldWindowTest {
     awaitOnEdt(() -> {
       for (var window : Window.getWindows()) {
         if (!(window instanceof JDialog dialog) || !dialog.isShowing()) continue;
-        var title =
-            find(dialog, JTextComponent.class, field -> "dialogHeading".equals(field.getName()));
-        if (title != null
-            && (heading.equals(title.getText()) || title.getText().endsWith(" unavailable"))) {
+        var title = heading(dialog);
+        if (heading.equals(title) || title.endsWith(" unavailable")) {
           target.set(dialog);
           return true;
         }
@@ -253,14 +263,18 @@ final class WorldWindowTest {
     });
     SwingUtilities.invokeAndWait(() -> {
       var dialog = target.get();
-      var title =
-          find(dialog, JTextComponent.class, field -> "dialogHeading".equals(field.getName()));
-      assertEquals(heading, title.getText(), text(dialog));
+      assertEquals(heading, heading(dialog), text(dialog));
       var action = find(dialog, JButton.class, button -> label.equals(button.getText()));
       assertNotNull(action, () -> "Missing " + label + " in " + text(dialog));
       check.accept(dialog);
       action.doClick();
     });
+  }
+
+  private static String heading(JDialog dialog) {
+    var title =
+        find(dialog, JTextComponent.class, field -> "dialogHeading".equals(field.getName()));
+    return title == null ? "" : title.getText();
   }
 
   private static JTextField field(JDialog dialog, String name) {
