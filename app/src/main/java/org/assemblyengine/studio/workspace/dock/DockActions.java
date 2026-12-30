@@ -215,7 +215,7 @@ public final class DockActions {
             "ctrl shift " + key,
             LAYOUT,
             () -> arrange(change, unavailable),
-            unavailable));
+            unavailable::get));
   }
 
   private void registerLayoutActions() {

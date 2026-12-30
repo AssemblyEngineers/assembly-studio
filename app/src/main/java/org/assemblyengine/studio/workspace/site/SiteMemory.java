@@ -87,6 +87,10 @@ public final class SiteMemory {
     pause.setRepeats(false);
   }
 
+  public static Prepared prepare(Path root, SiteScope scope) {
+    return prepare(scope.windowSettings(root), scope.root());
+  }
+
   /// Loads the remembered state on the site-opening worker.
   public static Prepared prepare(Path root, Path site) {
     var store = SiteStateStore.open(root, site);

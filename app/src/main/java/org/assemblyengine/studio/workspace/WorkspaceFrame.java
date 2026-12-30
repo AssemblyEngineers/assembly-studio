@@ -11,6 +11,7 @@ import java.util.function.Supplier;
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lifecycle.CloseWrites;
@@ -221,6 +222,10 @@ public final class WorkspaceFrame extends JFrame {
 
   /// Gives focus to the window's work, the editor, when nothing holds it yet, and says whether it
   /// asked. The first control of the window, the toolbar's site button, is never that place.
+  public void registerAction(SiteAction action) {
+    view.siteActions().register(action);
+  }
+
   public boolean focusWork() {
     return view.focusEditor();
   }

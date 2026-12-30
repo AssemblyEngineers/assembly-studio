@@ -103,6 +103,10 @@ final class WelcomeActionsTest {
                 WorldOpening.WORLDS)
             .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
         assertTrue(enabled.siteActions().has(NewWorldDialog.ID));
+        for (var id : List.of("file.convert-world", "file.undo-conversion", "file.recover-world")) {
+          assertTrue(enabled.siteActions().has(id));
+          assertFalse(gated.siteActions().has(id));
+        }
         assertEquals(
             "Choose an engine before creating a world.",
             enabled.unavailableReason(NewWorldDialog.ID));

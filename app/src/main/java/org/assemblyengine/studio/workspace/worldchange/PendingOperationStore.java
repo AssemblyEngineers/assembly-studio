@@ -8,6 +8,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -47,6 +49,24 @@ public final class PendingOperationStore implements SiteOperationVerification.Pr
     return preferencesDirectory
         .resolve("operations")
         .resolve(LayoutStore.stem(site, siteName) + ".json");
+  }
+
+  /// Look up every name for this root. The old site and the world can have different display names.
+  /// An unreadable record is as unsafe as one with outstanding work.
+  public static List<Path> unfinished(Path preferencesDirectory, Path root) throws IOException {
+    var directory = preferencesDirectory.resolve("operations");
+    var suffix = LayoutStore.stem(root, "") + ".json";
+    var pending = new ArrayList<Path>();
+    try (var files = Files.newDirectoryStream(directory, "*" + suffix)) {
+      for (var file : files) {
+        var state = load(file, root).join();
+        if (state != null && OperationFollowThrough.pending(state)) pending.add(file);
+      }
+    } catch (NoSuchFileException absent) {
+      return List.of();
+    }
+    pending.sort(Path::compareTo);
+    return List.copyOf(pending);
   }
 
   static CompletableFuture<@Nullable State> load(Path file, Path site) {

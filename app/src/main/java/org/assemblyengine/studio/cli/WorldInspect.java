@@ -40,7 +40,7 @@ public final class WorldInspect implements Inspection {
   }
 
   /// Conversion explicitly inspects an original site as well as a world or interruption.
-  WorldInspection.Result readRoot(Engine engine, Path root) throws IOException {
+  public WorldInspection.Result readRoot(Engine engine, Path root) throws IOException {
     return read(engine.executable(), root, root, engine.environment(), true);
   }
 

@@ -607,6 +607,11 @@ public final class LiveLanguageServer implements LanguageServer {
     return SITES.awaitClosed(time);
   }
 
+  /// An active connection is outside awaitClosed's set. Conversion requires both checks.
+  public static boolean holdsSite(Path canonicalRoot) {
+    return SITES.holds(canonicalRoot);
+  }
+
   private static Path realPath(Path path) {
     try {
       return path.toRealPath();

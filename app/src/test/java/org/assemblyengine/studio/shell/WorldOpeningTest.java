@@ -3,6 +3,7 @@ package org.assemblyengine.studio.shell;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,7 +20,10 @@ import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.setup.NewWorld;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -84,6 +88,31 @@ class WorldOpeningTest {
   }
 
   @Test
+  void rememberedPathsBelongToTheLayoutEvenAfterRestart() throws IOException {
+    var root = fixture();
+    var preferences = engine(WORLD);
+    var legacy = SiteScope.legacy(root);
+    var world = new SiteScope(WorldOpening.WORLDS.read(root, preferences));
+    var states = preferences.siteStatesDirectory();
+    var original = SiteMemory.prepare(states, legacy).store().file();
+    var converted = SiteMemory.prepare(states, world).store().file();
+    assertNotEquals(original, converted);
+    assertEquals(original, SiteMemory.prepare(states, root).store().file());
+    assertEquals(
+        converted,
+        SiteMemory.prepare(
+                states, new SiteScope(WorldOpening.WORLDS.read(root.resolve("bay"), preferences)))
+            .store()
+            .file());
+    assertNotEquals(
+        LayoutStore.forSite(preferences, legacy, "hall"),
+        LayoutStore.forSite(preferences, world, "hall"));
+    assertEquals(
+        LayoutStore.forSite(preferences, root, "hall"),
+        LayoutStore.forSite(preferences, legacy, "hall"));
+  }
+
+  @Test
   void aLegacySiteOpensWithoutInspectingOrChangingIt() throws IOException {
     var root = Files.createDirectory(temporary.resolve("old"));
     Files.writeString(root.resolve("site.ae"), "site station {}");
@@ -118,6 +147,7 @@ class WorldOpeningTest {
             .replace("\"settlement\":null", "\"settlement\":\"ae world recover\"");
     var stopped =
         assertThrows(IOException.class, () -> WorldOpening.WORLDS.read(root, engine(interrupted)));
+    assertEquals(root, assertInstanceOf(WorldOpening.Interrupted.class, stopped).root());
     assertTrue(stopped.getMessage().contains("Conversion stopped"));
     assertTrue(stopped.getMessage().contains("ae world recover"));
     Files.writeString(

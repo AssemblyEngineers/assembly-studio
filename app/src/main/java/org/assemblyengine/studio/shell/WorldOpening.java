@@ -29,21 +29,35 @@ public enum WorldOpening {
           throw new IOException(root.resolve(newer.path()).toString(), new NewerWorld.Refused());
       case WorldInspection.Invalid invalid ->
           throw new IOException(root.resolve(invalid.path()) + ": " + invalid.reason());
-      case WorldInspection.Interrupted interrupted ->
-          throw new IOException(
-              root.resolve(interrupted.path())
-                  + ": "
-                  + interrupted.reason()
-                  + " Run "
-                  + interrupted.recovery()
-                  + " in "
-                  + root
-                  + " before opening this world.");
+      case WorldInspection.Interrupted interrupted -> throw new Interrupted(root, interrupted);
       case WorldInspection.Convertible site -> throw new IOException(root + ": " + site.reason());
     };
   }
 
-  private static Engine engine(@Nullable StudioPreferences preferences, Path root)
+  /// An interruption offers a separate review. Opening itself never runs recovery.
+  public static final class Interrupted extends IOException {
+    private static final long serialVersionUID = 1;
+    private final Path root;
+
+    private Interrupted(Path root, WorldInspection.Interrupted interrupted) {
+      super(
+          root.resolve(interrupted.path())
+              + ": "
+              + interrupted.reason()
+              + " Run "
+              + interrupted.recovery()
+              + " in "
+              + root
+              + " before opening this world.");
+      this.root = root;
+    }
+
+    public Path root() {
+      return root;
+    }
+  }
+
+  public static Engine engine(@Nullable StudioPreferences preferences, Path root)
       throws IOException {
     var remembered = preferences == null ? null : preferences.enginePath().orElse(null);
     var runtimes = preferences == null ? null : preferences.runtimesDirectory();

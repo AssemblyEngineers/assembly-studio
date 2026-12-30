@@ -51,6 +51,8 @@ import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
+import org.assemblyengine.studio.cli.WorldConversion;
+import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -61,6 +63,7 @@ import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.shell.NewWorldDialog;
 import org.assemblyengine.studio.shell.WelcomeClose;
 import org.assemblyengine.studio.shell.WelcomePanel;
+import org.assemblyengine.studio.shell.WorldConversionDialog;
 import org.assemblyengine.studio.shell.WorldOpening;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -70,6 +73,7 @@ import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.ConversionSession;
 import org.assemblyengine.studio.workspace.WorkspaceFrame;
 import org.assemblyengine.studio.workspace.WorkspaceView;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
@@ -78,6 +82,7 @@ import org.assemblyengine.studio.workspace.plan.PlanBrowser;
 import org.assemblyengine.studio.workspace.setup.NewWorld;
 import org.assemblyengine.studio.workspace.setup.StartFromServer;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.jspecify.annotations.Nullable;
 
@@ -108,6 +113,7 @@ public final class Screens {
   private final Map<WorkspaceFrame, OpenSite> openSites = new LinkedHashMap<>();
   private final ReopenAfterQuit reopenAfterQuit;
   private boolean starting;
+  private boolean converting;
   private @Nullable StartupActivation startupActivation;
   private @Nullable JFrame welcomeFrame;
   private final WelcomeReturn welcomeReturn;
@@ -347,7 +353,7 @@ public final class Screens {
       return;
     }
     List.copyOf(opening).forEach(SiteOpening::abandon);
-    if (operations.pending()) {
+    if (converting || operations.pending()) {
       Messages.problem(
           null,
           "Quit Studio",
@@ -595,7 +601,16 @@ public final class Screens {
       Path path,
       SiteMode mode,
       @Nullable Path previousLocation,
-      WorldInspection.@Nullable World created) {
+      WorldInspection.@Nullable World created,
+      WorldConversion.@Nullable Layout reopening) {
+    SiteSelection(
+        Path path,
+        SiteMode mode,
+        @Nullable Path previousLocation,
+        WorldInspection.@Nullable World created) {
+      this(path, mode, previousLocation, created, null);
+    }
+
     SiteSelection(Path path, SiteMode mode, @Nullable Path previousLocation) {
       this(path, mode, previousLocation, null);
     }
@@ -650,6 +665,10 @@ public final class Screens {
 
   private void openWorkspace(SiteSelection selection, @Nullable JFrame previous) {
     if (reopenAfterQuit.quitting()) return;
+    if (converting) {
+      Messages.inform(previous, "Open site", "Wait for the conversion review to finish.");
+      return;
+    }
     // A site may have been converted since its window opened. Inspect before matching its path.
     if ((worlds == WorldOpening.LEGACY || selection.demo())
         && raiseOpenSite(selection.path().toAbsolutePath().normalize(), selection, previous))
@@ -764,14 +783,38 @@ public final class Screens {
 
     private OpenedSite readSite() throws IOException {
       var opened = Screens.this.readSite(selection);
+      if (worlds == WorldOpening.WORLDS && !selection.demo() && ownership.blocked(opened.root()))
+        throw new IOException("A command still owns " + opened.root() + ". Wait for it to finish.");
+      var expected = selection.reopening();
+      if (expected != null) {
+        var world = opened.world().orElse(null);
+        if (!expected.root().equals(opened.root())
+            || (world == null
+                ? expected.assembly() != null
+                : !world.format().world().equals(expected.world())
+                    || !world.assembly().name().equals(expected.assembly())))
+          throw new IOException("The folder changed after inspection. Open it again to review it.");
+      }
       var memory =
           preferences == null || opened.isDemo()
               ? null
-              : SiteMemory.prepare(preferences.siteStatesDirectory(), opened.root());
+              : SiteMemory.prepare(preferences.siteStatesDirectory(), new SiteScope(opened));
       return new OpenedSite(opened, memory);
     }
 
     private void siteRead(OpenedSite opened, Runnable publicationDone) {
+      var world = opened.site().world().orElse(null);
+      if (world != null && world.format().converted()) {
+        Messages.inform(
+            loading.dialog(),
+            "Converted world",
+            "Undo conversion ends at the first change, including a design edit. "
+                + "Studio keeps the old site’s checkpoints and window settings for use after undo.");
+        if (!isWaiting()) {
+          publicationDone.run();
+          return;
+        }
+      }
       // The canonical root may already be open even though the selected path did not match.
       if (raiseOpenSite(
           opened.site().root(), selection, previous, opened.site().world().orElse(null))) {
@@ -818,6 +861,17 @@ public final class Screens {
               Screens.this::pendingPreferences);
       var open = new OpenSite(site.root(), selection.mode(), site.world().orElse(null));
       trackWorkspaceWindow(frame, open);
+      if (worlds == WorldOpening.WORLDS && !selection.demo()) {
+        var action =
+            open.world() == null ? WorldConversionDialog.CONVERT : WorldConversionDialog.UNDO;
+        frame.registerAction(
+            action
+                .action(() -> reviewConversion(frame, open.path(), action))
+                .availableWhen(() ->
+                    open.world() != null && !open.world().format().converted()
+                        ? "This world was created in the current format."
+                        : null));
+      }
       frame.place(previous);
       frame.setVisible(true);
       if (startup != null) startup.opened();
@@ -835,6 +889,23 @@ public final class Screens {
           && previous.getContentPane() instanceof WelcomePanel panel) {
         panel.showFeedback(
             "Studio couldn’t open the example. You can still open a site or plan folder.");
+        return;
+      }
+      if (failure instanceof WorldOpening.Interrupted interrupted) {
+        var dialog =
+            new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
+                .heading("Conversion interrupted")
+                .intro(Objects.requireNonNull(interrupted.getMessage()))
+                .closeLabel("Close");
+        dialog
+            .primary("Review recovery")
+            .addActionListener(event -> {
+              dialog.dismiss();
+              SwingUtilities.invokeLater(() ->
+                  reviewConversion(previous, interrupted.root(), WorldConversionDialog.RECOVER));
+            });
+        dialog.showModal(previous, "Open site");
+        SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
         return;
       }
       if (failure.getCause() instanceof NewerWorld.Refused) {
@@ -928,6 +999,154 @@ public final class Screens {
     openWorkspace(site, null);
   }
 
+  private void reviewConversion(@Nullable JFrame owner, Path folder, WorldConversionDialog action) {
+    if (converting
+        || reopenAfterQuit.quitting()
+        || operations.pending()
+        || operations.formatLocked()) {
+      Messages.inform(owner, action.title(), "Wait for site and file operations to finish.");
+      return;
+    }
+    if (preferences == null) {
+      Messages.problem(
+          owner, action.title(), "Studio needs its settings folder to check pending work.");
+      return;
+    }
+    String assembly = null;
+    if (action == WorldConversionDialog.CONVERT) {
+      if (owner == null) return;
+      assembly = action.chooseAssembly(owner, folder);
+      if (assembly == null || converting || !owner.isDisplayable() || reopenAfterQuit.quitting())
+        return;
+    }
+    converting = true;
+    var task = new ConversionTask(action, folder, assembly, preferences);
+    Thread.startVirtualThread(task::run);
+  }
+
+  /// The worker owns the review and the lease. The event thread owns the windows and the admission
+  /// gate, including while a close prompt or a confirmation runs a nested event loop.
+  private final class ConversionTask {
+    private final WorldConversionDialog action;
+    private final Path folder;
+    private final @Nullable String assembly;
+    private final StudioPreferences settings;
+    private WorldConversion.@Nullable Layout reopening;
+    private boolean closed;
+
+    ConversionTask(
+        WorldConversionDialog action,
+        Path folder,
+        @Nullable String assembly,
+        StudioPreferences settings) {
+      this.action = action;
+      this.folder = folder;
+      this.assembly = assembly;
+      this.settings = settings;
+    }
+
+    void run() {
+      String result = null;
+      try {
+        result = review();
+      } catch (IOException | RuntimeException failure) {
+        result = "Studio couldn’t complete the review for " + folder + ".\n" + failure.getMessage();
+        for (var extra : failure.getSuppressed()) result += "\n" + extra.getMessage();
+      }
+      var message = result;
+      SwingUtilities.invokeLater(() -> finish(message));
+    }
+
+    private @Nullable String review() throws IOException {
+      var root = folder.toRealPath();
+      var engine = WorldOpening.engine(settings, root);
+      // An old Engine cannot inspect a site. Leave its window and any unsaved work alone.
+      // The authoritative inspection still runs under the lease after shutdown.
+      var inspected = new WorldInspect().readRoot(engine, root);
+      if (inspected instanceof WorldInspection.Invalid invalid)
+        throw new IOException(root.resolve(invalid.path()) + ": " + invalid.reason());
+      if (inspected instanceof WorldInspection.Newer) throw new NewerWorld.Refused();
+      switch (action) {
+        case CONVERT -> {
+          if (!(inspected instanceof WorldInspection.Convertible))
+            throw new IOException("Choose an original site folder to convert.");
+        }
+        case UNDO -> {
+          if (!(inspected instanceof WorldInspection.World))
+            throw new IOException("Choose a converted world folder to restore.");
+        }
+        case RECOVER -> {
+          if (!(inspected instanceof WorldInspection.Interrupted))
+            throw new IOException("Choose a folder with an interrupted conversion or undo.");
+        }
+      }
+      var shutdown = new CompletableFuture<Void>();
+      var session = new ConversionSession(settings, shutdown, layout -> reopening = layout);
+      var conversion = new WorldConversion(engine, root, mutationRuns, session);
+      SwingUtilities.invokeLater(() -> close(root, shutdown));
+      shutdown.join();
+      closed = true;
+      try (var review = action.prepare(conversion, assembly)) {
+        var confirmed =
+            CompletableFuture.supplyAsync(
+                () -> action.confirm(welcomeFrame, review), SwingUtilities::invokeLater);
+        if (!confirmed.join()) return null;
+        var outcome = review.confirm();
+        if (!outcome.refusals().isEmpty())
+          return WorldConversionDialog.findings(outcome.refusals());
+        var report = outcome.report().orElseThrow();
+        return root + "\n" + report.status() + "\n" + report.reason();
+      }
+    }
+
+    private void close(Path root, CompletableFuture<Void> shutdown) {
+      if (operations.pending() || operations.formatLocked() || ownership.blocked(root)) {
+        shutdown.completeExceptionally(
+            new IOException("Wait for the current operation to finish."));
+        return;
+      }
+      var frames =
+          openSites.entrySet().stream()
+              .filter(
+                  entry -> entry.getKey().isDisplayable() && entry.getValue().path().equals(root))
+              .map(Map.Entry::getKey)
+              .toList();
+      if (frames.size() > 1) {
+        shutdown.completeExceptionally(new IOException("Close the other windows for " + root));
+      } else if (frames.isEmpty()) {
+        shutdown.complete(null);
+      } else {
+        try {
+          frames
+              .getFirst()
+              .requestClose(
+                  () -> shutdown.complete(null),
+                  () ->
+                      shutdown.completeExceptionally(
+                          new IOException("Closing the site was cancelled.")));
+        } catch (RuntimeException failure) {
+          shutdown.completeExceptionally(failure);
+        }
+      }
+    }
+
+    private void finish(@Nullable String message) {
+      converting = false;
+      var layout = reopening;
+      if (layout != null && !ownership.blocked(layout.root())) {
+        openWorkspace(new SiteSelection(layout.root(), SiteMode.LOCAL, null, null, layout), null);
+      } else if (closed) {
+        message =
+            Objects.toString(message, "")
+                + "\nStudio kept the folder closed. Check "
+                + folder
+                + " before opening it again.";
+      }
+      if (message != null) Messages.inform(welcomeFrame, action.title(), message);
+      welcomeReturn.showIfNoWindow();
+    }
+  }
+
   private void rememberSite(OpenSite site, @Nullable Path previousLocation, JFrame owner) {
     if (preferences == null || site.example()) return;
     var openedAt = Instant.now();
@@ -1007,6 +1226,16 @@ public final class Screens {
       engine = WorkspaceEngine.forWindow(preferences, frame, this::status);
       engine.bindSettings(() -> run("engine.settings"));
       if (worlds == WorldOpening.WORLDS) {
+        for (var action : WorldConversionDialog.values()) {
+          actions.register(
+              action
+                  .action(() -> {
+                    var owner = window();
+                    FilePickers.folder(owner, action.title(), "Choose folder", null)
+                        .ifPresent(folder -> reviewConversion(owner, folder, action));
+                  })
+                  .availableWhen(this::newWorldUnavailable));
+        }
         actions.register(
             SiteActions.SiteAction.of(NewWorldDialog.ID, "New world…", this::newWorld)
                 .withKeys("shift meta N", "shift ctrl N")
@@ -1191,6 +1420,7 @@ public final class Screens {
     }
 
     private @Nullable String newWorldUnavailable() {
+      if (converting) return "Wait for the conversion review to finish.";
       if (operations.formatLocked()) return "Wait for formatting to finish.";
       if (engine.current().isPresent()) return null;
       return engine.searching()

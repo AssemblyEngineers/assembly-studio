@@ -23,6 +23,7 @@ import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Where one site's saved pane layout lives.
@@ -61,14 +62,16 @@ public record LayoutStore(@Nullable Path file) {
 
   /// The store for a site, under the folder that holds the preferences file.
   public static LayoutStore forSite(
-      @Nullable StudioPreferences preferences, Path siteRoot, String siteName) {
+      @Nullable StudioPreferences preferences, SiteScope scope, String siteName) {
     if (preferences == null) return NONE;
+    var directory = scope.windowSettings(preferences.directory().resolve("layouts"));
     return new LayoutStore(
-        preferences
-            .directory()
-            .resolve("layouts")
-            .resolve(GENERATION)
-            .resolve(stem(siteRoot, siteName) + ".xml"));
+        directory.resolve(GENERATION).resolve(stem(scope.root(), siteName) + ".xml"));
+  }
+
+  public static LayoutStore forSite(
+      @Nullable StudioPreferences preferences, Path siteRoot, String siteName) {
+    return forSite(preferences, SiteScope.legacy(siteRoot.toAbsolutePath().normalize()), siteName);
   }
 
   /// The file name, without its extension, that Studio's per-site files use: the site's name and a

@@ -44,6 +44,15 @@ public record SiteScope(Path root, WorldInspection.@Nullable World inspection) {
     return inspection.format().world() + " · " + inspection.assembly().name();
   }
 
+  /// Old settings belong to the original site. Keep them available only after undo.
+  public Path windowSettings(Path directory) {
+    if (inspection == null) return directory;
+    return directory
+        .resolve("worlds")
+        .resolve(inspection.format().world())
+        .resolve(inspection.assembly().name());
+  }
+
   public String store() {
     return inspection == null ? ".ae" : ".ae-world";
   }

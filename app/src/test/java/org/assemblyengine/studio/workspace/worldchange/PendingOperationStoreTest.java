@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;
@@ -40,6 +41,21 @@ class PendingOperationStoreTest {
         new Operation(
             true, "sandbox", List.of(), List.of(RECEIPT), directory.resolve("ae"), site());
     return new State(operation, phase, SNAPSHOT, unchecked, "");
+  }
+
+  @Test
+  void conversionChecksPendingVerificationUnderEveryNameForTheRoot() throws Exception {
+    assertEquals(List.of(), PendingOperationStore.unfinished(directory, site()));
+    var older = PendingOperationStore.file(directory, site(), "Before conversion");
+    PendingOperationStore.save(older, state(Phase.VERIFYING, List.of(RECEIPT))).join();
+    assertEquals(List.of(older), PendingOperationStore.unfinished(directory, site()));
+    assertEquals(
+        List.of(), PendingOperationStore.unfinished(directory, directory.resolve("other")));
+    PendingOperationStore.save(older, state(Phase.MATCH, List.of())).join();
+    assertEquals(List.of(), PendingOperationStore.unfinished(directory, site()));
+    Files.writeString(older, "invalid");
+    assertThrows(
+        CompletionException.class, () -> PendingOperationStore.unfinished(directory, site()));
   }
 
   @Test

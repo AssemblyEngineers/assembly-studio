@@ -576,7 +576,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       this.appQuit = appQuit;
       this.site = site;
       recording = site.recording().orElse(null);
-      layoutStore = LayoutStore.forSite(preferences, site.root(), site.name());
+      layoutStore = LayoutStore.forSite(preferences, new SiteScope(site), site.name());
       this.files = new SiteFileMonitor(site);
       this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns, deliveries);
       elementDiscovery = new ElementDiscovery(site.root());
@@ -1332,7 +1332,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       SiteMemory.@Nullable Prepared prepared) {
     if (preferences == null || site.isDemo()) return null;
     return prepared == null
-        ? SiteMemory.prepare(preferences.siteStatesDirectory(), site.root())
+        ? SiteMemory.prepare(preferences.siteStatesDirectory(), new SiteScope(site))
         : prepared;
   }
 
