@@ -249,7 +249,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
       Map<String, Path> paths,
       Map<Path, EditorPanel.EditBuffer> buffers,
       boolean replacing) {
-    var path = world == null ? relative(value) : world.designPath(value, replacing);
+    var path = world == null ? relative(value) : world.proposalPath(value, replacing);
     paths.put(value, path);
     if (!buffers.containsKey(path))
       editor.editBuffer(path).ifPresent(buffer -> buffers.put(path, buffer));
@@ -356,13 +356,16 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
 
   private void checkWorldPaths(Map<String, Path> paths) throws IOException {
     if (world == null) return;
-    for (var entry : paths.entrySet()) world.checkDesign(entry.getKey(), entry.getValue());
+    for (var entry : paths.entrySet()) world.checkProposalPath(entry.getKey(), entry.getValue());
   }
 
   private void checkCoverage(Path root, Map<String, Path> paths, Map<Path, FileState> states)
       throws IOException {
     if (world != null) {
       checkWorldPaths(paths);
+      var changes = new LinkedHashMap<Path, @Nullable String>();
+      states.forEach((path, state) -> changes.put(path, state.text));
+      world.checkProposalCoverage(changes);
       return;
     }
     var after = new LinkedHashMap<String, @Nullable String>();

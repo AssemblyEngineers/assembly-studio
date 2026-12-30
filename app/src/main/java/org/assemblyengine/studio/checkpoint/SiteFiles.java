@@ -75,8 +75,29 @@ public final class SiteFiles {
   /// been confined by the caller. This method performs blocking disk reads.
   public static void requireCheckpointCoverage(
       Path site, Map<String, @Nullable String> replacements) throws IOException {
+    requireCheckpointCoverage(site, replacements, false);
+  }
+
+  /// A world proposal is checked in assembly-relative names. Neither header can supply a data
+  /// reference, and a relocated legacy design is already present under its physical name.
+  public static void requireAssemblyCoverage(
+      Path assembly, Map<String, @Nullable String> replacements) throws IOException {
+    requireCheckpointCoverage(assembly, replacements, true);
+  }
+
+  public static boolean rawDataPath(String path) {
+    return path.startsWith("data/")
+        && !path.equals("data/solved")
+        && !path.equals("data/stores")
+        && !solveData(path)
+        && DATA_PATH.matcher(path.substring("data/".length())).matches();
+  }
+
+  private static void requireCheckpointCoverage(
+      Path site, Map<String, @Nullable String> replacements, boolean assembly) throws IOException {
     if (!validateReplacementPaths(site, replacements)) return;
     var designs = designFiles(site);
+    if (assembly) designs = designs.stream().filter(path -> !path.equals("assembly.ae")).toList();
     var namedBefore = new TreeSet<>(namedData(site, designs, dataFiles(site)));
     var namedAfter = prospectiveData(site, designs, replacements);
     for (var entry : replacements.entrySet()) {

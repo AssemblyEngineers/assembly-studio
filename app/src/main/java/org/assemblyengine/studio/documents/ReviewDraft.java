@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.function.BooleanSupplier;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.OpenBuffers;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
@@ -93,6 +94,11 @@ public record ReviewDraft(
     @Override
     public String name() {
       return path.toString();
+    }
+
+    @Override
+    public @Nullable SiteWriteLock dataLock() {
+      return target.dataLock();
     }
 
     void check() throws IOException {

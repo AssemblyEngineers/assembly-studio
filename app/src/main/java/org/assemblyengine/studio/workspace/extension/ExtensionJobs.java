@@ -314,7 +314,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   @Override
   public OwnedJob startSurvey(SurveyRequest request) {
     admit();
-    if (world != null) throw refuse("Studio can’t yet review a survey in this world.", null);
+    if (world != null) throw refuse("The engine doesn’t offer surveys for this world.", null);
     Objects.requireNonNull(request);
     var box = request.area() == SurveyArea.SELECTION ? selectionBounds() : null;
     var typed = window.typing();

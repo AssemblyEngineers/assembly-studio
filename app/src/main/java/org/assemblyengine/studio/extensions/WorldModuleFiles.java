@@ -10,12 +10,14 @@ import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeSet;
 import java.util.function.Function;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.checkpoint.SiteFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.documents.DesignText;
 import org.jspecify.annotations.Nullable;
@@ -87,6 +89,22 @@ public final class WorldModuleFiles {
     return local.toString().equals(renamed) ? HEADER.toString() : SitePath.slashed(local);
   }
 
+  /// A proposal can also name ordinary data. The worker checks its references against the entire
+  /// edit, since a design in the same proposal can introduce a new data file.
+  public Path proposalPath(String name, boolean replacing) {
+    if (SiteFiles.rawDataPath(name)) return assembly.resolve(name);
+    return designPath(name, replacing);
+  }
+
+  public void checkProposalCoverage(Map<Path, @Nullable String> changes) throws IOException {
+    var local = new LinkedHashMap<String, @Nullable String>();
+    for (var entry : changes.entrySet())
+      local.put(SitePath.slashed(assembly.relativize(entry.getKey())), entry.getValue());
+    world.checkCurrent();
+    SiteFiles.requireAssemblyCoverage(root.resolve(assembly), local);
+    world.checkCurrent();
+  }
+
   /// A design destination must round-trip. The only writable interpretation of assembly.ae is the
   /// existing, relocated design. Creation and moves cannot allocate that name.
   public Path designPath(String name, boolean replacing) {
@@ -116,7 +134,7 @@ public final class WorldModuleFiles {
   }
 
   /// On the worker, recheck the declaration and every existing ancestor, including links.
-  public void checkDesign(String logical, Path target) throws IOException {
+  public void checkProposalPath(String logical, Path target) throws IOException {
     read(
         Path.of(logical),
         () -> {

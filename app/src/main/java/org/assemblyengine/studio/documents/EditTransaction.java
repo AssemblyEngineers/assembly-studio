@@ -6,8 +6,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
+import org.jspecify.annotations.Nullable;
 
 /// A failed multi-file edit reverses only the writes it completed, in reverse order. Each operation
 /// checks ownership again before reverting, since the files are shared with other tools.
@@ -16,6 +18,11 @@ final class EditTransaction {
 
   /// One reversible change. Apply and revert leave nothing behind when they fail.
   interface Write {
+    /// A raw input and its referring designs must share the world lock through rollback.
+    default @Nullable SiteWriteLock dataLock() {
+      return null;
+    }
+
     void apply(DiskWrites diskWrites) throws IOException;
 
     void revert(DiskWrites diskWrites) throws IOException;
@@ -43,6 +50,22 @@ final class EditTransaction {
   /// Runs the steps in order, and if one fails puts back those already made in the opposite order.
   /// `forward` false runs [Write#revert] and puts back with [Write#apply].
   static Result run(List<? extends Write> order, boolean forward) {
+    for (var step : order) {
+      var lock = step.dataLock();
+      if (lock == null) continue;
+      try {
+        return lock.locked(() -> runSteps(order, forward));
+      } catch (IOException failure) {
+        return new Result(
+            Optional.of(
+                new Refused("Studio couldn’t lock this world for the edit.", failure.toString())),
+            List.of());
+      }
+    }
+    return runSteps(order, forward);
+  }
+
+  private static Result runSteps(List<? extends Write> order, boolean forward) {
     var done = new ArrayList<Write>();
     var diskWrites = new DiskWrites();
     for (Write step : order) {

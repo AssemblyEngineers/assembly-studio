@@ -6,11 +6,16 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.text.Normalizer;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.TreeMap;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.checkpoint.SiteFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.documents.StudioDocument.WorldSite;
+import org.assemblyengine.studio.serve.WorkspaceEdit.LocalFile;
+import org.jspecify.annotations.Nullable;
 
 /// A workspace edit uses physical design names only. In particular it never treats either header as
 /// an ordinary document, even when a module used the old spelling assembly.ae.
@@ -50,9 +55,37 @@ final class WorldDesigns {
     SitePath.requireNoFileDirectoryCollision(files.stream().map(SitePath::slashed).toList());
   }
 
-  void check(Path file) throws IOException {
+  boolean rawData(Path file) {
+    return file.startsWith(assembly)
+        && SiteFiles.rawDataPath(SitePath.slashed(assembly.relativize(file)));
+  }
+
+  /// Only complete local proposals can touch data. Engine text edits still go through check().
+  void checkLocal(Path file) throws IOException {
+    if (!rawData(file)) {
+      check(file);
+      return;
+    }
+    SitePath.requireWritable(site.root().resolve(assembly), assembly.relativize(file));
+    checkPhysical(file);
+  }
+
+  void checkCoverage(Map<Path, LocalFile> files) throws IOException {
+    if (files.keySet().stream().noneMatch(this::rawData)) return;
+    var changes = new LinkedHashMap<String, @Nullable String>();
+    for (var entry : files.entrySet())
+      changes.put(SitePath.slashed(assembly.relativize(entry.getKey())), entry.getValue().text());
+    SiteFiles.requireAssemblyCoverage(site.root().resolve(assembly), changes);
     world.checkCurrent();
+  }
+
+  void check(Path file) throws IOException {
     checkName(file);
+    checkPhysical(file);
+  }
+
+  private void checkPhysical(Path file) throws IOException {
+    world.checkCurrent();
     var root = site.root();
     var observation = SitePath.observe(root, file);
     if (observation == null) {

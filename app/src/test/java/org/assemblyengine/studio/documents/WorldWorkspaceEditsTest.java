@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -79,6 +80,97 @@ class WorldWorkspaceEditsTest {
     assertEquals("new", Files.readString(root.resolve("bay/door.ae")));
     assertEquals("created", Files.readString(root.resolve("bay/next.ae")));
     assertInstanceOf(Refused.class, applier.apply(proposal));
+  }
+
+  @Test
+  void cancellingAMixedDraftRollsBackBothFilesUnderTheWorldLock() throws IOException {
+    var data = Files.createDirectory(root.resolve("bay/data")).resolve("shape.bin");
+    var edit =
+        new WorkspaceEdit(
+            List.of(
+                local("bay/door.ae", "old", "door { shape = \"shape.bin\" }"),
+                local("bay/data/shape.bin", null, "new"),
+                local("bay/added.ae", null, "added")));
+    var lock = new SiteWriteLock(root, site.world().orElseThrow().format());
+    var draft =
+        applier.saveDraft(
+            edit,
+            () -> {
+              org.junit.jupiter.api.Assertions.assertThrows(
+                  SiteWriteLock.Busy.class, () -> lock.locked(() -> null));
+              return !Files.exists(data);
+            });
+    assertTrue(draft.refusal().isPresent());
+    assertFalse(draft.changed());
+    assertFalse(Files.exists(data));
+    assertEquals("old", Files.readString(root.resolve("bay/door.ae")));
+  }
+
+  @Test
+  void namedInputsShareTheDraftAndUndoWithTheDesign() throws IOException {
+    var data = Files.createDirectory(root.resolve("bay/data"));
+    var input = data.resolve("shape.bin");
+    Files.writeString(input, "old");
+    var design = "door { shape = \"shape.bin\" }";
+    Files.writeString(root.resolve("bay/door.ae"), design);
+    var edit =
+        new WorkspaceEdit(
+            List.of(
+                local("bay/door.ae", design, "door { shape = \"new.bin\" }"),
+                local("bay/data/shape.bin", "old", null),
+                local("bay/data/new.bin", null, "new")));
+    var applied = assertInstanceOf(Applied.class, applier.apply(edit));
+    assertFalse(Files.exists(input));
+    assertEquals("new", Files.readString(data.resolve("new.bin")));
+    assertTrue(applied.undo().isEmpty());
+    assertEquals("old", Files.readString(input));
+    assertFalse(Files.exists(data.resolve("new.bin")));
+    var replacement = new WorkspaceEdit(List.of(local("bay/data/shape.bin", "old", "changed")));
+    assertTrue(applier.saveDraft(replacement, () -> true).refusal().isEmpty());
+    assertEquals("changed", Files.readString(input));
+    assertTrue(applied.redo().isPresent());
+    assertEquals(design, Files.readString(root.resolve("bay/door.ae")));
+  }
+
+  @Test
+  void dataPathsNeedLocalReferencesAndCannotReachManagedFiles() throws IOException {
+    var data = Files.createDirectory(root.resolve("bay/data"));
+    Files.createSymbolicLink(data.resolve("linked"), root.resolve("bay"));
+    for (var path :
+        List.of(
+            "data/orphan.bin",
+            "data/solved/front.shape",
+            "data/stores/example/file",
+            "data/linked/file",
+            "data/Solved/file",
+            ".ae-world/bindings/bay.json",
+            "other/data/shape.bin")) {
+      var target = path.startsWith("data/") ? "bay/" + path : path;
+      var text =
+          path.equals("data/orphan.bin")
+              ? "door {}"
+              : "door { shape = \"" + path.substring(5) + "\" }";
+      var edit =
+          new WorkspaceEdit(
+              List.of(local("bay/door.ae", "old", text), local(target, null, "data")));
+      assertInstanceOf(Refused.class, applier.apply(edit), target);
+      assertTrue(applier.saveDraft(edit, () -> true).refusal().isPresent(), target);
+      assertEquals("old", Files.readString(root.resolve("bay/door.ae")));
+    }
+  }
+
+  @Test
+  void engineTextEditsCannotChangeAnInputEvenWhenNamed() throws IOException {
+    Files.writeString(root.resolve("bay/door.ae"), "door { shape = \"shape.bin\" }");
+    var file = Files.createDirectory(root.resolve("bay/data")).resolve("shape.bin");
+    Files.writeString(file, "old");
+    var start = new WorkspaceEdit.Position(0, 0);
+    var text = new WorkspaceEdit.TextEdit(new WorkspaceEdit.Range(start, start), "new");
+    var edit =
+        new WorkspaceEdit(
+            List.of(new WorkspaceEdit.FileEdit(file.toUri().toString(), null, List.of(text))));
+    assertInstanceOf(Refused.class, applier.apply(edit));
+    assertEquals("old", Files.readString(file));
   }
 
   @Test

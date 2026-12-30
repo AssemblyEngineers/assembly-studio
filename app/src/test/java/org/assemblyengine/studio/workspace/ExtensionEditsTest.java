@@ -364,8 +364,7 @@ class ExtensionEditsTest {
         ui(() -> proposals(view.proposals()).lastAcceptanceForTest().files));
   }
 
-  @Test
-  void worldEditsTargetTheMappedDesignAndRefuseTheHeaderAndForeignPaths() throws Exception {
+  private WorldInspection.World convertedWorld() throws IOException {
     Files.delete(site.resolve("site.ae"));
     write("world.ae", "world hall { format = 2 language = 1 }");
     write(
@@ -379,15 +378,19 @@ class ExtensionEditsTest {
             + "a".repeat(64)
             + "\",\"assembly\":\"bay\",\"design_paths\":{\"assembly.ae\":\"assembly_design.ae\"},"
             + "\"manifest\":null,\"plans\":{},\"receipts\":0},\"world\":\"hall\"}");
-    var world =
-        new WorldInspection.World(
-            WorldFormat.read(site, "hall", "bay"),
-            new WorldInspection.Assembly(
-                "bay",
-                "minecraft:overworld",
-                new WorldInspection.Point(0, 0, 0),
-                new WorldInspection.Point(1, 2, 3)),
-            null);
+    return new WorldInspection.World(
+        WorldFormat.read(site, "hall", "bay"),
+        new WorldInspection.Assembly(
+            "bay",
+            "minecraft:overworld",
+            new WorldInspection.Point(0, 0, 0),
+            new WorldInspection.Point(1, 2, 3)),
+        null);
+  }
+
+  @Test
+  void worldEditsTargetTheMappedDesignAndRefuseTheHeaderAndForeignPaths() throws Exception {
+    var world = convertedWorld();
     var requested = new CompletableFuture<WorkspaceEdit>();
     try (var server = new org.assemblyengine.studio.lsp.LanguageServerSession()) {
       SwingUtilities.invokeAndWait(() -> {
@@ -412,33 +415,40 @@ class ExtensionEditsTest {
                 "assembly_design.ae",
                 "../other/front.ae",
                 ".ae/jobs/other.ae",
-                "data/shape.ae"))
+                "data/solved/shape.ae",
+                "data/stores/example.component/file",
+                "data/../shape.ae",
+                "data//shape.ae"))
           edits.oneUndoStep(
               "example.tool", new Proposal("Create", List.of(new Create(file, "new"))));
-        assertEquals(6, notices.size());
+        assertEquals(9, notices.size());
         edits.oneUndoStep(
             "example.tool",
-            new Proposal("Replace", List.of(new Replace("assembly.ae", "old", "new"))));
+            new Proposal(
+                "Replace",
+                List.of(
+                    new Replace("assembly.ae", "old", "door { shape = \"shape.bin\" }"),
+                    new Create("data/shape.bin", "data"))));
       });
-      var change =
-          assertInstanceOf(
-              WorkspaceEdit.LocalFile.class,
-              requested.get(20, TimeUnit.SECONDS).changes().getFirst());
+      var proposal = requested.get(20, TimeUnit.SECONDS);
+      var change = assertInstanceOf(WorkspaceEdit.LocalFile.class, proposal.changes().getFirst());
       assertEquals(site.resolve("bay/assembly_design.ae").toUri().toString(), change.uri());
       assertEquals("old", change.diskText());
-      assertEquals("new", change.text());
+      assertEquals("door { shape = \"shape.bin\" }", change.text());
+      var data = assertInstanceOf(WorkspaceEdit.LocalFile.class, proposal.changes().getLast());
+      assertEquals(site.resolve("bay/data/shape.bin").toUri().toString(), data.uri());
       var applier =
           new WorkspaceEditApplier(
               DemoSite.openWorld(world), path -> Optional.empty(), new HashSet<>());
-      var applied =
-          assertInstanceOf(
-              WorkspaceEditApplier.Applied.class,
-              applier.apply(new WorkspaceEdit(List.of(change))));
-      assertEquals("new", read("bay/assembly_design.ae"));
+      var applied = assertInstanceOf(WorkspaceEditApplier.Applied.class, applier.apply(proposal));
+      assertEquals(change.text(), read("bay/assembly_design.ae"));
+      assertEquals("data", read("bay/data/shape.bin"));
       assertTrue(applied.undo().isEmpty());
       assertEquals("old", read("bay/assembly_design.ae"));
+      assertFalse(Files.exists(site.resolve("bay/data/shape.bin")));
       assertTrue(applied.redo().isEmpty());
-      assertEquals("new", read("bay/assembly_design.ae"));
+      assertEquals(change.text(), read("bay/assembly_design.ae"));
+      assertEquals("data", read("bay/data/shape.bin"));
       assertTrue(read("bay/assembly.ae").startsWith("assembly bay"));
     }
   }

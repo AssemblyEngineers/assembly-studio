@@ -9,6 +9,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
@@ -53,6 +54,10 @@ final class LocalDocumentWrite {
     }
   }
 
+  @Nullable SiteWriteLock dataLock() {
+    return designs != null && designs.rawData(file) ? designs.lock() : null;
+  }
+
   void write(@Nullable String expected, @Nullable String text, DiskWrites diskWrites)
       throws IOException {
     if (designs == null) {
@@ -61,7 +66,7 @@ final class LocalDocumentWrite {
     } else {
       designs
           .lock()
-          .locked(() -> {
+          .restoring(() -> {
             writeChecked(expected, text, diskWrites);
             return null;
           });
@@ -70,7 +75,7 @@ final class LocalDocumentWrite {
 
   void check() throws IOException {
     if (designs == null) confined(root, file);
-    else designs.check(file);
+    else designs.checkLocal(file);
   }
 
   void checkChange(@Nullable String expected, @Nullable String text) throws IOException {
@@ -95,6 +100,10 @@ final class LocalDocumentWrite {
     }
     if (expected != null) {
       if (expected.equals(text)) return;
+      if (designs != null && designs.rawData(file)) {
+        replaceData(target, expected, text, diskWrites);
+        return;
+      }
       var document = designs == null ? StudioDocument.openInSite(root, file) : designs.open(file);
       if (!document.text().equals(expected)) throw new IOException("the saved document changed");
       document.setText(text);
@@ -104,6 +113,23 @@ final class LocalDocumentWrite {
       return;
     }
     create(target, text, diskWrites);
+  }
+
+  /// Raw inputs are read-only in the editor. Only this guarded local transaction may replace one.
+  private void replaceData(Path target, String expected, String text, DiskWrites diskWrites)
+      throws IOException {
+    var temporary = DesignFiles.temporaryBeside(target, ".studio-edit-");
+    try {
+      Files.writeString(temporary, text, StandardCharsets.UTF_8);
+      DesignFiles.keepMode(temporary, target);
+      DurableFiles.force(temporary);
+      check();
+      if (!expected.equals(diskText(target))) throw new IOException("the saved document changed");
+      DurableFiles.replace(temporary, target);
+      diskWrites.changed(file);
+    } finally {
+      Files.deleteIfExists(temporary);
+    }
   }
 
   private void create(Path target, String text, DiskWrites diskWrites) throws IOException {

@@ -24,6 +24,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SourceLines;
 import org.assemblyengine.studio.diff.TextPatch;
@@ -301,7 +302,7 @@ public final class WorkspaceEditApplier {
           if (NewerWorld.at(step.root())) return NewerWorld.SENTENCE;
         } else {
           try {
-            designs.check(step.file());
+            designs.checkLocal(step.file());
           } catch (IOException e) {
             return "The world or its design files changed. Reopen the world before replaying the edit.";
           }
@@ -372,11 +373,12 @@ public final class WorkspaceEditApplier {
       for (var change : edit.changes()) {
         if (!(change instanceof WorkspaceEdit.LocalFile local))
           throw new Refusal("Only complete local documents can be saved for review.");
-        var file = relative(root, local.uri());
+        var file = relative(root, local.uri(), true);
         if (files.putIfAbsent(file, local) != null)
           throw new Refusal(name(file) + " is named twice by the edit.");
       }
       checkSet(files.keySet());
+      checkCoverage(files);
       return ReviewDraft.save(root, designs, files, open, active);
     } catch (Refusal refusal) {
       // Every Refusal is made with a message.
@@ -467,7 +469,7 @@ public final class WorkspaceEditApplier {
 
   private Plan plan(WorkspaceEdit edit, boolean printed) throws Refusal {
     var root = realSiteRoot();
-    var planner = new EditPlanner(root, printed, localFiles(root, edit));
+    var planner = new EditPlanner(root, printed, localFiles(root, edit, printed));
     for (var change : edit.changes()) planner.collect(change);
     return planner.finish();
   }
@@ -484,20 +486,31 @@ public final class WorkspaceEditApplier {
     }
   }
 
-  private Set<Path> localFiles(Path root, WorkspaceEdit edit) throws Refusal {
-    var local = new HashSet<Path>();
+  private Set<Path> localFiles(Path root, WorkspaceEdit edit, boolean printed) throws Refusal {
+    var local = new LinkedHashMap<Path, WorkspaceEdit.LocalFile>();
     var named = new LinkedHashSet<Path>();
     for (var change : edit.changes()) {
       if (change instanceof WorkspaceEdit.LocalFile file) {
-        var path = relative(root, file.uri());
-        if (!local.add(path)) throw new Refusal(name(path) + " is named twice by the edit.");
+        var path = relative(root, file.uri(), !printed);
+        if (local.putIfAbsent(path, file) != null)
+          throw new Refusal(name(path) + " is named twice by the edit.");
         named.add(path);
       } else if (designs != null && change instanceof WorkspaceEdit.FileEdit file) {
         named.add(relative(root, file.uri()));
       }
     }
     checkSet(named);
-    return local;
+    checkCoverage(local);
+    return local.keySet();
+  }
+
+  private void checkCoverage(Map<Path, WorkspaceEdit.LocalFile> files) throws Refusal {
+    if (designs == null) return;
+    try {
+      designs.checkCoverage(files);
+    } catch (IOException failure) {
+      throw new Refusal("Studio couldn’t verify the proposed data files.", failure.getMessage());
+    }
   }
 
   private void checkSet(Collection<Path> files) throws Refusal {
@@ -550,10 +563,12 @@ public final class WorkspaceEditApplier {
     }
 
     private void collectLocal(WorkspaceEdit.LocalFile change) throws Refusal {
-      var file = relative(root, change.uri());
+      var file = relative(root, change.uri(), true);
       boolean creating = change.expectedText() == null && change.text() != null;
       // An empty settings block can be omitted when its file is absent.
-      if (creating && emptySettings(Objects.requireNonNull(change.text()))) return;
+      if (creating
+          && (designs == null || !designs.rawData(file))
+          && emptySettings(Objects.requireNonNull(change.text()))) return;
       documents.put(file, new PlannedLocal(localStep(root, file, change), creating));
     }
 
@@ -650,6 +665,10 @@ public final class WorkspaceEditApplier {
 
   /// The site-relative path of a `file:` URI, which must be a file inside the site.
   private Path relative(Path root, String uri) throws Refusal {
+    return relative(root, uri, false);
+  }
+
+  private Path relative(Path root, String uri, boolean local) throws Refusal {
     Path absolute;
     try {
       var parsed = URI.create(uri);
@@ -672,7 +691,8 @@ public final class WorkspaceEditApplier {
     var relative = base.relativize(absolute);
     if (designs != null) {
       try {
-        designs.check(relative);
+        if (local) designs.checkLocal(relative);
+        else designs.check(relative);
       } catch (IOException e) {
         throw new Refusal(
             "Studio couldn’t verify the design " + name(relative) + ".", e.toString());
@@ -850,6 +870,11 @@ public final class WorkspaceEditApplier {
       diskWrite = new LocalDocumentWrite(root, file, designs);
       this.file = file;
       this.change = change;
+    }
+
+    @Override
+    public @Nullable SiteWriteLock dataLock() {
+      return diskWrite.dataLock();
     }
 
     @Override
