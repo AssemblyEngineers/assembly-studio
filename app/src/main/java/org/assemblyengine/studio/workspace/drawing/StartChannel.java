@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.ServeChannel;
+import org.jspecify.annotations.Nullable;
 
 /// A check or reconnect can intervene while the session reads the editor buffer or publishes its
 /// starting state. A fresh start has to pass catalog eligibility at the send boundary too.
@@ -18,7 +19,7 @@ import org.assemblyengine.studio.serve.ServeChannel;
 final class StartChannel implements ServeChannel {
   private final ServeChannel delegate;
   private final DrawingToolCatalog catalog;
-  private DrawingToolCatalog.Choice starting;
+  private DrawingToolCatalog.@Nullable Choice starting;
 
   StartChannel(ServeChannel delegate, DrawingToolCatalog catalog) {
     this.delegate = delegate;
@@ -46,13 +47,13 @@ final class StartChannel implements ServeChannel {
   }
 
   @Override
-  public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+  public CompletableFuture<Object> request(String method, @Nullable Map<String, Object> params) {
     return delegate.request(method, params);
   }
 
   @Override
   public CompletableFuture<Object> request(
-      String method, Map<String, Object> params, long generation) {
+      String method, @Nullable Map<String, Object> params, long generation) {
     if (starting != null) {
       if (starting.workerGeneration() != generation)
         return CompletableFuture.failedFuture(new LanguageServer.EngineRestartedException());
@@ -74,13 +75,13 @@ final class StartChannel implements ServeChannel {
   }
 
   @Override
-  public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+  public Runnable subscribe(String method, Consumer<Map<String, @Nullable Object>> listener) {
     return delegate.subscribe(method, listener);
   }
 
   @Override
   public Runnable subscribeWithGeneration(
-      String method, ObjLongConsumer<Map<String, Object>> listener) {
+      String method, ObjLongConsumer<Map<String, @Nullable Object>> listener) {
     return delegate.subscribeWithGeneration(method, listener);
   }
 }

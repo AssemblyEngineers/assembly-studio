@@ -9,6 +9,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.serve.ToolClient;
+import org.jspecify.annotations.Nullable;
 
 /// One site action per discovered drawing tool, for as long as the catalog knows it and no module
 /// declares it. Each registration is removed when its tool leaves the catalog or on [#close]. All
@@ -17,7 +18,7 @@ final class DiscoveredToolActions {
   private final SiteActions actions;
   private final Supplier<List<ToolClient.ToolInfo>> known;
   private final Predicate<ToolClient.ToolInfo> declaredByModule;
-  private final Function<ToolClient.ToolInfo, String> reason;
+  private final Function<ToolClient.ToolInfo, @Nullable String> reason;
   private final Consumer<ToolClient.ToolInfo> start;
   private List<ToolClient.ToolInfo> declared = List.of();
   private boolean closed;
@@ -30,7 +31,7 @@ final class DiscoveredToolActions {
       SiteActions actions,
       Supplier<List<ToolClient.ToolInfo>> known,
       Predicate<ToolClient.ToolInfo> declaredByModule,
-      Function<ToolClient.ToolInfo, String> reason,
+      Function<ToolClient.ToolInfo, @Nullable String> reason,
       Consumer<ToolClient.ToolInfo> start) {
     this.actions = actions;
     this.known = known;

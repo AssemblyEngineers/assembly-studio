@@ -15,6 +15,7 @@ import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.ToolClient.ToolInfo;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.jspecify.annotations.Nullable;
 
 /// Owns discovery on the workspace event thread. A previous result can name disabled palette
 /// actions while a new check or request is in flight. Only a result for the live input can start a
@@ -43,7 +44,7 @@ final class DrawingToolCatalog implements AutoCloseable {
       Map<String, Integer> versions,
       Optional<String> snapshot) {}
 
-  private record Binding(Input input, String refusal, boolean waitingForCheck) {}
+  private record Binding(Input input, @Nullable String refusal, boolean waitingForCheck) {}
 
   record Choice(Connection connection, ToolInfo tool) {
     long workerGeneration() {
@@ -65,7 +66,7 @@ final class DrawingToolCatalog implements AutoCloseable {
     Input input();
   }
 
-  private record Waiting(Input input, String reason) implements Discovery {}
+  private record Waiting(Input input, @Nullable String reason) implements Discovery {}
 
   private record Request(Input input) implements Discovery {}
 
@@ -78,8 +79,8 @@ final class DrawingToolCatalog implements AutoCloseable {
   private final Runnable connectionChanged;
   private final Runnable changed;
   private final Runnable unsubscribe;
-  private Discovery discovery;
-  private Result previous;
+  private @Nullable Discovery discovery;
+  private @Nullable Result previous;
   private boolean closed;
 
   DrawingToolCatalog(
@@ -129,7 +130,7 @@ final class DrawingToolCatalog implements AutoCloseable {
             (tools, failure) -> SwingUtilities.invokeLater(() -> finish(request, tools, failure)));
   }
 
-  private void finish(Request request, List<ToolInfo> tools, Throwable failure) {
+  private void finish(Request request, List<ToolInfo> tools, @Nullable Throwable failure) {
     if (!isCurrent(request)) return;
     if (failure == null) {
       previous = new Result(request.input(), tools);
@@ -184,12 +185,14 @@ final class DrawingToolCatalog implements AutoCloseable {
     return applies(binding) && (discovery instanceof Request || discovery instanceof Retry);
   }
 
-  ToolSession.Notice problem() {
+  ToolSession.@Nullable Notice problem() {
     return discovery instanceof Failed failed && applies(binding()) ? failed.notice() : null;
   }
 
   void retry() {
-    if (problem() != null) publish(new Request(discovery.input()), false);
+    if (discovery instanceof Failed failed && problem() != null) {
+      publish(new Request(failed.input()), false);
+    }
   }
 
   private Connection connection() {
@@ -234,19 +237,20 @@ final class DrawingToolCatalog implements AutoCloseable {
         : List.of();
   }
 
-  Result current() {
+  @Nullable Result current() {
     return discovery instanceof Result result && applies(binding()) ? result : null;
   }
 
-  String unavailableReason() {
+  @Nullable String unavailableReason() {
     return unavailableReason(binding());
   }
 
-  private String unavailableReason(Binding binding) {
+  private @Nullable String unavailableReason(Binding binding) {
     if (closed) return "This site is closed.";
     if (binding.refusal() != null) return binding.refusal();
-    if (!applies(binding)) return LOADING;
-    return switch (discovery) {
+    var found = discovery;
+    if (found == null || !applies(binding)) return LOADING;
+    return switch (found) {
       case Result result -> result.tools().isEmpty() ? "This site has no drawing tools." : null;
       case Retry retry -> retry.reason();
       case Failed failed -> failed.notice().text();
@@ -257,7 +261,7 @@ final class DrawingToolCatalog implements AutoCloseable {
 
   /// Opening a file can start a new check. A pending choice can use its result only if the same
   /// connection still offers the exact tool the builder chose.
-  String refusal(Choice choice) {
+  @Nullable String refusal(Choice choice) {
     var binding = binding();
     if (!choice.connection().equals(binding.input().connection())) return CHOOSE_AGAIN;
     if (discovery instanceof Result result && applies(binding))

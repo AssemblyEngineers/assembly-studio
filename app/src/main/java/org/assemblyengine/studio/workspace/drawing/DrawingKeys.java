@@ -20,6 +20,7 @@ import org.assemblyengine.studio.tools.StationGesture;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.view3d.ToolLayer;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.jspecify.annotations.Nullable;
 
 /// Keys that drive a drawing, from the 3D and slice views and from anywhere in the workspace
 /// window.
@@ -32,7 +33,7 @@ final class DrawingKeys {
   /// What the keys ask of the tool panel.
   interface Commands {
     /// Why a `tools.*` command cannot run now, or null.
-    String unavailableReason(String id);
+    @Nullable String unavailableReason(String id);
 
     /// Whether the in-view element pick is open, which takes Return, Backspace and Escape.
     boolean picking();
@@ -50,8 +51,8 @@ final class DrawingKeys {
   private final ToolDrawingEditor editor;
   private final ActionContext context;
   private final Commands commands;
-  private KeyboardFocusManager escapeFocus;
-  private KeyEventDispatcher escapeDrawing;
+  private @Nullable KeyboardFocusManager escapeFocus;
+  private @Nullable KeyEventDispatcher escapeDrawing;
 
   DrawingKeys(
       View3dPane view,
@@ -303,7 +304,7 @@ final class DrawingKeys {
         : source == workspace || SwingUtilities.isDescendingFrom(source, workspace);
   }
 
-  private String drawingAction(int key, boolean shift) {
+  private @Nullable String drawingAction(int key, boolean shift) {
     if (session.adjustableHeight()) {
       if (key == KeyEvent.VK_UP) return shift ? "tools.raise-box-bottom" : "tools.raise-box-top";
       if (key == KeyEvent.VK_DOWN) return shift ? "tools.lower-box-bottom" : "tools.lower-box-top";

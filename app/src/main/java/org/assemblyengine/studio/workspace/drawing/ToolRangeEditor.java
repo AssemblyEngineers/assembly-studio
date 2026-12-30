@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.drawing;
 
 import java.awt.event.ActionEvent;
 import java.util.List;
+import java.util.Objects;
 import javax.swing.AbstractAction;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -18,6 +19,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.workspace.setup.WizardStep;
+import org.jspecify.annotations.Nullable;
 
 /// Endpoints stay as text so an exact fraction never makes a round trip through floating point.
 final class ToolRangeEditor extends DialogScaffold {
@@ -29,9 +31,9 @@ final class ToolRangeEditor extends DialogScaffold {
   private final JButton details = Buttons.quiet("Details", Buttons.Height.COMPACT);
   private List<ToolClient.RangeState> ranges;
   // The field whose arrow key is being dispatched, or null.
-  private JTextField nudged;
+  private @Nullable JTextField nudged;
   // The field the message asks a number for, or null while it says something else.
-  private JTextField asked;
+  private @Nullable JTextField asked;
 
   /// @param lines the ranges that have a line in the world
   /// @param close runs once when the editor is closed, however it is closed
@@ -163,12 +165,13 @@ final class ToolRangeEditor extends DialogScaffold {
   /// Moves the number in the field whose arrow was pressed. An empty field starts at 0, and text
   /// that is not a number is left as it is for the builder to correct.
   void nudge(int by) {
-    String text = nudged.getText().strip();
+    var field = Objects.requireNonNull(nudged);
+    String text = field.getText().strip();
     try {
-      nudged.setText(text.isEmpty() ? "0" : ExactNumber.parse(text).plus(by).canonical());
+      field.setText(text.isEmpty() ? "0" : ExactNumber.parse(text).plus(by).canonical());
     } catch (IllegalArgumentException notANumber) {
       message("Enter a number to move it by one.", false);
-      asked = nudged;
+      asked = field;
     }
   }
 

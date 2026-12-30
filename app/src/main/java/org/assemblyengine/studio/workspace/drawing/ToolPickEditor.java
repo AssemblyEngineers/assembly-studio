@@ -18,6 +18,7 @@ import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// A draft preserves click order until the worker accepts its complete replacement selection.
 final class ToolPickEditor extends StudioPanel {
@@ -81,7 +82,7 @@ final class ToolPickEditor extends StudioPanel {
     return java.util.Collections.list(elements.elements());
   }
 
-  String addReason(String name, String kind) {
+  @Nullable String addReason(String name, String kind) {
     if (!state().kinds().contains(kind))
       return "Choose a different element. This selection doesn’t accept " + kind + ".";
     if (elements.contains(name)) return "This element is already selected.";
@@ -111,7 +112,7 @@ final class ToolPickEditor extends StudioPanel {
     return elements.size();
   }
 
-  String finishReason() {
+  @Nullable String finishReason() {
     var state = state();
     return count() < state.min() || count() > state.max()
         ? "Pick " + state.min() + " to " + state.max() + " elements."
@@ -123,7 +124,7 @@ final class ToolPickEditor extends StudioPanel {
     state(remove, context.unavailableReason("tools.pick-remove"));
   }
 
-  private static void state(JButton button, String reason) {
+  private static void state(JButton button, @Nullable String reason) {
     Buttons.block(button, reason);
   }
 

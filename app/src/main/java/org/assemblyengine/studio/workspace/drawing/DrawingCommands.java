@@ -4,6 +4,7 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// A drawing command must read the current address when invoked. The Inspector and the preview can
 /// change the active shape independently while a menu remains open.
@@ -110,20 +111,20 @@ public record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDr
     else drawing.changeHeight(activeShape());
   }
 
-  private String heightReason() {
+  private @Nullable String heightReason() {
     return tools.session().hasRedrawHeightOffer()
         ? null
         : drawing.changeHeightReason(activeShape());
   }
 
-  private ElementShapes.ShapeId activeShape() {
+  private ElementShapes.@Nullable ShapeId activeShape() {
     return shapes
         .currentShape()
         .map(ElementShapes.Shape::id)
         .orElseGet(() -> shapes.current().orElse(null));
   }
 
-  public ElementShapes.LevelId activeLevel() {
+  public ElementShapes.@Nullable LevelId activeLevel() {
     return shapes.currentLevel().map(ElementShapes.Level::id).orElseGet(drawing::currentLevel);
   }
 }

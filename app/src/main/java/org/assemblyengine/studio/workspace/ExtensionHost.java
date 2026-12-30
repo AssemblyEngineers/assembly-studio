@@ -18,6 +18,7 @@ import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.review.ReviewIntake;
 import org.assemblyengine.studio.workspace.run.RunLog;
+import org.jspecify.annotations.Nullable;
 
 /// What a window offers the extension modules it hosts, besides the places their contributions
 /// appear: the review and editor their work goes through, and the decisions the window keeps. Every
@@ -73,7 +74,7 @@ interface ExtensionHost {
   boolean solveElementLoading();
 
   /// Why [#startShapeTool] would refuse `member` now, or null when it would start drawing.
-  String shapeToolRefusal(String member);
+  @Nullable String shapeToolRefusal(String member);
 
   /// Starts drawing a new shape for the selected element's member `member`.
   void startShapeTool(String member);

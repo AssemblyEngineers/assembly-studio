@@ -12,6 +12,7 @@ import org.assemblyengine.studio.tools.DrawingShape;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.jspecify.annotations.Nullable;
 
 /// The selected element as the drawing tools see it: the members the Inspector last reported, the
 /// name the workspace has selected now, and whether the two still agree with the checked design.
@@ -21,8 +22,8 @@ import org.assemblyengine.studio.workspace.site.EngineReadiness;
 /// one the language server checked. All calls belong on the EDT.
 final class DrawingSelection {
   private final LanguageServer lsp;
-  private ElementInspector.MemberSelection selection;
-  private Supplier<String> selectedName =
+  private ElementInspector.@Nullable MemberSelection selection;
+  private Supplier<@Nullable String> selectedName =
       () -> selection == null ? null : selection.members().element().name();
   private Supplier<Workspace.Selected> selectionSnapshot = this::memberSnapshot;
 
@@ -37,19 +38,19 @@ final class DrawingSelection {
   }
 
   /// Returns false when `selected` is the selection already held.
-  boolean update(ElementInspector.MemberSelection selected) {
+  boolean update(ElementInspector.@Nullable MemberSelection selected) {
     if (Objects.equals(selection, selected)) return false;
     selection = selected;
     return true;
   }
 
   /// The members the Inspector last reported, or null.
-  ElementInspector.MemberSelection current() {
+  ElementInspector.@Nullable MemberSelection current() {
     return selection;
   }
 
   /// The element the workspace has selected now, or null.
-  String name() {
+  @Nullable String name() {
     return selectedName.get();
   }
 
@@ -60,10 +61,16 @@ final class DrawingSelection {
 
   /// The selected element at the snapshot its members were read from.
   Target target() {
+    var held = held();
     return new Target(
-        selection.target().path(),
-        selection.target().start(),
-        Optional.of(selection.members().retained().snapshot()));
+        held.target().path(),
+        held.target().start(),
+        Optional.of(held.members().retained().snapshot()));
+  }
+
+  /// The members behind a current selection, for callers that have just checked it is current.
+  private ElementInspector.MemberSelection held() {
+    return Objects.requireNonNull(selection);
   }
 
   /// Whether the reported members belong to the element selected now and to the checked design.
@@ -77,19 +84,19 @@ final class DrawingSelection {
   }
 
   /// Why a tool for `kinds` cannot edit the selection, or null when it can.
-  String reason(List<String> kinds) {
+  @Nullable String reason(List<String> kinds) {
     var engine = EngineReadiness.refusal(lsp.state());
     if (engine.isPresent()) return engine.get();
     if (selectedName.get() == null) return ToolBlocker.SELECT_ELEMENT.text();
     if (!isCurrent()) return "Wait for the selected element to finish loading.";
-    if (selection.readOnly()) return readOnlyReason("element");
-    if (!kinds.contains(selection.members().element().kind()))
+    if (held().readOnly()) return readOnlyReason("element");
+    if (!kinds.contains(held().members().element().kind()))
       return "Select an element this tool can edit: " + String.join(", ", kinds) + ".";
     return null;
   }
 
   /// Why the host cannot edit the selected element's shape, or null when it can.
-  String shapeEditReason() {
+  @Nullable String shapeEditReason() {
     var engine = EngineReadiness.refusal(lsp.state());
     if (engine.isPresent()) return engine.get();
     if (selection == null) return ToolBlocker.SELECT_ELEMENT.text();
@@ -99,22 +106,23 @@ final class DrawingSelection {
 
   /// Why a read-only selection cannot be edited, naming `object`.
   String readOnlyReason(String object) {
-    var path = selection.target().path();
+    var held = held();
+    var path = held.target().path();
     if (path.replace('\\', '/').startsWith(".ae/libraries/"))
-      return selection.members().element().name() + " is in a locked library.";
+      return held.members().element().name() + " is in a locked library.";
     if (lsp.checkingDesign()) return path + " changed. Wait for the preview to update.";
     return "Fix the findings in the design before editing this " + object + ".";
   }
 
   /// Whether `tool` can edit the current selection's kind.
   boolean compatible(ToolClient.ToolInfo tool) {
-    return isCurrent() && tool.kinds().contains(selection.members().element().kind());
+    return isCurrent() && tool.kinds().contains(held().members().element().kind());
   }
 
   /// The shape a sequence tool would redraw, or empty for other tools.
   Optional<DrawingShape> shape(ToolClient.ToolInfo tool) {
     return tool.gesture().orElse(null) instanceof ToolClient.Sequence
-        ? DrawingShape.read(selection.members())
+        ? DrawingShape.read(held().members())
         : Optional.empty();
   }
 
@@ -124,7 +132,7 @@ final class DrawingSelection {
   }
 
   /// Whether the selection is still `original` under the name `name`, at the same snapshot.
-  boolean same(ElementInspector.MemberSelection original, String name) {
+  boolean same(ElementInspector.@Nullable MemberSelection original, @Nullable String name) {
     if (!Objects.equals(name, selectedName.get())) return false;
     if (original == null || selection == null) return original == selection;
     return original.target().equals(selection.target())

@@ -579,7 +579,7 @@ public final class ToolLayer {
     prompt.title(title);
   }
 
-  public void resultLabel(String label) {
+  public void resultLabel(@Nullable String label) {
     prompt.workerResult(label);
   }
 

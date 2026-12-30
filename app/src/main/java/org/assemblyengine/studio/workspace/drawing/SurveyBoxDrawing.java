@@ -8,6 +8,7 @@ import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.tools.ToolSession;
+import org.jspecify.annotations.Nullable;
 
 /// The box of a module's survey, drawn with the gesture the drawing tools have for any box: two
 /// corners and a height, by pointer or typed. It writes nothing to the design. Used on the event
@@ -16,7 +17,7 @@ public final class SurveyBoxDrawing {
   private record Open(ToolSession.HostDraft draft, Runnable abandoned) {}
 
   private final ToolPanel tools;
-  private Open open;
+  private @Nullable Open open;
 
   public SurveyBoxDrawing(ToolPanel tools) {
     this.tools = tools;

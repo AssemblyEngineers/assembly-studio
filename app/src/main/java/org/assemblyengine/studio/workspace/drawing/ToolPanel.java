@@ -76,7 +76,7 @@ public final class ToolPanel {
   private BooleanSupplier externalJobs = () -> false;
   private BooleanSupplier externalJobWaits = () -> false;
   private BooleanSupplier externalSurveyWaits = () -> false;
-  private Supplier<String> externalJobName = () -> null;
+  private Supplier<@Nullable String> externalJobName = () -> null;
   private BooleanSupplier externalSurvey = () -> false;
   private final SurveyBoxDrawing surveyBox;
   private static final String TOOL_JOB_RUNNING = "A tool job is running.";
@@ -91,17 +91,17 @@ public final class ToolPanel {
   private final List<RegisteredTool> moduleTools = new ArrayList<>();
   private @Nullable RegisteredTool moduleToolOwner;
   private final Function<String, @Nullable String> text;
-  private Supplier<String> activeFile = () -> null;
+  private Supplier<@Nullable String> activeFile = () -> null;
   private final DrawingFocus focus;
   private Supplier<List<Path>> designFiles = List::of;
-  private Consumer<Path> openDesignFile;
-  private BiConsumer<Path, Runnable> openDesignFileForDrawing;
-  private ScratchDrawingForm scratchForm;
+  private @Nullable Consumer<Path> openDesignFile;
+  private @Nullable BiConsumer<Path, Runnable> openDesignFileForDrawing;
+  private @Nullable ScratchDrawingForm scratchForm;
   private long drawingRequest;
-  private KeptStart keptStart;
+  private @Nullable KeptStart keptStart;
   private final Runnable unfollow;
   private Runnable unfollowPicks = () -> {};
-  private DrawingToolCatalog.Choice unboundChoice;
+  private DrawingToolCatalog.@Nullable Choice unboundChoice;
   private Presenter presenter;
 
   /// How the panel opens its dialogs. Headless tests drive the same dialogs without a window.
@@ -132,7 +132,7 @@ public final class ToolPanel {
       ActionContext context,
       View3dPane view,
       Function<String, @Nullable String> text,
-      BiConsumer<WorkspaceEdit, Consumer<String>> apply) {
+      BiConsumer<WorkspaceEdit, Consumer<@Nullable String>> apply) {
     this.lsp = lsp;
     this.actions = actions;
     this.context = context;
@@ -193,7 +193,7 @@ public final class ToolPanel {
             context,
             new DrawingKeys.Commands() {
               @Override
-              public String unavailableReason(String id) {
+              public @Nullable String unavailableReason(String id) {
                 return ToolPanel.this.unavailableReason(id);
               }
 
@@ -245,12 +245,12 @@ public final class ToolPanel {
 
   /// Binds the worker to current editor text and the workspace's edit handler.
   private ToolSession createSession(
-      ServeChannel channel, BiConsumer<WorkspaceEdit, Consumer<String>> apply) {
+      ServeChannel channel, BiConsumer<WorkspaceEdit, Consumer<@Nullable String>> apply) {
     return new ToolSession(
         channel,
         new ToolSession.Host() {
           @Override
-          public String text(String path) {
+          public @Nullable String text(String path) {
             return text.apply(path);
           }
 
@@ -260,12 +260,12 @@ public final class ToolPanel {
           }
 
           @Override
-          public Target currentTarget(Target original) {
+          public @Nullable Target currentTarget(Target original) {
             return drawn.target(original);
           }
 
           @Override
-          public void apply(WorkspaceEdit edit, Consumer<String> done) {
+          public void apply(WorkspaceEdit edit, Consumer<@Nullable String> done) {
             apply.accept(edit, done);
           }
         });
@@ -329,11 +329,11 @@ public final class ToolPanel {
     return session;
   }
 
-  ElementInspector.MemberSelection selection() {
+  ElementInspector.@Nullable MemberSelection selection() {
     return selection.current();
   }
 
-  String shapeEditReason() {
+  @Nullable String shapeEditReason() {
     if (externalJobs.getAsBoolean()) return externalJobReason();
     return selection.shapeEditReason();
   }
@@ -381,7 +381,7 @@ public final class ToolPanel {
     view.editSaveNotice(failure, current, session::commit);
   }
 
-  public String drawingActionName(String id) {
+  public @Nullable String drawingActionName(String id) {
     String gesture = gestures.actionName(id);
     if (gesture != null) return gesture;
     if (id.equals("tools.cancel") && session.tool() != null && !session.needsDrawing())
@@ -396,9 +396,15 @@ public final class ToolPanel {
   public String drawingHistoryName() {
     var draft = session.hostDraft();
     if (draft != null) return draft.title();
-    if (moduleToolOwner != null) return moduleToolOwner.declaration.resultLabel();
+    if (moduleToolOwner != null) return historyName(moduleToolOwner.declaration);
     var tool = session.tool();
     return tool == null ? "Draw shape" : humanTitle(tool.name());
+  }
+
+  /// A module may declare no label for its result, and the edit still needs a name in history.
+  private static String historyName(Viewport.Tool declaration) {
+    String label = declaration.resultLabel();
+    return label == null || label.isBlank() ? declaration.title() : label;
   }
 
   /// Whether a tool, drawn or from a module, is active and so names the edit it makes.
@@ -462,7 +468,7 @@ public final class ToolPanel {
       Objects.requireNonNull(declaration.workerToolId());
     }
 
-    private DrawingToolCatalog.Choice workerChoice(DrawingToolCatalog.Result result) {
+    private DrawingToolCatalog.@Nullable Choice workerChoice(DrawingToolCatalog.Result result) {
       return result.tools().stream()
           .filter(this::matches)
           .findFirst()
@@ -599,7 +605,7 @@ public final class ToolPanel {
 
   /// The members the choice was made on, or null when nothing was selected or its members had not
   /// been read.
-  private static ElementInspector.MemberSelection chosenMembers(ToolStart requested) {
+  private static ElementInspector.@Nullable MemberSelection chosenMembers(ToolStart requested) {
     var members = requested.selection();
     var elements = requested.before().elements();
     return members != null
@@ -628,13 +634,14 @@ public final class ToolPanel {
   /// The start on the chosen element as the design has it now: the choice was of the element, not
   /// of what it held before a check. Null, with the reason shown, when the element is gone or
   /// another one is selected.
-  private ToolStart onElementAsItIs(ToolStart requested) {
+  private @Nullable ToolStart onElementAsItIs(ToolStart requested) {
     var chosen = chosenMembers(requested);
     if (chosen == null) return keptSelection(requested) ? requested : null;
     var name = chosen.members().element().name();
     var path = chosen.target().path();
     var now = selection.current();
-    if (!selection.isCurrent()
+    if (now == null
+        || !selection.isCurrent()
         || !name.equals(selection.name())
         || !now.target().path().equals(path)) {
       session.drawingError(
@@ -690,7 +697,8 @@ public final class ToolPanel {
     afterPreviewChanges = after;
   }
 
-  public void externalJobs(BooleanSupplier running, Supplier<String> name, Runnable cancel) {
+  public void externalJobs(
+      BooleanSupplier running, Supplier<@Nullable String> name, Runnable cancel) {
     externalJobs = running;
     externalJobName = name;
     cancelExternalJobs = cancel;
@@ -742,7 +750,8 @@ public final class ToolPanel {
         () -> {
           var path = fileToOpen();
           if (path == null) return;
-          openDesignFile.accept(path);
+          // No file is openable without this hook.
+          Objects.requireNonNull(openDesignFile).accept(path);
           session.designFileOpened();
         });
     registerRecovery("tools.notice-details", "Tool details", this::showNoticeDetails);
@@ -770,7 +779,7 @@ public final class ToolPanel {
         SiteActions.SiteAction.of(id, label, run).availableWhen(() -> unavailableReason(id)));
   }
 
-  private ToolSession.Notice externalNotice() {
+  private ToolSession.@Nullable Notice externalNotice() {
     if (externalJobRunning() || session.unavailableReason("cancel-job") == null)
       return runningJobNotice();
     if (session.tool() != null || session.hostDraft() != null || session.hasRedrawHeightOffer())
@@ -778,7 +787,7 @@ public final class ToolPanel {
     return catalog.problem();
   }
 
-  private ToolSession.Notice currentNotice() {
+  private ToolSession.@Nullable Notice currentNotice() {
     var notice = session.notice();
     return notice == null ? externalNotice() : notice;
   }
@@ -816,12 +825,12 @@ public final class ToolPanel {
     designFiles = files;
   }
 
-  private Path fileToOpen() {
+  private @Nullable Path fileToOpen() {
     var form = scratchForm == null ? null : scratchForm.fileToOpen();
     return openable(form != null ? form : session.fileToOpen());
   }
 
-  private Path openable(String name) {
+  private @Nullable Path openable(@Nullable String name) {
     if (name == null || openDesignFile == null || text.apply(name) != null) return null;
     return designFiles.get().stream()
         .filter(
@@ -866,12 +875,12 @@ public final class ToolPanel {
     return Character.toUpperCase(words.charAt(0)) + words.substring(1);
   }
 
-  public ExtensionCommand command(String id) {
+  public @Nullable ExtensionCommand command(String id) {
     for (var tool : moduleTools) if (tool.declaration.actionId().equals(id)) return tool.command;
     return null;
   }
 
-  private String startReason(ToolClient.ToolInfo tool) {
+  private @Nullable String startReason(ToolClient.ToolInfo tool) {
     if (externalJobs.getAsBoolean()) return externalJobReason();
     var result = catalog.current();
     if (result == null) return catalog.unavailableReason();
@@ -882,7 +891,8 @@ public final class ToolPanel {
     return reason != null ? reason : mismatchFileReason(tool, this::designFileForScratch);
   }
 
-  private String activationReason(ToolClient.ToolInfo tool, Supplier<String> scratchFile) {
+  private @Nullable String activationReason(
+      ToolClient.ToolInfo tool, Supplier<String> scratchFile) {
     if (externalJobs.getAsBoolean()) return externalJobReason();
     var reason = session.unavailableReason("switch");
     if (reason != null) return reason;
@@ -900,7 +910,8 @@ public final class ToolPanel {
     return scratchFile.get().isBlank() ? ToolBlocker.NO_DESIGN_FILE.text() : null;
   }
 
-  private String mismatchFileReason(ToolClient.ToolInfo tool, Supplier<String> scratchFile) {
+  private @Nullable String mismatchFileReason(
+      ToolClient.ToolInfo tool, Supplier<String> scratchFile) {
     return selection.shapeMismatch(tool) && scratchFile.get().isBlank()
         ? ToolBlocker.NO_DESIGN_FILE.text()
         : null;
@@ -958,14 +969,15 @@ public final class ToolPanel {
       String buffer = text.apply(file);
       var placement = session.placement();
       after = placement == null ? selection.snapshot() : drawn.after(points, buffer, placement);
-      design = Optional.of(new Viewport.DesignText(file, buffer));
+      // The buffer cannot be read while the editor is busy, and a module takes no missing text.
+      if (buffer != null) design = Optional.of(new Viewport.DesignText(file, buffer));
     }
     if (owner == null) return;
     var event =
         new Viewport.Finished(
             points.stream().map(p -> new Workspace.Point(p.x(), p.y(), p.z())).toList(),
-            selectionBefore,
-            after,
+            Objects.requireNonNull(selectionBefore),
+            Objects.requireNonNull(after),
             design);
     finishing = true;
     try {
@@ -1021,7 +1033,7 @@ public final class ToolPanel {
     }
     var shape = selection.shape(tool);
     if (shape.isPresent() && !shape.get().accepts(tool)) {
-      var bound = selection.current().members();
+      var bound = Objects.requireNonNull(selection.current()).members();
       startNew(
           requested,
           new NewDrawing(
@@ -1094,7 +1106,9 @@ public final class ToolPanel {
   /// Another choice, a pick of another element and Escape drop it.
   private void keepUntilAnswered(
       ToolStart requested, BooleanSupplier elementRead, Runnable resume) {
-    if (catalog.waitingFor(requested.choice())) context.status(catalog.refusal(requested.choice()));
+    if (catalog.waitingFor(requested.choice())) {
+      context.status(Objects.requireNonNullElse(catalog.refusal(requested.choice()), ""));
+    }
     keptStart = new KeptStart(requested, elementRead, resume);
     resumeKeptStart();
   }
@@ -1149,7 +1163,7 @@ public final class ToolPanel {
     var tool = requested.choice().tool();
     var target = selection.target();
     rememberFocus();
-    var members = selection.current().members();
+    var members = Objects.requireNonNull(selection.current()).members();
     String name = members.element().name();
     prepareDrawing(
         requested,
@@ -1180,7 +1194,7 @@ public final class ToolPanel {
     if (ownsRequest(requested)) gestures.initialPicks(requested.picks().entrySet().iterator());
   }
 
-  private String scratchSnapshot(NewDrawing draft) {
+  private @Nullable String scratchSnapshot(NewDrawing draft) {
     if (draft.snapshot() != null) return draft.snapshot();
     var result = catalog.current();
     return result == null ? null : result.snapshot().orElse(null);
@@ -1199,7 +1213,7 @@ public final class ToolPanel {
     showWorkerDrawing(requested.choice().tool());
   }
 
-  private void prepareDrawing(ToolStart requested, String label, String guidance) {
+  private void prepareDrawing(ToolStart requested, @Nullable String label, String guidance) {
     focusCanvas();
     drawn.prepare(requested.before());
     layer.title(toolTitle(requested.choice().tool()));
@@ -1220,7 +1234,7 @@ public final class ToolPanel {
     return humanTitle(tool.name());
   }
 
-  private static String resultLabel(@Nullable RegisteredTool owner, String fallback) {
+  private static @Nullable String resultLabel(@Nullable RegisteredTool owner, String fallback) {
     return owner == null ? fallback : owner.declaration.resultLabel();
   }
 
@@ -1237,7 +1251,7 @@ public final class ToolPanel {
     focus.focusRequest(request);
   }
 
-  String unavailableReason(String id) {
+  @Nullable String unavailableReason(String id) {
     if (id.equals("tools.notice-details")) {
       var notice = currentNotice();
       return notice != null && notice.details() != null ? null : "No tool details to show.";
@@ -1290,12 +1304,12 @@ public final class ToolPanel {
     };
   }
 
-  private String scratchUnavailableReason() {
+  private @Nullable String scratchUnavailableReason() {
     String reason = catalog.unavailableReason();
     return reason != null ? reason : session.unavailableReason("scratch");
   }
 
-  private String drawingUnavailableReason(String id) {
+  private @Nullable String drawingUnavailableReason(String id) {
     var placement = session.placement();
     if (placement == null) return "This tool doesn’t accept drawn points.";
     if (gestures.picking()) return "Finish picking elements first.";
@@ -1310,7 +1324,7 @@ public final class ToolPanel {
     return session.unavailableReason("place");
   }
 
-  private String finishRefusal() {
+  private @Nullable String finishRefusal() {
     var draft = session.hostDraft();
     if (draft != null
         && draft.placement() instanceof ToolClient.Sequence
@@ -1324,7 +1338,7 @@ public final class ToolPanel {
     return coordinates != null ? coordinates : session.finishRefusal();
   }
 
-  private String cancelJobReason() {
+  private @Nullable String cancelJobReason() {
     if (externalJobRunning()) return null;
     // The run widget owns cancellation while a solve is waiting to start.
     if (externalJobWaits.getAsBoolean())
@@ -1402,7 +1416,7 @@ public final class ToolPanel {
             designFileForScratch(),
             new ScratchDrawingForm.Rules() {
               @Override
-              public String toolRefusal(DrawingToolCatalog.Choice choice) {
+              public @Nullable String toolRefusal(DrawingToolCatalog.Choice choice) {
                 return externalJobs.getAsBoolean() ? externalJobReason() : catalog.refusal(choice);
               }
 
@@ -1412,7 +1426,7 @@ public final class ToolPanel {
               }
 
               @Override
-              public String startRefusal(String path, String element) {
+              public @Nullable String startRefusal(String path, String element) {
                 return scratchReason(path, element);
               }
 
@@ -1433,8 +1447,8 @@ public final class ToolPanel {
   }
 
   private String designFileForScratch() {
-    if (selection.isCurrent()) {
-      var selected = selection.current();
+    var selected = selection.current();
+    if (selected != null && selection.isCurrent()) {
       String path = selected.target().path();
       if (!selected.readOnly()
           && DesignFiles.acceptsElements(Path.of(path))
@@ -1451,7 +1465,7 @@ public final class ToolPanel {
         .orElse("");
   }
 
-  private String scratchReason(String path, String element) {
+  private @Nullable String scratchReason(String path, String element) {
     if (path.isEmpty() || element.isEmpty()) return "Enter a design file and a new element name.";
     if (!DesignFiles.acceptsElements(Path.of(path)))
       return "Open a design file other than site.ae before drawing.";
@@ -1462,7 +1476,7 @@ public final class ToolPanel {
     return session.unavailableReason("scratch");
   }
 
-  public void activeFile(Supplier<String> file) {
+  public void activeFile(Supplier<@Nullable String> file) {
     activeFile = file;
   }
 
@@ -1480,7 +1494,9 @@ public final class ToolPanel {
     unfollow.run();
     unfollowPicks.run();
     catalog.close();
-    if (abandoned != null) context.status(catalog.unavailableReason());
+    if (abandoned != null) {
+      context.status(Objects.requireNonNullElse(catalog.unavailableReason(), ""));
+    }
     gestures.close();
     while (!moduleTools.isEmpty()) moduleTools.getLast().close();
     discovered.close();

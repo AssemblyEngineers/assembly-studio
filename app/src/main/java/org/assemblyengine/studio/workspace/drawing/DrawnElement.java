@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.drawing;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -31,16 +32,19 @@ import org.jspecify.annotations.Nullable;
 /// the meantime. All calls belong on the EDT.
 final class DrawnElement {
   private record FinishedBox(
-      String file, String buffer, WorkspaceClient.Members before, MemberValue.BoxValue drawn) {}
+      String file,
+      @Nullable String buffer,
+      WorkspaceClient.Members before,
+      MemberValue.BoxValue drawn) {}
 
   private final LanguageServer lsp;
   private final Function<String, @Nullable String> text;
   private final DrawingSelection selection;
   private final Consumer<String> report;
-  private Workspace.Selected before;
-  private String element, drawingFile, kind;
-  private WorkspaceClient.Members drawingMembers;
-  private FinishedBox finishedBox;
+  private Workspace.@Nullable Selected before;
+  private @Nullable String element, drawingFile, kind;
+  private WorkspaceClient.@Nullable Members drawingMembers;
+  private @Nullable FinishedBox finishedBox;
   private BiConsumer<Workspace.Element, WorkspaceEdit.Position> selectElement =
       (ignored, point) -> {};
 
@@ -92,18 +96,18 @@ final class DrawnElement {
     element = name;
   }
 
-  Workspace.Selected before() {
+  Workspace.@Nullable Selected before() {
     return before;
   }
 
   /// The design file the drawing writes, or null before any tool drawing started.
-  String file() {
+  @Nullable String file() {
     return drawingFile;
   }
 
   /// Where the worker's edit goes now, or null when the element is no longer where the draft left
   /// it.
-  Target target(Target original) {
+  @Nullable Target target(Target original) {
     if (element == null) return Target.of(original.path(), original.start());
     var key = lsp.retainedTarget(element).orElse(null);
     if (key != null) {
@@ -143,7 +147,11 @@ final class DrawnElement {
   }
 
   /// Reports the drawn element, selects it, and returns the workspace selection after it.
-  Workspace.Selected after(List<Point> points, String buffer, ToolClient.Placement placement) {
+  Workspace.Selected after(
+      List<Point> points, @Nullable String buffer, ToolClient.Placement placement) {
+    // Both starts name the element and the file together, and only a started drawing finishes.
+    String element = Objects.requireNonNull(this.element);
+    String drawingFile = Objects.requireNonNull(this.drawingFile);
     if (drawingMembers == null) report.accept(element + " added.");
     // A tool finished by its pick has no drawn box to look for.
     else if (placement instanceof ToolClient.Box && !points.isEmpty())
@@ -165,7 +173,8 @@ final class DrawnElement {
     var selected = selection.current();
     if (finishedBox == null || selected == null || selected.readOnly()) return;
     var finished = finishedBox;
-    if (!finished.buffer().equals(text.apply(finished.file()))) {
+    String buffer = finished.buffer();
+    if (buffer == null || !buffer.equals(text.apply(finished.file()))) {
       finishedBox = null;
       return;
     }
@@ -178,7 +187,7 @@ final class DrawnElement {
     report.accept(added == null ? after.element().name() + " updated." : added + " added.");
   }
 
-  private static String addedBoxName(
+  private static @Nullable String addedBoxName(
       WorkspaceClient.Members before, WorkspaceClient.Members after, MemberValue.BoxValue drawn) {
     String added = null;
     for (var member : after.members()) {

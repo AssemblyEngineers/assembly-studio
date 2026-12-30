@@ -2883,7 +2883,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The extension's reader for a level setting of `element`, the element the Inspector shows. A
   /// held Inspector's element need not be the selection, so the address never comes from it.
   private ToolSession.@Nullable LevelReach levelReach(
-      WorkspaceClient.ElementRef element, String member, int row, String field) {
+      WorkspaceClient.ElementRef element, String member, int row, @Nullable String field) {
     var address =
         new Jobs.Subject(
             element.name(),
@@ -3819,7 +3819,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (label != null) return label;
     }
     if (action.id().equals("inspector.pickLevel") && shapeDrawing != null) {
-      var level = shapes.level(drawingCommands.activeLevel()).orElse(null);
+      var id = drawingCommands.activeLevel();
+      var level = id == null ? null : shapes.level(id).orElse(null);
       if (level != null) return MemberNames.pickLevel(level.name());
       var candidate = shapeDrawing.otherLevel();
       if (candidate != null) return MemberNames.pickLevel(candidate.label());
@@ -4962,7 +4963,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public String shapeToolRefusal(String member) {
+    public @Nullable String shapeToolRefusal(String member) {
       return shapeDrawing.addReason(member);
     }
 

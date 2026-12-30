@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.workspace.drawing;
 
+import java.util.Objects;
 import java.util.function.Function;
 import javax.swing.AbstractButton;
+import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JTextField;
 import javax.swing.event.DocumentEvent;
@@ -12,6 +14,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
+import org.jspecify.annotations.Nullable;
 
 /// The dialog that starts a drawing on a new element: the tool, the element's kind, the design file
 /// and the new name. It is current from opening until it is dismissed or retired by the next
@@ -20,13 +23,13 @@ final class ScratchDrawingForm {
   /// What the panel decides about the person's input.
   interface Rules {
     /// Why the chosen tool can't start now, or null.
-    String toolRefusal(DrawingToolCatalog.Choice choice);
+    @Nullable String toolRefusal(DrawingToolCatalog.Choice choice);
 
     /// Whether the tool's refusal only waits for something already under way.
     boolean waitingFor(DrawingToolCatalog.Choice choice);
 
     /// Why a drawing can't start on `element` in `path`, or null.
-    String startRefusal(String path, String element);
+    @Nullable String startRefusal(String path, String element);
 
     /// Whether `path` names a closed design file the person can open from here.
     boolean canOpen(String path);
@@ -48,7 +51,7 @@ final class ScratchDrawingForm {
   private final DialogScaffold dialog;
   private boolean retired;
   // The design file a refusal offers to open. It expires with the refusal or the form.
-  private String fileToOpen;
+  private @Nullable String fileToOpen;
 
   ScratchDrawingForm(
       DrawingToolCatalog.Result result,
@@ -113,7 +116,7 @@ final class ScratchDrawingForm {
   }
 
   /// The closed design file the current refusal offers to open, or null.
-  String fileToOpen() {
+  @Nullable String fileToOpen() {
     return fileToOpen;
   }
 
@@ -122,12 +125,17 @@ final class ScratchDrawingForm {
     if (retired) return;
     var choice = choice();
     var reason = rules.toolRefusal(choice);
-    var start = dialog.primaryButton();
+    var start = primary();
     if (reason != null || !Buttons.acts(start)) {
       StudioTheme.fg(refusal, rules.waitingFor(choice) ? "text-secondary" : "danger-text");
       showRefusal(reason, null);
     }
     Buttons.block(start, reason);
+  }
+
+  /// The constructor adds the primary button before anything can ask for it.
+  private JButton primary() {
+    return Objects.requireNonNull(dialog.primaryButton());
   }
 
   private DrawingToolCatalog.Choice choice() {
@@ -151,7 +159,7 @@ final class ScratchDrawingForm {
     start.start(choice, path, (String) kinds.getSelectedItem(), element);
   }
 
-  private void showRefusal(String reason, String path) {
+  private void showRefusal(@Nullable String reason, @Nullable String path) {
     fileToOpen = path;
     refusal.setText(reason == null ? "" : reason);
     refusal.getAccessibleContext().setAccessibleName(reason);
@@ -179,7 +187,7 @@ final class ScratchDrawingForm {
               public void changedUpdate(DocumentEvent event) {}
 
               private void clear() {
-                if (!retired && Buttons.acts(dialog.primaryButton()) && refusal.isVisible())
+                if (!retired && Buttons.acts(primary()) && refusal.isVisible())
                   showRefusal(null, null);
               }
             });

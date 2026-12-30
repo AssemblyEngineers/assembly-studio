@@ -13,6 +13,7 @@ import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.jspecify.annotations.Nullable;
 
 /// Who has keyboard focus while a drawing is open, and where it goes back once the drawing ends.
 ///
@@ -26,13 +27,13 @@ final class DrawingFocus {
   private final Component drawingEditor;
 
   /// Keep the starting control so focus can be handed back after the drawing closes.
-  private Component focusBeforeDrawing;
+  private @Nullable Component focusBeforeDrawing;
 
   private boolean drawingOpen;
   private Runnable drawingOpened = () -> {};
   private boolean focusReturnPending;
   private boolean closed;
-  private Window activationWindow;
+  private @Nullable Window activationWindow;
   private final WindowFocusListener drawingActivation =
       new WindowAdapter() {
         @Override

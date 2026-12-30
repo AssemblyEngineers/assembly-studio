@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import javax.swing.AbstractAction;
 import javax.swing.JButton;
 import javax.swing.JPanel;
@@ -23,6 +24,7 @@ import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The next point or an edit to a placed point can be typed without leaving the canvas.
 final class ToolDrawingEditor extends JTextField {
@@ -118,7 +120,7 @@ final class ToolDrawingEditor extends JTextField {
     return entry.isVisible();
   }
 
-  String finishRefusal() {
+  @Nullable String finishRefusal() {
     if (!isOpen() || getText().isBlank()) return null;
     return "Submit the typed value or clear the field first.";
   }
@@ -131,7 +133,7 @@ final class ToolDrawingEditor extends JTextField {
     return place.getActionCommand();
   }
 
-  String submitLabel(String id) {
+  @Nullable String submitLabel(String id) {
     return isOpen() && id.equals(submitId()) ? place.getText() : null;
   }
 
@@ -152,7 +154,8 @@ final class ToolDrawingEditor extends JTextField {
     var footprintLevel = session.footprintLevel();
     place.setText(
         session.footprintLevelStep()
-            ? "Set " + footprintLevel.name().toLowerCase(Locale.ROOT)
+            // The step exists only for a kind that declares a level.
+            ? "Set " + Objects.requireNonNull(footprintLevel).name().toLowerCase(Locale.ROOT)
             : draft != null && draft.pickLevel()
                 ? "Set " + draft.instructions().toLowerCase(Locale.ROOT)
                 : height ? "Set height" : "Place point");
@@ -242,7 +245,8 @@ final class ToolDrawingEditor extends JTextField {
   private void changePosition(int index, String[] parts, boolean insert) {
     var point = new Point(cell(parts[2]), cell(parts[3]), cell(parts[4]));
     var reason = session.typedPointError(point);
-    if (insert && session.drawing().size() >= session.placement().max())
+    // Only a sequence that previews reaches this edit.
+    if (insert && session.drawing().size() >= Objects.requireNonNull(session.placement()).max())
       reason = "Remove a point before inserting another.";
     if (reason != null) {
       showFailure(reason);
@@ -273,13 +277,13 @@ final class ToolDrawingEditor extends JTextField {
     return new Point(cell(parts[0]), cell(parts[1]), cell(parts[2]));
   }
 
-  private String boundsError(Point point) {
+  private @Nullable String boundsError(Point point) {
     return editingHeight() ? session.typedHeightError(point.y()) : session.typedPointError(point);
   }
 
   private void validateCoordinates() {
     if (!isOpen()) return;
-    String reason = null;
+    @Nullable String reason = null;
     try {
       reason = boundsError(coordinates());
     } catch (NumberFormatException | ArithmeticException incomplete) {
@@ -288,7 +292,7 @@ final class ToolDrawingEditor extends JTextField {
     showFailure(reason);
   }
 
-  private void showFailure(String reason) {
+  private void showFailure(@Nullable String reason) {
     validation.setText(reason);
     validation.getAccessibleContext().setAccessibleName(reason);
     validation.setVisible(reason != null);

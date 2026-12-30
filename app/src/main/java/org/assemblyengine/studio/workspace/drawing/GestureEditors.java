@@ -4,6 +4,7 @@ import java.awt.Component;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import javax.swing.JComboBox;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -17,6 +18,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.ToolLayer;
 import org.assemblyengine.studio.workspace.inspector.ExactCoordinates;
+import org.jspecify.annotations.Nullable;
 
 /// The dialogs and the in-view pick for the active tool's gestures: elements to pick, ranges, exact
 /// points and exact corners. The station pointing in the views is the layer's; its commands pass
@@ -51,9 +53,9 @@ final class GestureEditors {
   private final DrawingSelection selection;
   private final ToolPanel.Presenter presenter;
   private final Updates updates;
-  private PointEntry pointEntry;
-  private ToolPickEditor pickEditor;
-  private ToolRangeEditor rangeEditor;
+  private @Nullable PointEntry pointEntry;
+  private @Nullable ToolPickEditor pickEditor;
+  private @Nullable ToolRangeEditor rangeEditor;
 
   /// @param view the preview, which the range dialog sits over
   /// @param focusView gives the preview keyboard focus once the corner form closes
@@ -101,7 +103,7 @@ final class GestureEditors {
   }
 
   /// The gesture names that replace an action's usual label while an editor is open, or null.
-  String actionName(String id) {
+  @Nullable String actionName(String id) {
     if (id.equals("tools.pick") && pickEditor != null) return "Preview selection";
     if (id.equals("tools.range") && rangeEditor != null) return "Preview range";
     if (id.equals("tools.cancel") && pickEditor != null) return "Clear selection";
@@ -113,7 +115,7 @@ final class GestureEditors {
   }
 
   /// Why a gesture command cannot run now, or null. Only gesture ids are answered here.
-  String unavailableReason(String id) {
+  @Nullable String unavailableReason(String id) {
     return switch (id) {
       case "tools.pick" -> finishPickReason();
       case "tools.pick-selected" -> pickSelectedReason();
@@ -148,11 +150,12 @@ final class GestureEditors {
     switch (id) {
       case "tools.pick" -> pick();
       case "tools.pick-selected" -> {
-        pickEditor.add(selection.current().members().element().name());
+        var selected = Objects.requireNonNull(selection.current());
+        Objects.requireNonNull(pickEditor).add(selected.members().element().name());
         updatePick();
       }
       case "tools.pick-remove" -> {
-        pickEditor.remove();
+        Objects.requireNonNull(pickEditor).remove();
         updatePick();
       }
       case "tools.range" -> range();
@@ -166,7 +169,7 @@ final class GestureEditors {
       case "tools.insert" -> coordinates(true);
       case "tools.coordinates" -> coordinates(false);
       case "tools.remove" -> {
-        var point = layer.selected();
+        var point = Objects.requireNonNull(layer.selected());
         session.remove(point.handle(), point.index());
       }
       case "tools.box" -> box();
@@ -175,7 +178,7 @@ final class GestureEditors {
   }
 
   // The arrows mean the station in the range dialog's field when pressed there.
-  private String nudgeReason() {
+  private @Nullable String nudgeReason() {
     if (rangeEditor != null && rangeEditor.nudging()) return null;
     if (picking()) return "Finish picking elements first.";
     return pointing() ? null : "Nothing is waiting for a station.";
@@ -192,18 +195,18 @@ final class GestureEditors {
   }
 
   /// Why Back cannot remove the last picked element, while the pick is open.
-  String pickBackReason() {
-    return pickEditor.count() == 0
+  @Nullable String pickBackReason() {
+    return Objects.requireNonNull(pickEditor).count() == 0
         ? "There’s no element to remove from the selection."
         : session.unavailableReason("pick");
   }
 
   void pickBack() {
-    pickEditor.back();
+    Objects.requireNonNull(pickEditor).back();
     updatePick();
   }
 
-  private String finishPickReason() {
+  private @Nullable String finishPickReason() {
     // A tool of either form holds no picks while it has no engine session, which says nothing
     // about what it asks for.
     if (!session.takesEitherForm() && session.picks().isEmpty())
@@ -216,7 +219,7 @@ final class GestureEditors {
     return reason != null || pickEditor == null ? reason : pickEditor.finishReason();
   }
 
-  private String pickSelectedReason() {
+  private @Nullable String pickSelectedReason() {
     if (pickEditor == null) return "Open Pick tool elements first.";
     String reason = session.unavailableReason("pick");
     if (reason != null) return reason;

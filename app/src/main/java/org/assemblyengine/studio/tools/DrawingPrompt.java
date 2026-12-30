@@ -301,7 +301,7 @@ public final class DrawingPrompt extends StudioPanel {
     title = value;
   }
 
-  public void workerResult(String label) {
+  public void workerResult(@Nullable String label) {
     workerResult = label;
   }
 
