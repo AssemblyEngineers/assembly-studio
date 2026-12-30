@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.jspecify.annotations.Nullable;
 
 /// What a passed dry run covered. The pinned engine rehearses only the first pending stage of a
@@ -47,10 +48,25 @@ public sealed interface DryRunScope {
 
   /// Reads the plan and the receipt store of `site`. Not for the event thread.
   static DryRunScope of(@Nullable Path site, @Nullable String plan, String server) {
+    return of(site, plan, server, null);
+  }
+
+  static DryRunScope of(
+      @Nullable Path site, @Nullable String plan, String server, @Nullable WorldFormat world) {
     if (site == null || plan == null) return new Unknown();
-    var metadata = MutationArtifactInspection.plan(site, plan).metadata();
+    var metadata =
+        (world == null
+                ? MutationArtifactInspection.plan(site, plan)
+                : MutationArtifactInspection.plan(world, plan))
+            .metadata();
     if (metadata == null) return new Unknown();
-    return of(metadata, plan, server, ReceiptStoreInspection.inspect(site));
+    return of(
+        metadata,
+        plan,
+        server,
+        world == null
+            ? ReceiptStoreInspection.inspect(site)
+            : ReceiptStoreInspection.inspect(world));
   }
 
   public static DryRunScope of(

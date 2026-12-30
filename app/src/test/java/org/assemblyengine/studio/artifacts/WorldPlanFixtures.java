@@ -1,0 +1,106 @@
+package org.assemblyengine.studio.artifacts;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/// A one-cell world plan with a checked directory and manifest, for tests of the command adapters.
+public final class WorldPlanFixtures {
+  private static final String HASH = "sha256:" + "a".repeat(64);
+  private static final Path REGISTRY =
+      Path.of(
+          "src/test/resources/contracts/plan-directory/one-box/.ae/plans/p-49bcd844612d72ac/registry.json");
+
+  private WorldPlanFixtures() {}
+
+  public static String current(Path root) throws IOException {
+    return writePlan(
+        root.resolve(".ae-world/plans"),
+        false,
+        "bay.floor",
+        "minecraft:overworld",
+        false,
+        false,
+        false);
+  }
+
+  static String writePlan(
+      Path plans,
+      boolean imported,
+      String owner,
+      String dimension,
+      boolean staged,
+      boolean conflict,
+      boolean blocking)
+      throws IOException {
+    String prefix = imported ? "" : "bay.";
+    var folder = Files.createDirectories(plans.resolve("staging"));
+    Files.createDirectory(folder.resolve("cells"));
+    Files.copy(REGISTRY, folder.resolve("registry.json"));
+    var air = Map.of("block", "minecraft:air", "properties", Map.of());
+    var stone = Map.of("block", "minecraft:stone", "properties", Map.of());
+    var cell =
+        Map.of(
+            "at",
+            List.of(0L, 0L, 0L),
+            "kind",
+            "write",
+            "from",
+            air,
+            "to",
+            stone,
+            "owner",
+            Map.of("element", owner, "role", "sample:base"),
+            "co_owners",
+            List.of(prefix + "other"));
+    Files.writeString(folder.resolve("cells/c.0.0.json"), CanonicalJson.encode(List.of(cell)));
+    Files.writeString(folder.resolve("order.json"), "{\"units\":[[[0,0,0]]]}");
+    var files = new HashMap<String, String>();
+    if (staged) {
+      var second = new HashMap<>(cell);
+      second.put("at", List.of(1L, 0L, 0L));
+      Files.writeString(
+          folder.resolve("cells/c.0.0.json"), CanonicalJson.encode(List.of(cell, second)));
+      Files.writeString(folder.resolve("order.json"), "{\"units\":[[[0,0,0]],[[1,0,0]]]}");
+      Files.writeString(folder.resolve("stages.json"), "{\"max_cells\":1,\"stages\":[1,1]}");
+      files.put("stages.json", RecordReader.fingerprint(folder.resolve("stages.json")));
+    }
+    if (conflict) {
+      var contenders =
+          Map.of(
+              "at",
+              List.of(1L, 0L, 0L),
+              "kind",
+              "conflict",
+              "elements",
+              List.of(prefix + "floor", prefix + "other"));
+      Files.writeString(
+          folder.resolve("cells/c.0.0.json"), CanonicalJson.encode(List.of(cell, contenders)));
+    }
+    for (String name : List.of("cells/c.0.0.json", "order.json", "registry.json"))
+      files.put(name, RecordReader.fingerprint(folder.resolve(name)));
+    var fields = new HashMap<String, Object>();
+    fields.put("blocking", blocking);
+    fields.put("dimension", dimension);
+    fields.put("elements", List.of(prefix + "floor", prefix + "other"));
+    fields.put("roles", Map.of("sample:base", Map.of("scoped", false, "class", "body")));
+    fields.put("model", HASH);
+    fields.put("files", files);
+    fields.put("data_files", List.of(imported ? "data/shape.bin" : "bay/data/shape.bin"));
+    if (!imported) fields.putAll(Map.of("format", 2L, "world", "hall", "assembly", "bay"));
+    String id =
+        "p-"
+            + ArtifactSha256.hexDigest(
+                    CanonicalJson.encode(fields).getBytes(StandardCharsets.UTF_8))
+                .substring(0, 16);
+    fields.put("info", Map.of("snapshot", HASH, "engine", Map.of("build", HASH)));
+    fields.put("plan_id", id);
+    Files.writeString(folder.resolve("manifest.json"), CanonicalJson.encode(fields));
+    Files.move(folder, folder.resolveSibling(id));
+    return id;
+  }
+}

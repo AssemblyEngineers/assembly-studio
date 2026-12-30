@@ -249,7 +249,12 @@ final class FrozenReviewFacts extends StudioPanel {
       exact.row(
           review.mode() == MutationReview.Mode.APPLY ? "Plan file" : "Record file", recordDate);
     exact.exact("Loopback port", Long.toString(review.server().port()));
-    exact.exact("Site", review.site().toString());
+    var world = review.format();
+    if (world != null) {
+      exact.exact("World", world.world());
+      exact.exact("Assembly", world.assembly());
+    }
+    exact.exact(world == null ? "Site" : "World folder", review.site().toString());
     exact.exact("Servers file", review.config().toString());
     exact.exact("Engine", review.executable().toString());
   }
@@ -274,7 +279,7 @@ final class FrozenReviewFacts extends StudioPanel {
             + (counts == null || counts.changed() == 0 ? "." : ": " + counts.changeText() + ".")
             + " The engine saves a record in the "
             + siteName(review)
-            + " site folder.";
+            + (review.world() == null ? " site folder." : " world folder.");
       }
       case ROLLBACK ->
           restores(review, review.receiptMetadata().orElseThrow().cells(), "this change", NO_COUNT);
@@ -326,7 +331,10 @@ final class FrozenReviewFacts extends StudioPanel {
 
   private static String restores(
       MutationReview review, OptionalLong cells, String change, String noCount) {
-    String record = " The engine saves a record in the " + siteName(review) + " site folder.";
+    String record =
+        " The engine saves a record in the "
+            + siteName(review)
+            + (review.world() == null ? " site folder." : " world folder.");
     if (cells.isPresent() && cells.getAsLong() == 0)
       return "The original Apply made no cell request. This rollback is for the ownership records."
           + record;
@@ -341,7 +349,8 @@ final class FrozenReviewFacts extends StudioPanel {
   }
 
   private static String siteName(MutationReview review) {
-    return review.site().getFileName().toString();
+    var world = review.format();
+    return world == null ? review.site().getFileName().toString() : world.world();
   }
 
   static String heading(MutationReview review) {

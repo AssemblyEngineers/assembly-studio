@@ -62,6 +62,15 @@ public final class MutationOutcome {
       MutationReview.Mode mode,
       String inputFullId,
       String server) {
+    return interpret(observation, mode, inputFullId, server, "receipts");
+  }
+
+  static Result interpret(
+      MutationRuns.@Nullable Observation observation,
+      MutationReview.Mode mode,
+      String inputFullId,
+      String server,
+      String records) {
     if (observation == null) return result(Status.UNKNOWN, Completeness.NONE, null);
     if (observation.reviewFailure() != null) {
       return result(Status.REVIEW_REFUSED, Completeness.NONE, null);
@@ -82,13 +91,13 @@ public final class MutationOutcome {
       return result(
           Status.TERMINATION_UNCONFIRMED,
           Completeness.PARTIAL,
-          output.parse(mode, inputFullId, server, false));
+          output.parse(mode, inputFullId, server, false, records));
     if (process instanceof ProcessRunner.Completed || process instanceof ProcessRunner.Nonzero)
-      return reported(output.parse(mode, inputFullId, server, true), mode);
+      return reported(output.parse(mode, inputFullId, server, true, records), mode);
     return result(
         captureFailure(process),
         Completeness.PARTIAL,
-        output.parse(mode, inputFullId, server, false));
+        output.parse(mode, inputFullId, server, false, records));
   }
 
   private static Status captureFailure(ProcessRunner.Result process) {
@@ -138,8 +147,12 @@ public final class MutationOutcome {
     }
 
     MutationEvents.Evidence parse(
-        MutationReview.Mode mode, String inputFullId, String server, boolean complete) {
-      return MutationEvents.parse(stdout, exit, mode, inputFullId, server, complete);
+        MutationReview.Mode mode,
+        String inputFullId,
+        String server,
+        boolean complete,
+        String records) {
+      return MutationEvents.parse(stdout, exit, mode, inputFullId, server, complete, records);
     }
   }
 

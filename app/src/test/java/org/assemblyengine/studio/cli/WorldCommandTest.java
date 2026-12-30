@@ -1,0 +1,275 @@
+package org.assemblyengine.studio.cli;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalInt;
+import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import org.assemblyengine.studio.artifacts.RecordFixtures;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.artifacts.WorldPlanFixtures;
+import org.assemblyengine.studio.json.Json;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class WorldCommandTest {
+  private static final String RECEIPT = "r-000000000001";
+  private static final String PLAN = "p-0123456789abcdef";
+  private static final String RECORDS = ".ae-world/history/entries";
+  private static final String WORLD =
+      """
+      {"assemblies":[{"bounds":{"max":[15,15,15],"min":[0,-1,0]},"dimension":"minecraft:overworld","name":"bay"}],"engine":{"features":[],"read":[2],"write":[2]},"features":[],"kind":"world","operation":null,"path":"world.ae","reason":null,"settlement":null,"world":"hall"}
+      """;
+  private static final String PENDING =
+      WORLD
+          .replace(
+              "\"operation\":null,\"path\":\"world.ae\"",
+              "\"operation\":\"publish\",\"path\":\".ae-world/.publish-pending\"")
+          .replace("\"settlement\":null", "\"settlement\":\"ae world settle\"");
+
+  @TempDir Path temp;
+  private Path root, config, log;
+  private Engine engine;
+  private WorldInspection.World world;
+
+  @BeforeEach
+  void prepare() throws Exception {
+    temp = temp.toRealPath();
+    root = Files.createDirectory(temp.resolve("hall"));
+    Files.createFile(root.resolve("world.ae"));
+    Files.createFile(Files.createDirectory(root.resolve("bay")).resolve("assembly.ae"));
+    Files.writeString(
+        Files.createDirectory(root.resolve(".ae-world")).resolve("format.json"),
+        "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
+    var history = Files.createDirectory(root.resolve(".ae-world/history"));
+    var file = RecordFixtures.apply(history, 1, 1).resolve("receipt.json");
+    qualify(file, RECEIPT);
+    Files.move(history.resolve("receipts"), root.resolve(RECORDS));
+    config =
+        Files.writeString(
+            temp.resolve("servers.json"),
+            "{\"sandbox\":{\"key\":\"test-server-key\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    log = Files.createFile(root.resolve("log"));
+    Files.writeString(root.resolve("inspection"), WORLD);
+    var executable =
+        Files.writeString(
+            temp.resolve("ae"),
+            """
+            #!/bin/sh
+            case "$*" in
+              'world inspect --json') cat inspection ;;
+              *) echo "$*" >> log
+                 cat ../reply
+                 if test -d ../result; then
+                   mv ../result/manifest.json .ae-world/ownership/manifest.json
+                   mv ../result/r-* .ae-world/history/entries/
+                 fi
+                 if test -f after; then mv after inspection; fi ;;
+            esac
+            """);
+    assertTrue(executable.toFile().setExecutable(true));
+    engine = Engine.of(executable);
+    world = inspect();
+  }
+
+  private void qualify(Path file, String receipt) throws Exception {
+    var members = new TreeMap<>(Json.object(Json.parse(Files.readString(file))));
+    members.put("world", "hall");
+    members.put("assembly", "bay");
+    members.put("format", 2L);
+    var index = Files.createDirectories(root.resolve(".ae-world/ownership"));
+    var manifest =
+        """
+        {"elements":{},"files":{},"format":2,"next_element":1,"next_role":1,"receipt":"r-000000000001","roles":{},"world":"hall"}
+        """
+            .strip()
+            .replace(RECEIPT, receipt);
+    var path = Files.writeString(index.resolve("manifest.json"), manifest);
+    var hash = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path));
+    members.put("index", Map.of("after", "sha256:" + HexFormat.of().formatHex(hash)));
+    Files.writeString(file, Json.encode(members));
+  }
+
+  private WorldInspection.World inspect() throws IOException {
+    return assertInstanceOf(WorldInspection.World.class, new WorldInspect().read(engine, root));
+  }
+
+  private MutationReview rollback() throws MutationReview.ReviewException {
+    return MutationReview.captureWorld(
+        MutationReview.Mode.ROLLBACK, engine, world, config, "sandbox", RECEIPT);
+  }
+
+  @Test
+  void applyRunsTheReviewedWorldPlanAndMatchesTheNewEntry() throws Exception {
+    var plan = WorldPlanFixtures.current(root);
+
+    var second = RecordFixtures.id(2);
+    var directory = RecordFixtures.apply(temp.resolve("staging"), 2, 1);
+    // The stand-in's receipt and request must refer to the exact reviewed plan.
+    var receipt = directory.resolve("receipt.json");
+    var request = directory.resolve("request.json");
+    var text = Files.readString(request).replace(PLAN, plan);
+    Files.writeString(request, text);
+    var hash = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(request));
+    var key = plan + ":" + second;
+    var tx =
+        MessageDigest.getInstance("SHA-256")
+            .digest(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    var record = new TreeMap<>(Json.object(Json.parse(Files.readString(receipt))));
+    record.put("plan_id", plan);
+    record.put("request", "sha256:" + HexFormat.of().formatHex(hash));
+    var result = new TreeMap<>(Json.object(record.get("result")));
+    result.put("id", "tx-" + HexFormat.of().formatHex(tx));
+    result.put("key", key);
+    result.put("request", record.get("request"));
+    record.put("result", result);
+    Files.writeString(receipt, Json.encode(record));
+    prepareResult(directory, second);
+    var review =
+        MutationReview.captureWorld(
+            MutationReview.Mode.APPLY, engine, world, config, "sandbox", plan);
+    assertTrue(review.planManifestFingerprint().isPresent());
+    run(
+        review,
+        """
+        {"event":"started","command":"apply","plan_id":"%s","server":"sandbox"}
+        {"event":"finished","plan_id":"%s","receipt_id":"%s","path":"%s/%s","cells":1}
+        """
+            .formatted(plan, plan, second, RECORDS, second));
+  }
+
+  @Test
+  void rollbackRunsWithoutAPlanAndMatchesTheRecordedReversal() throws Exception {
+    var staging = temp.resolve("staging");
+    RecordFixtures.apply(staging, 1, 1);
+    var directory = RecordFixtures.rollback(staging, 2, 1, 1);
+    var second = RecordFixtures.id(2);
+    prepareResult(directory, second);
+    run(
+        rollback(),
+        """
+        {"event":"started","command":"rollback","receipt_id":"r-000000000001","server":"sandbox"}
+        {"event":"finished","rolls_back":"r-000000000001","receipt_id":"%s","path":"%s/%s","cells":1}
+        """
+            .formatted(second, RECORDS, second));
+  }
+
+  private void prepareResult(Path directory, String id) throws Exception {
+    var result = Files.createDirectory(temp.resolve("result"));
+    var manifest = root.resolve(".ae-world/ownership/manifest.json");
+    var prior = Files.readString(manifest);
+    qualify(directory.resolve("receipt.json"), id);
+    Files.move(manifest, result.resolve("manifest.json"));
+    Files.writeString(manifest, prior);
+    Files.move(directory, result.resolve(id));
+  }
+
+  private void run(MutationReview review, String response) throws Exception {
+    Files.writeString(temp.resolve("reply"), response);
+    var run = new MutationRuns().submit(review);
+    run.completion().toCompletableFuture().get(20, TimeUnit.SECONDS);
+    assertEquals(
+        MutationOutcome.Status.REPORTED_SUCCESS, run.outcome().status(), run.outcome().summary());
+    assertEquals(String.join(" ", review.arguments()) + "\n", Files.readString(log));
+    var evidence = run.evidence().orElseThrow();
+    assertEquals(
+        MutationEvidence.Status.CONSISTENT, evidence.status(), evidence.events().toString());
+  }
+
+  @Test
+  void pendingWorkBlocksWritesAndAllowsCheck() throws Exception {
+    var review = rollback();
+    Files.writeString(root.resolve("inspection"), PENDING);
+    assertThrows(MutationReview.ReviewException.class, review::revalidate);
+    assertThrows(MutationReview.ReviewException.class, this::rollback);
+    var dry = ApplyDryRun.invocation(engine, root, config, "sandbox", PLAN).inWorld(world);
+    assertNull(new ApplyDryRun().run(dry).observation());
+    assertEquals("", Files.readString(log));
+    Files.writeString(
+        temp.resolve("reply"),
+        """
+        {"event":"started","command":"check","receipt_id":"r-000000000001","snapshot":"abc"}
+        {"event":"finished","receipt_id":"r-000000000001","plan_id":"p-0123456789abcdef","verdict":"landed","not_checked":[]}
+        """);
+    var check = CheckEvidence.invocation(engine, root, RECEIPT, "abc").inWorld(world);
+    var report = new CheckEvidence().run(check);
+    assertInstanceOf(CommandReport.Check.class, report.observation(), report.summary());
+    assertEquals("--json check " + RECEIPT + " --snapshot abc\n", Files.readString(log));
+  }
+
+  @Test
+  void rollbackFreezesWorldHistoryWithoutRequiringThePlan() throws Exception {
+    var review = rollback();
+    assertTrue(
+        review.receiptFileFingerprints().containsKey(RECORDS + "/" + RECEIPT + "/receipt.json"));
+    assertEquals(
+        List.of(
+            "--json", "rollback", RECEIPT, "--servers", config.toString(), "--server", "sandbox"),
+        review.arguments());
+    assertInstanceOf(
+        ProcessRunner.StartupFailure.class, new ProcessRunner(1024).run(review.invocation()));
+    Files.writeString(root.resolve(RECORDS).resolve(RECEIPT).resolve("request.json"), "changed");
+    assertThrows(MutationReview.ReviewException.class, review::revalidate);
+    assertEquals("", Files.readString(log));
+  }
+
+  @Test
+  void settlementRequiresTheSamePendingWorkAndAConfirmedResult() throws Exception {
+    Files.writeString(root.resolve("inspection"), PENDING);
+    var pending = inspect();
+    var stale = new WorldSettlement(engine, pending, config);
+    Files.writeString(root.resolve("inspection"), WORLD);
+    assertNull(stale.run(stale.invocation()).observation());
+    assertEquals("", Files.readString(log));
+    Files.writeString(root.resolve("inspection"), PENDING);
+    Files.writeString(
+        temp.resolve("reply"),
+        """
+        {"event":"started","command":"world settle"}
+        {"event":"finished"}
+        """);
+    var unconfirmed = new WorldSettlement(engine, pending, config);
+    assertNull(unconfirmed.run(unconfirmed.invocation()).observation());
+    var review = new WorldSettlement(engine, pending, config);
+    Files.writeString(root.resolve("after"), WORLD);
+    var report = review.run(review.invocation());
+    var settled =
+        assertInstanceOf(CommandReport.Settled.class, report.observation(), report.summary());
+    assertNull(settled.world().pending());
+    assertEquals(
+        ("--json world settle --servers " + config + "\n").repeat(2), Files.readString(log));
+  }
+
+  @Test
+  void rollbackRefusalRetainsTheBlockingAssemblyAndPosition() {
+    var stream =
+        """
+        {"event":"started","command":"rollback","receipt_id":"r-000000000001","server":"sandbox"}
+        {"event":"refused","findings":[{"code":"AE6007","cause":"blocked","message":"Later claim"}],"blockers":[{"receipt_id":"r-000000000002","assembly":"yard","dimension":"minecraft:overworld","at":[1,2,3],"cause":"support","owners":[],"retained":false}],"undo_first":"r-000000000002"}
+        """;
+    var result =
+        MutationEvents.parse(
+            stream,
+            OptionalInt.of(1),
+            MutationReview.Mode.ROLLBACK,
+            RECEIPT,
+            "sandbox",
+            true,
+            RECORDS);
+    assertEquals(MutationEvents.Status.REFUSED, result.status());
+    assertTrue(result.kept().blockers().contains("yard · minecraft:overworld [1, 2, 3]"));
+    assertTrue(result.blockers().contains("Roll back r-000000000002 first."));
+  }
+}

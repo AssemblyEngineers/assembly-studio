@@ -105,6 +105,7 @@ final class MutationRunText {
     var receipt = terminal == null ? null : terminal.receiptId();
     var text = new StringBuilder(warningText(events.warnings()));
     text.append(terminalText(terminal, result.status()));
+    text.append(events.blockers());
     if (events.omittedFindings() > 0)
       text.append("\nMore findings not shown: ").append(events.omittedFindings()).append('.');
     if (review.mode() != MutationReview.Mode.APPLY)

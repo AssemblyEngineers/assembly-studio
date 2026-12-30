@@ -1,12 +1,16 @@
 package org.assemblyengine.studio.cli;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.jspecify.annotations.Nullable;
 
@@ -40,7 +44,10 @@ public final class ApplyDryRun {
     return invocation.with(engine);
   }
 
+  private final WorldInspect inspect = new WorldInspect();
+
   public void cancel() {
+    inspect.cancel();
     runner.cancel();
   }
 
@@ -48,8 +55,33 @@ public final class ApplyDryRun {
     String error = validateInvocation(invocation);
     if (error != null) return invalid(error);
     var args = invocation.arguments();
-    var observation = DryRunObservation.before(invocation.directory(), args.get(5), args.get(2));
-    return CommandSupport.report(runner.run(invocation), observation::report);
+    var expected = invocation.world();
+    if (expected == null) {
+      var observation =
+          DryRunObservation.before(invocation.directory(), args.get(5), args.get(2), null);
+      return CommandSupport.report(runner.run(invocation), observation::report);
+    }
+    try {
+      var current = PlanGeneration.inspectWorld(inspect, invocation, expected, true);
+      var world = current.format();
+      var observation =
+          DryRunObservation.before(invocation.directory(), args.get(5), args.get(2), world);
+      var plan = observation.reviewedPlan();
+      var metadata = plan == null ? null : MutationArtifactInspection.plan(world, plan).metadata();
+      if (metadata == null
+          || metadata.blocking()
+          || !metadata.dimension().equals(current.assembly().dimension())
+          || Path.of(args.get(7)).normalize().startsWith(world.root()))
+        return invalid("Choose a complete, current plan in this world.");
+      var store = ReceiptStoreInspection.inspect(world);
+      if (store.acceptedReceipts().isEmpty()
+          || store.pendingIndex()
+          || !store.reconciliation().isEmpty())
+        return invalid("Check the world history and settle unfinished work first.");
+      return CommandSupport.report(runner.scoped(invocation, current, null), observation::report);
+    } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      return invalid(CommandSupport.message(failure));
+    }
   }
 
   private static @Nullable String validateInvocation(Invocation invocation) {
@@ -79,11 +111,13 @@ public final class ApplyDryRun {
       String server,
       String requestedPlan,
       @Nullable String reviewedPlan,
-      DryRunScope scope) {
-    static DryRunObservation before(Path site, String server, String requestedPlan) {
-      String plan = resolvePlan(site, requestedPlan);
+      DryRunScope scope,
+      @Nullable WorldFormat world) {
+    static DryRunObservation before(
+        Path site, String server, String requestedPlan, @Nullable WorldFormat world) {
+      String plan = world == null ? resolvePlan(site, requestedPlan) : requestedPlan;
       return new DryRunObservation(
-          site, server, requestedPlan, plan, DryRunScope.of(site, plan, server));
+          site, server, requestedPlan, plan, DryRunScope.of(site, plan, server, world), world);
     }
 
     private static @Nullable String resolvePlan(Path site, String requested) {
@@ -125,7 +159,7 @@ public final class ApplyDryRun {
     }
 
     private DryRunScope confirmedScope(ApplyDryRunEvents.Rehearsed done) {
-      var after = DryRunScope.of(site, done.planId(), server);
+      var after = DryRunScope.of(site, done.planId(), server, world);
       // The stage claim is usable only when the resolved plan and its scope survived the run.
       return done.planId().equals(reviewedPlan) && scope.equals(after)
           ? scope

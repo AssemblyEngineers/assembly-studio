@@ -101,6 +101,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
         + CommandDefaults.shortId(receipt.getText())
         + " with world snapshot "
         + shortSelector(snapshot.getText())
+        + (scope().world() == null ? "" : " in " + scope().label())
         + ". It reads saved files only and does not contact a server.";
   }
 
@@ -110,8 +111,8 @@ final class CheckEvidencePanel extends LocalCommandPanel {
       throw new IllegalArgumentException("Choose an applied change to check.");
     if (snapshot.getText().isBlank())
       throw new IllegalArgumentException("Choose a world snapshot fetched after Apply.");
-    return CheckEvidence.invocation(
-        executablePath(), site(), receipt.getText(), snapshot.getText());
+    return CheckEvidence.invocation(executablePath(), site(), receipt.getText(), snapshot.getText())
+        .inWorld(scope().inspection());
   }
 
   @Override

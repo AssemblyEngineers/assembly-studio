@@ -345,7 +345,7 @@ public final class ProcessRunner {
   private record Inspection(
       @Nullable Map<String, String> environment,
       WorldConversion.@Nullable Command conversion,
-      WorldInspection.@Nullable World plan) {}
+      WorldInspection.@Nullable World world) {}
 
   /// Construct the entire argument list here so the read permission cannot carry over to another
   /// invocation.
@@ -372,7 +372,18 @@ public final class ProcessRunner {
     if (engine == null || !PlanGeneration.matches(invocation, world.format(), 8))
       return new StartupFailure(
           new IOException("Expected a scoped plan command."), Lifecycle.notLaunched());
-    return run(invocation, null, null, null, new Inspection(engine.environment(), null, world));
+    return scoped(invocation, world, null);
+  }
+
+  /// Called only by the fixed command adapters, after validating their full arguments and the
+  /// current world's identity. A plain invocation, even one carrying a world, grants no permission.
+  Result scoped(
+      Invocation invocation, WorldInspection.World world, @Nullable Consumer<byte[]> output) {
+    var engine = invocation.engine();
+    if (engine == null || !world.format().root().equals(invocation.directory()))
+      return new StartupFailure(
+          new IOException("World command scope mismatch."), Lifecycle.notLaunched());
+    return run(invocation, output, null, null, new Inspection(engine.environment(), null, world));
   }
 
   private static void verifyLayout(
@@ -382,9 +393,12 @@ public final class ProcessRunner {
     if (inspection != null) {
       if (inspection.conversion() != null) {
         inspection.conversion().checkRoot();
-      } else if (inspection.plan() != null) {
-        var plan = inspection.plan();
-        if (plan.pending() != null) throw new IOException("Settle the world before planning.");
+      } else if (inspection.world() != null) {
+        var plan = inspection.world();
+        if (plan.pending() != null
+            && !invocation.arguments().get(1).equals("check")
+            && !invocation.arguments().get(1).equals("world"))
+          throw new IOException("Settle the world before continuing.");
         plan.checkCurrent();
         new SiteWriteLock(root, plan.format()).checkLayout();
       } else if (!WorldInspect.isRoot(root))
@@ -397,7 +411,7 @@ public final class ProcessRunner {
       var words = arguments.stream().filter(arg -> !arg.startsWith("-")).limit(2).toList();
       if (words.size() == 2
           && words.getFirst().equals("world")
-          && List.of("convert", "undo-conversion", "recover").contains(words.getLast()))
+          && List.of("convert", "undo-conversion", "recover", "settle").contains(words.getLast()))
         throw new IOException("Review world conversion, undo or recovery before running it.");
       NewerWorld.requireOlderForm(root);
       return;

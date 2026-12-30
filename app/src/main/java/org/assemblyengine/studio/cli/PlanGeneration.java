@@ -90,7 +90,7 @@ public final class PlanGeneration {
         NewerWorld.requireOlderForm(invocation.directory());
         result = runner.run(invocation);
       } else {
-        result = runner.plan(invocation, inspectForPlan(invocation, inspection));
+        result = runner.plan(invocation, inspectWorld(inspect, invocation, inspection, true));
       }
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
       return invalid(CommandSupport.message(failure));
@@ -100,11 +100,17 @@ public final class PlanGeneration {
 
   /// A workspace's last settlement notice may be older than the files on disk. Inspect with the
   /// exact executable and environment of the frozen command before permitting a write.
-  private WorldInspection.World inspectForPlan(
-      Invocation invocation, WorldInspection.World expected) throws IOException {
+  static WorldInspection.World inspectWorld(
+      WorldInspect inspect,
+      Invocation invocation,
+      WorldInspection.World expected,
+      boolean requireSettled)
+      throws IOException {
     var engine = invocation.engine();
     if (engine == null || !engine.equals(Engine.of(invocation.executable())))
       throw new IOException("Choose the Engine for this world again.");
+    if (!expected.format().root().equals(invocation.directory()))
+      throw new IOException("World root mismatch.");
     expected.checkCurrent();
     var result = inspect.read(engine, invocation.directory());
     if (result instanceof WorldInspection.Invalid invalid)
@@ -112,7 +118,7 @@ public final class PlanGeneration {
     if (!(result instanceof WorldInspection.World current) || !expected.sameScope(current))
       throw new IOException("The inspected world or assembly changed. Reopen the world.");
     var pending = current.pending();
-    if (pending != null)
+    if (requireSettled && pending != null)
       throw new IOException(
           "Finish "
               + pending.operation()

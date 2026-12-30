@@ -56,7 +56,14 @@ public enum CommandForm {
       } catch (java.io.IOException | SecurityException unavailable) {
         return selectionChangedReason();
       }
-      if (this != PLAN) return WORLD_UNAVAILABLE;
+      if (!worldSupported()) return WORLD_UNAVAILABLE;
+      if (!readsPlanTarget()) {
+        var result = inspectReceipt(target);
+        if (this == CHECK) return checkReceiptRefusal(target, result, selectionChangedReason());
+        if (result.receipt() == null || target.changed(result.version()))
+          return selectionChangedReason();
+        return ReceiptEligibility.rollbackReason(result.receipt());
+      }
       var plan = inspectPlan(target);
       if (plan.manifest() == null || plan.manifest().historical() || target.changed(plan.version()))
         return selectionChangedReason();
@@ -109,7 +116,7 @@ public enum CommandForm {
   /// Runs after the picker read. The requested ID must still denote an eligible artifact in this
   /// site, and a surface that showed a version must still be looking at the same saved bytes.
   Selection readTarget(@Nullable CommandTarget target, CommandDefaults available) {
-    if (available.scope().world() != null && this != PLAN)
+    if (available.scope().world() != null && !worldSupported())
       return new Selection(available, WORLD_UNAVAILABLE);
     if (target == null) return new Selection(available, null);
     if (!target.scope().sameScope(available.scope())) {
@@ -126,6 +133,17 @@ public enum CommandForm {
     return readsPlanTarget() ? readPlan(target, available) : readReceipt(target, available);
   }
 
+  private boolean worldSupported() {
+    return this == PLAN || this == CHECK || this == APPLY || this == DRY_RUN || this == ROLLBACK;
+  }
+
+  private static ReceiptInspection.Result inspectReceipt(CommandTarget target) {
+    var world = target.scope().world();
+    return world == null
+        ? ReceiptInspection.inspect(target.site(), target.id())
+        : ReceiptInspection.inspect(world, target.id());
+  }
+
   private static PlanInspection.Result inspectPlan(CommandTarget target) {
     var world = target.scope().world();
     return world == null
@@ -139,7 +157,11 @@ public enum CommandForm {
       return new Selection(available, PLAN_MISSING);
     if (plan.manifest() == null) return new Selection(available, PlanEvidence.readReason(plan));
     if (plan.manifest().historical())
-      return new Selection(available, "Create a new plan before changing the stage limit.");
+      return new Selection(
+          available,
+          this == PLAN
+              ? "Create a new plan before changing the stage limit."
+              : "Create a new plan before applying a historical plan.");
     if (target.changed(plan.version()))
       return new Selection(
           available, "This plan changed. Read it again before opening the command.");
@@ -150,8 +172,14 @@ public enum CommandForm {
   private Selection readReceipt(CommandTarget target, CommandDefaults available) {
     // Only Roll back depends on other receipts. Read the requested receipt after the store scan
     // so its own kind and version are taken from the latest target read.
-    var relationships = this == ROLLBACK ? ReceiptStoreInspection.inspect(target.site()) : null;
-    var result = ReceiptInspection.inspect(target.site(), target.id());
+    var world = target.scope().world();
+    var relationships =
+        this != ROLLBACK
+            ? null
+            : world == null
+                ? ReceiptStoreInspection.inspect(target.site())
+                : ReceiptStoreInspection.inspect(world);
+    var result = inspectReceipt(target);
     if (result.receipt() == null)
       return new Selection(available, ReceiptEligibility.readReason(result));
     if (this == CHECK) return readCheckReceipt(target, available, result);

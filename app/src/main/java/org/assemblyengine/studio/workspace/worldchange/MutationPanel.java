@@ -49,6 +49,7 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.ServerInputs;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.MutationAdmission.Activity;
 import org.assemblyengine.studio.workspace.worldchange.MutationAdmission.Refusal;
@@ -925,7 +926,13 @@ public final class MutationPanel extends DialogScaffold {
   private static Optional<CommandTarget> reviewedPlan(MutationReview review) {
     return review
         .planManifestFingerprint()
-        .map(version -> new CommandTarget(review.site(), review.artifact(), version));
+        .map(version ->
+            new CommandTarget(
+                review.world() == null
+                    ? SiteScope.legacy(review.site())
+                    : new SiteScope(review.site(), review.world()),
+                review.artifact(),
+                version));
   }
 
   private boolean siteBusy() {
@@ -1048,6 +1055,7 @@ public final class MutationPanel extends DialogScaffold {
         || !evidence.reportedSuccess()
         || !evidence.savedRecordsAgree()) return null;
     var review = run.review();
+    if (review.world() != null) return null;
     boolean apply = review.mode() == MutationReview.Mode.APPLY;
     String plan = apply ? review.artifact() : review.receiptMetadata().orElseThrow().planId();
     return new OperationFollowThrough.Operation(

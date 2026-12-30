@@ -14,7 +14,7 @@ public record CommandReport(
     @Nullable Observation observation,
     String headline) {
   public sealed interface Observation
-      permits Plan, Check, Fetch, Render, DryRun, DryRunFailure, Stopped {}
+      permits Plan, Check, Fetch, Render, DryRun, DryRunFailure, Stopped, Settled {}
 
   /// The command stopped with an error before it started: it exited with `exitCode` and printed no
   /// events, so it changed nothing. Its headline says so, and its standard error says why.
@@ -29,6 +29,9 @@ public record CommandReport(
     /// What happened and where to look.
     public static final String HEADLINE = FACT + " " + DETAILS;
   }
+
+  public record Settled(org.assemblyengine.studio.artifacts.WorldInspection.World world)
+      implements Observation {}
 
   public record DryRun(long cells) implements Observation {}
 

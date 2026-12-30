@@ -122,10 +122,10 @@ public final class MutationEvidence {
     Instant observed = Instant.now();
     if (review == null || outcome == null) return unknown(observed, "Command result is missing");
     try {
-      var before = inventory(review.site());
-      var saved = SavedReceipts.read(review.site());
+      var before = inventory(review);
+      var saved = SavedReceipts.read(review);
       var reviewedFiles = review.receiptFileFingerprints();
-      var changes = ReceiptChanges.between(reviewedFiles, before);
+      var changes = ReceiptChanges.between(reviewedFiles, before, review.recordFolder());
       var events = outcome.reportedEvents();
       if (events != null && events.reportedStages().size() > MAX_EVENTS)
         return unknown(observed, "Event inspection limit");
@@ -134,7 +134,7 @@ public final class MutationEvidence {
 
       // Use both fingerprints to reject an observation assembled across a concurrent disk change.
       hook.run();
-      if (!before.equals(inventory(review.site())))
+      if (!before.equals(inventory(review)))
         return unknown(observed, "Saved files changed while being read");
 
       var status = classify(review, outcome, saved.usable(), matches);
@@ -168,9 +168,11 @@ public final class MutationEvidence {
       if (!"AE6007".equals(finding.code())
           || !"expectation_failed".equals(finding.cause())
           || finding.path() == null) continue;
-      var id = finding.path().replaceFirst("^receipts/", "");
+      var id = finding.path().replaceFirst("^" + review.recordFolder() + "/", "");
       if (changes.added().contains(id) || changes.changed().contains(id))
-        return ReceiptInspection.blocked(review.site(), id);
+        return review.format() == null
+            ? ReceiptInspection.blocked(review.site(), id)
+            : ReceiptInspection.blocked(Objects.requireNonNull(review.format()), id);
     }
     return Optional.empty();
   }
@@ -190,11 +192,11 @@ public final class MutationEvidence {
       if (reversal == null) return List.of();
       // The receipt schema requires rolls_back of a rollback.
       String original = Objects.requireNonNull(reversal.rollsBack());
-      String originalRequest = requestPath(original);
+      String originalRequest = requestPath(review, original);
       // The original receipt changes state on completion. Its request must keep the reviewed bytes.
       if (!Objects.equals(reviewedFiles.get(originalRequest), inventory.get(originalRequest)))
         return List.of();
-      String fingerprint = inventory.get(requestPath(reversal.id()));
+      String fingerprint = inventory.get(requestPath(review, reversal.id()));
       if (reversal.hasRequest() != (fingerprint != null)) return List.of();
       bindings.add(
           new Receipt(
@@ -220,14 +222,19 @@ public final class MutationEvidence {
             .toList());
   }
 
-  private static String requestPath(String receipt) {
-    return Path.of("receipts", receipt, "request.json").toString();
+  private static String requestPath(MutationReview review, String receipt) {
+    return Path.of(review.recordFolder(), receipt, "request.json").toString();
   }
 
   private record SavedReceipts(
       ReceiptStoreInspection.Result store, OwnershipIndexInspection.@Nullable Result index) {
-    static SavedReceipts read(Path site) {
-      var store = ReceiptStoreInspection.inspect(site);
+    static SavedReceipts read(MutationReview review) {
+      var site = review.site();
+      var world = review.format();
+      var store =
+          world == null
+              ? ReceiptStoreInspection.inspect(site)
+              : ReceiptStoreInspection.inspect(world);
       var index =
           store
               .acceptedReceipts()
@@ -244,9 +251,10 @@ public final class MutationEvidence {
   }
 
   private record ReceiptChanges(List<String> added, List<String> changed) {
-    static ReceiptChanges between(Map<String, String> before, Map<String, String> after) {
-      var baseline = receiptFiles(before);
-      var current = receiptFiles(after);
+    static ReceiptChanges between(
+        Map<String, String> before, Map<String, String> after, String records) {
+      var baseline = receiptFiles(before, records);
+      var current = receiptFiles(after, records);
       var added = current.keySet().stream().filter(id -> !baseline.containsKey(id)).toList();
       // A deleted receipt has changed too. Fingerprints still work when metadata is unreadable.
       var changed =
@@ -406,7 +414,13 @@ public final class MutationEvidence {
       if (!expected.apply() && !isReversed(original))
         return new Match(
             id, Status.MISMATCH, "Original apply is not recorded as rolled back and indexed");
-      var inspected = ReceiptInspection.inspect(review.site(), id);
+      var world = review.format();
+      if (world != null && !world.assembly().equals(receipt.assembly()))
+        return new Match(id, Status.MISMATCH, "Record belongs to another assembly");
+      var inspected =
+          world == null
+              ? ReceiptInspection.inspect(review.site(), id)
+              : ReceiptInspection.inspect(world, id);
       if (inspected.receipt() == null)
         return new Match(
             id, Status.UNKNOWN, "Studio couldn’t read the request saved with this record.");
@@ -445,12 +459,15 @@ public final class MutationEvidence {
     return result;
   }
 
-  private static Map<String, Map<String, String>> receiptFiles(Map<String, String> inventory) {
+  private static Map<String, Map<String, String>> receiptFiles(
+      Map<String, String> inventory, String records) {
     var result = new TreeMap<String, Map<String, String>>();
     for (var entry : inventory.entrySet()) {
       Path path = Path.of(entry.getKey());
-      if (path.getNameCount() < 2 || !path.getName(0).toString().equals("receipts")) continue;
-      String id = path.getName(1).toString();
+      if (!path.startsWith(records)) continue;
+      path = Path.of(records).relativize(path);
+      if (path.toString().isEmpty()) continue;
+      String id = path.getName(0).toString();
       if (!id.matches("r-[0-9]{12}")) continue;
       result.computeIfAbsent(id, ignored -> new TreeMap<>()).put(entry.getKey(), entry.getValue());
     }
@@ -462,11 +479,23 @@ public final class MutationEvidence {
         observed, Status.UNKNOWN, reason, null, null, List.of(), List.of(), List.of(), List.of());
   }
 
-  private static Map<String, String> inventory(Path site) throws IOException {
+  private static Map<String, String> inventory(MutationReview review) throws IOException {
+    var site = review.site();
+    var world = review.world();
+    if (world != null) world.checkCurrent();
     for (Path p = site; p != null; p = p.getParent())
       if (Files.isSymbolicLink(p)) throw new IOException();
     var result = new TreeMap<String, String>();
     long[] total = {0};
+    if (world != null) {
+      var store = site.resolve(".ae-world");
+      var history = store.resolve("history");
+      if (Files.isSymbolicLink(store) || Files.isSymbolicLink(history)) throw new IOException();
+      scan(site, site.resolve(review.recordFolder()), result, total, 0);
+      scan(site, store.resolve("ownership"), result, total, 0);
+      world.checkCurrent();
+      return result;
+    }
     scan(site, site.resolve("receipts"), result, total, 0);
     scan(site, site.resolve("index"), result, total, 0);
     Path ae = site.resolve(".ae"), index = ae.resolve("index");

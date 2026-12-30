@@ -196,21 +196,40 @@ final class ReviewPreparation {
     var refusal = ServerFileLocation.refusal(site, configuration, false);
     if (refusal != null) throw new SiteRefusal(refusal);
     var id = target.id();
-    var frozen = capture.capture(request.mode(), request.engine(), site, configuration, name, id);
+    var world = target.scope().inspection();
+    var frozen =
+        world == null
+            ? capture.capture(request.mode(), request.engine(), site, configuration, name, id)
+            : MutationReview.captureWorld(
+                request.mode(), request.engine(), world, configuration, name, id);
     verifySelectedArtifact(target, frozen);
     var serverNotice =
         ServerChoices.changedSince(
             request.remembered(), frozen.config(), frozen.server().name(), serverFacts(frozen));
     var snapshotAge =
-        frozen.planMetadata().map(plan -> SnapshotAge.describe(site, plan.snapshot())).orElse("");
+        world != null
+            ? ""
+            : frozen
+                .planMetadata()
+                .map(plan -> SnapshotAge.describe(site, plan.snapshot()))
+                .orElse("");
     boolean applying = request.mode() == MutationReview.Mode.APPLY;
     var record =
         applying
-            ? site.resolve(".ae/plans").resolve(id).resolve("manifest.json")
-            : site.resolve("receipts").resolve(id).resolve("receipt.json");
+            ? site.resolve(target.scope().store())
+                .resolve("plans")
+                .resolve(id)
+                .resolve("manifest.json")
+            : site.resolve(frozen.recordFolder()).resolve(id).resolve("receipt.json");
     return new PreparedReview(
         frozen,
-        applying ? PlanEvidence.counts(PlanInspection.inspect(site, id).cells()) : null,
+        applying
+            ? PlanEvidence.counts(
+                (world == null
+                        ? PlanInspection.inspect(site, id)
+                        : PlanInspection.inspect(world.format(), id))
+                    .cells())
+            : null,
         serverNotice,
         snapshotAge,
         CommandDefaults.modified(record),
@@ -226,14 +245,18 @@ final class ReviewPreparation {
       throws SiteRefusal, MutationReview.ReviewException {
     if (target.version() == null) return;
     if (frozen.mode() == MutationReview.Mode.APPLY) {
-      var current = PlanInspection.inspect(target.site(), target.id());
+      var world = target.scope().world();
+      var current =
+          world == null
+              ? PlanInspection.inspect(target.site(), target.id())
+              : PlanInspection.inspect(world, target.id());
       if (target.changed(current.version()))
         throw new SiteRefusal(CommandForm.APPLY.selectionChangedReason());
       // Match the read to the capture before publishing it. The run revalidates the capture
       // again at launch, including the manifest and every file it recorded for this plan.
       frozen.checkInputs();
     } else {
-      var record = Path.of("receipts", target.id(), "receipt.json").toString();
+      var record = Path.of(frozen.recordFolder(), target.id(), "receipt.json").toString();
       var fingerprint = frozen.receiptFileFingerprints().get(record);
       if (fingerprint == null || target.changed("sha256:" + fingerprint))
         throw new SiteRefusal(CommandForm.ROLLBACK.selectionChangedReason());
@@ -263,7 +286,8 @@ final class ReviewPreparation {
             .max(Comparator.comparing(receipt -> receipt.id()));
     if (rollback.isPresent()) {
       var receipt = rollback.get().id();
-      var date = modified(site.resolve("receipts").resolve(receipt).resolve("receipt.json"));
+      var date =
+          modified(site.resolve(frozen.recordFolder()).resolve(receipt).resolve("receipt.json"));
       return new PriorApply("", new RolledBack(apply, receipt, date));
     }
     return earlier.get().state().equals("done")

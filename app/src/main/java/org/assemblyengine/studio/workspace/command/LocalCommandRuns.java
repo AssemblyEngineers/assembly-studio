@@ -169,7 +169,14 @@ public final class LocalCommandRuns {
         Invocation invocation,
         Supplier<? extends LocalCommandPanel.Run> single,
         @Nullable Supplier<@Nullable String> preflight) {
-      this(operation, invocation, single, preflight, SiteScope.legacy(invocation.directory()));
+      this(
+          operation,
+          invocation,
+          single,
+          preflight,
+          invocation.world() == null
+              ? SiteScope.legacy(invocation.directory())
+              : new SiteScope(invocation.directory(), invocation.world()));
     }
 
     private Entry(
@@ -271,6 +278,7 @@ public final class LocalCommandRuns {
             invocations.size() == 1 ? "Render view" : "Render views";
         case "applyDryRun" -> "Apply dry run";
         case "checkEvidence" -> "Check applied change";
+        case "worldSettlement" -> "Settle world";
         case "receiptNote" -> ReceiptNotePanel.TITLE;
         case "formatCheck" -> "Check formatting";
         case "formatRewrite" -> "Format site";
@@ -697,7 +705,7 @@ public final class LocalCommandRuns {
     private void prepareLaunch(Path canonical) throws IOException {
       if (!canonical.equals(ownership.resolve(invocation.directory())))
         throw new IOException("Site location changed.");
-      if (operation.equals("planGeneration")) {
+      if (operation.equals("planGeneration") || scope.world() != null) {
         if (scope.world() != null && !canonical.equals(scope.root()))
           throw new IOException("World location changed.");
         scope.checkCurrent();
@@ -1310,6 +1318,7 @@ public final class LocalCommandRuns {
           case CommandReport.DryRun ignored -> 0;
           case CommandReport.DryRunFailure ignored -> 0;
           case CommandReport.Stopped ignored -> 0;
+          case CommandReport.Settled ignored -> 0;
         };
     // Include duplicated strings and conservative per-finding object overhead.
     return 2L * report.stdout().length() + 256L * count;

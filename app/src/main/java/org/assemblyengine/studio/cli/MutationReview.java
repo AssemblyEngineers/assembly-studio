@@ -19,10 +19,13 @@ import java.util.Optional;
 import java.util.TreeMap;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.ApplyRequestSize;
+import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.artifacts.RecordLimits;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
@@ -136,6 +139,7 @@ public final class MutationReview {
       ReceiptStoreInspection.Result store,
       OwnershipIndexInspection.Result index) {}
 
+  private final WorldInspection.@Nullable World world;
   private final @Nullable Engine engine;
   private final Mode mode;
   private final Path executable, site, config;
@@ -162,7 +166,9 @@ public final class MutationReview {
       Artifacts artifacts,
       Limits limits,
       boolean rollbackBeyondLimits,
-      ApplyRequestSize.Result requestSize) {
+      ApplyRequestSize.Result requestSize,
+      WorldInspection.@Nullable World world) {
+    this.world = world;
     this.rollbackBeyondLimits = rollbackBeyondLimits;
     this.requestSize = requestSize;
     this.engine = engine;
@@ -182,7 +188,7 @@ public final class MutationReview {
           case ROLLBACK -> RollbackScope.single(artifact, reviewed(artifacts.receipt()));
           case ROLLBACK_STAGED ->
               RollbackScope.staged(
-                  site, artifact, reviewed(artifacts.receipt()), artifacts.store());
+                  site, artifact, reviewed(artifacts.receipt()), artifacts.store(), format());
         };
   }
 
@@ -190,6 +196,18 @@ public final class MutationReview {
   private static MutationArtifactInspection.Receipt reviewed(
       MutationArtifactInspection.@Nullable Receipt receipt) {
     return Objects.requireNonNull(receipt);
+  }
+
+  public WorldInspection.@Nullable World world() {
+    return world;
+  }
+
+  public @Nullable WorldFormat format() {
+    return world == null ? null : world.format();
+  }
+
+  public String recordFolder() {
+    return world == null ? "receipts" : ".ae-world/history/entries";
   }
 
   public Mode mode() {
@@ -223,7 +241,8 @@ public final class MutationReview {
   /// Identifies the frozen Apply manifest for evidence shown beside the review, without a new read.
   public Optional<String> planManifestFingerprint() {
     if (mode != Mode.APPLY) return Optional.empty();
-    var manifest = Path.of(".ae", "plans", artifact, "manifest.json").toString();
+    var manifest =
+        Path.of(world == null ? ".ae" : ".ae-world", "plans", artifact, "manifest.json").toString();
     var digest = snapshot.site().get(manifest);
     return digest == null || digest.length == 0
         ? Optional.empty()
@@ -249,7 +268,7 @@ public final class MutationReview {
     snapshot
         .site()
         .forEach((name, digest) -> {
-          if (Path.of(name).startsWith("receipts"))
+          if (Path.of(name).startsWith(recordFolder()))
             files.put(name, digest.length == 0 ? "directory" : HexFormat.of().formatHex(digest));
         });
     return Map.copyOf(files);
@@ -273,13 +292,13 @@ public final class MutationReview {
   }
 
   public Invocation invocation() {
-    return new Invocation(executable, site, arguments(), engine);
+    return new Invocation(executable, site, arguments(), engine).inWorld(world);
   }
 
   public Invocation dryRunInvocation() {
     if (mode != Mode.APPLY) throw new IllegalStateException("Only Apply has a dry run");
     var invocation = ApplyDryRun.invocation(executable, site, config, server, artifact);
-    return engine == null ? invocation : invocation.with(engine);
+    return engine == null ? invocation : invocation.with(engine).inWorld(world);
   }
 
   /// Binds follow-up reads to the reviewed Engine and server configuration. A receipt check against
@@ -381,19 +400,61 @@ public final class MutationReview {
       @Nullable Engine engine,
       Limits limits)
       throws ReviewException {
+    return capture(mode, executable, site, config, server, artifact, engine, limits, null);
+  }
+
+  public static MutationReview captureWorld(
+      Mode mode,
+      Engine engine,
+      WorldInspection.World world,
+      Path config,
+      String server,
+      String artifact)
+      throws ReviewException {
+    return capture(
+        mode,
+        engine.executable(),
+        world.format().root(),
+        config,
+        server,
+        artifact,
+        engine,
+        LIMITS,
+        world);
+  }
+
+  private static MutationReview capture(
+      Mode mode,
+      Path executable,
+      Path site,
+      Path config,
+      String server,
+      String artifact,
+      @Nullable Engine engine,
+      Limits limits,
+      WorldInspection.@Nullable World expected)
+      throws ReviewException {
     validateCaptureInputs(mode, executable, site, config, server, artifact);
     executable = executable.normalize();
     site = site.normalize();
     config = config.normalize();
     String plan = mode == Mode.APPLY ? artifact : null;
+    if (expected != null && config.startsWith(site))
+      throw new ReviewException(Failure.INVALID_CONFIGURATION);
+    var world =
+        expected == null
+            ? null
+            : inspectWorld(expected, new Invocation(executable, site, List.of(), engine));
+    var format = world == null ? null : world.format();
     var captured = captureFiles(executable, site, config, plan, limits);
     var selected = selectServer(mode, server, captured.configBytes);
-    var artifacts = inspectArtifacts(mode, site, artifact);
+    var artifacts = inspectArtifacts(mode, site, artifact, format);
+    if (world != null) validateWorldCommand(world, selected, artifacts, artifact);
     // Only an Apply names a plan, and inspecting its artifacts has read that plan.
     var requestSize =
         plan == null
             ? ApplyRequestSize.Result.FITS
-            : fits(site, plan, Objects.requireNonNull(artifacts.plan()), limits);
+            : fits(site, plan, Objects.requireNonNull(artifacts.plan()), limits, format);
     var afterInspection = captureFiles(executable, site, config, plan, limits).snapshot;
     if (!sameSnapshot(captured.snapshot, afterInspection))
       throw new ReviewException(Failure.CHANGED);
@@ -409,19 +470,56 @@ public final class MutationReview {
         captured.snapshot,
         artifacts,
         limits,
-        plan != null && rollbackBeyondLimits(site, plan, artifacts, captured, limits),
-        requestSize);
+        plan != null && rollbackBeyondLimits(site, plan, artifacts, captured, limits, format),
+        requestSize,
+        world);
+  }
+
+  private static WorldInspection.World inspectWorld(
+      WorldInspection.World expected, Invocation command) throws ReviewException {
+    try {
+      return PlanGeneration.inspectWorld(new WorldInspect(), command, expected, true);
+    } catch (IOException | IllegalArgumentException | SecurityException failure) {
+      throw new ReviewException(Failure.UNAVAILABLE, CommandSupport.message(failure));
+    }
+  }
+
+  private static void validateWorldCommand(
+      WorldInspection.World world,
+      ServerConfiguration.Server server,
+      Artifacts artifacts,
+      String artifact)
+      throws ReviewException {
+    var plan = artifacts.plan();
+    if (plan != null) {
+      if (!plan.dimension().equals(world.assembly().dimension()))
+        throw new ReviewException(Failure.INVALID_ARTIFACT);
+      if (!server.sandbox()) checkLiveEvidence(world.format(), artifact);
+    } else if (!server.name().equals(reviewed(artifacts.receipt()).originalServer())) {
+      throw new ReviewException(
+          Failure.INVALID_CONFIGURATION, "Choose the original server for this rollback.");
+    }
+  }
+
+  private static void checkLiveEvidence(WorldFormat world, String id) throws ReviewException {
+    var evidence = InspectionRecordInspection.inspect(world, id);
+    if (evidence.status() != InspectionRecordInspection.Status.UNVERIFIED)
+      throw new ReviewException(Failure.INVALID_ARTIFACT, evidence.reason());
   }
 
   /// An Apply the server is certain to refuse for its size is not offered.
   private static ApplyRequestSize.Result fits(
-      Path site, String id, MutationArtifactInspection.Plan plan, Limits limits)
+      Path site,
+      String id,
+      MutationArtifactInspection.Plan plan,
+      Limits limits,
+      @Nullable WorldFormat world)
       throws ReviewException {
     ApplyRequestSize.Result size;
     try {
       size =
           ApplyRequestSize.of(
-              site.resolve(".ae/plans").resolve(id),
+              site.resolve(world == null ? ".ae/plans" : ".ae-world/plans").resolve(id),
               id,
               plan.dimension(),
               plan.cells(),
@@ -465,16 +563,23 @@ public final class MutationReview {
   }
 
   private static boolean rollbackBeyondLimits(
-      Path site, String plan, Artifacts artifacts, Captured captured, Limits limits)
+      Path site,
+      String plan,
+      Artifacts artifacts,
+      Captured captured,
+      Limits limits,
+      @Nullable WorldFormat world)
       throws ReviewException {
     try {
-      long planBytes = size(site.resolve(".ae/plans").resolve(plan));
+      long planBytes =
+          size(site.resolve(world == null ? ".ae/plans" : ".ae-world/plans").resolve(plan));
       int records = Math.max(1, Objects.requireNonNull(artifacts.plan()).stageUnits().size());
       // A record is a folder of three files.
       return artifacts.store().receipts().size() + records > limits.records()
           || captured.snapshot.site.size() + 4L * records > limits.entries()
           || captured.bytes + planBytes > limits.bytes()
-          || size(site.resolve("index")) + planBytes > limits.indexBytes();
+          || size(site.resolve(world == null ? "index" : ".ae-world/ownership")) + planBytes
+              > limits.indexBytes();
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
       throw new ReviewException(Failure.UNAVAILABLE);
     }
@@ -527,12 +632,15 @@ public final class MutationReview {
     return selected;
   }
 
-  private static Artifacts inspectArtifacts(Mode mode, Path site, String artifact)
-      throws ReviewException {
+  private static Artifacts inspectArtifacts(
+      Mode mode, Path site, String artifact, @Nullable WorldFormat world) throws ReviewException {
     boolean applying = mode == Mode.APPLY;
-    var planMetadata = applying ? inspectApplyPlan(site, artifact) : null;
-    var receiptMetadata = applying ? null : inspectRollbackReceipt(mode, site, artifact);
-    var store = ReceiptStoreInspection.inspect(site);
+    var planMetadata = applying ? inspectApplyPlan(site, artifact, world) : null;
+    var receiptMetadata = applying ? null : inspectRollbackReceipt(mode, site, artifact, world);
+    var store =
+        world == null
+            ? ReceiptStoreInspection.inspect(site)
+            : ReceiptStoreInspection.inspect(world);
     var storeProblem = applying ? null : store.rollbackStoreProblem();
     if (storeProblem != null) throw new ReviewException(Failure.INVALID_ARTIFACT, storeProblem);
     if (applying && store.acceptedReceipts().isEmpty())
@@ -540,7 +648,10 @@ public final class MutationReview {
     // Engine may settle older work before the requested operation. That scope needs its own review.
     if (store.pendingIndex() || !store.reconciliation().isEmpty())
       throw new ReviewException(Failure.RECONCILIATION_REQUIRED);
-    if (!applying) validateRollbackAgainstStore(mode, artifact, reviewed(receiptMetadata), store);
+    if (!applying) {
+      validateRollbackAgainstStore(mode, artifact, reviewed(receiptMetadata), store);
+      if (world != null) validateWorldReceipt(world, artifact, reviewed(receiptMetadata), store);
+    }
     var index = OwnershipIndexInspection.inspect(site, store.acceptedReceipts().orElseThrow());
     if (index.status() != OwnershipIndexInspection.Status.ABSENT
         && index.status() != OwnershipIndexInspection.Status.RECORDED) {
@@ -552,9 +663,27 @@ public final class MutationReview {
     return new Artifacts(planMetadata, receiptMetadata, store, index);
   }
 
-  private static MutationArtifactInspection.Plan inspectApplyPlan(Path site, String artifact)
+  private static void validateWorldReceipt(
+      WorldFormat world,
+      String artifact,
+      MutationArtifactInspection.Receipt receipt,
+      ReceiptStoreInspection.Result store)
       throws ReviewException {
-    var metadata = MutationArtifactInspection.plan(site, artifact).metadata();
+    if (store.receipts().stream()
+        .noneMatch(r ->
+            r.id().equals(artifact)
+                && world.assembly().equals(r.assembly())
+                && r.dimension().equals(receipt.dimension())))
+      throw new ReviewException(Failure.INVALID_ARTIFACT);
+  }
+
+  private static MutationArtifactInspection.Plan inspectApplyPlan(
+      Path site, String artifact, @Nullable WorldFormat world) throws ReviewException {
+    var metadata =
+        (world == null
+                ? MutationArtifactInspection.plan(site, artifact)
+                : MutationArtifactInspection.plan(world, artifact))
+            .metadata();
     if (metadata == null || metadata.blocking())
       throw new ReviewException(Failure.INVALID_ARTIFACT);
     return metadata;
@@ -562,8 +691,11 @@ public final class MutationReview {
 
   /// A failure reading this receipt takes precedence over a failure in its store.
   private static MutationArtifactInspection.Receipt inspectRollbackReceipt(
-      Mode mode, Path site, String artifact) throws ReviewException {
-    var inspection = MutationArtifactInspection.receipt(site, artifact);
+      Mode mode, Path site, String artifact, @Nullable WorldFormat world) throws ReviewException {
+    var inspection =
+        world == null
+            ? MutationArtifactInspection.receipt(site, artifact)
+            : MutationArtifactInspection.receipt(world, artifact);
     var receipt = inspection.metadata();
     if (receipt == null)
       throw new ReviewException(
@@ -610,11 +742,13 @@ public final class MutationReview {
     consumed = true;
     if (mode == Mode.ROLLBACK_STAGED && !Objects.requireNonNull(scope).complete())
       throw new ReviewException(Failure.INCOMPLETE_ROLLBACK);
+    if (world != null) inspectWorld(world, invocation());
     checkInputs();
   }
 
   /** A dry run checks the same frozen files without consuming permission for a later Apply. */
   public void checkInputs() throws ReviewException {
+    if (world != null && !metadata.sandbox()) checkLiveEvidence(world.format(), artifact);
     if (changed() != null) throw new ReviewException(Failure.CHANGED);
   }
 
@@ -730,8 +864,10 @@ public final class MutationReview {
     if (SitePath.scratch(name)) return true;
     if (name.equals(".git") || name.equals(".claude") || name.equals(".ae/fetches")) return true;
     for (String store : CONTENT_NAMED) if (name.equals(store)) return true;
-    if (!name.startsWith(".ae/plans/")) return false;
-    String within = name.substring(".ae/plans/".length());
+    if (name.equals(".ae-world/history/legacy/plans")) return true;
+    var plans = name.startsWith(".ae-world/plans/") ? ".ae-world/plans/" : ".ae/plans/";
+    if (!name.startsWith(plans)) return false;
+    String within = name.substring(plans.length());
     int slash = within.indexOf('/');
     String id = slash < 0 ? within : within.substring(0, slash);
     if (!id.equals(plan)) return true;

@@ -156,7 +156,18 @@ public final class MutationEvents {
       List<Stage> reportedStages,
       @Nullable Terminal reportedTerminal,
       String reason,
-      int omittedFindings) {
+      int omittedFindings,
+      String blockers) {
+    public Evidence(
+        Status status,
+        List<EngineFinding> warnings,
+        List<Stage> reportedStages,
+        @Nullable Terminal reportedTerminal,
+        String reason,
+        int omittedFindings) {
+      this(status, warnings, reportedStages, reportedTerminal, reason, omittedFindings, "");
+    }
+
     public Evidence {
       warnings = List.copyOf(warnings);
       reportedStages = List.copyOf(reportedStages);
@@ -197,7 +208,7 @@ public final class MutationEvents {
                 last.faultMessage(),
                 last.left().kept());
       }
-      return new Evidence(status, warned, stages, last, reason, omitted);
+      return new Evidence(status, warned, stages, last, reason, omitted, blockers);
     }
 
     /// The first findings. If any of the rest is about something other than cells that could not be
@@ -233,7 +244,18 @@ public final class MutationEvents {
       String inputFullId,
       String server,
       boolean captureComplete) {
-    var stream = new Report(mode, inputFullId);
+    return parse(stdout, exit, mode, inputFullId, server, captureComplete, "receipts");
+  }
+
+  static Evidence parse(
+      String stdout,
+      OptionalInt exit,
+      MutationReview.Mode mode,
+      String inputFullId,
+      String server,
+      boolean captureComplete,
+      String records) {
+    var stream = new Report(mode, inputFullId, records);
     try {
       if (mode == null
           || exit == null
@@ -272,11 +294,21 @@ public final class MutationEvents {
     private long previous;
     private @Nullable Terminal terminal;
 
-    Report(MutationReview.Mode mode, String inputFullId) {
+    private final String records;
+    private String blockers = "";
+
+    Report(MutationReview.Mode mode, String inputFullId, String records) {
+      this.records = records;
       this.mode = mode;
       this.inputFullId = inputFullId;
       apply = mode == MutationReview.Mode.APPLY;
       previous = apply ? -1 : Long.MAX_VALUE;
+    }
+
+    private String path(Map<String, @Nullable Object> event, String receipt) {
+      String value = string(event, "path");
+      if (!value.equals(records + "/" + receipt)) throw bad("invalid receipt path");
+      return value;
     }
 
     void read(String stdout, String server) {
@@ -287,6 +319,12 @@ public final class MutationEvents {
       // newline. The warnings of a live rollback's retries share that room.
       String[] lines = stdout.split("\n", 2 * MutationRecovery.MAX_STAGES + 3);
       if (lines.length < 2) throw bad("invalid stream length");
+      if (!apply && !records.equals("receipts") && lines.length == 2 && lines[1].isEmpty()) {
+        var failure = failed(object(Json.parse(lines[0])));
+        if (!"io".equals(failure.faultKind())) throw bad("invalid world opening fault");
+        terminal = failure;
+        return;
+      }
       start(object(Json.parse(lines[0])), server);
       for (int i = 1; i < lines.length - 1; i++) {
         if (lines[i].isEmpty()) throw bad("empty line");
@@ -310,7 +348,15 @@ public final class MutationEvents {
         case "warned" -> warned(event, afterStart);
         case "stage_finished" -> stageFinished(event);
         case "finished" -> terminal = finished(event);
-        case "refused" -> terminal = refused(event);
+        case "refused" -> {
+          if (!apply && !records.equals("receipts") && event.containsKey("blockers")) {
+            blockers = RollbackBlockers.read(event);
+            event =
+                Map.of(
+                    "event", "refused", "findings", Objects.requireNonNull(event.get("findings")));
+          }
+          terminal = refused(event);
+        }
         case "failed" -> terminal = failed(event);
         default -> throw bad("unexpected event");
       }
@@ -435,7 +481,8 @@ public final class MutationEvents {
           stages,
           terminal,
           "These events describe what the engine reported, not the world’s current state.",
-          0);
+          0,
+          blockers);
     }
 
     Evidence incomplete() {
@@ -491,11 +538,5 @@ public final class MutationEvents {
     String id = string(event, key);
     if (!id.matches("r-[0-9]{12}")) throw bad("invalid receipt");
     return id;
-  }
-
-  private static String path(Map<String, @Nullable Object> event, String receipt) {
-    String value = string(event, "path");
-    if (!value.equals("receipts/" + receipt)) throw bad("invalid receipt path");
-    return value;
   }
 }

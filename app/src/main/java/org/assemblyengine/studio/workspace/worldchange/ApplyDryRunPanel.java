@@ -111,6 +111,7 @@ public final class ApplyDryRunPanel extends LocalCommandPanel {
         + server.getText()
         + " what applying plan "
         + CommandDefaults.shortId(plan.getText())
+        + (scope().world() == null ? "" : " in " + scope().label())
         + " would change. The world is not changed.";
   }
 
@@ -124,10 +125,11 @@ public final class ApplyDryRunPanel extends LocalCommandPanel {
     if (configuration.getText().isBlank())
       throw new IllegalArgumentException("Choose an absolute configuration file path.");
     return ApplyDryRun.invocation(
-        executablePath(),
-        site(),
-        Path.of(configuration.getText()),
-        server.getText(),
-        plan.getText());
+            executablePath(),
+            site(),
+            Path.of(configuration.getText()),
+            server.getText(),
+            plan.getText())
+        .inWorld(scope().inspection());
   }
 }

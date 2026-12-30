@@ -108,11 +108,19 @@ final class ReviewInputCheck {
 
   private static String siteChangeReason(MutationReview frozen) {
     if (frozen.mode() == MutationReview.Mode.APPLY) return SITE_CHANGED;
-    var selected = ReceiptInspection.inspect(frozen.site(), frozen.artifact());
+    var world = frozen.format();
+    var selected =
+        world == null
+            ? ReceiptInspection.inspect(frozen.site(), frozen.artifact())
+            : ReceiptInspection.inspect(world, frozen.artifact());
     // A result without its record is never unverified, so it has a reason.
     if (selected.receipt() == null)
       return Objects.requireNonNull(ReceiptEligibility.readReason(selected));
-    var problem = ReceiptStoreInspection.inspect(frozen.site()).rollbackStoreProblem();
+    var problem =
+        (world == null
+                ? ReceiptStoreInspection.inspect(frozen.site())
+                : ReceiptStoreInspection.inspect(world))
+            .rollbackStoreProblem();
     return problem == null ? SITE_CHANGED : problem;
   }
 }

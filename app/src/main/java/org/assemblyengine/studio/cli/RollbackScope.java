@@ -10,6 +10,8 @@ import java.util.Set;
 import java.util.function.Function;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.jspecify.annotations.Nullable;
 
 /// The receipts a rollback reverses, as the site's records give them, so that a review states the
 /// scope it is confirmed for. A staged rollback reverses every done stage of the receipt's plan
@@ -71,12 +73,25 @@ public record RollbackScope(List<Stage> stages, boolean complete) {
       String receipt,
       MutationArtifactInspection.Receipt metadata,
       ReceiptStoreInspection.Result store) {
+    return staged(site, receipt, metadata, store, null);
+  }
+
+  static RollbackScope staged(
+      Path site,
+      String receipt,
+      MutationArtifactInspection.Receipt metadata,
+      ReceiptStoreInspection.Result store,
+      @Nullable WorldFormat world) {
     return staged(
         receipt,
         metadata,
         store.receipts(),
         id -> {
-          var earlier = MutationArtifactInspection.receipt(site, id).metadata();
+          var earlier =
+              (world == null
+                      ? MutationArtifactInspection.receipt(site, id)
+                      : MutationArtifactInspection.receipt(world, id))
+                  .metadata();
           return earlier != null ? earlier.cells() : OptionalLong.empty();
         });
   }

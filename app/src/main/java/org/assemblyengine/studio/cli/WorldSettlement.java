@@ -1,0 +1,101 @@
+package org.assemblyengine.studio.cli;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.json.Json;
+
+/// One confirmed settlement, as a local command under the site's ordinary command lease. The
+/// pending path and operation shown to the user must still match at launch. A finish event alone
+/// cannot clear the workspace's settlement notice.
+public final class WorldSettlement {
+  private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
+  private final WorldInspect inspect = new WorldInspect();
+  private final Invocation invocation;
+  private final WorldInspection.World expected;
+  private final WorldInspection.Pending pending;
+
+  public WorldSettlement(Engine engine, WorldInspection.World world, Path config) {
+    expected = world;
+    var operation = world.pending();
+    if (operation == null)
+      throw new IllegalArgumentException("This world has no pending operation.");
+    pending = operation;
+    var root = world.format().root();
+    if (!config.isAbsolute() || !config.normalize().equals(config) || config.startsWith(root))
+      throw new IllegalArgumentException("Choose a servers file outside the world.");
+    invocation =
+        new Invocation(
+                engine.executable(),
+                root,
+                List.of("--json", "world", "settle", "--servers", config.toString()),
+                engine)
+            .inWorld(world);
+  }
+
+  public Invocation invocation() {
+    return invocation;
+  }
+
+  public String effect() {
+    return "Finish "
+        + pending.operation()
+        + " at "
+        + pending.path()
+        + " in world "
+        + expected.format().world()
+        + ", assembly "
+        + expected.format().assembly()
+        + ". The engine may contact the recorded server and update world history and ownership.";
+  }
+
+  public void cancel() {
+    inspect.cancel();
+    runner.cancel();
+  }
+
+  public CommandReport run(Invocation confirmed) {
+    if (!invocation.equals(confirmed) || javax.swing.SwingUtilities.isEventDispatchThread())
+      return new CommandReport("Review this settlement again.", "", "");
+    try {
+      var current = PlanGeneration.inspectWorld(inspect, invocation, expected, false);
+      if (!pending.equals(current.pending()))
+        return new CommandReport("The pending operation changed. Inspect the world again.", "", "");
+      var result = runner.scoped(invocation, current, null);
+      var report = CommandSupport.report(result, this::report);
+      return report.observation() instanceof CommandReport.Settled
+          ? report
+          : CommandSupport.uncertainWrites(report, "Inspect the world again before retrying.");
+    } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      return new CommandReport(CommandSupport.message(failure), "", "");
+    }
+  }
+
+  private CommandReport report(String stdout, int exit) {
+    try {
+      EventFields.requireLines(stdout);
+      var lines = stdout.split("\n", -1);
+      if (exit != 0 || lines.length != 3) throw EventFields.bad("Settlement did not finish.");
+      var start = EventFields.object(Json.parse(lines[0]));
+      var finish = EventFields.object(Json.parse(lines[1]));
+      EventFields.keys(start, Set.of("event", "command"), Set.of());
+      EventFields.keys(finish, Set.of("event"), Set.of());
+      if (!"started".equals(start.get("event"))
+          || !"world settle".equals(start.get("command"))
+          || !"finished".equals(finish.get("event")))
+        throw EventFields.bad("Unexpected settlement events.");
+      var current = PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true);
+      return new CommandReport(
+          "World settled.",
+          stdout,
+          "",
+          ProcessRunner.Lifecycle.notLaunched(),
+          new CommandReport.Settled(current));
+    } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      return new CommandReport(
+          "Settlement could not be confirmed. " + CommandSupport.message(failure), stdout, "");
+    }
+  }
+}

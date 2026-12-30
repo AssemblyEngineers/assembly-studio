@@ -38,6 +38,11 @@ public final class MutationRuns {
       return run(invocation);
     }
 
+    default ProcessRunner.Result runReviewed(
+        MutationReview review, @Nullable Consumer<byte[]> output) {
+      return output == null ? run(review.invocation()) : run(review.invocation(), output);
+    }
+
     void cancel();
   }
 
@@ -106,7 +111,10 @@ public final class MutationRuns {
       this.readChoice = readChoice;
       var count = review.planMetadata().map(plan -> plan.stageUnits().size()).orElse(0);
       stages =
-          count > 0 ? new StageProgress(review.artifact(), review.server().name(), count) : null;
+          count > 0
+              ? new StageProgress(
+                  review.artifact(), review.server().name(), count, review.recordFolder())
+              : null;
     }
 
     public MutationReview review() {
@@ -280,10 +288,7 @@ public final class MutationRuns {
               () -> requestCancellation(true), timeout.toMillis(), TimeUnit.MILLISECONDS);
       try {
         var entered = Objects.requireNonNull(command);
-        var process =
-            stages == null
-                ? entered.run(review.invocation())
-                : entered.run(review.invocation(), stages);
+        var process = entered.runReviewed(review, stages);
         return new Execution(Objects.requireNonNull(process), null, false);
       } catch (Throwable e) {
         // Once the command is entered, no failure of the executor says whether a process began or
@@ -446,7 +451,11 @@ public final class MutationRuns {
   BiFunction<Observation, MutationReview, MutationOutcome.Result> reading =
       (observation, review) ->
           MutationOutcome.interpret(
-              observation, review.mode(), review.artifact(), review.server().name());
+              observation,
+              review.mode(),
+              review.artifact(),
+              review.server().name(),
+              review.recordFolder());
 
   public MutationRuns() {
     this(new SiteCommandOwnership());
@@ -464,6 +473,13 @@ public final class MutationRuns {
           // A rollback lists each cell it left, and past the limit Studio stops the command.
           var runner = new ProcessRunner(RecordLimits.DEFAULT.outputBytes());
           return new Command() {
+            public ProcessRunner.Result runReviewed(
+                MutationReview review, @Nullable Consumer<byte[]> output) {
+              var world = review.world();
+              if (world == null) return Command.super.runReviewed(review, output);
+              return runner.scoped(review.invocation(), world, output);
+            }
+
             public ProcessRunner.Result run(Invocation invocation) {
               return runner.run(invocation);
             }

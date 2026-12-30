@@ -1,9 +1,11 @@
 package org.assemblyengine.studio.cli;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.jspecify.annotations.Nullable;
 
 /** Runs a local check against stored evidence through the bounded process adapter. */
@@ -22,7 +24,10 @@ public final class CheckEvidence {
     return invocation.with(engine);
   }
 
+  private final WorldInspect inspect = new WorldInspect();
+
   public void cancel() {
+    inspect.cancel();
     runner.cancel();
   }
 
@@ -44,15 +49,39 @@ public final class CheckEvidence {
     }
     String pathError = CommandSupport.validatePaths(invocation);
     if (pathError != null) return invalid(pathError);
-    var result = runner.run(invocation);
-    return report(result, args.get(2), args.get(4));
+    var expected = invocation.world();
+    if (expected == null) return report(runner.run(invocation), args.get(2), args.get(4));
+    try {
+      var current = PlanGeneration.inspectWorld(inspect, invocation, expected, false);
+      var receipt = ReceiptInspection.inspect(current.format(), args.get(2));
+      var saved = receipt.receipt();
+      if (receipt.status() != ReceiptInspection.Status.UNVERIFIED
+          || saved == null
+          || !saved.kind().equals("apply")
+          || !saved.state().equals("done"))
+        return invalid("Choose a completed Apply in this world.");
+      return report(
+          runner.scoped(invocation, current, null), args.get(2), args.get(4), saved.planId());
+    } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      return invalid(CommandSupport.message(failure));
+    }
   }
 
   static CommandReport report(ProcessRunner.Result result, String receipt, String snapshot) {
+    return report(result, receipt, snapshot, null);
+  }
+
+  private static CommandReport report(
+      ProcessRunner.Result result, String receipt, String snapshot, @Nullable String plan) {
     return CommandSupport.report(
         result,
         (stdout, exit) -> {
           var parsed = CheckEvents.parse(stdout, exit, receipt, snapshot);
+          if (plan != null
+              && (parsed instanceof CheckEvents.Landed landed && !plan.equals(landed.planId())
+                  || parsed instanceof CheckEvents.Differs differs
+                      && !plan.equals(differs.planId())))
+            parsed = new CheckEvents.Invalid("The checked plan differs from the applied change.");
           String summary;
           if (parsed instanceof CheckEvents.Landed landed) {
             summary = landedSummary(receipt, landed);

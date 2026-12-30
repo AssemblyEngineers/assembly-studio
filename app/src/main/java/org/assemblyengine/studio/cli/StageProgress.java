@@ -8,7 +8,7 @@ import org.jspecify.annotations.Nullable;
 
 /** Observes complete reported stage lines only. The terminal outcome still uses the full stream. */
 final class StageProgress implements Consumer<byte[]> {
-  private final String plan, server;
+  private final String plan, server, records;
   private final int total;
   private ByteArrayOutputStream line = new ByteArrayOutputStream();
   private @Nullable String start;
@@ -19,6 +19,11 @@ final class StageProgress implements Consumer<byte[]> {
   private volatile int finished;
 
   StageProgress(String plan, String server, int total) {
+    this(plan, server, total, "receipts");
+  }
+
+  StageProgress(String plan, String server, int total, String records) {
+    this.records = records;
     this.plan = plan;
     this.server = server;
     this.total = total;
@@ -49,7 +54,8 @@ final class StageProgress implements Consumer<byte[]> {
               MutationReview.Mode.APPLY,
               plan,
               server,
-              false);
+              false,
+              records);
       boolean warning = afterStart && !evidence.warnings().isEmpty();
       afterStart = false;
       if (warning) {

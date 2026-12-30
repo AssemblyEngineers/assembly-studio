@@ -33,6 +33,7 @@ record FollowUpReads(List<Invocation> invocations, String note) {
   /// @param region the site's saved region, or null
   static FollowUpReads planned(
       MutationReview frozen, Optional<Engine> current, SiteState.@Nullable Region region) {
+    if (frozen.world() != null) return none("Read the saved world history after this command.");
     var engine = current.filter(e -> e.executable().equals(frozen.executable()));
     if (engine.isEmpty())
       return none(

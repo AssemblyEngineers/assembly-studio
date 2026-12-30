@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -57,18 +58,36 @@ public final class MutationArtifactInspection {
   private MutationArtifactInspection() {}
 
   public static Result<Plan> plan(Path site, String id) {
-    var inspected = PlanInspection.inspect(site, id);
+    return plan(site, null, id);
+  }
+
+  public static Result<Plan> plan(WorldFormat world, String id) {
+    return plan(world.root(), world, id);
+  }
+
+  private static Result<Plan> plan(Path site, @Nullable WorldFormat world, String id) {
+    var inspected =
+        world == null ? PlanInspection.inspect(site, id) : PlanInspection.inspect(world, id);
+    if (inspected.manifest() != null && inspected.manifest().historical())
+      return refused("Create a new plan before applying a historical plan.");
     if (inspected.status() != PlanInspection.Status.UNVERIFIED)
       return refused("Plan inspection failed");
-    Path dir = site.toAbsolutePath().normalize().resolve(".ae/plans").resolve(id);
+    Path dir =
+        site.toAbsolutePath()
+            .normalize()
+            .resolve(world == null ? ".ae/plans" : ".ae-world/plans")
+            .resolve(id);
     try {
       var limits = PlanLimits.DEFAULT;
       var text = ArtifactJson.read(dir.resolve("manifest.json"), limits.documentBytes());
       Map<?, ?> manifest = object(ArtifactJson.parse(text));
-      PlanManifestSchema.validate(manifest);
+      PlanManifestSchema.validate(manifest, world);
       if (!id.equals(manifest.get("plan_id"))) return refused("Plan identity changed");
-      if (PlanDirectoryInspection.inspect(dir, manifest) != null)
+      var plan = world == null ? null : WorldPlan.resolve(world, id);
+      if (world != null && !matchesInspection(plan, text, inspected))
         return refused("Plan inspection changed");
+      if (PlanDirectoryInspection.inspectContents(dir, manifest, null, limits, plan)
+          instanceof PlanDirectoryInspection.Failure) return refused("Plan inspection changed");
       // PlanManifestSchema holds the manifest to the members read from here on.
       Map<?, ?> files = Objects.requireNonNull((Map<?, ?>) manifest.get("files"));
       List<Long> stages = List.of();
@@ -106,8 +125,23 @@ public final class MutationArtifactInspection {
     }
   }
 
+  private static boolean matchesInspection(
+      @Nullable WorldPlan plan, String text, PlanInspection.Result inspected) {
+    return plan != null
+        && !plan.historical()
+        && fingerprint(text.getBytes(StandardCharsets.UTF_8)).equals(inspected.version());
+  }
+
   public static Result<Receipt> receipt(Path site, String id) {
-    var read = ReceiptInspection.read(site, id, true, RecordLimits.DEFAULT);
+    return receipt(ArtifactScope.site(site), id);
+  }
+
+  public static Result<Receipt> receipt(WorldFormat world, String id) {
+    return receipt(ArtifactScope.world(world), id);
+  }
+
+  private static Result<Receipt> receipt(ArtifactScope scope, String id) {
+    var read = ReceiptInspection.read(scope, id, true, RecordLimits.DEFAULT);
     var inspected = read.result();
     if (inspected.status() != ReceiptInspection.Status.UNVERIFIED)
       return refused(inspected.reason());
@@ -118,8 +152,7 @@ public final class MutationArtifactInspection {
     String dimension =
         request != null ? request.dimension() : ReceiptSchema.required(receipt, "dimension");
     var cells = OptionalLong.of(request != null ? request.cells() : 0);
-    Path review =
-        site.toAbsolutePath().normalize().resolve("receipts").resolve(id).resolve("review.json");
+    Path review = scope.receipts().resolve(id).resolve("review.json");
     if (Files.isSymbolicLink(review)) return refused("Symbolic link in receipt review");
     boolean present = Files.exists(review, LinkOption.NOFOLLOW_LINKS);
     OptionalLong stage =
