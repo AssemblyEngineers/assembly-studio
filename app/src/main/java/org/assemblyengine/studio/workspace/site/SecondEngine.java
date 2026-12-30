@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.jspecify.annotations.Nullable;
 
 /// A question put to a second engine that was given other text than the files on disk, as Review
@@ -34,6 +35,7 @@ public final class SecondEngine {
     var result = new CompletableFuture<T>();
     try {
       texts.forEach((path, text) -> engine.openDocument(Path.of(path), text));
+      var selecting = new java.util.concurrent.atomic.AtomicBoolean();
       Runnable check =
           () -> {
             if (result.isDone()) return;
@@ -42,6 +44,16 @@ public final class SecondEngine {
               return;
             }
             if (matches(inputs, engine.context().orElse(null))) ask.accept(result);
+            else if (inputs != null
+                && engine instanceof LanguageServerSession session
+                && session.world().isPresent()
+                && selecting.compareAndSet(false, true)) {
+              session
+                  .setContext(choice(inputs.snapshot()), choice(inputs.registry()))
+                  .whenComplete((chosen, failure) -> {
+                    if (failure != null) result.completeExceptionally(failure);
+                  });
+            }
           };
       var unsubscribe = engine.onChange(check);
       result
@@ -56,6 +68,12 @@ public final class SecondEngine {
       engine.close();
     }
     return result;
+  }
+
+  private static LanguageContext.Change choice(LanguageContext.@Nullable Input input) {
+    return input == null
+        ? LanguageContext.Change.CLEAR
+        : LanguageContext.Change.select(input.selector());
   }
 
   private static boolean matches(

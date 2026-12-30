@@ -30,6 +30,7 @@ import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.run.JobReport;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Reads, checks and retires job results. Each fetch keeps its original connection and job owner
@@ -70,7 +71,7 @@ final class SolveResults {
     }
   }
 
-  private final Path site;
+  private final SiteScope scope;
   private final LanguageServer lsp;
   private final java.util.function.Supplier<Engine> engines;
   private final JobPreviews previews;
@@ -85,7 +86,16 @@ final class SolveResults {
   private @Nullable Function<String, JobClient.Binding> setBindings;
 
   Path site() {
-    return site;
+    return scope.root();
+  }
+
+  String store() {
+    return scope.store();
+  }
+
+  SolverAcceptance acceptance() throws IOException {
+    var world = scope.world();
+    return world == null ? new SolverAcceptance(scope.root()) : new SolverAcceptance(world);
   }
 
   SolveResults(Path site, LanguageServer lsp) {
@@ -93,10 +103,14 @@ final class SolveResults {
   }
 
   SolveResults(Path site, LanguageServer lsp, java.util.function.Supplier<Engine> engines) {
-    this.site = site;
+    this(SiteScope.legacy(site), lsp, engines);
+  }
+
+  SolveResults(SiteScope scope, LanguageServer lsp, java.util.function.Supplier<Engine> engines) {
+    this.scope = scope;
     this.lsp = lsp;
     this.engines = engines;
-    previews = new JobPreviews(site);
+    previews = new JobPreviews(scope);
   }
 
   JobPreviews previews() {
@@ -208,7 +222,7 @@ final class SolveResults {
             result,
             origin == null ? null : origin.survey(),
             checkFor(result));
-    var acceptance = new SolverAcceptance(site);
+    var acceptance = acceptance();
     var offer =
         acceptance.inspect(
             request, () -> origin != null && current(query), proposal::checkpointRolledBack);
@@ -236,7 +250,7 @@ final class SolveResults {
         context == null || context.snapshot() == null ? null : context.snapshot().selector();
     var registry =
         context == null || context.registry() == null ? null : context.registry().selector();
-    return CheckSolve.invocation(engine, site, snapshot, registry);
+    return CheckSolve.invocation(engine, scope.root(), snapshot, registry);
   }
 
   Run startRun(long designGeneration) {
@@ -286,7 +300,7 @@ final class SolveResults {
       throws IOException, InterruptedException {
     if (!(outcome instanceof StaleSolveEvents.ReviewSet set) || set.jobs().isEmpty())
       return new PreparedSet(outcome, List.of(), started);
-    var acceptance = new SolverAcceptance(site);
+    var acceptance = acceptance();
     var requests = new ArrayList<SolverOffer.Request>();
     var offers = new ArrayList<SolverOffer>();
     for (var job : set.jobs()) {

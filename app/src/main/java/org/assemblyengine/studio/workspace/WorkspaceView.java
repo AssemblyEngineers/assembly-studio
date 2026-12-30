@@ -230,6 +230,7 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.assemblyengine.studio.workspace.site.PendingSolves;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 import org.assemblyengine.studio.workspace.worldchange.LastWorldChange;
@@ -585,7 +586,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       memory = openMemory(siteMemory);
       this.engines = resolveWorkspaceEngine(engines);
       startup = createLanguageStartup(startups);
-      inputs = new SiteInputs(lsp, startup, site.root());
+      inputs = new SiteInputs(lsp, startup, scope());
       runs = createRuns(prompts.followUpRead());
       engineIssues = connectEngineStatus();
       banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
@@ -1223,7 +1224,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // The toolbar asks about command availability during construction.
     bindCommands();
     connectDock();
-    return new WorkspaceToolbar(site.name(), mode, this);
+    return new WorkspaceToolbar(scope().label(), mode, this);
   }
 
   private Runnable mountAndObserveWorkspace() {
@@ -1339,6 +1340,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : site.isDemo()
             ? WorkspaceEngine.none()
             : WorkspaceEngine.forWindow(preferences, this, status::message);
+  }
+
+  private SiteScope scope() {
+    return new SiteScope(site);
   }
 
   private @Nullable LanguageStartup createLanguageStartup(LanguageStartup.Factory startups) {
@@ -1761,7 +1766,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (site.isDemo()) return null;
     var scene =
         new LocalScene(
-            site.root(),
+            scope(),
             lsp,
             AssetArchiveStore.forSite(preferences, site.root(), site.name()),
             GameAssets.in(preferences == null ? null : preferences.directory()),
@@ -1809,7 +1814,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       else editor.applyPrintedEdit(edit, title, done);
     });
     pane.onPreviewSaving(view3d::editSaveProgress);
-    var settingsFile = Path.of("settings.ae");
+    var settingsFile =
+        scope().inspection() == null
+            ? Path.of("settings.ae")
+            : Path.of(scope().inspection().assembly().name(), "settings.ae");
     pane.onRecoveryNavigation(
         this::jumpTo,
         () -> editor.open(settingsFile),
@@ -2123,7 +2131,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       recording
           .editorStart()
           .forEach(start -> editor.open(start.file(), start.line(), start.column()));
-    else if (!presentation.reopensTabs()) editor.open(Path.of("site.ae"));
+    else if (!presentation.reopensTabs()) editor.open(site.initialFile());
     editor.onStateChanged(() -> {
       // Workspace Undo is named for the history step at opening. Retire that menu before a
       // different step can use the same action ID, even if the two steps have the same name.
@@ -2151,7 +2159,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         extensions.trustGranted();
       });
       // After the window is shown, so a question has a window to sit over.
-      SwingUtilities.invokeLater(startup::begin);
+      if (scope().inspection() == null) SwingUtilities.invokeLater(startup::begin);
+      else startup.bindWorld(scope(), () -> proposals.restoreReason() == null);
     }
     SwingUtilities.invokeLater(() -> proposals.begin(this::checkpointsOpened));
   }
@@ -2160,6 +2169,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void checkpointsOpened() {
     if (disposed) return;
+    if (scope().inspection() != null) {
+      var reason = proposals.restoreReason();
+      if (reason != null) {
+        status.message(reason);
+        return;
+      }
+      if (startup != null) startup.begin();
+      showSettlement();
+    }
     extensions.checkpointsOpened();
     checkpointsOpenedForTest.run();
   }
@@ -2324,7 +2342,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The title of the window around this workspace: the site, then the file being edited.
   public String title() {
     var file = editor.currentFile();
-    return site.name() + (file == null ? "" : " · " + file);
+    return scope().label() + (file == null ? "" : " · " + file);
   }
 
   /// Starts keyboard focus in the editor, not on the first button of the toolbar.
@@ -2858,7 +2876,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   LanguageConnectionPanel engineConnection() {
     var panel =
         new LanguageConnectionPanel(
-            site.root(),
+            scope(),
             (LanguageServerSession) lsp,
             engines,
             new LanguageConnectionPanel.AssetArchive(
@@ -4300,6 +4318,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Why the window cannot make a plan now, whatever the design: the facts the plan workflow weighs
   /// before a solve or the saved plans.
   private @Nullable String planPreparationReason() {
+    var settlement = settlementReason();
+    if (settlement != null) return settlement;
     if (site.isDemo()) return "Creating a plan requires a local site.";
     var source = PlanSource.read(lsp).createRefusal();
     if (source != null) return source;
@@ -4363,11 +4383,24 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (disposed) return "This site is closed.";
     var waiting = restoreRefusal(id);
     if (waiting != null) return waiting;
+    if (id.equals("server.apply") || id.equals("server.rollback") || id.equals(CommandFlow.PLAN)) {
+      var settlement = settlementReason();
+      if (settlement != null) return settlement;
+    }
     if (siteActions.has(id)) return siteActions.unavailableReason(id);
     var refusal = commands.unavailableReason(id);
     return refusal == null && id.equals("server.check")
         ? forms.worldChanges().checkRefusal(selectedReceiptId())
         : refusal;
+  }
+
+  private @Nullable String settlementReason() {
+    return lsp instanceof LanguageServerSession session ? scope().settlementReason(session) : null;
+  }
+
+  private void showSettlement() {
+    var reason = settlementReason();
+    if (reason != null) status.message(reason);
   }
 
   private @Nullable String restoreRefusal(String id) {

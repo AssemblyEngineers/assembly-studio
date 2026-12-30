@@ -108,7 +108,8 @@ final class DrawingSelection {
   String readOnlyReason(String object) {
     var held = held();
     var path = held.target().path();
-    if (path.replace('\\', '/').startsWith(".ae/libraries/"))
+    var portable = path.replace('\\', '/');
+    if (portable.startsWith(".ae/libraries/") || portable.startsWith(".ae-world/libraries/"))
       return held.members().element().name() + " is in a locked library.";
     if (lsp.checkingDesign()) return path + " changed. Wait for the preview to update.";
     return "Fix the findings in the design before editing this " + object + ".";

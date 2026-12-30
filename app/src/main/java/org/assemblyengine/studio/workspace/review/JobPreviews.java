@@ -24,11 +24,12 @@ import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Only the bound job's proposed solution can be read, and only until the review ends.
 public final class JobPreviews {
-  private final Path site;
+  private final SiteScope scope;
 
   /// @param binding the element a solve answers for, or null for a survey
   /// @param survey the survey's name, or null for a solve
@@ -98,7 +99,11 @@ public final class JobPreviews {
   private @Nullable Data reviewing;
 
   JobPreviews(Path site) {
-    this.site = site.toAbsolutePath().normalize();
+    this(SiteScope.legacy(site.toAbsolutePath().normalize()));
+  }
+
+  JobPreviews(SiteScope scope) {
+    this.scope = scope;
   }
 
   @Nullable Instant received(String job, long generation) {
@@ -247,8 +252,12 @@ public final class JobPreviews {
       if (EventQueue.isDispatchThread())
         throw new IllegalStateException("Read proposed data on a background thread.");
       requirePending();
-      return SolverOffer.decode(
-          site, new SolverOffer.Request(job, component, origin.binding(), result, origin.survey()));
+      var request =
+          new SolverOffer.Request(job, component, origin.binding(), result, origin.survey());
+      var world = scope.world();
+      return world == null
+          ? SolverOffer.decode(scope.root(), request)
+          : SolverOffer.decode(world, request);
     }
 
     private static String sitePath(Path file) {
@@ -259,7 +268,7 @@ public final class JobPreviews {
 
     /// The bytes of one staged file, as long as they are the ones the engine offered.
     private byte[] staged(SolverOffer.Artifact artifact, int maxBytes) throws IOException {
-      var root = site.toRealPath();
+      var root = scope.root().toRealPath();
       var observed = SitePath.observe(root, artifact.from());
       if (observed == null)
         throw new IOException("The proposed file is missing. " + origin.again());

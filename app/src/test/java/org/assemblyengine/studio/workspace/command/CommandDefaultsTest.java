@@ -14,14 +14,18 @@ import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.ui.Dates;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -480,5 +484,36 @@ class CommandDefaultsTest {
     Files.writeString(store.file(), "Fixture review\n");
     assertEquals("", store.read());
     assertEquals("", new InspectorStore(null).read());
+  }
+
+  @Test
+  void worldDefaultsUseTheInspectedAssemblyAndWorldStore() throws IOException {
+    var root = Files.createDirectory(temp.resolve("project")).toRealPath();
+    Files.writeString(root.resolve("world.ae"), "world hall { format = 2 language = 1 }");
+    Files.writeString(
+        Files.createDirectory(root.resolve("bay")).resolve("assembly.ae"), "assembly bay {}");
+    var store = Files.createDirectory(root.resolve(".ae-world"));
+    Files.writeString(
+        store.resolve("format.json"), "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
+    var snapshot = "1".repeat(64);
+    Files.writeString(
+        Files.createDirectory(store.resolve("snapshots")).resolve(snapshot + ".json"), "{}");
+    Files.writeString(
+        Files.createDirectories(root.resolve(".ae/snapshots")).resolve("2".repeat(64) + ".json"),
+        "{}");
+    var world =
+        new WorldInspection.World(
+            WorldFormat.read(root, "hall", "bay"),
+            new WorldInspection.Assembly(
+                "bay",
+                "minecraft:overworld",
+                new WorldInspection.Point(-1, 0, 0),
+                new WorldInspection.Point(16, 8, 15)),
+            null);
+    var defaults =
+        CommandDefaults.load(new SiteScope(root, world), null, null, null, Set.of(), false);
+    assertEquals(List.of(snapshot), defaults.snapshots().ids());
+    assertEquals(
+        new SiteState.Region("minecraft:overworld", -1, 0, 3, 1), defaults.regions().current());
   }
 }

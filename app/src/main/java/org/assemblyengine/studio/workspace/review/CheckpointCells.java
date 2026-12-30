@@ -111,7 +111,7 @@ final class CheckpointCells {
   }
 
   private static boolean canSupplyCheckpointText(Review.FileDiff file) {
-    return !file.data() && file.text() && !file.path().startsWith(".ae/");
+    return !file.data() && file.text() && !ReviewDecisions.privateStore(file.path());
   }
 
   private boolean needsRead(Key key) {

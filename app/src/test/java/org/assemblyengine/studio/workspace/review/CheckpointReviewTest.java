@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.review;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,6 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.junit.jupiter.api.Test;
@@ -77,5 +80,43 @@ class CheckpointReviewTest {
             + " are: data/kits/wall.aekit (its folder was a link that Studio doesn’t restore).",
         ProposalHistory.reopenedReviewMessage(accepted));
     assertEquals("own\n", Files.readString(kits.resolve("wall.aekit")));
+  }
+
+  @Test
+  void opensTheInspectedAssemblyAndResumesItsReviewWithoutRestoringTheHeaders() throws IOException {
+    var root = Files.createDirectory(temp.resolve("project")).toRealPath();
+    var assembly = Files.createDirectory(root.resolve("bay"));
+    Files.writeString(root.resolve("world.ae"), "world hall { format = 2 language = 1 }");
+    Files.writeString(assembly.resolve("assembly.ae"), "assembly bay {}");
+    var format = Files.createDirectories(root.resolve(".ae-world")).resolve("format.json");
+    Files.writeString(format, "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
+    var design = Files.writeString(assembly.resolve("door.ae"), "before");
+    var origin = new WorldInspection.Point(0, 0, 0);
+    var inspected =
+        new WorldInspection.World(
+            WorldFormat.read(root, "hall", "bay"),
+            new WorldInspection.Assembly("bay", "minecraft:overworld", origin, origin),
+            new WorldInspection.Pending(
+                ".ae-world/ownership/pending.json", "index", "ae world settle"));
+    var site = DemoSite.openWorld(inspected);
+    try (var lsp = site.lsp()) {
+      var review = new CheckpointReview(site, lsp, context -> null, () -> {});
+      var checkpoints = temp.resolve("checkpoints");
+      var proposal = review.open(checkpoints).proposal();
+      proposal.start(Optional.empty());
+      Files.writeString(design, "edited");
+      var resumed = review.open(checkpoints).proposal();
+      assertTrue(resumed.isOpen());
+      assertEquals(
+          proposal.checkpoint().orElseThrow().id(), resumed.checkpoint().orElseThrow().id());
+      var restore = resumed.pendingReject();
+      assertEquals(List.of("bay/door.ae"), restore.plan().written());
+      review.reject(resumed, restore);
+      assertEquals("before", Files.readString(design));
+      Files.writeString(format, "{\"features\":[],\"format\":2,\"world\":\"other\"}");
+      var refused = review.open(checkpoints);
+      assertNull(refused.proposal());
+      assertTrue(refused.reason().contains("format.json"));
+    }
   }
 }

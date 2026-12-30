@@ -30,6 +30,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.ConvertedWorld;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.EngineChoice;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -503,7 +504,7 @@ class LanguageConnectionPanelTest {
         new EngineCommands(session, null, engines, false, () -> null)
             .bind(commands, () -> {}, () -> {}, input -> {});
         assertEquals(
-            converted ? "Not served here." : null, commands.unavailableReason("language.restart"));
+            converted ? NewerWorld.SENTENCE : null, commands.unavailableReason("language.restart"));
         assertEquals(
             converted
                 ? "The engine didn’t start, so this site can’t be drawn."

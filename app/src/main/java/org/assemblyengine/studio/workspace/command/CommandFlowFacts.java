@@ -7,6 +7,7 @@ import java.util.List;
 import org.assemblyengine.studio.artifacts.AppliedWorld;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 public final class CommandFlowFacts {
@@ -31,8 +32,24 @@ public final class CommandFlowFacts {
       SiteArtifacts.Snapshot artifacts,
       SiteState.@Nullable Planned confirmed)
       throws IOException {
-    var stored = StoredInputs.list(site);
-    var designMatches = PlanDesignMatches.read(site, designs, artifacts.plans(), confirmed);
+    return read(SiteScope.legacy(site), designs, artifacts, confirmed);
+  }
+
+  static CommandFlow.Facts read(
+      SiteScope scope,
+      List<Path> designs,
+      SiteArtifacts.Snapshot artifacts,
+      SiteState.@Nullable Planned confirmed)
+      throws IOException {
+    var stored = StoredInputs.list(scope);
+    // A legacy fingerprint omits world.lock and the assembly header. Until the plan workflow
+    // has a world fingerprint, leave freshness unknown instead of confirming a partial match.
+    var designMatches =
+        scope.world() == null
+            ? PlanDesignMatches.read(scope.root(), designs, artifacts.plans(), confirmed)
+            : new PlanDesignMatches(
+                artifacts.plans().isEmpty() ? null : artifacts.plans().getFirst(),
+                java.util.Map.of());
     var plan = designMatches.preferred();
     var snapshots =
         stored.snapshots().stream()
@@ -53,7 +70,7 @@ public final class CommandFlowFacts {
             designMatches.matches());
     if (plan == null || !applied || facts.design(plan.id()) != PlanDesignMatch.CONFIRMED)
       return facts;
-    return facts.withBuiltSnapshot(built(site, plan.id(), madeFrom.snapshot(), snapshots));
+    return facts.withBuiltSnapshot(built(scope.root(), plan.id(), madeFrom.snapshot(), snapshots));
   }
 
   /// The newest fetched snapshot when it holds the plan and no other change, or null. Only that one

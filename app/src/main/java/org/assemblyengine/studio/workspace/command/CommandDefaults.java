@@ -22,6 +22,7 @@ import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Local choices only. Loading these does not contact an engine or establish artifact validity.
@@ -85,7 +86,13 @@ public record CommandDefaults(
 
     private static LocalFiles read(
         Path site, @Nullable StudioPreferences preferences, boolean readArchive) {
-      var store = AssetArchiveStore.forSite(preferences, site, site.getFileName().toString());
+      return read(SiteScope.legacy(site), preferences, readArchive);
+    }
+
+    private static LocalFiles read(
+        SiteScope scope, @Nullable StudioPreferences preferences, boolean readArchive) {
+      var name = scope.world() == null ? scope.label() : scope.world().world();
+      var store = AssetArchiveStore.forSite(preferences, scope.root(), name);
       var inspector =
           new InspectorStore(
               preferences == null ? null : preferences.directory().resolve("inspector.txt"));
@@ -144,9 +151,27 @@ public record CommandDefaults(
       Set<CommandForm> forms,
       boolean readArchive)
       throws IOException {
-    site = site.toAbsolutePath().normalize();
+    return load(
+        SiteScope.legacy(site.toAbsolutePath().normalize()),
+        preferences,
+        accepted,
+        state,
+        forms,
+        readArchive);
+  }
+
+  static CommandDefaults load(
+      SiteScope scope,
+      @Nullable StudioPreferences preferences,
+      @Nullable LanguageContext accepted,
+      @Nullable SiteState state,
+      Set<CommandForm> forms,
+      boolean readArchive)
+      throws IOException {
+    var site = scope.root();
+    var world = scope.world();
     state = state == null ? SiteState.empty() : state;
-    var stored = StoredInputs.list(site);
+    var stored = StoredInputs.list(scope);
     var remembered = preferences == null ? null : preferences.siteContext(site).orElse(null);
     var acceptedSnapshot = accepted == null ? null : selector(accepted.snapshot());
     var acceptedRegistry = accepted == null ? null : selector(accepted.registry());
@@ -163,19 +188,22 @@ public record CommandDefaults(
             .distinct()
             .toList();
     var registries = stored.registries().stream().map(StoredInputs.Stored::digest).toList();
-    var plans = newest(site.resolve(".ae/plans"), PlanInspection.discover(site).planIds());
-    var receipts = newest(site.resolve("receipts"), ReceiptInspection.discover(site).receiptIds());
+    var catalog = catalog(scope);
+    var plans = catalog.plans();
+    var receipts = catalog.receipts();
     boolean plansShown = forms.stream().anyMatch(CommandForm::usesPlan);
     var receiptStore =
         plansShown || forms.contains(CommandForm.ROLLBACK)
-            ? ReceiptStoreInspection.inspect(site)
+            ? (world == null
+                ? ReceiptStoreInspection.inspect(site)
+                : ReceiptStoreInspection.inspect(world))
             : null;
     var rollbackIds = receiptStore == null ? Set.<String>of() : receiptStore.rollbackCandidates();
     var rollbackReceipts = receipts.stream().filter(rollbackIds::contains).toList();
     var planDetails =
         plansShown
             ? PlanDetails.read(
-                site,
+                scope,
                 plans,
                 state.planned(),
                 forms.contains(CommandForm.NOTE),
@@ -184,7 +212,7 @@ public record CommandDefaults(
                 // Read above whenever a form that shows plans is waiting.
                 Objects.requireNonNull(receiptStore))
             : PlanDetails.EMPTY;
-    var region = state.region() == null ? siteRegion(site) : state.region();
+    var region = state.region() == null ? siteRegion(scope) : state.region();
     return new CommandDefaults(
         site,
         Choices.from(snapshots, acceptedSnapshot, rememberedSnapshot),
@@ -192,15 +220,38 @@ public record CommandDefaults(
         Choices.from(plans),
         planDetails,
         ReceiptChoices.read(
-            site,
+            scope,
             receipts,
             rollbackReceipts,
             forms.contains(CommandForm.CHECK),
             receiptStore == null ? null : receiptStore.rollbackStoreProblem()),
         ServerChoices.initial(site, preferences, state),
         new Regions(region, state.regions()),
-        LocalFiles.read(site, preferences, readArchive),
-        labels(site, stored, receipts));
+        LocalFiles.read(scope, preferences, readArchive),
+        labels(catalog.entries(), stored, receipts));
+  }
+
+  private record Catalog(List<String> plans, List<String> receipts, Path entries) {}
+
+  private static Catalog catalog(SiteScope scope) {
+    var site = scope.root();
+    var world = scope.world();
+    var plans =
+        world == null
+            ? newest(site.resolve(".ae/plans"), PlanInspection.discover(site).planIds())
+            : PlanInspection.discover(world).planIds().stream()
+                .sorted(
+                    java.util.Comparator.comparing(
+                            (String id) -> SiteArtifacts.planModified(world, id))
+                        .reversed())
+                .toList();
+    var entries = site.resolve(world == null ? "receipts" : ".ae-world/history/entries");
+    var receipts =
+        newest(
+            entries,
+            (world == null ? ReceiptInspection.discover(site) : ReceiptInspection.discover(world))
+                .receiptIds());
+    return new Catalog(plans, receipts, entries);
   }
 
   private static @Nullable String selector(LanguageContext.@Nullable Input input) {
@@ -228,7 +279,7 @@ public record CommandDefaults(
     static final PlanDetails EMPTY = new PlanDetails(Map.of(), Map.of(), Map.of());
 
     static PlanDetails read(
-        Path site,
+        SiteScope scope,
         List<String> plans,
         SiteState.@Nullable Planned confirmation,
         boolean includeRenders,
@@ -243,11 +294,19 @@ public record CommandDefaults(
               .collect(Collectors.groupingBy(ReceiptStoreInspection.Receipt::planId));
       var usedSnapshot = CommandFlowFacts.acceptedSnapshot(stored.snapshots(), used.snapshot());
       for (var plan : plans) {
-        var inspected = PlanInspection.inspect(site, plan);
+        var world = scope.world();
+        var inspected =
+            world == null
+                ? PlanInspection.inspect(scope.root(), plan)
+                : PlanInspection.inspect(world, plan);
         var manifest = inspected.manifest();
         if (manifest != null) views.put(plan, manifest.views());
-        if (includeRenders) renders.put(plan, SavedRender.listed(site, plan));
-        var modified = SiteArtifacts.planModified(site, plan);
+        if (includeRenders && world == null)
+          renders.put(plan, SavedRender.listed(scope.root(), plan));
+        var modified =
+            world == null
+                ? SiteArtifacts.planModified(scope.root(), plan)
+                : SiteArtifacts.planModified(world, plan);
         var provenance = PlanProvenance.fromInspection(plan, modified, inspected);
         // A date or inputs from a saved confirmation need an inspectable plan to attach to.
         var confirmed = manifest == null ? null : provenance.confirmation(confirmation);
@@ -290,7 +349,8 @@ public record CommandDefaults(
         labels);
   }
 
-  private static Map<String, String> labels(Path site, StoredInputs stored, List<String> receipts) {
+  private static Map<String, String> labels(
+      Path entries, StoredInputs stored, List<String> receipts) {
     var labels = new LinkedHashMap<String, String>();
     for (var snapshot : stored.snapshots())
       labels.putIfAbsent(
@@ -306,11 +366,7 @@ public record CommandDefaults(
           ArtifactDate.fileTime(registry.modified()) + " · " + shortId(registry.digest()));
 
     for (var id : receipts)
-      labels.put(
-          id,
-          modified(site.resolve("receipts").resolve(id).resolve("receipt.json"))
-              + " · "
-              + shortId(id));
+      labels.put(id, modified(entries.resolve(id).resolve("receipt.json")) + " · " + shortId(id));
     return labels;
   }
 
@@ -360,6 +416,26 @@ public record CommandDefaults(
       "This site has no plan yet. Choose Create plan… to make one.";
 
   /// Only a literal site declaration supplies a region. An unreadable declaration stays unset.
+  private static SiteState.@Nullable Region siteRegion(SiteScope scope) {
+    var world = scope.inspection();
+    if (world == null) return siteRegion(scope.root());
+    var assembly = world.assembly();
+    try {
+      int cx = Math.toIntExact(Math.floorDiv(assembly.min().x(), 16));
+      int cz = Math.toIntExact(Math.floorDiv(assembly.min().z(), 16));
+      int maxX = Math.toIntExact(Math.floorDiv(assembly.max().x(), 16));
+      int maxZ = Math.toIntExact(Math.floorDiv(assembly.max().z(), 16));
+      return new SiteState.Region(
+          assembly.dimension(),
+          cx,
+          cz,
+          Math.addExact(Math.subtractExact(maxX, cx), 1),
+          Math.addExact(Math.subtractExact(maxZ, cz), 1));
+    } catch (ArithmeticException outside) {
+      return null;
+    }
+  }
+
   static SiteState.@Nullable Region siteRegion(Path site) {
     var file = site.resolve("site.ae");
     try {

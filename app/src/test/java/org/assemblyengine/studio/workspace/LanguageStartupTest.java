@@ -32,6 +32,8 @@ import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.SharedEngine;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineLocator;
 import org.assemblyengine.studio.json.Json;
@@ -47,6 +49,7 @@ import org.assemblyengine.studio.workspace.engine.LanguageConnectionPanel;
 import org.assemblyengine.studio.workspace.engine.LanguageStartup;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -1628,5 +1631,43 @@ class LanguageStartupTest {
     if (root instanceof Container container)
       for (var child : container.getComponents()) text.append(' ').append(allText(child));
     return text.toString();
+  }
+
+  @Test
+  void worldLaunchWaitsForRecoveryAndInspectsEvenWhenTheSiteWasTrusted() throws Exception {
+    installRuntime("one");
+    site = site.toRealPath();
+    Files.delete(site.resolve("site.ae"));
+    Files.writeString(site.resolve("world.ae"), "world hall { format = 2 language = 1 }");
+    Files.writeString(
+        Files.createDirectory(site.resolve("bay")).resolve("assembly.ae"), "assembly bay {}");
+    Files.writeString(
+        Files.createDirectory(site.resolve(".ae-world")).resolve("format.json"),
+        "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
+    var origin = new WorldInspection.Point(0, 0, 0);
+    var world =
+        new WorldInspection.World(
+            WorldFormat.read(site, "hall", "bay"),
+            new WorldInspection.Assembly("bay", "minecraft:overworld", origin, origin),
+            new WorldInspection.Pending(
+                ".ae-world/ownership/pending.json", "index", "ae world settle"));
+    var session = session();
+    var startup = startup(session);
+    var ready = new AtomicBoolean();
+    var scope = new SiteScope(site, world);
+    startup.bindWorld(scope, ready::get);
+    preferences.setSiteTrust(site, true);
+    begin(startup);
+    onForeground(startup::restart);
+    assertFalse(session.connected());
+    assertEquals(0, searched.get());
+    assertEquals("hall · bay", scope.label());
+    assertTrue(scope.settlementReason(session).contains("ae world settle"));
+    ready.set(true);
+    begin(startup);
+    // The legacy stand-in does not implement inspect. It must never be used for serve.
+    await(() -> session.refusal().isPresent());
+    assertTrue(session.world().isEmpty());
+    assertTrue(received().stream().noneMatch(event -> "initialize".equals(event.get("method"))));
   }
 }

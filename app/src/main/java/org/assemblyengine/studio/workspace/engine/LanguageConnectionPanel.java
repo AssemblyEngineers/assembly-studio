@@ -44,6 +44,7 @@ import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.command.SavedInputFailure;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.jspecify.annotations.Nullable;
 
@@ -72,6 +73,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
   }
 
   private final Path site;
+  private final SiteScope scope;
   private final LanguageServerSession session;
   private final WorkspaceEngine engines;
   private final AssetArchive assets;
@@ -205,9 +207,20 @@ public final class LanguageConnectionPanel extends DialogScaffold {
       AssetArchive assets,
       SiteTrust trust,
       @Nullable ActionContext actions) {
+    this(SiteScope.legacy(site), session, engines, assets, trust, actions);
+  }
+
+  public LanguageConnectionPanel(
+      SiteScope scope,
+      LanguageServerSession session,
+      WorkspaceEngine engines,
+      AssetArchive assets,
+      SiteTrust trust,
+      @Nullable ActionContext actions) {
     super(Width.COMPACT, Risk.ORDINARY);
     heading("Choose the engine and saved world data for this site.");
-    this.site = site;
+    this.scope = scope;
+    this.site = scope.root();
     this.session = session;
     this.engines = engines;
     this.assets = assets;
@@ -444,7 +457,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     Thread.ofVirtual()
         .start(() -> {
           try {
-            var found = StoredInputs.list(site);
+            var found = StoredInputs.list(scope);
             SwingUtilities.invokeLater(() -> finishStored(request, found, null));
           } catch (IOException | SecurityException unreadable) {
             SwingUtilities.invokeLater(() -> finishStored(request, null, unreadable));
@@ -611,7 +624,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
       return;
     }
     if (session.connectionGeneration() != before) return;
-    session.connect(List.of(engine.executable().toString(), "serve"), site, engine.environment());
+    scope.connect(session, engine);
   }
 
   private void showCommand(boolean connected) {

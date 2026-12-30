@@ -59,6 +59,7 @@ import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.command.GameAssets;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 import org.jspecify.annotations.Nullable;
 
@@ -213,6 +214,7 @@ public final class LocalScene implements AutoCloseable {
   private static final int NOTICE_LIMIT = 120;
 
   private final Path site;
+  private final SiteScope scope;
   private final LanguageServer lsp;
   private final SceneAssets assets;
   private final View3dPane pane;
@@ -357,6 +359,20 @@ public final class LocalScene implements AutoCloseable {
       SwitchingScene scene,
       Streamers streamers,
       int pauseMillis) {
+    this(SiteScope.legacy(site), lsp, store, games, pane, scene, streamers, pauseMillis);
+  }
+
+  public LocalScene(
+      SiteScope scope,
+      LanguageServer lsp,
+      AssetArchiveStore store,
+      GameAssets games,
+      View3dPane pane,
+      SwitchingScene scene,
+      Streamers streamers,
+      int pauseMillis) {
+    this.scope = scope;
+    var site = scope.root();
     this.site = site;
     this.lsp = lsp;
     this.pane = pane;
@@ -1025,8 +1041,9 @@ public final class LocalScene implements AutoCloseable {
         new FutureTask<>(
             () -> {
               try {
-                var capture = SnapshotExtent.read(site, from.snapshot);
-                var extent = capture.or(() -> SnapshotExtent.readSite(site));
+                var capture = SnapshotExtent.read(scope, from.snapshot);
+                var extent =
+                    capture.or(() -> SnapshotExtent.extent(SnapshotExtent.readSiteBounds(scope)));
                 SwingUtilities.invokeLater(() -> extentRead(from, extent, capture));
               } catch (Throwable failure) {
                 SwingUtilities.invokeLater(() -> failed(from, failure));

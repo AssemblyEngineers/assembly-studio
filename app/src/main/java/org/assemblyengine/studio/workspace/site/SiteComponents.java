@@ -17,8 +17,13 @@ public final class SiteComponents {
   private SiteComponents() {}
 
   public static List<String> read(Path site) {
+    return read(SiteScope.legacy(site));
+  }
+
+  public static List<String> read(SiteScope scope) {
     try {
-      var lock = site.resolve("ae.lock");
+      var site = scope.root();
+      var lock = site.resolve(scope.world() == null ? "ae.lock" : "world.lock");
       if (Files.isRegularFile(lock)) {
         if (Files.size(lock) > MAX_BYTES) return List.of();
         var parsed = Json.read(lock);
@@ -30,7 +35,7 @@ public final class SiteComponents {
           return List.of();
         return components.keySet().stream().sorted().toList();
       }
-      var file = site.resolve("site.ae");
+      var file = site.resolve(scope.world() == null ? "site.ae" : "world.ae");
       if (Files.size(file) > MAX_BYTES) return List.of();
       var uses = USES.matcher(withoutComments(Files.readString(file)));
       if (!uses.find()) return List.of();

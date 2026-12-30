@@ -178,7 +178,14 @@ final class ReviewDecisions {
     agentFiles =
         this.comparison != null
             && view.agentReview()
-            && this.comparison.files().stream().noneMatch(file -> file.path().startsWith(".ae/"));
+            && this.comparison.files().stream().noneMatch(file -> privateStore(file.path()));
+  }
+
+  static boolean privateStore(String path) {
+    return path.startsWith(".ae/")
+        || path.startsWith(".ae-world/")
+        || path.startsWith("data/stores/")
+        || path.startsWith("data/stores/", path.indexOf('/') + 1);
   }
 
   boolean showsAgentFiles() {

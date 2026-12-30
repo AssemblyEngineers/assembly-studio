@@ -1,6 +1,5 @@
 package org.assemblyengine.studio.workspace.command;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -8,6 +7,7 @@ import java.util.Map;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 import org.assemblyengine.studio.workspace.command.CommandDefaults.Choices;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Check uses the recorded kind and state of one receipt. Roll back also needs its relationships to
@@ -27,7 +27,7 @@ public record ReceiptChoices(
   }
 
   static ReceiptChoices read(
-      Path site,
+      SiteScope scope,
       List<String> ids,
       List<String> rollbackIds,
       boolean check,
@@ -35,7 +35,11 @@ public record ReceiptChoices(
     var statuses = new HashMap<String, RecordedStatus>();
     if (check)
       for (var id : ids) {
-        var status = ReceiptInspection.recordedStatus(site, id);
+        var world = scope.world();
+        var status =
+            world == null
+                ? ReceiptInspection.recordedStatus(scope.root(), id)
+                : ReceiptInspection.recordedStatus(world, id);
         if (status != null) statuses.put(id, status);
       }
     return new ReceiptChoices(Choices.from(ids), rollbackIds, statuses, rollbackStoreProblem);

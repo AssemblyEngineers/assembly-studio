@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// The stored snapshots, manifests and registry dumps a site holds, found by the file names the
@@ -103,8 +104,14 @@ public record StoredInputs(
 
   /// Lists a site's stored files. Blocks on the file system, so it belongs off the event thread.
   public static StoredInputs list(Path site) throws IOException {
+    return list(SiteScope.legacy(site));
+  }
+
+  public static StoredInputs list(SiteScope scope) throws IOException {
+    scope.checkCurrent();
+    var store = scope.root().resolve(scope.store());
     var snapshots = new ArrayList<Stored>();
-    var directory = site.resolve(".ae/manifests");
+    var directory = store.resolve("manifests");
     var manifests = names(directory, "manifest");
     var manifestTiles = new HashMap<String, Set<String>>();
     var named = new HashSet<String>();
@@ -113,7 +120,7 @@ public record StoredInputs(
       manifestTiles.put(manifest.digest(), members);
       named.addAll(members);
     }
-    for (var tile : names(site.resolve(".ae/snapshots"), "snapshot"))
+    for (var tile : names(store.resolve("snapshots"), "snapshot"))
       snapshots.add(
           named.contains(tile.digest())
               ? new Stored(tile.digest(), tile.kind(), tile.modified(), true)
@@ -123,8 +130,9 @@ public record StoredInputs(
         Comparator.comparingInt((Stored file) -> file.kind().equals("manifest") ? 0 : 1)
             .thenComparing(Comparator.comparing(Stored::modified).reversed())
             .thenComparing(Stored::digest));
+    scope.checkCurrent();
     return new StoredInputs(
-        snapshots, names(site.resolve(".ae/registry"), "registry dump"), manifestTiles);
+        snapshots, names(store.resolve("registry"), "registry dump"), manifestTiles);
   }
 
   /// The digests of the tiles a manifest names, or none when it cannot be read. A manifest is a few

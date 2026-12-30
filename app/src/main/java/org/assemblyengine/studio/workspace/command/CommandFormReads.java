@@ -12,6 +12,7 @@ import java.util.function.Function;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 import org.jspecify.annotations.Nullable;
 
@@ -54,7 +55,8 @@ public final class CommandFormReads implements AutoCloseable {
           var state = memory == null ? null : memory.state();
           boolean archive = readsArchive && forms.contains(CommandForm.RENDER);
           return () ->
-              CommandDefaults.load(site.root(), preferences, accepted, state, forms, archive);
+              CommandDefaults.load(
+                  new SiteScope(site), preferences, accepted, state, forms, archive);
         },
         (failure, retry) ->
             problems.report(

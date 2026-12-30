@@ -1,0 +1,67 @@
+package org.assemblyengine.studio.workspace.site;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.jspecify.annotations.Nullable;
+
+/// The scope selected before opening the workspace. Disk readers and new connections use this
+/// choice even while the service is offline. Only settlement can change on a later inspection.
+public record SiteScope(Path root, WorldInspection.@Nullable World inspection) {
+  public SiteScope {
+    if (inspection != null && !inspection.format().root().equals(root))
+      throw new IllegalArgumentException("Inspection belongs to another root: " + root);
+  }
+
+  public SiteScope(DemoSite site) {
+    this(site.root(), site.world().orElse(null));
+  }
+
+  public static SiteScope legacy(Path root) {
+    return new SiteScope(root, null);
+  }
+
+  public @Nullable WorldFormat world() {
+    return inspection == null ? null : inspection.format();
+  }
+
+  public String label() {
+    if (inspection == null) return root.getFileName().toString();
+    return inspection.format().world() + " · " + inspection.assembly().name();
+  }
+
+  public String store() {
+    return inspection == null ? ".ae" : ".ae-world";
+  }
+
+  public void checkCurrent() throws IOException {
+    if (inspection == null) NewerWorld.requireOlderForm(root);
+    else inspection.checkCurrent();
+  }
+
+  public void connect(LanguageServerSession session, Engine engine) {
+    var command = List.of(engine.executable().toString(), "serve");
+    if (inspection == null) session.connect(command, root, engine.environment());
+    else session.connectWorld(command, root, engine.environment(), inspection);
+  }
+
+  public @Nullable String settlementReason(LanguageServerSession session) {
+    if (inspection == null) return null;
+    var pending = session.world().orElse(inspection).pending();
+    return pending == null
+        ? null
+        : "Finish "
+            + pending.operation()
+            + " at "
+            + pending.path()
+            + " with "
+            + pending.settlement()
+            + " first.";
+  }
+}

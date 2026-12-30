@@ -296,7 +296,7 @@ final class ReviewAddresses {
     if (!available || earlier == null) return CompletableFuture.completedFuture(List.of());
     var paths = new HashSet<String>();
     for (var file : review.files())
-      if (!file.data() && !file.path().startsWith(".ae/")) paths.add(file.path());
+      if (!file.data() && !ReviewDecisions.privateStore(file.path())) paths.add(file.path());
     if (paths.isEmpty()) return CompletableFuture.completedFuture(List.of());
     var names = new HashSet<String>();
     for (var element : source.elements()) names.add(element.name());

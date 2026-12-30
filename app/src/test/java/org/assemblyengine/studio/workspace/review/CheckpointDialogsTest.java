@@ -364,4 +364,18 @@ class CheckpointDialogsTest {
   private static void shoot(String name, DialogScaffold dialog) throws Exception {
     ReviewScreenshotTest.shootEveryTheme(name, dialog, onEdt(dialog::getPreferredSize));
   }
+
+  @Test
+  void worldStoreChangesRequireAWholeCheckpointDecision() {
+    var state = view(true, Optional.empty(), Map.of());
+    for (var path :
+        List.of(".ae-world/studio/bay/notes/manifest", "bay/data/stores/example/settings")) {
+      var files = List.of(changed("bay/gate.ae"), changed(path));
+      var decision = undoDecision(state, files, Command.UNDO_CHANGES, null);
+      assertEquals(ReviewDecisions.Target.CHECKPOINT, decision.target());
+      assertTrue(decision.rejection(Review.restorationFor(files)).wholeCheckpoint());
+    }
+    var design = undoDecision(state, List.of(changed("bay/gate.ae")), Command.UNDO_CHANGES, null);
+    assertEquals(ReviewDecisions.Target.FILES, design.target());
+  }
 }

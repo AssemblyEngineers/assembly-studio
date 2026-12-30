@@ -7,9 +7,11 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.workspace.review.ReviewSite;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.jspecify.annotations.Nullable;
 
@@ -60,6 +62,14 @@ final class ReviewSiteAccess implements ReviewSite {
   @Override
   public @Nullable LanguageServer openEngine(@Nullable LanguageContext context) {
     if (disposed.getAsBoolean() || !EngineReadiness.accepts(lsp.state())) return null;
+    var world = site.world().orElse(null);
+    if (world != null) {
+      var engine = engines.current().orElse(null);
+      if (engine == null) return null;
+      var session = new LanguageServerSession();
+      new SiteScope(site).connect(session, engine);
+      return session;
+    }
     return engines
         .current()
         .map(engine ->

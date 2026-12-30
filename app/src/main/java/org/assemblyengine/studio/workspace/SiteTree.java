@@ -81,6 +81,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.SiteStatus;
 import org.jspecify.annotations.Nullable;
 
@@ -89,7 +90,6 @@ final class SiteTree extends ToolWindow {
   /// The file selected when the tree first appears.
   private static final Path DEMO_INITIAL_FILE = Path.of("plots/east.ae");
 
-  private static final Path LOCAL_INITIAL_FILE = Path.of("site.ae");
   private static final String OPEN_FILE = "file.open-design";
   private static final String COPY_PATH = "file.copy-relative-path";
   private static final String NEW_FILE = NewDesignFileDialog.ACTION;
@@ -240,7 +240,7 @@ final class SiteTree extends ToolWindow {
   private void selectInitialFile(WorkspaceToolbar.Mode mode) {
     // Seed the expansion history before installing listeners that open a selected row.
     expandAndSelect(
-        mode == WorkspaceToolbar.Mode.RECORDED_DEMO ? DEMO_INITIAL_FILE : LOCAL_INITIAL_FILE);
+        mode == WorkspaceToolbar.Mode.RECORDED_DEMO ? DEMO_INITIAL_FILE : site.initialFile());
     var initialNodes =
         ((DefaultMutableTreeNode) tree.getModel().getRoot()).breadthFirstEnumeration();
     while (initialNodes.hasMoreElements()) {
@@ -1069,7 +1069,7 @@ final class SiteTree extends ToolWindow {
   }
 
   private DefaultMutableTreeNode buildRoot() {
-    var root = node(Item.folder(site.name(), "root"));
+    var root = node(Item.folder(new SiteScope(site).label(), "root"));
     fileRows.clear();
     addFiles(root, DesignIndex.of(designRows));
     if (!listing.components().isEmpty() || !listing.declarations().isEmpty())

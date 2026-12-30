@@ -1,6 +1,5 @@
 package org.assemblyengine.studio.workspace;
 
-import java.util.List;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -9,6 +8,7 @@ import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.engine.LanguageStartup;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.jspecify.annotations.Nullable;
 
@@ -51,7 +51,7 @@ final class EngineState implements ServerStatus.Facts {
 
   @Override
   public String siteName() {
-    return site.name();
+    return new SiteScope(site).label();
   }
 
   @Override
@@ -114,13 +114,7 @@ final class EngineState implements ServerStatus.Facts {
     if (startup != null) {
       startup.restart();
     } else if (lsp instanceof LanguageServerSession session && !session.connected()) {
-      engines
-          .current()
-          .ifPresent(engine ->
-              session.connect(
-                  List.of(engine.executable().toString(), "serve"),
-                  site.root(),
-                  engine.environment()));
+      engines.current().ifPresent(engine -> new SiteScope(site).connect(session, engine));
     } else {
       lsp.restart();
     }

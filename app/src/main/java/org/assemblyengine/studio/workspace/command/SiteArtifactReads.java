@@ -18,6 +18,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.site.SiteComponents;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 import org.jspecify.annotations.Nullable;
 
@@ -63,6 +64,7 @@ public final class SiteArtifactReads implements AutoCloseable {
   }
 
   private final DemoSite site;
+  private final SiteScope scope;
   private final LocalCommandRuns local;
   private final MutationRuns mutations;
   private final LatestRead catalog;
@@ -76,6 +78,7 @@ public final class SiteArtifactReads implements AutoCloseable {
   public SiteArtifactReads(
       DemoSite site, LocalCommandRuns local, MutationRuns mutations, Deliveries deliveries) {
     this.site = site;
+    scope = new SiteScope(site);
     this.local = local;
     this.mutations = mutations;
     catalog = new LatestRead(deliveries.catalog());
@@ -140,14 +143,18 @@ public final class SiteArtifactReads implements AutoCloseable {
           PlanInputScope.EMPTY,
           DemoSite.Listing.none(),
           List.of(),
-          SnapshotExtent.readSiteBounds(root),
+          SnapshotExtent.readSiteBounds(scope),
           Map.of(),
           Map.of());
     }
     var designs = discovery.get();
-    var artifacts = SiteArtifacts.read(root, state.server());
+    var world = scope.world();
+    var artifacts =
+        world == null
+            ? SiteArtifacts.read(root, state.server())
+            : SiteArtifacts.read(world, state.server());
     var dates = ArtifactDate.recorded(root, confirmed, local, mutations, artifacts, state.dates());
-    var facts = CommandFlowFacts.read(root, designs.files(), artifacts, confirmed);
+    var facts = CommandFlowFacts.read(scope, designs.files(), artifacts, confirmed);
     // Establishing receipt identity requires reading the request file, even to save a date.
     return new Catalog(
         request,
@@ -158,15 +165,26 @@ public final class SiteArtifactReads implements AutoCloseable {
         facts,
         new PlanInputScope(designs.files(), artifacts.plans()),
         designs,
-        SiteComponents.read(root),
-        SnapshotExtent.readSiteBounds(root),
+        SiteComponents.read(scope),
+        SnapshotExtent.readSiteBounds(scope),
         ArtifactDate.remember(root, dates, artifacts.receipts(), state.dates()),
-        snapshotTicks(root, artifacts, confirmed, facts.snapshots(), usedSnapshot));
+        snapshotTicks(scope, artifacts, confirmed, facts.snapshots(), usedSnapshot));
   }
 
   public void plan(String id, Consumer<PlanDisplay> publish, Consumer<Throwable> failed) {
     readingPlan = true;
-    details.start(() -> PlanDisplay.read(site.root(), id), publish, failed);
+    details.start(
+        () -> {
+          var world = scope.world();
+          return world == null
+              ? PlanDisplay.read(site.root(), id)
+              : new PlanDisplay(
+                  PlanInspection.inspect(world, id),
+                  SiteArtifacts.planModified(world, id),
+                  InspectionRecordInspection.inspect(world, id));
+        },
+        publish,
+        failed);
   }
 
   public void receipt(String id, Consumer<ReceiptDisplay> publish, Consumer<Throwable> failed) {
@@ -175,11 +193,18 @@ public final class SiteArtifactReads implements AutoCloseable {
   }
 
   private ReceiptDisplay readReceipt(String id) {
-    var result = ReceiptInspection.inspect(site.root(), id);
+    var world = scope.world();
+    var result =
+        world == null
+            ? ReceiptInspection.inspect(site.root(), id)
+            : ReceiptInspection.inspect(world, id);
     var receipt = result.receipt();
     var problem =
         !site.isDemo() && receipt != null && ReceiptEligibility.rollbackReason(receipt) == null
-            ? ReceiptStoreInspection.inspect(site.root()).rollbackStoreProblem()
+            ? (world == null
+                    ? ReceiptStoreInspection.inspect(site.root())
+                    : ReceiptStoreInspection.inspect(world))
+                .rollbackStoreProblem()
             : null;
     return new ReceiptDisplay(result, problem);
   }
@@ -198,7 +223,7 @@ public final class SiteArtifactReads implements AutoCloseable {
     } else if (!tick.pending() || !selector.equals(tickSelector)) {
       tickSelector = selector;
       tick.start(
-          () -> SiteArtifacts.snapshotFacts(site.root(), selector),
+          () -> snapshotFacts(scope, selector),
           facts -> publish.accept(selector, facts),
           failure -> publish.accept(selector, null));
     }
@@ -229,6 +254,23 @@ public final class SiteArtifactReads implements AutoCloseable {
       SiteState.@Nullable Planned confirmed,
       List<StoredInputs.Stored> stored,
       @Nullable String used) {
+    return snapshotTicks(SiteScope.legacy(root), artifacts, confirmed, stored, used);
+  }
+
+  private static SiteArtifacts.@Nullable SnapshotFacts snapshotFacts(
+      SiteScope scope, @Nullable String digest) {
+    var world = scope.world();
+    return world == null
+        ? SiteArtifacts.snapshotFacts(scope.root(), digest)
+        : SiteArtifacts.snapshotFacts(world, digest);
+  }
+
+  private static Map<String, SiteArtifacts.SnapshotFacts> snapshotTicks(
+      SiteScope scope,
+      SiteArtifacts.Snapshot artifacts,
+      SiteState.@Nullable Planned confirmed,
+      List<StoredInputs.Stored> stored,
+      @Nullable String used) {
     var digests = new java.util.LinkedHashSet<String>();
     for (var plan : artifacts.plans())
       digests.add(CommandFlowFacts.lastMadeFrom(plan, confirmed).snapshot());
@@ -237,7 +279,7 @@ public final class SiteArtifactReads implements AutoCloseable {
     var ticks = new HashMap<String, SiteArtifacts.SnapshotFacts>();
     for (var digest : digests) {
       if (digest == null) continue;
-      var tick = SiteArtifacts.snapshotFacts(root, digest);
+      var tick = snapshotFacts(scope, digest);
       if (tick != null) ticks.put(digest, tick);
     }
     return Map.copyOf(ticks);

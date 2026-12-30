@@ -138,7 +138,12 @@ final class CheckpointReview {
   Opened open(Path checkpoints) {
     Proposal proposal;
     try {
-      proposal = Proposal.open(checkpoints, site.root());
+      var world = site.world().orElse(null);
+      if (world != null) world.checkCurrent();
+      proposal =
+          world == null
+              ? Proposal.open(checkpoints, site.root())
+              : Proposal.open(checkpoints, world.format());
     } catch (RestoreConflict conflict) {
       return stopped(conflict);
     } catch (IOException | RuntimeException failure) {

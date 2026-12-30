@@ -54,7 +54,6 @@ import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Proposal.RedoKeep;
 import org.assemblyengine.studio.proposal.ProposalView;
 import org.assemblyengine.studio.proposal.Review;
-import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.serve.JobClient;
@@ -89,6 +88,7 @@ import org.assemblyengine.studio.workspace.review.ReviewDecisions.Rejection;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Target;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.UndoKeep;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// The proposal of one workspace window: starting a turn, reviewing what it changed, and ending the
@@ -269,6 +269,7 @@ public final class ProposalController
   private final CheckpointRestore restores;
   private final CheckpointDialogs dialogs;
   private @Nullable PendingRestore pendingRestore;
+  private boolean ready;
   private @Nullable Runnable whenOpened;
 
   public ProposalController(
@@ -282,7 +283,7 @@ public final class ProposalController
       ReviewSite reviewSite,
       Links links) {
     this.site = site;
-    results = new SolveResults(site.root(), lsp, reviewSite::solveEngine);
+    results = new SolveResults(new SiteScope(site), lsp, reviewSite::solveEngine);
     previews = results.previews();
     this.preferences = preferences;
     this.lsp = lsp;
@@ -634,6 +635,7 @@ public final class ProposalController
   private void finishedOpening() {
     if (open.closed()) return;
     Objects.requireNonNull(pendingRestore).close();
+    ready = true;
     open.changed();
     var ready = whenOpened;
     whenOpened = null;
@@ -647,7 +649,11 @@ public final class ProposalController
 
   /// The site remains readable while the lock is busy or a restore needs a decision.
   public @Nullable String restoreReason() {
-    return pendingRestore == null ? null : pendingRestore.reason();
+    var reason = pendingRestore == null ? null : pendingRestore.reason();
+    if (reason != null || site.world().isEmpty()) return reason;
+    if (preferences == null) return "Studio has no folder for checkpoints here.";
+    if (failure != null) return failure;
+    return ready ? null : "Studio is still checking this world for unfinished changes.";
   }
 
   /// Whether a step is running or a solve acceptance is waiting for a file operation.
@@ -739,7 +745,7 @@ public final class ProposalController
             .toList();
     steps.background(
         () -> {
-          var acceptance = new SolverAcceptance(results.site());
+          var acceptance = results.acceptance();
           var texts = new ArrayList<String>();
           for (var file : chosen) texts.add(acceptance.proposedText(file));
           return texts;

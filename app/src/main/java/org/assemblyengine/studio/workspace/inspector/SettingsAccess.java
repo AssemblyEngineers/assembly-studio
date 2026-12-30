@@ -60,7 +60,8 @@ final class SettingsAccess {
   }
 
   static boolean locked(String path) {
-    return path.replace('\\', '/').startsWith(".ae/libraries/");
+    var portable = path.replace('\\', '/');
+    return portable.startsWith(".ae/libraries/") || portable.startsWith(".ae-world/libraries/");
   }
 
   static String lockedReason(String path) {

@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 
@@ -61,14 +62,28 @@ public record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
   }
 
   public static Optional<SnapshotExtent> readSite(Path site) {
-    return readSiteBounds(site)
-        .flatMap(bounds -> {
-          if (bounds.max().x() == Long.MAX_VALUE || bounds.max().z() == Long.MAX_VALUE)
-            return Optional.empty();
-          return Optional.of(
-              new SnapshotExtent(
-                  bounds.min().x(), bounds.min().z(), bounds.max().x() + 1, bounds.max().z() + 1));
-        });
+    return extent(readSiteBounds(site));
+  }
+
+  public static Optional<SiteBounds> readSiteBounds(SiteScope scope) {
+    var world = scope.inspection();
+    if (world == null) return readSiteBounds(scope.root());
+    return Optional.of(
+        new SiteBounds(point(world.assembly().min()), point(world.assembly().max())));
+  }
+
+  private static org.assemblyengine.studio.serve.Point point(WorldInspection.Point point) {
+    return new org.assemblyengine.studio.serve.Point(point.x(), point.y(), point.z());
+  }
+
+  public static Optional<SnapshotExtent> extent(Optional<SiteBounds> declared) {
+    return declared.flatMap(bounds -> {
+      if (bounds.max().x() == Long.MAX_VALUE || bounds.max().z() == Long.MAX_VALUE)
+        return Optional.empty();
+      return Optional.of(
+          new SnapshotExtent(
+              bounds.min().x(), bounds.min().z(), bounds.max().x() + 1, bounds.max().z() + 1));
+    });
   }
 
   /// The site's bounds as `site.ae` declares them, both corners inclusive.
@@ -125,11 +140,16 @@ public record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
   /// `.ae/snapshots` in the site, or from the manifest of that name under `.ae/manifests` when
   /// there is no snapshot. It reads the disk, so it runs off the event thread.
   public static Optional<SnapshotExtent> read(Path site, String selector) {
+    return read(SiteScope.legacy(site), selector);
+  }
+
+  public static Optional<SnapshotExtent> read(SiteScope scope, String selector) {
+    var site = scope.root();
     var name = selector.startsWith("sha256:") ? selector.substring("sha256:".length()) : selector;
     if (!name.matches("[0-9a-f]{1,64}")) return Optional.empty();
-    var file = site.resolve(".ae").resolve("snapshots").resolve(name + ".json");
+    var file = site.resolve(scope.store()).resolve("snapshots").resolve(name + ".json");
     if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
-      return readManifest(site.resolve(".ae/manifests/" + name + ".json"));
+      return readManifest(site.resolve(scope.store() + "/manifests/" + name + ".json"));
     try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
       return parse(new String(input.readNBytes(HEAD_BYTES), StandardCharsets.UTF_8));
     } catch (IOException missing) {

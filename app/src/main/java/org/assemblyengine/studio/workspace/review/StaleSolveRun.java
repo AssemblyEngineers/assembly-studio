@@ -131,7 +131,8 @@ final class StaleSolveRun {
           status.message("Nothing is out of date. No files changed.");
       case StaleSolveEvents.ReviewSet set -> showSet(prepared, run, set);
       case StaleSolveEvents.Refused refused -> showRefused(refused);
-      case StaleSolveEvents.Cancelled cancelled -> status.message(cancelledText(cancelled));
+      case StaleSolveEvents.Cancelled cancelled ->
+          status.message(cancelledText(cancelled, results.store()));
       case StaleSolveEvents.Failed failed ->
           steps.problem(
               "The solve failed. No proposal is open for review.",
@@ -191,6 +192,10 @@ final class StaleSolveRun {
   /// A cancelled run offers nothing. The engine could not tidy up, so the folders of the jobs it
   /// started stay, and the builder is told where.
   static String cancelledText(StaleSolveEvents.Cancelled cancelled) {
+    return cancelledText(cancelled, ".ae");
+  }
+
+  private static String cancelledText(StaleSolveEvents.Cancelled cancelled, String store) {
     if (cancelled.jobs().isEmpty()) return "Solve cancelled. No files changed.";
     var elements = cancelled.jobs().stream().map(StaleSolveEvents.Job::element).toList();
     return "Solve cancelled. No files changed. The "
@@ -198,7 +203,9 @@ final class StaleSolveRun {
         + (elements.size() == 1 ? "solve of " : "solves of ")
         + String.join(", ", elements)
         + (elements.size() == 1 ? " stays" : " stay")
-        + " in .ae/jobs.";
+        + " in "
+        + store
+        + "/jobs.";
   }
 
   /// A run that ended without a review set offers nothing to accept, not even the jobs that were

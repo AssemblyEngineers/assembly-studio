@@ -34,6 +34,7 @@ import org.assemblyengine.studio.workspace.command.ArtifactDate;
 import org.assemblyengine.studio.workspace.command.FetchedInputs;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.TrustDialog;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.jspecify.annotations.Nullable;
@@ -86,6 +87,8 @@ public final class LanguageStartup {
   }
 
   private final Path site;
+  private SiteScope scope;
+  private java.util.function.BooleanSupplier ready = () -> true;
   private final LanguageServerSession session;
   private final StudioPreferences preferences;
   private final WorkspaceEngine engines;
@@ -159,6 +162,7 @@ public final class LanguageStartup {
       Executor foreground,
       Consumer<String> report) {
     this.site = site;
+    scope = SiteScope.legacy(site);
     this.session = session;
     this.preferences = preferences;
     this.engines = engines;
@@ -191,6 +195,17 @@ public final class LanguageStartup {
         report);
   }
 
+  /// Bind the inspected scope before startup. A world must finish its local recovery before a trust
+  /// grant, engine change or manual restart can start a worker.
+  public void bindWorld(SiteScope scope, java.util.function.BooleanSupplier ready) {
+    if (!scope.root().equals(site)
+        || scope.inspection() == null
+        || trustDecision != TrustDecision.UNCHECKED)
+      throw new IllegalArgumentException("Invalid world startup: " + site);
+    this.scope = scope;
+    this.ready = ready;
+  }
+
   /// Bind before startup. The service may initialize during restoration, so discovery waits for the
   /// workspace to publish saved progress. Selection asks for the current digest on the foreground
   /// executor because an operation may advance while discovery reads the files.
@@ -210,7 +225,7 @@ public final class LanguageStartup {
   }
 
   private void beginWithPreferences() {
-    if (closed || trustDecision != TrustDecision.UNCHECKED) return;
+    if (closed || !ready.getAsBoolean() || trustDecision != TrustDecision.UNCHECKED) return;
     switch (preferences.siteTrust(site)) {
       case TRUSTED -> {
         trustDecision = TrustDecision.GRANTED;
@@ -226,7 +241,7 @@ public final class LanguageStartup {
 
   /// Asks again, for a site the user said no to or has not answered about.
   void trust() {
-    if (closed || trusted()) return;
+    if (closed || !ready.getAsBoolean() || trusted()) return;
     ask();
   }
 
@@ -248,7 +263,8 @@ public final class LanguageStartup {
   }
 
   public boolean trusted() {
-    return preferences.siteTrust(site) == StudioPreferences.SiteTrust.TRUSTED;
+    return ready.getAsBoolean()
+        && preferences.siteTrust(site) == StudioPreferences.SiteTrust.TRUSTED;
   }
 
   /// The workspace has processed a saved grant or returned from its own trust question.
@@ -326,7 +342,7 @@ public final class LanguageStartup {
               failure == null
                   ? null
                   : new WorkspaceEngine.Problem(
-                      "Studio couldn’t save the trust choice for " + site.getFileName() + ".",
+                      "Studio couldn’t save the trust choice for " + scope.label() + ".",
                       "Your choice still applies in this window.",
                       WorkspaceEngine.failureDetails(failure),
                       "language.retry-preferences",
@@ -419,7 +435,7 @@ public final class LanguageStartup {
     var command = List.of(engine.executable().toString(), "serve");
     if (!(session.connected() && session.command().equals(command))) {
       startedCommand = command;
-      session.connect(command, site, engine.environment());
+      scope.connect(session, engine);
     }
     phase = Phase.RUNNING;
     changed();
@@ -608,7 +624,7 @@ public final class LanguageStartup {
     long snapshotRevision = snapshot ? ++snapshotDiscoveryRevision : -1;
     long registryRevision = registry ? ++registryDiscoveryRevision : -1;
     var read =
-        new BackgroundRead<>(background, Duration.ofSeconds(10), () -> StoredInputs.list(site));
+        new BackgroundRead<>(background, Duration.ofSeconds(10), () -> StoredInputs.list(scope));
     read.result()
         .thenCombine(restoredVerification, (stored, restored) -> stored)
         .thenAcceptAsync(
@@ -727,7 +743,7 @@ public final class LanguageStartup {
       // A stored fetch has a path.
       var path = Objects.requireNonNull(fetch.path());
       var digest = FetchTiles.digest(path);
-      if (path.startsWith(".ae/registry/")) registry = digest;
+      if (path.startsWith(scope.store() + "/registry/")) registry = digest;
       else snapshot = digest;
     }
     fetched(snapshot, registry);
@@ -830,7 +846,7 @@ public final class LanguageStartup {
   private void chooseDefaults(long connection) {
     var wanted = fetched;
     var attempt =
-        new BackgroundRead<>(background, Duration.ofSeconds(10), () -> StoredInputs.list(site));
+        new BackgroundRead<>(background, Duration.ofSeconds(10), () -> StoredInputs.list(scope));
     defaultsRead = attempt;
     if (contextProblem != null) changed();
     attempt
@@ -894,7 +910,7 @@ public final class LanguageStartup {
     defaultReadFailed = true;
     contextProblem =
         new WorkspaceEngine.Problem(
-            "Studio couldn’t look for saved world files in " + site.getFileName() + ".",
+            "Studio couldn’t look for saved world files in " + scope.label() + ".",
             null,
             WorkspaceEngine.failureDetails(failure),
             "language.retry-saved-files",
@@ -981,10 +997,10 @@ public final class LanguageStartup {
             () -> {
               var filename = used.selector() + ".json";
               try {
-                var manifest = site.resolve(".ae/manifests").resolve(filename);
+                var manifest = site.resolve(scope.store() + "/manifests").resolve(filename);
                 return "Whole site · " + savedDate(Files.getLastModifiedTime(manifest).toInstant());
               } catch (NoSuchFileException missingManifest) {
-                var snapshot = site.resolve(".ae/snapshots").resolve(filename);
+                var snapshot = site.resolve(scope.store() + "/snapshots").resolve(filename);
                 return savedDate(Files.getLastModifiedTime(snapshot).toInstant());
               }
             });
