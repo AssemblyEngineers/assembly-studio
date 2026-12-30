@@ -132,6 +132,15 @@ class WorldHistoryTest {
         original,
         Files.readString(history().resolve("entries").resolve(FIRST).resolve("receipt.json")));
     assertEquals("done", ReceiptInspection.recordedStatus(world, FIRST).state());
+    Files.delete(history().resolve("entries").resolve(SECOND).resolve("request.json"));
+    var catalog = SiteArtifacts.read(world);
+    assertEquals(2, catalog.receipts().size());
+    for (var receipt : catalog.receipts()) {
+      assertEquals("unavailable", receipt.state());
+    }
+    String plan = catalog.receipts().getFirst().planId();
+    assertNull(SiteArtifacts.holdingApply(catalog.receipts(), plan, null, "sandbox"));
+    assertEquals("done", ReceiptInspection.recordedStatus(world, FIRST).state());
   }
 
   @Test

@@ -37,6 +37,10 @@ final class WorldSnapshotFacts {
     var hash = ArtifactSha256.newDigest();
     var values = new HashMap<String, @Nullable Object>();
     String array = tiled ? "tiles" : "chunks";
+    var keys =
+        tiled
+            ? Set.of("dimension", "height", "min_y", "tick", "tiles")
+            : Set.of("box", "chunks", "dimension", "height", "min_y", "tick");
     try (var input = Files.newInputStream(file, NOFOLLOW)) {
       var stream =
           new PlanJsonStream(
@@ -46,6 +50,8 @@ final class WorldSnapshotFacts {
               RecordLimits.DEFAULT.indexBytes(),
               PlanLimits.DEFAULT.documentBytes());
       stream.object(name -> {
+        // Reject unknown members before buffering their values, even in a large snapshot.
+        if (!keys.contains(name)) throw new IllegalArgumentException("Unexpected snapshot member");
         if (!name.equals(array)) {
           values.put(name, stream.value());
           return;
@@ -56,6 +62,7 @@ final class WorldSnapshotFacts {
       });
       stream.end();
     }
+    if (!values.keySet().equals(keys)) return null;
     if (!ArtifactSha256.finishFingerprint(hash).equals("sha256:" + digest)) return null;
     return facts(values, tiled);
   }
@@ -74,12 +81,6 @@ final class WorldSnapshotFacts {
   }
 
   private static @Nullable SnapshotFacts facts(Map<?, ?> values, boolean tiled) {
-    if (!values
-        .keySet()
-        .equals(
-            tiled
-                ? Set.of("dimension", "height", "min_y", "tick", "tiles")
-                : Set.of("box", "chunks", "dimension", "height", "min_y", "tick"))) return null;
     if (!tiled && !box(values.get("box"))) return null;
     if (!(values.get("dimension") instanceof String dimension)
         || dimension.length() > 256

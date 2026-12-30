@@ -2,6 +2,7 @@ package org.assemblyengine.studio.artifacts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -119,6 +120,22 @@ class WorldSnapshotFactsTest {
     Files.move(outside, folder);
     Files.createFile(root.resolve(".ae-conversion"));
     assertNull(SiteArtifacts.snapshotFacts(world, id));
+  }
+
+  @Test
+  void rejectsUnknownMembersBeforeReadingTheirValues() throws IOException {
+    String digest = "a".repeat(64);
+    var scope = ArtifactScope.world(world);
+    for (Path directory : List.of(scope.snapshots(), scope.manifests())) {
+      Files.createDirectory(directory);
+      // Reading this value would exceed the nesting limit.
+      Files.writeString(directory.resolve(digest + ".json"), "{\"extra\":" + "[".repeat(1000));
+      var failure =
+          assertThrows(
+              IllegalArgumentException.class, () -> WorldSnapshotFacts.read(scope, digest));
+      assertEquals("Unexpected snapshot member", failure.getMessage());
+      Files.delete(directory.resolve(digest + ".json"));
+    }
   }
 
   @Test

@@ -332,7 +332,12 @@ public final class SiteArtifacts {
 
   private static Map<String, List<Receipt>> appliesByPlan(
       WorldFormat world, List<Receipt> receipts) {
-    if (!completeHistory(world, receipts)) return Map.of();
+    if (!completeHistory(world, receipts)) {
+      // A saved apply can still say done after a reversal. Publish no effective states
+      // from an incomplete history, including any states checked before the failure.
+      receipts.replaceAll(receipt -> receipt.withState("unavailable"));
+      return Map.of();
+    }
     var applies = new HashMap<String, List<Receipt>>();
     for (var receipt : receipts) {
       if (receipt.kind().equals("apply"))
