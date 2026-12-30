@@ -29,18 +29,26 @@ final class FolderChecks {
   private static final Duration LIMIT = Duration.ofSeconds(10);
 
   private final Function<Path, FolderCheck> start;
+  final boolean worlds;
   private final Map<RecentChoice, FolderCheck> inFlight = new HashMap<>();
 
   FolderChecks(Function<Path, FolderCheck> start) {
+    this(start, false);
+  }
+
+  private FolderChecks(Function<Path, FolderCheck> start, boolean worlds) {
     this.start = start;
+    this.worlds = worlds;
   }
 
   /// Checks on a shared pool of daemon threads, so a stalled disk delays only its own row.
   static FolderChecks onDisk(WorldOpening opening) {
-    return new FolderChecks(path -> {
-      var read = new BackgroundRead<>(READERS, LIMIT, () -> canSelect(path, opening));
-      return new FolderCheck(read.result(), read::cancel);
-    });
+    return new FolderChecks(
+        path -> {
+          var read = new BackgroundRead<>(READERS, LIMIT, () -> canSelect(path, opening));
+          return new FolderCheck(read.result(), read::cancel);
+        },
+        opening == WorldOpening.WORLDS);
   }
 
   boolean running(RecentChoice choice) {

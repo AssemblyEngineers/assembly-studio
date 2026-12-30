@@ -54,15 +54,19 @@ final class StartRoutes extends StudioPanel {
   private final Prose reasonBesideButtons = Prose.small("", "text-secondary");
   private RouteLine serverLine;
 
+  private final boolean worlds;
+
   /// @param available the width the window gives a line, before the line's own insets
-  StartRoutes(ActionContext actions, IntSupplier available, SamplePreview preview) {
+  StartRoutes(ActionContext actions, IntSupplier available, SamplePreview preview, boolean worlds) {
+    this.worlds = worlds;
+    var openLabel = worlds ? "Open world or site…" : "Open site…";
     this.actions = actions;
     this.available = available;
     this.preview = preview;
     setOpaque(false);
     setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
     openSite =
-        WelcomeCommands.bind(actions, Buttons.secondary("Open site…"), OPEN_SITE, "openSiteFolder");
+        WelcomeCommands.bind(actions, Buttons.secondary(openLabel), OPEN_SITE, "openSiteFolder");
     openSite.setIcon(Icons.get("folder", StudioTheme.px("icon-md"), "text-primary"));
     server =
         WelcomeCommands.bind(
@@ -84,7 +88,7 @@ final class StartRoutes extends StudioPanel {
     reasonBesideButtons.setFocusable(false);
     sample.ifPresent(
         action -> labelWithKey(Objects.requireNonNull(openSample), action.name(), action));
-    labelWithKey(openSite, "Open site…", Actions.get(OPEN_SITE));
+    labelWithKey(openSite, openLabel, Actions.get(OPEN_SITE));
     arrange(false);
     refresh();
   }
@@ -133,10 +137,8 @@ final class StartRoutes extends StudioPanel {
         new RouteLine(
             RouteLine.icon("folder", "text-primary"),
             "text-primary",
-            "Open a site",
-            actions.siteActions().has(NewWorldDialog.ID)
-                ? "Choose a site, world or assembly folder."
-                : OPEN_ROUTE,
+            worlds ? "Open a world or site" : "Open a site",
+            worlds ? "Choose a site, world or assembly folder." : OPEN_ROUTE,
             openSite,
             width);
     openLine.setBorder(Ui.pad(0, 0, SPACE_12, 0));
@@ -149,7 +151,12 @@ final class StartRoutes extends StudioPanel {
     card.add(serverLine);
     // The plan folder is the one route that does not start a site, so it closes the card as a
     // quiet line rather than a fourth route with its own button column.
-    var hint = Ui.small("Inspect a saved plan without opening a site.", "text-secondary");
+    var hint =
+        Ui.small(
+            worlds
+                ? "Inspect a saved plan without opening a world or site."
+                : "Inspect a saved plan without opening a site.",
+            "text-secondary");
     plan.setAlignmentY(Component.CENTER_ALIGNMENT);
     hint.setAlignmentY(Component.CENTER_ALIGNMENT);
     // The row sits west in a full-width line, so the divider above it spans the card.

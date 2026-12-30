@@ -88,6 +88,10 @@ final class WelcomeActionsTest {
           new Screens(ROOT, preferences)
           .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
       assertTrue(actions.siteActions().has(NewWorldDialog.ID));
+      assertEquals("Open world or site…", actions.actionName(Actions.get(OPEN)));
+      assertEquals("Open recent folder", actions.actionName(Actions.get(OPEN_RECENT)));
+      assertEquals(
+          "New site from a server…", actions.actionName(Actions.get("file.start-from-server")));
       for (var id : List.of("file.convert-world", "file.undo-conversion", "file.recover-world"))
         assertTrue(actions.siteActions().has(id));
       assertEquals(
@@ -341,7 +345,7 @@ final class WelcomeActionsTest {
               new Screens.SiteSelection(demo, true, null)),
           selections);
       assertNull(actions.get().unavailableReason(OPEN_RECENT));
-      assertEquals("The site folder is available.", actions.get().unavailableReason(LOCATE));
+      assertEquals("The folder is available.", actions.get().unavailableReason(LOCATE));
     });
     assertEquals(
         missing,

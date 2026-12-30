@@ -77,13 +77,17 @@ final class RecentRow {
   private final JButton retry = Buttons.primary("Retry", Buttons.Height.COMPACT);
   private final JButton remove = Buttons.secondary("Remove", Buttons.Height.COMPACT);
 
+  private final boolean worlds;
+
   RecentRow(
       RecentChoice choice,
       String shownName,
       RecentColumns.Widths widths,
       boolean grouped,
       Owner owner,
-      Consumer<JComponent> focuser) {
+      Consumer<JComponent> focuser,
+      boolean worlds) {
+    this.worlds = worlds;
     this.focuser = focuser;
     this.choice = choice;
     this.widths = widths;
@@ -98,7 +102,7 @@ final class RecentRow {
     var icon = new JLabel(Icons.get("folder", StudioTheme.px("icon-md"), "text-secondary"));
     title.putClientProperty("html.disable", true);
     title.setText(shownName);
-    title.setToolTipText("Site: " + shownName);
+    title.setToolTipText((worlds ? "Folder: " : "Site: ") + shownName);
     var location =
         new TailLabel(choice.missing() ? path.toString() : RecentColumns.shortPath(path));
     StudioTheme.fg(location, "text-secondary");
@@ -151,11 +155,16 @@ final class RecentRow {
     var focused = focusedControl();
     applyAppearance();
     if (choice.needsNewerStudio())
-      remove.getAccessibleContext().setAccessibleName("Remove site " + choice.site().path());
+      remove
+          .getAccessibleContext()
+          .setAccessibleName((worlds ? "Remove folder " : "Remove site ") + choice.site().path());
     status.removeAll();
     RecentColumns.fill(status, badge(), GridBagConstraints.WEST, widths.status());
     retry.setEnabled(choice.unreachable());
-    retry.setToolTipText(choice.unreachable() ? null : "Checking this site folder.");
+    retry.setToolTipText(
+        choice.unreachable()
+            ? null
+            : worlds ? "Checking this folder." : "Checking this site folder.");
     trailing.removeAll();
     RecentColumns.fill(trailing, controls(), GridBagConstraints.EAST, widths.action());
     var id = actionFor(choice);
@@ -170,11 +179,18 @@ final class RecentRow {
   }
 
   private void bindActions(String name, Path path) {
-    bind(remove, REMOVE_RECENT, "removeMissingSite", "Remove missing site " + path);
-    remove.setToolTipText("Remove this site from recents. Its folder stays unchanged.");
-    bind(open, OPEN_RECENT, "openRecentSite", "Open site " + name);
+    bind(
+        remove,
+        REMOVE_RECENT,
+        "removeMissingSite",
+        (worlds ? "Remove missing folder " : "Remove missing site ") + path);
+    remove.setToolTipText(
+        worlds
+            ? "Remove this folder from recents."
+            : "Remove this site from recents. Its folder stays unchanged.");
+    bind(open, OPEN_RECENT, "openRecentSite", (worlds ? "Open folder " : "Open site ") + name);
     bind(locate, LOCATE_RECENT, "locateRecentSite", "Locate " + name);
-    locate.setToolTipText("Open the site from its new folder");
+    locate.setToolTipText(worlds ? "Open the new folder" : "Open the site from its new folder");
     bind(retry, RETRY_RECENT, "retryRecentSite", "Retry checking the folder for " + name);
   }
 
@@ -188,18 +204,23 @@ final class RecentRow {
   private void applyAppearance() {
     boolean available = choice.available();
     row.getAccessibleContext()
-        .setAccessibleName((available ? "Open " : "Unavailable site ") + choice.site().path());
+        .setAccessibleName(
+            (available ? "Open " : worlds ? "Unavailable folder " : "Unavailable site ")
+                + choice.site().path());
     StudioTheme.fg(title, available ? "text-primary" : "text-secondary");
   }
 
   private @Nullable JComponent badge() {
     return switch (choice.state()) {
-      case CHECKING -> new Chip("Checking site folder…", Chip.Kind.INFO);
+      case CHECKING ->
+          new Chip(worlds ? "Checking folder…" : "Checking site folder…", Chip.Kind.INFO);
       case AVAILABLE -> choice.site().demo() ? new Chip("Demo", Chip.Kind.INFO) : null;
       case MISSING ->
           grouped
               ? null
-              : warning("Site not found", "No readable site.ae was found at this location.");
+              : worlds
+                  ? warning("Folder not found", "Choose a world, assembly or site folder.")
+                  : warning("Site not found", "No readable site.ae was found at this location.");
       case UNREACHABLE ->
           warning("Can’t reach this folder", "Can’t reach this folder: " + choice.site().path());
       case NEWER -> warning(NEWER_BADGE, NewerWorld.SENTENCE);

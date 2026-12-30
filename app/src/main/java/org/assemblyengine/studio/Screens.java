@@ -47,6 +47,8 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.ReduceMotion;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.actions.WorldLabels;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -101,6 +103,11 @@ public final class Screens {
 
   private final Path root;
   private final WorldOpening worlds;
+
+  private String openTitle() {
+    return worlds == WorldOpening.WORLDS ? "Open world or site" : "Open site";
+  }
+
   private final ExampleSite example;
   private final @Nullable StudioPreferences preferences;
   private final QuitCoordinator quit;
@@ -563,7 +570,7 @@ public final class Screens {
         new WelcomeActions(
             frame,
             selection -> openWorkspace(selection, frame),
-            moved -> WelcomeActions.chooseSiteFolder(frame, moved),
+            moved -> WelcomeActions.chooseSiteFolder(frame, moved, worlds),
             chooseWorldParent);
     var panel = actions.createPanel();
     frame.setJMenuBar(MenuBars.build(actions));
@@ -689,7 +696,7 @@ public final class Screens {
   private void openWorkspace(SiteSelection selection, @Nullable JFrame previous) {
     if (reopenAfterQuit.quitting()) return;
     if (converting) {
-      Messages.inform(previous, "Open site", "Wait for the conversion review to finish.");
+      Messages.inform(previous, openTitle(), "Wait for the conversion review to finish.");
       return;
     }
     // A site may have been converted since its window opened. Inspect before matching its path.
@@ -699,8 +706,8 @@ public final class Screens {
     if (operations.formatLocked()) {
       Messages.inform(
           previous,
-          "Open site",
-          "Studio is formatting and reloading design files.\nWait for it to finish before opening a site.");
+          openTitle(),
+          "Studio is formatting and reloading design files.\nWait for it to finish before opening another folder.");
       return;
     }
     var operation = operations.beginRead();
@@ -733,7 +740,7 @@ public final class Screens {
               : world == null || !open.world().sameScope(world))) {
         Messages.inform(
             previous,
-            "Open site",
+            openTitle(),
             "The folder has changed since Studio opened it. Close the existing window before opening "
                 + root
                 + ".");
@@ -764,7 +771,11 @@ public final class Screens {
       loading =
           selection.example()
               ? openingPanel("Studio is opening the example.", null)
-              : openingPanel(selection.path());
+              : worlds == WorldOpening.WORLDS && !selection.demo()
+                  ? openingPanel(
+                      "Studio is opening this folder.",
+                      selection.path().toAbsolutePath().normalize().toString())
+                  : openingPanel(selection.path());
       worker =
           new SiteOpenTask<>(
               operation, this::readSite, this::isWaiting, this::siteRead, this::readFailed);
@@ -778,7 +789,7 @@ public final class Screens {
       opening.add(this);
       if (startup != null) startup.starting();
       try {
-        var dialog = loading.show(previous, "Open site");
+        var dialog = loading.show(previous, openTitle());
         StudioDiagnostics.windowPipeline(dialog.getGraphicsConfiguration());
         worker.execute();
       } catch (RuntimeException | Error failure) {
@@ -917,7 +928,7 @@ public final class Screens {
               SwingUtilities.invokeLater(() ->
                   reviewConversion(previous, interrupted.root(), WorldConversionDialog.RECOVER));
             });
-        dialog.showModal(previous, "Open site");
+        dialog.showModal(previous, openTitle());
         SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
         return;
       }
@@ -925,7 +936,7 @@ public final class Screens {
         // Nothing to retry and no advice: only a newer Studio opens it.
         ProblemDetails.show(
             previous,
-            "Open site",
+            openTitle(),
             NewerWorld.TITLE,
             NewerWorld.TEXT,
             failure instanceof IOException ? failure.getMessage() : selection.path().toString(),
@@ -937,7 +948,7 @@ public final class Screens {
       boolean timedOut = failure instanceof TimeoutException;
       ProblemDetails.show(
           previous,
-          "Open site",
+          openTitle(),
           (timedOut ? "Studio couldn’t finish reading " : "Studio couldn’t open ")
               + selection.path()
               + ".",
@@ -999,10 +1010,9 @@ public final class Screens {
             .heading(heading);
     if (location != null) scaffold.intro(location);
     scaffold
-        .body(
-            Prose.small("Cancel to close this window without opening the site.", "text-secondary"))
+        .body(Prose.small("Cancel to stop opening this folder.", "text-secondary"))
         .closeLabel("Cancel");
-    scaffold.closeButton().setToolTipText("Cancel opening this site.");
+    scaffold.closeButton().setToolTipText("Cancel opening this folder.");
     return scaffold;
   }
 
@@ -1229,7 +1239,7 @@ public final class Screens {
     private @Nullable WelcomePanel panel;
 
     private WelcomeActions(@Nullable JFrame frame, Consumer<SiteSelection> open) {
-      this(frame, open, moved -> chooseSiteFolder(frame, moved));
+      this(frame, open, moved -> chooseSiteFolder(frame, moved, worlds));
     }
 
     WelcomeActions(
@@ -1320,6 +1330,11 @@ public final class Screens {
     @Override
     public @Nullable Window actionWindow() {
       return frame;
+    }
+
+    @Override
+    public String actionName(StudioAction action) {
+      return worlds == WorldOpening.WORLDS ? WorldLabels.opening(action) : action.name();
     }
 
     @Override
@@ -1521,11 +1536,15 @@ public final class Screens {
     }
 
     private static Optional<Path> chooseSiteFolder(
-        @Nullable Component parent, @Nullable Path moved) {
-      if (moved == null) return FilePickers.folder(parent, "Open site", "Open site", null);
+        @Nullable Component parent, @Nullable Path moved, WorldOpening worlds) {
+      var title = worlds == WorldOpening.WORLDS ? "Open world or site" : "Open site";
+      if (moved == null) return FilePickers.folder(parent, title, title, null);
       var name = moved.getFileName();
       return FilePickers.folder(
-          parent, "Locate " + (name == null ? moved : name), "Locate site", moved.getParent());
+          parent,
+          "Locate " + (name == null ? moved : name),
+          worlds == WorldOpening.WORLDS ? "Locate folder" : "Locate site",
+          moved.getParent());
     }
 
     @Override
@@ -1615,7 +1634,7 @@ public final class Screens {
                 : recent.unreachable()
                     ? "Can’t reach this folder: " + recent.site().path()
                     : recent.checking()
-                        ? "Checking this site folder."
+                        ? "Checking this folder."
                         : worlds == WorldOpening.WORLDS
                             ? "Choose a site, world or assembly folder."
                             : "Choose the folder that contains site.ae.";
@@ -1623,9 +1642,9 @@ public final class Screens {
             recent.unreachable()
                 ? null
                 : recent.checking()
-                    ? "Checking this site folder."
+                    ? "Checking this folder."
                     : "Retry is available only when Studio can’t reach the folder.";
-        default -> recent.available() ? "The site folder is available." : null;
+        default -> recent.available() ? "The folder is available." : null;
       };
     }
 

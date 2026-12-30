@@ -113,6 +113,7 @@ public final class WelcomePanel extends StudioPanel {
     super(new BorderLayout());
     this.focuser = focuser;
     this.recents = new RecentSiteList(actions, checks, focuser);
+    if (checks.worlds) recentHelp.setText("If a folder has moved, open its new location.");
     awaitingRecents = history == null;
     reserveRecents = awaitingRecents;
     returning = history == null || !history.isEmpty();
@@ -130,7 +131,7 @@ public final class WelcomePanel extends StudioPanel {
                     && SwingUtilities.isDescendingFrom(button, WelcomePanel.this)) button.doClick();
               }
             });
-    routes = new StartRoutes(actions, this::lineWidth, new SamplePreview());
+    routes = new StartRoutes(actions, this::lineWidth, new SamplePreview(), checks.worlds);
     engineNote = new EngineNote(actions, this::lineWidth);
     engineSlot.setOpaque(false);
     StudioTheme.bg(engineCard, "surface-panel");
@@ -171,7 +172,10 @@ public final class WelcomePanel extends StudioPanel {
   private void compose() {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     stack.removeAll();
-    headingText.setText(returning ? "Recent sites" : "Open or start a site");
+    headingText.setText(
+        recents.worlds()
+            ? (returning ? "Recent folders" : "Open a world or site")
+            : (returning ? "Recent sites" : "Open or start a site"));
     // Beside recent sites the brand takes one line, so the list keeps its rows in a short window.
     brand = brandPanel(returning);
     append(brand);
@@ -216,7 +220,12 @@ public final class WelcomePanel extends StudioPanel {
   private void waitForRecents() {
     recents.awaitHistory();
     recentHelp.setVisible(false);
-    recentsIndicator = new Timer(300, event -> recents.notice("Loading recent sites…"));
+    recentsIndicator =
+        new Timer(
+            300,
+            event ->
+                recents.notice(
+                    recents.worlds() ? "Loading recent folders…" : "Loading recent sites…"));
     recentsDeadline = new Timer(10_000, event -> recentsTimedOut());
     recentsIndicator.setRepeats(false);
     recentsDeadline.setRepeats(false);
@@ -234,7 +243,10 @@ public final class WelcomePanel extends StudioPanel {
     if (!awaitingRecents) return;
     stopWaiting();
     reserveRecents = false;
-    recents.notice(HISTORY_UNREADABLE);
+    recents.notice(
+        recents.worlds()
+            ? "Studio couldn’t read recent folders. Open a folder below to continue."
+            : HISTORY_UNREADABLE);
     recents.releaseReady();
     revalidate();
   }

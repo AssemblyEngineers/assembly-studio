@@ -30,7 +30,10 @@ public final class CommandPalette {
   private static final QuickPicker.Recents RECENTS = new QuickPicker.Recents(RECENT_ACTIONS);
   private static final Map<Window, JDialog> dialogs = new HashMap<>();
   private static final Object FOCUS_ORIGIN = new Object();
-  private static final String SITE_HISTORY_SUFFIX = " (site design)";
+
+  private static String historySuffix(ActionContext context) {
+    return context.worldWorkspace() ? " (assembly design)" : " (site design)";
+  }
 
   private CommandPalette() {}
 
@@ -171,10 +174,11 @@ public final class CommandPalette {
   }
 
   private static String searchAliases(ActionContext context, StudioAction action, String path) {
-    var aliases = action.name() + " " + action.searchAlias() + " " + path;
+    var aliases =
+        context.actionName(action) + " " + action.name() + " " + action.searchAlias() + " " + path;
     // The scope shown on a site history row is searchable without changing the rank of its name.
     return isSiteHistory(action.id())
-        ? aliases + " " + context.paletteActionName(action) + SITE_HISTORY_SUFFIX
+        ? aliases + " " + context.paletteActionName(action) + historySuffix(context)
         : aliases;
   }
 
@@ -189,7 +193,7 @@ public final class CommandPalette {
     var title = actionTitle(context, action, origin);
     // A source step can have the site's history name even when the two histories point to
     // different edits. Keep the action ids reachable independently and identify the site action.
-    if (isSiteHistory(action.id())) title += SITE_HISTORY_SUFFIX;
+    if (isSiteHistory(action.id())) title += historySuffix(context);
     var explanation = reason == null ? actionDetail(context, action.id(), origin) : reason;
     String supporting =
         path == null ? explanation : explanation == null ? path : path + " · " + explanation;
@@ -198,11 +202,16 @@ public final class CommandPalette {
 
   private static @Nullable String actionDetail(
       ActionContext context, String id, @Nullable Component origin) {
-    if (isSiteHistory(id)) return "Uses this site’s design history from any pane.";
+    if (isSiteHistory(id))
+      return context.worldWorkspace()
+          ? "Uses this assembly’s design history from any pane."
+          : "Uses this site’s design history from any pane.";
     if (isFocusedHistory(id)) {
       if (origin == null) return "Uses the open editor’s history.";
       return MenuBars.contextualDesignEdit(id, context, origin) != null
-          ? "Uses this site’s design history here."
+          ? (context.worldWorkspace()
+              ? "Uses this assembly’s design history here."
+              : "Uses this site’s design history here.")
           : "Uses the history of the editor or text field that had focus.";
     }
     return isPermissionChoice(id) ? "Choose what the agent can run." : null;

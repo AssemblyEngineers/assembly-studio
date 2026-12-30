@@ -73,6 +73,10 @@ final class RecentSiteList implements RecentRow.Owner {
   private int initialRemaining;
   private CompletableFuture<Void> ready = CompletableFuture.completedFuture(null);
 
+  boolean worlds() {
+    return checks.worlds;
+  }
+
   /// @param focuser moves keyboard focus to a component, which the window does for real and a test
   ///   records
   RecentSiteList(ActionContext actions, FolderChecks checks, Consumer<JComponent> focuser) {
@@ -80,12 +84,19 @@ final class RecentSiteList implements RecentRow.Owner {
     this.checks = checks;
     this.focuser = focuser;
     scroll.setName("recentSitesScroll");
-    scroll.getAccessibleContext().setAccessibleName("Recent sites list");
+    scroll
+        .getAccessibleContext()
+        .setAccessibleName(worlds() ? "Recent folders list" : "Recent sites list");
     scroll.setBorder(null);
     scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     filter.putClientProperty("JTextField.placeholderText", "Name or path");
     filter.setName("recentSiteFilter");
-    filter.getAccessibleContext().setAccessibleName("Filter recent sites by name or path");
+    filter
+        .getAccessibleContext()
+        .setAccessibleName(
+            worlds()
+                ? "Filter recent folders by name or path"
+                : "Filter recent sites by name or path");
     var size =
         new Dimension(
             StudioTheme.px("dock-navigation-min-width"), StudioTheme.px("control-height-compact"));
@@ -374,7 +385,11 @@ final class RecentSiteList implements RecentRow.Owner {
     var label = Ui.small("", "text-secondary");
     label.setVisible(false);
     content.add(
-        new EmptyState("search", Ui.heading("No sites match this filter."), label, clearFilter));
+        new EmptyState(
+            "search",
+            Ui.heading(worlds() ? "No folders match this filter." : "No sites match this filter."),
+            label,
+            clearFilter));
   }
 
   private void addRows(List<RecentChoice> shown) {
@@ -385,7 +400,7 @@ final class RecentSiteList implements RecentRow.Owner {
     RecentColumns.layout(
         header,
         RecentColumns.iconSpace(),
-        Ui.small("Site", "text-secondary"),
+        Ui.small(worlds() ? "Folder" : "Site", "text-secondary"),
         RecentColumns.space(widths.status()),
         lastOpened,
         RecentColumns.space(widths.action()));
@@ -407,7 +422,7 @@ final class RecentSiteList implements RecentRow.Owner {
 
   private void addRow(
       RecentChoice choice, String name, RecentColumns.Widths widths, boolean grouped) {
-    var row = new RecentRow(choice, name, widths, grouped, this, focuser);
+    var row = new RecentRow(choice, name, widths, grouped, this, focuser, worlds());
     rows.put(choice, row);
     if (selected == null && !grouped) selected = choice;
     content.add(Box.createVerticalStrut(SPACE_4));
@@ -440,13 +455,22 @@ final class RecentSiteList implements RecentRow.Owner {
     var row = RecentColumns.columns();
     row.setName(RecentColumns.GROUP);
     var icon = new JLabel(Icons.get("warning", StudioTheme.px("icon-md"), "warning-text"));
-    var title = Ui.title(count + " sites not found");
-    var detail = Ui.small("Studio found no site.ae in their folders.", "text-secondary");
+    var title = Ui.title(count + (worlds() ? " folders not found" : " sites not found"));
+    var detail =
+        Ui.small(
+            worlds()
+                ? "Studio found no world, assembly or site there."
+                : "Studio found no site.ae in their folders.",
+            "text-secondary");
     var names = Ui.column(StudioTheme.px("space-2"), title, detail);
     missingToggle =
         WelcomeCommands.bind(
             actions,
-            Buttons.quiet(missingExpanded ? "Hide sites" : "Show sites", Buttons.Height.COMPACT),
+            Buttons.quiet(
+                missingExpanded
+                    ? (worlds() ? "Hide folders" : "Hide sites")
+                    : (worlds() ? "Show folders" : "Show sites"),
+                Buttons.Height.COMPACT),
             TOGGLE_MISSING,
             TOGGLE);
     missingToggle.setIcon(
@@ -456,7 +480,10 @@ final class RecentSiteList implements RecentRow.Owner {
             "text-secondary"));
     missingToggle
         .getAccessibleContext()
-        .setAccessibleName(missingExpanded ? "Hide missing sites" : "Show missing sites");
+        .setAccessibleName(
+            missingExpanded
+                ? (worlds() ? "Hide missing folders" : "Hide missing sites")
+                : (worlds() ? "Show missing folders" : "Show missing sites"));
     JComponent controls = missingToggle;
     if (missingExpanded) {
       var remove =
@@ -467,7 +494,10 @@ final class RecentSiteList implements RecentRow.Owner {
               "removeMissingSites");
       if (remove.isEnabled()) {
         var hint =
-            "Remove all " + count + " sites shown here from recents. Their folders stay unchanged.";
+            "Remove all "
+                + count
+                + (worlds() ? " folders" : " sites")
+                + " shown here from recents. Their folders stay unchanged.";
         remove.setToolTipText(hint);
         remove.getAccessibleContext().setAccessibleDescription(hint);
       }

@@ -1420,7 +1420,7 @@ public final class MenuBars {
       return placement;
     }
     boolean layerAction = context.siteActions().has(id);
-    var item = selectableItem(action);
+    var item = selectableItem(action, context);
     item.getAccessibleContext().setAccessibleName(item.getText());
     item.putClientProperty("studio.actionId", id);
     item.putClientProperty(StudioAction.class, action);
@@ -1469,7 +1469,7 @@ public final class MenuBars {
     return focus;
   }
 
-  private static JMenuItem selectableItem(StudioAction action) {
+  private static JMenuItem selectableItem(StudioAction action, ActionContext context) {
     return switch (action.id()) {
       case "view.theme-dark",
           "view.theme-light",
@@ -1494,8 +1494,8 @@ public final class MenuBars {
           "view.pin-inspector",
           "view.inspector-follow",
           "scene.toggle-highlight" ->
-          new JCheckBoxMenuItem(action.name());
-      default -> new JMenuItem(action.name());
+          new JCheckBoxMenuItem(context.actionName(action));
+      default -> new JMenuItem(context.actionName(action));
     };
   }
 

@@ -29,6 +29,11 @@ public interface ActionContext {
     return null;
   }
 
+  /// Whether this window is editing a world and its selected assembly.
+  default boolean worldWorkspace() {
+    return false;
+  }
+
   default String actionName(StudioAction action) {
     return action.name();
   }
