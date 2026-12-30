@@ -19,8 +19,10 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.EngineTimer;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.jspecify.annotations.Nullable;
@@ -71,6 +73,7 @@ public final class DemoSite {
   private final Path root;
   private final LanguageServer lsp;
   private final @Nullable RecordedSite recording;
+  private final @Nullable WorldDocuments world;
   private final AtomicLong scans = new AtomicLong();
   // The number of the published listing; the files found when the site opened count as 0.
   private long published;
@@ -78,7 +81,7 @@ public final class DemoSite {
   private List<Path> textFiles = List.of();
   private volatile Inventory inventory;
 
-  private record Inventory(List<Path> designs, List<Path> editorFiles) {}
+  private record Inventory(List<Path> designs, List<Path> documents, List<Path> editorFiles) {}
 
   DemoSite(Path root, LanguageServer lsp, boolean demo, List<Path> files) {
     this(root, lsp, demo ? RecordedSite.diagnostic(root) : null, new Listing(0, files));
@@ -86,9 +89,19 @@ public final class DemoSite {
 
   private DemoSite(
       Path root, LanguageServer lsp, @Nullable RecordedSite recording, Listing listing) {
+    this(root, lsp, recording, null, listing);
+  }
+
+  private DemoSite(
+      Path root,
+      LanguageServer lsp,
+      @Nullable RecordedSite recording,
+      @Nullable WorldDocuments world,
+      Listing listing) {
     this.root = root;
     this.lsp = lsp;
     this.recording = recording;
+    this.world = world;
     textFiles = listing.textFiles().orElseGet(List::of);
     inventory = inventory(listing.files(), textFiles);
   }
@@ -147,6 +160,23 @@ public final class DemoSite {
     }
   }
 
+  /// Opens the inspected scope offline. A language session must still inspect again on launch.
+  public static DemoSite openWorld(WorldInspection.World inspected) {
+    return openWorld(inspected, EngineTimer::wallClock);
+  }
+
+  public static DemoSite openWorld(WorldInspection.World inspected, Supplier<EngineTimer> timers) {
+    var documents = new WorldDocuments(inspected);
+    var listing = documents.scan(0, true);
+    return new DemoSite(
+        inspected.format().root(), new LanguageServerSession(timers), null, documents, listing);
+  }
+
+  /// The inspection that opened this window, independent of the language session's connection.
+  public Optional<WorldInspection.World> world() {
+    return Optional.ofNullable(world).map(WorldDocuments::inspection);
+  }
+
   public boolean isDemo() {
     return recording != null;
   }
@@ -173,13 +203,13 @@ public final class DemoSite {
     return root;
   }
 
-  /// The site's name, which is its directory's name.
+  /// The inspected world name, or the directory name for a legacy site.
   public String name() {
-    return root.getFileName().toString();
+    return world == null ? root.getFileName().toString() : world.inspection().format().world();
   }
 
-  /// The site's design files as paths relative to the root: `site.ae` first, then the rest by path
-  /// in code point order.
+  /// Root-relative designs, with `site.ae` first for a legacy site. A world's designs belong to its
+  /// assembly and exclude both headers.
   ///
   /// A path that starts with a dot, such as anything under `.ae` where the engine keeps plans, is
   /// not a design file and is left out.
@@ -187,27 +217,45 @@ public final class DemoSite {
     return inventory.designs();
   }
 
+  /// Language documents in opening order, including the headers.
+  public List<Path> documentFiles() {
+    return inventory.documents();
+  }
+
+  public Path initialFile() {
+    return world == null ? Path.of("site.ae") : WorldDocuments.WORLD_HEADER;
+  }
+
   /// The paths that can be opened in the editor, including ordinary UTF-8 text files.
   public List<Path> editorFiles() {
     return inventory.editorFiles();
   }
 
-  private static Inventory inventory(List<Path> designs, List<Path> text) {
-    return new Inventory(designs, Stream.concat(designs.stream(), text.stream()).toList());
+  private Inventory inventory(List<Path> designs, List<Path> text) {
+    var documents =
+        world == null
+            ? designs
+            : Stream.concat(world.headers().stream(), designs.stream()).toList();
+    return new Inventory(
+        designs, documents, Stream.concat(documents.stream(), text.stream()).toList());
   }
 
   /// Discovers design files and other text files together. Call from a background worker.
   public Listing discoverEditorFiles() {
-    return scan(root, scans.incrementAndGet(), true);
+    long started = scans.incrementAndGet();
+    return world == null ? scan(root, started, true) : world.scan(started, true);
   }
 
   /// Scans without changing the published snapshot. Call from a background worker.
   public Listing discoverDesignFiles() {
-    return discoverDesignFiles(() -> scanFiles(root));
+    return world == null
+        ? discoverDesignFiles(() -> scanFiles(root))
+        : world.scan(scans.incrementAndGet(), false);
   }
 
-  /// Numbers `scan` as starting now, then runs it. Call from a background worker.
+  /// A legacy scan can supply its own reader. An inspected world always uses its scoped walk.
   public Listing discoverDesignFiles(Supplier<List<Path>> scan) {
+    if (world != null) return discoverDesignFiles();
     long started = scans.incrementAndGet();
     return new Listing(started, scan.get());
   }
@@ -216,6 +264,7 @@ public final class DemoSite {
   /// scan never brings back a file that a newer scan found deleted, nor drops one it found.
   public synchronized void publishDesignFiles(Listing listing) {
     if (listing.started() <= published && listing.started() <= publishedText) return;
+    if (world != null) world.checkListing(listing);
     var designs = inventory.designs();
     if (listing.started() > published) {
       published = listing.started();
@@ -235,15 +284,21 @@ public final class DemoSite {
   ///
   /// @param file the path relative to the site root
   public synchronized void addDesignFile(Path file) {
+    if (world != null) world.checkDesign(file);
     published = scans.incrementAndGet();
     if (inventory.designs().contains(file)) return;
     var designs = new ArrayList<>(inventory.designs());
     designs.add(file);
-    designs.sort(DESIGN_ORDER);
+    designs.sort(world == null ? DESIGN_ORDER : WorldDocuments.ORDER);
     inventory = inventory(List.copyOf(designs), textFiles);
   }
 
   public static List<Path> scanFiles(Path root) {
+    try {
+      NewerWorld.requireOlderForm(root);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
     return scan(root, 0, false).files();
   }
 
@@ -329,7 +384,7 @@ public final class DemoSite {
 
   private static final int TEXT_SAMPLE_BYTES = 4096;
 
-  private static boolean textFile(Path root, Path candidate) {
+  static boolean textFile(Path root, Path candidate) {
     try {
       var realRoot = root.toRealPath();
       var target = candidate.toRealPath();
@@ -362,15 +417,16 @@ public final class DemoSite {
         && !realRoot.relativize(target).getName(0).toString().equalsIgnoreCase("data");
   }
 
-  private static void checkScanInterrupted() throws InterruptedIOException {
+  static void checkScanInterrupted() throws InterruptedIOException {
     if (Thread.currentThread().isInterrupted()) {
       throw new InterruptedIOException("Site file scan was interrupted");
     }
   }
 
-  /// Resolves an existing path inside this site, including symbolic links.
+  /// Resolves an existing path. Only legacy sites may follow symbolic links.
   public Path resolve(Path file) {
     try {
+      if (world != null) return world.resolve(file);
       if (file.isAbsolute() || !root.resolve(file).normalize().startsWith(root)) {
         throw new IOException("Path is outside the site: " + file);
       }
@@ -384,12 +440,13 @@ public final class DemoSite {
     }
   }
 
-  /// Reads a design file's text from disk.
+  /// Reads a document's text from disk.
   ///
-  /// @param file the path relative to the site root, as [#designFiles] returns it
+  /// @param file the path relative to the site root, as [#editorFiles] returns it
   /// @throws UncheckedIOException if the file cannot be read
   public String read(Path file) {
     try {
+      if (world != null) return world.read(file);
       return Files.readString(resolve(file));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
