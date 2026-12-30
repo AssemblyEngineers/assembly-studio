@@ -91,6 +91,11 @@ final class CheckpointReplayRun {
       boolean redo,
       CheckpointStore.@Nullable Discard discard,
       Consumer<@Nullable String> done) {
+    var waiting = gate.restoreReason();
+    if (waiting != null) {
+      done.accept(waiting);
+      return;
+    }
     var retry = history.checkpointReplayContinuation();
     var targets = new HashMap<String, OpenDocument>();
     for (var change : decision.files().changes()) {

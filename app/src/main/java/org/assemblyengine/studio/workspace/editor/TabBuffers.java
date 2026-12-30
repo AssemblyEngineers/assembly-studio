@@ -138,7 +138,8 @@ final class TabBuffers {
   /// Puts back a tab shared history parked during a replay. It stays read-only while the replay
   /// runs.
   void reopen(Tab tab) {
-    tab.editor.area().setEditable(!history.replaying());
+    if (history.replaying()) gate.hold(tab);
+    else gate.release(tab);
     if (tab.editor.isDesignFile()) lsp.openDocument(tab.editor.file(), tab.buffer.liveText());
     navigation.changeSelection(() -> files.append(tab));
     refresh.accept(tab);
@@ -224,13 +225,14 @@ final class TabBuffers {
     @Override
     public boolean editable() {
       return onEventThread(() ->
-          gate.canEdit(tab)
-              || history.replaying() && !gate.busy() && !gate.closed()
-              || group != null
-                  && group.active()
-                  && group.holds(tab)
-                  && !gate.busy()
-                  && !gate.closed());
+          gate.restoreReason() == null
+              && (gate.canEdit(tab)
+                  || history.replaying() && !gate.busy() && !gate.closed()
+                  || group != null
+                      && group.active()
+                      && group.holds(tab)
+                      && !gate.busy()
+                      && !gate.closed()));
     }
 
     @Override

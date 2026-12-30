@@ -129,6 +129,7 @@ final class BlockMoveTransaction {
   private @Nullable String moveBlocked() {
     if (owners.demo()) return "A recorded site’s files are not changed.";
     if (gate.closing()) return "This site is closed.";
+    if (gate.restoreReason() != null) return gate.restoreReason();
     if (gate.busy() || owners.editing().drawing() || owners.history().replaying())
       return "Wait for the current file operation.";
     return null;
@@ -207,7 +208,7 @@ final class BlockMoveTransaction {
     buffers = new MoveBuffers(tabs, offer.revisions());
     applier = owners.editing().applier(buffers::find);
     gate.setBusy(true);
-    tabs.forEach(tab -> tab.editor.area().setEditable(false));
+    tabs.forEach(gate::hold);
     if (plan.addition() == null) added(null);
     else submit(this::addOnWorker, this::added, new WorkspaceEditApplier.Refused(NOT_STARTED));
   }

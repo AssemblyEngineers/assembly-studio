@@ -2028,8 +2028,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private ProposalController createReview() {
     var scene = new ReviewScene(view3d, layers, marks);
     var reviewSite = new ReviewSiteAccess(site, tree, lsp, engines, () -> disposed);
-    return new ProposalController(
-        site, preferences, lsp, editor, status, selection, scene, reviewSite, new ProposalLinks());
+    var review =
+        new ProposalController(
+            site,
+            preferences,
+            lsp,
+            editor,
+            status,
+            selection,
+            scene,
+            reviewSite,
+            new ProposalLinks());
+    editor.restoreReason(review.restoreReason());
+    return review;
   }
 
   private FindingFixPresenter createFindingFixes() {
@@ -2745,6 +2756,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public void changed() {
       if (disposed) return;
+      editor.restoreReason(proposals.restoreReason());
       inspector.refreshDrawingAvailability();
       fillStatus();
       notifyCommandAvailability();

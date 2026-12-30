@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.editor;
 
+import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 import org.jspecify.annotations.Nullable;
@@ -19,6 +20,8 @@ final class EditorGate {
   private boolean busy;
   private boolean closeRequested;
   private boolean closed;
+  // The file worker checks this again just before a queued write.
+  private volatile @Nullable String restoreReason;
   private Runnable changed = () -> {};
 
   /// @param closeNow closes the editor at once; called at most through [#close] and
@@ -43,6 +46,17 @@ final class EditorGate {
   /// file does not block one.
   boolean fileOperationBlocked() {
     return closed || busy || operations.formatLocked();
+  }
+
+  @Nullable String restoreReason() {
+    return restoreReason;
+  }
+
+  /// A restore stops edits, but opening files and publishing disk reads must still work.
+  void restoreReason(@Nullable String reason, List<Tab> tabs) {
+    if (Objects.equals(restoreReason, reason)) return;
+    restoreReason = reason;
+    for (var tab : List.copyOf(tabs)) refresh(tab, !operations.formatLocked());
   }
 
   /// Holds or releases the editor for a file operation.
@@ -91,16 +105,27 @@ final class EditorGate {
   /// the source, and nothing made the tab read-only.
   boolean canEdit(@Nullable Tab tab) {
     return !closed
+        && restoreReason == null
         && !comparison.comparing()
         && !busy()
         && tab != null
         && tab.editor.area().isEditable();
   }
 
-  /// Gives a tab an operation made read-only back to the builder, unless the editor has closed or a
-  /// format holds the site.
+  void hold(Tab tab) {
+    tab.held = true;
+    refresh(tab, false);
+  }
+
   void release(Tab tab) {
-    tab.editor.area().setEditable(!closed && !operations.formatLocked());
+    tab.held = false;
+    refresh(tab, !operations.formatLocked());
+  }
+
+  // The format session re-enables tabs before dropping its reservation to prevent reentry.
+  void refresh(Tab tab, boolean enabled) {
+    tab.editor.area().setEditable(enabled && !closed && !tab.held && restoreReason == null);
+    if (tab.kit != null) tab.kit.tabChanged();
   }
 
   /// Something a command's availability depends on changed.

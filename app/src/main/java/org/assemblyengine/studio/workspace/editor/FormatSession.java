@@ -116,7 +116,9 @@ public final class FormatSession {
     edt();
     Objects.requireNonNull(root);
     Objects.requireNonNull(completed);
-    if (reserved || operations.pending() || editors.stream().anyMatch(e -> e.gate().busy())) {
+    if (reserved
+        || operations.pending()
+        || editors.stream().anyMatch(e -> e.gate().busy() || e.gate().restoreReason() != null)) {
       completed.accept(
           new Admission(null, "Wait for site and file operations or formatting to finish."));
       return;
@@ -199,7 +201,7 @@ public final class FormatSession {
       // Every path that left no refusal resolved the site and acquired its lease.
       var held = Objects.requireNonNull(acquired);
       var siteRoot = Objects.requireNonNull(resolved);
-      if (editors.stream().anyMatch(Participant::unsaved)) {
+      if (editors.stream().anyMatch(e -> e.unsaved() || e.gate().restoreReason() != null)) {
         held.release();
         unlock();
         completed.accept(

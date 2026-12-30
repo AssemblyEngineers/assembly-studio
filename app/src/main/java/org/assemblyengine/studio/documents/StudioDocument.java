@@ -3,6 +3,7 @@ package org.assemblyengine.studio.documents;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -15,11 +16,13 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.jspecify.annotations.Nullable;
 
 /// A local document buffer and the disk version its next save expects. The owner must serialize
@@ -78,6 +81,7 @@ public final class StudioDocument {
   private final Path path;
   private final @Nullable Path siteRoot;
   private final @Nullable Path requestedPath;
+  private final @Nullable DemoSite world;
   private DiskVersion diskBaseline;
   private String savedText;
   private String text;
@@ -116,7 +120,18 @@ public final class StudioDocument {
 
   private StudioDocument(
       Path path, @Nullable Path siteRoot, @Nullable Path requestedPath, byte[] bytes, String text) {
+    this(path, siteRoot, requestedPath, bytes, text, null);
+  }
+
+  private StudioDocument(
+      Path path,
+      @Nullable Path siteRoot,
+      @Nullable Path requestedPath,
+      byte[] bytes,
+      String text,
+      @Nullable DemoSite world) {
     this.path = path;
+    this.world = world;
     this.siteRoot = siteRoot;
     this.requestedPath = requestedPath;
     this.diskBaseline = DiskVersion.ofBytes(bytes);
@@ -139,6 +154,7 @@ public final class StudioDocument {
   public static StudioDocument openInSite(Path root, Path relative) throws IOException {
     if (relative.isAbsolute()) throw new SiteFileFailure("Choose a file inside this site.");
     Path canonicalRoot = root.toRealPath();
+    NewerWorld.requireOlderForm(canonicalRoot);
     Path requested = canonicalRoot.resolve(relative).normalize();
     if (!requested.startsWith(canonicalRoot))
       throw new SiteFileFailure("This file is outside the site.");
@@ -159,6 +175,32 @@ public final class StudioDocument {
     return new StudioDocument(canonical, canonicalRoot, requested, bytes, decode(bytes));
   }
 
+  /// Keep the inspected scope with the document so a later reload or save cannot fall back to
+  /// legacy paths. The world's document walk excludes generated records and private stores.
+  public static StudioDocument openWorld(DemoSite site, Path relative) throws IOException {
+    if (site.world().isEmpty()) throw new SiteFileFailure("Open an inspected world first.");
+    var bytes = readWorld(site, relative);
+    var target = site.root().resolve(relative);
+    return new StudioDocument(target, site.root(), target, bytes, decode(bytes), site);
+  }
+
+  private static byte[] readWorld(DemoSite site, Path relative) throws IOException {
+    checkWorldPath(site, relative);
+    var observation = SitePath.observe(site.root(), relative);
+    if (observation == null) throw new NoSuchFileException(relative.toString());
+    var bytes = observation.readBytes(Integer.MAX_VALUE - 1L);
+    checkWorldPath(site, relative);
+    return bytes;
+  }
+
+  private static void checkWorldPath(DemoSite site, Path relative) throws IOException {
+    try {
+      site.resolve(relative);
+    } catch (UncheckedIOException e) {
+      throw e.getCause();
+    }
+  }
+
   /// Opens the exact file observed by a saved site edit, without resolving a design alias.
   public static StudioDocument openGuarded(
       Path root, Path relative, SitePath.Observation observation) throws IOException {
@@ -174,6 +216,10 @@ public final class StudioDocument {
 
   private void checkSitePath() throws IOException {
     if (siteRoot == null) return;
+    if (world != null) {
+      checkWorldPath(world, siteRoot.relativize(path));
+      return;
+    }
     if (!siteRoot.toRealPath().equals(siteRoot))
       throw new SiteFileFailure("The site folder moved.");
     // A document that has a site was opened by the path a person asked for.
@@ -218,6 +264,10 @@ public final class StudioDocument {
 
   /// Why this file takes no edits, or null when it can be saved.
   public @Nullable String readOnlyReason() {
+    if (world != null)
+      return world.documentFiles().contains(world.root().relativize(path))
+          ? null
+          : "Only the world headers and design files can be edited here.";
     return siteRoot == null ? null : LibraryStore.readOnlyReason(siteRoot, path);
   }
 
@@ -258,6 +308,7 @@ public final class StudioDocument {
   }
 
   private Optional<SaveConflict> replaceRemakingFolder(DiskVersion expected) throws IOException {
+    if (world != null) return replace(expected);
     requireOlderForm();
     if (siteRoot != null
         && readOnlyReason() == null
@@ -305,7 +356,15 @@ public final class StudioDocument {
   }
 
   private Optional<SaveConflict> replace(DiskVersion expected) throws IOException {
+    if (world != null) {
+      var lock = new SiteWriteLock(world.root(), world.world().orElseThrow().format());
+      return lock.locked(() -> replaceChecked(expected));
+    }
     requireOlderForm();
+    return replaceChecked(expected);
+  }
+
+  private Optional<SaveConflict> replaceChecked(DiskVersion expected) throws IOException {
     checkSitePath();
     // Refused here, at the write, so that no route to a save reaches the library store.
     var locked = readOnlyReason();
@@ -387,6 +446,10 @@ public final class StudioDocument {
 
   /// Reads a replacement without changing the buffer or its conflict baseline.
   public ReloadSnapshot readReload() throws IOException {
+    if (world != null) {
+      var bytes = readWorld(world, world.root().relativize(path));
+      return new ReloadSnapshot(this, bytes, decode(bytes));
+    }
     checkSitePath();
     byte[] bytes = Files.readAllBytes(path);
     return new ReloadSnapshot(this, bytes, decode(bytes));

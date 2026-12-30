@@ -3552,9 +3552,11 @@ class ProposalWorkspaceTest {
       assertEquals(waiting, reason("file.save"));
       assertEquals(waiting, reason("proposal.accept"));
       assertEquals(0, opened.get());
+      assertFalse(ui(() -> view.editorPanel().selectedEditor().area().isEditable()));
       assertExtensionJobsBlocked(waiting);
       SwingUtilities.invokeAndWait(publish);
       until(() -> ui(() -> view.proposals().restoreReason() == null && opened.get() == 1));
+      assertTrue(ui(() -> view.editorPanel().selectedEditor().area().isEditable()));
       assertNull(reason("checkpoint.save"));
     } finally {
       release.complete(null);
@@ -3609,6 +3611,8 @@ class ProposalWorkspaceTest {
       assertNotNull(waiting);
       assertTrue(waiting.contains("restore is waiting"), waiting);
       assertTrue(statusText().contains("restore is waiting"), statusText());
+      openGateSource();
+      assertFalse(ui(() -> view.editorPanel().selectedEditor().area().isEditable()));
       assertNull(reason("file.refresh-site"));
       assertNull(reason("checkpoint.recover"));
       assertTreeCreationBlocked();

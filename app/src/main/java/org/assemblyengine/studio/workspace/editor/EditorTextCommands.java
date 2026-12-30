@@ -75,6 +75,7 @@ public final class EditorTextCommands {
   /// Why `tab` takes no undo or redo now, whatever its history holds, or null when it takes them.
   public @Nullable String stepRefusal(EditorPanel.Tab tab) {
     if (!history.replaying() && gate.canEdit(tab)) return null;
+    if (gate.restoreReason() != null) return gate.restoreReason();
     if (tab.readOnlyReason() != null) return tab.readOnlyReason();
     if (comparison.comparing()) return "Leave the comparison first.";
     return history.replaying() || gate.busy()

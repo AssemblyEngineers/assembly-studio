@@ -47,6 +47,56 @@ class DrawingEditTest {
   }
 
   @Test
+  void aPausedRestoreBlocksEditorWritesAndKeepsOtherHoldsUntilReleased() throws Exception {
+    open();
+    var joined = new AtomicReference<EditorPanel.DrawingEdit>();
+    var drawn = new CompletableFuture<WorkspaceEditApplier.Outcome>();
+    SwingUtilities.invokeAndWait(() ->
+        panel.applyDrawing(
+            edit(0, 6, "drawn"),
+            "Draw area",
+            outcome -> {
+              joined.set(panel.joinDrawing());
+              drawn.complete(outcome);
+            }));
+    assertInstanceOf(WorkspaceEditApplier.Applied.class, drawn.get(5, TimeUnit.SECONDS));
+    var waiting = "Waiting for the restore.";
+    SwingUtilities.invokeAndWait(() -> {
+      panel.restoreReason(waiting);
+      panel.restoreReason(null);
+      assertFalse(area().isEditable());
+      panel.restoreReason(waiting);
+      joined.get().release();
+      assertFalse(area().isEditable());
+      assertTrue(panel.canSearch());
+      assertFalse(panel.canFormatDocument());
+      assertFalse(panel.textCommands().undo());
+      assertEquals(waiting, panel.designHistoryReason(false));
+      panel.saveCurrent(outcome -> assertEquals(waiting, outcome.error().getMessage()));
+      panel.applyPrintedEdit(
+          edit(0, 5, "changed"),
+          "Edit design",
+          outcome ->
+              assertEquals(
+                  waiting,
+                  assertInstanceOf(WorkspaceEditApplier.Refused.class, outcome).message()));
+      panel.open(Path.of("site.ae"));
+    });
+    idle();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(Path.of("site.ae"), panel.currentFile());
+      assertFalse(area().isEditable());
+      assertFalse(panel.isBusy());
+      panel.restoreReason(null);
+      assertTrue(area().isEditable());
+      assertTrue(panel.selectPath(FILE));
+      assertTrue(area().isEditable());
+      assertEquals("drawn\n", panel.currentText());
+    });
+    assertEquals("before\n", Files.readString(root.resolve(FILE)));
+  }
+
+  @Test
   void aJoinedOwnerKeepsTheTabReadOnlyUntilBothReleaseAndOneStepIsRecorded() throws Exception {
     open();
     assertNull(edt(panel::joinDrawing), "no drawing is being delivered");

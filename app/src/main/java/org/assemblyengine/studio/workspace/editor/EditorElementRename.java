@@ -424,7 +424,11 @@ public final class EditorElementRename {
 
   /// Whether another file operation, or the editor closing, keeps a rename from writing now.
   private boolean blocked() {
-    return gate.closing() || gate.busy() || editing.drawing() || operations.pending();
+    return gate.restoreReason() != null
+        || gate.closing()
+        || gate.busy()
+        || editing.drawing()
+        || operations.pending();
   }
 
   /// Holds the editor's tabs read-only while a rename writes, and gives them back after.

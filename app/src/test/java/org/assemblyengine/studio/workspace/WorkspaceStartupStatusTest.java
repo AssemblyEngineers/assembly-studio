@@ -3,12 +3,14 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -30,6 +32,7 @@ import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -315,6 +318,36 @@ class WorkspaceStartupStatusTest {
             new WorldInspection.Assembly("bay", "minecraft:overworld", origin, origin),
             new WorldInspection.Pending(
                 ".ae-world/ownership/pending.json", "index", "ae world settle")));
+  }
+
+  @Test
+  void inspectedDocumentsKeepTheirScopeAcrossSavesAndReloads() throws Exception {
+    var site = world();
+    var root = site.root();
+    var design = Path.of("bay", "floor.ae");
+    Files.writeString(root.resolve(design), "before");
+    site = DemoSite.openWorld(site.world().orElseThrow());
+    for (var file : site.documentFiles()) {
+      var document = StudioDocument.openWorld(site, file);
+      var text = document.text() + "\n";
+      document.setText(text);
+      assertEquals(StudioDocument.SaveResult.SAVED, document.save());
+      assertEquals(text, Files.readString(root.resolve(file)));
+    }
+    var inspected = site;
+    for (var file :
+        java.util.List.of("bay/../world.ae", ".ae-world/format.json", "bay/data/solved/input.ae")) {
+      assertThrows(IOException.class, () -> StudioDocument.openWorld(inspected, Path.of(file)));
+    }
+    assertThrows(IOException.class, () -> StudioDocument.openInSite(root, design));
+    var document = StudioDocument.openWorld(site, design);
+    document.setText("unsafe");
+    Files.writeString(
+        root.resolve(".ae-world/format.json"),
+        "{\"features\":[],\"format\":2,\"world\":\"other\"}");
+    assertThrows(IOException.class, document::save);
+    assertThrows(IOException.class, document::readReload);
+    assertEquals("before\n", Files.readString(root.resolve(design)));
   }
 
   @Test

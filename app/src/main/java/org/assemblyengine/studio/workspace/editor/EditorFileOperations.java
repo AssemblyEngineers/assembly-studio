@@ -21,6 +21,7 @@ import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.StudioDocument.SaveConflict;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
@@ -139,13 +140,17 @@ final class EditorFileOperations {
 
   record OpenResult(@Nullable StudioDocument document, @Nullable IOException error) {}
 
-  void open(Path root, Path file, Consumer<Runnable> dispatcher, Consumer<OpenResult> done) {
-    queue.read(() -> readOpen(root, file), dispatcher, done);
+  void open(DemoSite site, Path file, Consumer<Runnable> dispatcher, Consumer<OpenResult> done) {
+    queue.read(() -> readOpen(site, file), dispatcher, done);
   }
 
-  private static OpenResult readOpen(Path root, Path file) {
+  private static OpenResult readOpen(DemoSite site, Path file) {
     try {
-      return new OpenResult(StudioDocument.openInSite(root, file), null);
+      var document =
+          site.world().isPresent()
+              ? StudioDocument.openWorld(site, file)
+              : StudioDocument.openInSite(site.root(), file);
+      return new OpenResult(document, null);
     } catch (IOException error) {
       return new OpenResult(null, error);
     } catch (UncheckedIOException error) {
@@ -166,7 +171,7 @@ final class EditorFileOperations {
       Consumer<SaveOutcome> done) {
     if (tab == null) return;
     var file = tab.editor.file();
-    if (gate.fileOperationBlocked()) {
+    if (gate.restoreReason() != null || gate.fileOperationBlocked()) {
       done.accept(saveNotStarted(file));
       return;
     }
@@ -187,7 +192,9 @@ final class EditorFileOperations {
   }
 
   private SaveOutcome saveNotStarted(Path file) {
-    var reason = gate.closing() ? "This site is closed." : "Wait for the current file operation.";
+    var reason = gate.restoreReason();
+    if (reason == null)
+      reason = gate.closing() ? "This site is closed." : "Wait for the current file operation.";
     return new SaveOutcome(file, null, new IOException(reason), null, SaveCompletion.NOT_STARTED);
   }
 
@@ -197,7 +204,8 @@ final class EditorFileOperations {
       @Nullable SaveConflict approved,
       Supplier<@Nullable String> hold) {
     // Checked on the worker right before the write, so nothing queued ahead of it can intervene.
-    var held = hold.get();
+    var held = gate.restoreReason();
+    if (held == null) held = hold.get();
     if (held != null)
       return new SaveOutcome(file, null, new IOException(held), null, SaveCompletion.HELD);
     try (var recording = lsp.savedDocumentWrites().beginWrite(snapshot.document().path())) {
@@ -317,7 +325,7 @@ final class EditorFileOperations {
     }
     gate.setBusy(true);
     var guard = tab.buffer.guardReload(navigation.generation());
-    tab.editor.area().setEditable(false);
+    gate.hold(tab);
     gate.changed();
     queue.read(
         () -> readReload(guard.document(), approved),
@@ -363,7 +371,7 @@ final class EditorFileOperations {
       // The staged read never changed the baseline. The live buffer still owns the text.
       guard.document().setText(tab.buffer.liveText());
     }
-    tab.editor.area().setEditable(true);
+    gate.release(tab);
     display.refresh(tab);
     gate.changed();
     var result =

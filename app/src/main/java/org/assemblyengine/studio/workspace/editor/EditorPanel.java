@@ -903,6 +903,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   public void formatDocument() {
+    if (!canEdit(current())) return;
     var snapshot = language.begin();
     if (snapshot == null) return;
     snapshot.request(
@@ -1137,7 +1138,11 @@ public final class EditorPanel extends ToolWindow
   /// them. A newer revision stays in its tab above the exact saved version.
   public void saveReviewDraft(
       WorkspaceEdit edit, BooleanSupplier active, Consumer<ReviewDraft> done) {
-    if (gate.closed() || isBusy() || workspaceEditing.drawing() || designHistory.replaying()) {
+    if (gate.restoreReason() != null
+        || gate.closed()
+        || isBusy()
+        || workspaceEditing.drawing()
+        || designHistory.replaying()) {
       done.accept(
           ReviewDraft.refused(
               new WorkspaceEditApplier.Refused("Finish the current edit before starting Review.")));
@@ -1150,7 +1155,10 @@ public final class EditorPanel extends ToolWindow
     fileQueue.submit(
         () ->
             applier.saveDraft(
-                edit, () -> onEventThread(() -> !gate.closed() && active.getAsBoolean())),
+                edit,
+                () ->
+                    onEventThread(() ->
+                        gate.restoreReason() == null && !gate.closed() && active.getAsBoolean())),
         draft -> {
           if (gate.closed()) return;
           if (draft.refusal().isPresent()) {
@@ -1269,6 +1277,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   private @Nullable String historyBusyReason() {
+    if (gate.restoreReason() != null) return gate.restoreReason();
     if (openTabs.stream().anyMatch(tab -> tab.kit != null && tab.kit.pending()))
       return "Wait for the painted cells to reach the text.";
     return isBusy()
@@ -1585,8 +1594,11 @@ public final class EditorPanel extends ToolWindow
   /// Reserves this editor between the confirmation and publication of all restored buffers. Normal
   /// typing remains available. File commands, closing and formatting must wait.
   public boolean beginRestore(RestoreApproval approval) {
-    if (gate.closed() || isBusy() || writes().pending() || !approval.current(openTabs))
-      return false;
+    if (gate.restoreReason() != null
+        || gate.closed()
+        || isBusy()
+        || writes().pending()
+        || !approval.current(openTabs)) return false;
     gate.setBusy(true);
     gate.changed();
     return true;
@@ -1756,7 +1768,9 @@ public final class EditorPanel extends ToolWindow
   @Override
   public SolveAdmission solveAdmission() {
     if (gate.closed()) return SolveAdmission.CLOSED;
-    return isBusy() || operations.pending() ? SolveAdmission.BUSY : SolveAdmission.READY;
+    return gate.restoreReason() != null || isBusy() || operations.pending()
+        ? SolveAdmission.BUSY
+        : SolveAdmission.READY;
   }
 
   /// Accepts one solve, or every proposal of a review set together, as one transaction. Only an
@@ -1793,6 +1807,11 @@ public final class EditorPanel extends ToolWindow
   @Override
   public boolean fileOperationBlocked() {
     return gate.fileOperationBlocked();
+  }
+
+  /// The workspace publishes this before mounting files and whenever checkpoint readiness changes.
+  public void restoreReason(@Nullable String reason) {
+    gate.restoreReason(reason, openTabs);
   }
 
   public void setFileOperationBusy(boolean value) {
@@ -2186,7 +2205,7 @@ public final class EditorPanel extends ToolWindow
     Consumer<Runnable> delivery =
         request.needsAvailableEditor() ? diagnosticDelivery : openDelivery::post;
     fileOperations.open(
-        site.root(), pending.file(), delivery, result -> deliverLocation(attempt, pending, result));
+        site, pending.file(), delivery, result -> deliverLocation(attempt, pending, result));
   }
 
   @Nullable Tab openTab(Path file) {
@@ -2516,10 +2535,12 @@ public final class EditorPanel extends ToolWindow
     if (!taken) tab.editor.served(false);
     var locked = loaded.readOnlyReason();
     if (locked != null) tab.lockReadOnly(locked);
+    gate.release(tab);
     if (file.toString().endsWith(".aekit") && !site.isDemo()) offerGrid(tab);
     tab.editor.area().setLineWrap(softWrap);
     designHistory.attach(tab.editor);
-    tab.editor.deferHistory((redo, step) -> tab.kit != null && tab.kit.history(redo, step));
+    tab.editor.deferHistory((redo, step) ->
+        gate.restoreReason() != null || tab.kit != null && tab.kit.history(redo, step));
     tab.editor.onTypingRecorded(() -> {
       if (tab.editor.isDesignFile()) StudioDiagnostics.interaction(Interaction.DESIGN_TYPING);
       designHistory.invalidateRedo(List.of(tab.editor.file()));
@@ -2542,6 +2563,7 @@ public final class EditorPanel extends ToolWindow
   /// design file, so a kit's tab is a document in all that follows.
   private boolean engineTakes(Path file) {
     var inside = insideSite(file);
+    if (site.world().isPresent()) return site.documentFiles().contains(inside);
     if (DesignFiles.isKit(site.root(), inside)) return true;
     return file.toString().endsWith(".ae")
         && (site.designFiles().contains(file) || !site.editorFiles().contains(file))
@@ -2978,14 +3000,15 @@ public final class EditorPanel extends ToolWindow
 
   /// Why the selected file takes no edits, or null when it does or no file is open.
   public @Nullable String currentReadOnlyReason() {
-    return current() == null ? null : current().readOnlyReason();
+    if (current() == null) return null;
+    return gate.restoreReason() != null ? gate.restoreReason() : current().readOnlyReason();
   }
 
   /// Whether the builder can look through this tab's text: a read-only file is searched too.
   private boolean canRead(@Nullable Tab tab) {
     if (canEdit(tab)) return true;
     return tab != null
-        && tab.readOnlyReason() != null
+        && currentReadOnlyReason() != null
         && !gate.closed()
         && !comparison.comparing()
         && !gate.busy();
@@ -3264,6 +3287,7 @@ public final class EditorPanel extends ToolWindow
     private final StudioPanel crumbRow;
     // The tab's kit while a grid shows or has shown it, or null.
     @Nullable KitDocument kit;
+    boolean held;
     private boolean saving;
     private boolean unreadable;
 

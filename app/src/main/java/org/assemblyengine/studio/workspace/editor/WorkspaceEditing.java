@@ -124,7 +124,7 @@ final class WorkspaceEditing {
 
     /// Makes a tab this drawing changed read-only until the last owner releases.
     void hold(Tab tab) {
-      if (held.add(tab)) tab.editor.area().setEditable(false);
+      if (held.add(tab)) gate.hold(tab);
     }
   }
 
@@ -141,7 +141,10 @@ final class WorkspaceEditing {
   /// Takes typing away from every open tab while a format or file operation holds them, or gives it
   /// back. A tab a drawing in progress holds stays read-only until the drawing releases it.
   void tabsEditable(boolean enabled) {
-    for (var tab : files.all()) tab.editor.area().setEditable(enabled && !holds(tab));
+    for (var tab : files.all()) {
+      tab.held = !enabled || holds(tab);
+      gate.refresh(tab, enabled);
+    }
   }
 
   /// The drawing being delivered, with one more owner who must release it, or null outside its
@@ -324,6 +327,11 @@ final class WorkspaceEditing {
       boolean printed,
       WorkspaceEditApplier applier,
       boolean publishDiskEffects) {
+    var waiting = gate.restoreReason();
+    if (waiting != null) {
+      done.accept(new WorkspaceEditApplier.Refused(waiting));
+      return;
+    }
     if (gate.closed() || gate.busy() || drawing != group) {
       done.accept(new WorkspaceEditApplier.Refused(BUSY));
       return;
@@ -331,7 +339,9 @@ final class WorkspaceEditing {
     queue.submit(deliver -> {
       WorkspaceEditApplier.Outcome outcome;
       try {
-        outcome = printed ? applier.applyPrinted(edit) : applier.apply(edit);
+        var blocked = gate.restoreReason();
+        if (blocked != null) outcome = new WorkspaceEditApplier.Refused(blocked);
+        else outcome = printed ? applier.applyPrinted(edit) : applier.apply(edit);
       } catch (RuntimeException e) {
         outcome =
             new WorkspaceEditApplier.Refused(
