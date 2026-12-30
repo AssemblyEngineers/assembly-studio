@@ -89,11 +89,17 @@ public final class LocalScene implements AutoCloseable {
   public record Gate(
       Kind kind, String title, String text, @Nullable String snapshot, Optional<Path> archive) {
     public static @Nullable Gate engine(LanguageServer lsp, boolean trusted) {
+      return engine(lsp, trusted, false);
+    }
+
+    private static @Nullable Gate engine(LanguageServer lsp, boolean trusted, boolean world) {
       if (!trusted) {
         return new Gate(
             Kind.UNTRUSTED,
-            "Site not trusted",
-            "Trust this site before starting its engine.",
+            world ? "World not trusted" : "Site not trusted",
+            world
+                ? "Trust this world before starting its engine."
+                : "Trust this site before starting its engine.",
             null,
             Optional.empty());
       }
@@ -104,10 +110,16 @@ public final class LocalScene implements AutoCloseable {
         // a restart can't help there is no button, and the editor's banner gives the reason.
         var next =
             !stopped
-                ? "Choose an engine to draw this site."
+                ? world
+                    ? "Choose an engine to draw this assembly."
+                    : "Choose an engine to draw this site."
                 : lsp.restartCanHelp()
-                    ? "Restart the engine to draw this site."
-                    : "The engine didn’t start, so this site can’t be drawn.";
+                    ? world
+                        ? "Restart the engine to draw this assembly."
+                        : "Restart the engine to draw this site."
+                    : world
+                        ? "The engine didn’t start, so this assembly can’t be drawn."
+                        : "The engine didn’t start, so this site can’t be drawn.";
         return new Gate(
             Kind.NO_SERVICE,
             stopped ? "Engine stopped" : "No engine chosen",
@@ -119,12 +131,15 @@ public final class LocalScene implements AutoCloseable {
     }
 
     static Gate of(LanguageServer lsp, Optional<Path> archive) {
-      return of(lsp, lsp.context(), archive);
+      return of(lsp, lsp.context(), archive, false);
     }
 
     private static Gate of(
-        LanguageServer lsp, Optional<LanguageContext> context, Optional<Path> archive) {
-      var engine = engine(lsp, true);
+        LanguageServer lsp,
+        Optional<LanguageContext> context,
+        Optional<Path> archive,
+        boolean world) {
+      var engine = engine(lsp, true, world);
       if (engine != null) return engine;
       var state = lsp.state();
       var snapshot = context.map(LanguageContext::snapshot).map(LanguageContext.Input::selector);
@@ -135,7 +150,9 @@ public final class LocalScene implements AutoCloseable {
         return new Gate(
             Kind.NO_SNAPSHOT,
             "No world snapshot yet",
-            "Fetch a world snapshot to draw the terrain for this site.",
+            world
+                ? "Fetch a world snapshot to draw the terrain for this assembly."
+                : "Fetch a world snapshot to draw the terrain for this site.",
             null,
             Optional.empty());
       }
@@ -575,12 +592,15 @@ public final class LocalScene implements AutoCloseable {
             retryPreview));
   }
 
-  private static String loadFailureMessage(@Nullable Active from, OpeningStage stage) {
+  private String loadFailureMessage(@Nullable Active from, OpeningStage stage) {
     boolean world = from != null && hasQuads(from.streamer.meshes());
     boolean design = from != null && from.streamer.designCells() != DesignCells.NONE;
     return switch (stage) {
       case ARCHIVE -> "Studio couldn’t read the asset settings for the preview.";
-      case EXTENT -> "Studio couldn’t prepare the site preview.";
+      case EXTENT ->
+          scope.world() == null
+              ? "Studio couldn’t prepare the site preview."
+              : "Studio couldn’t prepare the assembly preview.";
       case DESIGN -> designFailureMessage(world);
       case WORLD ->
           world
@@ -804,14 +824,23 @@ public final class LocalScene implements AutoCloseable {
 
   public @Nullable String layerUnavailable(SceneTile.Layer layer) {
     if (hasScene()) return null;
-    if (closed) return "The site preview is closed.";
+    if (closed)
+      return scope.world() == null
+          ? "The site preview is closed."
+          : "The assembly preview is closed.";
     var gate = setupGate(lsp.context());
     return switch (gate.kind()) {
       case UNTRUSTED, NO_SERVICE -> gate.text();
       case STARTING -> "Waiting for the engine to start.";
       case NO_SNAPSHOT -> missingSnapshotReason(layer);
       case READY ->
-          abandoned ? "Retry loading the site preview." : "The site preview is getting ready.";
+          abandoned
+              ? (scope.world() == null
+                  ? "Retry loading the site preview."
+                  : "Retry loading the assembly preview.")
+              : (scope.world() == null
+                  ? "The site preview is getting ready."
+                  : "The assembly preview is getting ready.");
     };
   }
 
@@ -895,8 +924,8 @@ public final class LocalScene implements AutoCloseable {
   private Gate setupGate(Optional<LanguageContext> context) {
     // A site that isn't trusted always has a gate that says so.
     return trusted.getAsBoolean()
-        ? Gate.of(lsp, context, Optional.empty())
-        : Objects.requireNonNull(Gate.engine(lsp, false));
+        ? Gate.of(lsp, context, Optional.empty(), scope.world() != null)
+        : Objects.requireNonNull(Gate.engine(lsp, false, scope.world() != null));
   }
 
   /// Brings the streamer in line with the service, the snapshot and the archive. Cheap when nothing
@@ -931,7 +960,12 @@ public final class LocalScene implements AutoCloseable {
     if (gate.kind() == Kind.UNTRUSTED) {
       pane.updating(false);
       end();
-      pane.showEmpty(gate.title(), gate.text(), "Trust this site…", "language.trust", trustSite);
+      pane.showEmpty(
+          gate.title(),
+          gate.text(),
+          scope.world() == null ? "Trust this site…" : "Trust this world…",
+          "language.trust",
+          trustSite);
       return;
     }
     if (pending) pane.updating(true);
@@ -1104,7 +1138,10 @@ public final class LocalScene implements AutoCloseable {
     capture.ifPresent(c -> from.streamer.worldArea(c.minX(), c.minZ(), c.maxX(), c.maxZ()));
     if (targetExtent(from).isEmpty() && !pane.cameraMoved()) {
       endLoading(
-          "No area was available for world snapshot " + from.snapshot + " or the site.", true);
+          "No area was available for world snapshot "
+              + from.snapshot
+              + (scope.world() == null ? " or the site." : " or the world."),
+          true);
       return;
     }
     driveView();

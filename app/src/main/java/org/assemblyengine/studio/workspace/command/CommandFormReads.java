@@ -61,7 +61,7 @@ public final class CommandFormReads implements AutoCloseable {
         (failure, retry) ->
             problems.report(
                 "stored-files",
-                "Read saved site files",
+                site.world().isPresent() ? "Read saved world files" : "Read saved site files",
                 "Studio couldn’t read saved files for " + site.name() + ".",
                 failure,
                 retry));

@@ -83,27 +83,31 @@ final class SceneDesign {
   /// Shows or hides the world or the design, and says which are hidden.
   void toggle(Layer layer) {
     streamer.setVisible(layer, !streamer.isVisible(layer));
+    boolean world = actions != null && actions.worldWorkspace();
     if (!streamer.isVisible(Layer.WORLD) && !streamer.isVisible(Layer.DESIGN))
       pane.showEmpty(
           "No layers shown",
-          "Show the world to see the site.",
+          world ? "Show the world to see the assembly." : "Show the world to see the site.",
           "Show world",
           "scene.toggle-world",
           () -> showWorld.run());
     else if (!streamer.isVisible(Layer.WORLD) && streamer.designMeshes().isEmpty())
       pane.showEmpty(
           "No cells to show",
-          "Show the world to see the site.",
+          world ? "Show the world to see the assembly." : "Show the world to see the site.",
           "Show world",
           "scene.toggle-world",
           () -> showWorld.run());
     else if (streamer.worldProgress().loading())
-      pane.showEmpty("Loading the site", "Loading the saved world snapshot.");
+      pane.showEmpty(
+          world ? "Loading the assembly" : "Loading the site", "Loading the saved world snapshot.");
     else
       // The layers are shown and none of their cells is in view, so the camera has left them.
       pane.showEmpty(
           "No cells in view",
-          "Reset the camera to return to the site.",
+          world
+              ? "Reset the camera to return to the assembly."
+              : "Reset the camera to return to the site.",
           Actions.get("camera.reset").name(),
           "camera.reset",
           () -> {

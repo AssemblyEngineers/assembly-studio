@@ -284,7 +284,7 @@ public final class LocalCommandRuns {
         case "worldSettlement" -> "Settle world";
         case "receiptNote" -> ReceiptNotePanel.TITLE;
         case "formatCheck" -> "Check formatting";
-        case "formatRewrite" -> "Format site";
+        case "formatRewrite" -> scope.world() == null ? "Format site" : "Format assembly";
         default -> "Run command";
       };
     }

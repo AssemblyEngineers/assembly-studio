@@ -295,7 +295,9 @@ final class MutationInputs {
     if (text.isBlank()) {
       return !apply
           ? missingReceipts() ? NO_RECEIPT : "Choose an applied change."
-          : noPlans() ? CommandDefaults.NO_PLAN : "Choose a saved plan.";
+          : noPlans()
+              ? CommandDefaults.noPlanMessage(Objects.requireNonNull(defaults).scope())
+              : "Choose a saved plan.";
     }
     if (text.matches(apply ? "p-[0-9a-f]{16}" : "r-[0-9]{12}")) return null;
     return apply ? "Enter a full plan ID." : "Enter the full ID of an applied change.";

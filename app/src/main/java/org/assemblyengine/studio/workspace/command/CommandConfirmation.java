@@ -25,7 +25,7 @@ public final class CommandConfirmation {
                 .replace("checkEvidence", "Check applied change ")
                 .replace("receiptNote", ReceiptNotePanel.TITLE + " ")
                 .replace("formatCheck", "Check formatting ")
-                .replace("formatRewrite", "Format site ")
+                .replace("formatRewrite", "Format files ")
                 .replace("mutation", "")
                 .replace("Arguments", "Full arguments and environment")
                 .replace("Preview", "Command")

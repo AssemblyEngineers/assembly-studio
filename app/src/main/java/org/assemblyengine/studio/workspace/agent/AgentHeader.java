@@ -308,6 +308,7 @@ final class AgentHeader extends StudioPanel {
 
   private final ConnectionDot dot = new ConnectionDot();
   private final JLabel site = Ui.title("");
+  private boolean world;
   private final JLabel agent = Ui.small("", "text-secondary");
   private final JTextArea line = AgentPanel.note("", "text-secondary");
   private final AgentText lineText;
@@ -393,9 +394,24 @@ final class AgentHeader extends StudioPanel {
     getAccessibleContext().setAccessibleName("Agent connection");
   }
 
+  void showWorld(String world, String assembly) {
+    this.world = true;
+    var name = world + " · " + assembly;
+    site.setText(name);
+    site.setToolTipText(name);
+  }
+
+  String explanation(Connection connection) {
+    var text = connection.explanation(siteName());
+    return world ? text.replace("files in this site", "files in this world") : text;
+  }
+
   /// Says what a running turn does to the site.
   void showAbout() {
-    Messages.inform(this, "About agent turns", TURN_NOTE);
+    Messages.inform(
+        this,
+        "About agent turns",
+        world ? TURN_NOTE.replace("in this site", "in this world") : TURN_NOTE);
   }
 
   /// Shows the whole text Studio sends with every message. The dock shows only a chip for each
@@ -405,14 +421,21 @@ final class AgentHeader extends StudioPanel {
     area.setFont(StudioTheme.font("code-small"));
     area.setName("agentSentFull");
     area.setFocusable(true);
-    area.getAccessibleContext().setAccessibleName("Site details sent with every message");
+    area.getAccessibleContext()
+        .setAccessibleName(
+            world
+                ? "World and assembly details sent with every message"
+                : "Site details sent with every message");
     var scroll = new JScrollPane(area);
     scroll.setBorder(null);
     scroll.setOpaque(false);
     scroll.getViewport().setOpaque(false);
     new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
         .heading("What Studio sends")
-        .intro("Every message carries these site details, after the words you write.")
+        .intro(
+            world
+                ? "Every message carries these world and assembly details, after the words you write."
+                : "Every message carries these site details, after the words you write.")
         .fill(scroll, 12)
         .closeLabel("Close")
         .showModal(this, "What Studio sends");

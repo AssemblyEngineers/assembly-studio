@@ -307,7 +307,7 @@ public final class ProposalController
             !site.isDemo() && preferences != null,
             reviewSite::openEngine);
     this.history = new ProposalHistory(editor, lsp, reviewSession, addresses, new HistoryView());
-    this.pane = new ReviewPane(links.actions(), new PaneHost());
+    this.pane = new ReviewPane(links.actions(), new PaneHost(), site.world().isPresent());
     this.steps =
         new ReviewSteps(
             status,

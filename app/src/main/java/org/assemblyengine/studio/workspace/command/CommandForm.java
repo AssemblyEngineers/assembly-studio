@@ -119,6 +119,12 @@ public enum CommandForm {
       return new Selection(available, PLAN_MISSING);
     if (target == null) return new Selection(available, null);
     if (!target.scope().sameScope(available.scope())) {
+      if (available.scope().world() != null)
+        return new Selection(
+            available,
+            readsPlanTarget()
+                ? "This plan belongs to another world or assembly."
+                : "This applied change belongs to another world or assembly.");
       var reason =
           readsPlanTarget()
               ? "This plan belongs to another site."

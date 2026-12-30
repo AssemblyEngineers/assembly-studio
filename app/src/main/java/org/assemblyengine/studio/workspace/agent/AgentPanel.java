@@ -248,6 +248,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
         AgentClient::start,
         proposals);
     this.world = world;
+    if (world != null) header.showWorld(world.world(), world.assembly());
     engine(engine);
     // Without preferences Studio can't say where the servers files are, so no session starts.
     secrets(() -> AgentPolicy.secrets(Objects.requireNonNull(preferences)));
@@ -624,7 +625,10 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     feedback.setName("agentCommandFeedback");
     var scaffold =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
-            .heading("Choose the agent command for this site.")
+            .heading(
+                world == null
+                    ? "Choose the agent command for this site."
+                    : "Choose the agent command for this world.")
             .intro("Use a local command that supports Agent Client Protocol (ACP).")
             .body(form)
             .initialFocus(command)
@@ -793,7 +797,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   }
 
   public @Nullable String unavailableReason(String id) {
-    if (disposed) return "This site is closed.";
+    if (disposed) return world == null ? "This site is closed." : "This world is closed.";
     // These two only show words, so a recorded session has them too.
     if (id.equals("agent.about-turns") || id.equals("agent.show-sent")) return null;
     // Copying only reads the transcript, so a recorded session has these too.
@@ -1105,9 +1109,13 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     settingsNoted = true;
     var names = files.stream().map(file -> site.relativize(file).toString()).toList();
     var says =
-        "This site has Claude permission rules in "
+        (world == null
+                ? "This site has Claude permission rules in "
+                : "This world has Claude permission rules in ")
             + String.join(" and ", names)
-            + ". Studio doesn’t use them: the agent follows Studio’s rules for this site."
+            + (world == null
+                ? ". Studio doesn’t use them: the agent follows Studio’s rules for this site."
+                : ". Studio doesn’t use them. The agent follows Studio’s rules for this world.")
             + (files.size() == 1
                 ? " Studio leaves the file as it is."
                 : " Studio leaves the files as they are.");
@@ -1662,7 +1670,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
             ? "Tell the agent what to do instead…"
             : turns.running()
                 ? "Write the next message. Send waits for this turn to finish."
-                : "Ask about this site…");
+                : world == null ? "Ask about this site…" : "Ask about this assembly…");
   }
 
   /// The whole text of the site details a message carries, for the agent options menu.
@@ -1816,9 +1824,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     // Once connected the empty state is not just hidden: its words are cleared too, so a screen
     // reader never reads "Agent found" beside a live session.
     var connection = connection();
-    var siteName = header.siteName();
     emptyTitle.setText(empty ? connection.headline() : "");
-    emptyMessage.setText(empty ? connection.explanation(siteName) : "");
+    emptyMessage.setText(empty ? header.explanation(connection) : "");
     refreshEmptyStateActions(empty);
   }
 

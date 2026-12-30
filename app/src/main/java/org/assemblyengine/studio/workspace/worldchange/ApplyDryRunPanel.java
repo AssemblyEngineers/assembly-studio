@@ -96,7 +96,8 @@ public final class ApplyDryRunPanel extends LocalCommandPanel {
   @Override
   protected @Nullable String inputProblem() {
     if (plan == null || !plan.getText().isBlank()) return null;
-    return noPlans ? CommandDefaults.NO_PLAN : "Choose a saved plan.";
+    if (!noPlans) return "Choose a saved plan.";
+    return CommandDefaults.noPlanMessage(scope());
   }
 
   @Override

@@ -168,6 +168,7 @@ final class ReviewPane extends ToolWindow {
   private static final KeyStroke ESCAPE = KeyStroke.getKeyStroke("ESCAPE");
 
   private final ActionContext context;
+  private final boolean world;
   private final Host host;
   private final CardLayout cards = new CardLayout();
   private final JPanel content = new StudioPanel(cards);
@@ -327,8 +328,13 @@ final class ReviewPane extends ToolWindow {
   }
 
   ReviewPane(ActionContext context, Host host) {
+    this(context, host, false);
+  }
+
+  ReviewPane(ActionContext context, Host host, boolean world) {
     super("review", "Review", "proposal");
     this.context = context;
+    this.world = world;
     this.host = host;
     proposalFiles = new ProposalFiles(context);
     proposalFiles.addressSelected = change -> host.addressSelected(change);
@@ -715,7 +721,11 @@ final class ReviewPane extends ToolWindow {
   void showNone(boolean checkpoint) {
     emptyTitle.setText(checkpoint ? "Checkpoint saved" : "Nothing to review");
     emptyMessage.setText(
-        checkpoint ? "Compare the site’s saved files with this checkpoint." : NO_REVIEW);
+        checkpoint
+            ? (world
+                ? "Compare the world’s saved files with this checkpoint."
+                : "Compare the site’s saved files with this checkpoint.")
+            : NO_REVIEW);
     emptyMessage.getAccessibleContext().setAccessibleName(emptyMessage.getText());
     emptyNextAction = checkpoint ? ProposalController.REVIEW : ProposalController.SAVE_CHECKPOINT;
     emptyNext.setText(checkpoint ? "Review changes" : "Save checkpoint");
@@ -769,7 +779,10 @@ final class ReviewPane extends ToolWindow {
     if (preview != null) {
       // A survey proposes what was not there, so there is no earlier solve to set it beside.
       boolean survey = offer.design() == null;
-      previewBefore.setText(survey ? "Before: the site now" : "Before: last accepted solve");
+      previewBefore.setText(
+          survey
+              ? (world ? "Before: the assembly now" : "Before: the site now")
+              : "Before: last accepted solve");
       previewProposed.setText(survey ? "Proposed: this survey" : "Proposed: this solve");
       previewChoice.setVisible(true);
       String result = preview.summary();
@@ -909,7 +922,12 @@ final class ReviewPane extends ToolWindow {
     acceptStore.setActionCommand(action);
     acceptStore.putClientProperty("studio.actionId", action);
     boolean cancel = action.equals(ProposalController.CANCEL_ACCEPT);
-    solveDecisionNotice.setText(cancel ? EditorPanel.SOLVE_ADMISSION_WAIT : SOLVE_SAFETY);
+    solveDecisionNotice.setText(
+        cancel
+            ? EditorPanel.SOLVE_ADMISSION_WAIT
+            : world
+                ? "Accept saves files in this assembly. It does not change the server."
+                : SOLVE_SAFETY);
     if (cancel) {
       getInputMap(WHEN_FOCUSED).put(ESCAPE, action);
       getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(ESCAPE, action);

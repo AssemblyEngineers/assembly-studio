@@ -30,7 +30,7 @@ public final class FormatRewritePanel extends LocalCommandPanel {
       WorkspaceEngine engines) {
     return showDialog(
         parent,
-        "Format site",
+        "Format files",
         withEngine(withOwner(new FormatRewritePanel(site, session, () -> {}), owner), engines));
   }
 
@@ -62,9 +62,9 @@ public final class FormatRewritePanel extends LocalCommandPanel {
         closeDialog,
         120_000,
         "formatRewrite",
-        "Format all saved design and kit files in this site.",
+        "Format all saved design and kit files.",
         "Rewrite formatting in all saved design and kit files, including files not open here. Save or discard open edits and stop other writers first; cancellation or failure can leave partial changes.",
-        "Format site",
+        "Format files",
         "Cancel");
     this.session = Objects.requireNonNull(session);
   }
@@ -140,7 +140,7 @@ public final class FormatRewritePanel extends LocalCommandPanel {
   private static PreparationProblem cleanupFailed(PreparationProblem problem, Throwable failure) {
     return new PreparationProblem(
         problem.message()
-            + " Studio couldn’t update open editors. Check the files and reopen the site before"
+            + " Studio couldn’t update open editors. Check the files and reopen the folder before"
             + " running another command.",
         problem.detail() == null ? failure.toString() : problem.detail() + "\n" + failure);
   }

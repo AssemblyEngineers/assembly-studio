@@ -254,7 +254,7 @@ public record CommandDefaults(
         ServerChoices.initial(site, preferences, state),
         new Regions(region, state.regions()),
         LocalFiles.read(scope, preferences, readArchive),
-        labels(catalog.entries(), stored, receipts),
+        labels(catalog.entries(), stored, receipts, scope),
         scope);
   }
 
@@ -378,14 +378,14 @@ public record CommandDefaults(
   }
 
   private static Map<String, String> labels(
-      Path entries, StoredInputs stored, List<String> receipts) {
+      Path entries, StoredInputs stored, List<String> receipts, SiteScope scope) {
     var labels = new LinkedHashMap<String, String>();
     for (var snapshot : stored.snapshots())
       labels.putIfAbsent(
           snapshot.digest(),
           ArtifactDate.fileTime(snapshot.modified())
               + " · "
-              + (snapshot.kind().equals("manifest") ? "Whole site" : "Tile")
+              + (snapshot.kind().equals("manifest") ? scope.wholeSnapshotLabel() : "Tile")
               + " · "
               + shortId(snapshot.digest()));
     for (var registry : stored.registries())
@@ -440,6 +440,12 @@ public record CommandDefaults(
   }
 
   /// Said once by a form that needs a plan when the site has none, beside its Create plan… button.
+  public static String noPlanMessage(SiteScope scope) {
+    return scope.world() == null
+        ? NO_PLAN
+        : "This assembly has no plan yet. Choose Create plan… to make one.";
+  }
+
   public static final String NO_PLAN =
       "This site has no plan yet. Choose Create plan… to make one.";
 
