@@ -43,6 +43,43 @@ class GuardedReviewTest {
   }
 
   @Test
+  void qualifiedStopSubjectsSurviveServeAndCheckSolve() throws Exception {
+    var raw = StubChannel.recorded("job.jsonl", "ae/job/result", Map.of("job", JOB));
+    for (var name : List.of("front", "bay.front")) {
+      var guarded = guard(raw, 1);
+      var subject = Map.of("element", name, "member", "pads", "row", 0L, "field", "level");
+      var box = Map.of("min", List.of(0L, 0L, 0L), "max", List.of(1L, 1L, 1L));
+      var stop = Map.of("reason", "No room", "box", box, "subject", subject);
+      guarded.put("report", Map.of("summary", "Reviewed", "stops", List.of(stop)));
+      var result =
+          new JobClient(StubChannel.answering(guarded)).result(JOB).get(5, TimeUnit.SECONDS);
+      assertEquals(name, result.report().stops().getFirst().subject().orElseThrow().element());
+      var request = GuardedReview.request(List.of(result), Map.of());
+      assertEquals(List.of(guarded), Json.object(Json.parse(request)).get("offers"));
+    }
+  }
+
+  @Test
+  void onlyTheElementInAStopSubjectCanHaveOneQualifier() {
+    for (var file : List.of("serve-job", "check-solve", "solve-events")) {
+      var schema = ContractSchema.named("guarded/" + file);
+      var subject =
+          new LinkedHashMap<String, Object>(
+              Map.of("element", "bay.front", "member", "pads", "row", 0L, "field", "level"));
+      schema.validate(subject, "stopSubject");
+      for (var field : List.of("member", "field")) {
+        var original = subject.put(field, "bay.front");
+        assertThrows(IllegalArgumentException.class, () -> schema.validate(subject, "stopSubject"));
+        subject.put(field, original);
+      }
+      for (var invalid : List.of("hall.bay.front", "bay.", ".front", "bay.1front")) {
+        subject.put("element", invalid);
+        assertThrows(IllegalArgumentException.class, () -> schema.validate(subject, "stopSubject"));
+      }
+    }
+  }
+
+  @Test
   void aServedWorldTableSurvivesTheCheckSolveRequest() throws Exception {
     var raw = StubChannel.recorded("job.jsonl", "ae/job/result", Map.of("job", JOB));
     var world =
@@ -106,6 +143,16 @@ class GuardedReviewTest {
     ending.put("deferred", deferred);
     lines.add(Json.encode(ending));
     return StaleSolveEvents.parse(String.join("\n", lines) + "\n", 0);
+  }
+
+  @Test
+  void aReviewRetainsQualifiedPendingAndDeferredElements() throws IOException {
+    var waiting = List.of(Map.of("element", "bay.front", "blockedBy", "bay.trunk"));
+    var set =
+        assertInstanceOf(
+            StaleSolveEvents.ReviewSet.class,
+            withWaiting(chain(), List.of("bay.front", "bay.trunk"), waiting, true));
+    assertEquals(List.of(new StaleSolveEvents.Deferred("bay.front", "bay.trunk")), set.deferred());
   }
 
   @Test

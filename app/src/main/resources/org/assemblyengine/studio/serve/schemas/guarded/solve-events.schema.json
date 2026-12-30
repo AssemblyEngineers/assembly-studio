@@ -36,14 +36,14 @@
           "items": {
             "type": "object", "additionalProperties": false, "required": ["element", "blockedBy"],
             "properties": {
-              "element": {"$ref": "#/$defs/designName"},
-              "blockedBy": {"$ref": "#/$defs/designName"}
+              "element": {"$ref": "#/$defs/elementName"},
+              "blockedBy": {"$ref": "#/$defs/elementName"}
             }
           }
         },
         "pending": {
           "description": "The elements that need a solve once the review set is accepted, in code point order. Absent when there are none.",
-          "type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/designName"}}}
+          "type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/elementName"}}}
     },
     "started": {
       "type": "object", "additionalProperties": false,
@@ -214,12 +214,13 @@
       "type": "object", "additionalProperties": false, "required": ["element", "member"],
       "dependentRequired": {"field": ["row"]},
       "properties": {
-        "element": {"$ref": "#/$defs/designName"},
+        "element": {"$ref": "#/$defs/elementName"},
         "member": {"$ref": "#/$defs/designName"},
         "row": {"type": "integer", "minimum": 0, "maximum": 2147483647},
         "field": {"$ref": "#/$defs/designName"}
       }
     },
+    "elementName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?(?![\\s\\S])"},
     "designName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
     "stop": {
       "type": "object", "additionalProperties": false, "required": ["box", "reason"],

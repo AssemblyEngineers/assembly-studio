@@ -14,12 +14,13 @@
       "type": "object", "additionalProperties": false, "required": ["element", "member"],
       "dependentRequired": {"field": ["row"]},
       "properties": {
-        "element": {"$ref": "#/$defs/designName"},
+        "element": {"$ref": "#/$defs/elementName"},
         "member": {"$ref": "#/$defs/designName"},
         "row": {"type": "integer", "minimum": 0, "maximum": 2147483647},
         "field": {"$ref": "#/$defs/designName"}
       }
     },
+    "elementName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?(?![\\s\\S])"},
     "designName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
     "solvedFile": {
       "type": "object", "additionalProperties": false,
