@@ -751,6 +751,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             site.root(),
             site.isDemo(),
+            worldWorkspace(),
             localCommandRuns,
             formatSession,
             engines,

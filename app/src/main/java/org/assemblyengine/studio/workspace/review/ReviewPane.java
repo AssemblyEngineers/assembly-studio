@@ -926,7 +926,7 @@ final class ReviewPane extends ToolWindow {
         cancel
             ? EditorPanel.SOLVE_ADMISSION_WAIT
             : world
-                ? "Accept saves files in this assembly. It does not change the server."
+                ? "Accept saves local files in this world and its assembly. It does not change the server."
                 : SOLVE_SAFETY);
     if (cancel) {
       getInputMap(WHEN_FOCUSED).put(ESCAPE, action);

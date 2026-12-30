@@ -54,7 +54,7 @@ public record StoredInputs(
       return ArtifactDate.fileTime(modified)
           + " · "
           + (kind.equals("manifest")
-              ? "Whole site"
+              ? "Full fetch"
               : kind.equals("snapshot") ? "Tile" : "Block list")
           + " · "
           + digest.substring(0, 12);

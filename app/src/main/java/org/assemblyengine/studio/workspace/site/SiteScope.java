@@ -53,8 +53,9 @@ public record SiteScope(Path root, WorldInspection.@Nullable World inspection) {
         .resolve(inspection.assembly().name());
   }
 
+  /// A manifest lists every tile in one fetch, which may cover a custom region.
   public String wholeSnapshotLabel() {
-    return inspection == null ? "Whole site" : "Whole world";
+    return inspection == null ? "Whole site" : "Full fetch";
   }
 
   public String store() {

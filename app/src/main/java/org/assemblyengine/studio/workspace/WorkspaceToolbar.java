@@ -432,7 +432,7 @@ final class WorkspaceToolbar extends StudioPanel {
               ArtifactDate.fileTime(file.modified())
                   + " · "
                   + (file.kind().equals("manifest")
-                      ? (context.worldWorkspace() ? "Whole world" : "Whole site")
+                      ? (context.worldWorkspace() ? "Full fetch" : "Whole site")
                       : "Tile")
                   + " · "
                   + snapshotId(file.digest(), ids),

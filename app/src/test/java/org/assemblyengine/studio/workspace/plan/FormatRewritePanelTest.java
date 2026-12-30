@@ -31,6 +31,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -70,6 +71,39 @@ class FormatRewritePanelTest {
       Thread.sleep(10);
     }
     fail("Timed out waiting for panel state");
+  }
+
+  @Test
+  void worldFormattingIsBlockedBeforeEitherLegacyDialogOpens() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = new SiteCommandOwnership();
+      var operations = new SessionOperations();
+      var session = new FormatSession(owner, operations);
+      var runs = new LocalCommandRuns(owner);
+      for (boolean world : List.of(false, true)) {
+        var bindings = new CommandBindings();
+        var format =
+            new FormatCommands(
+                new javax.swing.JPanel(),
+                temp,
+                false,
+                world,
+                runs,
+                session,
+                WorkspaceEngine.none(),
+                operations,
+                dialog -> fail("Unexpected dialog"));
+        format.bind(bindings);
+        for (var id : List.of("edit.check-format", "edit.format")) {
+          var reason = bindings.unavailableReason(id);
+          if (world) {
+            assertTrue(reason.contains("world"));
+            assertEquals(reason, bindings.dispatch(id, null, null));
+          } else assertEquals(null, reason);
+        }
+        format.close();
+      }
+    });
   }
 
   @Test

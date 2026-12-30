@@ -181,7 +181,9 @@ final class SnapshotChoice {
             ? "The selected world snapshot’s file is unavailable."
             : ArtifactDate.fileTime(file.modified())
                 + " · "
-                + (file.kind().equals("manifest") ? "Whole site" : "Tile"),
+                + (file.kind().equals("manifest")
+                    ? (actions.worldWorkspace() ? "Full fetch" : "Whole site")
+                    : "Tile"),
         selector,
         "engine.change-snapshot",
         Actions.get("engine.change-snapshot").name(),

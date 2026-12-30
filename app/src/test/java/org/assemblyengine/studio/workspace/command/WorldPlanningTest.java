@@ -94,7 +94,14 @@ class WorldPlanningTest {
     assertInstanceOf(
         PlanEvents.Invalid.class,
         PlanEvents.parse(START + END.replace(".ae-world", ".ae"), 0, "abc", "def", scope.world()));
+    var manifest =
+        Files.createDirectories(root.resolve(".ae-world/manifests")).resolve(HASH + ".json");
+    Files.writeString(manifest, "{}");
     var defaults = CommandDefaults.load(scope, null, null, null, Set.of(CommandForm.PLAN), false);
+    assertTrue(defaults.labels().get(HASH).contains("Full fetch"));
+    assertEquals(
+        new org.assemblyengine.studio.settings.SiteState.Region("minecraft:overworld", 0, 0, 1, 1),
+        defaults.regions().current());
     assertNotNull(
         CommandForm.PLAN.readTarget(new CommandTarget(root, ID, null), defaults).refusal());
     assertNotNull(CommandForm.APPLY.readTarget(null, defaults).refusal());

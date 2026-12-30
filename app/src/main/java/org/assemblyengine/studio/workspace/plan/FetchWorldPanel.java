@@ -176,7 +176,9 @@ final class FetchWorldPanel extends LocalCommandPanel {
     var last = remembered != null && remembered.region() != null ? remembered.region() : null;
     if (last != null) regions.put(LAST, last);
     if (defaults.regions().current() != null && !defaults.regions().current().equals(last))
-      regions.put(scope().world() == null ? SITE : "World bounds", defaults.regions().current());
+      regions.put(
+          defaults.scope().world() == null ? SITE : "Assembly bounds",
+          defaults.regions().current());
     regions.putAll(defaults.regions().named());
     var current = regionChoice.getSelectedItem();
     var presets = new ArrayList<>(regions.keySet());

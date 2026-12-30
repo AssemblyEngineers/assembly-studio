@@ -433,7 +433,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
       var name = file.kind().equals("registry dump") ? "Block list" : "World snapshot";
       var label = name + " · " + ArtifactDate.fileTime(file.modified());
       if (file.kind().equals("manifest"))
-        label += scope.world() == null ? " (whole site)" : " (whole world)";
+        label += scope.world() == null ? " (whole site)" : " (full fetch)";
       chooser.addItem(
           new Choice(label, LanguageContext.Change.select(file.digest()), file.digest()));
     }

@@ -113,6 +113,12 @@ final class WorldWindowTest {
       assertEquals("World", first.actionName(Actions.get("view.site")));
       assertEquals("Format assembly…", first.paletteActionName(Actions.get("edit.format")));
       assertEquals(
+          "Studio can’t check formatting in a world yet.",
+          first.unavailableReason("edit.check-format"));
+      assertEquals(
+          "Studio can’t format an assembly in a world yet.",
+          first.unavailableReason("edit.format"));
+      assertEquals(
           "Save assembly settings",
           first.actionName(Actions.get("inspector.saveRequiredSiteSettings")));
     });

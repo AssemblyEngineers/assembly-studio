@@ -449,7 +449,7 @@ public record CommandDefaults(
   public static final String NO_PLAN =
       "This site has no plan yet. Choose Create plan… to make one.";
 
-  /// Only a literal site declaration supplies a region. An unreadable declaration stays unset.
+  /// Worlds use the selected assembly’s bounds. A legacy site needs a literal declaration.
   private static SiteState.@Nullable Region siteRegion(SiteScope scope) {
     var world = scope.inspection();
     if (world == null) return siteRegion(scope.root());

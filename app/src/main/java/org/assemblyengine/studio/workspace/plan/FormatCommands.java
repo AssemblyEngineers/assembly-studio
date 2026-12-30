@@ -19,6 +19,7 @@ public final class FormatCommands {
   private final Component parent;
   private final Path root;
   private final boolean demo;
+  private final boolean world;
   private final LocalCommandRuns runs;
   private final FormatSession session;
   private final WorkspaceEngine engines;
@@ -36,6 +37,7 @@ public final class FormatCommands {
       Component parent,
       Path root,
       boolean demo,
+      boolean world,
       LocalCommandRuns runs,
       FormatSession session,
       WorkspaceEngine engines,
@@ -44,6 +46,7 @@ public final class FormatCommands {
     this.parent = parent;
     this.root = root;
     this.demo = demo;
+    this.world = world;
     this.runs = runs;
     this.session = session;
     this.engines = engines;
@@ -55,14 +58,17 @@ public final class FormatCommands {
     commands.bind(
         "edit.check-format",
         this::check,
-        () ->
-            demo
-                ? "Formatting checks require a local site. Recorded demo files are not checked."
-                : null);
+        () -> {
+          if (world) return "Studio can’t check formatting in a world yet.";
+          return demo
+              ? "Formatting checks require a local site. Recorded demo files are not checked."
+              : null;
+        });
     commands.bind(
         "edit.format",
         this::rewrite,
         () -> {
+          if (world) return "Studio can’t format an assembly in a world yet.";
           if (demo)
             return "Formatting requires a local site. Recorded demo files are not rewritten.";
           return operations.formatLocked()

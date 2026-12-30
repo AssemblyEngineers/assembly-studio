@@ -83,7 +83,7 @@ class WorldOpeningTest {
       var opened = WorldOpening.WORLDS.read(path, preferences);
       assertEquals(root, opened.root());
       var scope = new SiteScope(opened);
-      assertEquals("Whole world", scope.wholeSnapshotLabel());
+      assertEquals("Full fetch", scope.wholeSnapshotLabel());
       assertTrustLabel(scope, "Trust this world");
       assertEquals(request().assembly(), opened.world().orElseThrow().assembly());
       assertEquals(List.of(Path.of("bay/door.ae"), Path.of("bay/world.ae")), opened.designFiles());

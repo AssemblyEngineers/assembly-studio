@@ -167,7 +167,9 @@ final class DocumentDialogs {
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.LOCAL_DESTRUCTIVE)
             .heading("Discard these drafts and close?")
             .intro(
-                "You can still use Redo to restore your edits. Closing this window discards them.")
+                world
+                    ? "You can still use Redo to restore your edits. Closing the world discards them."
+                    : "You can still use Redo to restore your edits. Closing the site discards them.")
             .body(details)
             .closeLabel(world ? "Keep world open" : "Keep site open");
     var discard = new boolean[1];

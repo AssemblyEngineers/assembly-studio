@@ -149,7 +149,7 @@ public final class SnapshotAge {
   /// What a snapshot file is, for telling apart two with the same time: the whole site or one tile
   /// of it, and the start of its name, as the snapshot chooser shows it.
   private static String which(StoredInputs.Stored file) {
-    return (file.kind().equals("manifest") ? "the whole site" : "a tile")
+    return (file.kind().equals("manifest") ? "the full fetch" : "a tile")
         + ", "
         + CommandDefaults.shortId(file.digest());
   }
