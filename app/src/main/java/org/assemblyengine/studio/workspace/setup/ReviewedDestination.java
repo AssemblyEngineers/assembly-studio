@@ -8,6 +8,7 @@ import org.assemblyengine.studio.contracts.ServerConfiguration.Identity;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
 import org.assemblyengine.studio.settings.SiteState.ServerFacts;
 import org.assemblyengine.studio.workspace.command.ServerFileLocation;
+import org.jspecify.annotations.Nullable;
 
 /// The selected server's connection and type, as shown for this wizard's reads. Engine requires the
 /// site to be listed, but the other site paths and other entries do not identify this server.
@@ -28,7 +29,7 @@ record ReviewedDestination(Path file, Identity identity) {
     return new ServerFacts(identity.sandbox(), identity.port());
   }
 
-  static Server named(ServerConfiguration configuration, String name) {
+  static @Nullable Server named(ServerConfiguration configuration, @Nullable String name) {
     return configuration.servers().stream()
         .filter(server -> server.name().equals(name))
         .findFirst()
@@ -76,7 +77,7 @@ record ReviewedDestination(Path file, Identity identity) {
   }
 
   /// A successful observation is required even if the file was temporarily unavailable.
-  Inspection.Problem problem(Path site) {
+  Inspection.@Nullable Problem problem(Path site) {
     return switch (inspect(file, name(), site)) {
       case Inspection.Found found -> equals(found.destination()) ? null : changed(name());
       case Inspection.Problem problem -> problem;

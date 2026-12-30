@@ -457,26 +457,26 @@ public record SiteState(
     public static final int FRAMING_GENERATION = 2;
 
     public View(
-        Camera camera,
-        Integer framingGeneration,
+        @Nullable Camera camera,
+        @Nullable Integer framingGeneration,
         String mode,
         boolean seeThrough,
-        Integer cutHeight,
-        Slice top,
-        Slice side,
-        Selection selection) {
+        @Nullable Integer cutHeight,
+        @Nullable Slice top,
+        @Nullable Slice side,
+        @Nullable Selection selection) {
       this(camera, framingGeneration, mode, seeThrough, cutHeight, top, side, selection, null);
     }
 
     public View(
-        Camera camera,
-        Integer framingGeneration,
+        @Nullable Camera camera,
+        @Nullable Integer framingGeneration,
         String mode,
         boolean seeThrough,
-        Integer cutHeight,
-        Slice top,
-        Slice side,
-        Selection selection,
+        @Nullable Integer cutHeight,
+        @Nullable Slice top,
+        @Nullable Slice side,
+        @Nullable Selection selection,
         @Nullable CutBox cutRegion) {
       this(
           camera,

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.setup;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import javax.swing.Box;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -23,6 +24,7 @@ import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.command.DetailSlot;
 import org.assemblyengine.studio.workspace.setup.Journey.ServerRead;
 import org.assemblyengine.studio.workspace.setup.ReviewedDestination.Inspection;
+import org.jspecify.annotations.Nullable;
 
 /// Ask the server which dimensions it has, with `ae info`, and choose one.
 ///
@@ -47,7 +49,7 @@ final class DimensionStep implements WizardStep {
   private final JPanel problemDetails = DetailSlot.create();
   private final DefaultListModel<ServerInfo.Dimension> dimensions = new DefaultListModel<>();
   private final JList<ServerInfo.Dimension> list = new JList<>(dimensions);
-  private ServerRead shown;
+  private @Nullable ServerRead shown;
 
   DimensionStep(Journey journey) {
     this.journey = journey;
@@ -115,12 +117,13 @@ final class DimensionStep implements WizardStep {
     refresh();
   }
 
-  private ServerRead review() {
+  private @Nullable ServerRead review() {
     var engine = journey.engine;
     var target = journey.destination;
     if (engine == null || target == null) return null;
-    var invocation =
-        ServerInfo.invocation(engine, journey.siteFolder, target.file(), target.name());
+    // A destination exists only for a made site.
+    var site = Objects.requireNonNull(journey.siteFolder);
+    var invocation = ServerInfo.invocation(engine, site, target.file(), target.name());
     return new ServerRead(invocation, target);
   }
 
@@ -167,9 +170,10 @@ final class DimensionStep implements WizardStep {
   }
 
   private void reviewAgain() {
-    var file = journey.serversPath;
-    var name = journey.serverName;
-    var site = journey.siteFolder;
+    // The steps before this one chose the servers file and the server and made the site.
+    var file = Objects.requireNonNull(journey.serversPath);
+    var name = Objects.requireNonNull(journey.serverName);
+    var site = Objects.requireNonNull(journey.siteFolder);
     journey.checkServer(
         () -> ReviewedDestination.inspect(file, name, site),
         current -> {
@@ -203,7 +207,7 @@ final class DimensionStep implements WizardStep {
         reviewed,
         info::cancel,
         listener ->
-            folder.matches(invocation.directory())
+            Objects.requireNonNull(folder).matches(invocation.directory())
                 ? info.run(invocation, listener)
                 : new EngineOutcome.NotRun<>(StartProblems.SITE_FOLDER_CHANGED),
         this::finished,
@@ -274,12 +278,12 @@ final class DimensionStep implements WizardStep {
   }
 
   /// The folder the command runs in, for tests.
-  Path directory() {
+  @Nullable Path directory() {
     return journey.siteFolder;
   }
 
   @Override
-  public String blocker() {
+  public @Nullable String blocker() {
     if (journey.destination == null) return "Review the server again to continue.";
     if (shown == null) return "Choose an engine first.";
     if (journey.running()) return StartFromServer.WAIT_FOR_COMMAND;
@@ -294,7 +298,8 @@ final class DimensionStep implements WizardStep {
 
   @Override
   public void next() {
-    if (!journey.closed() && ready()) check(shown, journey.advance);
+    // The step is ready only with a command shown.
+    if (!journey.closed() && ready()) check(Objects.requireNonNull(shown), journey.advance);
   }
 
   @Override

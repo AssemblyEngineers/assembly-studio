@@ -3934,7 +3934,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("file.open-plan", this::choosePlan);
     commands.bind(
         "file.start-from-server",
-        () -> StartFromServer.show(this, preferences, mutationRuns.ownership(), openSite),
+        // The reason below refuses the command without saved preferences.
+        () ->
+            StartFromServer.show(
+                this, Objects.requireNonNull(preferences), mutationRuns.ownership(), openSite),
         () ->
             preferences == null
                 ? "Studio settings are unavailable, so you can’t start a site from a server."

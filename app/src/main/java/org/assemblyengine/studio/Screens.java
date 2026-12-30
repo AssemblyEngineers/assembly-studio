@@ -1039,7 +1039,7 @@ public final class Screens {
         case "file.start-from-server" ->
             StartFromServer.show(
                 frame,
-                preferences,
+                savedPreferences(),
                 ownership,
                 site -> open.accept(new SiteSelection(site, false, null)));
         case "file.open-site" -> chooseSite(null);

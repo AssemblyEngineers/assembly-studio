@@ -7,6 +7,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -23,6 +24,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.workspace.command.DetailSlot;
 import org.assemblyengine.studio.workspace.command.ServerFileLocation;
+import org.jspecify.annotations.Nullable;
 
 /// Choose where the new site goes and what it is called, list it under the server, and make it.
 ///
@@ -45,7 +47,7 @@ final class SiteStep implements WizardStep {
   private final JTextArea outcome = WizardStep.text("startSiteOutcome", "text-primary");
   private final Timer validation = new Timer(0, event -> checkLocation());
   private long validationSequence;
-  private Path validatedSite;
+  private @Nullable Path validatedSite;
   private boolean checking;
   private boolean busy;
   private boolean siteCreationFailed;
@@ -86,7 +88,7 @@ final class SiteStep implements WizardStep {
             .ifPresent(folder -> parent.setText(folder.toString())));
   }
 
-  private Path currentParent() {
+  private @Nullable Path currentParent() {
     try {
       var text = parent.getText().strip();
       return text.isEmpty() ? null : Path.of(text);
@@ -134,7 +136,7 @@ final class SiteStep implements WizardStep {
   }
 
   /// What is wrong with the choices so far, one sentence each.
-  private static List<String> problems(Path folder, String text) {
+  private static List<String> problems(@Nullable Path folder, String text) {
     var found = new ArrayList<String>();
     if (folder == null || !folder.isAbsolute()) {
       found.add("Choose a folder, as an absolute path, to put the site in.");
@@ -146,7 +148,8 @@ final class SiteStep implements WizardStep {
           "A site name is one folder name: no slashes or colons, nothing before or after it that is"
               + " a space, and not starting with a dot.");
     } else if (found.isEmpty()) {
-      var target = folder.resolve(text);
+      // Nothing found yet means the folder passed the first test.
+      var target = Objects.requireNonNull(folder).resolve(text);
       if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
           && !(Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS) && isEmpty(target))) {
         found.add(target + " already exists and is not an empty folder.");
@@ -196,14 +199,17 @@ final class SiteStep implements WizardStep {
         () -> {
           var errors = problems(folder, siteName);
           // The servers file was chosen first, so the site is what has to go elsewhere.
-          if (errors.isEmpty() && ServerFileLocation.inSite(target(folder, siteName), servers)) {
+          // Without errors there is a folder.
+          if (errors.isEmpty()
+              && ServerFileLocation.inSite(
+                  target(Objects.requireNonNull(folder), siteName), servers)) {
             errors.add(
                 "The servers file "
                     + servers
                     + " would be in this site’s folder. A servers file holds a key and must"
                     + " not be in a site folder. Choose another folder or name for the site.");
           }
-          var site = errors.isEmpty() ? target(folder, siteName) : null;
+          var site = errors.isEmpty() ? target(Objects.requireNonNull(folder), siteName) : null;
           journey.postIfOpen(() -> {
             if (sequence != validationSequence) return;
             checking = false;
@@ -247,7 +253,7 @@ final class SiteStep implements WizardStep {
   }
 
   @Override
-  public String blocker() {
+  public @Nullable String blocker() {
     if (busy) return "Finish the changes to the servers file first.";
     if (journey.running()) return StartFromServer.WAIT_FOR_COMMAND;
     if (journey.siteCreated) return null;
@@ -278,7 +284,9 @@ final class SiteStep implements WizardStep {
   public void next() {
     if (journey.closed() || !ready()) return;
     if (journey.siteCreated) {
-      if (!journey.siteIdentity.matches(journey.siteFolder)) {
+      // Making the site set both.
+      if (!Objects.requireNonNull(journey.siteIdentity)
+          .matches(Objects.requireNonNull(journey.siteFolder))) {
         problem.setText("The site folder changed. Restore the original folder before continuing.");
         return;
       }
@@ -288,14 +296,16 @@ final class SiteStep implements WizardStep {
     }
     journey.parent = currentParent();
     journey.siteName = name.getText();
-    var site = validatedSite;
+    // A step that is ready with no site made yet has a checked folder.
+    var site = Objects.requireNonNull(validatedSite);
     outcome.setText("");
     DetailSlot.show(problemDetails, "startSiteDetails", null);
     var chosen = journey.server();
     readServers(site, false, file -> useSelection(site, chosen, file));
   }
 
-  private void useSelection(Path site, ServerConfiguration.Server chosen, ServersFile file) {
+  private void useSelection(
+      Path site, ServerConfiguration.@Nullable Server chosen, ServersFile file) {
     var selected =
         journey.newServer
             ? null
@@ -306,7 +316,9 @@ final class SiteStep implements WizardStep {
     }
     if (selected != null) {
       var destination = ReviewedDestination.of(file.path(), selected);
-      if (!destination.equals(ReviewedDestination.of(file.path(), chosen))) {
+      // A server that is not new was in the file this step read before.
+      var before = ReviewedDestination.of(file.path(), Objects.requireNonNull(chosen));
+      if (!destination.equals(before)) {
         selectionChanged(ReviewedDestination.changed(selected.name()).message());
         return;
       }
@@ -319,7 +331,7 @@ final class SiteStep implements WizardStep {
     edit(site, file, selected);
   }
 
-  private void edit(Path site, ServersFile file, ServerConfiguration.Server selected) {
+  private void edit(Path site, ServersFile file, ServerConfiguration.@Nullable Server selected) {
     busy = true;
     updateFields();
     journey.changed.run();
@@ -366,13 +378,15 @@ final class SiteStep implements WizardStep {
   }
 
   private void readServers(Path site, boolean afterWrite, Consumer<ServersFile> accept) {
-    var path = journey.serversPath;
+    // The server step set the path before this step could be reached.
+    var path = Objects.requireNonNull(journey.serversPath);
     journey.checkServer(
         () -> readServers(site, path, afterWrite),
         result -> {
           updateFields();
           if (result.problem() == null) {
-            accept.accept(result.file());
+            // A read without a problem has the file.
+            accept.accept(Objects.requireNonNull(result.file()));
           } else {
             selectionChanged(result.problem());
             DetailSlot.show(problemDetails, "startSiteDetails", result.detail());
@@ -381,7 +395,8 @@ final class SiteStep implements WizardStep {
     updateFields();
   }
 
-  private record ServersRead(ServersFile file, String problem, String detail) {}
+  private record ServersRead(
+      @Nullable ServersFile file, @Nullable String problem, @Nullable String detail) {}
 
   private static ServersRead readServers(Path site, Path path, boolean afterWrite) {
     var refusal = ServerFileLocation.refusal(site, path, false);

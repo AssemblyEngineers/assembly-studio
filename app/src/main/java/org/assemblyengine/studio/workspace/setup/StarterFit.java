@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.cli.ServerInfo;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Answer;
@@ -17,6 +18,7 @@ import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Status;
 import org.assemblyengine.studio.settings.SiteState;
+import org.jspecify.annotations.Nullable;
 
 /// Orders the checked footprints independently of the reads. Only the selected candidate supplies
 /// coordinates to the design files and initial view.
@@ -38,7 +40,8 @@ final class StarterFit {
     this.alternatives = alternatives;
   }
 
-  static StarterFit in(SiteState.Region region, ServerInfo.Dimension dimension) throws IOException {
+  static StarterFit in(SiteState.@Nullable Region region, ServerInfo.@Nullable Dimension dimension)
+      throws IOException {
     if (region == null || dimension == null || !region.dimension().equals(dimension.id()))
       throw new IOException("Choose a region in the dimension you fetched.");
     if (dimension.height() < 3)
@@ -80,7 +83,7 @@ final class StarterFit {
     }
   }
 
-  Query query(String snapshot, String registry) throws IOException {
+  Query query(@Nullable String snapshot, @Nullable String registry) throws IOException {
     return new Query(
         fullDigest(snapshot),
         fullDigest(registry),
@@ -88,7 +91,7 @@ final class StarterFit {
         List.of(STONE, GLASS));
   }
 
-  private static String fullDigest(String digits) throws IOException {
+  private static String fullDigest(@Nullable String digits) throws IOException {
     if (digits == null || !DIGEST.matcher(digits).matches())
       throw new IOException("Studio needs both the fetched world snapshot and block list.");
     return "sha256:" + digits;
@@ -187,7 +190,8 @@ final class StarterFit {
     PlacementCheck check(int floor, Map<Column, Answer> answers) {
       Unverified unverifiedCanopy = null;
       for (var roof : roofColumns()) {
-        var status = answers.get(roof).status();
+        // The probe client refuses a reply that does not answer every column it asked for.
+        var status = Objects.requireNonNull(answers.get(roof)).status();
         if (status == Status.CLEAR) continue;
         var cell = " at X %d, Y %d, Z %d.".formatted(roof.x(), roofY, roof.z());
         if (status != Status.UNKNOWN)
@@ -196,7 +200,7 @@ final class StarterFit {
           unverifiedCanopy = new Unverified("space for the canopy" + cell);
       }
       // Either part can rule out this footprint even when the other part is unverified.
-      var postCheck = post(answers.get(postColumn(floor)));
+      var postCheck = post(Objects.requireNonNull(answers.get(postColumn(floor))));
       if (postCheck instanceof Obstructed || unverifiedCanopy == null) return postCheck;
       return unverifiedCanopy;
     }

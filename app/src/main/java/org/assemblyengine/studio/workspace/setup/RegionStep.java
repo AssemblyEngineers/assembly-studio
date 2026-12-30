@@ -4,6 +4,7 @@ import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -13,6 +14,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.cli.ServerInfo;
 import org.assemblyengine.studio.contracts.TileGrid;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -21,6 +23,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.jspecify.annotations.Nullable;
 
 /// Choose the part of the world to fetch: a box of chunks, by its corner and its size, or a name
 /// the person saved earlier.
@@ -49,8 +52,8 @@ final class RegionStep implements WizardStep {
   private final JTextArea saveNote = WizardStep.text("startRegionSaveNote", "text-secondary");
   private final JTextArea saveProblem = WizardStep.text("startRegionSaveProblem", "danger-text");
   private final JButton saveDetails = Buttons.link("Details", Buttons.Height.COMPACT);
-  private Throwable saveFailure;
-  private Runnable retrySave;
+  private @Nullable Throwable saveFailure;
+  private @Nullable Runnable retrySave;
   private boolean filled;
   private boolean filling;
 
@@ -68,7 +71,8 @@ final class RegionStep implements WizardStep {
             "Save region name",
             saveProblem.getText(),
             SiteMemory.SETTINGS_FOLDER,
-            saveFailure.toString(),
+            // The button shows only while there is a failure.
+            Objects.requireNonNull(saveFailure).toString(),
             "status.retry",
             retrySave));
     var listener =
@@ -128,9 +132,11 @@ final class RegionStep implements WizardStep {
   @Override
   public void enter() {
     if (journey.memory == null) {
+      // The wizard reaches this step only after making the site.
+      var folder = Objects.requireNonNull(journey.siteFolder);
       journey.memory =
           SiteMemory.open(
-              SiteMemory.prepare(journey.preferences.siteStatesDirectory(), journey.siteFolder),
+              SiteMemory.prepare(journey.preferences.siteStatesDirectory(), folder),
               400,
               (failure, retry) -> {
                 saveFailure = failure;
@@ -148,9 +154,9 @@ final class RegionStep implements WizardStep {
       filled = true;
       var before = journey.memory.saved().region();
       fill(
-          before != null && before.dimension().equals(journey.dimension.id())
+          before != null && before.dimension().equals(dimension().id())
               ? before
-              : new SiteState.Region(journey.dimension.id(), 0, 0, 16, 16));
+              : new SiteState.Region(dimension().id(), 0, 0, 16, 16));
     }
     edited();
   }
@@ -160,7 +166,7 @@ final class RegionStep implements WizardStep {
     names.removeAllElements();
     names.addElement(CHOOSE);
     for (var entry : journey.saved.entrySet()) {
-      if (entry.getValue().dimension().equals(journey.dimension.id())) {
+      if (entry.getValue().dimension().equals(dimension().id())) {
         names.addElement(entry.getKey());
       }
     }
@@ -216,8 +222,14 @@ final class RegionStep implements WizardStep {
         + " blocks on the ground.";
   }
 
+  /// The wizard reaches this step only with a dimension chosen, and nothing clears it while the
+  /// step shows.
+  private ServerInfo.Dimension dimension() {
+    return Objects.requireNonNull(journey.dimension);
+  }
+
   /// The region the fields hold, or null with the reasons it is not one.
-  private SiteState.Region read(List<String> found) {
+  private SiteState.@Nullable Region read(List<String> found) {
     var numbers = new long[4];
     var labels = new String[] {"chunk x", "chunk z", "chunks along x", "chunks along z"};
     var fields = new JTextField[] {x, z, countX, countZ};
@@ -232,11 +244,7 @@ final class RegionStep implements WizardStep {
     found.addAll(TileGrid.problems(numbers[0], numbers[1], numbers[2], numbers[3]));
     if (!found.isEmpty()) return null;
     return new SiteState.Region(
-        journey.dimension.id(),
-        (int) numbers[0],
-        (int) numbers[1],
-        (int) numbers[2],
-        (int) numbers[3]);
+        dimension().id(), (int) numbers[0], (int) numbers[1], (int) numbers[2], (int) numbers[3]);
   }
 
   private void saveName() {
@@ -261,19 +269,20 @@ final class RegionStep implements WizardStep {
     journey.saved.put(text, region);
     // Names stay in the order they were saved.
     var ordered = new LinkedHashMap<>(journey.saved);
-    journey.memory.update(state -> state.withRegions(ordered));
+    // Entering the step opened the site's memory, and only closing the wizard drops it.
+    Objects.requireNonNull(journey.memory).update(state -> state.withRegions(ordered));
     saveNote.setText("");
     refreshNames();
   }
 
   /// The region the fields hold, or null when they do not hold one the Engine would take.
-  SiteState.Region region() {
+  SiteState.@Nullable Region region() {
     var found = new ArrayList<String>();
     return read(found);
   }
 
   @Override
-  public String blocker() {
+  public @Nullable String blocker() {
     var found = new ArrayList<String>();
     // The first problem is the one shown first under the fields.
     return read(found) == null ? found.getFirst() : null;

@@ -6,6 +6,7 @@ import java.awt.Component;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 import javax.swing.JButton;
@@ -25,6 +26,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.FileBrowser;
 import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// The way from a server to a site on screen: a dialog of six steps that takes a person who has a
 /// server and no site to their world in the 3D view.
@@ -117,13 +119,13 @@ public final class StartFromServer extends DialogScaffold {
   ///
   /// @param openSite called with the site's folder when the person chooses to open it
   public static JDialog show(
-      Component parent, StudioPreferences preferences, Consumer<Path> openSite) {
+      @Nullable Component parent, StudioPreferences preferences, Consumer<Path> openSite) {
     return show(parent, preferences, new SiteCommandOwnership(), openSite);
   }
 
   /// Shares admission with the session so an active wizard command also blocks Quit.
   public static JDialog show(
-      Component parent,
+      @Nullable Component parent,
       StudioPreferences preferences,
       SiteCommandOwnership ownership,
       Consumer<Path> openSite) {
@@ -230,7 +232,7 @@ public final class StartFromServer extends DialogScaffold {
     cards.show(deck, CARD_PREFIX + to);
     heading(step.title() + " (" + (to + 1) + " of " + steps.size() + ").");
     intro(step.explanation());
-    introText().setName("startStepExplanation");
+    Objects.requireNonNull(introText()).setName("startStepExplanation");
     runs.setVisible(step.showsRuns());
     step.enter();
     refresh();

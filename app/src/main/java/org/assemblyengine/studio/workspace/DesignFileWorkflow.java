@@ -51,7 +51,7 @@ final class DesignFileWorkflow {
   private final SavedFileRefresh savedFiles;
   private final StatusBar status;
   private final Component parent;
-  private final BiFunction<Long, Long, Integer> surface;
+  private final BiFunction<Long, Long, @Nullable Integer> surface;
   private final Coordination coordination;
   private final LanguageServer lsp;
   private final MoveAsk moveAsk;
@@ -75,7 +75,7 @@ final class DesignFileWorkflow {
       SavedFileRefresh savedFiles,
       StatusBar status,
       Component parent,
-      BiFunction<Long, Long, Integer> surface,
+      BiFunction<Long, Long, @Nullable Integer> surface,
       Coordination coordination,
       WorkspacePrompts prompts) {
     this.site = site;

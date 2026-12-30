@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import javax.swing.Box;
@@ -45,6 +46,7 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Adds or changes an entry of `servers.json`: a form first, then the change shown as a diff, and
 /// the file written only when the person confirms it.
@@ -97,10 +99,10 @@ final class ServerEditPanel extends DialogScaffold {
 
   private ServersFile file;
   private final Mode mode;
-  private Server selected;
+  private @Nullable Server selected;
   private final Consumer<ServersFile.Plan> onWritten;
   private final Writer writer;
-  private final String newSite;
+  private final @Nullable String newSite;
 
   private final JTextField name = new JTextField(28);
   private final JTextField port = new JTextField(8);
@@ -122,7 +124,7 @@ final class ServerEditPanel extends DialogScaffold {
   private final JButton back = Buttons.secondary("Back");
   private final JPanel diffHolder = new StudioPanel(new BorderLayout());
   private final JPanel formPage;
-  private ServersFile.Plan plan;
+  private ServersFile.@Nullable Plan plan;
   private boolean writing;
   private boolean refreshing;
   private boolean needsFreshFile;
@@ -130,7 +132,8 @@ final class ServerEditPanel extends DialogScaffold {
   // would lead to that question again, so Cancel is the way back.
   private boolean formSkipped;
 
-  ServerEditPanel(ServersFile file, Mode mode, Server selected, Runnable onWritten, Writer writer) {
+  ServerEditPanel(
+      ServersFile file, Mode mode, @Nullable Server selected, Runnable onWritten, Writer writer) {
     this(file, mode, selected, null, ignored -> onWritten.run(), writer);
   }
 
@@ -139,8 +142,8 @@ final class ServerEditPanel extends DialogScaffold {
   ServerEditPanel(
       ServersFile file,
       Mode mode,
-      Server selected,
-      String newSite,
+      @Nullable Server selected,
+      @Nullable String newSite,
       Consumer<ServersFile.Plan> onWritten,
       Writer writer) {
     super(Width.WIDE, Risk.ORDINARY);
@@ -185,7 +188,11 @@ final class ServerEditPanel extends DialogScaffold {
 
   /// Shows the panel in a modal dialog over `parent`.
   static JDialog show(
-      Component parent, ServersFile file, Mode mode, Server selected, Runnable onWritten) {
+      Component parent,
+      ServersFile file,
+      Mode mode,
+      @Nullable Server selected,
+      Runnable onWritten) {
     return show(parent, file, mode, selected, null, onWritten);
   }
 
@@ -193,8 +200,8 @@ final class ServerEditPanel extends DialogScaffold {
       Component parent,
       ServersFile file,
       Mode mode,
-      Server selected,
-      String newSite,
+      @Nullable Server selected,
+      @Nullable String newSite,
       Runnable onWritten) {
     return show(parent, file, mode, selected, newSite, ignored -> onWritten.run());
   }
@@ -204,8 +211,8 @@ final class ServerEditPanel extends DialogScaffold {
       Component parent,
       ServersFile file,
       Mode mode,
-      Server selected,
-      String newSite,
+      @Nullable Server selected,
+      @Nullable String newSite,
       Consumer<ServersFile.Plan> onWritten) {
     var panel =
         new ServerEditPanel(file, mode, selected, newSite, onWritten, ServersFile.Plan::write);
@@ -228,7 +235,7 @@ final class ServerEditPanel extends DialogScaffold {
       if (newSite != null) site.setText(newSite);
       var choose = Buttons.secondary("Choose folder…");
       choose.addActionListener(e -> chooseFolder(path -> site.setText(path.toString())));
-      form.full(Prose.of("Server: " + selected.name(), "text-primary"));
+      form.full(Prose.of("Server: " + selected().name(), "text-primary"));
       site.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "e.g. /sites/harbor");
       field(
           form,
@@ -273,10 +280,11 @@ final class ServerEditPanel extends DialogScaffold {
           "One absolute path per line, e.g. /sites/harbor.");
       form.full(Ui.row(StudioTheme.px("space-8"), add, Box.createHorizontalGlue()));
       if (mode == Mode.EDIT_SERVER) {
-        name.setText(selected.name());
-        port.setText(Integer.toString(selected.port()));
-        sandbox.setSelected(selected.sandbox());
-        sites.setText(String.join("\n", selected.sites()));
+        var saved = selected();
+        name.setText(saved.name());
+        port.setText(Integer.toString(saved.port()));
+        sandbox.setSelected(saved.sandbox());
+        sites.setText(String.join("\n", saved.sites()));
       } else if (newSite != null) {
         sites.setText(newSite);
       }
@@ -290,10 +298,11 @@ final class ServerEditPanel extends DialogScaffold {
       String label,
       JComponent control,
       JTextComponent input,
-      String help) {
+      @Nullable String help) {
     var row = FormLayout.form().field(label, control, help == null ? "" : help);
-    row.labelAt(0, 0).setLabelFor(input);
-    var hint = row.hintAt(0, 0);
+    // The one row above was given a label and a hint, empty when there is no help.
+    Objects.requireNonNull(row.labelAt(0, 0)).setLabelFor(input);
+    var hint = Objects.requireNonNull(row.hintAt(0, 0));
     hint.setName(input.getName() + "Problem");
     var fieldRow = new FieldRow(input, hint, help);
     fieldRows.put(field, fieldRow);
@@ -323,8 +332,8 @@ final class ServerEditPanel extends DialogScaffold {
             });
   }
 
-  private record FieldRow(JTextComponent input, Prose hint, String help) {
-    void show(String error) {
+  private record FieldRow(JTextComponent input, Prose hint, @Nullable String help) {
+    void show(@Nullable String error) {
       String text = error == null ? help : error;
       hint.setText(text == null ? "" : text);
       hint.setVisible(text != null);
@@ -334,11 +343,17 @@ final class ServerEditPanel extends DialogScaffold {
     }
   }
 
+  /// The server being changed. Only adding a server goes without one, and the constructor refuses
+  /// the other modes without one.
+  private Server selected() {
+    return Objects.requireNonNull(selected);
+  }
+
   private String heading() {
     return switch (mode) {
       case ADD_SERVER -> "Enter the new server’s details.";
-      case EDIT_SERVER -> "Update the saved details for " + selected.name() + ".";
-      case ADD_SITE -> "Choose a site to list under " + selected.name() + ".";
+      case EDIT_SERVER -> "Update the saved details for " + selected().name() + ".";
+      case ADD_SITE -> "Choose a site to list under " + selected().name() + ".";
     };
   }
 
@@ -399,7 +414,7 @@ final class ServerEditPanel extends DialogScaffold {
   }
 
   @Override
-  public JButton defaultButton() {
+  public @Nullable JButton defaultButton() {
     return plan == null ? super.defaultButton() : null;
   }
 
@@ -424,7 +439,8 @@ final class ServerEditPanel extends DialogScaffold {
     }
     showProblems(found);
     if (!found.isEmpty()) return;
-    plan = made;
+    // The form gives no plan only when it has added a problem.
+    plan = Objects.requireNonNull(made);
     summary.setText(made.summary());
     warnings.setText(String.join("\n", warningsFor(made)));
     failure.setText("");
@@ -475,14 +491,14 @@ final class ServerEditPanel extends DialogScaffold {
     return shown;
   }
 
-  private ServersFile.Plan planFromForm(List<Problem> found) {
+  private ServersFile.@Nullable Plan planFromForm(List<Problem> found) {
     if (mode == Mode.ADD_SITE) {
       var path = site.getText().strip();
       if (path.isEmpty()) {
         found.add(new Problem(Field.SITES, "Enter the site’s folder."));
         return null;
       }
-      return file.addSite(selected.name(), path);
+      return file.addSite(selected().name(), path);
     }
     int number;
     try {
@@ -496,14 +512,14 @@ final class ServerEditPanel extends DialogScaffold {
       wanted =
           secret.length > 0
               ? new ServerKey(new String(secret))
-              : mode == Mode.EDIT_SERVER ? selected.key() : null;
+              : mode == Mode.EDIT_SERVER ? selected().key() : null;
     } finally {
       Arrays.fill(secret, '\0');
     }
     var lines = new ArrayList<String>();
     for (var line : sites.getText().split("\n")) if (!line.isBlank()) lines.add(line.strip());
     var server = new Server(name.getText().strip(), number, sandbox.isSelected(), lines, wanted);
-    return mode == Mode.ADD_SERVER ? file.add(server) : file.replace(selected.name(), server);
+    return mode == Mode.ADD_SERVER ? file.add(server) : file.replace(selected().name(), server);
   }
 
   private void write() {
@@ -558,7 +574,7 @@ final class ServerEditPanel extends DialogScaffold {
     return !writing;
   }
 
-  private void showRetry(String headline, String detail) {
+  private void showRetry(@Nullable String headline, @Nullable String detail) {
     failure.setText(headline);
     failureDetails.removeAll();
     if (detail != null && !detail.isBlank())

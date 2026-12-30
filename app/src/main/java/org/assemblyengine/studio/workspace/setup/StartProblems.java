@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.setup;
 
 import java.util.Objects;
 import org.assemblyengine.studio.cli.EngineOutcome;
+import org.jspecify.annotations.Nullable;
 
 /// Builder-facing messages and disclosed engine details for New site from a server.
 public final class StartProblems {
@@ -44,7 +45,7 @@ public final class StartProblems {
     };
   }
 
-  static String details(EngineOutcome<?> outcome) {
+  static @Nullable String details(EngineOutcome<?> outcome) {
     return switch (outcome) {
       case EngineOutcome.Done<?> done -> null;
       case EngineOutcome.NotRun<?> notRun -> notRun.details();
@@ -72,7 +73,7 @@ public final class StartProblems {
     };
   }
 
-  private static String hint(String code, String cause) {
+  private static @Nullable String hint(String code, String cause) {
     return switch (code + " " + cause) {
       case "AE6018 too_new" ->
           "The sync mod is newer than this Engine. Update the Engine, since it keeps no fallback.";

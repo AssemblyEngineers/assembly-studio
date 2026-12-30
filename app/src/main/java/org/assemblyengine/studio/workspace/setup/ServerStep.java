@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.setup;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.Optional;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -18,6 +19,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Choose the server the site is fetched from: one the servers file lists, or a new one.
 ///
@@ -28,7 +30,7 @@ import org.assemblyengine.studio.ui.Ui;
 /// confirmed in the step that names the site, since a new server must list a site.
 final class ServerStep implements WizardStep {
   /// A row of the list: a server, or null for the row that adds one.
-  private record Row(Server server) {}
+  private record Row(@Nullable Server server) {}
 
   private final Journey journey;
   private final JPanel panel;
@@ -125,11 +127,7 @@ final class ServerStep implements WizardStep {
     if (journey.closed()) return;
     var chosen =
         journey.browser.file(
-            panel,
-            "Choose servers file",
-            "Open servers file",
-            journey.serversPath.getParent(),
-            "json");
+            panel, "Choose servers file", "Open servers file", serversPath().getParent(), "json");
     if (chosen.isEmpty() || journey.closed()) return;
     var selection = chosen.get();
     journey.serversPath = selection;
@@ -165,15 +163,15 @@ final class ServerStep implements WizardStep {
     readingSelection = false;
     beginLoad();
     try {
-      showLoaded(ServersFile.openOrNew(journey.serversPath));
+      showLoaded(ServersFile.openOrNew(serversPath()));
     } catch (ServerConfiguration.ReadException unreadable) {
       showFailure(unreadable);
     }
   }
 
   private void beginLoad() {
-    file.setText(journey.serversPath.toString());
-    file.setToolTipText(journey.serversPath.toString());
+    file.setText(serversPath().toString());
+    file.setToolTipText(serversPath().toString());
     rows.clear();
     absent.setText("");
     absent.setVisible(false);
@@ -194,12 +192,12 @@ final class ServerStep implements WizardStep {
     journey.serversFile = loaded;
     problem.setText("");
     absent.setText(
-        Files.exists(journey.serversPath)
+        Files.exists(serversPath())
             ? ""
             : "There is no servers file here yet. Adding a server creates it, or choose another"
                 + " file.");
     absent.setVisible(!absent.getText().isEmpty());
-    var servers = journey.serversFile.configuration().servers();
+    var servers = loaded.configuration().servers();
     servers.forEach(server -> rows.addElement(new Row(server)));
     rows.addElement(new Row(null));
     var remembered = journey.preferences.serverSelection();
@@ -232,8 +230,13 @@ final class ServerStep implements WizardStep {
     return row == null ? Optional.empty() : Optional.of(describe(row));
   }
 
+  /// The servers file's path, which entering the step sets before it reads or offers another.
+  private Path serversPath() {
+    return Objects.requireNonNull(journey.serversPath);
+  }
+
   @Override
-  public String blocker() {
+  public @Nullable String blocker() {
     if (journey.serversFile == null) return "Choose a servers file Studio can read.";
     return list.getSelectedValue() == null ? "Choose a server in the list." : null;
   }

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.setup;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.SiteFile.FolderIdentity;
@@ -10,6 +11,7 @@ import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.workspace.setup.Journey.FetchReview;
 import org.assemblyengine.studio.workspace.setup.Journey.MadeSite;
+import org.jspecify.annotations.Nullable;
 
 /// The example offered by one completed fetch. The EDT holds admission through result delivery. The
 /// worker uses the captured folder and fetch inputs.
@@ -31,7 +33,7 @@ final class ExampleAttempt {
           + StarterExample.FILES
           + ". Or open the site without a design.";
   private boolean running;
-  private volatile Thread reader;
+  private volatile @Nullable Thread reader;
   private volatile boolean cancelled;
   private volatile boolean admittedProbe;
 
@@ -39,8 +41,8 @@ final class ExampleAttempt {
       Journey journey,
       FetchReview review,
       MadeSite site,
-      String snapshot,
-      String registry,
+      @Nullable String snapshot,
+      @Nullable String registry,
       boolean admittedProbe)
       throws IOException {
     this.journey = journey;
@@ -52,7 +54,8 @@ final class ExampleAttempt {
   }
 
   FolderIdentity folder() {
-    return review.folder();
+    // An example is made only for a review whose folder is the made site's.
+    return Objects.requireNonNull(review.folder());
   }
 
   boolean admittedProbe() {
@@ -102,10 +105,15 @@ final class ExampleAttempt {
     if (activeReader != null) activeReader.interrupt();
   }
 
-  private void makeExample(Engine engine, StarterProbe probe, boolean terrain, Runnable changed) {
+  private void makeExample(
+      @Nullable Engine engine, StarterProbe probe, boolean terrain, Runnable changed) {
     try {
       checkSite();
-      var fitted = terrain ? fitToTerrain(engine, probe) : Optional.of(fit.fixedHeight());
+      // An attempt is made after a fetch, which had an engine.
+      var fitted =
+          terrain
+              ? fitToTerrain(Objects.requireNonNull(engine), probe)
+              : Optional.of(fit.fixedHeight());
       if (fitted.isEmpty()) {
         deliver(this::offerFixedHeight, changed);
         return;

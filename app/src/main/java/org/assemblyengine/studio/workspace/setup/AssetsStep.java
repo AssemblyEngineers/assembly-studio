@@ -7,6 +7,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import javax.swing.Box;
@@ -32,6 +33,7 @@ import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.command.DetailSlot;
 import org.assemblyengine.studio.workspace.command.GameAssets;
 import org.assemblyengine.studio.workspace.command.GameAssets.BuildOutput;
+import org.jspecify.annotations.Nullable;
 
 /// Lets the person choose whether to use textures in the 3D view before the fetch review.
 final class AssetsStep implements WizardStep {
@@ -72,15 +74,15 @@ final class AssetsStep implements WizardStep {
   private final JTextArea clientHint = WizardStep.text("startAssetsClientHint", "text-secondary");
   private final CommandBlock command = new CommandBlock("startAssets");
   private final JButton run = Buttons.secondary("Run ae assets build");
-  private String game;
+  private @Nullable String game;
   private Choice choice = Choice.UNDECIDED;
-  private Path archiveFolder;
-  private ArchiveCheck check;
-  private ArchiveRecall recall;
+  private @Nullable Path archiveFolder;
+  private @Nullable ArchiveCheck check;
+  private @Nullable ArchiveRecall recall;
   private Function<String, Optional<Path>> readRememberedArchive;
   private BuildState buildState = BuildState.IDLE;
-  private BuildOutput draftOutput;
-  private ReviewedBuild shown;
+  private @Nullable BuildOutput draftOutput;
+  private @Nullable ReviewedBuild shown;
 
   AssetsStep(Journey journey) {
     this.journey = journey;
@@ -168,14 +170,15 @@ final class AssetsStep implements WizardStep {
     client.requestFocusInWindow();
   }
 
-  private Path clientStart() {
+  private @Nullable Path clientStart() {
     var chosen = parentOf(client);
     if (chosen != null) return chosen;
     var jar = localLauncherJar();
-    return jar != null && Files.isDirectory(jar.getParent()) ? jar.getParent() : null;
+    var parent = jar == null ? null : jar.getParent();
+    return parent != null && Files.isDirectory(parent) ? parent : null;
   }
 
-  private Path localLauncherJar() {
+  private @Nullable Path localLauncherJar() {
     return launcherJar(game, System.getProperty("os.name", ""), System.getenv("APPDATA"));
   }
 
@@ -183,7 +186,7 @@ final class AssetsStep implements WizardStep {
   ///
   /// @return the path, or null for a version the server reported that is not a plain version name,
   ///   such as one with `..` or a separator, which would name a path outside the versions folder
-  static Path launcherJar(String game, String os, String appData) {
+  static @Nullable Path launcherJar(@Nullable String game, String os, @Nullable String appData) {
     if (game == null || !game.matches("[A-Za-z0-9][A-Za-z0-9._+-]*") || game.contains(".."))
       return null;
     var home = Path.of(System.getProperty("user.home"));
@@ -198,12 +201,12 @@ final class AssetsStep implements WizardStep {
     return root.resolve("versions").resolve(game).resolve(game + ".jar");
   }
 
-  private static Path parentOf(JTextField field) {
+  private static @Nullable Path parentOf(JTextField field) {
     var path = pathIn(field);
     return path == null ? null : path.getParent();
   }
 
-  private static Path pathIn(JTextField field) {
+  private static @Nullable Path pathIn(JTextField field) {
     var text = field.getText().strip();
     if (text.isEmpty()) return null;
     try {
@@ -241,8 +244,10 @@ final class AssetsStep implements WizardStep {
     check = null;
     recall = null;
     clearProblem();
-    if (!journey.info.game().equals(game)) selectGame(journey.info.game());
-    else if (retired != null && choice == Choice.UNDECIDED) recallArchive(game);
+    // The wizard reaches this step only after the dimensions step has read the server.
+    var version = Objects.requireNonNull(journey.info).game();
+    if (!version.equals(game)) selectGame(version);
+    else if (retired != null && choice == Choice.UNDECIDED) recallArchive(version);
     refreshCommand();
     showChoice();
   }
@@ -328,9 +333,10 @@ final class AssetsStep implements WizardStep {
         });
   }
 
-  private void validateArchive(Path path, BuildOutput output) {
+  private void validateArchive(Path path, @Nullable BuildOutput output) {
     if (journey.closed() || !panel.isVisible()) return;
-    var requested = new ArchiveCheck(path, game);
+    // Entering the step set the game, and only its own controls and builds ask for a check.
+    var requested = new ArchiveCheck(path, Objects.requireNonNull(game));
     boolean moveFocus = chooseExisting.isFocusOwner();
     check = requested;
     clearProblem();
@@ -346,7 +352,7 @@ final class AssetsStep implements WizardStep {
         });
   }
 
-  private static Optional<String> readArchiveGame(Path path, BuildOutput output) {
+  private static Optional<String> readArchiveGame(Path path, @Nullable BuildOutput output) {
     if (output != null && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
       return Optional.empty();
     return GameAssets.archiveGame(path);
@@ -377,7 +383,7 @@ final class AssetsStep implements WizardStep {
   }
 
   /// The path handed to Fetch is present only for a checked choice.
-  private void setChoice(Choice next, Path archive) {
+  private void setChoice(Choice next, @Nullable Path archive) {
     choice = next;
     journey.archive = archive;
   }
@@ -411,12 +417,18 @@ final class AssetsStep implements WizardStep {
     run.setEnabled(shown != null && ready());
   }
 
-  private void showBuildCommand(Path jar, Path folder) {
+  private void showBuildCommand(Path jar, @Nullable Path folder) {
     try {
       if (draftOutput == null) draftOutput = journey.games.newBuildOutput();
+      // The form shows only on this step, which follows making the site and reading its game.
       var invocation =
           AssetsBuild.invocation(
-              journey.engine, journey.siteFolder, game, jar, draftOutput.path(), folder);
+              Objects.requireNonNull(journey.engine),
+              Objects.requireNonNull(journey.siteFolder),
+              Objects.requireNonNull(game),
+              jar,
+              draftOutput.path(),
+              folder);
       shown = new ReviewedBuild(invocation, draftOutput);
     } catch (IllegalArgumentException invalid) {
       command.show("Studio couldn’t prepare an asset build command for this site.", "");
@@ -503,7 +515,7 @@ final class AssetsStep implements WizardStep {
   }
 
   @Override
-  public String blocker() {
+  public @Nullable String blocker() {
     if (check != null) return "Wait for the archive check to finish.";
     if (buildState != BuildState.IDLE) return "Wait for the archive build to finish.";
     return journey.running() ? StartFromServer.WAIT_FOR_COMMAND : null;

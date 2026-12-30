@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -34,6 +35,7 @@ import org.assemblyengine.studio.workspace.setup.Journey.FetchReview;
 import org.assemblyengine.studio.workspace.setup.Journey.FetchedSnapshot;
 import org.assemblyengine.studio.workspace.setup.Journey.ServerRead;
 import org.assemblyengine.studio.workspace.setup.ReviewedDestination.Inspection;
+import org.jspecify.annotations.Nullable;
 
 /// Fetch the region: show the commands, run them in the Run pane with their progress, and when they
 /// have finished, put away what the site needs to open on its world.
@@ -123,16 +125,18 @@ final class FetchStep implements WizardStep {
     return true;
   }
 
-  private FetchReview shown;
+  private @Nullable FetchReview shown;
 
-  private FetchReview review() {
+  private @Nullable FetchReview review() {
     var engine = journey.engine;
     var destination = journey.destination;
     if (engine == null || destination == null) return null;
-    var site = journey.siteFolder;
+    // A destination exists only for a made site, and the steps before this one go on only with a
+    // region of a dimension.
+    var site = Objects.requireNonNull(journey.siteFolder);
     var servers = destination.file();
     var server = destination.name();
-    var region = journey.region;
+    var region = Objects.requireNonNull(journey.region);
     var argument =
         TileGrid.argument(region.chunkX(), region.chunkZ(), region.countX(), region.countZ());
     var snapshot =
@@ -146,7 +150,7 @@ final class FetchStep implements WizardStep {
     return new FetchReview(
         journey.siteIdentity,
         region,
-        journey.dimension,
+        Objects.requireNonNull(journey.dimension),
         snapshot,
         registry,
         saved != null && saved.read().equals(snapshot) ? saved : null);
@@ -191,7 +195,7 @@ final class FetchStep implements WizardStep {
   }
 
   @Override
-  public String blocker() {
+  public @Nullable String blocker() {
     if (journey.running()) return StartFromServer.WAIT_FOR_COMMAND;
     return shown == null && journey.destination != null ? "Choose an engine first." : null;
   }
@@ -212,7 +216,8 @@ final class FetchStep implements WizardStep {
       journey.returnToDimension.run();
       return;
     }
-    var reviewed = shown;
+    // With a destination, the step is ready only once its commands are shown.
+    var reviewed = Objects.requireNonNull(shown);
     if (!checkFolder(reviewed)) return;
     journey.confirmServer(reviewed.registry(), () -> proceed(reviewed), this::serverChanged);
     var attempt = journey.example();
@@ -254,6 +259,7 @@ final class FetchStep implements WizardStep {
 
   private void tileProgress(StreamingRunner.Event event) {
     if (!"progress".equals(event.name())
+        || event.fields() == null
         || !(event.fields().get("done") instanceof Number finished)
         || !(event.fields().get("total") instanceof Number total)
         || total.longValue() < 1) return;
@@ -363,7 +369,8 @@ final class FetchStep implements WizardStep {
   }
 
   /// Does what the finished fetch lets Studio do for the site it made, and says what it did.
-  private boolean finishFetchSetup(FetchReview reviewed, String snapshot, String registry) {
+  private boolean finishFetchSetup(
+      FetchReview reviewed, @Nullable String snapshot, @Nullable String registry) {
     var report = new SetupReport();
     var site = reviewed.registry().invocation().directory();
     // Trust and the starter design both require the site file Studio wrote for this region.
@@ -373,14 +380,16 @@ final class FetchStep implements WizardStep {
     rememberArchive(site, report);
     boolean passedStrictTrustCheck = siteFinished && journey.trustMadeSite();
     if (!checkFolder(reviewed)) return false;
-    showSetupResult(site, journey.preferences.siteTrust(reviewed.folder().real()), report);
+    // A review without a folder fails the check above.
+    var real = Objects.requireNonNull(reviewed.folder()).real();
+    showSetupResult(site, journey.preferences.siteTrust(real), report);
     offerExample(siteFinished, reviewed, snapshot, registry, passedStrictTrustCheck);
     return true;
   }
 
   private boolean writeFetchedRegion(FetchReview reviewed, SetupReport report) {
     try {
-      var real = reviewed.folder().real();
+      var real = Objects.requireNonNull(reviewed.folder()).real();
       var dimension = reviewed.dimension();
       var region = reviewed.region();
       var file = real.resolve(SiteFile.NAME);
@@ -394,7 +403,7 @@ final class FetchStep implements WizardStep {
               region.chunkZ(),
               region.countX(),
               region.countZ());
-      if (!SiteFile.hasText(file, journey.siteText)) {
+      if (!SiteFile.hasText(file, Objects.requireNonNull(journey.siteText))) {
         report.notes.add("site.ae was changed since Studio made it, so Studio left it as it is.");
         return false;
       }
@@ -437,7 +446,7 @@ final class FetchStep implements WizardStep {
         return;
       }
       store.save(archive);
-      journey.games.remember(journey.info.game(), archive);
+      journey.games.remember(Objects.requireNonNull(journey.info).game(), archive);
       report.notes.add("The asset archive is remembered for this site.");
     } catch (IOException | RuntimeException failure) {
       report.failed("Studio couldn’t save the fetch settings for this site.", failure);
@@ -459,8 +468,8 @@ final class FetchStep implements WizardStep {
   private void offerExample(
       boolean siteFinished,
       FetchReview reviewed,
-      String snapshot,
-      String registry,
+      @Nullable String snapshot,
+      @Nullable String registry,
       boolean passedStrictTrustCheck) {
     try {
       if (siteFinished

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.setup;
 import java.util.Locale;
 import java.util.function.BiFunction;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
+import org.jspecify.annotations.Nullable;
 
 /// A small floor near the center of the site, above the highest loaded terrain under it.
 public final class ExampleDesign {
@@ -12,7 +13,8 @@ public final class ExampleDesign {
 
   /// Samples at most 25 columns. The surface belongs to the view and is read on the event thread.
   public static String text(
-      SnapshotExtent.SiteBounds bounds, BiFunction<Long, Long, Integer> surface) {
+      SnapshotExtent.@Nullable SiteBounds bounds,
+      BiFunction<Long, Long, @Nullable Integer> surface) {
     var x = bounds == null ? new Span(0, 4) : Span.centered(bounds.min().x(), bounds.max().x());
     var z = bounds == null ? new Span(0, 4) : Span.centered(bounds.min().z(), bounds.max().z());
     long y = bounds == null ? 0 : floorHeight(bounds, x, z, surface);
@@ -34,7 +36,10 @@ public final class ExampleDesign {
   }
 
   private static long floorHeight(
-      SnapshotExtent.SiteBounds bounds, Span x, Span z, BiFunction<Long, Long, Integer> surface) {
+      SnapshotExtent.SiteBounds bounds,
+      Span x,
+      Span z,
+      BiFunction<Long, Long, @Nullable Integer> surface) {
     Integer ground = null;
     // The offsets are bounded by the floor's size even when its last column is Long.MAX_VALUE.
     for (int dx = 0; dx <= x.last() - x.first(); dx++) {

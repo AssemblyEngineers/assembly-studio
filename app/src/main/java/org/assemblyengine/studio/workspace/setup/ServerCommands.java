@@ -14,6 +14,7 @@ import org.assemblyengine.studio.workspace.command.ServerInputs;
 import org.assemblyengine.studio.workspace.command.SiteServerChoice;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.CommandWindows;
+import org.jspecify.annotations.Nullable;
 
 /// The Servers window of one open site, the commands that open it, and the server chosen in it for
 /// the site.
@@ -24,7 +25,7 @@ import org.assemblyengine.studio.workspace.site.CommandWindows;
 public final class ServerCommands {
   private final DemoSite site;
   private final boolean sample;
-  private final StudioPreferences preferences;
+  private final @Nullable StudioPreferences preferences;
   private final SiteServerChoice choice;
   private final CommandWindows.Slot<JDialog> window;
   private final Component parent;
@@ -42,7 +43,7 @@ public final class ServerCommands {
   public ServerCommands(
       DemoSite site,
       boolean sample,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       SiteServerChoice choice,
       CommandWindows.Slot<JDialog> window,
       Component parent,
@@ -78,7 +79,7 @@ public final class ServerCommands {
         () -> site.isDemo() ? "Changing servers.json requires a local site." : null);
   }
 
-  private JDialog open() {
+  private @Nullable JDialog open() {
     return window.show(
         () -> ServerConfigurationPanel.show(parent, preferences, site.root(), this::use),
         dialog -> {});

@@ -19,6 +19,7 @@ import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.jspecify.annotations.Nullable;
 
 /// Reads the ground of a newly created, trusted site using its already selected engine.
 @FunctionalInterface
@@ -77,9 +78,9 @@ interface StarterProbe {
     private final Engine engine;
     private final Path site;
     private final long budget;
-    private LiveLanguageServer server;
+    private @Nullable LiveLanguageServer server;
     private long generation;
-    private ColumnProbeClient client;
+    private @Nullable ColumnProbeClient client;
     private boolean closed;
 
     private LocalSession(Engine engine, Path site, long budget) {

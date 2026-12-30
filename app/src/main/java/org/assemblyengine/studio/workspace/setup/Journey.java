@@ -10,6 +10,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -37,6 +38,7 @@ import org.assemblyengine.studio.workspace.command.GameAssets;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.setup.ReviewedDestination.Inspection.Problem;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.jspecify.annotations.Nullable;
 
 /// What a person has chosen so far on the way from a server to a site, and what the steps use to
 /// ask for more: the Engine to run, the dialogs, and the Run pane's log.
@@ -53,8 +55,8 @@ final class Journey {
         Component parent,
         ServersFile file,
         ServerEditPanel.Mode mode,
-        Server selected,
-        String newSite,
+        @Nullable Server selected,
+        @Nullable String newSite,
         Consumer<ServersFile.Plan> written);
   }
 
@@ -67,60 +69,60 @@ final class Journey {
   final SiteCommandOwnership ownership;
   private final Consumer<Path> openSite;
 
-  Component owner;
+  @Nullable Component owner;
   Runnable changed = () -> {};
   Runnable advance = () -> {};
   Runnable returnToDimension = () -> {};
   Runnable onClose = () -> {};
 
-  Engine engine;
+  @Nullable Engine engine;
   boolean searching = true;
 
-  Path serversPath;
-  ServersFile serversFile;
+  @Nullable Path serversPath;
+  @Nullable ServersFile serversFile;
   boolean newServer;
-  String serverName;
-  ReviewedDestination destination;
+  @Nullable String serverName;
+  @Nullable ReviewedDestination destination;
 
-  Path parent;
-  String siteName;
-  Path siteFolder;
+  @Nullable Path parent;
+  @Nullable String siteName;
+  @Nullable Path siteFolder;
   boolean siteCreated;
   // Whether the folder did not exist before the site step made it. An empty folder that was already
   // there is someone else's, so the site in it is not trusted without asking.
   boolean siteFolderMade;
   // Capture the folder even when adopted. Fetch and setup still belong to that directory, while
   // automatic trust also requires siteFolderMade.
-  SiteFile.FolderIdentity siteIdentity;
+  SiteFile.@Nullable FolderIdentity siteIdentity;
   // Run just before the site's folder is made. A test makes the folder appear there.
   Runnable beforeSiteFolder = () -> {};
   // The account Studio runs as, which must own the site's folder. A test gives another.
   Supplier<String> currentUser = () -> System.getProperty("user.name");
   // The text written to site.ae, so a later rewrite leaves a file the person changed alone.
-  String siteText;
+  @Nullable String siteText;
 
-  ServerInfo.Info info;
-  ServerInfo.Dimension dimension;
+  ServerInfo.@Nullable Info info;
+  ServerInfo.@Nullable Dimension dimension;
   StarterProbe starterProbe = StarterProbe.local();
 
-  SiteMemory memory;
-  SiteState.Region region;
+  @Nullable SiteMemory memory;
+  SiteState.@Nullable Region region;
   final Map<String, SiteState.Region> saved = new LinkedHashMap<>();
 
-  Path archive;
+  @Nullable Path archive;
 
   /// A stored manifest can satisfy a retry only for the command and destination that produced it.
-  record FetchedSnapshot(ServerRead read, String digest) {}
+  record FetchedSnapshot(ServerRead read, @Nullable String digest) {}
 
   /// Both commands inherit the destination that provided the dimensions. A saved snapshot can skip
   /// the first command only if it belongs to that same read.
   record FetchReview(
-      FolderIdentity folder,
+      @Nullable FolderIdentity folder,
       SiteState.Region region,
       ServerInfo.Dimension dimension,
       ServerRead snapshot,
       ServerRead registry,
-      FetchedSnapshot reusable) {
+      @Nullable FetchedSnapshot reusable) {
     List<Invocation> commands() {
       return reusable == null
           ? List.of(snapshot.invocation(), registry.invocation())
@@ -132,14 +134,14 @@ final class Journey {
     }
   }
 
-  FetchedSnapshot fetchedSnapshot;
-  String registry;
+  @Nullable FetchedSnapshot fetchedSnapshot;
+  @Nullable String registry;
   Supplier<FetchTiles> tileFetch = FetchTiles::new;
 
   private volatile boolean closed;
-  private ExampleAttempt example;
-  private FolderIdentity probedFolder;
-  private Command<?> command;
+  private @Nullable ExampleAttempt example;
+  private @Nullable FolderIdentity probedFolder;
+  private @Nullable Command<?> command;
   private boolean checkingServer;
 
   Journey(
@@ -168,7 +170,7 @@ final class Journey {
   }
 
   /// The server the person chose, as the file held it when it was read.
-  Server server() {
+  @Nullable Server server() {
     if (serversFile == null || serverName == null) return null;
     return ReviewedDestination.named(serversFile.configuration(), serverName);
   }
@@ -215,7 +217,7 @@ final class Journey {
     if (closed) return;
     var site = siteFolder;
     var identity = siteIdentity;
-    if (identity == null || !identity.matches(site)) return;
+    if (identity == null || site == null || !identity.matches(site)) return;
     try (identity) {
       finishClosing();
       // Closing can deliver callbacks before Studio hands the path to the workspace.
@@ -275,12 +277,15 @@ final class Journey {
         });
   }
 
-  ExampleAttempt example() {
+  @Nullable ExampleAttempt example() {
     return example;
   }
 
   boolean prepareExample(
-      FetchReview review, String snapshot, String registry, boolean passedStrictTrustCheck)
+      FetchReview review,
+      @Nullable String snapshot,
+      @Nullable String registry,
+      boolean passedStrictTrustCheck)
       throws IOException {
     var site = madeSite();
     if (site == null || !site.identity().equals(review.folder())) return false;
@@ -337,9 +342,11 @@ final class Journey {
   }
 
   /// Captures what the wizard made so a worker can recheck it without reading mutable step state.
-  MadeSite madeSite() {
+  @Nullable MadeSite madeSite() {
     if (!siteCreated || !siteFolderMade || siteIdentity == null || siteText == null) return null;
-    return new MadeSite(siteFolder, siteIdentity, siteText, currentUser.get());
+    // Making the site sets the folder together with its identity.
+    var folder = Objects.requireNonNull(siteFolder);
+    return new MadeSite(folder, siteIdentity, siteText, currentUser.get());
   }
 
   record MadeSite(Path folder, FolderIdentity identity, String text, String user) {
@@ -480,7 +487,7 @@ final class Journey {
       EngineOutcome<T> outcome,
       boolean cancelled,
       boolean terminationWasUnconfirmed,
-      Problem serverProblem) {
+      @Nullable Problem serverProblem) {
     CommandResult {
       if (terminationWasUnconfirmed) outcome = EngineOutcome.NotRun.terminationUnconfirmed();
       else if (serverProblem != null) outcome = new EngineOutcome.NotRun<>(serverProblem.message());
@@ -493,7 +500,7 @@ final class Journey {
 
   /// The invocation keeps its exact display and arguments even when its review becomes stale.
   record ServerRead(Invocation invocation, ReviewedDestination destination) {
-    Problem problem() {
+    @Nullable Problem problem() {
       return destination.problem(invocation.directory());
     }
   }
@@ -517,7 +524,7 @@ final class Journey {
       Runnable canceller,
       Function<StreamingRunner.Listener, EngineOutcome<T>> work,
       Consumer<CommandResult<T>> done,
-      Consumer<StreamingRunner.Event> progress) {
+      @Nullable Consumer<StreamingRunner.Event> progress) {
     startCommand(title, invocation, null, canceller, work, done, progress);
   }
 
@@ -527,18 +534,18 @@ final class Journey {
       Runnable canceller,
       Function<StreamingRunner.Listener, EngineOutcome<T>> work,
       Consumer<CommandResult<T>> done,
-      Consumer<StreamingRunner.Event> progress) {
+      @Nullable Consumer<StreamingRunner.Event> progress) {
     startCommand(title, read.invocation(), read, canceller, work, done, progress);
   }
 
   private <T> void startCommand(
       String title,
       Invocation invocation,
-      ServerRead read,
+      @Nullable ServerRead read,
       Runnable canceller,
       Function<StreamingRunner.Listener, EngineOutcome<T>> work,
       Consumer<CommandResult<T>> done,
-      Consumer<StreamingRunner.Event> progress) {
+      @Nullable Consumer<StreamingRunner.Event> progress) {
     if (closed) return;
     if (running()) throw new IllegalStateException("a command is already running");
     var active = new Command<>(read, done, progress);
@@ -556,21 +563,21 @@ final class Journey {
   }
 
   private final class Command<T> implements StreamingRunner.Listener {
-    private final ServerRead read;
+    private final @Nullable ServerRead read;
     private final Consumer<CommandResult<T>> done;
-    private final Consumer<StreamingRunner.Event> progress;
-    private RunLog.Run entry;
+    private final @Nullable Consumer<StreamingRunner.Event> progress;
+    private RunLog.@Nullable Run entry;
     private volatile boolean stopRequested;
     private boolean receivedLine;
-    private SiteCommandOwnership.Lease lease;
-    private ProcessRunner.Lifecycle lifecycle;
-    private EngineOutcome<T> outcome;
-    private Problem serverProblem;
+    private SiteCommandOwnership.@Nullable Lease lease;
+    private ProcessRunner.@Nullable Lifecycle lifecycle;
+    private @Nullable EngineOutcome<T> outcome;
+    private @Nullable Problem serverProblem;
 
     Command(
-        ServerRead read,
+        @Nullable ServerRead read,
         Consumer<CommandResult<T>> done,
-        Consumer<StreamingRunner.Event> progress) {
+        @Nullable Consumer<StreamingRunner.Event> progress) {
       this.read = read;
       this.done = done;
       this.progress = progress;
@@ -582,7 +589,12 @@ final class Journey {
     }
 
     boolean cancelled() {
-      return stopRequested || entry.cancelRequested();
+      return stopRequested || entry().cancelRequested();
+    }
+
+    /// The log's run for this command. Only [#cancel] can come before the log has returned it.
+    private RunLog.Run entry() {
+      return Objects.requireNonNull(entry);
     }
 
     void perform(Invocation invocation, Function<StreamingRunner.Listener, EngineOutcome<T>> work) {
@@ -622,7 +634,7 @@ final class Journey {
       return closed || stopRequested;
     }
 
-    private SiteCommandOwnership.Lease reserve(Path directory) throws IOException {
+    private SiteCommandOwnership.@Nullable Lease reserve(Path directory) throws IOException {
       // Resolve the site off the EDT. Pending admission and the lease overlap so Quit cannot
       // pass between resolving the directory and reserving it.
       ownership.begin();
@@ -642,7 +654,7 @@ final class Journey {
     @Override
     public void event(StreamingRunner.Event event) {
       receivedLine = true;
-      entry.event(event);
+      entry().event(event);
       if (!closed && command == this && !cancelled() && progress != null) progress.accept(event);
     }
 
@@ -653,9 +665,9 @@ final class Journey {
         lifecycle
             .terminationConfirmation()
             .ifPresent(stage -> stage.thenRunAsync(this::finish, SwingUtilities::invokeLater));
-        entry.holdForTermination();
+        entry().holdForTermination();
       } else {
-        entry.finished(result);
+        entry().finished(result);
       }
       finish();
     }
@@ -670,13 +682,14 @@ final class Journey {
     private void finish() {
       if (command != this || outcome == null) return;
       boolean uncertain = lifecycle != null && lifecycle.releaseBlocked();
-      if (uncertain && !lifecycle.terminationConfirmed()) return;
+      // Only a lifecycle that was reported can leave the outcome uncertain.
+      if (uncertain && !Objects.requireNonNull(lifecycle).terminationConfirmed()) return;
       var settled = outcome;
       outcome = null;
       // A late exit releases the site. It cannot make previously captured output usable.
       try {
-        if (uncertain) entry.finishWithUnknownOutcome();
-        else entry.settle("The command did not start.");
+        if (uncertain) entry().finishWithUnknownOutcome();
+        else entry().settle("The command did not start.");
       } catch (RuntimeException | Error failure) {
         command = null;
         throw failure;
@@ -701,7 +714,7 @@ final class Journey {
           });
     }
 
-    private void deliver(EngineOutcome<T> settled, boolean uncertain, Problem problem) {
+    private void deliver(EngineOutcome<T> settled, boolean uncertain, @Nullable Problem problem) {
       var completed = new CommandResult<>(settled, cancelled(), uncertain, problem);
       command = null;
       if (closed) return;

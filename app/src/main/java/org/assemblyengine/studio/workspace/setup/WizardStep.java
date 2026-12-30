@@ -17,6 +17,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// One screen of the way from a server to a site. The dialog shows a step's panel and asks it
 /// whether the person may go on, what the button that goes on says, and to do what going on does.
@@ -36,7 +37,7 @@ public interface WizardStep {
   /// Why going on is not possible now, in a sentence that says what to do, or null when it is. The
   /// dialog blocks its button with this reason rather than disabling it, so a keyboard user still
   /// reaches the button and hears why.
-  String blocker();
+  @Nullable String blocker();
 
   /// Whether going on is possible now.
   default boolean ready() {
