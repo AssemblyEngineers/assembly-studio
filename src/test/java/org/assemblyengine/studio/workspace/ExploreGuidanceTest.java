@@ -365,26 +365,30 @@ class ExploreGuidanceTest {
     var preferences =
         new StudioPreferences(directory.resolve("state").resolve("preferences.properties"));
     preferences.setSiteTrust(site, false);
-    return onEdt(() -> {
-      StudioTheme.install(Theme.DARK);
-      var previous = WorkspaceView.hostFactory;
-      StudioDesk.install();
-      try {
-        var mutations = new MutationRuns();
-        var view =
-            WorkspaceView.of(DemoSite.openLocal(site))
-                .changeTheme(theme -> {})
-                .preferences(preferences)
-                .mutationRuns(mutations)
-                .prompts(standIns.prompts())
-                .deliveries(standIns.deliveries())
-                .build();
-        view.run("studio.explore");
-        return view;
-      } finally {
-        WorkspaceView.hostFactory = previous;
-      }
-    });
+    var owner =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var previous = WorkspaceView.hostFactory;
+          StudioDesk.install();
+          try {
+            var mutations = new MutationRuns();
+            var view =
+                WorkspaceView.of(DemoSite.openLocal(site))
+                    .changeTheme(theme -> {})
+                    .preferences(preferences)
+                    .mutationRuns(mutations)
+                    .prompts(standIns.prompts())
+                    .deliveries(standIns.deliveries())
+                    .build();
+            view.run("studio.explore");
+            return view;
+          } finally {
+            WorkspaceView.hostFactory = previous;
+          }
+        });
+    // Nothing can be created while the site file is still being read.
+    await(() -> !owner.editorPanel().isBusy());
+    return owner;
   }
 
   private WorkspaceView openDemo(Theme theme) throws Exception {
