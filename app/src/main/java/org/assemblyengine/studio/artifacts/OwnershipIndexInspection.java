@@ -62,63 +62,28 @@ public final class OwnershipIndexInspection {
       @Nullable Path site, ReceiptStoreInspection.AcceptedReceipts accepted, RecordLimits limits) {
     if (site == null || accepted == null)
       return fail(Status.REFUSED, "Accepted receipts folder required");
-    Path root = site.toAbsolutePath().normalize(),
-        index = root.resolve("index"),
-        pending = root.resolve(".ae/index/pending.json");
+    var scope = accepted.scope();
+    Path root = site.toAbsolutePath().normalize();
+    Path index = scope.index();
+    Path pending = scope.pendingIndex();
+    var world = scope.format();
+    var legacy = world == null ? null : world.legacy();
     if (!root.equals(accepted.site()))
       return fail(Status.REFUSED, "Receipt results belong to another site");
     try {
+      scope.checkCurrent();
       checkIndexPaths(root, pending);
       if (!present(index)) {
-        if (accepted.receipts().values().stream().anyMatch(r -> r.indexAfter().isPresent()))
+        if (legacy != null && (legacy.manifest() != null || legacy.acceptances() > 0)
+            || accepted.receipts().values().stream().anyMatch(r -> r.indexAfter().isPresent()))
           throw bad("Missing manifest");
+        scope.checkCurrent();
         return new Result(Status.ABSENT, "No index", null, 0, 0);
       }
-      Map<String, Path> files = indexFiles(index, limits);
-      Path manifestPath = files.remove("manifest.json");
-      if (manifestPath == null) throw bad("Missing manifest");
-      ReadBudget budget = new ReadBudget(limits.indexBytes());
-      String manifestText =
-          ArtifactJson.decode(budget.read(manifestPath, limits.entryBytes()), limits.entryBytes());
-      Map<?, ?> manifest =
-          object(
-              ArtifactJson.parse(manifestText),
-              "elements",
-              "files",
-              "next_element",
-              "next_role",
-              "receipt",
-              "roles");
-      Map<?, ?> elements = map(manifest.get("elements")),
-          roles = map(manifest.get("roles")),
-          listed = map(manifest.get("files"));
-      long nextElement = number(manifest.get("next_element"), 1, Integer.MAX_VALUE),
-          nextRole = number(manifest.get("next_role"), 1, Integer.MAX_VALUE);
-      Set<Integer> elementIds = elementIds(elements, nextElement);
-      Map<Integer, Role> roleIds = roleIds(roles, nextRole);
-      String receipt = matching(manifest.get("receipt"), ID),
-          manifestHash = hash(manifestText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-      IndexFiles indexFiles = classify(files);
-      Map<String, Path> chunks = indexFiles.chunks();
-      Map<String, Path> acceptances = indexFiles.acceptances();
-      checkListedChunks(listed, chunks);
-      String latestAfter =
-          checkAcceptances(acceptances, accepted.receipts(), receipt, budget, limits);
-      checkManifestHash(accepted.receipts().get(receipt), manifestHash, latestAfter);
-      for (var e : chunks.entrySet()) {
-        if (Thread.currentThread().isInterrupted())
-          throw new InterruptedIOException("Reading the index was stopped");
-        byte[] raw = budget.read(e.getValue(), limits.indexChunkBytes());
-        if (!hash(raw).equals(listed.get(e.getKey()))) throw bad("Chunk hash does not match");
-        records(raw, coordinates(e.getKey()), elementIds, roleIds, accepted.receipts());
-      }
+      var result = readIndex(accepted, limits);
       if (present(pending)) throw bad("A pending write exists");
-      return new Result(
-          Status.RECORDED,
-          "Recorded index integrity checked against supplied receipts",
-          receipt,
-          chunks.size(),
-          acceptances.size());
+      scope.checkCurrent();
+      return result;
     } catch (ArtifactJson.LimitException e) {
       return fail(Status.REFUSED, said(e));
     } catch (Refusal e) {
@@ -128,6 +93,71 @@ public final class OwnershipIndexInspection {
     } catch (IOException | java.io.UncheckedIOException | SecurityException e) {
       return fail(Status.UNREADABLE, "Unable to read index");
     }
+  }
+
+  private static Result readIndex(
+      ReceiptStoreInspection.AcceptedReceipts accepted, RecordLimits limits)
+      throws IOException, Refusal {
+    var scope = accepted.scope();
+    var world = scope.format();
+    var legacy = world == null ? null : world.legacy();
+    Path index = scope.index();
+    Map<String, Path> files = indexFiles(index, limits);
+    Path manifestPath = files.remove("manifest.json");
+    if (manifestPath == null) throw bad("Missing manifest");
+    ReadBudget budget = new ReadBudget(limits.indexBytes());
+    String manifestText =
+        ArtifactJson.decode(budget.read(manifestPath, limits.entryBytes()), limits.entryBytes());
+    Map<?, ?> manifest = map(ArtifactJson.parse(manifestText));
+    boolean imported = world != null && !manifest.containsKey("format");
+    checkIdentity(
+        manifest,
+        imported ? null : world,
+        "elements",
+        "files",
+        "next_element",
+        "next_role",
+        "receipt",
+        "roles");
+    Map<?, ?> elements = map(manifest.get("elements")),
+        roles = map(manifest.get("roles")),
+        listed = map(manifest.get("files"));
+    long nextElement = number(manifest.get("next_element"), 1, Integer.MAX_VALUE),
+        nextRole = number(manifest.get("next_role"), 1, Integer.MAX_VALUE);
+    String receipt = matching(manifest.get("receipt"), ID);
+    String manifestHash = hash(manifestText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    var names = ownerNames(elements, nextElement, world, imported);
+    Map<Integer, Role> roleIds = roleIds(roles, nextRole);
+    Path sidecar = files.remove("scope.json");
+    if (imported) {
+      if (world == null
+          || !world.importedReceipt(receipt)
+          || legacy == null
+          || !manifestHash.equals(legacy.manifest())) throw bad("Unbound legacy manifest");
+      checkScope(sidecar, manifestHash, names.ids(), budget, limits);
+    } else if (sidecar != null) throw bad("Unexpected scope file");
+    IndexFiles indexFiles = classify(files);
+    Map<String, Path> chunks = indexFiles.chunks();
+    Map<String, Path> acceptances = indexFiles.acceptances();
+    checkListedChunks(listed, chunks);
+    String latestAfter =
+        checkAcceptances(
+            acceptances, accepted.receipts(), receipt, budget, limits, names, imported);
+
+    checkManifestHash(accepted.receipts().get(receipt), manifestHash, latestAfter);
+    for (var e : chunks.entrySet()) {
+      if (Thread.currentThread().isInterrupted())
+        throw new InterruptedIOException("Reading the index was stopped");
+      byte[] raw = budget.read(e.getValue(), limits.indexChunkBytes());
+      if (!hash(raw).equals(listed.get(e.getKey()))) throw bad("Chunk hash does not match");
+      records(raw, coordinates(e.getKey()), names.knownIds(), roleIds, accepted.receipts());
+    }
+    return new Result(
+        Status.RECORDED,
+        "Recorded index integrity checked against supplied receipts",
+        receipt,
+        chunks.size(),
+        acceptances.size());
   }
 
   /// Every refusal and limit is raised with a message.
@@ -166,15 +196,61 @@ public final class OwnershipIndexInspection {
     return files;
   }
 
-  private static Set<Integer> elementIds(Map<?, ?> elements, long nextElement) throws Refusal {
-    Set<Integer> elementIds = new HashSet<>();
-    for (var e : elements.entrySet()) {
-      String name = string(e.getKey());
-      if (!name.matches(ELEMENT)) throw bad("Invalid element name");
-      int id = (int) number(e.getValue(), 1, Integer.MAX_VALUE - 1);
-      if (id >= nextElement || !elementIds.add(id)) throw bad("Invalid or duplicate element ID");
+  private static void checkIdentity(Map<?, ?> members, @Nullable WorldFormat world, String... keys)
+      throws Refusal {
+    var expected = new HashSet<>(Set.of(keys));
+    if (world != null) {
+      expected.add("world");
+      expected.add("format");
+      if (!Long.valueOf(2).equals(members.get("format"))
+          || !world.world().equals(members.get("world"))) throw bad("Ownership identity mismatch");
     }
-    return elementIds;
+    if (!members.keySet().equals(expected)) throw bad("Invalid members");
+  }
+
+  private static String element(
+      @Nullable Object value, @Nullable WorldFormat world, boolean imported) throws Refusal {
+    String name = string(value);
+    if (world == null) return matching(name, ELEMENT);
+    String prefix = world.assembly() + ".";
+    if (imported) return prefix + matching(name, ELEMENT);
+    if (!name.startsWith(prefix) || !name.substring(prefix.length()).matches(ELEMENT))
+      throw bad("Invalid element name");
+    return name;
+  }
+
+  private record OwnerNames(
+      @Nullable WorldFormat world, Map<String, Integer> ids, Set<Integer> knownIds) {}
+
+  private static OwnerNames ownerNames(
+      Map<?, ?> elements, long nextElement, @Nullable WorldFormat world, boolean imported)
+      throws Refusal {
+    var ids = new HashMap<String, Integer>();
+    var knownIds = new HashSet<Integer>();
+    for (var e : elements.entrySet()) {
+      String name = element(e.getKey(), world, imported);
+      int id = (int) number(e.getValue(), 1, Integer.MAX_VALUE - 1);
+      if (id >= nextElement || !knownIds.add(id)) throw bad("Invalid or duplicate element ID");
+      ids.put(name, id);
+    }
+    return new OwnerNames(world, ids, knownIds);
+  }
+
+  private static void checkScope(
+      @Nullable Path sidecar,
+      String manifest,
+      Map<String, Integer> ids,
+      ReadBudget budget,
+      RecordLimits limits)
+      throws IOException, Refusal {
+    if (sidecar == null) throw bad("Missing ownership scope");
+    String text =
+        ArtifactJson.decode(budget.read(sidecar, limits.entryBytes()), limits.entryBytes());
+    var scope = object(ArtifactJson.parse(text), "manifest", "elements");
+    var expected = new HashMap<String, Long>();
+    ids.forEach((name, id) -> expected.put(name, id.longValue()));
+    if (!manifest.equals(scope.get("manifest")) || !expected.equals(scope.get("elements")))
+      throw bad("Ownership scope does not match the imported manifest");
   }
 
   private static Map<Integer, Role> roleIds(Map<?, ?> roles, long nextRole) throws Refusal {
@@ -226,16 +302,24 @@ public final class OwnershipIndexInspection {
       Map<String, ReceiptStoreInspection.IndexReceipt> receipts,
       String receipt,
       ReadBudget budget,
-      RecordLimits limits)
+      RecordLimits limits,
+      OwnerNames names,
+      boolean importedManifest)
       throws IOException, Refusal {
+    var world = names.world();
+    long importedCount =
+        checkAcceptanceBoundary(world, receipt, acceptances.size(), importedManifest);
     String latestAfter = null;
-    int expected = 1;
+    int expected = 0;
     for (var e : acceptances.entrySet()) {
       if (!e.getKey()
-          .equals("accepted/a-" + String.format(Locale.ROOT, "%012d", expected++) + ".json"))
+          .equals("accepted/a-" + String.format(Locale.ROOT, "%012d", ++expected) + ".json"))
         throw bad("Missing acceptance record");
-      Map<?, ?> a = acceptance(e.getValue(), budget, limits);
+      boolean imported = expected <= importedCount;
+      Map<?, ?> a = acceptance(e.getValue(), budget, limits, names, imported);
       String after = matching(a.get("after"), HASH), ar = matching(a.get("receipt"), ID);
+      if (imported && (world == null || !world.importedReceipt(ar)))
+        throw bad("Imported acceptance names a new receipt");
       resource(a.get("dimension"));
       matching(a.get("snapshot"), HASH);
       number(a.get("tick"), Long.MIN_VALUE, Long.MAX_VALUE);
@@ -247,8 +331,23 @@ public final class OwnershipIndexInspection {
     return latestAfter;
   }
 
+  private static long checkAcceptanceBoundary(
+      @Nullable WorldFormat world, String receipt, int count, boolean importedManifest)
+      throws Refusal {
+    var legacy = world == null ? null : world.legacy();
+    long importedCount = legacy == null ? 0 : legacy.acceptances();
+    if (count < importedCount || (importedManifest && count != importedCount))
+      throw bad("Acceptance sequence disagrees with legacy boundary");
+    if (world != null
+        && !importedManifest
+        && world.importedReceipt(receipt)
+        && count == importedCount) throw bad("Missing evidence of ownership upgrade");
+    return importedCount;
+  }
+
   /// One acceptance lists each cell it accepted, so those are checked as they are read.
-  private static Map<?, ?> acceptance(Path file, ReadBudget budget, RecordLimits limits)
+  private static Map<?, ?> acceptance(
+      Path file, ReadBudget budget, RecordLimits limits, OwnerNames names, boolean imported)
       throws IOException, Refusal {
     long size = budget.take(file, limits.indexBytes());
     var members = new HashMap<String, Object>();
@@ -271,7 +370,7 @@ public final class OwnershipIndexInspection {
             stream.array(() -> {
               var item = stream.value();
               try {
-                acceptanceRecord(item);
+                acceptanceRecord(item, names, imported);
               } catch (Refusal wrong) {
                 if (refused[0] == null) refused[0] = wrong;
               }
@@ -281,9 +380,17 @@ public final class OwnershipIndexInspection {
       stream.end();
     }
     if (refused[0] != null) throw refused[0];
-    Map<?, ?> a = object(members, "after", "dimension", "receipt", "records", "snapshot", "tick");
-    if (Integer.valueOf(0).equals(a.get("records"))) throw bad("Empty acceptance record");
-    return a;
+    checkIdentity(
+        members,
+        imported ? null : names.world(),
+        "after",
+        "dimension",
+        "receipt",
+        "records",
+        "snapshot",
+        "tick");
+    if (Integer.valueOf(0).equals(members.get("records"))) throw bad("Empty acceptance record");
+    return members;
   }
 
   private static void checkManifestHash(
@@ -438,13 +545,24 @@ public final class OwnershipIndexInspection {
         || r.indexAfter().isEmpty()) throw bad("Invalid Apply receipt reference in chunk");
   }
 
-  private static void acceptanceRecord(@Nullable Object v) throws Refusal {
+  private static void acceptanceRecord(@Nullable Object v, OwnerNames names, boolean imported)
+      throws Refusal {
     Map<?, ?> r = object(v, "at", "co_owners", "element", "expected", "found", "role", "since");
     List<?> at = list(r.get("at"));
     if (at.size() != 3) throw bad("Invalid position");
     for (Object n : at) number(n, Long.MIN_VALUE, Long.MAX_VALUE);
-    matching(r.get("element"), ELEMENT);
-    for (Object o : list(r.get("co_owners"))) matching(o, ELEMENT);
+    String owner = element(r.get("element"), names.world(), imported);
+    if (names.world() != null && !names.ids().containsKey(owner))
+      throw bad("Unknown acceptance owner");
+    int previous = 0;
+    for (Object o : list(r.get("co_owners"))) {
+      String coOwner = element(o, names.world(), imported);
+      if (names.world() == null) continue;
+      Integer id = names.ids().get(coOwner);
+      if (id == null || id <= previous || coOwner.equals(owner))
+        throw bad("Invalid acceptance co-owner");
+      previous = id;
+    }
     resource(r.get("role"));
     matching(r.get("since"), ID);
     content(r.get("expected"));

@@ -19,6 +19,10 @@ record ArtifactScope(Path root, @Nullable WorldFormat format) {
     return root.resolve(format == null ? "receipts" : ".ae-world/history/entries");
   }
 
+  Path index() {
+    return root.resolve(format == null ? "index" : ".ae-world/ownership");
+  }
+
   Path pendingIndex() {
     return root.resolve(
         format == null ? ".ae/index/pending.json" : ".ae-world/ownership/pending.json");
