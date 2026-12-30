@@ -41,6 +41,11 @@ final class SolveReviews {
       return offer.design() == null;
     }
 
+    boolean worldSurvey() {
+      var result = request.result();
+      return survey() && result != null && result.surveyGuard().isPresent();
+    }
+
     boolean designChanged(@Nullable Long openVersion) {
       return !Objects.equals(openVersion, offer.version());
     }
@@ -215,7 +220,8 @@ final class SolveReviews {
   private Admission admit(Single review, long pressedGeneration, AcceptanceFacts facts) {
     if (review == null || review != single()) return Admission.REPLACED_REVIEW;
     // Opening or closing a design can change its version without advancing the edit generation.
-    if (pressedGeneration != facts.designGeneration()
+    // World surveys recheck only the paths they touch at publication, even after a wait.
+    if (pressedGeneration != facts.designGeneration() && !review.worldSurvey()
         || review.designChanged(facts.openVersion())
         || changedSinceStart(review)) return Admission.STALE_DESIGN;
     if (!facts.ownsJob()) return Admission.REPLACED_REVIEW;
@@ -228,8 +234,8 @@ final class SolveReviews {
     };
   }
 
-  /// Waiting is available only for one solve. The press belongs to that exact review and edit
-  /// generation even if an equivalent job or document version appears later.
+  /// A waiting press belongs to this exact review. Only a world survey can outlive an unrelated
+  /// edit.
   Deferred defer(Single review, long designGeneration) {
     if (deferred == null) deferred = new Deferred(review, designGeneration);
     return deferred;

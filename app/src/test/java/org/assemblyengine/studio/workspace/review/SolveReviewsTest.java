@@ -12,7 +12,9 @@ import java.util.List;
 import java.util.Optional;
 import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.proposal.SolverOffer;
+import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.review.SolveReviews.AcceptanceFacts;
 import org.assemblyengine.studio.workspace.review.SolveReviews.Admission;
@@ -91,6 +93,51 @@ class SolveReviewsTest {
 
     var edited = new AcceptanceFacts(8, null, true, SolveAdmission.READY);
     assertEquals(Admission.STALE_DESIGN, reviews.resume(reviews.defer(review, 7), edited));
+  }
+
+  @Test
+  void onlyAnOwnedWorldSurveyMayResumeAfterAnUnrelatedEdit() {
+    var reviews = new SolveReviews();
+    var job = "a".repeat(64);
+    var guard = new WorkspaceEdit.SurveyGuard(job, "sha256:" + "b".repeat(64));
+    var result =
+        new JobClient.Result(
+            job,
+            JobClient.Outcome.DONE,
+            List.of(),
+            new JobClient.Report("Surveyed", List.of()),
+            Optional.of(new WorkspaceEdit(List.of(guard))),
+            Optional.empty());
+    var offer =
+        new SolverOffer(
+            job, null, null, List.of(), List.of(), List.of(), List.of(), null, null, null, null,
+            null);
+    var world =
+        new SolveReviews.Single(
+            new SolverOffer.Request(job, "component", null, result, "sample"),
+            offer,
+            null,
+            List.of(),
+            List.of());
+    reviews.show(world);
+    var waiting = reviews.defer(world, 7);
+    reviews.heardDesignChange(10);
+    var edited = new AcceptanceFacts(8, null, true, SolveAdmission.READY);
+    assertEquals(Admission.READY, reviews.resume(waiting, edited));
+    assertTrue(reviews.canCommit(world, owner -> true));
+    assertEquals(
+        Admission.REPLACED_REVIEW,
+        reviews.resume(
+            reviews.defer(world, 7), new AcceptanceFacts(8, null, false, SolveAdmission.READY)));
+    var site =
+        new SolveReviews.Single(
+            new SolverOffer.Request(job, "component", null, null, "sample"),
+            offer,
+            null,
+            List.of(),
+            List.of());
+    reviews.show(site);
+    assertEquals(Admission.STALE_DESIGN, reviews.resume(reviews.defer(site, 7), edited));
   }
 
   @Test

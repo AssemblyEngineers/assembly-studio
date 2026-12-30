@@ -976,7 +976,7 @@ public final class SolverAcceptance {
       var proof = Path.of(".ae-world/jobs", offer.job(), "survey.json");
       require(disk.size(proof) != null, "The retained survey is missing. Run the survey again.");
       SitePath.requireSingleLink(disk.site.resolve(proof), proof);
-      for (var file : offer.destinations()) checkSurveyPath(file);
+      for (var file : offer.destinations()) world.checkAssemblyFile(file);
     }
     if (offer.bindings() != null) {
       var table = offer.bindings().file();
@@ -1011,17 +1011,6 @@ public final class SolverAcceptance {
       SitePath.requireWritable(disk.site, edit.file());
       if (!edit.creates()) plain(edit.file());
     }
-  }
-
-  private void checkSurveyPath(Path path) throws IOException {
-    var assembly = Path.of(Objects.requireNonNull(world).assembly());
-    var local = assembly.relativize(path);
-    var root = disk.site.resolve(assembly);
-    SitePath.requireWritable(root, local);
-    var observed = SitePath.observe(root, local);
-    if (observed != null) SitePath.requireSingleLink(root.resolve(local), path);
-    for (var folder = path.getParent(); folder != null; folder = folder.getParent())
-      SitePath.checkAssemblyDirectory(disk.site.resolve(folder), folder);
   }
 
   private void plain(Path path) throws IOException {
@@ -1310,7 +1299,10 @@ public final class SolverAcceptance {
 
     private static JournalFiles survey(List<@Nullable Object> rows, WorldFormat world)
         throws IOException {
-      require(!rows.isEmpty() && rows.size() <= 1025, "Invalid survey journal file count.");
+      // The manifest byte limit bounds all entries. Only the data files have a separate count
+      // limit, since a survey may edit several designs alongside its full set of data files.
+      require(!rows.isEmpty(), "Invalid survey journal file count.");
+      int dataFiles = 0;
       var paths = new HashSet<Path>();
       var entries = new ArrayList<Original>();
       boolean design = false;
@@ -1320,7 +1312,10 @@ public final class SolverAcceptance {
         if (SolverOffer.worldDesign(Path.of(name))) design = true;
         else
           require(
-              !design && entry.hash() == null && ProposedFiles.dataPath(name),
+              !design
+                  && entry.hash() == null
+                  && ProposedFiles.dataPath(name)
+                  && ++dataFiles <= ProposedFiles.MAX_DATA_FILES,
               "Invalid survey journal destination.");
         entries.add(entry);
       }

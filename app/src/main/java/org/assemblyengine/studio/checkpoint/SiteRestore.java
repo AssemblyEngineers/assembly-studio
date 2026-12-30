@@ -137,6 +137,7 @@ final class SiteRestore {
   private void confirm(String path, Restoration step, Progress progress) throws IOException {
     if (world == null) return;
     forceParents(path);
+    world.checkBoundary(path);
     progress.completed(step);
   }
 
@@ -206,6 +207,7 @@ final class SiteRestore {
   /// [#requireApproved] at the moment of a write or delete, with the folder's form asked again.
   private void requireUnconverted(String path, @Nullable String approved) throws IOException {
     unconverted();
+    if (world != null) world.checkBoundary(path);
     requireApproved(path, approved);
   }
 

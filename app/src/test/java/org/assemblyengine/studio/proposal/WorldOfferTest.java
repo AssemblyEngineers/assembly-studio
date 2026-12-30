@@ -1127,6 +1127,118 @@ class WorldOfferTest implements SolverAcceptance.Host {
   }
 
   @Test
+  void interruptedPublicationRecoversAFullSurveyWithTwoDesigns() throws IOException {
+    survey("bay/new.ae");
+    var data = Files.readAllBytes(site.resolve(files.removeFirst()));
+    changes.removeFirst();
+    var second = new LinkedHashMap<>(Json.object(changes.getFirst()));
+    second.put("uri", uri("bay/other.ae"));
+    changes.add(1, second);
+    var folder = JOBS + JOB + "/";
+    for (int i = 0; i < 1024; i++) {
+      var name = "sample_%04d".formatted(i);
+      var source = folder + name;
+      Files.write(site.resolve(source), data);
+      files.add(i, source);
+      changes.add(
+          i,
+          Map.of(
+              "kind",
+              "dataFile",
+              "oldUri",
+              uri(source),
+              "newUri",
+              uri("bay/data/" + name),
+              "fingerprint",
+              StoreDisk.hash(data)));
+    }
+    assertThrows(
+        InterruptedPublication.class,
+        () ->
+            acceptance.accept(
+                surveyRequest(),
+                this,
+                step -> {
+                  if (step.equals("bay/new.ae")) throw new InterruptedPublication();
+                }));
+    assertTrue(Files.exists(pending));
+    assertTrue(Files.exists(site.resolve("bay/data/sample_1023")));
+    Proposal.open(root, world);
+    assertFalse(Files.exists(pending));
+    assertFalse(Files.exists(site.resolve("bay/data")));
+    assertFalse(Files.exists(site.resolve("bay/new.ae")));
+    assertFalse(Files.exists(site.resolve("bay/other.ae")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"staged", "synced", "checkpointed"})
+  void aNestedWorldDuringPublicationRefusesTheWholeSurvey(String at) throws IOException {
+    survey("bay/new.ae");
+    var marker = site.resolve("bay/.ae-world");
+    assertThrows(
+        IOException.class,
+        () ->
+            acceptance.accept(
+                surveyRequest(),
+                this,
+                step -> {
+                  if (step.equals(at)) Files.createDirectory(marker);
+                }));
+    assertTrue(Files.isDirectory(marker));
+    assertFalse(Files.exists(site.resolve("bay/data/sample.bin")));
+    assertFalse(Files.exists(site.resolve("bay/new.ae")));
+    assertFalse(Files.exists(pending));
+    assertFalse(proposal.canUndoSolve());
+  }
+
+  @Test
+  void aLinkedStagedFileAtPublicationRefusesTheSurveyEvenWithIdenticalBytes() throws IOException {
+    survey("bay/new.ae");
+    var staged = site.resolve(files.getFirst());
+    assertThrows(
+        IOException.class,
+        () ->
+            acceptance.accept(
+                surveyRequest(),
+                this,
+                step -> {
+                  if (step.equals("staged")) Files.createLink(site.resolve("copy"), staged);
+                }));
+    assertFalse(Files.exists(site.resolve("bay/data/sample.bin")));
+    assertFalse(Files.exists(site.resolve("bay/new.ae")));
+    assertFalse(Files.exists(pending));
+  }
+
+  @Test
+  void undoAndRedoCheckTheAssemblyBoundaryAndLinksBeforeChangingEitherFile() throws IOException {
+    survey("bay/new.ae");
+    acceptance.accept(surveyRequest(), this);
+    var decision = proposal.keepAcceptedSolve();
+    var marker = site.resolve("bay/.ae-world");
+    var data = site.resolve("bay/data/sample.bin");
+    var design = site.resolve("bay/new.ae");
+    var link = site.resolve("copy");
+    Files.createLink(link, design);
+    assertThrows(IOException.class, () -> proposal.replayAcceptance(decision, false));
+    Files.delete(link);
+    Files.createDirectory(marker);
+    assertThrows(IOException.class, proposal::undoSolve);
+    assertThrows(IOException.class, () -> proposal.replayAcceptance(decision, false));
+    assertTrue(Files.exists(data));
+    assertTrue(Files.exists(design));
+    Files.delete(marker);
+    proposal.replayAcceptance(decision, false);
+    Files.createDirectory(marker);
+    assertThrows(IOException.class, () -> proposal.replayAcceptance(decision, true));
+    assertFalse(Files.exists(data));
+    assertFalse(Files.exists(design));
+    Files.delete(marker);
+    proposal.replayAcceptance(decision, true);
+    assertTrue(Files.exists(data));
+    assertTrue(Files.exists(design));
+  }
+
+  @Test
   void aStoppedSurveyPublicationRecoversWithoutABindingTable() throws IOException {
     survey("bay/new.ae");
     assertThrows(

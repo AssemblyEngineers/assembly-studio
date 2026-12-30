@@ -15,7 +15,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 /// The design files and new data files of an offer, held to the engine's contract before anything
 /// reads the site for them. The limits are those of the survey contract.
 final class ProposedFiles {
-  private static final int MAX_DATA_FILES = 1024;
+  static final int MAX_DATA_FILES = 1024;
   private static final int MAX_PATH_BYTES = 500;
   private static final int MAX_NAME_BYTES = 200;
 

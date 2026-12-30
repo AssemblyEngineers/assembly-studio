@@ -232,9 +232,7 @@ final class SolveAcceptPress {
     end(review);
     // A refused world survey stays open until the builder decides it. The same exact
     // result can be checked again, for instance after a conflicting file is moved away.
-    if (!(review instanceof SolveReviews.Single single
-        && single.survey()
-        && Objects.requireNonNull(single.request().result()).surveyGuard().isPresent())) {
+    if (!(review instanceof SolveReviews.Single single && single.worldSurvey())) {
       solves.requireRerun(review);
       if (review instanceof SolveReviews.Single single)
         previews.revokeData(single.offer().job(), single.origin(), "discarded");

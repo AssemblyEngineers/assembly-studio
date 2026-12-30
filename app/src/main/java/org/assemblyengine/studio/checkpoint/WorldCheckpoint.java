@@ -144,13 +144,18 @@ record WorldCheckpoint(WorldFormat world) {
     for (var path : plan.filePaths()) {
       SiteFiles.inside(world.root(), path);
       if (!covers(from, path, leaving)) throw new IOException("Outside the open assembly: " + path);
-      if (path.startsWith(prefix("data/")))
-        SitePath.requireWritable(assembly(), Path.of(path.substring(prefix("").length())));
+      checkBoundary(path);
     }
     for (var path : plan.createFolders())
       if (!directory(path)) throw new IOException("Outside the open assembly: " + path);
     for (var path : plan.removeFolders())
       if (!directory(path)) throw new IOException("Outside the open assembly: " + path);
+  }
+
+  void checkBoundary(String path) throws IOException {
+    if (design(path) || surveyData(path)) world.checkAssemblyFile(Path.of(path));
+    else if (path.startsWith(prefix("data/")))
+      SitePath.requireWritable(assembly(), Path.of(path.substring(prefix("").length())));
   }
 
   // A case-insensitive lookup must never let a restore rename an ancestor of the declared store.

@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
 /// The record boundary for a world already identified by the Engine's inspection. An artifact
@@ -123,6 +124,27 @@ public final class WorldFormat {
     String text = ArtifactJson.read(file);
     NewerWorld.checkConversion(root);
     return text;
+  }
+
+  /// A new file may have no entry yet. Its assembly and every existing parent must still be
+  /// accessible to the module, including when another process adds a nested world mid-edit.
+  public void checkAssemblyFile(Path file) throws IOException {
+    var folder = Path.of(assembly);
+    if (!file.startsWith(folder) || file.equals(folder) || !file.normalize().equals(file))
+      throw new IOException("Outside the open assembly: " + file);
+    var local = folder.relativize(file);
+    var base = root.resolve(folder);
+    var observed = SitePath.observe(root, file);
+    SitePath.requireWritable(base, local);
+    for (var name : List.of("site.ae", "ae.lock", ".ae"))
+      if (!Files.notExists(base.resolve(name), LinkOption.NOFOLLOW_LINKS))
+        throw new IOException("Conflicting site path: " + folder.resolve(name));
+    for (var parent = file.getParent(); parent != null; parent = parent.getParent())
+      SitePath.checkAssemblyDirectory(root.resolve(parent), parent);
+    if (observed != null) {
+      SitePath.requireSingleLink(root.resolve(file), file);
+      observed.verify();
+    }
   }
 
   /// A read must not straddle conversion or take its scope from an earlier declaration.

@@ -8,6 +8,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.assemblyengine.studio.artifacts.WorldFormat;
@@ -17,7 +18,7 @@ import org.jspecify.annotations.Nullable;
 /// Studio's site lock serializes acceptances. A second editor can still change a design on disk.
 /// Compare the site's inputs around the check and write, excluding Studio's own transaction.
 record ReviewedDesigns(
-    StoreDisk disk, Map<Path, String> files, @Nullable WorldFormat world, boolean survey) {
+    StoreDisk disk, Map<Path, String> files, @Nullable WorldFormat world, Set<Path> surveyPaths) {
   /// A survey's original capture is evidence, not a requirement to retain the current snapshot.
   /// Only the touched files, the layout and this job's retained bytes need to stay fixed.
   static ReviewedDesigns survey(StoreDisk disk, WorldFormat world, SolverOffer offer)
@@ -30,14 +31,19 @@ record ReviewedDesigns(
     return surveyInputs(disk, world, paths);
   }
 
-  private static ReviewedDesigns surveyInputs(
-      StoreDisk disk, WorldFormat world, java.util.Set<Path> paths) throws IOException {
+  private static ReviewedDesigns surveyInputs(StoreDisk disk, WorldFormat world, Set<Path> paths)
+      throws IOException {
     world.checkCurrent();
     var files = new TreeMap<Path, String>();
-    for (var path : paths)
-      if (disk.stat(path) != null) files.put(path, disk.copy(path, null, Long.MAX_VALUE).digest());
+    for (var path : paths) {
+      if (path.startsWith(world.assembly())) world.checkAssemblyFile(path);
+      if (disk.stat(path) != null) {
+        SitePath.requireSingleLink(disk.site.resolve(path), path);
+        files.put(path, disk.copy(path, null, Long.MAX_VALUE).digest());
+      }
+    }
     world.checkCurrent();
-    return new ReviewedDesigns(disk, Map.copyOf(files), world, true);
+    return new ReviewedDesigns(disk, Map.copyOf(files), world, Set.copyOf(paths));
   }
 
   static ReviewedDesigns capture(StoreDisk disk, @Nullable WorldFormat world) throws IOException {
@@ -107,14 +113,14 @@ record ReviewedDesigns(
           }
         });
     if (world != null) world.checkCurrent();
-    return new ReviewedDesigns(disk, Map.copyOf(files), world, false);
+    return new ReviewedDesigns(disk, Map.copyOf(files), world, Set.of());
   }
 
   /// Keep the whole buffer list for the Engine, but only touched designs and headers can invalidate
   /// a survey once the Engine has checked it.
   Map<String, SolverAcceptance.Buffer> checkedBuffers(
       Map<String, SolverAcceptance.Buffer> open, List<SolverOffer> offers) {
-    if (!survey) return open;
+    if (surveyPaths.isEmpty()) return open;
     var paths = new TreeSet<>(offers.getFirst().destinations());
     paths.add(Path.of("world.ae"));
     paths.add(Path.of(java.util.Objects.requireNonNull(world).assembly(), "assembly.ae"));
@@ -126,8 +132,8 @@ record ReviewedDesigns(
 
   void verify(Map<Path, String> expected) throws IOException {
     var current =
-        survey
-            ? surveyInputs(disk, java.util.Objects.requireNonNull(world), expected.keySet()).files()
+        !surveyPaths.isEmpty()
+            ? surveyInputs(disk, java.util.Objects.requireNonNull(world), surveyPaths).files()
             : capture(disk, world).files();
     if (expected.equals(current)) return;
     var paths = new TreeSet<>(expected.keySet());
@@ -138,7 +144,7 @@ record ReviewedDesigns(
             SolverAcceptance.Check.CONFLICT,
             new SolverAcceptance.Told(
                 SitePath.slashed(path)
-                    + (survey
+                    + (!surveyPaths.isEmpty()
                         ? " changed while Studio was checking the survey."
                         : " changed while Studio was checking the solve. Solve again.")));
     }
