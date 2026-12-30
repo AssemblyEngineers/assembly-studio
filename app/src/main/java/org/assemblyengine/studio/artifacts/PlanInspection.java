@@ -212,12 +212,33 @@ public final class PlanInspection {
           .registry()
           .equals(ArtifactSha256.fingerprint(text.getBytes(StandardCharsets.UTF_8))))
         return Optional.empty();
-      if (ArtifactJson.parse(text) instanceof Map<?, ?> registry
-          && registry.get("game") instanceof String game
-          && !game.isBlank()) return Optional.of(game);
+      return game(text);
     } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
       return Optional.empty();
     }
+  }
+
+  public static Optional<String> registryGame(WorldFormat world, Manifest manifest) {
+    var provenance = manifest.provenance();
+    if (provenance == null || provenance.registry() == null) return Optional.empty();
+    try {
+      var data = WorldPlan.metadata(world, manifest.planId());
+      if (data.plan().historical() != manifest.historical()
+          || !provenance.registry().equals(data.files().get("registry.json")))
+        return Optional.empty();
+      String text = data.companion("registry.json");
+      RegistrySchema.validate(ArtifactJson.parse(text));
+      world.checkCurrent();
+      return game(text);
+    } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+      return Optional.empty();
+    }
+  }
+
+  private static Optional<String> game(String text) {
+    if (ArtifactJson.parse(text) instanceof Map<?, ?> registry
+        && registry.get("game") instanceof String game
+        && !game.isBlank()) return Optional.of(game);
     return Optional.empty();
   }
 
@@ -362,6 +383,14 @@ public final class PlanInspection {
       var text = ArtifactJson.read(current, MAX_MANIFEST_BYTES);
       return ArtifactJson.parse(text) instanceof Map<?, ?> map ? map.containsKey("releases") : null;
     } catch (IOException | RuntimeException unreadable) {
+      return null;
+    }
+  }
+
+  public static @Nullable Boolean releases(WorldFormat world, String planId) {
+    try {
+      return WorldPlan.metadata(world, planId).fields().containsKey("releases");
+    } catch (IOException | SecurityException unreadable) {
       return null;
     }
   }

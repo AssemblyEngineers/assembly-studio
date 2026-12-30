@@ -2,11 +2,14 @@ package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiFunction;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -29,10 +32,43 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
         .orElse(null);
   }
 
+  /// A historical plan is evidence for replay, never a candidate for the current design.
+  public static @Nullable String newestPlan(WorldFormat world) {
+    var discovery = PlanInspection.discover(world);
+    if (discovery.status() != PlanInspection.DiscoveryStatus.AVAILABLE) return null;
+    String newest = null;
+    Instant latest = Instant.MIN;
+    var legacy = world.legacy();
+    try {
+      for (String id : discovery.planIds()) {
+        if (legacy != null && legacy.plans().containsKey(id)) continue;
+        var plan = WorldPlan.resolve(world, id);
+        if (plan == null) continue;
+        Instant modified =
+            Files.getLastModifiedTime(plan.manifest(), LinkOption.NOFOLLOW_LINKS).toInstant();
+        // Discovery lists IDs in ascending order, so the first wins a tie.
+        if (modified.isAfter(latest)) {
+          latest = modified;
+          newest = id;
+        }
+      }
+      world.checkCurrent();
+      return newest;
+    } catch (IOException | IllegalArgumentException | SecurityException changed) {
+      return null;
+    }
+  }
+
   /// Reads only the manifest. A successful command does not make its output immune to a disk change
   /// before Studio reads it.
   public static PlanDesignInputs read(Path site, String planId) throws IOException {
     return readManifest(manifestFile(site, planId), planId);
+  }
+
+  /// Historical inputs retain the original site-relative paths that their model hash covers.
+  public static PlanDesignInputs read(WorldFormat world, String planId) throws IOException {
+    var metadata = WorldPlan.metadata(world, planId);
+    return inputs(metadata.fingerprint(), metadata.fields());
   }
 
   /// Rechecks the selected plan folder and manifest when loading a saved render.
@@ -53,6 +89,18 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
             new Observation(
                 fromManifest(text, map),
                 !names.isEmpty() && names.equals(Set.copyOf((List<?>) map.get("elements")))));
+  }
+
+  public static Observation observe(WorldFormat world, String planId, Set<String> names)
+      throws IOException {
+    var metadata = WorldPlan.metadata(world, planId);
+    var elements = (List<?>) Objects.requireNonNull(metadata.fields().get("elements"));
+    String prefix = metadata.plan().historical() ? world.assembly() + "." : "";
+    boolean covers =
+        !names.isEmpty()
+            && names.size() == elements.size()
+            && elements.stream().allMatch(name -> names.contains(prefix + name));
+    return new Observation(inputs(metadata.fingerprint(), metadata.fields()), covers);
   }
 
   private static SitePath.@Nullable Observation manifestFile(Path site, String planId)
@@ -77,11 +125,15 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
 
   static PlanDesignInputs fromManifest(String text, Map<?, ?> map) {
     PlanManifestSchema.validate(map);
+    return inputs(fingerprint(text), map);
+  }
+
+  private static PlanDesignInputs inputs(String fingerprint, Map<?, ?> map) {
     List<String> data =
         map.get("data_files") instanceof List<?> paths
             ? paths.stream().map(String.class::cast).toList()
             : List.of();
-    return new PlanDesignInputs(fingerprint(text), data);
+    return new PlanDesignInputs(fingerprint, data);
   }
 
   private static String fingerprint(String text) {

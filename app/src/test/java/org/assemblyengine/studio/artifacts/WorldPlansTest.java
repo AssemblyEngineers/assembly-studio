@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.assemblyengine.studio.json.Json;
@@ -221,6 +222,177 @@ class WorldPlansTest {
     Path file = scope.receipts().resolve(RecordFixtures.id(1)).resolve("receipt.json");
     Files.writeString(file, Files.readString(file).replace("\"stage\":0", "\"stage\":1"));
     assertFalse(ReceiptStoreInspection.appliedReceipt(world, "absent").known());
+  }
+
+  private static String note(String plan, String file, String hash) {
+    return CanonicalJson.encode(
+        Map.of(
+            "by",
+            "reviewer",
+            "plan_id",
+            plan,
+            "snapshot",
+            HASH,
+            "renders",
+            List.of(Map.of("file", file, "hash", hash))));
+  }
+
+  @Test
+  void acceptsOriginalRenderPathsOnlyForTheInventoriedRecord() throws IOException {
+    String id = plan(true, "floor", "minecraft:overworld");
+    Path folder = history.resolve(id);
+    var world = world(Map.of(id, RecordReader.fingerprint(folder.resolve("manifest.json"))), 0);
+    Path image = Files.createDirectories(folder.resolve("renders")).resolve("iso.change.png");
+    Files.writeString(image, "sample");
+    String original = ".ae/plans/" + id + "/renders/iso.change.png";
+    String physical = ".ae-world/history/legacy/plans/" + id + "/renders/iso.change.png";
+    Path review = Files.createDirectories(store.resolve("reviews")).resolve(id + ".json");
+    String hash = RecordReader.fingerprint(image);
+    String note = note(id, original, hash);
+    Files.writeString(review, note);
+    assertEquals(
+        InspectionRecordInspection.Status.REFUSED,
+        InspectionRecordInspection.inspect(world, id).status());
+    String path = ".ae-world/reviews/" + id + ".json";
+    Files.writeString(
+        store.resolve("conversion.json"),
+        CanonicalJson.encode(
+            Map.of(
+                "format",
+                2L,
+                "world",
+                "hall",
+                "files",
+                Map.of(path, RecordReader.fingerprint(review)),
+                "directories",
+                List.of(".ae-world/reviews"))));
+    var result = InspectionRecordInspection.inspect(world, id);
+    assertEquals(InspectionRecordInspection.Status.UNVERIFIED, result.status(), result.reason());
+    assertEquals(original, result.record().renders().getFirst().file());
+    Files.writeString(review, note.replace("reviewer", "other"));
+    assertEquals(
+        InspectionRecordInspection.Status.REFUSED,
+        InspectionRecordInspection.inspect(world, id).status());
+    Files.writeString(review, note(id, physical, hash));
+    assertEquals(
+        InspectionRecordInspection.Status.UNVERIFIED,
+        InspectionRecordInspection.inspect(world, id).status());
+    String mixed =
+        CanonicalJson.encode(
+            Map.of(
+                "by",
+                "reviewer",
+                "plan_id",
+                id,
+                "snapshot",
+                HASH,
+                "renders",
+                List.of(
+                    Map.of("file", physical, "hash", hash),
+                    Map.of("file", original, "hash", hash))));
+    Files.writeString(review, mixed);
+    assertEquals(
+        InspectionRecordInspection.Status.MALFORMED,
+        InspectionRecordInspection.inspect(world, id).status());
+    Files.writeString(review, note(id, physical, hash));
+    Files.writeString(image, "changed");
+    assertEquals(
+        InspectionRecordInspection.Status.PARTIAL,
+        InspectionRecordInspection.inspect(world, id).status());
+  }
+
+  @Test
+  void keepsRollbackNotesSeparateAndAllowsMissingPlanManifest() throws IOException {
+    String id = plan(false, "bay.floor", "minecraft:overworld");
+    var world = world(Map.of(), 0);
+    Path folder = current.resolve(id);
+    Path image = Files.createDirectories(folder.resolve("renders")).resolve("iso.before.png");
+    Files.writeString(image, "sample");
+    Path reviews = Files.createDirectories(store.resolve("reviews"));
+    String name = ".ae-world/plans/" + id + "/renders/iso.before.png";
+    String note = note(id, name, RecordReader.fingerprint(image));
+    Files.writeString(reviews.resolve(id + ".json"), note);
+    assertEquals(
+        InspectionRecordInspection.Status.UNVERIFIED,
+        InspectionRecordInspection.inspect(world, id).status());
+    assertEquals(
+        InspectionRecordInspection.Status.ABSENT,
+        InspectionRecordInspection.inspectRollback(world, id).status());
+    Path rollback = reviews.resolve(id + ".rollback.json");
+    Files.writeString(rollback, note.replace("before", "after"));
+    assertEquals(
+        InspectionRecordInspection.Status.MALFORMED,
+        InspectionRecordInspection.inspectRollback(world, id).status());
+    Files.writeString(rollback, note);
+    Files.delete(folder.resolve("manifest.json"));
+    assertEquals(
+        InspectionRecordInspection.Status.UNVERIFIED,
+        InspectionRecordInspection.inspectRollback(world, id).status());
+    assertNull(InspectionRecordInspection.inspect(world, id).record());
+  }
+
+  @Test
+  void readsCurrentAndHistoricalRenderMetadataAndImages() throws Exception {
+    String old = plan(true, "floor", "minecraft:overworld");
+    String recent = plan(false, "bay.floor", "minecraft:overworld");
+    var world =
+        world(
+            Map.of(old, RecordReader.fingerprint(history.resolve(old).resolve("manifest.json"))),
+            0);
+    for (String id : List.of(old, recent)) {
+      var renders = (id.equals(old) ? history : current).resolve(id).resolve("renders");
+      Files.move(RealRenderFixture.install(root.resolve("staging")), renders);
+      Path file = renders.resolve("renders.json");
+      String text = Files.readString(file).replace(RealRenderFixture.PLAN, id);
+      Files.writeString(file, text);
+      var index = RenderInspection.inspect(world, id);
+      assertEquals(RenderInspection.Status.UNVERIFIED, index.status(), index.reason());
+      var entry = (RenderInspection.Rendered) index.entries().getFirst();
+      assertEquals(RenderImage.Status.UNVERIFIED, RenderImage.read(world, id, entry).status());
+      Files.writeString(file, text.replace("iso", "unknown_view"));
+      Files.move(renders.resolve("iso.change.png"), renders.resolve("unknown_view.change.png"));
+      assertEquals(RenderInspection.Status.MALFORMED, RenderInspection.inspect(world, id).status());
+      assertEquals(RenderImage.Status.REFUSED, RenderImage.read(world, id, entry).status());
+    }
+    Files.createDirectories(current.resolve(old));
+    assertTrue(RenderInspection.inspect(world, old).entries().isEmpty());
+  }
+
+  @Test
+  void readsScopedPlanMetadataWithoutRewritingHistoricalPaths() throws IOException {
+    String old = plan(true, "floor", "minecraft:overworld");
+    Path oldFile = history.resolve(old).resolve("manifest.json");
+    String digest = RecordReader.fingerprint(oldFile);
+    var world = world(Map.of(old, digest), 0);
+    assertNull(PlanDesignInputs.newestPlan(world));
+    String recent = plan(false, "bay.floor", "minecraft:overworld");
+    Path recentFile = current.resolve(recent).resolve("manifest.json");
+    Files.setLastModifiedTime(
+        oldFile, java.nio.file.attribute.FileTime.fromMillis(2_000_000_000_000L));
+    assertEquals(recent, PlanDesignInputs.newestPlan(world));
+    assertEquals(List.of("data/shape.bin"), PlanDesignInputs.read(world, old).dataFiles());
+    assertEquals(List.of("bay/data/shape.bin"), PlanDesignInputs.read(world, recent).dataFiles());
+    assertEquals(digest, PlanDesignInputs.read(world, old).manifestFingerprint());
+    for (String id : List.of(old, recent)) {
+      var observation = PlanDesignInputs.observe(world, id, Set.of("bay.floor", "bay.other"));
+      assertTrue(observation.coversElements());
+      assertFalse(
+          PlanDesignInputs.observe(world, id, Set.of("other.floor", "other.other"))
+              .coversElements());
+      var plan = PlanInspection.inspect(world, id).manifest();
+      assertTrue(PlanInspection.registryGame(world, plan).isPresent());
+      assertEquals(Boolean.FALSE, PlanInspection.releases(world, id));
+      var registry = (id.equals(old) ? history : current).resolve(id).resolve("registry.json");
+      Files.writeString(registry, "{}");
+      assertTrue(PlanInspection.registryGame(world, plan).isEmpty());
+    }
+    Files.writeString(oldFile, Files.readString(oldFile).replace(HASH, "sha256:" + "b".repeat(64)));
+    assertThrows(IOException.class, () -> PlanDesignInputs.read(world, old));
+    assertNull(PlanInspection.releases(world, old));
+    Files.writeString(
+        recentFile, Files.readString(recentFile).replace("bay.floor", "bay.other_floor"));
+    assertThrows(IOException.class, () -> PlanDesignInputs.read(world, recent));
+    assertNull(PlanInspection.releases(world, recent));
   }
 
   @Test

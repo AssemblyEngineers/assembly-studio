@@ -112,7 +112,7 @@ final class PlanDirectoryInspection {
     return companions.finish();
   }
 
-  private static boolean matchesIdentity(Map<?, ?> manifest) {
+  static boolean matchesIdentity(Map<?, ?> manifest) {
     // A later compile can return the same plan for a different snapshot or engine build.
     var identity = new LinkedHashMap<Object, Object>(manifest);
     identity.remove("plan_id");

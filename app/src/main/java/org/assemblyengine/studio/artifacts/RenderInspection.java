@@ -8,6 +8,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.EngineFinding;
@@ -133,6 +134,45 @@ public final class RenderInspection {
     if (!validPlanId(planId)) return result(Status.REFUSED, "Invalid plan ID");
     return inspect(
         site.toAbsolutePath().normalize(), planId, List.of(".ae", "plans", planId, "renders"));
+  }
+
+  public static Result inspect(WorldFormat world, String planId) {
+    if (!validPlanId(planId)) return result(Status.REFUSED, "Invalid plan ID");
+    try {
+      return inspect(WorldPlan.metadata(world, planId));
+    } catch (ArtifactJson.LimitException e) {
+      return result(Status.REFUSED, Objects.requireNonNull(e.getMessage()));
+    } catch (IllegalArgumentException e) {
+      return result(Status.MALFORMED, "Invalid plan views");
+    } catch (IOException | SecurityException e) {
+      return result(Status.UNREADABLE, "Cannot inspect world plan: " + e.getMessage());
+    }
+  }
+
+  static Result inspect(WorldPlan.Metadata metadata) throws IOException {
+    var plan = metadata.plan();
+    var result =
+        inspectDirectory(plan.directory(), ReceiptSchema.required(metadata.fields(), "plan_id"));
+    if (result.status() == Status.UNVERIFIED) {
+      var views = new HashSet<>(Set.of("iso", "top"));
+      if (metadata.files().containsKey("views.json")) {
+        var value = ArtifactJson.parse(metadata.companion("views.json"));
+        PlanCompanionSchema.views(value);
+        var named = ((Map<?, ?>) Objects.requireNonNull(value)).get("views");
+        for (Object view : (List<?>) Objects.requireNonNull(named))
+          views.add(ReceiptSchema.required((Map<?, ?>) Objects.requireNonNull(view), "name"));
+      }
+      for (var entry : result.entries()) {
+        if (!views.contains(entry.view()))
+          return result(Status.MALFORMED, "Render names an undeclared view");
+        if (!plan.historical()
+            && entry instanceof Rendered rendered
+            && !ArtifactSha256.isFingerprint(rendered.provenance().imageHash()))
+          return result(Status.MALFORMED, "World render requires a SHA-256 fingerprint");
+      }
+    }
+    plan.world().checkCurrent();
+    return result;
   }
 
   /// Looks for a render index inside an explicitly selected plan folder.

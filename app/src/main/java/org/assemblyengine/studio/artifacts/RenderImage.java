@@ -42,6 +42,22 @@ public final class RenderImage {
     return read(site, List.of(".ae", "plans"), planId, entry);
   }
 
+  public static Result read(WorldFormat world, String planId, RenderInspection.Rendered entry) {
+    if (!validSelection(world.root(), planId, entry))
+      return result(Status.REFUSED, "Invalid render selection");
+    try {
+      var metadata = WorldPlan.metadata(world, planId);
+      var index = RenderInspection.inspect(metadata);
+      if (!index.entries().contains(entry))
+        return result(Status.REFUSED, "Render is no longer listed by this plan");
+      var image = readDirectory(metadata.plan().directory(), planId, entry);
+      world.checkCurrent();
+      return image;
+    } catch (IOException | IllegalArgumentException | SecurityException e) {
+      return result(Status.UNREADABLE, "Cannot read world render: " + e.getMessage());
+    }
+  }
+
   /// Uses the same decoder and admission limit for a render from a selected plan folder.
   public static Result readDirectory(
       Path directory, String planId, RenderInspection.Rendered entry) {

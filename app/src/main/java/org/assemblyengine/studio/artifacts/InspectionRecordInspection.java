@@ -3,6 +3,7 @@ package org.assemblyengine.studio.artifacts;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -44,14 +45,29 @@ public final class InspectionRecordInspection {
 
   /// The manifest snapshot is an observed value, not proof that the plan is current.
   public static Result inspect(Path site, String planId, @Nullable String manifestSnapshot) {
+    return inspect(ArtifactScope.site(site), planId, manifestSnapshot, false);
+  }
+
+  public static Result inspect(WorldFormat world, String planId) {
+    return inspect(ArtifactScope.world(world), planId, null, false);
+  }
+
+  public static Result inspectRollback(WorldFormat world, String planId) {
+    return inspect(ArtifactScope.world(world), planId, null, true);
+  }
+
+  private static Result inspect(
+      ArtifactScope scope, String planId, @Nullable String manifestSnapshot, boolean rollback) {
     if (planId == null || !planId.matches("p-[0-9a-f]{16}"))
       return result(Status.REFUSED, "Invalid plan ID");
     try {
       checkInterrupted();
-      Path base = site.toAbsolutePath().normalize();
-      var fields = decodeRecord(findRecord(base, planId), planId);
-      checkSnapshot(fields.snapshot(), manifestSnapshot);
-      List<Render> renders = verifyRenders(base, planId, fields.entries());
+      scope.checkCurrent();
+      Path file = findRecord(scope, planId, rollback);
+      var fields = decodeRecord(file, planId);
+      var paths = renderPaths(scope, planId, file, fields, manifestSnapshot, rollback);
+      List<Render> renders = verifyRenders(scope.root(), paths, fields.entries());
+      scope.checkCurrent();
       return new Result(
           Status.UNVERIFIED,
           "The saved render hashes match the files read. This does not prove that the plan is up to date, who created the files or who inspected them.",
@@ -69,16 +85,17 @@ public final class InspectionRecordInspection {
     }
   }
 
-  private static Path findRecord(Path site, String planId) throws Failure, InterruptedIOException {
-    Path directory = site;
-    for (String part : List.of(".ae", "reviews")) {
+  private static Path findRecord(ArtifactScope scope, String planId, boolean rollback)
+      throws Failure, InterruptedIOException {
+    Path directory = scope.root();
+    for (Path part : scope.root().relativize(scope.reviews())) {
       checkInterrupted();
       directory = directory.resolve(part);
       checkRecordPath(directory);
       if (!Files.isDirectory(directory, NOFOLLOW))
         throw new Failure(Status.UNREADABLE, "Record path is not a directory");
     }
-    Path file = directory.resolve(planId + ".json");
+    Path file = directory.resolve(planId + (rollback ? ".rollback.json" : ".json"));
     checkInterrupted();
     checkRecordPath(file);
     if (!Files.isRegularFile(file, NOFOLLOW))
@@ -94,7 +111,8 @@ public final class InspectionRecordInspection {
   }
 
   private static RecordFields decodeRecord(Path file, String planId) throws IOException, Failure {
-    Object value = ArtifactJson.parse(ArtifactJson.read(file));
+    String text = ArtifactJson.read(file);
+    Object value = ArtifactJson.parse(text);
     checkInterrupted();
     if (!(value instanceof Map<?, ?> map) || ArtifactJson.hasNull(value))
       throw new Failure(Status.MALFORMED, "Invalid inspection record");
@@ -109,7 +127,8 @@ public final class InspectionRecordInspection {
         || entries.isEmpty()) throw new Failure(Status.MALFORMED, "Invalid record fields");
     if (entries.size() > MAX_RENDERS)
       throw new Failure(Status.MALFORMED, "Too many distinct eligible renders");
-    return new RecordFields(by, snapshot, entries);
+    return new RecordFields(
+        by, snapshot, entries, ArtifactSha256.fingerprint(text.getBytes(StandardCharsets.UTF_8)));
   }
 
   private static void checkSnapshot(String saved, @Nullable String manifest) throws Failure {
@@ -118,15 +137,80 @@ public final class InspectionRecordInspection {
       throw new Failure(Status.MALFORMED, "The inspection’s world snapshot differs from the plan");
   }
 
-  private static List<Render> verifyRenders(Path site, String planId, List<?> entries)
+  private record RenderPaths(String recorded, String actual, boolean rollback) {}
+
+  private static RenderPaths renderPaths(
+      ArtifactScope scope,
+      String planId,
+      Path file,
+      RecordFields fields,
+      @Nullable String manifestSnapshot,
+      boolean rollback)
+      throws IOException, Failure {
+    String original = ".ae/plans/" + planId + "/renders/";
+    var world = scope.format();
+    if (world == null) {
+      checkSnapshot(fields.snapshot(), manifestSnapshot);
+      return new RenderPaths(original, original, false);
+    }
+    Path directory;
+    if (rollback) {
+      directory = WorldPlan.selectedDirectory(world, planId);
+      if (directory == null)
+        throw new Failure(Status.PARTIAL, "Recorded render directory is absent");
+    } else {
+      var metadata = WorldPlan.metadata(world, planId);
+      var info = (Map<?, ?>) Objects.requireNonNull(metadata.fields().get("info"));
+      checkSnapshot(fields.snapshot(), ReceiptSchema.required(info, "snapshot"));
+      directory = metadata.plan().directory();
+    }
+    String actual = relative(scope, directory) + "/renders/";
+    if (directory.startsWith(scope.historicalPlans()) && usesOriginalPath(fields, original)) {
+      checkImportedRecord(world, relative(scope, file), fields.fingerprint());
+      return new RenderPaths(original, actual, rollback);
+    }
+    return new RenderPaths(actual, actual, rollback);
+  }
+
+  private static String relative(ArtifactScope scope, Path file) {
+    return scope.root().relativize(file).toString().replace('\\', '/');
+  }
+
+  private static boolean usesOriginalPath(RecordFields fields, String original) {
+    return fields.entries().getFirst() instanceof Map<?, ?> item
+        && item.get("file") instanceof String path
+        && path.startsWith(original);
+  }
+
+  /// The conversion inventory binds the original record bytes to this exact published path.
+  private static void checkImportedRecord(WorldFormat world, String path, String fingerprint)
+      throws IOException, Failure {
+    Path inventory = world.root().resolve(".ae-world/conversion.json");
+    if (!Files.isRegularFile(inventory, NOFOLLOW))
+      throw new Failure(Status.REFUSED, "Missing conversion inventory");
+    var value =
+        ArtifactJson.parse(ArtifactJson.read(inventory, PlanLimits.DEFAULT.documentBytes()));
+    if (!(value instanceof Map<?, ?> map)
+        || !map.keySet().equals(Set.of("format", "world", "files", "directories"))
+        || !Long.valueOf(2).equals(map.get("format"))
+        || !world.world().equals(map.get("world"))
+        || !(map.get("directories") instanceof List<?>)
+        || !(map.get("files") instanceof Map<?, ?> files)
+        || !fingerprint.equals(files.get(path)))
+      throw new Failure(
+          Status.REFUSED, "Inspection record does not match the conversion inventory");
+  }
+
+  private static List<Render> verifyRenders(Path site, RenderPaths paths, List<?> entries)
       throws IOException, Failure {
     var renders = new ArrayList<Render>();
     String previous = "";
     // A problem with an earlier render takes precedence over a later record entry.
     for (Object entry : entries) {
       checkInterrupted();
-      Render render = decodeRender(entry, planId, previous);
-      Path image = findRender(site, render.file());
+      Render render = decodeRender(entry, paths, previous);
+      String actual = paths.actual() + render.file().substring(paths.recorded().length());
+      Path image = findRender(site, actual);
       if (!render.hash().equals(readRenderHash(image, render.file())))
         throw new Failure(Status.PARTIAL, "Recorded render has changed: " + render.file());
       renders.add(render);
@@ -135,14 +219,19 @@ public final class InspectionRecordInspection {
     return renders;
   }
 
-  private static Render decodeRender(Object entry, String planId, String previous) throws Failure {
+  private static Render decodeRender(Object entry, RenderPaths paths, String previous)
+      throws Failure {
     if (!(entry instanceof Map<?, ?> item)
         || !item.keySet().equals(Set.of("file", "hash"))
         || !(item.get("file") instanceof String name)
         || !(item.get("hash") instanceof String hash)
         || !ArtifactSha256.isFingerprint(hash)
-        || !name.matches(
-            "\\.ae/plans/" + planId + "/renders/(iso|top)\\.(after|before|change)\\.png")
+        || !name.startsWith(paths.recorded())
+        || !name.substring(paths.recorded().length())
+            .matches(
+                paths.rollback()
+                    ? "(iso|top)\\.before\\.png"
+                    : "(iso|top)\\.(after|before|change)\\.png")
         || previous.compareTo(name) >= 0)
       throw new Failure(Status.MALFORMED, "Invalid or unordered render record");
     return new Render(name, hash);
@@ -189,7 +278,7 @@ public final class InspectionRecordInspection {
     return new Result(status, reason, null);
   }
 
-  private record RecordFields(String by, String snapshot, List<?> entries) {}
+  private record RecordFields(String by, String snapshot, List<?> entries, String fingerprint) {}
 
   private static final class Failure extends Exception {
     private final Status status;
