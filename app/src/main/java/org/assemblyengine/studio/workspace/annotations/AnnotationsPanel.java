@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -75,6 +76,7 @@ import org.assemblyengine.studio.view3d.Coordinates;
 import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
+import org.jspecify.annotations.Nullable;
 
 /// The working notes beside the Inspector, with one serial background owner for file reads and
 /// merge writes. Polling also sees replacements made by an agent, not just in-place edits.
@@ -101,7 +103,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
         }
 
         @Override
-        public String getToolTipText(MouseEvent event) {
+        public @Nullable String getToolTipText(MouseEvent event) {
           int index = locationToIndex(event.getPoint());
           if (index < 0 || !getCellBounds(index, index).contains(event.getPoint())) return null;
           var address = noteModel.getElementAt(index).addressLabel();
@@ -145,7 +147,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   private final List<Runnable> notesChanged = new CopyOnWriteArrayList<>();
   private boolean writing;
   private boolean refreshingList;
-  private String menuTargetId;
+  private @Nullable String menuTargetId;
   private volatile boolean closed;
 
   public AnnotationsPanel(
@@ -270,7 +272,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
             });
   }
 
-  JPopupMenu contextMenuAt(Point point) {
+  @Nullable JPopupMenu contextMenuAt(Point point) {
     int index = list.locationToIndex(point);
     return index >= 0 && list.getCellBounds(index, index).contains(point)
         ? noteMenu(noteModel.getElementAt(index), true)
@@ -322,7 +324,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     }
   }
 
-  private Annotation actionTarget() {
+  private @Nullable Annotation actionTarget() {
     if (menuTargetId == null) return selectedNote();
     for (var note : notes) if (note.id().equals(menuTargetId)) return note;
     return null;
@@ -334,10 +336,14 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     return button;
   }
 
+  private JButton button(String id) {
+    return Objects.requireNonNull(buttons.get(id), id);
+  }
+
   private void showListActions(boolean visible) {
-    buttons.get("annotations.add-by-click").setVisible(visible);
+    button("annotations.add-by-click").setVisible(visible);
     addGap.setVisible(visible);
-    buttons.get("annotations.copy").setVisible(visible);
+    button("annotations.copy").setVisible(visible);
     noteActions.setVisible(visible);
   }
 
@@ -485,7 +491,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
         .toList();
   }
 
-  private void finishLinks(List<String> ids, IOException failure) {
+  private void finishLinks(List<String> ids, @Nullable IOException failure) {
     ids.forEach(savingLinks::remove);
     if (failure != null && !closed)
       actions.status(
@@ -522,7 +528,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     return notes;
   }
 
-  public Annotation selectedNote() {
+  public @Nullable Annotation selectedNote() {
     return list.getSelectedValue();
   }
 
@@ -544,7 +550,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       }
   }
 
-  public String unavailableReason(String id) {
+  public @Nullable String unavailableReason(String id) {
     if (closed) return "This site is closed.";
     return switch (id) {
       case "annotations.refresh" -> null;
@@ -625,10 +631,10 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       case "annotations.frame" -> frame(actionTarget());
       case "annotations.edit" -> {
         scene.annotationCanvas().cancel();
-        promptEdit(actionTarget());
+        promptEdit(Objects.requireNonNull(actionTarget()));
       }
       case "annotations.relink" -> {
-        var target = actionTarget();
+        var target = Objects.requireNonNull(actionTarget());
         var place = selection.get().orElseThrow();
         links.relinked(target.id());
         perform(
@@ -637,11 +643,11 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
             () -> Annotations.relink(site.root(), target, place));
       }
       case "annotations.remove" -> {
-        var target = actionTarget();
+        var target = Objects.requireNonNull(actionTarget());
         perform(id, "Annotation removed.", () -> Annotations.remove(site.root(), target));
       }
       case "annotations.mark-done", "annotations.reopen" -> {
-        var target = actionTarget();
+        var target = Objects.requireNonNull(actionTarget());
         var done = id.equals("annotations.mark-done");
         perform(
             id,
@@ -655,7 +661,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     refreshButtons();
   }
 
-  private void frame(Annotation annotation) {
+  private void frame(@Nullable Annotation annotation) {
     if (closed || annotation == null) return;
     if (annotation.at().isPresent()) {
       var at = annotation.at().get();
@@ -665,7 +671,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     }
   }
 
-  private void copy(Annotation annotation) {
+  private void copy(@Nullable Annotation annotation) {
     if (closed || annotation == null) return;
     try {
       Toolkit.getDefaultToolkit()
@@ -714,7 +720,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     }
 
     @Override
-    public String selectedId() {
+    public @Nullable String selectedId() {
       var selected = selectedNote();
       return selected == null ? null : selected.id();
     }
@@ -930,7 +936,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       List<JTextField> coordinates,
       JTextArea note,
       Optional<Annotations.Target> place,
-      Annotation original,
+      @Nullable Annotation original,
       boolean freeLocation) {
     var address =
         original == null
@@ -948,7 +954,9 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   }
 
   private CompletableFuture<?> saveAnnotation(
-      AnnotationForm.Draft draft, Annotation original, Optional<Annotations.Target> place) {
+      AnnotationForm.Draft draft,
+      @Nullable Annotation original,
+      Optional<Annotations.Target> place) {
     if (original == null) {
       if (draft.box().isPresent()) return addBox(draft.box().get(), draft.text().strip(), place);
       return addAt(draft.position().orElseThrow(), draft.text().strip(), place);
@@ -1020,7 +1028,8 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   }
 
   private static String undoFailure(boolean redo, Throwable failure) {
-    if (failure instanceof Annotations.Conflict) return failure.getMessage();
+    if (failure instanceof Annotations.Conflict && failure.getMessage() != null)
+      return failure.getMessage();
     return "Studio couldn’t "
         + (redo ? "redo" : "undo")
         + " the annotation change. Check the annotations file.";
@@ -1045,11 +1054,11 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   }
 
   @FunctionalInterface
-  private interface Save<T> {
+  private interface Save<T extends @Nullable Object> {
     T run() throws IOException;
   }
 
-  private <T> CompletableFuture<T> write(Save<T> save) {
+  private <T extends @Nullable Object> CompletableFuture<T> write(Save<T> save) {
     var result = new CompletableFuture<T>();
     if (closed || site.isDemo() || writing) {
       result.completeExceptionally(new IllegalStateException("Annotations cannot be saved now."));
@@ -1111,14 +1120,14 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     for (var listener : notesChanged) listener.run();
   }
 
-  private void load(CompletableFuture<List<Annotation>> result) {
+  private void load(@Nullable CompletableFuture<List<Annotation>> result) {
     try {
       Annotations.Notes read;
       if (site.isDemo()) {
+        // A recorded site's folder sits two levels below the folder that holds the recordings.
+        var recordings = Objects.requireNonNull(site.root().getParent()).getParent();
         var recording =
-            site.root()
-                .getParent()
-                .getParent()
+            Objects.requireNonNull(recordings)
                 .resolve("annotations")
                 .resolve(site.name() + ".json");
         read = Annotations.parseNotes(Files.readString(recording));
@@ -1181,11 +1190,11 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     var canvas = scene.annotationCanvas();
     boolean pointActive = canvas.isActive() && !canvas.isBoxMode();
     boolean boxActive = canvas.isActive() && canvas.isBoxMode();
-    var annotate = buttons.get("annotations.add-by-click");
+    var annotate = button("annotations.add-by-click");
     var pointLabel = pointActive ? "Cancel annotating" : "Annotate on canvas";
     annotate.getAccessibleContext().setAccessibleName(pointLabel);
     annotate.setSelected(pointActive);
-    var box = buttons.get("annotations.add-box");
+    var box = button("annotations.add-box");
     var boxLabel = boxActive ? "Cancel box annotation" : "Annotate box on canvas";
     box.getAccessibleContext().setAccessibleName(boxLabel);
     box.setSelected(boxActive);

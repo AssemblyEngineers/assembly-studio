@@ -10,6 +10,7 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Decides what a new spatial note is placed on: the selected element, its design file, its kind as
 /// evidence of which element it was, and the part the Inspector shows when the Inspector's reply is
@@ -17,16 +18,16 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 public final class AnnotationLinks {
   private final ElementSelection selection;
   private final LanguageServer lsp;
-  private final Supplier<ElementInspector.MemberSelection> members;
-  private final Supplier<ElementShapes.ShapeId> address;
+  private final Supplier<ElementInspector.@Nullable MemberSelection> members;
+  private final Supplier<ElementShapes.@Nullable ShapeId> address;
 
   /// @param members the Inspector's current reply, or its form's while a check has withdrawn it
   /// @param address the part the Inspector shows, or null
   public AnnotationLinks(
       ElementSelection selection,
       LanguageServer lsp,
-      Supplier<ElementInspector.MemberSelection> members,
-      Supplier<ElementShapes.ShapeId> address) {
+      Supplier<ElementInspector.@Nullable MemberSelection> members,
+      Supplier<ElementShapes.@Nullable ShapeId> address) {
     this.selection = selection;
     this.lsp = lsp;
     this.members = members;

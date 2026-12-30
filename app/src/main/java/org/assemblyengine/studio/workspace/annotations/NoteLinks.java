@@ -9,6 +9,7 @@ import java.util.Optional;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
+import org.jspecify.annotations.Nullable;
 
 /// Judges each note's link against the settled design, remembering on the event thread which
 /// declaration each linked note was last seen on.
@@ -29,7 +30,7 @@ final class NoteLinks {
     private final String file;
     private final String from;
     private final String to;
-    private String result;
+    private @Nullable String result;
 
     Rename(String file, String from, String to) {
       this.file = file;
