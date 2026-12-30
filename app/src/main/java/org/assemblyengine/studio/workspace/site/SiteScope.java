@@ -61,7 +61,11 @@ public record SiteScope(Path root, WorldInspection.@Nullable World inspection) {
 
   public @Nullable String settlementReason(LanguageServerSession session) {
     if (inspection == null) return null;
-    var pending = session.world().orElse(inspection).pending();
+    return settlementReason(session.world().orElse(inspection));
+  }
+
+  public static @Nullable String settlementReason(WorldInspection.World world) {
+    var pending = world.pending();
     return pending == null
         ? null
         : "Finish "

@@ -880,6 +880,7 @@ public final class MenuBars {
         surface,
         "server.fetch-world",
         SEPARATOR,
+        "server.settle",
         "server.apply-dry-run",
         "server.apply",
         "server.rollback",

@@ -57,6 +57,19 @@ public final class WorldSettlement {
         + ". The engine may contact the recorded server and update world history and ownership.";
   }
 
+  /// A refusal or interruption can leave different work pending. Only a fresh, matching inspection
+  /// can update the notice, independently of whether the command reported success.
+  public static WorldInspection.World inspectAgain(Engine engine, WorldInspection.World expected)
+      throws IOException {
+    var read =
+        new Invocation(
+            engine.executable(),
+            expected.format().root(),
+            List.of("world", "inspect", "--json"),
+            engine);
+    return PlanGeneration.inspectWorld(new WorldInspect(), read, expected, false);
+  }
+
   public void cancel() {
     inspect.cancel();
     runner.cancel();

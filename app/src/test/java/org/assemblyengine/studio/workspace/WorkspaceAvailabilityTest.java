@@ -230,7 +230,7 @@ class WorkspaceAvailabilityTest {
           tools.draw tools.draw-add tools.draw-height tools.draw-remove
           tools.raise-box-top tools.lower-box-top tools.raise-box-bottom tools.lower-box-bottom
           annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen
-          server.apply server.rollback
+          server.settle server.apply server.rollback
           agent.start agent.configure agent.stop agent.new-conversation agent.choose-model agent.choose-thinking agent.choose-mode agent.send agent.cancel agent.allow agent.allow-always agent.reject agent.previous-message agent.next-message
           agent.retry-review-send agent.dismiss-review-send
           agent.copy-message agent.copy-command
@@ -338,7 +338,7 @@ class WorkspaceAvailabilityTest {
           tools.raise-box-top tools.lower-box-top tools.raise-box-bottom tools.lower-box-bottom
           annotations.add-at annotations.add-by-click annotations.add-box annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen
           plan.again plan.staging plan.render plan.note
-          server.fetch-world server.apply-dry-run server.apply server.rollback server.check operation.verify view.reveal-selection view.restore-reveal server.recovery
+          server.fetch-world server.apply-dry-run server.settle server.apply server.rollback server.check operation.verify view.reveal-selection view.restore-reveal server.recovery
           servers.add-server servers.edit-server servers.add-site
           agent.start agent.configure agent.stop agent.new-conversation agent.choose-model agent.choose-thinking agent.choose-mode agent.send agent.cancel agent.allow agent.allow-always agent.reject agent.previous-message agent.next-message
           agent.retry-review-send agent.dismiss-review-send

@@ -92,6 +92,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -1587,15 +1588,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var later = SiteArtifacts.laterStages(savedArtifacts.artifacts().receipts(), receipt);
     if (later == SiteArtifacts.LaterStages.UNKNOWN) return null;
     boolean everyStage = later == SiteArtifacts.LaterStages.APPLIED;
-    // The demo site remembers nothing of its own.
     var state = memory == null ? null : memory.state();
-    var chosen = preferences.serverSelection().orElse(null);
-    var servers =
-        state != null && state.serversFile() != null
-            ? state.serversFile()
-            : chosen != null
-                ? chosen.configuration()
-                : preferences.directory().resolve("servers.json");
+    var servers = serversFile();
+    if (servers == null) return null;
     var server =
         !receipt.server().isBlank()
             ? receipt.server()
@@ -1604,6 +1599,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return new ReceiptSummary.RollbackCommand(
         CommandConfirmation.rollbackLine(engine, receipt.id(), everyStage, servers, server),
         everyStage);
+  }
+
+  private @Nullable Path serversFile() {
+    if (preferences == null) return null;
+    var state = memory == null ? null : memory.state();
+    if (state != null && state.serversFile() != null) return state.serversFile();
+    return preferences
+        .serverSelection()
+        .map(selection -> selection.configuration())
+        .orElseGet(() -> preferences.directory().resolve("servers.json"));
   }
 
   private void connectRenderActions() {
@@ -3341,6 +3346,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private record Runs(
       SiteOperationVerification verification,
       OperationVerificationCommand check,
+      WorldSettlementCommand settlement,
       OperationNotices notices,
       LastWorldChange last,
       CommandRunFollowing following) {
@@ -3358,7 +3364,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var following =
         new CommandRunFollowing(site.root(), localCommandRuns, mutationRuns, new RunUpdates());
     var last = new LastWorldChange(check, result -> planPane.result(result));
-    return new Runs(verification, check, notices, last, following);
+    return new Runs(verification, check, createSettlement(), notices, last, following);
   }
 
   /// What the window updates as the site's runs change.
@@ -4387,8 +4393,33 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     runs.check().bind(commands, this);
   }
 
+  private WorldSettlementCommand createSettlement() {
+    return new WorldSettlementCommand(
+        scope(),
+        () -> lsp instanceof LanguageServerSession session ? session.world().orElse(null) : null,
+        engines,
+        this::serversFile,
+        localCommandRuns,
+        () -> disposed,
+        this::confirmSettlement,
+        status::message,
+        this::refreshCommandAvailability);
+  }
+
+  private boolean confirmSettlement(String text) {
+    var accepted = new boolean[1];
+    Messages.choicePanel(
+            text,
+            List.of("Settle world"),
+            DialogScaffold.Risk.WORLD_OR_SERVER,
+            answer -> accepted[0] = answer == 0)
+        .showModal(this, Actions.get("server.settle").name());
+    return accepted[0];
+  }
+
   private void bindServerCommands() {
     forms.worldChanges().bind(commands);
+    runs.settlement().bind(commands);
     siteCommands.servers().bind(commands);
   }
 
@@ -4420,7 +4451,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private @Nullable String settlementReason() {
-    return lsp instanceof LanguageServerSession session ? scope().settlementReason(session) : null;
+    return runs.settlement().reason();
   }
 
   private void showSettlement() {

@@ -564,6 +564,8 @@ public final class Actions {
         "Apply dry run…",
         "ae --json apply {plan} --dry-run --server {server} --servers {servers}");
     addWorldMutationCommand(
+        "server.settle", "Settle world…", "ae --json world settle --servers {servers}");
+    addWorldMutationCommand(
         "server.apply",
         "Apply plan…",
         "ae --json apply {plan} --servers {servers} --server {server}");
@@ -894,6 +896,7 @@ public final class Actions {
           "language.trust",
           "language.forget-trust",
           "server.fetch-world",
+          "server.settle",
           "server.apply-dry-run",
           "server.apply",
           "server.rollback",

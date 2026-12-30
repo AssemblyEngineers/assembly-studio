@@ -75,7 +75,7 @@ public final class ActionSurfaceParityTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var context = new RecordingContext(null);
-      for (String id : List.of("server.apply", "server.rollback")) {
+      for (String id : List.of("server.settle", "server.apply", "server.rollback")) {
         assertNull(Actions.get(id).keyStroke());
         JMenuBar bar = MenuBars.build(context);
         JMenuItem item = null;

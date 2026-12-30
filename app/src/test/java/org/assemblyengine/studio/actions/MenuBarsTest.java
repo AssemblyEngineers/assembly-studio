@@ -69,6 +69,7 @@ final class MenuBarsTest {
     assertEquals(
         List.of(
             "server.fetch-world",
+            "server.settle",
             "server.apply-dry-run",
             "server.apply",
             "server.rollback",

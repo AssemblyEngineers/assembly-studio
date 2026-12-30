@@ -358,6 +358,7 @@ public final class LocalCommandRuns {
       if (report == null) return false;
       return switch (report.observation()) {
         case CommandReport.Plan plan -> plan.result() instanceof PlanEvents.Finished;
+        case CommandReport.Settled ignored -> true;
         case CommandReport.DryRun ignored -> true;
         case CommandReport.Fetch fetch -> fetch.stored();
         case CommandReport.Check check ->
@@ -982,6 +983,7 @@ public final class LocalCommandRuns {
     private boolean savedFilesMayHaveChanged(
         @Nullable CommandReport value, RenderBatch.@Nullable Result batchValue) {
       return switch (operation) {
+        case "worldSettlement" -> true;
         case "planGeneration",
             "renderGeneration",
             "renderAll",

@@ -50,6 +50,7 @@ public final class RestoreCommands {
           "plan.repeat",
           "plan.staging",
           "server.fetch-world",
+          "server.settle",
           "server.apply",
           "server.rollback" ->
           true;

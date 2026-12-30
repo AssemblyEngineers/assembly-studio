@@ -199,7 +199,12 @@ class ActionsTest {
     // An allowed agent command may be `ae apply`, so allowing one counts as a world change, and so
     // does a rule that allows later ones.
     assertEquals(
-        java.util.Set.of("server.apply", "server.rollback", "agent.allow", "agent.allow-always"),
+        java.util.Set.of(
+            "server.settle",
+            "server.apply",
+            "server.rollback",
+            "agent.allow",
+            "agent.allow-always"),
         Actions.all().stream()
             .filter(action -> action.worldEffect() == StudioAction.WorldEffect.MUTATES_WORLD)
             .map(StudioAction::id)
