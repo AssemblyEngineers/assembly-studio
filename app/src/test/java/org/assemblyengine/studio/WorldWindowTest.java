@@ -30,6 +30,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shell.NewWorldDialog;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -131,6 +132,7 @@ final class WorldWindowTest {
     SwingUtilities.invokeLater(() -> menu.get().doClick());
     click(
         "Review files",
+        "Name the world and its assembly",
         form -> {
           field(form, "Folder name").setText("hall");
           field(form, "World name").setText("hall");
@@ -138,6 +140,7 @@ final class WorldWindowTest {
         });
     click(
         "Create world",
+        "Create this world?",
         review -> {
           assertFalse(Files.exists(root));
           var files = text(review);
@@ -164,7 +167,10 @@ final class WorldWindowTest {
     assertFalse(Files.exists(root.resolve("site.ae")));
     assertTrue(Files.isRegularFile(root.resolve("bay/assembly.ae")));
     SwingUtilities.invokeLater(() -> converted.run("file.undo-conversion"));
-    click("Restore original files", review -> checkReview(review, root, "undo-conversion"));
+    click(
+        "Restore original files",
+        "Undo conversion?",
+        review -> checkReview(review, root, "undo-conversion"));
     workspace("file.convert-world");
     assertEquals(header, Files.readString(root.resolve("site.ae")));
     assertFalse(Files.exists(root.resolve("world.ae")));
@@ -172,9 +178,13 @@ final class WorldWindowTest {
 
   private void preview(WorkspaceView view, Path root, boolean confirm) throws Exception {
     SwingUtilities.invokeLater(() -> view.run("file.convert-world"));
-    click("Preview conversion", form -> field(form, "Assembly name").setText("bay"));
+    click(
+        "Preview conversion",
+        "Choose an assembly name",
+        form -> field(form, "Assembly name").setText("bay"));
     click(
         "Convert files",
+        "Convert site?",
         review -> {
           checkReview(review, root, "convert");
           assertTrue(Files.exists(root.resolve("site.ae")));
@@ -209,7 +219,8 @@ final class WorldWindowTest {
     return view;
   }
 
-  private static void click(String label, Consumer<JDialog> check) throws Exception {
+  private static void click(String label, String heading, Consumer<JDialog> check)
+      throws Exception {
     var target = new AtomicReference<JButton>();
     awaitOnEdt(() -> {
       for (var window : Window.getWindows()) {
@@ -225,6 +236,9 @@ final class WorldWindowTest {
     SwingUtilities.invokeAndWait(() -> {
       var action = target.get();
       var dialog = (JDialog) SwingUtilities.getWindowAncestor(action);
+      var title =
+          find(dialog, JTextComponent.class, field -> "dialogHeading".equals(field.getName()));
+      assertEquals(heading, title.getText());
       check.accept(dialog);
       if (dialog.isShowing()) action.doClick();
     });

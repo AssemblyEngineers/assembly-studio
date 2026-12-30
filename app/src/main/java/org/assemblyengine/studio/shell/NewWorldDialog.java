@@ -48,7 +48,7 @@ public final class NewWorldDialog {
     var error = Prose.small("", "danger-text");
     var dialog =
         new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
-            .heading("New world")
+            .heading("Name the world and its assembly")
             .intro(parent.toString())
             .body(form)
             .buttonNote(error)

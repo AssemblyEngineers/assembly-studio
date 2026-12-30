@@ -998,6 +998,10 @@ val shellScreenshots = tasks.register<Test>("shellScreenshots") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     // This selection test also exercises a useful headless path in the regular test task.
+    // With -PworldWindows, select only the cases for the runtime sent by tools/window-tests/run.py.
+    // Pinned Engine: --tests '*WorldWindowTest.oldEngineRefusesOpenAndCreation'
+    // Format 2 Engine: --tests '*WorldWindowTest.createAndOpenWorld'
+    //                  --tests '*WorldWindowTest.previewCancelConfirmAndRestore'
     val nativeTests = displayTests.filterNot { it == "*WorldWindowTest" } +
         (if (providers.gradleProperty("worldWindows").isPresent) listOf("*WorldWindowTest") else emptyList()) +
         "*NeedsSolveScreenshotTest.firstSelectionSettlesFromEitherSurface"

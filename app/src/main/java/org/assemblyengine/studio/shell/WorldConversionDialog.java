@@ -81,7 +81,7 @@ public enum WorldConversionDialog {
     var error = Prose.small("", "danger-text");
     var dialog =
         new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
-            .heading(title)
+            .heading("Choose an assembly name")
             .intro(root + "\n" + effect)
             .body(FormLayout.form().field("Assembly name", field))
             .buttonNote(error)
