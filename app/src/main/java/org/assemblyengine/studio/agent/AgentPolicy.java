@@ -350,18 +350,20 @@ public final class AgentPolicy {
       allow.add("Bash(" + program + " --help)");
       for (var command : HELP) allow.add("Bash(" + program + " " + command + " --help)");
     }
-    var programs = new LinkedHashSet<String>();
-    for (var name : PROGRAMS) programs.add("*" + name);
+    var programs = new LinkedHashSet<>(PROGRAMS);
     // An engine with another name is refused by that name too.
-    engine.ifPresent(program -> programs.add("*" + program.getFileName()));
+    engine.ifPresent(program -> programs.add(program.getFileName().toString()));
     // Deny rules take precedence over allowances. Match these subcommands by executable name
     // across install directories. For other subcommands, only the selected path gets the
     // allowances above. Unmatched commands remain subject to permission and sandbox checks.
+    // A Bash wildcard spans spaces. Require a command, path or word boundary before the
+    // executable so that "--assembly world" cannot match a denial of "assembly world".
     for (var command : REFUSED)
-      for (var program : programs) {
-        deny.add("Bash(" + program + " " + command + "*)");
-        deny.add("Bash(" + program + " --json " + command + "*)");
-      }
+      for (var name : programs)
+        for (var program : List.of(name, "*/" + name, "* " + name)) {
+          deny.add("Bash(" + program + " " + command + "*)");
+          deny.add("Bash(" + program + " --json " + command + "*)");
+        }
     // Deny reads of servers files because an approved read could expose keys to the transcript
     // and model. Claude Code also hides Read deny paths from sandboxed commands.
     for (var secret : refused) {

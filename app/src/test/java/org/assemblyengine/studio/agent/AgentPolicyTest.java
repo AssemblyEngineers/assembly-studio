@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.SiteState;
@@ -58,6 +59,40 @@ class AgentPolicyTest {
             .contains("plan --snapshot <snapshot> --registry <registry> --assembly bay"));
     assertTrue(policy.instructions().contains(".ae-world/plans"));
     assertThrows(IOException.class, () -> AgentPolicy.forSession(root, null, List.of(), null));
+  }
+
+  @Test
+  void bashDenialsMatchExecutablesAndNotAssemblyOptions(@TempDir Path folder) throws IOException {
+    var root = folder.toRealPath();
+    var declaration = root.resolve(WorldFormat.FORMAT);
+    Files.createDirectories(declaration.getParent());
+    for (var assembly : List.of("world", "apply")) {
+      Files.writeString(declaration, WorldFormat.newDeclaration("hall", assembly));
+      var world = WorldFormat.read(root, "hall", assembly);
+      var rules = permissions(AgentPolicy.forSession(root, Path.of("/e/ae"), List.of(), world));
+      for (var json : List.of("", "--json ")) {
+        var plan = "/e/ae " + json + "plan --snapshot a --registry b --assembly " + assembly;
+        assertFalse(matchesBash(rules.get("deny"), plan), plan);
+        assertTrue(matchesBash(rules.get("ask"), plan), plan);
+        for (var program : List.of("ae", "assembly", "./ae", "/opt/bin/assembly", "env ae")) {
+          for (var command : List.of("world convert --assembly bay", "apply p-0000000000000000")) {
+            var denied = program + " " + json + command;
+            assertTrue(matchesBash(rules.get("deny"), denied), denied);
+          }
+        }
+      }
+    }
+  }
+
+  /// The generated Bash rules use only literal characters and stars, which also match spaces.
+  private static boolean matchesBash(Object rules, String command) {
+    for (var rule : Json.array(rules)) {
+      var text = rule.toString();
+      if (!text.startsWith("Bash(")) continue;
+      var glob = text.substring(5, text.length() - 1);
+      if (command.matches(Pattern.quote(glob).replace("*", "\\E.*\\Q"))) return true;
+    }
+    return false;
   }
 
   static AgentPolicy sample() {
@@ -180,11 +215,11 @@ class AgentPolicyTest {
     var deny = Json.array(permissions.get("deny"));
     for (var command :
         List.of("apply", "rollback", "fetch", "info", "component", "receipt", "world"))
-      for (var program : List.of("*ae", "*assembly")) {
+      for (var program : List.of("ae", "*/ae", "* ae", "assembly", "*/assembly", "* assembly")) {
         assertTrue(deny.contains("Bash(" + program + " " + command + "*)"), command);
         assertTrue(deny.contains("Bash(" + program + " --json " + command + "*)"), command);
       }
-    assertEquals(28, deny.size());
+    assertEquals(84, deny.size());
     // Nothing the agent may run without asking reaches a server or writes a world.
     for (var rule : allow)
       for (var command : AgentPolicy.REFUSED)
@@ -379,8 +414,8 @@ class AgentPolicyTest {
     var deny =
         Json.array(
             permissions(new AgentPolicy(Path.of("/s"), Path.of("/e/engine"), SHELL)).get("deny"));
-    assertTrue(deny.contains("Bash(*engine apply*)"));
-    assertTrue(deny.contains("Bash(*engine --json fetch*)"));
+    assertTrue(deny.contains("Bash(*/engine apply*)"));
+    assertTrue(deny.contains("Bash(engine --json fetch*)"));
   }
 
   /// A path the agent would have to quote, or one with a wildcard in it, can't be named in a Bash
@@ -393,7 +428,7 @@ class AgentPolicyTest {
       var allow = Json.array(permissions.get("allow"));
       assertEquals(
           List.of("Read(//s/**)", "Edit(//s/**/*.ae)", "Edit(//s/data/**)"), allow, engine);
-      assertTrue(Json.array(permissions.get("deny")).contains("Bash(*ae apply*)"), engine);
+      assertTrue(Json.array(permissions.get("deny")).contains("Bash(*/ae apply*)"), engine);
     }
   }
 
