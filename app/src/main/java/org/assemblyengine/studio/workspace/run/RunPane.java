@@ -72,6 +72,7 @@ import org.assemblyengine.studio.workspace.dock.DrawerFocus;
 import org.assemblyengine.studio.workspace.dock.FocusMemory;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// Shows the selected command with its reviewed invocation, live events or retained result.
 ///
@@ -118,8 +119,8 @@ public final class RunPane extends ToolWindow {
   private final JButton recover = Buttons.quiet("", Buttons.Height.COMPACT);
   // Says what happened to the selected run, so the answer does not depend on reading its output.
   private final JLabel outcome = new JLabel();
-  private Consumer<LocalCommandRuns.Entry> localResult;
-  private Function<JobClient.Stop, Registration> showStop;
+  private @Nullable Consumer<LocalCommandRuns.Entry> localResult;
+  private @Nullable Function<JobClient.Stop, Registration> showStop;
   // Takes away the outline of the stop last shown from here.
   private Registration shownStop = () -> {};
   // The places the shown run stopped at, over its report.
@@ -129,27 +130,27 @@ public final class RunPane extends ToolWindow {
   private final FocusMemory memory = new FocusMemory(body(), this::defaultFocus);
   private final Timer ticker;
   private final Runnable unsubscribe;
-  private RunLog.Run shown;
-  private RunLog.State shownLocalState;
-  private LocalCommandRuns.TaskProgress shownProgress;
+  private RunLog.@Nullable Run shown;
+  private RunLog.@Nullable State shownLocalState;
+  private LocalCommandRuns.@Nullable TaskProgress shownProgress;
   private final AtomicBoolean progressQueued = new AtomicBoolean();
   private final Runnable progressChanged = this::queueProgress;
-  private LocalCommandRuns.Entry progressSource;
+  private LocalCommandRuns.@Nullable Entry progressSource;
   private boolean shownCancellation;
   private boolean shownWaiting;
   private boolean checkingDesign;
   private long checkStartedAt;
-  private String checkedFile;
-  private RunLog.Run designCheckRun;
+  private @Nullable String checkedFile;
+  private RunLog.@Nullable Run designCheckRun;
   private boolean dirty;
   private boolean refreshing;
   private boolean closed;
-  private ActionContext actions;
+  private @Nullable ActionContext actions;
   private static final String OPEN_RESULT = "run.open-result";
   private static final String COPY_COMMAND = "run.copy-command";
   private static final String SHOW_STOP = StopRows.ACTION;
   private final JButton next = Buttons.secondary("", Buttons.Height.COMPACT);
-  private String nextAction;
+  private @Nullable String nextAction;
   private Runnable unsubscribeActions = () -> {};
 
   public RunPane(RunLog log) {
@@ -321,13 +322,13 @@ public final class RunPane extends ToolWindow {
     next.setVisible(id != null);
   }
 
-  private String availableEmptyAction() {
+  private @Nullable String availableEmptyAction() {
     if (actions == null || closed) return null;
     var id = suggestedEmptyAction(actions);
     return id != null && actions.unavailableReason(id) == null ? id : null;
   }
 
-  private static String suggestedEmptyAction(ActionContext actions) {
+  private static @Nullable String suggestedEmptyAction(ActionContext actions) {
     if (actions.demo()) return "file.open-site";
     var commands = actions.toolbarCommands();
     if (commands.contains(CommandFlow.NEW_DESIGN)) return CommandFlow.NEW_DESIGN;
@@ -341,7 +342,7 @@ public final class RunPane extends ToolWindow {
 
   private void activateEmptyAction() {
     var id = nextAction;
-    if (id != null && log.runs().isEmpty() && id.equals(availableEmptyAction()))
+    if (id != null && actions != null && log.runs().isEmpty() && id.equals(availableEmptyAction()))
       MenuBars.dispatch(actions, id);
   }
 
@@ -351,7 +352,7 @@ public final class RunPane extends ToolWindow {
         OPEN_RESULT,
         () -> {
           var entry = resultEntry(log.selected());
-          if (entry != null) localResult.accept(entry);
+          if (entry != null && localResult != null) localResult.accept(entry);
         },
         () ->
             resultEntry(log.selected()) == null ? "The selected run has no result to open." : null);
@@ -365,7 +366,7 @@ public final class RunPane extends ToolWindow {
         () -> stopsOf(log.selected()).isEmpty() ? "The selected run has no stop to show." : null);
   }
 
-  private List<JobClient.Stop> stopsOf(RunLog.Run run) {
+  private List<JobClient.Stop> stopsOf(RunLog.@Nullable Run run) {
     return showStop == null || run == null ? List.of() : run.stops();
   }
 
@@ -380,7 +381,8 @@ public final class RunPane extends ToolWindow {
   }
 
   private void showPlace(JobClient.Stop stop) {
-    shownStop = showStop.apply(stop);
+    // There are no stops to show before showStop is set.
+    shownStop = Objects.requireNonNull(showStop).apply(stop);
   }
 
   /// Takes away the outline of a stop shown from here, unless another has replaced it.
@@ -390,16 +392,16 @@ public final class RunPane extends ToolWindow {
   }
 
   /// The local run behind `run` when it offers a result to open, or null.
-  private LocalCommandRuns.Entry resultEntry(RunLog.Run run) {
+  private LocalCommandRuns.@Nullable Entry resultEntry(RunLog.@Nullable Run run) {
     var entry = run == null ? null : run.localEntry();
     return localResult != null && entry != null && entry.resultActionLabel() != null ? entry : null;
   }
 
-  private static String commandOf(RunLog.Run run) {
+  private static @Nullable String commandOf(RunLog.@Nullable Run run) {
     return run == null || run.command() == null || run.command().isBlank() ? null : run.command();
   }
 
-  private void copyCommand(RunLog.Run run) {
+  private void copyCommand(RunLog.@Nullable Run run) {
     var command = commandOf(run);
     if (command == null) return;
     try {
@@ -413,7 +415,7 @@ public final class RunPane extends ToolWindow {
   }
 
   /// The menu of `run`, or null when the pane has no window to run commands in.
-  JPopupMenu menuFor(RunLog.Run run) {
+  @Nullable JPopupMenu menuFor(RunLog.@Nullable Run run) {
     if (actions == null || run == null) return null;
     var entry = resultEntry(run);
     // Only a running command can be stopped, and only a recorded command can be copied.
@@ -425,12 +427,12 @@ public final class RunPane extends ToolWindow {
             stopsOf(run).isEmpty() ? List.<String>of() : List.of(SHOW_STOP),
             List.of("run.clear-finished"));
     return ContextMenus.build(
-        "Actions for " + run.title(), new RunCommands(entry), runList, groups);
+        "Actions for " + run.title(), new RunCommands(actions, entry), runList, groups);
   }
 
   /// The menu of the selected row, as a right click or Shift+F10 opens it, or null when no row is
   /// selected.
-  public JPopupMenu menuForSelected() {
+  public @Nullable JPopupMenu menuForSelected() {
     return menuFor(log.selected());
   }
 
@@ -477,9 +479,11 @@ public final class RunPane extends ToolWindow {
 
   /// The window's commands, with Open run result named as the run's own result button is.
   private final class RunCommands implements ActionContext {
-    private final LocalCommandRuns.Entry entry;
+    private final ActionContext actions;
+    private final LocalCommandRuns.@Nullable Entry entry;
 
-    RunCommands(LocalCommandRuns.Entry entry) {
+    RunCommands(ActionContext actions, LocalCommandRuns.@Nullable Entry entry) {
+      this.actions = actions;
       this.entry = entry;
     }
 
@@ -489,12 +493,12 @@ public final class RunPane extends ToolWindow {
     }
 
     @Override
-    public String unavailableReason(String id) {
+    public @Nullable String unavailableReason(String id) {
       return actions.unavailableReason(id);
     }
 
     @Override
-    public String commandLine(String id) {
+    public @Nullable String commandLine(String id) {
       return actions.commandLine(id);
     }
 
@@ -505,9 +509,9 @@ public final class RunPane extends ToolWindow {
 
     @Override
     public String actionName(StudioAction action) {
-      return action.id().equals(OPEN_RESULT) && entry != null
-          ? entry.resultActionLabel()
-          : actions.actionName(action);
+      var result =
+          action.id().equals(OPEN_RESULT) && entry != null ? entry.resultActionLabel() : null;
+      return result != null ? result : actions.actionName(action);
     }
 
     @Override
@@ -540,7 +544,7 @@ public final class RunPane extends ToolWindow {
     log.selectLocal(entry);
   }
 
-  public void refreshDesignCheck(boolean checking, String file, LanguageServer server) {
+  public void refreshDesignCheck(boolean checking, @Nullable String file, LanguageServer server) {
     if (checking) {
       if (!checkingDesign) {
         checkStartedAt = log.now();
@@ -681,7 +685,7 @@ public final class RunPane extends ToolWindow {
     if (!closed && shown == log.selected() && log.cancellable()) log.cancelSelected();
   }
 
-  private void showDetail(RunLog.Run run) {
+  private void showDetail(RunLog.@Nullable Run run) {
     showOutcome(run);
     boolean switched = run != shown;
     if (switched) {
@@ -710,7 +714,7 @@ public final class RunPane extends ToolWindow {
     showEvents(run, switched);
   }
 
-  private void showStops(RunLog.Run run) {
+  private void showStops(RunLog.@Nullable Run run) {
     // An outline belongs to the run it was shown from.
     clearShownStop();
     nextStop = 0;
@@ -723,7 +727,7 @@ public final class RunPane extends ToolWindow {
     stopRows.revalidate();
   }
 
-  private void showOutcome(RunLog.Run run) {
+  private void showOutcome(RunLog.@Nullable Run run) {
     var words = run == null ? "" : RunSentence.of(run);
     if (words.equals(outcome.getText())) return;
     outcome.setText(words);
@@ -756,7 +760,8 @@ public final class RunPane extends ToolWindow {
   }
 
   private void showLocalOutput(RunLog.Run run, boolean switched) {
-    var entry = run.localEntry();
+    // showDetail asks for this output only for a run that follows a local command.
+    var entry = Objects.requireNonNull(run.localEntry());
     var state = run.state();
     var progress = state == RunLog.State.RUNNING ? entry.progress() : null;
     boolean cancellation = run.cancelRequested();
@@ -806,7 +811,7 @@ public final class RunPane extends ToolWindow {
     });
   }
 
-  private void followProgress(LocalCommandRuns.Entry entry) {
+  private void followProgress(LocalCommandRuns.@Nullable Entry entry) {
     if (entry == progressSource) return;
     if (progressSource != null) progressSource.unsubscribeProgress(progressChanged);
     progressSource = entry;
@@ -926,7 +931,7 @@ public final class RunPane extends ToolWindow {
     }
 
     @Override
-    protected Transferable createTransferable(JComponent component) {
+    protected @Nullable Transferable createTransferable(JComponent component) {
       int start = text.getSelectionStart();
       int end = text.getSelectionEnd();
       if (start == end) return null;
@@ -968,7 +973,7 @@ public final class RunPane extends ToolWindow {
   /// headless screenshots never validate a renderer's children.
   private static final class RunRow extends JComponent
       implements ListCellRenderer<RunLog.Run>, Accessible {
-    private RunLog.Run run;
+    private RunLog.@Nullable Run run;
     private boolean selected;
     private boolean focused;
 
@@ -985,7 +990,7 @@ public final class RunPane extends ToolWindow {
               }
 
               @Override
-              public String getAccessibleName() {
+              public @Nullable String getAccessibleName() {
                 return run == null ? null : run.title() + ", " + RunLog.summary(run);
               }
             };
@@ -1008,6 +1013,8 @@ public final class RunPane extends ToolWindow {
 
     @Override
     protected void paintComponent(Graphics g) {
+      // A list configures a row before it paints it.
+      var run = Objects.requireNonNull(this.run);
       var g2 = (Graphics2D) g.create();
       try {
         g2.setRenderingHint(
@@ -1042,8 +1049,8 @@ public final class RunPane extends ToolWindow {
   private static final class EventRow extends JComponent
       implements ListCellRenderer<RunLog.Line>, Accessible {
     private final RunEventLayout layouts;
-    private JList<? extends RunLog.Line> list;
-    private RunLog.Line line;
+    private @Nullable JList<? extends RunLog.Line> list;
+    private RunLog.@Nullable Line line;
     private boolean selected;
     private boolean focused;
 
@@ -1063,7 +1070,7 @@ public final class RunPane extends ToolWindow {
               }
 
               @Override
-              public String getAccessibleName() {
+              public @Nullable String getAccessibleName() {
                 if (line == null) return null;
                 return line.name() == null ? line.text() : line.name() + " " + line.text();
               }
@@ -1087,11 +1094,14 @@ public final class RunPane extends ToolWindow {
     }
 
     private int width() {
-      return Math.max(0, list.getFixedCellWidth());
+      // A list configures a row before it asks for its size.
+      return Math.max(0, Objects.requireNonNull(list).getFixedCellWidth());
     }
 
     private RunEventLayout.Row rowLayout() {
       // The list supplies the metrics for both sizing and painting, including its screen scale.
+      var list = Objects.requireNonNull(this.list);
+      var line = Objects.requireNonNull(this.line);
       return layouts.row(line, width(), list.getFontMetrics(list.getFont()));
     }
 
@@ -1108,6 +1118,9 @@ public final class RunPane extends ToolWindow {
             RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         if (selected) ListRows.paintSelection(g2, getWidth(), getHeight(), focused);
         var layout = rowLayout();
+        // The row has a layout only once a list has configured it.
+        var list = Objects.requireNonNull(this.list);
+        var line = Objects.requireNonNull(this.line);
         g2.setFont(list.getFont());
         if (line.name() != null) {
           g2.setColor(StudioTheme.color("accent-text"));

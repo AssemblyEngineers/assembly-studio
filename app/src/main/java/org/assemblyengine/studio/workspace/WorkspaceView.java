@@ -3291,7 +3291,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public void runsChanged(
-        List<LocalCommandRuns.Entry> history, LocalCommandRuns.Entry rendering) {
+        List<LocalCommandRuns.Entry> history, LocalCommandRuns.@Nullable Entry rendering) {
       refreshTasks();
       runPane.refreshLocalRuns(history);
       planPane.renders().activeRun(rendering);

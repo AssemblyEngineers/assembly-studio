@@ -6,6 +6,7 @@ import java.awt.Dimension;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -26,6 +27,7 @@ import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.jspecify.annotations.Nullable;
 
 /// The status bar task control and its two independent sources of work for this site.
 public final class TasksPopover {
@@ -45,8 +47,8 @@ public final class TasksPopover {
   private final JPanel statusContent;
   private final AtomicBoolean updateQueued = new AtomicBoolean();
   private final Runnable progressChanged = this::queueUpdate;
-  private LocalCommandRuns.Entry local;
-  private String checkingFile;
+  private LocalCommandRuns.@Nullable Entry local;
+  private @Nullable String checkingFile;
   private boolean checking;
   private boolean canStop;
   private boolean stopping;
@@ -138,7 +140,7 @@ public final class TasksPopover {
     }
   }
 
-  public void refresh(boolean checking, String checkingFile, boolean canStopEngine) {
+  public void refresh(boolean checking, @Nullable String checkingFile, boolean canStopEngine) {
     if (closed) return;
     this.checking = checking;
     this.checkingFile = checkingFile;
@@ -184,7 +186,7 @@ public final class TasksPopover {
     control.getAccessibleContext().setAccessibleName(text + ". Show background tasks");
     var progress = entry == null ? null : entry.progress();
     updateStatusProgress(progress);
-    if (entry != null) updateCommandRow(entry, progress);
+    if (entry != null) updateCommandRow(entry, Objects.requireNonNull(progress));
     if (checking) updateCheckRow();
     if (rowsChanged) popup.refit(control);
     restoreVisibleTaskFocus(focus, entry != null);
@@ -211,7 +213,7 @@ public final class TasksPopover {
     if (focus == FocusPart.CHECK && !checking) restoreFocus(command.link);
   }
 
-  private void updateStatusProgress(LocalCommandRuns.TaskProgress progress) {
+  private void updateStatusProgress(LocalCommandRuns.@Nullable TaskProgress progress) {
     setProgress(strip, progress);
     var insets = control.getInsets();
     var size = statusContent.getPreferredSize();
@@ -253,7 +255,7 @@ public final class TasksPopover {
     }
   }
 
-  private static void setProgress(Progress bar, LocalCommandRuns.TaskProgress task) {
+  private static void setProgress(Progress bar, LocalCommandRuns.@Nullable TaskProgress task) {
     if (task == null || task.total() == 0) {
       bar.setCount(0, OptionalLong.empty(), "");
     } else {
@@ -273,7 +275,7 @@ public final class TasksPopover {
     showLocalRun.accept(entry);
   }
 
-  private LocalCommandRuns.Entry currentCommand() {
+  private LocalCommandRuns.@Nullable Entry currentCommand() {
     // The worker can finish before this row is refreshed on the event thread.
     return local != null && local == runs.backgroundTask(site) ? local : null;
   }

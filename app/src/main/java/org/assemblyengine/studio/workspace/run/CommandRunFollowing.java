@@ -8,6 +8,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.jspecify.annotations.Nullable;
 
 /// Follows the site's local commands and world changes as they start, report and end, and tells the
 /// window what each change means for it.
@@ -26,7 +27,8 @@ public final class CommandRunFollowing {
     ///
     /// @param history the site's runs, newest first
     /// @param rendering the Render all run in progress, or null
-    void runsChanged(List<LocalCommandRuns.Entry> history, LocalCommandRuns.Entry rendering);
+    void runsChanged(
+        List<LocalCommandRuns.Entry> history, LocalCommandRuns.@Nullable Entry rendering);
 
     /// A local run reported results, such as findings.
     void resultsChanged();

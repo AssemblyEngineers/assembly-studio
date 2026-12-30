@@ -2,7 +2,9 @@ package org.assemblyengine.studio.workspace.run;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.cli.StreamingRunner;
+import org.jspecify.annotations.Nullable;
 
 /// How one event line reads in the Run pane: the event's name, then the fields that matter.
 ///
@@ -18,7 +20,8 @@ final class RunEventText {
   static RunLog.Line describe(StreamingRunner.Event event) {
     String name = event.name();
     if (name == null) return new RunLog.Line(null, raw(event.line()));
-    return new RunLog.Line(name, summary(name, event.fields()));
+    // An event has a name only when it has fields.
+    return new RunLog.Line(name, summary(name, Objects.requireNonNull(event.fields())));
   }
 
   private static String raw(String line) {
@@ -30,7 +33,7 @@ final class RunEventText {
         + " more characters)";
   }
 
-  private static String summary(String name, Map<String, Object> fields) {
+  private static String summary(String name, Map<String, @Nullable Object> fields) {
     if (name.equals("progress") && fields.get("done") instanceof Long done) {
       return fields.get("total") instanceof Long total
           ? "done " + done + " of " + total
@@ -46,7 +49,7 @@ final class RunEventText {
     return text.toString();
   }
 
-  private static String value(Object value) {
+  private static String value(@Nullable Object value) {
     if (value instanceof List<?> list) return list.size() + (list.size() == 1 ? " item" : " items");
     if (value instanceof Map<?, ?> map) {
       return map.size() + (map.size() == 1 ? " member" : " members");

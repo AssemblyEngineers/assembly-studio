@@ -5,6 +5,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.stream.IntStream;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// The wrap offsets for the displayed Run events at one width and set of font metrics. RunLog keeps
 /// the same line objects when appending or dropping events, so a row can move without losing its
@@ -12,8 +13,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 final class RunEventLayout {
   private static final int EVENT_NAME_CHARS = 10;
 
-  private final IdentityHashMap<RunLog.Line, Row> rows = new IdentityHashMap<>();
-  private Geometry geometry;
+  private final IdentityHashMap<RunLog.Line, @Nullable Row> rows = new IdentityHashMap<>();
+  private @Nullable Geometry geometry;
 
   /// A live update keeps an old suffix in order, after any new dropped-events notice. A different
   /// run has no shared line identities. Prune before registering new rows to keep the map bounded.

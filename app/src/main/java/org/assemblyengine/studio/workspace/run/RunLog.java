@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.LongSupplier;
@@ -16,6 +17,7 @@ import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// The commands and reports in one workspace's Run pane, in order of when they started.
 ///
@@ -50,7 +52,7 @@ public final class RunLog {
   ///
   /// @param name the event's name, or null for a line that is not an event, whose text is the line
   /// @param text the fields that matter, or the raw line
-  public record Line(String name, String text) {}
+  public record Line(@Nullable String name, String text) {}
 
   /// Events kept for each run. A chatty command keeps its latest ones, which are the ones a person
   /// watching a long run needs.
@@ -71,7 +73,7 @@ public final class RunLog {
       Collections.newSetFromMap(new WeakHashMap<>());
   private final List<Runnable> listeners = new ArrayList<>();
   private final LongSupplier clock;
-  private Run selected;
+  private @Nullable Run selected;
   private boolean disposed;
   private int nextId = 1;
 
@@ -88,10 +90,10 @@ public final class RunLog {
     private final int id;
     private final String title;
     private final String command;
-    private final Runnable canceller;
+    private final @Nullable Runnable canceller;
     private final boolean recorded;
-    private final LocalCommandRuns.Entry local;
-    private State lastLocalState;
+    private final LocalCommandRuns.@Nullable Entry local;
+    private @Nullable State lastLocalState;
     private boolean lastLocalCancellation;
     private boolean lastLocalWaiting;
     private boolean lastLocalTerminationUnconfirmed;
@@ -105,7 +107,8 @@ public final class RunLog {
     // Where a survey stopped, for showing each place in the 3D view.
     private List<JobClient.Stop> stops = List.of();
 
-    private Run(int id, String title, String command, Runnable canceller, boolean recorded) {
+    private Run(
+        int id, String title, String command, @Nullable Runnable canceller, boolean recorded) {
       this(id, title, command, canceller, recorded, clock.getAsLong(), null);
     }
 
@@ -113,10 +116,10 @@ public final class RunLog {
         int id,
         String title,
         String command,
-        Runnable canceller,
+        @Nullable Runnable canceller,
         boolean recorded,
         long startNanos,
-        LocalCommandRuns.Entry local) {
+        LocalCommandRuns.@Nullable Entry local) {
       this.id = id;
       this.title = title;
       this.command = command;
@@ -215,7 +218,9 @@ public final class RunLog {
       var state = state();
       boolean cancellation = cancelRequested();
       boolean waiting = waitingToStart();
-      boolean terminationUnconfirmed = local.processTerminationUnconfirmed();
+      // Only a row that follows a local command is refreshed from one.
+      boolean terminationUnconfirmed =
+          Objects.requireNonNull(local).processTerminationUnconfirmed();
       boolean changed =
           state != lastLocalState
               || cancellation != lastLocalCancellation
@@ -228,7 +233,7 @@ public final class RunLog {
       return changed;
     }
 
-    LocalCommandRuns.Entry localEntry() {
+    LocalCommandRuns.@Nullable Entry localEntry() {
       return local;
     }
 
@@ -368,7 +373,7 @@ public final class RunLog {
         });
   }
 
-  Run designCheck(long startedAt, String file) {
+  Run designCheck(long startedAt, @Nullable String file) {
     Run run;
     synchronized (this) {
       run = new Run(nextId++, "Checking design", "", null, false, startedAt, null);
@@ -417,7 +422,7 @@ public final class RunLog {
     select(run);
   }
 
-  private Run findLocal(LocalCommandRuns.Entry entry) {
+  private @Nullable Run findLocal(LocalCommandRuns.Entry entry) {
     for (var run : runs) if (run.local == entry) return run;
     return null;
   }
@@ -442,11 +447,11 @@ public final class RunLog {
   }
 
   /// The run the pane shows, or null when there is none.
-  public Run selected() {
+  public @Nullable Run selected() {
     return selected;
   }
 
-  public void select(Run run) {
+  public void select(@Nullable Run run) {
     if (run == selected || (run != null && !runs.contains(run))) return;
     selected = run;
     changed();

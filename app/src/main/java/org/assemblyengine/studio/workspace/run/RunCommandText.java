@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.assemblyengine.studio.ui.DisplayPath;
+import org.jspecify.annotations.Nullable;
 
 /// The command of a run as the Run pane shows it.
 ///
@@ -75,7 +76,7 @@ final class RunCommandText {
   }
 
   /// The label of a path line whose path is the home folder or under it, or null.
-  private static String shortenedLabel(String line, String home) {
+  private static @Nullable String shortenedLabel(String line, String home) {
     for (var label : PATH_LABELS) {
       if (!line.startsWith(label)) continue;
       var value = line.substring(label.length());
