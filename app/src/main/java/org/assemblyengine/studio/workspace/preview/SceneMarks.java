@@ -21,6 +21,7 @@ import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// The plan and finding layers of the 3D view, joined to the rest of the workspace: the plan chosen
@@ -72,15 +73,15 @@ public final class SceneMarks {
   private boolean closed;
 
   private static final class PlanLoad {
-    final Path site;
+    final SiteScope scope;
     final String id;
     // The digest of the world snapshot the plan was made from, or null when it is not known.
     final @Nullable String madeFrom;
     final boolean worldIsBefore;
     volatile boolean retryable;
 
-    PlanLoad(Path site, String id, @Nullable String madeFrom, boolean worldIsBefore) {
-      this.site = site;
+    PlanLoad(SiteScope scope, String id, @Nullable String madeFrom, boolean worldIsBefore) {
+      this.scope = scope;
       this.id = id;
       this.madeFrom = madeFrom;
       this.worldIsBefore = worldIsBefore;
@@ -160,14 +161,17 @@ public final class SceneMarks {
   /// @param madeFrom the digest of the world snapshot the plan was made from, or null when it is
   ///   not known
   public void showPlan(Path site, String id, @Nullable String madeFrom) {
+    showPlan(SiteScope.legacy(site), id, madeFrom);
+  }
+
+  public void showPlan(SiteScope scope, String id, @Nullable String madeFrom) {
     if (closed) return;
     // A report about the last plan's cells says nothing about this one's.
     if (lastPlan != null && !lastPlan.equals(id)) forgetUnlisted();
     lastPlan = id;
-    var directory = site.resolve(".ae").resolve("plans").resolve(id);
-    var load = new PlanLoad(site, id, madeFrom, isDrawn(madeFrom));
+    var load = new PlanLoad(scope, id, madeFrom, isDrawn(madeFrom));
     planLoad = load;
-    plan.load(label(id), () -> read(directory, load));
+    plan.load(label(id), () -> read(load));
     note();
   }
 
@@ -179,7 +183,7 @@ public final class SceneMarks {
     drawnFrom = snapshot;
     var open = planLoad;
     if (open != null && open.worldIsBefore != isDrawn(open.madeFrom))
-      showPlan(open.site, open.id, open.madeFrom);
+      showPlan(open.scope, open.id, open.madeFrom);
   }
 
   /// Whether the scene's world is the one a plan was made from. It is taken to be unless Studio
@@ -218,8 +222,12 @@ public final class SceneMarks {
     return id.length() > 10 ? id.substring(0, 10) : id;
   }
 
-  private static PlanLayer.Loaded read(Path directory, PlanLoad load) {
-    var read = PlanCellFiles.read(directory);
+  private static PlanLayer.Loaded read(PlanLoad load) {
+    var world = load.scope.world();
+    var read =
+        world == null
+            ? PlanCellFiles.read(load.scope.root().resolve(".ae/plans").resolve(load.id))
+            : PlanCellFiles.read(world, load.id);
     load.retryable = read.status() == PlanCellFiles.Status.UNREADABLE;
     if (read.status() != PlanCellFiles.Status.AVAILABLE)
       return PlanLayer.Loaded.failed(read.reason());
@@ -507,7 +515,7 @@ public final class SceneMarks {
               0,
               failed.failure(),
               null,
-              () -> showPlan(load.site, load.id, load.madeFrom)));
+              () -> showPlan(load.scope, load.id, load.madeFrom)));
     } else if (showPlan != null)
       pane.noticeAction(message, "Show Plan", SHOW_PLAN, showPlan, failed.failure());
     else

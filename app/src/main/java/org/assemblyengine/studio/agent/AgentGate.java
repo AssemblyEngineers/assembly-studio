@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.agent;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -109,12 +110,37 @@ public final class AgentGate {
                 + word.get()
                 + ". It changes or reaches a world, so you run it from Studio.");
     }
+    if (policy.world() != null
+        && asked.kind() == AgentToolText.Kind.WRITE
+        && asked.files().stream().anyMatch(place -> !assemblyEdit(place, policy)))
+      return new Ruling(
+          Verdict.DENY,
+          Rule.REFUSED_PATH,
+          "The agent can only edit files inside the selected assembly, outside its header.");
     return namesRefusedPath(asked, policy)
         ? new Ruling(
             Verdict.DENY,
             Rule.REFUSED_PATH,
             "Studio keeps agents out of servers files and Studio’s settings.")
         : null;
+  }
+
+  private static boolean assemblyEdit(AgentCall.Place place, AgentPolicy policy) {
+    var world = policy.world();
+    if (world == null || !place.inside()) return false;
+    var root = AgentPaths.realSite(policy);
+    var relative = relativeLexical(place, root, policy);
+    if (!relative.equals(root.relativize(place.real().orElseThrow()))
+        || relative
+            .toString()
+            .equalsIgnoreCase(Path.of(world.assembly(), "assembly.ae").toString())) return false;
+    try {
+      world.checkCurrent();
+      world.checkAssemblyFile(relative);
+      return true;
+    } catch (IOException | SecurityException invalid) {
+      return false;
+    }
   }
 
   private static boolean namesRefusedPath(AgentCall asked, AgentPolicy policy) {
@@ -186,8 +212,8 @@ public final class AgentGate {
     return asked.files().stream()
         .allMatch(place ->
             place.inside()
-                && reviewed(site.relativize(place.real().orElseThrow()))
-                && reviewed(relativeLexical(place, site, policy)));
+                && reviewed(site.relativize(place.real().orElseThrow()), policy)
+                && reviewed(relativeLexical(place, site, policy), policy));
   }
 
   private static Path relativeLexical(AgentCall.Place place, Path site, AgentPolicy policy) {
@@ -198,7 +224,9 @@ public final class AgentGate {
   /// Whether Studio's rules for the Claude adapter allow an edit of the file at `relative` without
   /// asking: a `.ae` file or a file under `data`, and in no directory whose name starts with a dot.
   /// Review shows the design files and kit files among these, and the data files a design names.
-  private static boolean reviewed(Path relative) {
+  private static boolean reviewed(Path relative, AgentPolicy policy) {
+    var world = policy.world();
+    if (world != null) relative = Path.of(world.assembly()).relativize(relative);
     int names = relative.getNameCount();
     for (int at = 0; at < names - 1; at++)
       if (relative.getName(at).toString().startsWith(".")) return false;
@@ -243,6 +271,8 @@ public final class AgentGate {
     if (!command.simple()) return Optional.empty();
     var program = command.tokens().getFirst();
     var subcommand = command.subcommand();
+    if (policy.world() != null && subcommand.filter("plan"::equals).isPresent())
+      return Optional.empty();
     if (AgentCommand.studioEngine(program, policy)
         && subcommand.isPresent()
         && WORD.matcher(subcommand.get()).matches())

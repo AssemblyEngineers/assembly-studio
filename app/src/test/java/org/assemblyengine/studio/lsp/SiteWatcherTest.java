@@ -28,6 +28,10 @@ class SiteWatcherTest {
               ".ae/scene/cells/cell.json",
               ".ae/studio",
               ".ae/studio/annotations.json",
+              ".ae-world/jobs/serve-1/compile.json",
+              ".ae-world/scene/tiles/tile.json",
+              ".ae-world/scene/cells/cell.json",
+              ".ae-world/studio/annotations.json",
               // The agent's runtime writes here while a turn runs, and git keeps its own files.
               ".claude/.cc-writes/x.ae",
               ".git/objects/ab/cd")) {
@@ -44,6 +48,9 @@ class SiteWatcherTest {
               ".ae/manifests/capture.json",
               ".ae/snapshots/capture.json",
               ".ae/registry/blocks.json",
+              ".ae-world/snapshots/capture.json",
+              ".ae-world/plans/p-0000000000000000/manifest.json",
+              ".ae-world/history/entries/r-000000000001/receipt.json",
               ".ae/plans/p-0000000000000000/manifest.json",
               ".ae/plans/p-0000000000000000/renders/renders.json",
               "receipts",

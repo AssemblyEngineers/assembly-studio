@@ -173,8 +173,8 @@ public final class SiteWatcher implements AutoCloseable {
         || watchedAnywhere(name)
         || name.equals("data")
         || name.startsWith("data/")
-        || name.equals(".ae")
-        || name.startsWith(".ae/")
+        || relative.startsWith(".ae")
+        || relative.startsWith(".ae-world")
         || name.equals("receipts")
         || name.startsWith("receipts/")
         || name.equals("index")
@@ -211,9 +211,10 @@ public final class SiteWatcher implements AutoCloseable {
       // A lock without components is refused by the language server, which says so.
       if (!(Json.parse(Files.readString(lock)) instanceof Map<?, ?> site)
           || !(site.get("components") instanceof Map<?, ?> components)) return;
+      var store = Files.exists(cwd.resolve(".ae-world")) ? ".ae-world" : ".ae";
       for (Object value : components.values()) {
         if (!(value instanceof String digest) || !digest.matches("sha256:[0-9a-f]{64}")) continue;
-        Path jar = cwd.resolve(".ae/components").resolve(digest.substring(7) + ".jar");
+        Path jar = cwd.resolve(store).resolve("components").resolve(digest.substring(7) + ".jar");
         if (!Files.exists(jar)) continue;
         Path target = jar.toRealPath();
         Path parent = target.getParent();

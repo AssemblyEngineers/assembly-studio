@@ -58,6 +58,7 @@ import org.assemblyengine.studio.agent.AgentProtocol.Update;
 import org.assemblyengine.studio.agent.AgentRecording;
 import org.assemblyengine.studio.agent.AgentSaid;
 import org.assemblyengine.studio.agent.AgentToolText;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.proposal.AgentHandoff;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -99,6 +100,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
 
   private final ActionContext actions;
   private final Path site;
+  private @Nullable WorldFormat world;
   private final Connect connect;
   private final AgentTurnLifecycle turns;
   // The engine the window checks the site with now, which a session is told about as it starts.
@@ -231,6 +233,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       ActionContext actions,
       @Nullable StudioPreferences preferences,
       Path site,
+      @Nullable WorldFormat world,
       SaveTabs saveTabs,
       Supplier<String> context,
       Supplier<Optional<Path>> engine,
@@ -244,6 +247,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
         context,
         AgentClient::start,
         proposals);
+    this.world = world;
     engine(engine);
     // Without preferences Studio can't say where the servers files are, so no session starts.
     secrets(() -> AgentPolicy.secrets(Objects.requireNonNull(preferences)));
@@ -946,8 +950,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
         .name("agent-policy")
         .start(() -> {
           try {
-            policy.complete(AgentPolicy.of(site, chosen, known.get()));
-          } catch (RuntimeException failed) {
+            policy.complete(AgentPolicy.forSession(site, chosen, known.get(), world));
+          } catch (java.io.IOException | RuntimeException failed) {
             policy.completeExceptionally(failed);
           }
         });

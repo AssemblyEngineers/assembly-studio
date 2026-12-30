@@ -75,7 +75,7 @@
               "detail": { "enum": [0, 1] },
               "key": { "$ref": "#/$defs/Fingerprint" },
               "layer": { "enum": ["design", "world"] },
-              "path": { "type": "string", "pattern": "^\\.ae/scene/tiles/[0-9a-f]{64}\\.json$" },
+              "path": { "type": "string", "pattern": "^\\.ae(-world)?/scene/tiles/[0-9a-f]{64}\\.json$" },
               "quads": { "type": "integer", "minimum": 0, "maximum": 1048576 },
               "tx": { "type": "integer" },
               "tz": { "type": "integer" }
@@ -103,7 +103,7 @@
       "properties": {
         "built": { "type": "boolean" },
         "compile": { "$ref": "#/$defs/Identity" },
-        "path": { "type": "string", "pattern": "^\\.ae/scene/cells/[0-9a-f]{64}\\.json$" },
+        "path": { "type": "string", "pattern": "^\\.ae(-world)?/scene/cells/[0-9a-f]{64}\\.json$" },
         "runs": { "type": "integer", "minimum": 0 },
         "stale": { "type": "boolean" },
         "versions": { "$ref": "#/$defs/Versions" }

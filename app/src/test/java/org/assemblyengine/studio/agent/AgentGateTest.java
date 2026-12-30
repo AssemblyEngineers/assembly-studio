@@ -16,6 +16,7 @@ import org.assemblyengine.studio.agent.AgentGate.Verdict;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionOption;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
 import org.assemblyengine.studio.agent.AgentProtocol.ToolCall;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,6 +53,32 @@ class AgentGateTest {
             Path.of(ENGINE),
             List.of(preferences, preferences.resolve("servers.json"), site.resolve("servers.json")),
             Map.of("HOME", root.resolve("home").toString(), "PATH", "/usr/bin"));
+  }
+
+  @Test
+  void worldEditsAndPlansStayWithinTheOpenAssembly() throws IOException {
+    var declaration = site.resolve(WorldFormat.FORMAT);
+    Files.createDirectories(declaration.getParent());
+    Files.writeString(declaration, WorldFormat.newDeclaration("hall", "bay"));
+    Files.createDirectories(site.resolve("bay/data"));
+    policy =
+        AgentPolicy.forSession(
+            site, Path.of(ENGINE), List.of(), WorldFormat.read(site, "hall", "bay"));
+    assertVerdict(Verdict.ALLOW, edit("bay/floor.ae", "bay/data/tiles.json"));
+    for (var path :
+        List.of(
+            "world.ae",
+            "bay/assembly.ae",
+            "floor.ae",
+            "other/floor.ae",
+            ".ae-world/reviews/p.json",
+            ".ae-world/ownership/index.json")) assertVerdict(Verdict.DENY, edit(path));
+    var command = ENGINE + " plan --snapshot a --registry b";
+    assertVerdict(Verdict.DENY, run(command));
+    assertVerdict(Verdict.DENY, run(command + " --assembly other"));
+    assertVerdict(Verdict.ASK, run(command + " --assembly bay"));
+    assertTrue(AgentGate.offer(run(command + " --assembly bay"), policy).isEmpty());
+    assertVerdict(Verdict.DENY, run("ae world undo-conversion"));
   }
 
   private static PermissionRequest ask(Map<String, Object> call) {

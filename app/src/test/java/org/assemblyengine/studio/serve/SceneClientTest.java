@@ -95,6 +95,20 @@ class SceneClientTest {
   }
 
   @Test
+  void worldTilesUseTheSameBoundedFileReader() throws IOException {
+    var good = Json.object(StubChannel.recorded("scene.jsonl", "ae/scene/tiles", requestParams()));
+    var tile = new LinkedHashMap<>(Json.object(Json.array(good.get("tiles")).get(0)));
+    var path = ".ae-world/scene/tiles/" + HEX + ".json";
+    tile.put("path", path);
+    var reply = new LinkedHashMap<>(good);
+    reply.put("tiles", List.of(tile));
+    var tiles = new SceneClient(StubChannel.answering(reply)).tiles(worldRequest()).join();
+    Files.createDirectories(temp.resolve(path).getParent());
+    Files.writeString(temp.resolve(path), good());
+    assertEquals(6, tiles.tiles().getFirst().load(temp).join().quads().count());
+  }
+
+  @Test
   void aTilesReplyWithAnotherShapeIsMalformed() {
     var good = Json.object(StubChannel.recorded("scene.jsonl", "ae/scene/tiles", requestParams()));
     var tile = new LinkedHashMap<>(Json.object(Json.array(good.get("tiles")).get(0)));

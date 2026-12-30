@@ -26,7 +26,7 @@ public record DesignCellsFile(Span region, List<Run> runs) {
   static final long MAX_BYTES = 256L * 1024 * 1024;
 
   private static final Pattern STORE_PATH =
-      Pattern.compile("\\.ae/scene/cells/[0-9a-f]{64}\\.json");
+      Pattern.compile("\\.ae(-world)?/scene/cells/[0-9a-f]{64}\\.json");
   private static final ContractSchema SCHEMA = ContractSchema.named("scene-cells");
 
   public DesignCellsFile {

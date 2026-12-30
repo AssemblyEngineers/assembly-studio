@@ -4,6 +4,8 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitEnabled;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -14,20 +16,37 @@ import java.io.IOException;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.RenderImage;
+import org.assemblyengine.studio.artifacts.RenderInspection;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.cli.PlanGeneration;
+import org.assemblyengine.studio.cli.ReceiptNote;
+import org.assemblyengine.studio.cli.RenderGeneration;
+import org.assemblyengine.studio.cli.WorldConversion;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.shell.WorldOpening;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
@@ -38,8 +57,11 @@ import org.assemblyengine.studio.workspace.command.CommandFixture;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.FileBrowser;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 
 /// The workspace's normal archive commands, with a synthetic saved world and texture pack.
@@ -86,6 +108,143 @@ class SceneArchiveIntegrationTest {
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  @Test
+  @EnabledIfEnvironmentVariable(named = "AE_WORLD_TESTS", matches = "true")
+  void aConvertedCopyOpensItsTerrainPlansRendersAndInspection() throws Exception {
+    var root = syntheticSite();
+    copyHistory(root);
+    var engine = Engine.of(TestEngine.runtime().resolve("ae"));
+    var preferences = new StudioPreferences(temp.resolve("preferences/studio.properties"));
+    preferences.setSiteTrust(root, true);
+    preferences.setEnginePath(engine.executable());
+    var session =
+        new ConversionSession(
+            preferences,
+            CompletableFuture.completedFuture(true),
+            new WorkspaceWriters(),
+            ignored -> {});
+    var conversion = new WorldConversion(engine, root, new MutationRuns(), session);
+    try (var review = conversion.convert("bay")) {
+      assertTrue(review.refusals().isEmpty(), review.refusals()::toString);
+      var outcome = review.confirm();
+      assertEquals("converted", outcome.report().orElseThrow().status());
+    }
+    var site = WorldOpening.WORLDS.read(root.resolve("bay"), preferences);
+    var world = site.world().orElseThrow();
+    assertTrue(world.sameScope(WorldOpening.WORLDS.read(root, preferences).world().orElseThrow()));
+    var id = plan(engine, world);
+    renderAndReview(engine, world, id);
+    var display = SiteArtifactReads.PlanDisplay.read(new SiteScope(site), id);
+    assertEquals(
+        PlanInspection.Status.UNVERIFIED, display.plan().status(), display.plan().reason());
+    assertEquals(
+        InspectionRecordInspection.Status.UNVERIFIED,
+        display.record().status(),
+        display.record().reason());
+    var catalog = SiteArtifacts.read(world.format(), "sandbox");
+    assertEquals(2, catalog.plans().size());
+    var applied =
+        catalog.plans().stream().filter(SiteArtifacts.Plan::applied).findFirst().orElseThrow();
+    assertEquals(PLAN, applied.id());
+    assertTrue(applied.historical());
+    var receiptId = catalog.receipts().getFirst().id();
+    var receipt = ReceiptInspection.inspect(world.format(), receiptId);
+    assertEquals(ReceiptInspection.Status.UNVERIFIED, receipt.status(), receipt.reason());
+    assertEquals(PLAN, receipt.receipt().planId());
+    var view =
+        edt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return WorkspaceView.of(site).changeTheme(theme -> {}).preferences(preferences).build();
+        });
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      EngineWaits.awaitResponsive(site.lsp(), 30);
+      awaitWorld(view, false);
+      showChanges(view, id, display.plan());
+      edt(() -> view.view3dPane().renders().showPlan(id)).get(20, TimeUnit.SECONDS);
+      assertEquals(id, edt(() -> view.view3dPane().renders().selectedPlanId()));
+      showChanges(view, PLAN, PlanInspection.inspect(world.format(), PLAN));
+      SwingUtilities.invokeAndWait(() -> view.openReceipt(receiptId));
+      assertEquals(receiptId, edt(view::selectedReceiptId));
+      assertTrue(edt(() -> PlanTestHooks.isReceiptShowing(view.planPane())));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void showChanges(WorkspaceView view, String id, PlanInspection.Result plan)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.showInspectedPlan(id, plan));
+    var layer =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () -> {
+              while (true) {
+                var state = edt(() -> view.sceneLayers().plan().state());
+                if (state != null && id.startsWith(state.plan())) return state;
+                Thread.sleep(20);
+              }
+            });
+    assertTrue(layer.added() + layer.replaced() > 0, layer::failure);
+    assertTrue(
+        layer.changes().groups().stream().anyMatch(group -> "bay.floor".equals(group.element())));
+  }
+
+  private static void copyHistory(Path root) throws IOException {
+    var source = RESOURCES.resolve("contracts/plan-directory/one-box");
+    Files.copy(source.resolve("floor.ae"), root.resolve("floor.ae"));
+    for (var file : List.of("manifest.json", "registry.json", "order.json", "cells/c.0.0.json"))
+      copySaved(source, root, ".ae/plans/" + PLAN + "/" + file);
+    var applied = RESOURCES.resolve("contracts/receipt-store/applied");
+    for (var file : List.of("receipt.json", "request.json"))
+      copySaved(applied, root, "receipts/r-000000000001/" + file);
+    // The applied receipt names this manifest and chunk. The fixture's extra notes file is
+    // unrelated.
+    var index = RESOURCES.resolve("ownership-index/unknown-file");
+    copySaved(index, root, "index/manifest.json");
+    copySaved(index, root, "index/minecraft/overworld/r.0.0/c.0.0.own");
+  }
+
+  private static void copySaved(Path source, Path root, String path) throws IOException {
+    var file = root.resolve(path);
+    Files.createDirectories(file.getParent());
+    Files.copy(source.resolve(path), file);
+  }
+
+  private static String plan(Engine engine, WorldInspection.World world) {
+    var invocation =
+        PlanGeneration.invocation(
+            engine.executable(), world.format().root(), SNAPSHOT, BLOCK_LIST, "", world.format());
+    var report = new PlanGeneration(world).run(invocation.with(engine));
+    var plan = assertInstanceOf(CommandReport.Plan.class, report.observation(), report::summary);
+    return assertInstanceOf(PlanEvents.Finished.class, plan.result(), report::summary).planId();
+  }
+
+  private static void renderAndReview(Engine engine, WorldInspection.World world, String id) {
+    var root = world.format().root();
+    var assets = RESOURCES.resolve("org/assemblyengine/studio/view3d/scene-tiles/assets.zip");
+    var render =
+        RenderGeneration.invocation(
+                engine.executable(), root, id, assets.toString(), "iso", "change")
+            .inWorld(world)
+            .with(engine);
+    var outcome = new RenderGeneration().runOutcome(render);
+    assertTrue(outcome.rendered(), outcome.report()::summary);
+    var images = RenderInspection.inspect(world.format(), id);
+    var entry =
+        assertInstanceOf(
+            RenderInspection.Rendered.class, images.entries().getFirst(), images::reason);
+    var image = RenderImage.read(world.format(), id, entry);
+    assertEquals(RenderImage.Status.UNVERIFIED, image.status(), image.reason());
+    var path = ".ae-world/plans/" + id + "/renders/" + entry.filename();
+    var hash = InspectionRecordInspection.worldImageFingerprint(world.format(), path).orElseThrow();
+    var note =
+        ReceiptNote.invocation(
+                engine.executable(), root, id, "builder", List.of(path), false, world)
+            .with(engine);
+    new ReceiptNote(List.of(new InspectionRecordInspection.Render(path, hash))).run(note);
   }
 
   private static void verifyHandoff(

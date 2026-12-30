@@ -121,17 +121,35 @@ public final class PlanCellFiles {
     return read(directory, MAX_CELLS);
   }
 
+  /// The preview reads a second, bounded listing, including for plans too large for the slice view.
+  public static Result read(WorldFormat world, String id) {
+    try {
+      var metadata = WorldPlan.metadata(world, id);
+      var result =
+          read(metadata.plan().directory(), MAX_CELLS, PlanLimits.DEFAULT, metadata.plan());
+      world.checkCurrent();
+      return result;
+    } catch (IOException | SecurityException error) {
+      return unreadable("Reading the world plan", error);
+    }
+  }
+
   static Result read(Path directory, int limit) {
     return read(directory, limit, PlanLimits.DEFAULT);
   }
 
   static Result read(Path directory, int limit, PlanLimits limits) {
+    return read(directory, limit, limits, null);
+  }
+
+  private static Result read(
+      Path directory, int limit, PlanLimits limits, @Nullable WorldPlan plan) {
     Path cells = directory.resolve("cells");
     if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(cells))
       return unavailable("The plan’s cell files are behind a symbolic link.");
     if (!Files.isDirectory(cells, LinkOption.NOFOLLOW_LINKS)) {
       return Files.notExists(cells, LinkOption.NOFOLLOW_LINKS)
-          ? withoutCellDirectory(directory)
+          ? withoutCellDirectory(directory, plan)
           : unavailable("The plan’s cells path is not a directory.");
     }
     var files = new TreeSet<String>();
@@ -141,12 +159,15 @@ public final class PlanCellFiles {
     } catch (IOException | SecurityException | DirectoryIteratorException failure) {
       return unreadable("Listing the plan’s cell files", failure);
     }
-    return readFiles(cells, files, limit, limits);
+    return readFiles(cells, files, limit, limits, plan);
   }
 
-  private static Result withoutCellDirectory(Path directory) {
+  private static Result withoutCellDirectory(Path directory, @Nullable WorldPlan plan) {
     // A validated plan may have no cell directory. A missing declared cell file is a failure.
-    var inspected = PlanInspection.inspectDirectory(directory);
+    var inspected =
+        plan == null
+            ? PlanInspection.inspectDirectory(directory)
+            : PlanInspection.inspect(plan.world(), directory.getFileName().toString());
     if (inspected.status() == PlanInspection.Status.UNVERIFIED)
       return new Result(Status.AVAILABLE, "", List.of(), false, 0, 0);
     if (inspected.readFailed())
@@ -176,8 +197,8 @@ public final class PlanCellFiles {
   }
 
   private static Result readFiles(
-      Path cells, SortedSet<String> files, int limit, PlanLimits limits) {
-    var preview = new PreviewCells(limit, limits.listedBytes());
+      Path cells, SortedSet<String> files, int limit, PlanLimits limits, @Nullable WorldPlan plan) {
+    var preview = new PreviewCells(limit, limits.listedBytes(), plan);
     long total = 0;
     try {
       for (String name : files) {
@@ -201,6 +222,9 @@ public final class PlanCellFiles {
       OUT_OF_RANGE
     }
 
+    private final boolean world;
+    private final @Nullable String assembly;
+    private final String prefix;
     private final int limit;
     private final long limitBytes;
     // About the bytes the distinct blocks kept take.
@@ -212,7 +236,10 @@ public final class PlanCellFiles {
     private int conflicts;
     private Progress progress = Progress.READING;
 
-    PreviewCells(int limit, long limitBytes) {
+    PreviewCells(int limit, long limitBytes, @Nullable WorldPlan plan) {
+      world = plan != null;
+      assembly = plan == null || plan.historical() ? null : plan.world().assembly();
+      prefix = plan != null && plan.historical() ? plan.world().assembly() + "." : "";
       this.limit = limit;
       this.limitBytes = limitBytes;
     }
@@ -240,13 +267,13 @@ public final class PlanCellFiles {
       } catch (PlanJsonStream.Mismatch unexpected) {
         // Reading it whole says what is wrong with it.
         var text = ArtifactJson.decode(limits.document(file, name), limits.documentBytes());
-        PlanCellsSchema.validate(ArtifactJson.parse(text));
+        PlanCellsSchema.validate(ArtifactJson.parse(text), assembly);
         throw new IllegalArgumentException("Invalid plan cells");
       }
     }
 
     private void add(@Nullable Object value) {
-      var cell = PlanCellsSchema.validateCell(value);
+      var cell = PlanCellsSchema.validateCell(value, assembly, world);
       if (!reading()) return;
       switch (ReceiptSchema.required(cell, "kind")) {
         case "confirm" -> confirmed++;
@@ -279,7 +306,7 @@ public final class PlanCellFiles {
     }
 
     private @Nullable String element(@Nullable Map<?, ?> owner) {
-      return owner == null ? null : share(ReceiptSchema.required(owner, "element"));
+      return owner == null ? null : share(prefix + ReceiptSchema.required(owner, "element"));
     }
 
     /// The block of a validated cell, or null for the side a cleared cell leaves out. A payload,

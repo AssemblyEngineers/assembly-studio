@@ -39,7 +39,7 @@ public record SceneTile(
   static final long MAX_BYTES = 512L * 1024 * 1024;
 
   private static final Pattern STORE_PATH =
-      Pattern.compile("\\.ae/scene/tiles/[0-9a-f]{64}\\.json");
+      Pattern.compile("\\.ae(-world)?/scene/tiles/[0-9a-f]{64}\\.json");
   static final ContractSchema SCHEMA = ContractSchema.named("scene-tile");
   static final int VERTEX_NUMBERS = 20;
   // A vertex position is in sixty-fourths of a block.

@@ -17,8 +17,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /// The `ae/scene/` namespace of `ae serve`: the tile files a scene view draws and the cells the
-/// design plans to set. The engine writes the files under `.ae/scene/` in the site, and a reply
-/// gives their paths.
+/// design plans to set. The engine writes the files under `.ae/scene/` or the corresponding world
+/// store, and a reply gives their paths.
 ///
 /// Futures complete on the thread that reads the connection, not the event dispatch thread.
 public final class SceneClient {

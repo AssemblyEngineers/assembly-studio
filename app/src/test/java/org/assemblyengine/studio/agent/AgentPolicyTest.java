@@ -2,8 +2,10 @@ package org.assemblyengine.studio.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -11,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
@@ -28,6 +31,33 @@ class AgentPolicyTest {
 
   private static Map<String, Object> permissions(AgentPolicy policy) {
     return Json.object(Json.object(options(policy).get("settings")).get("permissions"));
+  }
+
+  @Test
+  void aWorldAgentGetsOnlyItsAssemblyAndProtectsTheWorldRecords(
+      @org.junit.jupiter.api.io.TempDir Path folder) throws IOException {
+    var root = folder.toRealPath();
+    var declaration = root.resolve(WorldFormat.FORMAT);
+    Files.createDirectories(declaration.getParent());
+    Files.writeString(declaration, WorldFormat.newDeclaration("hall", "bay"));
+    var world = WorldFormat.read(root, "hall", "bay");
+    var policy = AgentPolicy.forSession(root, Path.of("/e/ae"), List.of(), world);
+    var rules = permissions(policy);
+    var named = "//" + AgentPolicy.gitignore(root.toString().substring(1));
+    var allow = Json.array(rules.get("allow"));
+    assertTrue(allow.contains("Edit(" + named + "/bay/**/*.ae)"));
+    assertTrue(allow.contains("Edit(" + named + "/bay/data/**)"));
+    assertFalse(allow.contains("Edit(" + named + "/**/*.ae)"));
+    assertTrue(Json.array(rules.get("deny")).contains("Edit(" + named + "/.ae-world/**)"));
+    assertTrue(
+        Json.array(filesystem(policy).get("denyWrite"))
+            .contains(root.resolve(".ae-world/reviews").toString()));
+    assertTrue(
+        policy
+            .instructions()
+            .contains("plan --snapshot <snapshot> --registry <registry> --assembly bay"));
+    assertTrue(policy.instructions().contains(".ae-world/plans"));
+    assertThrows(IOException.class, () -> AgentPolicy.forSession(root, null, List.of(), null));
   }
 
   static AgentPolicy sample() {

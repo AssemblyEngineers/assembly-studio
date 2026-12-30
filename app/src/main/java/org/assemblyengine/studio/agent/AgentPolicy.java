@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.jspecify.annotations.Nullable;
@@ -96,6 +98,7 @@ public final class AgentPolicy {
   private static final int SITE_STATES = 10_000;
 
   private final Path site;
+  private final @Nullable WorldFormat world;
   private final Optional<Path> engine;
   private final List<Path> secrets;
   private final Map<String, String> inherited;
@@ -111,7 +114,19 @@ public final class AgentPolicy {
   /// @param inherited Studio's own environment, which only [#environment()] reads from
   public AgentPolicy(
       Path site, @Nullable Path engine, Collection<Path> secrets, Map<String, String> inherited) {
+    this(site, engine, secrets, inherited, null);
+  }
+
+  AgentPolicy(
+      Path site,
+      @Nullable Path engine,
+      Collection<Path> secrets,
+      Map<String, String> inherited,
+      @Nullable WorldFormat world) {
     this.site = site.toAbsolutePath().normalize();
+    this.world = world;
+    if (world != null && !world.root().equals(this.site))
+      throw new IllegalArgumentException("World root mismatch");
     this.engine = Optional.ofNullable(engine).map(path -> path.toAbsolutePath().normalize());
     var known = new LinkedHashSet<Path>();
     for (var secret : secrets) known.addAll(real(secret.toAbsolutePath().normalize()));
@@ -198,6 +213,19 @@ public final class AgentPolicy {
   /// The policy for `site` with Studio's own environment.
   public static AgentPolicy of(Path site, @Nullable Path engine, Collection<Path> secrets) {
     return new AgentPolicy(site, engine, secrets, System.getenv());
+  }
+
+  /// Use the workspace's selection. A conversion since opening requires a fresh session.
+  public static AgentPolicy forSession(
+      Path site, @Nullable Path engine, Collection<Path> secrets, @Nullable WorldFormat world)
+      throws IOException {
+    if (world == null) NewerWorld.requireOlderForm(site);
+    else world.checkCurrent();
+    return new AgentPolicy(site, engine, secrets, System.getenv(), world);
+  }
+
+  @Nullable WorldFormat world() {
+    return world;
   }
 
   /// The policy for `site` with Studio's own environment, knowing of no servers file.
@@ -297,11 +325,17 @@ public final class AgentPolicy {
       // edits to design files and files under data without a question, since what a design is made
       // of there (kit files and named data) is what Review lets the builder keep or undo.
       allow.add("Read(" + named + "/**)");
-      allow.add("Edit(" + named + "/**/*.ae)");
-      allow.add("Edit(" + named + "/data/**)");
+      var designs = world == null ? named : named + "/" + world.assembly();
+      allow.add("Edit(" + designs + "/**/*.ae)");
+      allow.add("Edit(" + designs + "/data/**)");
+      if (world != null) {
+        deny.add("Edit(" + named + "/.ae-world/**)");
+        deny.add("Edit(" + named + "/world.ae)");
+        deny.add("Edit(" + designs + "/assembly.ae)");
+      }
       // The engine's and Studio's own records are not the agent's to change by hand. Claude
       // Code's protected paths already ask for `.claude`.
-      ask.add("Edit(//" + gitignore(folder.toString().substring(1)) + "/.ae/**)");
+      ask.add("Edit(" + named + "/.ae/**)");
       // Ask rules override allows. This covers design files and data files in hidden directories
       // that Review omits.
       ask.add("Edit(" + named + "/**/.*/**)");
@@ -323,7 +357,9 @@ public final class AgentPolicy {
     // Deny rules take precedence over allowances. Match these subcommands by executable name
     // across install directories. For other subcommands, only the selected path gets the
     // allowances above. Unmatched commands remain subject to permission and sandbox checks.
-    for (var command : REFUSED)
+    var refusedCommands = new ArrayList<>(REFUSED);
+    if (world != null) refusedCommands.add("world");
+    for (var command : refusedCommands)
       for (var program : programs) {
         deny.add("Bash(" + program + " " + command + "*)");
         deny.add("Bash(" + program + " --json " + command + "*)");
@@ -367,9 +403,16 @@ public final class AgentPolicy {
     filesystem.put("denyRead", List.copyOf(new LinkedHashSet<>(hidden)));
     filesystem.put("allowRead", List.copyOf(new LinkedHashSet<>(readable)));
     // Protect the inspection records a live apply uses as evidence of the builder's review.
-    // Shell commands cannot write them, and file tools require permission to edit under .ae.
+    // Shell commands cannot write them. The world store and headers also have file-tool denials.
     var records = new ArrayList<String>();
-    for (var folder : sites()) records.add(folder.resolve(".ae").resolve("reviews").toString());
+    for (var folder : sites()) {
+      if (world == null) records.add(folder.resolve(".ae/reviews").toString());
+      else {
+        records.add(folder.resolve(".ae-world/reviews").toString());
+        records.add(folder.resolve("world.ae").toString());
+        records.add(folder.resolve(world.assembly()).resolve("assembly.ae").toString());
+      }
+    }
     filesystem.put("denyWrite", records);
     var sandbox = new LinkedHashMap<String, Object>();
     sandbox.put("enabled", true);
@@ -397,15 +440,50 @@ public final class AgentPolicy {
   /// agent learns which engine to run and what not to run.
   public String instructions() {
     var text = new StringBuilder();
-    text.append("You are working in an Assembly Studio site, the folder ")
-        .append(site)
-        .append(". Work only inside this folder. Studio shows the builder every change you make")
+    if (world == null)
+      text.append("You are working in an Assembly Studio site, the folder ")
+          .append(site)
+          .append(". Work only inside this folder.");
+    else
+      text.append("You are working in world ")
+          .append(world.world())
+          .append(", the folder ")
+          .append(site)
+          .append(". Work only in assembly ")
+          .append(world.assembly())
+          .append(". Edit design and data files inside that folder only. Leave world.ae,")
+          .append(" assembly.ae, .ae-world and other assemblies alone. Never run world commands.");
+    text.append(" Studio shows the builder every change you make")
         .append(" to its .ae files, to .aekit files under data and to the data files a design")
         .append(" names in Review, where they keep or undo it. Review names any kit file it")
         .append(" can’t restore, such as a link or one more than eight folders deep, so do not")
         .append(" change or move those. It can leave out other files under data. The builder is")
         .append(" asked before you edit a file that is neither a .ae")
         .append(" file nor under data.\n\n");
+    describeEngine(text);
+    text.append("Never run apply, rollback, fetch, info, component or receipt, with this or any")
+        .append(" other program. A change to a world, and anything that reaches a server, is the")
+        .append(" builder's to make from Studio after reading it.\n\n")
+        .append("When the builder denies a request, don't look for another way to do the same")
+        .append(" thing and don't start on something else: say what you couldn't do, and ask")
+        .append(" what they want instead.\n\n")
+        // Both come from the engine's language: block state is a cells member, and the overlap rule
+        // lets one wall be written whole with its openings after it.
+        .append("A cells element takes block state in properties, such as properties = { facing =")
+        .append(" south hinge = left } for a door. Within one design file the element written")
+        .append(" later takes a cell two elements share, so write a wall whole and the door or")
+        .append(" opening after it. Elements in different files that share a cell still conflict")
+        .append(" (AE3004).\n\n")
+        // For two nine-block-wide elements, a 20-block offset between corresponding edges leaves
+        // an 11-block gap.
+        .append("If you notice spacing, overlap or ambiguity in a request, such as a distance")
+        .append(" that could be measured from either edge, mention it briefly before or after")
+        .append(" you do it.");
+    return text.toString();
+  }
+
+  private void describeEngine(StringBuilder text) {
+    String assembly = world == null ? "" : " --assembly " + world.assembly();
     if (engine.isPresent()) {
       var program = engine.orElseThrow();
       text.append("The Assembly Engine program for this site is ")
@@ -422,8 +500,11 @@ public final class AgentPolicy {
           .append(String.join(", ", HELP))
           .append(". ")
           .append(program)
-          .append(" plan --snapshot <hash> --registry <hash> reaches no server and writes only a")
-          .append(" plan under .ae/plans and the site's protections file; the builder is asked")
+          .append(" plan --snapshot <hash> --registry <hash>")
+          .append(assembly)
+          .append(" reaches no server and writes only a plan under ")
+          .append(world == null ? ".ae/plans" : ".ae-world/plans")
+          .append(" and the site's protections file; the builder is asked")
           .append(" first.\n\n")
           // A fetch stores a whole-site snapshot and tiles of it, all from the same moment. A plan
           // made from a tile was out of date in Studio at once, so the agent is told which.
@@ -431,7 +512,9 @@ public final class AgentPolicy {
           .append(" message from the builder comes with site details whose snapshot and registry")
           .append(" give them, so run exactly ")
           .append(program)
-          .append(" plan --snapshot <snapshot> --registry <registry> with those two values. A")
+          .append(" plan --snapshot <snapshot> --registry <registry>")
+          .append(assembly)
+          .append(" with those two values. A")
           .append(" fetch stores several snapshots, such as the whole site and tiles of it, and")
           .append(" Studio compares a plan only with the one the site uses.\n\n")
           // A height difference of one block can change which cells an element replaces.
@@ -460,25 +543,6 @@ public final class AgentPolicy {
           .append("Read and search files with your file tools, not the shell, and change design")
           .append(" files with your edit tools, never with a script.\n\n");
     } else text.append("Studio has no engine for this site yet, so don't run any ae program.\n\n");
-    text.append("Never run apply, rollback, fetch, info, component or receipt, with this or any")
-        .append(" other program. A change to a world, and anything that reaches a server, is the")
-        .append(" builder's to make from Studio after reading it.\n\n")
-        .append("When the builder denies a request, don't look for another way to do the same")
-        .append(" thing and don't start on something else: say what you couldn't do, and ask")
-        .append(" what they want instead.\n\n")
-        // Both come from the engine's language: block state is a cells member, and the overlap rule
-        // lets one wall be written whole with its openings after it.
-        .append("A cells element takes block state in properties, such as properties = { facing =")
-        .append(" south hinge = left } for a door. Within one design file the element written")
-        .append(" later takes a cell two elements share, so write a wall whole and the door or")
-        .append(" opening after it. Elements in different files that share a cell still conflict")
-        .append(" (AE3004).\n\n")
-        // For two nine-block-wide elements, a 20-block offset between corresponding edges leaves
-        // an 11-block gap.
-        .append("If you notice spacing, overlap or ambiguity in a request, such as a distance")
-        .append(" that could be measured from either edge, mention it briefly before or after")
-        .append(" you do it.");
-    return text.toString();
   }
 
   /// The search path of the agent's commands: the engine's folder first, so `ae` is Studio's

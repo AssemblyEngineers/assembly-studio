@@ -71,12 +71,16 @@ public final class SitePath {
   /// that saw them would invalidate the compile that produced them, and no world command reads
   /// them.
   public static boolean scratch(String name) {
-    return name.equals(".ae/jobs")
-        || name.startsWith(".ae/jobs/")
-        || name.equals(".ae/scene")
-        || name.startsWith(".ae/scene/")
-        || name.equals(".ae/studio")
-        || name.startsWith(".ae/studio/");
+    return scratch(name, ".ae") || scratch(name, ".ae-world");
+  }
+
+  private static boolean scratch(String name, String store) {
+    return name.equals(store + "/jobs")
+        || name.startsWith(store + "/jobs/")
+        || name.equals(store + "/scene")
+        || name.startsWith(store + "/scene/")
+        || name.equals(store + "/studio")
+        || name.startsWith(store + "/studio/");
   }
 
   /// A wrong spelling of a reserved directory, regardless of its type or the platform.

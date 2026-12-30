@@ -114,11 +114,26 @@ record AgentCommand(List<String> tokens, boolean simple, List<String> pathWords)
   /// `env ae apply` gets by.
   Optional<String> refused(AgentPolicy policy) {
     boolean engine = false;
+    var world = policy.world();
     for (var word : tokens) {
       if (engine && AgentPolicy.REFUSED.contains(word)) return Optional.of(word);
+      if (engine && world != null && word.equals("world")) return Optional.of(word);
+      if (engine && world != null && word.equals("plan") && !plansAssembly(world.assembly()))
+        return Optional.of(word);
       engine |= engineName(word, policy);
     }
     return Optional.empty();
+  }
+
+  private boolean plansAssembly(String assembly) {
+    if (!simple) return false;
+    var args = afterJson();
+    return (args.size() == 7 || args.size() == 9 && args.get(7).equals("--stage"))
+        && args.getFirst().equals("plan")
+        && args.get(1).equals("--snapshot")
+        && args.get(3).equals("--registry")
+        && args.get(5).equals("--assembly")
+        && args.get(6).equals(assembly);
   }
 
   /// Whether `word` names an engine program, by its path or by its file name in any folder. Names

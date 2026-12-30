@@ -2019,6 +2019,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             preferences,
             site.root(),
+            scope().world(),
             documents::saveForAgent,
             context::text,
             () -> this.engines.current().map(engine -> engine.executable()),
@@ -3597,7 +3598,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // The default summary supplies a saved render while the live preview keeps its subject.
     if (plan.presentation() == PlanPresentation.SUMMARY) return;
     if (result.status() == PlanInspection.Status.UNVERIFIED)
-      marks.showPlan(site.root(), id, inspected.recorded().snapshot());
+      marks.showPlan(scope(), id, inspected.recorded().snapshot());
     else marks.clearPlan();
     preview.showPlan(site.root(), inspected, result);
     selection.select(null);
