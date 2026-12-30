@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -37,6 +38,9 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SettingsDialog;
+import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
+import org.assemblyengine.studio.artifacts.WorldInspection.Point;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -49,6 +53,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.workspace.WorkspaceFrame;
 import org.assemblyengine.studio.workspace.WorkspaceView;
+import org.assemblyengine.studio.workspace.setup.NewWorld;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -59,6 +64,23 @@ final class WelcomeActionsTest {
   private static final String OPEN_RECENT = "file.open-recent-site";
   private static final String LOCATE = "file.locate-recent-site";
   @TempDir Path temp;
+
+  @Test
+  void worldCreationReportsRetainedPathsEvenAfterCancellation() {
+    var corner = new Point(0, 0, 0);
+    var request =
+        new NewWorld(
+            temp.resolve("hall"),
+            "hall",
+            new Assembly("bay", "minecraft:overworld", corner, corner));
+    var creation = request.creation(new Engine(temp.resolve("ae")));
+    creation.cancel();
+    var stopped = assertThrows(NewWorld.Cancelled.class, creation::create);
+    assertNull(Screens.worldCreationFailure(stopped));
+    var path = request.root().resolve("bay/assembly.ae");
+    stopped.addSuppressed(new java.io.IOException("Kept " + path));
+    assertTrue(Screens.worldCreationFailure(stopped).contains(path.toString()));
+  }
 
   @Test
   void onlyWorldEnabledWelcomeRegistersTheNewWorldCommand() throws Exception {

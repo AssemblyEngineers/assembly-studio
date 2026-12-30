@@ -33,12 +33,15 @@ public final class NewerWorld {
   /// require inspection even when a header is missing, but never identifies a valid world.
   public static Optional<Path> inspectionRoot(Path selected) {
     Path folder = selected.toAbsolutePath().normalize();
-    if (rootCandidate(folder)) return Optional.of(folder);
+    if (worldStoreOrConversion(folder)) return Optional.of(folder);
     if (!Files.notExists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS))
       return Optional.empty();
     Path parent = folder.getParent();
-    if (parent != null && rootCandidate(parent)) return Optional.of(parent);
-    return header(folder.resolve("assembly.ae")) ? Optional.of(folder) : Optional.empty();
+    boolean assembly = header(folder.resolve("assembly.ae"));
+    boolean world = header(folder.resolve("world.ae"));
+    // Inside an assembly, world.ae can be an ordinary design. Its parent still owns the store.
+    if ((assembly || !world) && parent != null && rootCandidate(parent)) return Optional.of(parent);
+    return assembly || world ? Optional.of(folder) : Optional.empty();
   }
 
   private static boolean rootCandidate(Path folder) {

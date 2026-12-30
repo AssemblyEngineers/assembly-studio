@@ -63,6 +63,16 @@ public record NewWorld(Path root, String world, Assembly assembly) {
     return new Creation(engine);
   }
 
+  /// Cancellation can stop inspection before it returns a reply. Any cleanup failures are attached
+  /// to this exception so the caller can report paths that may still be present.
+  public static final class Cancelled extends InterruptedIOException {
+    private static final long serialVersionUID = 1;
+
+    private Cancelled() {
+      super("World creation cancelled.");
+    }
+  }
+
   /// Run once on a worker. Cancellation can come from the dialog thread, including during the
   /// inspection. The caller can open the returned world through the normal session handshake.
   public final class Creation {
@@ -101,9 +111,20 @@ public record NewWorld(Path root, String world, Assembly assembly) {
         }
         return opened;
       } catch (IOException | RuntimeException failure) {
+        if (failedAfterCancellation() && !(failure instanceof Cancelled)) {
+          var stopped = new Cancelled();
+          stopped.initCause(failure);
+          publication.undo(stopped);
+          throw stopped;
+        }
         publication.undo(failure);
         throw failure;
       }
+    }
+
+    private synchronized boolean failedAfterCancellation() {
+      finished = true;
+      return cancelled;
     }
 
     private IOException refused(WorldInspection.Result result) {
@@ -124,12 +145,12 @@ public record NewWorld(Path root, String world, Assembly assembly) {
         if (finished) return;
         cancelled = true;
       }
-      inspect.cancel();
+      // Stopping a process can block. Record the decision before returning to the dialog.
+      Thread.ofVirtual().start(inspect::cancel);
     }
 
     private synchronized void checkCancelled() throws IOException {
-      if (cancelled || Thread.currentThread().isInterrupted())
-        throw new InterruptedIOException("World creation cancelled.");
+      if (cancelled || Thread.currentThread().isInterrupted()) throw new Cancelled();
     }
   }
 }

@@ -123,7 +123,15 @@ final class WorldFiles {
       try {
         if (entries.values().stream().allMatch(Entry::complete)) verify();
       } catch (IOException | RuntimeException changed) {
-        failure.addSuppressed(changed);
+        failure.addSuppressed(
+            new IOException(
+                "Kept the new world files at "
+                    + root
+                    + ". "
+                    + changed.getMessage()
+                    + "\n"
+                    + entries.keySet(),
+                changed));
         return;
       }
     }
@@ -141,7 +149,8 @@ final class WorldFiles {
           throw new IOException("The new world file changed: " + path);
         Files.delete(path);
       } catch (IOException | RuntimeException cleanup) {
-        failure.addSuppressed(cleanup);
+        failure.addSuppressed(
+            new IOException("Couldn’t remove " + path + ". " + cleanup.getMessage(), cleanup));
       }
     }
   }

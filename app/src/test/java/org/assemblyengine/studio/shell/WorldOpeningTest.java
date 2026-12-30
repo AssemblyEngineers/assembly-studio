@@ -3,6 +3,7 @@ package org.assemblyengine.studio.shell;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -67,6 +68,7 @@ class WorldOpeningTest {
     var root = fixture();
     var preferences = engine(WORLD);
     Files.writeString(root.resolve("bay/door.ae"), "");
+    Files.writeString(root.resolve("bay/world.ae"), "# ordinary design");
     for (var path : List.of(root, root.resolve("bay"))) {
       assertTrue(FolderChecks.canSelect(path, WorldOpening.WORLDS));
       assertThrows(
@@ -74,7 +76,7 @@ class WorldOpeningTest {
       var opened = WorldOpening.WORLDS.read(path, preferences);
       assertEquals(root, opened.root());
       assertEquals(request().assembly(), opened.world().orElseThrow().assembly());
-      assertEquals(List.of(Path.of("bay/door.ae")), opened.designFiles());
+      assertEquals(List.of(Path.of("bay/door.ae"), Path.of("bay/world.ae")), opened.designFiles());
     }
     var wrong = Files.createDirectory(root.resolve("other"));
     assertThrows(IOException.class, () -> WorldOpening.WORLDS.read(wrong, preferences));
@@ -124,6 +126,24 @@ class WorldOpeningTest {
         assertThrows(IOException.class, () -> WorldOpening.WORLDS.read(root, engine(invalid)));
     assertInstanceOf(NewerWorld.Refused.class, newer.getCause());
     assertTrue(newer.getMessage().endsWith(".ae-world/format.json"));
+  }
+
+  @Test
+  void eachAcceptedCornerBecomesTheLimitForTheNextEdit() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var form = new NewWorldDialog(temporary);
+      var max = form.bounds.maximum().axis(0);
+      max.setDraftText("100");
+      max.commit();
+      var min = form.bounds.minimum().axis(0);
+      min.setDraftText("50");
+      min.commit();
+      assertEquals(100, form.bounds.maximumValue().x());
+      assertEquals(50, form.bounds.minimumValue().x());
+      assertNull(min.invalidMessage());
+      assertNull(max.invalidMessage());
+    });
   }
 
   @Test

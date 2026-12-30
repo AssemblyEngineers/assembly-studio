@@ -10,7 +10,6 @@ import java.awt.Window;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
-import java.io.InterruptedIOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
@@ -976,6 +975,15 @@ public final class Screens {
     });
   }
 
+  /// Only a cancellation with complete cleanup needs no dialog.
+  static @Nullable String worldCreationFailure(Throwable failure) {
+    var cleanup = failure.getSuppressed();
+    if (failure instanceof NewWorld.Cancelled && cleanup.length == 0) return null;
+    var detail = new StringBuilder(failure.toString());
+    for (var retained : cleanup) detail.append("\n").append(retained.getMessage());
+    return detail.toString();
+  }
+
   /// Welcomes without starting any process; discovery only inspects engine files.
   final class WelcomeActions implements ActionContext {
     private final @Nullable JFrame frame;
@@ -1210,7 +1218,7 @@ public final class Screens {
               .heading("Creating world")
               .intro(request.root().toString())
               .closeLabel("Cancel");
-      loading.onDismiss(() -> Thread.ofVirtual().start(creation::cancel));
+      loading.onDismiss(creation::cancel);
       loading.show(window(), "New world");
       // A cancelled publication still owns the files until verification or cleanup has finished.
       var operation = operations.begin();
@@ -1233,14 +1241,16 @@ public final class Screens {
                     var cause = Objects.requireNonNullElse(failure.getCause(), failure);
                     if (cause instanceof UncheckedIOException io)
                       cause = Objects.requireNonNull(io.getCause());
-                    if (cause instanceof InterruptedIOException
-                        && cause.getSuppressed().length == 0) return;
+                    String detail = worldCreationFailure(cause);
+                    if (detail == null) return;
                     ProblemDetails.show(
                         frame,
                         "New world",
-                        "Studio couldn’t create " + request.root() + ".",
+                        cause instanceof NewWorld.Cancelled
+                            ? "Studio couldn’t finish cleaning up " + request.root() + "."
+                            : "Studio couldn’t create " + request.root() + ".",
                         cause.getMessage(),
-                        cause.toString(),
+                        detail,
                         NewWorldDialog.ID,
                         null);
                   } else if (!cancelled) {

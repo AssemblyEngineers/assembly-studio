@@ -12,6 +12,8 @@ import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
 import org.assemblyengine.studio.artifacts.WorldInspection.Point;
@@ -160,6 +162,36 @@ class NewWorldTest {
     ScopedValue.where(DurableFiles.STEPS, steps)
         .run(() -> assertThrows(InterruptedIOException.class, second::create));
     assertFalse(Files.exists(request.root()));
+  }
+
+  @Test
+  void cancellingInspectionDistinguishesCleanRemovalFromRetainedFiles() throws Exception {
+    var request = world();
+    var clean = cancelDuringInspection(request, "");
+    assertEquals(0, clean.getSuppressed().length);
+    assertFalse(Files.exists(request.root()));
+    var retained = cancelDuringInspection(request, "printf changed > bay/assembly.ae\n");
+    assertEquals("changed", Files.readString(request.root().resolve("bay/assembly.ae")));
+    for (var file : request.files())
+      assertTrue(retained.getSuppressed()[0].getMessage().contains(file.path().toString()));
+  }
+
+  private NewWorld.Cancelled cancelDuringInspection(NewWorld request, String edit)
+      throws Exception {
+    var marker = temporary.resolve("inspecting");
+    Files.deleteIfExists(marker);
+    var creation = request.creation(inspector(edit + "touch ../inspecting\nexec sleep 12\n"));
+    var result =
+        CompletableFuture.supplyAsync(
+            () -> assertThrows(NewWorld.Cancelled.class, creation::create));
+    try {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (!Files.exists(marker) && System.nanoTime() < deadline) Thread.sleep(10);
+      assertTrue(Files.exists(marker));
+    } finally {
+      creation.cancel();
+    }
+    return result.get(5, TimeUnit.SECONDS);
   }
 
   @Test

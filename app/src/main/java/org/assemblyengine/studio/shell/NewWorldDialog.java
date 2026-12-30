@@ -26,12 +26,13 @@ public final class NewWorldDialog {
   private final TextField world = new TextField("World name", "");
   private final TextField assembly = new TextField("Assembly name", "");
   private final TextField dimension = new TextField("Dimension", "minecraft:overworld");
-  private final BoxField bounds =
+  final BoxField bounds =
       new BoxField("Bounds", new BoxField.Point(0, 0, 0), new BoxField.Point(15, 15, 15));
   private @Nullable NewWorld request;
 
   NewWorldDialog(Path parent) {
     this.parent = parent;
+    bounds.onCommit(bounds::setValues);
   }
 
   public static Optional<NewWorld> choose(Component owner, Engine engine) {
@@ -109,7 +110,9 @@ public final class NewWorldDialog {
   }
 
   private static long coordinate(CoordinateField corner, int axis) {
-    return Long.parseLong(corner.axis(axis).input().getText().strip());
+    var field = corner.axis(axis);
+    if (field.invalidMessage() != null) throw new IllegalArgumentException(field.invalidMessage());
+    return Long.parseLong(field.input().getText().strip());
   }
 
   static String publication(NewWorld proposed) {
