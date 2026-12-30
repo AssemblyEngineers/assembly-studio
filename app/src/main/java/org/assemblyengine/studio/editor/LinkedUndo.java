@@ -338,7 +338,11 @@ final class LinkedUndo extends RUndoManager {
   }
 
   List<Object> publishAcceptance(
-      Object key, String name, Consumer<Boolean> replay, DraftMark draft, AcceptanceMark admitted) {
+      Object key,
+      String name,
+      Consumer<Boolean> replay,
+      @Nullable DraftMark draft,
+      @Nullable AcceptanceMark admitted) {
     sealTyping();
     var admission = pendingAdmission.get();
     var step = new Step(key, name, replay);

@@ -14,6 +14,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /// Applies workspace edits to the site's files as one step each: the open tabs through the buffers
 /// the editor gives, the closed files through their documents, on the file worker.
@@ -45,7 +46,7 @@ final class WorkspaceEditing {
   // The worker edit and a synchronous finish listener's requests share both the native editor
   // compound edit and the workspace undo. Hold only affected buffers while a joined request is
   // checked off the EDT, so typing can never leak into that compound edit.
-  private Drawing drawing;
+  private @Nullable Drawing drawing;
 
   // WorkspaceEditApplier writes it on the file worker.
   private final Set<Path> createdSettings = ConcurrentHashMap.newKeySet();
@@ -78,7 +79,7 @@ final class WorkspaceEditing {
   final class Drawing {
     private final Set<Tab> held = new HashSet<>();
     private final String title;
-    private WorkspaceEditApplier.Applied result;
+    private WorkspaceEditApplier.@Nullable Applied result;
     private int owners = 1;
     private boolean delivering;
 
@@ -145,7 +146,7 @@ final class WorkspaceEditing {
 
   /// The drawing being delivered, with one more owner who must release it, or null outside its
   /// delivery.
-  Drawing join() {
+  @Nullable Drawing join() {
     if (drawing == null || !drawing.delivering) return null;
     drawing.owners++;
     return drawing;
@@ -190,7 +191,7 @@ final class WorkspaceEditing {
       String title,
       Consumer<WorkspaceEditApplier.Outcome> done,
       boolean printed,
-      WorkspaceEditApplier applier) {
+      @Nullable WorkspaceEditApplier applier) {
     if (history.replaying()) {
       done.accept(new WorkspaceEditApplier.Refused(REPLAYING));
       return;
@@ -220,7 +221,10 @@ final class WorkspaceEditing {
   }
 
   private void replay(
-      String title, WorkspaceEditApplier.Applied edit, boolean redo, Consumer<String> done) {
+      String title,
+      WorkspaceEditApplier.Applied edit,
+      boolean redo,
+      Consumer<@Nullable String> done) {
     boolean textOnly = edit.textOnly();
     var tabsToPark =
         textOnly
@@ -307,7 +311,7 @@ final class WorkspaceEditing {
   private void apply(
       WorkspaceEdit edit,
       Consumer<WorkspaceEditApplier.Outcome> done,
-      Drawing group,
+      @Nullable Drawing group,
       boolean printed) {
     var applier = applier(file -> buffers.open(file, group));
     apply(edit, done, group, printed, applier, true);
@@ -316,7 +320,7 @@ final class WorkspaceEditing {
   private void apply(
       WorkspaceEdit edit,
       Consumer<WorkspaceEditApplier.Outcome> done,
-      Drawing group,
+      @Nullable Drawing group,
       boolean printed,
       WorkspaceEditApplier applier,
       boolean publishDiskEffects) {

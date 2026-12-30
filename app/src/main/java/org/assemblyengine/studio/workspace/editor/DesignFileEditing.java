@@ -29,12 +29,12 @@ public interface DesignFileEditing {
   <T> void siteIo(Supplier<T> work, Consumer<T> done);
 
   /// What moving the block a finding names would save, captured now.
-  EditorPanel.MoveOffer offerMove(BlockMove.Finding finding, Path existing);
+  EditorPanel.MoveOffer offerMove(BlockMove.Finding finding, @Nullable Path existing);
 
   /// Moves the block `offer` names to `destination`, unless `unavailable` gives a reason first.
   void moveBlock(
       EditorPanel.MoveOffer offer,
       BlockMove.Destination destination,
-      Supplier<String> unavailable,
+      Supplier<@Nullable String> unavailable,
       Consumer<BlockMove.Outcome> done);
 }

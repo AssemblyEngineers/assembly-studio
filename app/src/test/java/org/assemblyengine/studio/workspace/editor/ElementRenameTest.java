@@ -94,6 +94,14 @@ class ElementRenameTest {
   }
 
   @ParameterizedTest
+  @EnumSource(
+      value = EditorElementRename.Direction.class,
+      names = {"UNDO", "REDO"})
+  void anUndoOrRedoThatFailsWithoutAMessageStillSaysSo(EditorElementRename.Direction direction) {
+    assertNotNull(EditorElementRename.refusal(new IOException(), direction).message());
+  }
+
+  @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void aReplacementReadWhileOpeningCannotTakeOverTheRename(boolean identicalBytes)
       throws Exception {

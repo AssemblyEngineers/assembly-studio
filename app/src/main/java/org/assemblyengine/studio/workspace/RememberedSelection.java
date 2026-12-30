@@ -47,14 +47,14 @@ final class RememberedSelection {
   }
 
   /// The restored caret is incidental. Moving it elsewhere is a new selection intent.
-  boolean followsCaret(Path file) {
+  boolean followsCaret(@Nullable Path file) {
     if (pending == null) return true;
     if (editor.restoring() || atSavedCaret(file)) return false;
     supersede();
     return true;
   }
 
-  private boolean atSavedCaret(Path file) {
+  private boolean atSavedCaret(@Nullable Path file) {
     return caret != null
         && Path.of(caret.file()).equals(file)
         && caret.line() == editor.caretLine()

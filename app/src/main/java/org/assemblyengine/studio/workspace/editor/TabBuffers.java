@@ -21,6 +21,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.EditBuffer;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /// The open tabs' text as workspace edits, module edits, finding fixes and block moves read and
 /// change it. The applier calls these buffers from the file worker as well as the event thread;
@@ -74,12 +75,16 @@ final class TabBuffers {
   /// Captures the authoritative open text on the event thread for a module's proposed edit.
   Optional<EditBuffer> editBuffer(Path file) {
     return open(file)
-        .map(buffer -> {
+        .flatMap(buffer -> {
           var version = buffer.version();
           if (version.isEmpty())
             throw new IllegalStateException(
                 "The engine hasn’t checked the latest version of " + file + ".");
-          return new EditBuffer(buffer.text(), version.getAsLong());
+          // The tab can close between two reads from another thread.
+          var text = buffer.text();
+          return text == null
+              ? Optional.<EditBuffer>empty()
+              : Optional.of(new EditBuffer(text, version.getAsLong()));
         });
   }
 
@@ -110,7 +115,7 @@ final class TabBuffers {
 
   /// The service version of an open document, as [#editBuffer] gives it, or null when the file is
   /// not open or the engine has no version of it.
-  Long openVersion(Path file) {
+  @Nullable Long openVersion(Path file) {
     var version = open(file).map(WorkspaceEditApplier.OpenBuffer::version).orElse(null);
     return version == null || version.isEmpty() ? null : version.getAsLong();
   }
@@ -120,7 +125,8 @@ final class TabBuffers {
   }
 
   /// An open file's buffer as an edit sees it, belonging to `group` when a drawing applies it.
-  Optional<WorkspaceEditApplier.OpenBuffer> open(Path file, WorkspaceEditing.Drawing group) {
+  Optional<WorkspaceEditApplier.OpenBuffer> open(
+      Path file, WorkspaceEditing.@Nullable Drawing group) {
     return onEventThread(() -> {
       int index = files.indexOf(file);
       return index < 0
@@ -151,17 +157,18 @@ final class TabBuffers {
 
   /// The buffers a finding fix's edit finds: only the verified tab, while `current` still holds and
   /// the file on disk is still `disk`, until [FindingFixBuffer#finished].
-  FindingFixBuffer findingFix(Tab tab, BooleanSupplier current, FindingFix.SavedText disk) {
+  FindingFixBuffer findingFix(
+      Tab tab, BooleanSupplier current, FindingFix.@Nullable SavedText disk) {
     return new FindingFixBuffer(tab, new FindingFixGuard(current, disk));
   }
 
-  private record FindingFixGuard(BooleanSupplier current, FindingFix.SavedText disk) {}
+  private record FindingFixGuard(BooleanSupplier current, FindingFix.@Nullable SavedText disk) {}
 
   /// Only the verified tab is available to the applier during the first write. Returning a buffer
   /// even if that tab closed makes the edit fail closed instead of falling back to the saved file.
   final class FindingFixBuffer {
     private final Tab tab;
-    private TabBuffer verified;
+    private @Nullable TabBuffer verified;
 
     private FindingFixBuffer(Tab tab, FindingFixGuard guard) {
       this.tab = tab;
@@ -187,21 +194,22 @@ final class TabBuffers {
   /// One tab's text as a workspace edit sees it. Every call hops to the UI thread.
   private class TabBuffer implements WorkspaceEditApplier.RemovableBuffer {
     private final Tab tab;
-    private final WorkspaceEditing.Drawing group;
-    private final FindingFixGuard fixGuard;
+    private final WorkspaceEditing.@Nullable Drawing group;
+    private final @Nullable FindingFixGuard fixGuard;
 
-    TabBuffer(Tab tab, WorkspaceEditing.Drawing group) {
+    TabBuffer(Tab tab, WorkspaceEditing.@Nullable Drawing group) {
       this(tab, group, null);
     }
 
-    TabBuffer(Tab tab, WorkspaceEditing.Drawing group, FindingFixGuard fixGuard) {
+    TabBuffer(
+        Tab tab, WorkspaceEditing.@Nullable Drawing group, @Nullable FindingFixGuard fixGuard) {
       this.group = group;
       this.tab = tab;
       this.fixGuard = fixGuard;
     }
 
     @Override
-    public String text() {
+    public @Nullable String text() {
       return onEventThread(() -> openTabs.contains(tab) ? tab.editor.area().getText() : null);
     }
 
@@ -229,7 +237,7 @@ final class TabBuffers {
     public WorkspaceEditApplier.DiskCheck checkDisk() {
       var document = onEventThread(() -> openTabs.contains(tab) ? tab.buffer.document() : null);
       if (document == null) return WorkspaceEditApplier.DiskCheck.SAME;
-      if (fixGuard != null) return checkFindingFixDisk(document);
+      if (fixGuard != null) return checkFindingFixDisk(document, fixGuard);
       StudioDocument.ReloadSnapshot disk;
       try {
         disk = document.readReload();
@@ -240,10 +248,12 @@ final class TabBuffers {
       return onEventThread(() -> fileOperations.settleDisk(tab, document, disk));
     }
 
-    private WorkspaceEditApplier.DiskCheck checkFindingFixDisk(StudioDocument document) {
+    private WorkspaceEditApplier.DiskCheck checkFindingFixDisk(
+        StudioDocument document, FindingFixGuard guard) {
       try {
         var disk = FindingFix.readSaved(root, tab.editor.file());
-        if (fixGuard.disk() != null && !fixGuard.disk().matches(disk))
+        var expected = guard.disk();
+        if (expected != null && !expected.matches(disk))
           return WorkspaceEditApplier.DiskCheck.CHANGED;
         var snapshot = document.writtenSnapshot(disk.text());
         // A superseded decision cannot reload the tab or publish an external change.
@@ -262,7 +272,7 @@ final class TabBuffers {
     }
 
     @Override
-    public boolean replace(String expected, String text, List<TextPatch.Change> patch) {
+    public boolean replace(String expected, String text, @Nullable List<TextPatch.Change> patch) {
       return onEventThread(() -> {
         var area = tab.editor.area();
         if (!openTabs.contains(tab)
@@ -285,7 +295,7 @@ final class TabBuffers {
         } finally {
           if (showChange) caret.setUpdatePolicy(caretPolicy);
         }
-        if (showChange) tab.changes.mark(patch);
+        if (showChange && patch != null) tab.changes.mark(patch);
         return true;
       });
     }

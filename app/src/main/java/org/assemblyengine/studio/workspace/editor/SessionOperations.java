@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// Tracks filesystem work through worker exit and UI publication or abandonment.
 public final class SessionOperations {
@@ -11,7 +12,7 @@ public final class SessionOperations {
   private int writing;
   private boolean formatLocked;
   private final List<Runnable> afterFormat = new ArrayList<>();
-  private FormatSession formatSession;
+  private @Nullable FormatSession formatSession;
 
   public FormatSession formatSession(org.assemblyengine.studio.cli.SiteCommandOwnership ownership) {
     checkEdt();
@@ -103,7 +104,7 @@ public final class SessionOperations {
     return begin(false, siteWrites);
   }
 
-  private Token begin(boolean readOnly, Activity siteWrites) {
+  private Token begin(boolean readOnly, @Nullable Activity siteWrites) {
     checkEdt();
     if (formatLocked)
       throw new IllegalStateException("Wait for formatting and reloading design files to finish.");
@@ -132,12 +133,12 @@ public final class SessionOperations {
   /// One running operation, from its start until it settles.
   public final class Token {
     private final boolean readOnly;
-    private final Activity siteWrites;
+    private final @Nullable Activity siteWrites;
     private boolean workerExited;
     private boolean published;
     private boolean settled;
 
-    private Token(boolean readOnly, Activity siteWrites) {
+    private Token(boolean readOnly, @Nullable Activity siteWrites) {
       this.readOnly = readOnly;
       this.siteWrites = siteWrites;
     }

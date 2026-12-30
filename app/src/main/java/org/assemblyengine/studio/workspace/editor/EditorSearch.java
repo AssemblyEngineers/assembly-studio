@@ -21,6 +21,7 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.jspecify.annotations.Nullable;
 
 /// A search bar owned by the editor panel. The supplier always resolves the selected document.
 public final class EditorSearch extends StudioPanel {
@@ -247,7 +248,7 @@ public final class EditorSearch extends StudioPanel {
     return count;
   }
 
-  private RSyntaxTextArea area() {
+  private @Nullable RSyntaxTextArea area() {
     return disposed ? null : selected.get();
   }
 

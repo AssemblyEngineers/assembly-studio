@@ -96,7 +96,9 @@ public final class FormatRewritePanel extends LocalCommandPanel {
         admission -> {
           var reservation = admission.reservation();
           if (reservation == null) {
-            done.accept(null, new PreparationProblem(admission.refusal(), admission.details()));
+            // An admission without a reservation says why.
+            var refusal = Objects.requireNonNull(admission.refusal());
+            done.accept(null, new PreparationProblem(refusal, admission.details()));
             return;
           }
           if (!acceptingSubmission()) {

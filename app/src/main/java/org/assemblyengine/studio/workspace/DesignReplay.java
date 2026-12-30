@@ -9,6 +9,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// Runs Undo and Redo of the site's last design edit, and says what happened.
 ///
@@ -67,7 +68,7 @@ final class DesignReplay {
     closed = true;
   }
 
-  private String unavailableReason(boolean redo) {
+  private @Nullable String unavailableReason(boolean redo) {
     return annotations.saving()
         ? "Wait for the annotation to be saved."
         : editor.designHistoryReason(redo);

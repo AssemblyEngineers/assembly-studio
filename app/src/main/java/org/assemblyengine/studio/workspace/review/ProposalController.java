@@ -1521,7 +1521,8 @@ public final class ProposalController
                   + file.design()
                   + " to accept. These solves were made from the saved file.");
       case SolveReviews.Block.EditorUnavailable blocked ->
-          new SetBlock(SetBlock.Kind.WAIT, blocked.admission().reason());
+          // Only an admission that refuses blocks, and each of those says why.
+          new SetBlock(SetBlock.Kind.WAIT, Objects.requireNonNull(blocked.admission().reason()));
     };
   }
 
@@ -1545,7 +1546,8 @@ public final class ProposalController
         || steps.changingFiles()
         || solveAcceptanceDeferred()
         || review.survey()
-        || !review.designChanged(editor.openVersion(review.offer().design()))
+        || !review.designChanged(
+                editor.openVersion(Objects.requireNonNull(review.offer().design())))
             && !solves.changedSinceStart(review)) return;
     pane.solveOutOfDate(DESIGN_CHANGED);
     if (solves.needsRerun()) return;

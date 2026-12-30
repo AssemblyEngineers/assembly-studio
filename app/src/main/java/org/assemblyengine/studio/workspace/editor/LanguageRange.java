@@ -3,10 +3,11 @@ package org.assemblyengine.studio.workspace.editor;
 import java.math.BigDecimal;
 import java.util.Map;
 import org.assemblyengine.studio.contracts.SourceLines;
+import org.jspecify.annotations.Nullable;
 
 /// A language-server range uses zero-based UTF-16 coordinates and an exclusive end.
 record LanguageRange(Position start, Position end) {
-  static LanguageRange read(Object value) {
+  static @Nullable LanguageRange read(@Nullable Object value) {
     if (!(value instanceof Map<?, ?> range)) return null;
     var start = Position.read(range.get("start"));
     var end = Position.read(range.get("end"));
@@ -19,14 +20,14 @@ record LanguageRange(Position start, Position end) {
   }
 
   record Position(int line, int column) {
-    static Position read(Object value) {
+    static @Nullable Position read(@Nullable Object value) {
       if (!(value instanceof Map<?, ?> map)) return null;
       int line = coordinate(map.get("line"));
       int column = coordinate(map.get("character"));
       return line < 0 || column < 0 ? null : new Position(line, column);
     }
 
-    private static int coordinate(Object value) {
+    private static int coordinate(@Nullable Object value) {
       if (!(value instanceof Number number)) return -1;
       try {
         int result = new BigDecimal(number.toString()).intValueExact();

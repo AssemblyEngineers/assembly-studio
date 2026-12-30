@@ -8,6 +8,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.workspace.editor.EditorLanguageActions.PositionalAction;
+import org.jspecify.annotations.Nullable;
 
 /// An editor's context menu. Dispatch through this menu uses the clicked position, even if the
 /// caret is at the other end of a selection. Keyboard and palette commands retain their normal
@@ -16,15 +17,15 @@ final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuLis
   /// The menu whose command is being dispatched, which editor commands read in place of the
   /// selected editor's caret. Read and written on the event thread.
   static final class MenuSource {
-    private SourceMenu active;
+    private @Nullable SourceMenu active;
 
     /// The menu dispatching or checking a command now, or null.
-    SourceMenu active() {
+    @Nullable SourceMenu active() {
       return active;
     }
 
     /// Runs `work` with `menu` as the source, then restores the one before it.
-    <T> T during(SourceMenu menu, Supplier<T> work) {
+    <T extends @Nullable Object> T during(SourceMenu menu, Supplier<T> work) {
       var previous = active;
       active = menu;
       try {
@@ -43,11 +44,11 @@ final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuLis
 
   private final AeEditor editor;
   private final int offset;
-  private final EditorLanguageActions.Menu query;
+  private final EditorLanguageActions.@Nullable Menu query;
   private final Supplier<ActionContext> actions;
   private final MenuSource source;
-  private final Supplier<String> stale;
-  private final Runnable fix;
+  private final Supplier<@Nullable String> stale;
+  private final @Nullable Runnable fix;
 
   /// @param query the clicked position's language queries, or null outside a design file
   /// @param onElement whether an element is at the clicked position
@@ -57,12 +58,12 @@ final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuLis
   SourceMenu(
       AeEditor editor,
       int offset,
-      EditorLanguageActions.Menu query,
+      EditorLanguageActions.@Nullable Menu query,
       boolean onElement,
       Supplier<ActionContext> actions,
       MenuSource source,
-      Supplier<String> stale,
-      Runnable fix) {
+      Supplier<@Nullable String> stale,
+      @Nullable Runnable fix) {
     this.editor = editor;
     this.offset = offset;
     this.query = query;
@@ -96,7 +97,7 @@ final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuLis
     return offset;
   }
 
-  EditorLanguageActions.Menu query() {
+  EditorLanguageActions.@Nullable Menu query() {
     return query;
   }
 
@@ -111,7 +112,7 @@ final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuLis
   }
 
   @Override
-  public String unavailableReason(String id) {
+  public @Nullable String unavailableReason(String id) {
     var changed = stale.get();
     if (changed != null) return changed;
     if (id.equals(FIX) && fix != null) return null;
@@ -143,7 +144,7 @@ final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuLis
   }
 
   @Override
-  public String commandLine(String id) {
+  public @Nullable String commandLine(String id) {
     return actions.get().commandLine(id);
   }
 

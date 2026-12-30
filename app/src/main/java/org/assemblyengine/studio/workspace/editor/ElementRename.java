@@ -14,6 +14,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.regex.Pattern;
@@ -28,6 +29,7 @@ import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
 import org.assemblyengine.studio.serve.WorkspaceEdit.TextEdit;
+import org.jspecify.annotations.Nullable;
 
 /// One saved site edit: the declaration, the engine's reference locations and its named data.
 public final class ElementRename {
@@ -82,7 +84,7 @@ public final class ElementRename {
   }
 
   static final class Refusal extends IOException {
-    private final String command;
+    private final @Nullable String command;
 
     Refusal(String message) {
       super(message);
@@ -96,7 +98,7 @@ public final class ElementRename {
       this.command = command;
     }
 
-    String command() {
+    @Nullable String command() {
       return command;
     }
 
@@ -126,7 +128,7 @@ public final class ElementRename {
   // The notes the last forward step moved to the new name, which are all a backward step moves.
   private List<String> movedNotes = List.of();
 
-  public static String nameProblem(
+  public static @Nullable String nameProblem(
       String oldName, String newName, List<LanguageServer.Element> elements) {
     if (!NAME.matcher(newName).matches())
       return "Start with a lowercase letter. Use only lowercase letters, digits and underscores.";
@@ -150,7 +152,8 @@ public final class ElementRename {
     if (!NAME.matcher(element.name()).matches())
       throw new Refusal(
           "Correct the element’s existing name in the design file before renaming it.");
-    var siteIdentity = SitePath.observe(site, Path.of(""));
+    // The site folder itself is observed or refused, never reported absent.
+    var siteIdentity = Objects.requireNonNull(SitePath.observe(site, Path.of("")));
     siteIdentity.verify();
     var root = site.toRealPath();
     var file = Path.of(element.path());
@@ -193,9 +196,9 @@ public final class ElementRename {
     var editsByFile = new LinkedHashMap<Path, List<TextEdit>>();
     boolean hasDeclaration = false;
     for (var item : Json.array(references)) {
-      var location = Json.object(item);
-      var path = referencePath(site, root, (String) location.get("uri"));
-      var jsonRange = Json.object(location.get("range"));
+      var location = Json.object(Objects.requireNonNull(item));
+      var path = referencePath(site, root, (String) Objects.requireNonNull(location.get("uri")));
+      var jsonRange = Json.object(Objects.requireNonNull(location.get("range")));
       var range = new Range(position(jsonRange.get("start")), position(jsonRange.get("end")));
       boolean isDeclaration = path.equals(file) && range.equals(name);
       hasDeclaration |= isDeclaration;
@@ -255,9 +258,11 @@ public final class ElementRename {
         "Studio can’t rename this element because a file outside the site refers to it.");
   }
 
-  private static Position position(Object raw) {
-    var value = Json.object(raw);
-    return new Position((Long) value.get("line"), (Long) value.get("character"));
+  private static Position position(@Nullable Object raw) {
+    var value = Json.object(Objects.requireNonNull(raw));
+    return new Position(
+        (Long) Objects.requireNonNull(value.get("line")),
+        (Long) Objects.requireNonNull(value.get("character")));
   }
 
   public static Range declarationName(String text, LanguageServer.Element element)
@@ -414,14 +419,15 @@ public final class ElementRename {
     }
   }
 
-  private static SitePath.Observation dataDirectory(Path root, Path file) throws IOException {
+  private static SitePath.@Nullable Observation dataDirectory(Path root, Path file)
+      throws IOException {
     var entry = SitePath.observe(root, file);
     if (entry != null && !entry.attributes().isDirectory())
       throw new Refusal(file + " is not a folder.");
     return entry;
   }
 
-  private static BasicFileAttributes attributes(Path root, Path file) throws IOException {
+  private static @Nullable BasicFileAttributes attributes(Path root, Path file) throws IOException {
     var entry = SitePath.observe(root, file);
     return entry == null ? null : entry.attributes();
   }
@@ -444,7 +450,8 @@ public final class ElementRename {
   }
 
   String expected(Path file, boolean forward) {
-    var change = changes.get(file);
+    // Only the files this rename changes are asked for.
+    var change = Objects.requireNonNull(changes.get(file));
     return forward ? change.before() : change.after();
   }
 
@@ -463,21 +470,23 @@ public final class ElementRename {
         });
   }
 
-  void checkDiscard(DesignHistory.Discard discard) throws IOException {
+  void checkDiscard(DesignHistory.@Nullable Discard discard) throws IOException {
     checkedDocuments(false, discard);
   }
 
   Map<Path, StudioDocument> replay(
-      boolean forward, DesignHistory.Discard discard, Admission admission) throws IOException {
+      boolean forward, DesignHistory.@Nullable Discard discard, Admission admission)
+      throws IOException {
     return apply(forward, discard, admission);
   }
 
   /// Rechecks the inputs of each direction and rolls back completed steps on failure.
   private Map<Path, StudioDocument> apply(
-      boolean forward, DesignHistory.Discard discard, Admission admission) throws IOException {
+      boolean forward, DesignHistory.@Nullable Discard discard, Admission admission)
+      throws IOException {
     var documents = checkedDocuments(forward, discard);
     var moved = new ArrayList<Move>();
-    var saved = new LinkedHashMap<Path, FileRevision>();
+    var saved = new LinkedHashMap<Path, @Nullable FileRevision>();
     admission.verify();
     try {
       for (var move : moves) {
@@ -508,28 +517,35 @@ public final class ElementRename {
     return written;
   }
 
-  private void verifyWritten(Map<Path, FileRevision> saved, boolean forward) throws IOException {
+  private void verifyWritten(Map<Path, @Nullable FileRevision> saved, boolean forward)
+      throws IOException {
     for (var entry : saved.entrySet())
-      if (!entry.getValue().read().text().equals(expected(entry.getKey(), !forward)))
-        throw changedOnDisk(entry.getKey());
+      // A write that couldn't be observed again threw before this check.
+      if (!Objects.requireNonNull(entry.getValue())
+          .read()
+          .text()
+          .equals(expected(entry.getKey(), !forward))) throw changedOnDisk(entry.getKey());
     for (var move : moves) checkMove(move, !forward);
   }
 
   private void rollback(
       boolean forward,
-      DesignHistory.Discard discard,
+      DesignHistory.@Nullable Discard discard,
       Map<Path, SavedDesign> documents,
       List<Move> moved,
-      LinkedHashMap<Path, FileRevision> saved,
+      LinkedHashMap<Path, @Nullable FileRevision> saved,
       Exception failed)
       throws Refusal {
     var unrestored = new ArrayList<Path>();
     for (var entry : saved.reversed().entrySet()) {
       var path = entry.getKey();
       try {
-        if (entry.getValue() == null) throw changedOnDisk(path);
-        entry.getValue().verify();
-        save(path, documents.get(path).document(), inputText(path, forward, discard));
+        var written = entry.getValue();
+        if (written == null) throw changedOnDisk(path);
+        written.verify();
+        // Every saved file is one of the documents read for this step.
+        var document = Objects.requireNonNull(documents.get(path)).document();
+        save(path, document, inputText(path, forward, discard));
       } catch (IOException | RuntimeException restoreFailed) {
         unrestored.add(path);
         failed.addSuppressed(restoreFailed);
@@ -552,14 +568,14 @@ public final class ElementRename {
           failed);
   }
 
-  private String inputText(Path path, boolean forward, DesignHistory.Discard discard) {
+  private String inputText(Path path, boolean forward, DesignHistory.@Nullable Discard discard) {
     return discard != null && path.equals(discard.file())
         ? discard.laterText()
         : expected(path, forward);
   }
 
-  private Map<Path, SavedDesign> checkedDocuments(boolean forward, DesignHistory.Discard discard)
-      throws IOException {
+  private Map<Path, SavedDesign> checkedDocuments(
+      boolean forward, DesignHistory.@Nullable Discard discard) throws IOException {
     if (discard != null && (forward || !changes.containsKey(discard.file())))
       throw new Refusal("Studio doesn’t have the earlier text of " + discard.file() + ".");
     siteIdentity.verify();

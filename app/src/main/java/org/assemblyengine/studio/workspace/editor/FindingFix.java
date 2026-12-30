@@ -21,6 +21,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
 import org.assemblyengine.studio.serve.WorkspaceEdit.TextEdit;
+import org.jspecify.annotations.Nullable;
 
 /// The exact Engine edit is the evidence for a decision. Editor positions and snippets are derived
 /// separately, so choosing where to show a finding cannot change its protocol identity.
@@ -38,7 +39,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
   public record Snippet(Range range, String before, String after) {}
 
   /// The fix the engine offers for a finding, or the reason there is none.
-  public record Offer(FindingFix fix, String reason) {}
+  public record Offer(@Nullable FindingFix fix, @Nullable String reason) {}
 
   private record Inputs(long connection, long sourceRevision, Optional<LanguageContext> context) {}
 
@@ -109,7 +110,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
         "context", Map.of("diagnostics", List.of()));
   }
 
-  public static Path file(Diagnostic finding) {
+  public static @Nullable Path file(Diagnostic finding) {
     try {
       var file = Path.of(finding.file());
       return !file.isAbsolute()
@@ -126,7 +127,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
     }
   }
 
-  public static Offer read(Object reply, Diagnostic diagnostic, Path root, Path file) {
+  public static Offer read(@Nullable Object reply, Diagnostic diagnostic, Path root, Path file) {
     if (reply == null)
       return new Offer(null, "The engine no longer offers this fix for this finding.");
     if (!(reply instanceof List<?> actions))
@@ -152,7 +153,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
         && diagnostics.stream().anyMatch(value -> matchesDiagnostic(value, finding));
   }
 
-  private static boolean matchesDiagnostic(Object value, Diagnostic finding) {
+  private static boolean matchesDiagnostic(@Nullable Object value, Diagnostic finding) {
     if (!(value instanceof Map<?, ?> diagnostic)
         || !Objects.equals(finding.code(), diagnostic.get("code"))
         || !Objects.equals(finding.message(), diagnostic.get("message"))
@@ -163,7 +164,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
         && range.end().equals(new LanguageRange.Position(finding.line(), finding.end()));
   }
 
-  private static boolean severityMatches(Object value, int expected) {
+  private static boolean severityMatches(@Nullable Object value, int expected) {
     return value == null || value instanceof Number severity && severity.doubleValue() == expected;
   }
 
@@ -186,7 +187,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
             new Position(finding.line(), finding.end()));
     return edits == null
         ? new Offer(null, "The engine returned unsupported text changes. Open their source.")
-        : new Offer(new FindingFix((String) action.get("title"), reported, uri, edits), null);
+        : new Offer(new FindingFix(finding.fixTitle(), reported, uri, edits), null);
   }
 
   private static boolean names(String uri, Path expected) {
@@ -198,7 +199,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
     }
   }
 
-  private static List<TextEdit> readTextEdits(Object value) {
+  private static @Nullable List<TextEdit> readTextEdits(@Nullable Object value) {
     if (!(value instanceof List<?> items) || items.isEmpty() || items.size() > MAX_EDITS)
       return null;
     var edits = new ArrayList<TextEdit>();

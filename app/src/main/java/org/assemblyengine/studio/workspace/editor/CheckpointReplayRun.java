@@ -14,6 +14,7 @@ import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.workspace.editor.EditorFileOperations.DiskRead;
 import org.assemblyengine.studio.workspace.editor.EditorFileOperations.OpenDocument;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /// One undo or redo of an accepted proposal, replayed from its checkpoint.
 ///
@@ -38,8 +39,10 @@ final class CheckpointReplayRun {
   }
 
   private record Replay(
-      CheckpointStore.Restoration restored, String problem, CheckpointStore.PendingReplay pending) {
-    static Replay failed(Throwable failure, CheckpointStore.PendingReplay pending) {
+      CheckpointStore.@Nullable Restoration restored,
+      @Nullable String problem,
+      CheckpointStore.@Nullable PendingReplay pending) {
+    static Replay failed(Throwable failure, CheckpointStore.@Nullable PendingReplay pending) {
       var completed = failure instanceof RestoreInterrupted stopped ? stopped.completed() : null;
       var problem =
           failure.getMessage() == null
@@ -86,8 +89,8 @@ final class CheckpointReplayRun {
       Proposal proposal,
       Proposal.Acceptance decision,
       boolean redo,
-      CheckpointStore.Discard discard,
-      Consumer<String> done) {
+      CheckpointStore.@Nullable Discard discard,
+      Consumer<@Nullable String> done) {
     var retry = history.checkpointReplayContinuation();
     var targets = new HashMap<String, OpenDocument>();
     for (var change : decision.files().changes()) {
@@ -138,8 +141,8 @@ final class CheckpointReplayRun {
       Proposal proposal,
       Proposal.Acceptance decision,
       boolean redo,
-      CheckpointStore.Discard discard,
-      CheckpointStore.PendingReplay retry) {
+      CheckpointStore.@Nullable Discard discard,
+      CheckpointStore.@Nullable PendingReplay retry) {
     try {
       return new Replay(
           proposal.replayAcceptanceForHistory(decision, redo, discard, retry), null, null);
@@ -158,7 +161,7 @@ final class CheckpointReplayRun {
       TabRevisions approved,
       Replay replay,
       List<DiskRead> observations,
-      Consumer<String> done) {
+      Consumer<@Nullable String> done) {
     history.checkpointReplayJournal(replay.pending());
     fileOperations.showRefusedReplay(observations);
     if (replay.restored() == null) {
@@ -216,7 +219,7 @@ final class CheckpointReplayRun {
     host.unmount(tab);
   }
 
-  private void finish(Consumer<String> done, String problem) {
+  private void finish(Consumer<@Nullable String> done, @Nullable String problem) {
     // The shared history still has to publish its drafts into the reconciled editors.
     try {
       done.accept(problem);

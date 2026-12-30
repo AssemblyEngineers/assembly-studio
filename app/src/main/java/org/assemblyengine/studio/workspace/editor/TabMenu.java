@@ -12,6 +12,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.jspecify.annotations.Nullable;
 
 /// The menu of an editor tab. The tab is the selected one by the time the menu opens, so its
 /// commands are the window's own, which act on the selected tab. Copy relative path is the one
@@ -38,7 +39,7 @@ final class TabMenu implements ActionContext {
   }
 
   /// The menu of the tab of `file`, shown against `strip`.
-  static JPopupMenu build(Supplier<ActionContext> window, Path file, JComponent strip) {
+  static @Nullable JPopupMenu build(Supplier<ActionContext> window, Path file, JComponent strip) {
     return ContextMenus.build(
         "Actions for " + file.getFileName(), new TabMenu(window, file), strip, GROUPS);
   }
@@ -50,13 +51,13 @@ final class TabMenu implements ActionContext {
   }
 
   @Override
-  public String unavailableReason(String id) {
+  public @Nullable String unavailableReason(String id) {
     if (id.equals(COPY_PATH)) return file.isAbsolute() ? "This file is outside the site." : null;
     return window.get().unavailableReason(id);
   }
 
   @Override
-  public String commandLine(String id) {
+  public @Nullable String commandLine(String id) {
     return window.get().commandLine(id);
   }
 

@@ -14,12 +14,14 @@ import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /** Owns formatter admission and reconciliation for one Studio session. */
 public final class FormatSession {
   /// Whether a format may run: the reservation that lets it, or the reason it may not.
-  public record Admission(Reservation reservation, String refusal, String details) {
-    public Admission(Reservation reservation, String refusal) {
+  public record Admission(
+      @Nullable Reservation reservation, @Nullable String refusal, @Nullable String details) {
+    public Admission(@Nullable Reservation reservation, @Nullable String refusal) {
       this(reservation, refusal, null);
     }
   }
@@ -55,7 +57,7 @@ public final class FormatSession {
 
   /// A formatted file read back for `original`, or the error that stopped the read.
   public record FormatRead(
-      FormatTab original, StudioDocument.ReloadSnapshot staged, String error) {}
+      FormatTab original, StudioDocument.@Nullable ReloadSnapshot staged, @Nullable String error) {}
 
   private record Resolving(Participant editor, Path path) {}
 
@@ -194,8 +196,11 @@ public final class FormatSession {
         completed.accept(new Admission(null, refusal, failureDetails));
         return;
       }
+      // Every path that left no refusal resolved the site and acquired its lease.
+      var held = Objects.requireNonNull(acquired);
+      var siteRoot = Objects.requireNonNull(resolved);
       if (editors.stream().anyMatch(Participant::unsaved)) {
-        acquired.release();
+        held.release();
         unlock();
         completed.accept(
             new Admission(
@@ -209,7 +214,7 @@ public final class FormatSession {
                 .map(e -> new Captured(e, e.fileOperations().formatSnapshot()))
                 .toList();
       } catch (RuntimeException e) {
-        acquired.release();
+        held.release();
         unlock();
         completed.accept(
             new Admission(
@@ -220,7 +225,7 @@ public final class FormatSession {
       }
       // The callback may start a writer before throwing, so retain ownership on callback
       // failure.
-      completed.accept(new Admission(new Reservation(resolved, acquired, captures), null));
+      completed.accept(new Admission(new Reservation(siteRoot, held, captures), null));
     });
   }
 

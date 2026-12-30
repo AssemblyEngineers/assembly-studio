@@ -11,6 +11,7 @@ import java.util.function.Function;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.jspecify.annotations.Nullable;
 
 /// The questions a design undo asks before it drops later typing or a later change to a file.
 ///
@@ -29,14 +30,17 @@ final class HistoryConfirmations {
 
   private final Path siteRoot;
   private final EditorFileQueue queue;
-  private final Function<Path, String> savedText;
+  private final Function<Path, @Nullable String> savedText;
   private Consumer<DialogScaffold> present;
   private boolean closed;
 
   /// @param savedText gives an open file's saved text, or null when it is not open
   /// @param parent is the component a sheet opens over until [#onConfirmation] replaces that
   HistoryConfirmations(
-      Path siteRoot, EditorFileQueue queue, Function<Path, String> savedText, Component parent) {
+      Path siteRoot,
+      EditorFileQueue queue,
+      Function<Path, @Nullable String> savedText,
+      Component parent) {
     this.siteRoot = siteRoot;
     this.queue = queue;
     this.savedText = savedText;
@@ -59,8 +63,11 @@ final class HistoryConfirmations {
 
   /// Asks before an undo also undoes the builder's later typing in `files`.
   void undo(
-      String name, List<Path> files, DesignHistory.CheckDiscard check, Consumer<String> decision) {
-    var saved = new HashMap<Path, String>();
+      String name,
+      List<Path> files,
+      DesignHistory.@Nullable CheckDiscard check,
+      Consumer<@Nullable String> decision) {
+    var saved = new HashMap<Path, @Nullable String>();
     for (var path : files) saved.put(path, savedText.apply(path));
     checkFirst(
         name,
@@ -90,7 +97,7 @@ final class HistoryConfirmations {
       String name,
       DesignHistory.Discard discard,
       DesignHistory.CheckDiscard check,
-      Consumer<String> decision) {
+      Consumer<@Nullable String> decision) {
     checkFirst(
         name,
         () -> check.check(discard),
@@ -111,7 +118,8 @@ final class HistoryConfirmations {
         });
   }
 
-  private void checkFirst(String name, Check check, Consumer<String> decision, Runnable show) {
+  private void checkFirst(
+      String name, Check check, Consumer<@Nullable String> decision, Runnable show) {
     queue.submit(deliver -> {
       String blocker = null;
       try {
@@ -134,7 +142,7 @@ final class HistoryConfirmations {
     });
   }
 
-  private void ask(DialogScaffold sheet, String confirm, Consumer<String> decision) {
+  private void ask(DialogScaffold sheet, String confirm, Consumer<@Nullable String> decision) {
     sheet.onDismiss(() -> decision.accept(UNDO_CANCELED));
     var primary = sheet.primary(confirm);
     primary.setActionCommand("edit.undo-workspace-edit");

@@ -4,6 +4,7 @@ import java.awt.Window;
 import java.nio.file.Path;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.jspecify.annotations.Nullable;
 
 /// Where the builder is working at one moment: the selected element, the finding selected in the
 /// list, the source caret, how many design edits have been made, the window in front and the state
@@ -17,10 +18,10 @@ import org.assemblyengine.studio.workspace.dock.DockHost;
 /// @param window the top-level window in front, not a palette or floating pane that may close while
 ///   the file is read
 public record WorkPlace(
-    String element,
-    Path file,
-    Findings.Finding selectedFinding,
-    EditorNavigation.Location source,
+    @Nullable String element,
+    @Nullable Path file,
+    Findings.@Nullable Finding selectedFinding,
+    EditorNavigation.@Nullable Location source,
     long designRevision,
     Window window,
     DockHost.SourceJumpState dock) {}

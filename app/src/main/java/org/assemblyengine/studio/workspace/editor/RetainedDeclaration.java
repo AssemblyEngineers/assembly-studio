@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.editor;
 
 import java.nio.file.Path;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// A declaration and its identity in the engine binding that resolved its name.
 public record RetainedDeclaration(LanguageServer.Element element, LanguageServer.ElementKey key) {
@@ -9,7 +10,8 @@ public record RetainedDeclaration(LanguageServer.Element element, LanguageServer
     return Path.of(key.path());
   }
 
-  public static RetainedDeclaration find(LanguageServer lsp, String name, Path source) {
+  public static @Nullable RetainedDeclaration find(
+      LanguageServer lsp, String name, @Nullable Path source) {
     var key = lsp.retainedTarget(name).orElse(null);
     if (key == null || source != null && !source.equals(Path.of(key.path()))) return null;
     for (var element : lsp.elements()) {
@@ -24,7 +26,7 @@ public record RetainedDeclaration(LanguageServer.Element element, LanguageServer
     return null;
   }
 
-  public boolean sameDeclarationSpan(RetainedDeclaration current) {
+  public boolean sameDeclarationSpan(@Nullable RetainedDeclaration current) {
     return current != null && matches(current.element());
   }
 

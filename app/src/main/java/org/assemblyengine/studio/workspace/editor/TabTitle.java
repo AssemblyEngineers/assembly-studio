@@ -20,6 +20,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// What a file tab shows: the file's label, its badges and a close mark.
 ///
@@ -44,7 +45,7 @@ public final class TabTitle extends StudioPanel {
   private final Component savingGap = Box.createHorizontalStrut(GAP);
   private final CloseMark close = new CloseMark();
   private final JLabel name;
-  private String description;
+  private @Nullable String description;
   private boolean selected;
   private boolean hovered;
 

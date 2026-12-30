@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntUnaryOperator;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// Event-thread state for source navigation. A generation represents an intent to go somewhere,
 /// even when a load has yet to finish or the destination turns out to be unavailable.
@@ -140,7 +141,7 @@ final class EditorNavigation {
 
   /// A second reveal or finding in the same file can name a different range. Only the latest read
   /// may open the file, and finishing the earlier read must leave the later one pending.
-  PendingOpen startLoading(Path file, Intent intent, LoadMode mode) {
+  @Nullable PendingOpen startLoading(Path file, Intent intent, LoadMode mode) {
     if (blocksLoad(file, mode)) return null;
     var pending = new PendingOpen(file, intent, mode);
     loading.put(file, pending);
@@ -184,14 +185,14 @@ final class EditorNavigation {
     index = move.index();
   }
 
-  void remember(Location location) {
+  void remember(@Nullable Location location) {
     if (location != null && index >= 0 && history.get(index).file().equals(location.file())) {
       history.set(index, location);
     }
   }
 
   /// Returns whether the history changed, so the editor can refresh its action availability.
-  boolean record(Location location) {
+  boolean record(@Nullable Location location) {
     if (location == null || (index >= 0 && history.get(index).equals(location))) return false;
     history.subList(index + 1, history.size()).clear();
     history.add(location);
@@ -200,7 +201,7 @@ final class EditorNavigation {
     return true;
   }
 
-  boolean afterClose(Location selected) {
+  boolean afterClose(@Nullable Location selected) {
     if (selected == null) return false;
     for (int previous = index - 1; previous >= 0; previous--) {
       if (history.get(previous).file().equals(selected.file())) {
@@ -211,14 +212,14 @@ final class EditorNavigation {
     return record(selected);
   }
 
-  record LineEntry(int line, int column, String problem) {
+  record LineEntry(int line, int column, @Nullable String problem) {
     static LineEntry invalid(String problem) {
       return new LineEntry(0, 0, problem);
     }
   }
 
   /// Column counts include the position at the end of a line.
-  static LineEntry parseLine(String input, int lines, IntUnaryOperator columnCount) {
+  static LineEntry parseLine(@Nullable String input, int lines, IntUnaryOperator columnCount) {
     var match = LINE_AND_COLUMN.matcher(input == null ? "" : input.strip());
     if (!match.matches())
       return LineEntry.invalid("Enter a line number, or a line and column such as 12:4.");

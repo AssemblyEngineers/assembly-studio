@@ -1037,7 +1037,7 @@ final class SiteTree extends ToolWindow {
 
   /// Selects the row of `file`, scrolls to it and gives the tree the keys, without opening the file
   /// again.
-  void showFile(Path file) {
+  void showFile(@Nullable Path file) {
     var path = fileRows.get(file);
     if (path == null) return;
     if (path.getParentPath() != null) tree.expandPath(path.getParentPath());

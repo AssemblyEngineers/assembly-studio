@@ -15,6 +15,7 @@ import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the editor's request from declaration admission through publication and history. Only the
 /// file worker applies it. The selection is a result of a commit, never evidence for its subject.
@@ -68,7 +69,7 @@ public final class EditorElementRename {
   private final WorkspaceEditing editing;
   private final Writes writes;
   private Listener listener = (file, from, to) -> written -> {};
-  private Opening opening;
+  private @Nullable Opening opening;
   private volatile boolean closed;
 
   EditorElementRename(
@@ -97,7 +98,7 @@ public final class EditorElementRename {
   }
 
   /// Why no rename can start now, or null.
-  String unavailableReason() {
+  @Nullable String unavailableReason() {
     if (awaitingSource() || blocked()) return BUSY;
     if (files.hasUnsavedDesign()) return "Save all design files before renaming an element.";
     return null;
@@ -126,7 +127,7 @@ public final class EditorElementRename {
       RetainedDeclaration declaration,
       long elementsRevision,
       Map<String, Integer> versions) {
-    static Binding read(LanguageServer lsp, Source source, String name, Path file) {
+    static @Nullable Binding read(LanguageServer lsp, Source source, String name, Path file) {
       long revision = lsp.elementsRevision();
       var versions = lsp.fileVersions();
       var declaration = RetainedDeclaration.find(lsp, name, file);
@@ -150,7 +151,10 @@ public final class EditorElementRename {
   }
 
   private record Request(
-      Binding original, String name, BiConsumer<String, Path> select, Consumer<Refused> done) {
+      Binding original,
+      String name,
+      BiConsumer<String, Path> select,
+      Consumer<@Nullable Refused> done) {
     RetainedDeclaration declaration() {
       return original.declaration();
     }
@@ -162,11 +166,11 @@ public final class EditorElementRename {
 
   void start(
       LanguageServer.Element element,
-      LanguageServer.ElementKey confirmedKey,
-      Source confirmedSource,
+      LanguageServer.@Nullable ElementKey confirmedKey,
+      @Nullable Source confirmedSource,
       String name,
       BiConsumer<String, Path> select,
-      Consumer<Refused> done) {
+      Consumer<@Nullable Refused> done) {
     var problem = ElementRename.nameProblem(element.name(), name, lsp.elements());
     if (problem == null) problem = unavailableReason();
     if (problem != null) {
@@ -203,9 +207,14 @@ public final class EditorElementRename {
   private final class Opening {
     private final Request request;
     private Runnable unsubscribe = () -> {};
+
+    @SuppressWarnings("NullAway.Init") // opened sets it before the first check.
     private EditorPanel.Tab tab;
+
     private long editRevision;
     private long openCheck;
+
+    @SuppressWarnings("NullAway.Init") // opened sets it before the first check.
     private Map<String, Integer> versions;
 
     Opening(Request request) {
@@ -215,11 +224,12 @@ public final class EditorElementRename {
     void opened() {
       if (opening != this) return;
       var file = request.declaration().file();
-      tab = files.tab(file);
-      if (tab == null) {
+      var found = files.tab(file);
+      if (found == null) {
         unavailable();
         return;
       }
+      tab = found;
       editRevision = tab.buffer.editRevision();
       versions = lsp.fileVersions();
       openCheck = lsp.designCheckRevision();
@@ -345,7 +355,7 @@ public final class EditorElementRename {
 
   private record Written(Committed rename, Map<Path, StudioDocument> documents) {}
 
-  private enum Direction {
+  enum Direction {
     RENAME,
     UNDO,
     REDO;
@@ -356,7 +366,10 @@ public final class EditorElementRename {
   }
 
   private void replay(
-      Committed rename, boolean redo, DesignHistory.Discard discard, Consumer<String> done) {
+      Committed rename,
+      boolean redo,
+      DesignHistory.@Nullable Discard discard,
+      Consumer<@Nullable String> done) {
     if (blocked() || awaitingSource()) {
       done.accept(BUSY);
       return;
@@ -394,10 +407,10 @@ public final class EditorElementRename {
     Written run() throws IOException;
   }
 
-  private record Result(Written written, Refused failure) {}
+  private record Result(@Nullable Written written, @Nullable Refused failure) {}
 
   private void write(
-      Direction direction, Write work, Consumer<Boolean> ended, Consumer<Refused> done) {
+      Direction direction, Write work, Consumer<Boolean> ended, Consumer<@Nullable Refused> done) {
     setWriting(true);
     try {
       queue.submit(
@@ -429,7 +442,10 @@ public final class EditorElementRename {
   }
 
   private void finish(
-      Direction direction, Result result, Consumer<Boolean> ended, Consumer<Refused> done) {
+      Direction direction,
+      Result result,
+      Consumer<Boolean> ended,
+      Consumer<@Nullable Refused> done) {
     if (closed) {
       if (direction == Direction.RENAME) done.accept(result.failure());
       return;
@@ -468,21 +484,25 @@ public final class EditorElementRename {
           edit::checkDiscard);
   }
 
-  private static Refused refusal(Exception failure, Direction direction) {
+  static Refused refusal(Exception failure, Direction direction) {
     if (failure instanceof NewerWorld.Refused) return new Refused(NewerWorld.SENTENCE);
-    if (direction != Direction.RENAME)
+    if (direction != Direction.RENAME) {
+      // Undo and redo read a missing message as success, so a failure always has one.
+      var said = failure instanceof IOException ? failure.getMessage() : null;
       return new Refused(
-          failure instanceof IOException
-              ? failure.getMessage()
+          said != null
+              ? said
               : "Studio couldn’t "
                   + (direction == Direction.UNDO ? "undo" : "redo")
                   + " the rename. Check the design and try again.");
+    }
     boolean known = failure instanceof ElementRename.Refusal;
     var details = new StringWriter();
     if (!known || failure.getCause() != null || failure.getSuppressed().length > 0)
       failure.printStackTrace(new PrintWriter(details));
+    var said = known ? failure.getMessage() : null;
     return new Refused(
-        known ? failure.getMessage() : "Studio couldn’t rename the element.",
+        said != null ? said : "Studio couldn’t rename the element.",
         details.getBuffer().isEmpty() ? null : details.toString(),
         failure instanceof ElementRename.Refusal refusal ? refusal.command() : null);
   }

@@ -14,6 +14,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.CaretSelection;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /// What the status line and the Inspector learn from the caret of the selected file: its line and
 /// column, the element under it, and which file is selected.
@@ -29,7 +30,7 @@ final class CaretReport {
   private Consumer<String> position;
   private BiConsumer<String, CaretSelection> elementAtCaret = (name, source) -> {};
   private LongSupplier elementSelection = () -> 0;
-  private Consumer<Path> selectedFile = file -> {};
+  private Consumer<@Nullable Path> selectedFile = file -> {};
 
   /// @param comparing says whether a comparison covers the files, which hides the caret
   /// @param placeChanged is told on every report, which is more often than the place changes
@@ -67,7 +68,7 @@ final class CaretReport {
     return elementSelection.getAsLong();
   }
 
-  void onSelectedFile(Consumer<Path> listener) {
+  void onSelectedFile(Consumer<@Nullable Path> listener) {
     selectedFile = listener;
     listener.accept(currentFile());
   }
@@ -77,7 +78,7 @@ final class CaretReport {
   }
 
   /// The file of the selected tab, or null when no file is open.
-  Path currentFile() {
+  @Nullable Path currentFile() {
     var tab = selected.get();
     return tab == null ? null : tab.editor.file();
   }

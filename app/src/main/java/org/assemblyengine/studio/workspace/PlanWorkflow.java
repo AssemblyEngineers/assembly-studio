@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.WeakHashMap;
 import java.util.function.BooleanSupplier;
@@ -238,7 +239,8 @@ final class PlanWorkflow {
   /// Why Repeat stops at the form after a save that did not finish.
   static String reviewAfter(EditorPanel.SaveOutcome outcome) {
     if (outcome.completion() == EditorPanel.SaveCompletion.NOT_PAINTED)
-      return outcome.error().getMessage() + " Check the plan in the form.";
+      // A save that could not paint always has its reason.
+      return Objects.requireNonNull(outcome.error()).getMessage() + " Check the plan in the form.";
     return "A design file was not saved, so check the plan in the form.";
   }
 

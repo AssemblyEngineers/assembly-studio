@@ -247,7 +247,7 @@ final class ProposalHistory {
     }
 
     private void replay(
-        boolean redo, DesignHistory.@Nullable Discard discard, Consumer<String> done) {
+        boolean redo, DesignHistory.@Nullable Discard discard, Consumer<@Nullable String> done) {
       // Only the step that remember built calls this.
       var replayed = Objects.requireNonNull(step);
       presentation.replayStarted();

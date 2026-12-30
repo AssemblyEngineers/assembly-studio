@@ -95,7 +95,9 @@ final class SolveAcceptPress {
   private SolveReviews.AcceptanceFacts facts(SolveReviews.Single review) {
     return new SolveReviews.AcceptanceFacts(
         editor.designEditGeneration(),
-        review.survey() ? null : editor.openVersion(review.offer().design()),
+        review.survey()
+            ? null
+            : editor.openVersion(Objects.requireNonNull(review.offer().design())),
         results.owns(review),
         editor.solveAdmission());
   }
@@ -197,7 +199,8 @@ final class SolveAcceptPress {
             host(review),
             (accepted, problem) -> {
               if (open.closed()) return;
-              if (problem == null) publish(review, accepted);
+              // An acceptance with no problem has its offers.
+              if (problem == null) publish(review, Objects.requireNonNull(accepted));
               else showRefusal(review, problem);
             });
     if (admission != SolveAdmission.READY) {

@@ -8,6 +8,7 @@ import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.jspecify.annotations.Nullable;
 
 /// The edit that moves one block of a design file's text to the end of another file, as it is
 /// written. `site.ae` holds only the site block, and the engine's step for any other block there is
@@ -20,7 +21,8 @@ public final class BlockMove {
 
   /// The version attached to the finding when its action was chosen. A later check may concern
   /// another file, so the source version must still match even if the finding looks the same.
-  public record Finding(Diagnostic diagnostic, long connection, Integer version, boolean checking) {
+  public record Finding(
+      Diagnostic diagnostic, long connection, @Nullable Integer version, boolean checking) {
     public static Finding seen(Diagnostic diagnostic, LanguageServer lsp) {
       return new Finding(
           diagnostic,
@@ -71,7 +73,7 @@ public final class BlockMove {
     record NotStarted() implements SaveStop {}
 
     /// @param reason the error's words, or null when it gave none
-    record Failed(String reason) implements SaveStop {}
+    record Failed(@Nullable String reason) implements SaveStop {}
 
     /// The destination on disk lost the block between its save and the source's.
     record DestinationLost() implements SaveStop {}
@@ -209,14 +211,14 @@ public final class BlockMove {
   /// @param absent whether the file is not there yet, so the edit makes it, and only if no file has
   ///   taken its name meanwhile. Making it in the same edit as the move means it exists only once
   ///   the block is in it, and Undo takes it away with the move.
-  record Source(String uri, Long version, String text, boolean absent) {
-    Source(String uri, Long version, String text) {
+  record Source(String uri, @Nullable Long version, String text, boolean absent) {
+    Source(String uri, @Nullable Long version, String text) {
       this(uri, version, text, false);
     }
   }
 
   /// The type of block a finding is about, from the engine's words, or null.
-  static String blockType(Diagnostic finding) {
+  static @Nullable String blockType(Diagnostic finding) {
     var found = TYPE.matcher(finding.message());
     return found.find() ? found.group(1) : null;
   }
@@ -231,7 +233,8 @@ public final class BlockMove {
   ///   saw it, or its file has changed since
   /// @param current the findings the engine reports now
   /// @param text the finding's file as the move would edit it
-  static String refusal(boolean stale, List<Diagnostic> current, Diagnostic finding, String text) {
+  static @Nullable String refusal(
+      boolean stale, List<Diagnostic> current, Diagnostic finding, String text) {
     if (stale || !current.contains(finding))
       return "The finding changed before the move. Wait for the check to finish, then try again.";
     var type = blockType(finding);
@@ -250,7 +253,7 @@ public final class BlockMove {
   /// the line starts with something else or its braces do not close.
   ///
   /// @param line the 0-based line the engine's finding gives for the block
-  static Block at(String text, int line, String type) {
+  static @Nullable Block at(String text, int line, String type) {
     var lines = text.split("\n", -1);
     if (line < 0 || line >= lines.length) return null;
     // `site s {} cells p {` has a block of the finding's type on its line, but not first: moving
@@ -286,7 +289,7 @@ public final class BlockMove {
   ///   already holds it, as it does after a move that saved the destination but not the source
   /// @param removal takes the block out of the source
   /// @param moved the block as the destination holds it, in the destination's line ending
-  record Plan(WorkspaceEdit addition, WorkspaceEdit removal, String moved) {}
+  record Plan(@Nullable WorkspaceEdit addition, WorkspaceEdit removal, String moved) {}
 
   /// The edits that take the block out of one file and add it at the end of the other, in the line
   /// ending the other file uses.

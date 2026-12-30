@@ -9,8 +9,13 @@ import org.assemblyengine.studio.ui.Banner;
 /// Lays out an editor tab: its breadcrumb, its banner slot and its editor, top to bottom. Sizes the
 /// banner from the tab's current width before allocating the editor's remaining space.
 final class TabLayout implements LayoutManager {
+  @SuppressWarnings("NullAway.Init") // The tab's constructor calls setComponents before any layout.
   private Component crumb;
+
+  @SuppressWarnings("NullAway.Init") // The tab's constructor calls setComponents before any layout.
   private Container bannerSlot;
+
+  @SuppressWarnings("NullAway.Init") // The tab's constructor calls setComponents before any layout.
   private Component editor;
 
   void setComponents(Component crumb, Container bannerSlot, Component editor) {

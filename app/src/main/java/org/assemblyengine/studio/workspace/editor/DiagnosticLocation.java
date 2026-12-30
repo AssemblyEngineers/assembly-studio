@@ -8,10 +8,12 @@ import org.assemblyengine.studio.findings.Findings.SourceLocation;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic.SourceRange;
 import org.assemblyengine.studio.lsp.RepairLocation;
+import org.jspecify.annotations.Nullable;
 
 /// The primary source location in editor coordinates, with an optional checked repair range. Keep
 /// the primary location for a file that opens with different text.
-public record DiagnosticLocation(Path file, int line, int column, int end, RepairLocation repair) {
+public record DiagnosticLocation(
+    Path file, int line, int column, int end, @Nullable RepairLocation repair) {
   public DiagnosticLocation(Path file, int line, int column, int end) {
     this(file, line, column, end, null);
   }
@@ -26,7 +28,7 @@ public record DiagnosticLocation(Path file, int line, int column, int end, Repai
     return new SourceRange(line - 1, column - 1, end).offsetIn(text) >= 0;
   }
 
-  DiagnosticLocation resolveIn(String text) {
+  @Nullable DiagnosticLocation resolveIn(String text) {
     if (repair != null && repair.matches(text)) {
       var range = repair.range();
       return new DiagnosticLocation(file, range.line() + 1, range.start() + 1, range.end());
@@ -38,7 +40,7 @@ public record DiagnosticLocation(Path file, int line, int column, int end, Repai
     return repair == null ? this : new DiagnosticLocation(file, line, column, end);
   }
 
-  static Optional<DiagnosticLocation> from(SourceLocation location) {
+  static Optional<DiagnosticLocation> from(@Nullable SourceLocation location) {
     if (location == null || location.path() == null || location.line() < 1 || location.column() < 1)
       return Optional.empty();
     var path = location.path();
@@ -52,7 +54,7 @@ public record DiagnosticLocation(Path file, int line, int column, int end, Repai
         new DiagnosticLocation(path, location.line(), location.column(), location.column() - 1));
   }
 
-  public static Optional<DiagnosticLocation> from(Diagnostic diagnostic) {
+  public static Optional<DiagnosticLocation> from(@Nullable Diagnostic diagnostic) {
     if (diagnostic == null
         || !diagnostic.positioned()
         || diagnostic.line() < 0

@@ -120,7 +120,8 @@ final class DocumentActions implements AutoCloseable {
     status.clearProblem("file.reload");
     long generation = editor.selectionGeneration();
     // The question is about the text with what was painted in it.
-    var asked = editor.current();
+    // A current file has a tab.
+    var asked = requireNonNull(editor.current());
     boolean waits =
         editor.whenPainted(
             asked,
@@ -194,7 +195,8 @@ final class DocumentActions implements AutoCloseable {
     if (outcome.error() != null) {
       reloadFailureReporter.accept(outcome);
     } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
-      showReloadConflict(outcome.path());
+      // A reload names its file.
+      showReloadConflict(requireNonNull(outcome.path()));
     } else {
       status.clearProblem("file.reload");
       status.message("Reloaded " + outcome.path() + ".");
@@ -274,7 +276,7 @@ final class DocumentActions implements AutoCloseable {
     }
   }
 
-  private void closeSaved(EditorPanel.Tab tab, EditorPanel.Tab origin) {
+  private void closeSaved(EditorPanel.Tab tab, EditorPanel.@Nullable Tab origin) {
     if (editor.hasOpenTab(tab) && !tab.buffer.dirty()) editor.removeTab(tab);
     reselect(origin, tab);
   }
@@ -294,7 +296,8 @@ final class DocumentActions implements AutoCloseable {
     editor.saveAll(outcome -> {
       if (disposed) return;
       if (outcome.completion() == EditorPanel.SaveCompletion.NOT_PAINTED) {
-        refused.accept(outcome.error().getMessage());
+        // An unpainted save says why.
+        refused.accept(requireNonNull(outcome.error()).getMessage());
       } else if (outcome.completion() == EditorPanel.SaveCompletion.NEWER_EDITS) {
         refused.accept("Some design files changed while Studio was saving.");
       } else if (outcome.error() != null) {
@@ -368,7 +371,8 @@ final class DocumentActions implements AutoCloseable {
     if (disposed) {
       request.cancel();
     } else if (outcome.completion() == EditorPanel.SaveCompletion.NOT_PAINTED) {
-      showNotPainted(outcome.path(), outcome.error().getMessage());
+      // Only the save of one file waits here for its cells, so there is a file to name.
+      showNotPainted(requireNonNull(outcome.path()), requireNonNull(outcome.error()).getMessage());
       request.cancel();
     } else if (outcome.completion() == EditorPanel.SaveCompletion.NEWER_EDITS) {
       newerEditsBeforeSave(outcome.path(), request.batch());
@@ -397,7 +401,8 @@ final class DocumentActions implements AutoCloseable {
   }
 
   private void resolveConflict(EditorPanel.SaveOutcome outcome, SaveRequest request) {
-    var file = outcome.path();
+    // A conflict is the save of one file.
+    var file = requireNonNull(outcome.path());
     if (!editor.selectPath(file)) {
       request.cancel();
       return;
@@ -407,7 +412,8 @@ final class DocumentActions implements AutoCloseable {
       request.cancel();
       return;
     }
-    var draft = editor.current().buffer.guardReload(editor.selectionGeneration());
+    // The file was just selected, so a tab holds it.
+    var draft = requireNonNull(editor.current()).buffer.guardReload(editor.selectionGeneration());
     var choice = DocumentDialogs.Conflict.from(decideConflict(file));
     if (disposed
         || editor.fileOperationBlocked()
@@ -416,20 +422,22 @@ final class DocumentActions implements AutoCloseable {
       request.cancel();
       return;
     }
+    // A conflicting save carries what it conflicted with.
+    var conflict = requireNonNull(outcome.conflict());
     // A retry keeps the batch's original approval, including unvisited tabs.
     var remaining = request.resolvingConflict();
     switch (choice) {
       case OVERWRITE ->
-          editor.overwriteCurrent(outcome.conflict(), retry -> finishOverwrite(retry, remaining));
+          editor.overwriteCurrent(conflict, retry -> finishOverwrite(retry, remaining));
       case RELOAD ->
           editor.discardAndReloadCurrent(
-              outcome.conflict()::matches, retry -> finishConflictReload(retry, remaining));
+              conflict::matches, retry -> finishConflictReload(retry, remaining));
       case CANCEL -> {
         request.cancel();
         if (request.batch()) reportUnsaved();
       }
       case COMPARE -> {
-        editor.compareSaveConflict(outcome.conflict(), draft);
+        editor.compareSaveConflict(conflict, draft);
         request.cancel();
       }
     }
@@ -445,7 +453,7 @@ final class DocumentActions implements AutoCloseable {
   private boolean conflictRevisionCurrent(EditorPanel.SaveOutcome outcome, SaveRequest request) {
     var tab = editor.current();
     return tab != null
-        && outcome.conflict().belongsTo(tab.buffer.document())
+        && requireNonNull(outcome.conflict()).belongsTo(tab.buffer.document())
         && Objects.equals(outcome.snapshot(), editor.currentText())
         && (request.approval() == null || request.approval().includes(tab));
   }
@@ -456,7 +464,8 @@ final class DocumentActions implements AutoCloseable {
       return;
     }
     if (!disposed) {
-      var file = outcome.path();
+      // A conflict is the save of one file.
+      var file = requireNonNull(outcome.path());
       status.problem(
           "file.save",
           file + " changed again on disk. Your edits are still open.",
@@ -476,7 +485,7 @@ final class DocumentActions implements AutoCloseable {
       reloadFailureReporter.accept(retry);
       request.cancel();
     } else if (retry.result() == StudioDocument.SaveResult.CONFLICT) {
-      showReloadConflict(retry.path());
+      showReloadConflict(requireNonNull(retry.path()));
       request.cancel();
     } else {
       resume(request);
@@ -504,7 +513,6 @@ final class DocumentActions implements AutoCloseable {
     }
   }
 
-  /// Only the save of one file waits here for its cells, so there is a file to name.
   private void showNotPainted(Path file, @Nullable String why) {
     status.problem(
         "file.save",
@@ -516,35 +524,38 @@ final class DocumentActions implements AutoCloseable {
 
   private void showSaveFailure(EditorPanel.SaveOutcome outcome, SaveRequest request) {
     var batch = request.batch();
+    // Only a failed write is reported here, and it names its file.
+    var error = requireNonNull(outcome.error());
+    var path = requireNonNull(outcome.path());
     var title = batch ? "Save all" : "Save file";
     var headline = "Studio couldn’t save this file. Your edits are still open.";
     // A Save all that already saved a file must not say that the files are unchanged.
     var wrote = !editor.dirtyFiles().containsAll(request.unsaved());
     var said =
         wrote
-            ? NewerWorld.afterWrite(outcome.error(), headline, null)
-            : NewerWorld.words(outcome.error(), headline, null);
+            ? NewerWorld.afterWrite(error, headline, null)
+            : NewerWorld.words(error, headline, null);
     var dialog =
         problems.reportDialog(
             said,
-            DocumentDialogs.saveFailureDetails(
-                root, outcome.path(), batch ? editor.dirtyFiles() : List.of()),
-            WorkspaceProblems.failureText(outcome.error()),
+            DocumentDialogs.saveFailureDetails(root, path, batch ? editor.dirtyFiles() : List.of()),
+            WorkspaceProblems.failureText(error),
             batch ? "file.save-all" : "file.save",
             batch ? "Save all" : "Save",
-            batch
-                ? () -> run.accept("file.save-all")
-                : () -> retryFileAction("file.save", outcome.path()));
+            batch ? () -> run.accept("file.save-all") : () -> retryFileAction("file.save", path));
     dialogs.showFileDialog(title, dialog);
   }
 
   private void showReloadFailure(EditorPanel.SaveOutcome outcome) {
+    // A failed reload names its file and says why.
+    var error = requireNonNull(outcome.error());
+    var path = requireNonNull(outcome.path());
     problems.details(
         "Reload file",
-        "Studio couldn’t reload " + outcome.path() + ". Your edits are still open.",
-        WorkspaceProblems.failureText(outcome.error()),
+        "Studio couldn’t reload " + path + ". Your edits are still open.",
+        WorkspaceProblems.failureText(error),
         "status.retry",
         "Retry",
-        () -> retryFileAction("file.reload", outcome.path()));
+        () -> retryFileAction("file.reload", path));
   }
 }

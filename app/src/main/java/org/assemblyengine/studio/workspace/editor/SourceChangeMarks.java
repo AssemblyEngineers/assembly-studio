@@ -18,6 +18,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.StudioLayers;
 import org.fife.ui.rtextarea.RTextScrollPane;
+import org.jspecify.annotations.Nullable;
 
 /// Marks changes that came from the preview or Inspector without following them automatically.
 ///
@@ -52,7 +53,7 @@ public final class SourceChangeMarks extends StudioLayers {
   private final List<Object> highlights = new ArrayList<>();
   private final Timer timer = new Timer(HIGHLIGHT_MILLIS, event -> clearHighlights());
   private List<Span> spans = List.of();
-  private Offscreen offscreen;
+  private @Nullable Offscreen offscreen;
   private boolean revealAfterWrap;
   private java.util.function.Consumer<java.awt.Component> focus =
       java.awt.Component::requestFocusInWindow;
@@ -160,7 +161,7 @@ public final class SourceChangeMarks extends StudioLayers {
   }
 
   /// Why Show source change has nothing to do, or null when it can bring a change into view.
-  String revealUnavailableReason() {
+  @Nullable String revealUnavailableReason() {
     if (canReveal()) return null;
     return offscreen != null
         ? "The change is wider than the editor. Turn on soft wrap to see all of it."
@@ -248,7 +249,7 @@ public final class SourceChangeMarks extends StudioLayers {
   ///
   /// A span that fits is shown whole, a margin in from the left edge when it has to move sideways;
   /// one wider or taller than the editor is shown from its start.
-  private Offscreen outside(Rectangle visible, Span span) {
+  private @Nullable Offscreen outside(Rectangle visible, Span span) {
     try {
       var area = scroll.getTextArea();
       var start = area.modelToView2D(span.start());

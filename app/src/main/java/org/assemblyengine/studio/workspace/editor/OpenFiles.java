@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -22,6 +23,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.editor.EditorNavigation.Location;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.CloseSnapshot;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /// The one order of open files that the strip, the saved state and next-tab share.
 ///
@@ -46,7 +48,7 @@ final class OpenFiles {
 
   private final List<Tab> detached = new ArrayList<>();
   private boolean keepingSelection;
-  private Consumer<Tab> closeRequested;
+  private Consumer<Tab> closeRequested = tab -> {};
   private BiConsumer<Tab, Point> menuRequested = (tab, at) -> {};
 
   /// @param closed says whether the editor has closed, after which no file moves
@@ -171,7 +173,7 @@ final class OpenFiles {
   }
 
   /// Why the active file cannot move in `direction`, or null when it can.
-  String moveReason(int direction) {
+  @Nullable String moveReason(int direction) {
     if (closed.getAsBoolean() || strip.getSelectedIndex() < 0) return "Open a file first.";
     if (open.size() < 2) return "Open another file first.";
     int to = strip.getSelectedIndex() + direction;
@@ -179,7 +181,7 @@ final class OpenFiles {
     return direction < 0 ? "This file is already first." : "This file is already last.";
   }
 
-  int indexOf(Path file) {
+  int indexOf(@Nullable Path file) {
     for (int i = 0; i < open.size(); i++) {
       if (open.get(i).editor.file().equals(file)) return i;
     }
@@ -187,7 +189,7 @@ final class OpenFiles {
   }
 
   /// The open tab of `file`, or null.
-  Tab tab(Path file) {
+  @Nullable Tab tab(Path file) {
     int index = indexOf(file);
     return index < 0 ? null : open.get(index);
   }
@@ -202,7 +204,7 @@ final class OpenFiles {
     return membership.contains(tab);
   }
 
-  Tab current() {
+  @Nullable Tab current() {
     int i = strip.getSelectedIndex();
     return i < 0 ? null : open.get(i);
   }
@@ -249,19 +251,19 @@ final class OpenFiles {
   }
 
   /// The open tabs of a block move's two files.
-  List<Tab> moveTabs(Path from, Path to) {
+  List<Tab> moveTabs(Path from, @Nullable Path to) {
     return open.stream()
         .filter(tab -> tab.editor.file().equals(from) || tab.editor.file().equals(to))
         .toList();
   }
 
   /// Which of a block move's two files have unsaved edits.
-  List<Path> unsavedMoveFiles(Path from, Path to) {
+  List<Path> unsavedMoveFiles(Path from, @Nullable Path to) {
     var files = new ArrayList<Path>(2);
     var source = tab(from);
     if (source != null && dirty(source)) files.add(from);
     var destination = to == null || to.equals(from) ? null : tab(to);
-    if (destination != null && dirty(destination)) files.add(to);
+    if (to != null && destination != null && dirty(destination)) files.add(to);
     return List.copyOf(files);
   }
 
@@ -270,7 +272,8 @@ final class OpenFiles {
   SiteState.Tabs places() {
     var places = new ArrayList<SiteState.OpenTab>();
     for (var tab : open) {
-      var place = location(tab);
+      // Only no tab has no location.
+      var place = Objects.requireNonNull(location(tab));
       var file = siteRelative(tab.editor.file());
       if (file == null) continue;
       try {
@@ -285,7 +288,7 @@ final class OpenFiles {
   }
 
   /// Where the caret of `tab` is, or null for no tab.
-  static Location location(Tab tab) {
+  static @Nullable Location location(@Nullable Tab tab) {
     if (tab == null) return null;
     var area = tab.editor.area();
     var root = area.getDocument().getDefaultRootElement();
@@ -295,7 +298,7 @@ final class OpenFiles {
         tab.editor.file(), line + 1, offset - root.getElement(line).getStartOffset() + 1);
   }
 
-  private String siteRelative(Path file) {
+  private @Nullable String siteRelative(Path file) {
     var relative = file.isAbsolute() ? siteRoot.relativize(file) : file;
     if (relative.isAbsolute() || relative.startsWith("..")) return null;
     var parts = new ArrayList<String>();

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.editor;
 
 import java.nio.file.Path;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /// The editor as an extension's work uses it: the saved design files a job starts from, the open
 /// text a module reads and proposes edits against, and the drawing an edit joins as one undoable
@@ -14,5 +15,5 @@ public interface ExtensionEditing extends DesignDocuments {
   Optional<EditorPanel.EditBuffer> editBuffer(Path file);
 
   /// A module's share of the drawing in progress, which it must release, or null when none is.
-  EditorPanel.DrawingEdit joinDrawing();
+  EditorPanel.@Nullable DrawingEdit joinDrawing();
 }

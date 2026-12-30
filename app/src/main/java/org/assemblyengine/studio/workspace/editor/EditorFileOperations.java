@@ -33,6 +33,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.SaveOutcome;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 import org.assemblyengine.studio.workspace.editor.FormatSession.FormatRead;
 import org.assemblyengine.studio.workspace.editor.FormatSession.FormatTab;
+import org.jspecify.annotations.Nullable;
 
 /// Coordinates local saves and reloads. The worker gets only captured document handles and text.
 /// The event thread decides what a completed operation means for the open buffers.
@@ -69,9 +70,9 @@ final class EditorFileOperations {
   private Consumer<Runnable> reloadDelivery = SwingUtilities::invokeLater;
   private BiConsumer<Path, String> externalReload = (file, text) -> {};
   private Consumer<Path> saved = file -> {};
-  private DiskRequest pendingDisk;
+  private @Nullable DiskRequest pendingDisk;
   private boolean readingDisk;
-  private DiskWait diskWait;
+  private @Nullable DiskWait diskWait;
 
   private enum DiskRequest {
     FOLLOW,
@@ -114,10 +115,11 @@ final class EditorFileOperations {
     SaveWrite DISK = (file, snapshot, approved) -> snapshot.write(approved);
 
     Optional<SaveConflict> write(
-        Path file, EditorBuffer.SaveSnapshot snapshot, SaveConflict approved) throws IOException;
+        Path file, EditorBuffer.SaveSnapshot snapshot, @Nullable SaveConflict approved)
+        throws IOException;
   }
 
-  void saveWriteForTest(SaveWrite write) {
+  void saveWriteForTest(@Nullable SaveWrite write) {
     saveWrite = write == null ? SaveWrite.DISK : write;
   }
 
@@ -135,7 +137,7 @@ final class EditorFileOperations {
     saved = told;
   }
 
-  record OpenResult(StudioDocument document, IOException error) {}
+  record OpenResult(@Nullable StudioDocument document, @Nullable IOException error) {}
 
   void open(Path root, Path file, Consumer<Runnable> dispatcher, Consumer<OpenResult> done) {
     queue.read(() -> readOpen(root, file), dispatcher, done);
@@ -151,14 +153,17 @@ final class EditorFileOperations {
     }
   }
 
-  void save(Tab tab, SaveConflict approved, Consumer<SaveOutcome> done) {
+  void save(@Nullable Tab tab, @Nullable SaveConflict approved, Consumer<SaveOutcome> done) {
     save(tab, approved, NO_HOLD, done);
   }
 
-  private static final Supplier<String> NO_HOLD = () -> null;
+  private static final Supplier<@Nullable String> NO_HOLD = () -> null;
 
   private void save(
-      Tab tab, SaveConflict approved, Supplier<String> hold, Consumer<SaveOutcome> done) {
+      @Nullable Tab tab,
+      @Nullable SaveConflict approved,
+      Supplier<@Nullable String> hold,
+      Consumer<SaveOutcome> done) {
     if (tab == null) return;
     var file = tab.editor.file();
     if (gate.fileOperationBlocked()) {
@@ -187,7 +192,10 @@ final class EditorFileOperations {
   }
 
   private SaveOutcome write(
-      Path file, EditorBuffer.SaveSnapshot snapshot, SaveConflict approved, Supplier<String> hold) {
+      Path file,
+      EditorBuffer.SaveSnapshot snapshot,
+      @Nullable SaveConflict approved,
+      Supplier<@Nullable String> hold) {
     // Checked on the worker right before the write, so nothing queued ahead of it can intervene.
     var held = hold.get();
     if (held != null)
@@ -215,9 +223,12 @@ final class EditorFileOperations {
     gate.setBusy(false);
     tab.saving(false);
     if (outcome.result() == SaveResult.SAVED) {
-      tab.buffer.saved(outcome.snapshot());
-      saved.accept(outcome.path());
-      lsp.publishDocumentSave(outcome.path(), outcome.snapshot());
+      // A save that reports a result carries the file and the text of its write.
+      var path = Objects.requireNonNull(outcome.path());
+      var written = Objects.requireNonNull(outcome.snapshot());
+      tab.buffer.saved(written);
+      saved.accept(path);
+      lsp.publishDocumentSave(path, written);
     }
     // Save acknowledges the text that reached disk. Typing can continue during the write.
     document.setText(tab.buffer.liveText());
@@ -230,7 +241,8 @@ final class EditorFileOperations {
     saveAll(needsSave, null, done);
   }
 
-  void saveAll(Predicate<Tab> needsSave, TabRevisions approval, Consumer<SaveOutcome> done) {
+  void saveAll(
+      Predicate<Tab> needsSave, @Nullable TabRevisions approval, Consumer<SaveOutcome> done) {
     var dirty =
         openFiles.all().stream()
             .filter(tab -> approval == null || approval.containsTab(tab))
@@ -252,7 +264,7 @@ final class EditorFileOperations {
   /// @param approved whether the tab still holds the text this save may write, asked on the event
   ///   thread before the write starts
   /// @param hold a reason not to write, asked on the worker just before the write, or null
-  record SaveTarget(Tab tab, BooleanSupplier approved, Supplier<String> hold) {
+  record SaveTarget(Tab tab, BooleanSupplier approved, Supplier<@Nullable String> hold) {
     SaveTarget(Tab tab, BooleanSupplier approved) {
       this(tab, approved, NO_HOLD);
     }
@@ -285,16 +297,16 @@ final class EditorFileOperations {
         });
   }
 
-  private static SaveOutcome newerEdits(Path file) {
+  private static SaveOutcome newerEdits(@Nullable Path file) {
     return new SaveOutcome(file, null, null, null, SaveCompletion.NEWER_EDITS);
   }
 
-  void reload(Tab tab, boolean discard, Consumer<SaveOutcome> done) {
+  void reload(@Nullable Tab tab, boolean discard, Consumer<SaveOutcome> done) {
     reload(tab, discard, disk -> true, done);
   }
 
   void reload(
-      Tab tab,
+      @Nullable Tab tab,
       boolean discard,
       Predicate<StudioDocument.ReloadSnapshot> approved,
       Consumer<SaveOutcome> done) {
@@ -314,7 +326,7 @@ final class EditorFileOperations {
   }
 
   /// An empty result with no read error means the staged bytes failed the approval check.
-  record ReloadRead(StudioDocument.ReloadSnapshot staged, IOException error) {
+  record ReloadRead(StudioDocument.@Nullable ReloadSnapshot staged, @Nullable IOException error) {
     boolean changedOnDisk() {
       return staged == null && error == null;
     }
@@ -420,7 +432,9 @@ final class EditorFileOperations {
         || !tab.buffer.stillClean(snapshot.generation(), snapshot.text(), snapshot.savedText()))
       return "Studio didn’t reload " + file + " because its editor changed or closed.";
     var document = tab.buffer.document();
-    if (!document.adoptReload(snapshot.baseline(), read.staged()))
+    // A read without an error holds the file.
+    var staged = Objects.requireNonNull(read.staged());
+    if (!document.adoptReload(snapshot.baseline(), staged))
       return "Studio didn’t reload " + file + " because the editor’s saved version changed.";
     tab.buffer.saved(document.text());
     display.showReloaded(tab);
@@ -484,12 +498,15 @@ final class EditorFileOperations {
     for (var read : reads) {
       var snapshot = read.original();
       var tab = snapshot.tab();
-      var document = changed.get(snapshot);
+      // Each read is of a tab that was taken as changed, under a reviewed file.
+      var document = Objects.requireNonNull(changed.get(snapshot));
       if (!stillOpen(tab, document) || read.error() != null) continue;
-      var reviewed = byPath.get(tab.editor.file());
+      var reviewed = Objects.requireNonNull(byPath.get(tab.editor.file()));
+      // A read without an error holds the file.
+      var staged = Objects.requireNonNull(read.staged());
       // A later save is a separate observation, never part of the reviewed agent turn.
-      if (read.staged().text().equals(reviewed.after())) formatAdopt(read);
-      else if (!document.holds(read.staged())) showDiskChange(tab, read.staged().text());
+      if (staged.text().equals(reviewed.after())) formatAdopt(read);
+      else if (!document.holds(staged)) showDiskChange(tab, staged.text());
     }
   }
 
@@ -504,7 +521,8 @@ final class EditorFileOperations {
     reconcileDeleted(
         List.copyOf(reviewed.keySet()),
         tab -> {
-          var clean = reviewed.get(tab);
+          // Only the reviewed tabs are asked about.
+          var clean = Objects.requireNonNull(reviewed.get(tab));
           return tab.buffer.stillClean(clean.revision(), clean.text(), clean.savedText());
         });
   }
@@ -566,10 +584,11 @@ final class EditorFileOperations {
         var written = source.text();
         var disk = target.read();
         if (disk.failure() != null) return new RestoredRead(target, null, null, disk.failure());
-        if (written.equals(disk.staged().text()))
-          return new RestoredRead(target, disk.staged(), null, null);
+        // A read without a failure holds the file.
+        var staged = Objects.requireNonNull(disk.staged());
+        if (written.equals(staged.text())) return new RestoredRead(target, staged, null, null);
         return new RestoredRead(
-            target, target.document().writtenSnapshot(written), disk.staged().text(), null);
+            target, target.document().writtenSnapshot(written), staged.text(), null);
       } catch (IOException | RuntimeException failure) {
         return new RestoredRead(target, null, null, failure);
       }
@@ -578,9 +597,9 @@ final class EditorFileOperations {
 
   private record RestoredRead(
       OpenDocument target,
-      StudioDocument.ReloadSnapshot written,
-      String later,
-      Exception failure) {}
+      StudioDocument.@Nullable ReloadSnapshot written,
+      @Nullable String later,
+      @Nullable Exception failure) {}
 
   private void finishRestored(
       List<RestoredRead> reads,
@@ -601,17 +620,19 @@ final class EditorFileOperations {
       // over what it wrote. No one approved a restore over an edit made since, so saving that one
       // asks, as over another program's change.
       boolean replace = approved.includes(tab) || !keepHistory && !holdsEdit(tab);
+      // A read without a failure holds what the restore wrote.
+      var written = Objects.requireNonNull(read.written());
       if (replace || keepHistory) {
         // Advance the saved version without replacing newer typing or its Undo history.
-        tab.buffer.publishReload(read.written());
+        tab.buffer.publishReload(written);
         if (replace) display.showRestored(tab, keepHistory);
         else display.refresh(tab);
       } else {
         // The tab now compares its text with the restored file. The document still expects the
         // file it read, so a save finds the difference.
-        tab.buffer.saved(read.written().text());
+        tab.buffer.saved(written.text());
         display.refresh(tab);
-        observeDisk(tab, target.document(), read.written(), DiskPolicy.PRESERVE_HISTORY);
+        observeDisk(tab, target.document(), written, DiskPolicy.PRESERVE_HISTORY);
       }
       if (read.later() != null) showDiskChange(tab, read.later());
     }
@@ -624,7 +645,7 @@ final class EditorFileOperations {
   }
 
   static List<DiskRead> readRefusedReplay(
-      Map<String, OpenDocument> targets, CheckpointStore.Restoration completed) {
+      Map<String, OpenDocument> targets, CheckpointStore.@Nullable Restoration completed) {
     // The normal restore publication reconciles the writes that reached disk.
     return targets.entrySet().stream()
         .filter(entry ->
@@ -638,9 +659,10 @@ final class EditorFileOperations {
   void showRefusedReplay(List<DiskRead> reads) {
     for (var read : reads) {
       // An unreadable file has no disk text to compare. The original refusal still applies.
-      if (read.staged() == null) continue;
+      var staged = read.staged();
+      if (staged == null) continue;
       var target = read.target();
-      observeDisk(target.tab(), target.document(), read.staged(), DiskPolicy.PRESERVE_HISTORY);
+      observeDisk(target.tab(), target.document(), staged, DiskPolicy.PRESERVE_HISTORY);
     }
   }
 
@@ -713,7 +735,10 @@ final class EditorFileOperations {
     }
   }
 
-  record DiskRead(OpenDocument target, StudioDocument.ReloadSnapshot staged, Exception failure) {}
+  record DiskRead(
+      OpenDocument target,
+      StudioDocument.@Nullable ReloadSnapshot staged,
+      @Nullable Exception failure) {}
 
   private void finishFollowingDisk(
       SessionOperations operations,
@@ -747,14 +772,17 @@ final class EditorFileOperations {
       var target = read.target();
       var tab = target.tab();
       if (!stillOpen(tab, target.document())) continue;
-      if (decisions.get(target) != tab.buffer.diskDecisionRevision()) {
+      // The reads are of the documents the decisions were taken from.
+      var decision = Objects.requireNonNull(decisions.get(target));
+      if (decision != tab.buffer.diskDecisionRevision()) {
         superseded = true;
         continue;
       }
-      tab.unreadable(read.staged() == null);
+      var staged = read.staged();
+      tab.unreadable(staged == null);
       // A later change or restore can settle an unreadable file, including a deleted file.
-      if (read.staged() != null)
-        reloaded |= settleDisk(tab, target.document(), read.staged()) == DiskCheck.RELOADED;
+      if (staged != null)
+        reloaded |= settleDisk(tab, target.document(), staged) == DiskCheck.RELOADED;
     }
     if (reloaded) gate.changed();
     return superseded;
@@ -802,7 +830,7 @@ final class EditorFileOperations {
 
   /// Keeps the tab's text over `version` of its file, or over none. Whether the tab holds unsaved
   /// work can turn on that, so the tab is shown again.
-  private void keep(Tab tab, String version) {
+  private void keep(Tab tab, @Nullable String version) {
     if (!tab.buffer.keepOver(version)) return;
     display.refresh(tab);
     gate.changed();
@@ -812,17 +840,17 @@ final class EditorFileOperations {
     return openFiles.contains(tab) && tab.buffer.document() == expected;
   }
 
-  private void showDiskChange(Tab tab, String disk) {
+  private void showDiskChange(Tab tab, @Nullable String disk) {
     if (refreshDiskChange(tab, disk)) gate.changed();
   }
 
-  private boolean refreshDiskChange(Tab tab, String disk) {
+  private boolean refreshDiskChange(Tab tab, @Nullable String disk) {
     if (!tab.buffer.showDiskChange(disk)) return false;
     display.refresh(tab);
     return true;
   }
 
-  void keepVersion(Tab tab) {
+  void keepVersion(@Nullable Tab tab) {
     if (tab == null || tab.buffer.diskChange() == null) return;
     tab.buffer.keepOver(tab.buffer.diskChange());
     showDiskChange(tab, null);

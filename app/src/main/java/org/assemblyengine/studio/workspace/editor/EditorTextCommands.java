@@ -5,10 +5,12 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.ActionEvent;
+import java.util.Objects;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
+import org.jspecify.annotations.Nullable;
 
 /// The text commands that act on the selected tab's text or step between tabs: undo and redo of
 /// typing, the clipboard, toggling a comment and the next or previous tab. Each answers whether it
@@ -47,8 +49,8 @@ public final class EditorTextCommands {
   }
 
   /// Undoes or redoes in the text of one tab, the one in front or not.
-  public boolean step(EditorPanel.Tab tab, boolean redo) {
-    if (!canStep(tab, redo)) return false;
+  public boolean step(EditorPanel.@Nullable Tab tab, boolean redo) {
+    if (tab == null || !canStep(tab, redo)) return false;
     var area = tab.editor.area();
     if (redo) area.redoLastAction();
     else area.undoLastAction();
@@ -63,14 +65,15 @@ public final class EditorTextCommands {
     return canStep(files.current(), true);
   }
 
-  public boolean canStep(EditorPanel.Tab tab, boolean redo) {
-    return !history.replaying()
+  public boolean canStep(EditorPanel.@Nullable Tab tab, boolean redo) {
+    return tab != null
+        && !history.replaying()
         && gate.canEdit(tab)
         && ((redo ? tab.editor.area().canRedo() : tab.editor.area().canUndo()) || painting(tab));
   }
 
   /// Why `tab` takes no undo or redo now, whatever its history holds, or null when it takes them.
-  public String stepRefusal(EditorPanel.Tab tab) {
+  public @Nullable String stepRefusal(EditorPanel.Tab tab) {
     if (!history.replaying() && gate.canEdit(tab)) return null;
     if (tab.readOnlyReason() != null) return tab.readOnlyReason();
     if (comparison.comparing()) return "Leave the comparison first.";
@@ -116,14 +119,14 @@ public final class EditorTextCommands {
 
   public boolean toggleComment() {
     if (!canToggleComment()) return false;
-    var tab = files.current();
+    var tab = Objects.requireNonNull(files.current()); // canToggleComment found one.
     var action =
         tab.editor.area().getActionMap().get(RSyntaxTextAreaEditorKit.rstaToggleCommentAction);
     action.actionPerformed(new ActionEvent(tab.editor.area(), ActionEvent.ACTION_PERFORMED, ""));
     return true;
   }
 
-  private JTextComponent clipboardTarget() {
+  private @Nullable JTextComponent clipboardTarget() {
     var menu = menus.active();
     if (menu != null) return menu.editor().area();
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
@@ -134,7 +137,7 @@ public final class EditorTextCommands {
     return tab == null ? null : tab.editor.area();
   }
 
-  public String clipboardUnavailableReason(String id) {
+  public @Nullable String clipboardUnavailableReason(String id) {
     var target = clipboardTarget();
     if (target == null || !target.isEnabled()) return "Focus a text field or open a file.";
     if ((id.equals("edit.cut") || id.equals("edit.paste") || id.equals("edit.delete"))

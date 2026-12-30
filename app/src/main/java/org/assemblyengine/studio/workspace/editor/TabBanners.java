@@ -14,13 +14,14 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Only a new disk observation should take the focused answer away from the builder. A file
 /// conflict takes priority over the server status, which also appears in the status bar.
 final class TabBanners extends StudioPanel {
-  private EditorBuffer.DiskConflict displayed;
-  private JComponent banner;
-  private Prose note;
+  private EditorBuffer.@Nullable DiskConflict displayed;
+  private @Nullable JComponent banner;
+  private @Nullable Prose note;
 
   TabBanners() {
     super(new BorderLayout());
@@ -57,7 +58,10 @@ final class TabBanners extends StudioPanel {
   }
 
   void refresh(
-      EditorBuffer buffer, String file, Supplier<JComponent> server, Consumer<String> dispatch) {
+      EditorBuffer buffer,
+      String file,
+      Supplier<@Nullable JComponent> server,
+      Consumer<String> dispatch) {
     var conflict = buffer.conflict();
     if (conflict != null && conflict == displayed) return;
     displayed = conflict;

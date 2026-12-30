@@ -18,6 +18,7 @@ import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.workspace.editor.TabTitle.CloseState;
+import org.jspecify.annotations.Nullable;
 
 /// The strip of file tabs above the editor.
 ///
@@ -75,8 +76,8 @@ public final class FileTabs extends JTabbedPane {
 
   private final Owner owner;
   private Gesture gesture = new Gesture.Idle();
-  private TabTitle litClose;
-  private TabTitle hoveredTab;
+  private @Nullable TabTitle litClose;
+  private @Nullable TabTitle hoveredTab;
 
   FileTabs(Owner owner) {
     this.owner = owner;
@@ -202,7 +203,7 @@ public final class FileTabs extends JTabbedPane {
   }
 
   /// The viewport that scrolls the tabs when they overflow, or null before the first layout.
-  public JViewport tabViewport() {
+  public @Nullable JViewport tabViewport() {
     for (var child : getComponents()) if (child instanceof JViewport viewport) return viewport;
     return null;
   }
@@ -392,7 +393,7 @@ public final class FileTabs extends JTabbedPane {
   }
 
   /// Shows the close mark of the tab under the pointer, as well as the open file's.
-  private void hoverTab(TabTitle title) {
+  private void hoverTab(@Nullable TabTitle title) {
     if (hoveredTab == title) return;
     if (hoveredTab != null) hoveredTab.hovered(false);
     hoveredTab = title;

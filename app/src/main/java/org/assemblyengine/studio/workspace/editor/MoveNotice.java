@@ -13,6 +13,7 @@ import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The warning above the tabs after a block move stopped partway.
 ///
@@ -22,12 +23,12 @@ import org.assemblyengine.studio.ui.StudioPanel;
 final class MoveNotice {
   static final String DISMISS = "file.dismiss-move-notice";
 
-  private final Supplier<ActionContext> actions;
+  private final Supplier<@Nullable ActionContext> actions;
   private final JPanel slot = new StudioPanel(new BorderLayout());
-  private String message;
+  private @Nullable String message;
 
   /// @param actions gives the window's actions once they are bound, or null before
-  MoveNotice(Supplier<ActionContext> actions) {
+  MoveNotice(Supplier<@Nullable ActionContext> actions) {
     this.actions = actions;
     slot.setOpaque(false);
     FocusReturn.install(slot);
@@ -52,7 +53,7 @@ final class MoveNotice {
     show(null);
   }
 
-  private void show(String next) {
+  private void show(@Nullable String next) {
     if (Objects.equals(message, next)) return;
     message = next;
     slot.removeAll();

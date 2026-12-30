@@ -7,6 +7,7 @@ import org.assemblyengine.studio.kits.KitDocument;
 import org.assemblyengine.studio.kits.KitPainting;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /// The kit documents of the editor's tabs. A tab of a `.aekit` file gets one when a grid first
 /// shows it, and painted cells on their way into a tab's text count as its unsaved work, so what
@@ -66,7 +67,7 @@ final class TabKits {
     }
 
     @Override
-    public String locked() {
+    public @Nullable String locked() {
       if (tab.readOnlyReason() != null) return tab.readOnlyReason();
       return tab.editor.area().isEditable() ? null : "This file takes no edits now.";
     }
@@ -120,7 +121,7 @@ final class TabKits {
     }
 
     @Override
-    public String notice() {
+    public @Nullable String notice() {
       // The tab's path is relative to the site; the document's is the file on disk.
       var file = tab.buffer.document().path();
       var name = tab.editor.file().getFileName().toString();

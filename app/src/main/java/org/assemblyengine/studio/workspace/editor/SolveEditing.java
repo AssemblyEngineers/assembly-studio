@@ -8,6 +8,7 @@ import java.util.function.BiConsumer;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
+import org.jspecify.annotations.Nullable;
 
 /// The editor as accepting a solve uses it: whether it can take the solve now, the open text the
 /// solve must match, and the transaction that writes it. The editor is the one in Studio.
@@ -20,7 +21,7 @@ public interface SolveEditing {
 
   /// The service version of an open document, or null when the file is not open or the engine has
   /// no version of it.
-  Long openVersion(Path file);
+  @Nullable Long openVersion(Path file);
 
   /// An open file's text, or empty when it is not open. Unlike [#editBuffer] it needs no engine, so
   /// a document listener and the watcher can ask after one has stopped.
@@ -34,7 +35,7 @@ public interface SolveEditing {
   EditorPanel.SolveAdmission acceptSolvers(
       List<SolverOffer.Request> requests,
       SolverAcceptance.Host host,
-      BiConsumer<List<SolverOffer>, WorkspaceEditApplier.Refused> done);
+      BiConsumer<@Nullable List<SolverOffer>, WorkspaceEditApplier.@Nullable Refused> done);
 
   /// An open file's text and service version, as a solve acceptance compares them.
   Optional<EditorPanel.EditBuffer> editBuffer(Path file);

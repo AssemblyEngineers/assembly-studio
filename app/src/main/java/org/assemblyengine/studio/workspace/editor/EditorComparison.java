@@ -31,6 +31,7 @@ import org.assemblyengine.studio.workspace.editor.EditorBuffer.DiskConflict;
 import org.assemblyengine.studio.workspace.editor.EditorBuffer.ReloadGuard;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SourceRevision;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the editor's comparison card on the event thread. Review can take over from Finding or
 /// Disk. Finding and Disk can claim only the authoring card, and each close belongs to its owner.
@@ -44,7 +45,7 @@ public final class EditorComparison {
   /// What a comparison asks of the editor it covers. Calls are made on the event thread.
   interface Source {
     /// The selected editor, which a closed disk comparison returns focus to, or null.
-    AeEditor selectedEditor();
+    @Nullable AeEditor selectedEditor();
 
     /// The selected source and its revisions, to tell whether a queued reveal still belongs.
     SourceRevision sourceRevision();
@@ -56,7 +57,7 @@ public final class EditorComparison {
     boolean isCurrentDraft(ReloadGuard draft);
 
     /// The selected tab's latest observation of its file on disk, or null.
-    DiskConflict diskObservation();
+    @Nullable DiskConflict diskObservation();
 
     /// The comparison hid or showed the source caret.
     void caretVisibilityChanged();
@@ -79,7 +80,7 @@ public final class EditorComparison {
       Buttons.quiet(Icons.get("close"), "Pause comparison", Buttons.Height.COMPACT);
   private final EditorSearch search = new EditorSearch(this::text, this::closeSearch);
   private Display display = Authoring.INSTANCE;
-  private RSyntaxTextArea text;
+  private @Nullable RSyntaxTextArea text;
   private Runnable pauseReview = () -> {};
   private boolean hasConversation;
   private boolean disposed;
@@ -152,7 +153,8 @@ public final class EditorComparison {
     else leave();
   }
 
-  void reviewAvailability(String source, String conversation, boolean hasConversation) {
+  void reviewAvailability(
+      @Nullable String source, @Nullable String conversation, boolean hasConversation) {
     Buttons.block(openSource, source);
     this.hasConversation = hasConversation;
     updateControls();
@@ -160,7 +162,7 @@ public final class EditorComparison {
     if (conversation == null) chat.setToolTipText("Return to conversation");
   }
 
-  void reviewDiff(JComponent body) {
+  void reviewDiff(@Nullable JComponent body) {
     if (disposed) return;
     if (body == null) {
       if (display instanceof Review) show(Authoring.INSTANCE);
@@ -290,13 +292,14 @@ public final class EditorComparison {
   /// to this return and caret, even if another comparison opens and closes first.
   private void revealSourceAfterLayout(long visit) {
     var source = owner.sourceRevision();
-    if (source.editor() == null) return;
+    var editor = source.editor();
+    if (editor == null) return;
     SwingUtilities.invokeLater(() -> {
       if (!sourceReturnCurrent(visit, source)) return;
       var window = SwingUtilities.getWindowAncestor(cards);
       if (window != null) window.validate();
-      if (sourceReturnCurrent(visit, source)
-          && (window == null || source.editor().area().isShowing())) owner.revealCaret();
+      if (sourceReturnCurrent(visit, source) && (window == null || editor.area().isShowing()))
+        owner.revealCaret();
     });
   }
 
@@ -325,7 +328,7 @@ public final class EditorComparison {
     return KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
   }
 
-  private static boolean inside(Component focus, JComponent surface) {
+  private static boolean inside(@Nullable Component focus, @Nullable JComponent surface) {
     return focus != null && surface != null && SwingUtilities.isDescendingFrom(focus, surface);
   }
 
@@ -352,7 +355,7 @@ public final class EditorComparison {
     focus();
   }
 
-  RSyntaxTextArea text() {
+  @Nullable RSyntaxTextArea text() {
     return text;
   }
 
@@ -362,7 +365,7 @@ public final class EditorComparison {
     return diff == null ? OptionalInt.empty() : diff.afterLine(path);
   }
 
-  private static RSyntaxTextArea textIn(Component part) {
+  private static @Nullable RSyntaxTextArea textIn(@Nullable Component part) {
     if (part instanceof RSyntaxTextArea area) return area;
     if (part instanceof Container container)
       for (var child : container.getComponents()) {
@@ -377,8 +380,8 @@ public final class EditorComparison {
     search.disposeSearch();
   }
 
-  record DiskSnapshot(ReloadGuard draft, DiskConflict observation, String text) {
-    DiskSnapshot atObservation(DiskConflict latest) {
+  record DiskSnapshot(ReloadGuard draft, @Nullable DiskConflict observation, String text) {
+    @Nullable DiskSnapshot atObservation(@Nullable DiskConflict latest) {
       if (latest == observation) return this;
       // Save can see the new bytes before the watcher. Once matched, even another observation
       // with identical text belongs to a different disk change.
@@ -390,14 +393,14 @@ public final class EditorComparison {
   }
 
   private sealed interface Display permits Authoring, Review, Finding, Disk {
-    JComponent body();
+    @Nullable JComponent body();
   }
 
   private enum Authoring implements Display {
     INSTANCE;
 
     @Override
-    public JComponent body() {
+    public @Nullable JComponent body() {
       return null;
     }
   }

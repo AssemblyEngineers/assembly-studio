@@ -303,8 +303,8 @@ public final class AeEditor {
       Object step,
       String name,
       Consumer<Boolean> replay,
-      DraftMark draft,
-      AcceptanceMark admission) {
+      @Nullable DraftMark draft,
+      @Nullable AcceptanceMark admission) {
     return area.linkedUndo().publishAcceptance(step, name, replay, draft, admission);
   }
 
@@ -342,7 +342,7 @@ public final class AeEditor {
     Objects.requireNonNull(documentation).askDetails(offset, request);
   }
 
-  public void showDocumentation(Object reply, Point point) {
+  public void showDocumentation(@Nullable Object reply, Point point) {
     completion().hideChildWindows();
     Objects.requireNonNull(documentation).showDetails(reply, point);
   }

@@ -10,15 +10,16 @@ import javax.swing.event.DocumentListener;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.Document;
 import javax.swing.text.JTextComponent;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps the picked declaration and its body in view across viewport layout. Scrolling away, moving
 /// the caret or editing releases the reveal, so reflow leaves the builder's view alone.
 public final class ElementSourceView implements DocumentListener {
   private final JTextComponent area;
   private final JViewport viewport;
-  private Dimension extent;
-  private Dimension viewSize;
-  private Rectangle declaration;
+  private Dimension extent = new Dimension();
+  private Dimension viewSize = new Dimension();
+  private @Nullable Rectangle declaration;
   private int shownBottom;
   private int lastLine;
   private boolean includeBody;

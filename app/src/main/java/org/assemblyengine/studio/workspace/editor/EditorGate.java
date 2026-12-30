@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.editor;
 
 import java.util.Objects;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /// Whether one editor is busy, waits to close or has closed, and the signal that something a
 /// command's availability depends on changed. Every extracted part of the editor reads this state
@@ -88,7 +89,7 @@ final class EditorGate {
 
   /// Whether the builder could type in `tab` now: the editor is open and idle, no comparison covers
   /// the source, and nothing made the tab read-only.
-  boolean canEdit(Tab tab) {
+  boolean canEdit(@Nullable Tab tab) {
     return !closed
         && !comparison.comparing()
         && !busy()

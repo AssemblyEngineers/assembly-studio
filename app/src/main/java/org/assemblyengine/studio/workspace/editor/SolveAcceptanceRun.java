@@ -19,6 +19,7 @@ import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.workspace.editor.EditorFileOperations.DiskRead;
 import org.assemblyengine.studio.workspace.editor.EditorFileOperations.OpenDocument;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /// One admitted solve, or every proposal of a review set together, accepted as one transaction.
 ///
@@ -65,7 +66,7 @@ final class SolveAcceptanceRun {
   void start(
       List<SolverOffer.Request> requests,
       SolverAcceptance.Host host,
-      BiConsumer<List<SolverOffer>, WorkspaceEditApplier.Refused> done) {
+      BiConsumer<@Nullable List<SolverOffer>, WorkspaceEditApplier.@Nullable Refused> done) {
     var open = new HashMap<Path, OpenDocument>();
     for (var tab : tabs.files().all()) open.put(tab.editor.file(), OpenDocument.capture(tab));
     queue.submit(deliver -> {
@@ -129,30 +130,33 @@ final class SolveAcceptanceRun {
     return "Studio couldn’t accept these solves" + whose + ".";
   }
 
-  private static boolean saysUnchanged(String reason) {
+  private static boolean saysUnchanged(@Nullable String reason) {
     return reason != null
         && (reason.contains("No files changed.") || reason.contains("Studio changed no files."));
   }
 
   private void publish(
-      List<SolverOffer> offers,
+      @Nullable List<SolverOffer> offers,
       List<DiskRead> written,
-      WorkspaceEditApplier.Refused failed,
-      BiConsumer<List<SolverOffer>, WorkspaceEditApplier.Refused> done) {
+      WorkspaceEditApplier.@Nullable Refused failed,
+      BiConsumer<@Nullable List<SolverOffer>, WorkspaceEditApplier.@Nullable Refused> done) {
     // Keep close and quit blocked through publication of the committed decision.
     try {
-      if (failed == null) disk.recheck(destinations(offers));
+      // An acceptance with no problem has its offers.
+      if (failed == null) disk.recheck(destinations(Objects.requireNonNull(offers)));
       else disk.recheck();
       var texts = new HashMap<Path, String>();
       for (var read : written) {
-        texts.put(read.target().tab().editor.file(), read.staged().text());
+        // readBack keeps only the reads that got their file.
+        var staged = Objects.requireNonNull(read.staged());
+        texts.put(read.target().tab().editor.file(), staged.text());
         take(read);
       }
       tabs.history().recordingWritten(texts, () -> done.accept(offers, failed));
     } finally {
       release.run();
     }
-    if (failed == null) announce(offers);
+    if (failed == null) announce(Objects.requireNonNull(offers));
   }
 
   /// Puts what was written in a tab as a replay does, so that the shared step is the last thing its
@@ -163,7 +167,7 @@ final class SolveAcceptanceRun {
     if (!tabs.files().all().contains(tab)
         || tab.buffer.document() != read.target().document()
         || OpenFiles.dirty(tab)) return;
-    tab.buffer.publishReload(read.staged());
+    tab.buffer.publishReload(Objects.requireNonNull(read.staged()));
     tabs.show().accept(tab);
   }
 

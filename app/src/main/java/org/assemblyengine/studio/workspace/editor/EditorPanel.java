@@ -104,6 +104,7 @@ import org.assemblyengine.studio.workspace.editor.EditorOpen.Visit;
 import org.assemblyengine.studio.workspace.site.ElementLocation;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.jspecify.annotations.Nullable;
 
 /// The editor area: one tab per open design file.
 ///
@@ -127,7 +128,7 @@ public final class EditorPanel extends ToolWindow
   /// The open files in strip order, a read-only view of [#openFiles].
   private final List<Tab> openTabs;
 
-  private String selectedElement;
+  private @Nullable String selectedElement;
 
   private final CardLayout contentCards = new CardLayout();
   private final JPanel content = new StudioPanel(contentCards);
@@ -140,21 +141,21 @@ public final class EditorPanel extends ToolWindow
   private final TabBuffers buffers;
   private final EditorTextCommands textCommands;
   private final TabKits kits;
-  private final AtomicReference<Runnable> nextReviewAdmission = new AtomicReference<>();
+  private final AtomicReference<@Nullable Runnable> nextReviewAdmission = new AtomicReference<>();
   private final DiskActivity disk;
   private final EditorElementRename elementRename;
   private boolean softWrap;
   private final EditorNavigation navigation = new EditorNavigation();
   private final EditorGate gate;
   private Runnable placeChanged = () -> {};
-  private Restoration tabRestoration;
-  private ActionContext actionContext;
+  private @Nullable Restoration tabRestoration;
+  private @Nullable ActionContext actionContext;
   private final SourceMenu.MenuSource menuSource = new SourceMenu.MenuSource();
-  private Tab selectedTab;
+  private @Nullable Tab selectedTab;
   private final EditorOpenDelivery openDelivery;
   private Consumer<Runnable> diagnosticDelivery;
   private Consumer<Runnable> solveAcceptanceDelivery = SwingUtilities::invokeLater;
-  private Window focusWindow;
+  private @Nullable Window focusWindow;
   private final WindowFocusListener followDiskOnFocus =
       new WindowAdapter() {
         @Override
@@ -171,7 +172,7 @@ public final class EditorPanel extends ToolWindow
 
   private final Consumer<String> caretStatus;
   private final CaretReport caret;
-  private final Function<Path, JComponent> bannerFor;
+  private final Function<Path, @Nullable JComponent> bannerFor;
 
   private final WorkspaceEditing workspaceEditing;
 
@@ -192,7 +193,10 @@ public final class EditorPanel extends ToolWindow
   }
 
   private void confirmUndo(
-      String name, List<Path> files, DesignHistory.CheckDiscard check, Consumer<String> decision) {
+      String name,
+      List<Path> files,
+      DesignHistory.@Nullable CheckDiscard check,
+      Consumer<@Nullable String> decision) {
     confirmations.undo(name, files, check, decision);
   }
 
@@ -200,7 +204,7 @@ public final class EditorPanel extends ToolWindow
       String name,
       DesignHistory.Discard discard,
       DesignHistory.CheckDiscard check,
-      Consumer<String> decision) {
+      Consumer<@Nullable String> decision) {
     confirmations.discard(name, discard, check, decision);
   }
 
@@ -212,7 +216,7 @@ public final class EditorPanel extends ToolWindow
   /// The selected source as the comparison covering it sees it.
   private final class ComparisonSource implements EditorComparison.Source {
     @Override
-    public AeEditor selectedEditor() {
+    public @Nullable AeEditor selectedEditor() {
       return EditorPanel.this.selectedEditor();
     }
 
@@ -232,7 +236,7 @@ public final class EditorPanel extends ToolWindow
     }
 
     @Override
-    public EditorBuffer.DiskConflict diskObservation() {
+    public EditorBuffer.@Nullable DiskConflict diskObservation() {
       return EditorPanel.this.diskObservation();
     }
 
@@ -247,7 +251,7 @@ public final class EditorPanel extends ToolWindow
     }
   }
 
-  public void reviewDiff(JComponent next) {
+  public void reviewDiff(@Nullable JComponent next) {
     comparison.reviewDiff(next);
   }
 
@@ -263,7 +267,8 @@ public final class EditorPanel extends ToolWindow
     comparison.bindReviewActions(actions, openSource, pause);
   }
 
-  public void comparisonAvailability(String source, String chat, boolean hasConversation) {
+  public void comparisonAvailability(
+      @Nullable String source, @Nullable String chat, boolean hasConversation) {
     comparison.reviewAvailability(source, chat, hasConversation);
   }
 
@@ -297,14 +302,14 @@ public final class EditorPanel extends ToolWindow
   /// @param caretStatus receives editor outcomes and positions until a position sink is set
   /// @param bannerFor gives the banner a file's tab shows for the server's state, or null for none
   public EditorPanel(
-      DemoSite site, Consumer<String> caretStatus, Function<Path, JComponent> bannerFor) {
+      DemoSite site, Consumer<String> caretStatus, Function<Path, @Nullable JComponent> bannerFor) {
     this(site, caretStatus, bannerFor, new SessionOperations());
   }
 
   public EditorPanel(
       DemoSite site,
       Consumer<String> caretStatus,
-      Function<Path, JComponent> bannerFor,
+      Function<Path, @Nullable JComponent> bannerFor,
       SessionOperations operations) {
     this(site, caretStatus, bannerFor, operations, site.lsp());
   }
@@ -312,7 +317,7 @@ public final class EditorPanel extends ToolWindow
   public EditorPanel(
       DemoSite site,
       Consumer<String> caretStatus,
-      Function<Path, JComponent> bannerFor,
+      Function<Path, @Nullable JComponent> bannerFor,
       SessionOperations operations,
       LanguageServer languageServer) {
     this(site, caretStatus, bannerFor, operations, languageServer, new EditorOpenDelivery());
@@ -321,7 +326,7 @@ public final class EditorPanel extends ToolWindow
   EditorPanel(
       DemoSite site,
       Consumer<String> caretStatus,
-      Function<Path, JComponent> bannerFor,
+      Function<Path, @Nullable JComponent> bannerFor,
       SessionOperations operations,
       LanguageServer languageServer,
       EditorOpenDelivery openDelivery) {
@@ -421,7 +426,7 @@ public final class EditorPanel extends ToolWindow
     authoring.add(search, BorderLayout.NORTH);
     openDesign.setName("editorOpenDesign");
     openDesign.setEnabled(false);
-    openDesign.addActionListener(event -> MenuBars.dispatch(actionContext, "go.file"));
+    openDesign.addActionListener(event -> MenuBars.dispatch(boundActions(), "go.file"));
     var empty =
         new EmptyState(
             "design-file",
@@ -549,22 +554,25 @@ public final class EditorPanel extends ToolWindow
 
   /// What a save of one file did: its result, its error or conflict, and how far it went.
   public record SaveOutcome(
-      Path path,
-      StudioDocument.SaveResult result,
-      IOException error,
-      String snapshot,
+      @Nullable Path path,
+      StudioDocument.@Nullable SaveResult result,
+      @Nullable IOException error,
+      @Nullable String snapshot,
       SaveCompletion completion,
-      StudioDocument.SaveConflict conflict) {
+      StudioDocument.@Nullable SaveConflict conflict) {
     SaveOutcome(
-        Path path,
-        StudioDocument.SaveResult result,
-        IOException error,
-        String snapshot,
+        @Nullable Path path,
+        StudioDocument.@Nullable SaveResult result,
+        @Nullable IOException error,
+        @Nullable String snapshot,
         SaveCompletion completion) {
       this(path, result, error, snapshot, completion, null);
     }
 
-    SaveOutcome(Path path, StudioDocument.SaveResult result, IOException error) {
+    SaveOutcome(
+        @Nullable Path path,
+        StudioDocument.@Nullable SaveResult result,
+        @Nullable IOException error) {
       this(path, result, error, null, SaveCompletion.COMPLETE);
     }
   }
@@ -656,7 +664,8 @@ public final class EditorPanel extends ToolWindow
 
   /// Whether files are still being opened by [#restore].
   public boolean restoring() {
-    return restoring(tabRestoration) && !tabRestoration.failed();
+    var restoration = tabRestoration;
+    return restoration != null && restoring(restoration) && !restoration.failed();
   }
 
   /// Whether a file is being read for a tab that is not open yet.
@@ -682,7 +691,7 @@ public final class EditorPanel extends ToolWindow
     restoreNext(tabRestoration);
   }
 
-  private boolean restoring(Restoration restoration) {
+  private boolean restoring(@Nullable Restoration restoration) {
     return restoration != null
         && tabRestoration == restoration
         && !gate.closing()
@@ -725,7 +734,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// Why Show source change cannot run, or null when a change is outside the editor view.
-  public String sourceChangeUnavailableReason() {
+  public @Nullable String sourceChangeUnavailableReason() {
     var tab = current();
     return tab == null
         ? "No source change is outside the editor view."
@@ -741,6 +750,11 @@ public final class EditorPanel extends ToolWindow
     actionContext = context;
     openDesign.setEnabled(true);
     openTabs.forEach(tab -> installActionBindings(tab.editor));
+  }
+
+  // WorkspaceView binds the actions while it is built, before anything here can be clicked.
+  private ActionContext boundActions() {
+    return Objects.requireNonNull(actionContext, "WorkspaceView has not set the window actions");
   }
 
   private void installActionBindings(AeEditor editor) {
@@ -770,7 +784,7 @@ public final class EditorPanel extends ToolWindow
     if (onElement && area.getSelectionStart() == area.getSelectionEnd())
       area.setCaretPosition(offset);
     var fixable = fixableFindingAt(editor, SourceMenu.line(editor, offset));
-    Supplier<String> stale =
+    Supplier<@Nullable String> stale =
         () -> {
           var now = current();
           return gate.closed()
@@ -785,14 +799,14 @@ public final class EditorPanel extends ToolWindow
         offset,
         query,
         onElement,
-        () -> actionContext,
+        this::boundActions,
         menuSource,
         stale,
         fixable == null ? null : () -> applyFindingFix(fixable));
   }
 
   /// The finding on `line` of `editor` that the engine offers a fix for, or null.
-  private LanguageServer.Diagnostic fixableFindingAt(AeEditor editor, int line) {
+  private LanguageServer.@Nullable Diagnostic fixableFindingAt(AeEditor editor, int line) {
     if (!editor.isDesignFile() || site.isDemo()) return null;
     var file = editor.file().toString();
     var text = editor.area().getText();
@@ -807,10 +821,12 @@ public final class EditorPanel extends ToolWindow
   private BiConsumer<AeEditor, LanguageServer.Completions> completionDisplay =
       AeEditor::showCompletions;
 
-  private BiFunction<String, List<LanguageLocation>, LanguageLocation> chooseLanguageLocation =
-      (title, choices) -> LanguageLocationPicker.choose(this, title, choices);
+  private BiFunction<String, List<LanguageLocation>, @Nullable LanguageLocation>
+      chooseLanguageLocation =
+          (title, choices) -> LanguageLocationPicker.choose(this, title, choices);
 
-  void languageLocationChoiceForTest(Function<List<LanguageLocation>, LanguageLocation> choice) {
+  void languageLocationChoiceForTest(
+      Function<List<LanguageLocation>, @Nullable LanguageLocation> choice) {
     chooseLanguageLocation = (title, choices) -> choice.apply(choices);
   }
 
@@ -820,7 +836,7 @@ public final class EditorPanel extends ToolWindow
 
   private final class LanguageView implements EditorLanguageActions.View {
     @Override
-    public EditorLanguageActions.Source source() {
+    public EditorLanguageActions.@Nullable Source source() {
       var tab = current();
       if (gate.closing() || tab == null || !tab.editor.isDesignFile()) return null;
       return new EditorLanguageActions.Source(
@@ -837,7 +853,7 @@ public final class EditorPanel extends ToolWindow
     }
 
     @Override
-    public LanguageLocation chooseLocation(String title, List<LanguageLocation> choices) {
+    public @Nullable LanguageLocation chooseLocation(String title, List<LanguageLocation> choices) {
       return chooseLanguageLocation.apply(title, choices);
     }
 
@@ -869,7 +885,7 @@ public final class EditorPanel extends ToolWindow
     language.complete();
   }
 
-  private EditorLanguageActions.Menu clickedLanguageMenu() {
+  private EditorLanguageActions.@Nullable Menu clickedLanguageMenu() {
     var menu = menuSource.active();
     return menu == null ? null : menu.query();
   }
@@ -914,7 +930,8 @@ public final class EditorPanel extends ToolWindow
     if (snapshot == null
         || !canEdit(current())
         || !lsp.diagnostics().contains(diagnostic)
-        || !Objects.equals(file, currentFile())
+        || file == null
+        || !file.equals(currentFile())
         || diagnostic.fixTitle().isBlank()) return;
     var stamp = FindingFix.Check.capture(lsp);
     var target =
@@ -979,7 +996,7 @@ public final class EditorPanel extends ToolWindow
   /// Identity of the selected source and its revisions. An intent can advance navigation before it
   /// reaches a destination, even while the selected tab, text and caret are still the same.
   public record SourceRevision(
-      AeEditor editor, long navigation, long selection, long edit, long caret) {
+      @Nullable AeEditor editor, long navigation, long selection, long edit, long caret) {
     /// Some callers have already checked ownership of an intent and only need its visible origin.
     public boolean samePlace(SourceRevision other) {
       return editor == other.editor
@@ -1004,8 +1021,8 @@ public final class EditorPanel extends ToolWindow
   public record FindingFixTarget(
       Path file,
       String text,
-      FindingFix.SavedText disk,
-      Integer version,
+      FindingFix.@Nullable SavedText disk,
+      @Nullable Integer version,
       SourceRevision selection) {}
 
   /// Only the verified tab is available to the applier during the first write. Returning a buffer
@@ -1016,7 +1033,8 @@ public final class EditorPanel extends ToolWindow
       BooleanSupplier active,
       Consumer<WorkspaceEditApplier.Outcome> done) {
     var tab = openTab(target.file());
-    if (!canEdit(tab) || target.version() == null || !active.getAsBoolean()) {
+    var version = target.version();
+    if (tab == null || !canEdit(tab) || version == null || !active.getAsBoolean()) {
       done.accept(
           new WorkspaceEditApplier.Refused(
               target.file().toString().replace('\\', '/')
@@ -1029,13 +1047,13 @@ public final class EditorPanel extends ToolWindow
                 && active.getAsBoolean()
                 && target.selection().equals(sourceRevision())
                 && tab.editor.area().getText().equals(target.text())
-                && target.version().equals(lsp.fileVersions().get(SitePath.slashed(target.file())));
+                && version.equals(lsp.fileVersions().get(SitePath.slashed(target.file())));
     var buffer = buffers.findingFix(tab, verified, target.disk());
     // A finding fix can empty an open buffer. The settings cleanup used by drawings may delete
     // a file, so this transaction has no settings files eligible for cleanup.
     var applier = new WorkspaceEditApplier(site.root(), buffer::find);
     applyNamedEdit(
-        fix.workspaceEdit(target.version()),
+        fix.workspaceEdit(version),
         fix.title(),
         outcome -> {
           buffer.finished();
@@ -1045,7 +1063,7 @@ public final class EditorPanel extends ToolWindow
         applier);
   }
 
-  public AeEditor selectedEditor() {
+  public @Nullable AeEditor selectedEditor() {
     var tab = current();
     return tab == null ? null : tab.editor;
   }
@@ -1069,7 +1087,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   @Override
-  public DrawingEdit joinDrawing() {
+  public @Nullable DrawingEdit joinDrawing() {
     var joined = workspaceEditing.join();
     return joined == null ? null : new DrawingEdit(joined);
   }
@@ -1176,7 +1194,7 @@ public final class EditorPanel extends ToolWindow
       Collection<Path> files,
       DesignHistory.Replay replay,
       Runnable discarded,
-      DesignHistory.CheckDiscard checkDiscard) {
+      DesignHistory.@Nullable CheckDiscard checkDiscard) {
     var step = new DesignHistory.Step(title, files, replay, discarded, false, checkDiscard);
     designHistory.remember(step);
     return step;
@@ -1193,11 +1211,12 @@ public final class EditorPanel extends ToolWindow
     designHistory.rememberAcceptance(step, draft, admission);
   }
 
-  public String historyReason(DesignHistory.Step step, boolean redo) {
+  public @Nullable String historyReason(DesignHistory.Step step, boolean redo) {
     return designHistory.blocked(step, redo);
   }
 
-  public CompletableFuture<Optional<String>> replayHistory(DesignHistory.Step step, boolean redo) {
+  public CompletableFuture<Optional<String>> replayHistory(
+      DesignHistory.@Nullable Step step, boolean redo) {
     return designHistory.replay(step, redo);
   }
 
@@ -1209,12 +1228,12 @@ public final class EditorPanel extends ToolWindow
     return openFiles.historyBoundaries();
   }
 
-  private AeEditor openEditor(Path path) {
+  private @Nullable AeEditor openEditor(Path path) {
     int index = indexOf(path);
     return index < 0 ? null : openTabs.get(index).editor;
   }
 
-  private String historySavedText(Path path) {
+  private @Nullable String historySavedText(Path path) {
     int index = indexOf(path);
     return index < 0 ? null : openTabs.get(index).buffer.savedText();
   }
@@ -1245,11 +1264,11 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// As above, for one tab.
-  public boolean whenPainted(Tab tab, Runnable then, Consumer<String> refused) {
+  public boolean whenPainted(@Nullable Tab tab, Runnable then, Consumer<String> refused) {
     return tab != null && TabKits.whenPainted(List.of(tab), then, refused);
   }
 
-  private String historyBusyReason() {
+  private @Nullable String historyBusyReason() {
     if (openTabs.stream().anyMatch(tab -> tab.kit != null && tab.kit.pending()))
       return "Wait for the painted cells to reach the text.";
     return isBusy()
@@ -1267,7 +1286,7 @@ public final class EditorPanel extends ToolWindow
     else caretStatus.accept(text);
   }
 
-  public String designHistoryReason(boolean redo) {
+  public @Nullable String designHistoryReason(boolean redo) {
     return designHistory.blocked(designHistory.latest(redo), redo);
   }
 
@@ -1295,7 +1314,7 @@ public final class EditorPanel extends ToolWindow
 
   /// What the status line says after the latest design step is undone or redone, or null when the
   /// step's name says it.
-  public String historyOutcome(boolean redo) {
+  public @Nullable String historyOutcome(boolean redo) {
     var step = designHistory.latest(redo);
     return step == null ? null : step.outcome(redo);
   }
@@ -1315,9 +1334,11 @@ public final class EditorPanel extends ToolWindow
     if (site.isDemo() || file.startsWith(Path.of(".ae", "libraries"))) return false;
     var buffer = buffers.open(file).orElse(null);
     if (buffer == null) return false;
+    var text = buffer.text();
     var version = buffer.version();
-    if (version.isEmpty()
-        || !finding.currentChoice(buffer.text(), member, version.getAsLong())
+    if (text == null
+        || version.isEmpty()
+        || !finding.currentChoice(text, member, version.getAsLong())
         || !lsp.diagnostics().contains(finding)) return false;
     var range =
         new WorkspaceEdit.Range(
@@ -1337,8 +1358,11 @@ public final class EditorPanel extends ToolWindow
   /// The prompt describes the dirty files in this exact set of tab revisions. If a tab opens,
   /// closes, or changes before application, the prompt can no longer authorize the move.
   public record MoveOffer(
-      BlockMove.Finding finding, Path existing, TabRevisions revisions, List<Path> unsaved) {
-    public String unsavedNote() {
+      BlockMove.Finding finding,
+      @Nullable Path existing,
+      TabRevisions revisions,
+      List<Path> unsaved) {
+    public @Nullable String unsavedNote() {
       if (unsaved.isEmpty()) return null;
       return String.join(" and ", unsaved.stream().map(SitePath::slashed).toList())
           + (unsaved.size() == 1 ? " has" : " have")
@@ -1347,17 +1371,17 @@ public final class EditorPanel extends ToolWindow
   }
 
   @Override
-  public MoveOffer offerMove(BlockMove.Finding finding, Path existing) {
+  public MoveOffer offerMove(BlockMove.Finding finding, @Nullable Path existing) {
     var tabs = moveTabs(finding.file(), existing);
     return new MoveOffer(
         finding, existing, TabRevisions.capture(tabs), unsavedMoveFiles(finding.file(), existing));
   }
 
-  List<Path> unsavedMoveFiles(Path from, Path to) {
+  List<Path> unsavedMoveFiles(Path from, @Nullable Path to) {
     return openFiles.unsavedMoveFiles(from, to);
   }
 
-  List<Tab> moveTabs(Path from, Path to) {
+  List<Tab> moveTabs(Path from, @Nullable Path to) {
     return openFiles.moveTabs(from, to);
   }
 
@@ -1365,7 +1389,7 @@ public final class EditorPanel extends ToolWindow
   public void moveBlock(
       MoveOffer offer,
       BlockMove.Destination destination,
-      Supplier<String> unavailable,
+      Supplier<@Nullable String> unavailable,
       Consumer<BlockMove.Outcome> done) {
     var owners =
         new BlockMoveTransaction.Owners(
@@ -1420,7 +1444,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// An open document's captured text and service version, read without touching the disk.
-  public record EditBuffer(String text, Long version) {}
+  public record EditBuffer(String text, @Nullable Long version) {}
 
   /// Captures the authoritative open text on the event thread for a module's proposed edit.
   @Override
@@ -1436,7 +1460,7 @@ public final class EditorPanel extends ToolWindow
   /// The service version of an open document, as [#editBuffer] gives it, or null when the file is
   /// not open or the engine has no version of it.
   @Override
-  public Long openVersion(Path file) {
+  public @Nullable Long openVersion(Path file) {
     return buffers.openVersion(file);
   }
 
@@ -1458,7 +1482,7 @@ public final class EditorPanel extends ToolWindow
     elementRename.onRename(listener);
   }
 
-  public String elementRenameUnavailableReason() {
+  public @Nullable String elementRenameUnavailableReason() {
     return elementRename.unavailableReason();
   }
 
@@ -1466,7 +1490,7 @@ public final class EditorPanel extends ToolWindow
       LanguageServer.Element element,
       String name,
       BiConsumer<String, Path> select,
-      Consumer<WorkspaceEditApplier.Refused> done) {
+      Consumer<WorkspaceEditApplier.@Nullable Refused> done) {
     elementRename.start(element, null, null, name, select, done);
   }
 
@@ -1475,7 +1499,7 @@ public final class EditorPanel extends ToolWindow
       EditorElementRename.Source source,
       String name,
       BiConsumer<String, Path> select,
-      Consumer<WorkspaceEditApplier.Refused> done) {
+      Consumer<WorkspaceEditApplier.@Nullable Refused> done) {
     elementRename.start(declaration.element(), declaration.key(), source, name, select, done);
   }
 
@@ -1511,7 +1535,7 @@ public final class EditorPanel extends ToolWindow
         String title,
         Collection<Path> files,
         DesignHistory.Replay replay,
-        DesignHistory.CheckDiscard checkDiscard) {
+        DesignHistory.@Nullable CheckDiscard checkDiscard) {
       rememberHistory(title, files, replay, () -> {}, checkDiscard);
     }
 
@@ -1640,8 +1664,8 @@ public final class EditorPanel extends ToolWindow
       Proposal proposal,
       Proposal.Acceptance decision,
       boolean redo,
-      CheckpointStore.Discard discard,
-      Consumer<String> done) {
+      CheckpointStore.@Nullable Discard discard,
+      Consumer<@Nullable String> done) {
     new CheckpointReplayRun(
             designHistory,
             openFiles,
@@ -1693,7 +1717,7 @@ public final class EditorPanel extends ToolWindow
     return current() != null && dirty(current());
   }
 
-  public String currentText() {
+  public @Nullable String currentText() {
     return current() == null ? null : current().editor.area().getText();
   }
 
@@ -1713,13 +1737,13 @@ public final class EditorPanel extends ToolWindow
     BUSY(SOLVE_ADMISSION_WAIT),
     CLOSED("The workspace is closed.");
 
-    private final String reason;
+    private final @Nullable String reason;
 
-    SolveAdmission(String reason) {
+    SolveAdmission(@Nullable String reason) {
       this.reason = reason;
     }
 
-    public String reason() {
+    public @Nullable String reason() {
       return reason;
     }
   }
@@ -1741,7 +1765,7 @@ public final class EditorPanel extends ToolWindow
   public SolveAdmission acceptSolvers(
       List<SolverOffer.Request> requests,
       SolverAcceptance.Host host,
-      BiConsumer<List<SolverOffer>, WorkspaceEditApplier.Refused> done) {
+      BiConsumer<@Nullable List<SolverOffer>, WorkspaceEditApplier.@Nullable Refused> done) {
     var admission = solveAdmission();
     if (admission != SolveAdmission.READY) return admission;
     gate.setBusy(true);
@@ -1862,12 +1886,12 @@ public final class EditorPanel extends ToolWindow
     return diskObservation() != null;
   }
 
-  public EditorBuffer.DiskConflict diskObservation() {
+  public EditorBuffer.@Nullable DiskConflict diskObservation() {
     var tab = current();
     return tab == null ? null : tab.buffer.conflict();
   }
 
-  public String diskComparisonReason() {
+  public @Nullable String diskComparisonReason() {
     var busy = busyReason();
     if (busy != null) return busy;
     if (current() == null) return "Open a saved text file first.";
@@ -1877,8 +1901,9 @@ public final class EditorPanel extends ToolWindow
 
   public void compareObservedDisk() {
     if (diskComparisonReason() != null) return;
-    var tab = current();
-    var observation = tab.buffer.conflict();
+    // No reason to refuse means that a file is open and has a disk change.
+    var tab = Objects.requireNonNull(current());
+    var observation = Objects.requireNonNull(tab.buffer.conflict());
     showDiskComparison(
         new EditorComparison.DiskSnapshot(
             tab.buffer.guardReload(selectionGeneration()), observation, observation.text()));
@@ -1906,8 +1931,9 @@ public final class EditorPanel extends ToolWindow
           } else if (read.changedOnDisk()) {
             comparisonDiskChanged();
           } else {
-            var captured =
-                new EditorComparison.DiskSnapshot(draft, observation, read.staged().text());
+            // A read that neither failed nor changed holds the file.
+            var staged = Objects.requireNonNull(read.staged());
+            var captured = new EditorComparison.DiskSnapshot(draft, observation, staged.text());
             var matching = captured.atObservation(diskObservation());
             if (matching == null) comparisonDiskChanged();
             else showDiskComparison(matching);
@@ -1927,7 +1953,9 @@ public final class EditorPanel extends ToolWindow
   }
 
   private void showDiskComparison(EditorComparison.DiskSnapshot opened) {
-    comparison.showDisk(fileName(currentFile()), currentText(), opened);
+    // Both callers have a draft of the selected tab, or they would not compare it.
+    var tab = Objects.requireNonNull(current());
+    comparison.showDisk(fileName(tab.editor.file()), tab.editor.area().getText(), opened);
   }
 
   /// Keeps the selected tab's edits over the file's new text. Saving still asks before replacing
@@ -2009,12 +2037,12 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// The tab of a file of the site, or null.
-  public Tab tabOfFile(Path file) {
+  public @Nullable Tab tabOfFile(Path file) {
     return openTab(file);
   }
 
   /// The tab that holds the document at this canonical path, whatever name opened it, or null.
-  public Tab tabOfDocument(Path document) {
+  public @Nullable Tab tabOfDocument(Path document) {
     for (var tab : openTabs) if (tab.buffer.document().path().equals(document)) return tab;
     return null;
   }
@@ -2161,13 +2189,13 @@ public final class EditorPanel extends ToolWindow
         site.root(), pending.file(), delivery, result -> deliverLocation(attempt, pending, result));
   }
 
-  Tab openTab(Path file) {
+  @Nullable Tab openTab(Path file) {
     return openFiles.tab(file);
   }
 
   /// Validate before pausing a comparison. Its pause can dispatch another source action, so recheck
   /// ownership and range before moving the caret or mounting a tab.
-  private Location prepareLocation(OpenAttempt attempt, Supplier<String> text) {
+  private @Nullable Location prepareLocation(OpenAttempt attempt, Supplier<String> text) {
     var destination = checkLocation(attempt, text);
     if (destination == null) return null;
     if (comparing() && attempt.intent().takesFocus()) {
@@ -2184,7 +2212,7 @@ public final class EditorPanel extends ToolWindow
     return destination;
   }
 
-  private Location checkLocation(OpenAttempt attempt, Supplier<String> text) {
+  private @Nullable Location checkLocation(OpenAttempt attempt, Supplier<String> text) {
     var request = attempt.request();
     if (!owns(attempt) || !request.originMatches()) {
       refuseOpen(request, Outcome.SUPERSEDED);
@@ -2250,8 +2278,10 @@ public final class EditorPanel extends ToolWindow
     if (existing != null) openExistingLocation(attempt, existing);
     else if (read.error() != null) failedOpen(attempt, read.error());
     else {
-      var location = prepareLocation(attempt, read.document()::text);
-      if (location != null) mountLocation(attempt, read.document(), location);
+      // A read that did not fail has a document.
+      var document = Objects.requireNonNull(read.document());
+      var location = prepareLocation(attempt, document::text);
+      if (location != null) mountLocation(attempt, document, location);
       else if (!gate.closing() && request instanceof Visit) backgroundOpen(attempt, read);
     }
   }
@@ -2265,10 +2295,11 @@ public final class EditorPanel extends ToolWindow
     var file = request.destination().file();
     var tab = openOrRecoverTab(file, read.document());
     if (tab != null) request.finish(Outcome.OPENED);
-    else mountInBackground(request, createLocationTab(file, read.document()));
+    else
+      mountInBackground(request, createLocationTab(file, Objects.requireNonNull(read.document())));
   }
 
-  private Tab openOrRecoverTab(Path file, StudioDocument disk) {
+  private @Nullable Tab openOrRecoverTab(Path file, @Nullable StudioDocument disk) {
     var existing = openTab(file);
     if (existing != null || disk == null) return existing;
     designHistory.resolveParkedEditorForOpen(file);
@@ -2465,7 +2496,7 @@ public final class EditorPanel extends ToolWindow
   private void offerGrid(Tab tab) {
     var grid = Buttons.quiet("Show grid", Buttons.Height.COMPACT);
     grid.setName("kitShowGrid");
-    grid.addActionListener(event -> MenuBars.dispatch(actionContext, "kit.switch-view"));
+    grid.addActionListener(event -> MenuBars.dispatch(boundActions(), "kit.switch-view"));
     tab.crumbRow.add(grid, BorderLayout.EAST);
   }
 
@@ -2480,8 +2511,8 @@ public final class EditorPanel extends ToolWindow
                 ? new AeEditor(file, loaded.text(), lsp)
                 : AeEditor.plainText(file, loaded.text()),
             loaded,
-            () -> MenuBars.dispatch(actionContext, "go.source-change"),
-            () -> MenuBars.dispatch(actionContext, "view.soft-wrap-source"));
+            () -> MenuBars.dispatch(boundActions(), "go.source-change"),
+            () -> MenuBars.dispatch(boundActions(), "view.soft-wrap-source"));
     if (!taken) tab.editor.served(false);
     var locked = loaded.readOnlyReason();
     if (locked != null) tab.lockReadOnly(locked);
@@ -2607,18 +2638,18 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// Why the active file cannot move in `direction`, or null when it can.
-  public String moveTabReason(int direction) {
+  public @Nullable String moveTabReason(int direction) {
     return openFiles.moveReason(direction);
   }
 
   /// The menu of the tab at `index` in strip order, or null when there is no such tab. Its commands
   /// act on the selected tab, so it is meant for the selected one.
-  public JPopupMenu tabMenu(int index) {
+  public @Nullable JPopupMenu tabMenu(int index) {
     if (index < 0 || index >= openTabs.size()) return null;
     var file = openTabs.get(index).editor.file();
     var root = site.root();
     var relative = file.isAbsolute() && file.startsWith(root) ? root.relativize(file) : file;
-    return TabMenu.build(() -> actionContext, relative, tabs);
+    return TabMenu.build(this::boundActions, relative, tabs);
   }
 
   /// Sets who answers a request to close a file by its close mark or a middle click. Until set, a
@@ -2631,10 +2662,10 @@ public final class EditorPanel extends ToolWindow
       Component parent,
       String title,
       String headline,
-      String reason,
-      String details,
+      @Nullable String reason,
+      @Nullable String details,
       String actionId,
-      Runnable retry) {
+      @Nullable Runnable retry) {
     if (!isShowing()) {
       caretStatus.accept(NewerWorld.TITLE.equals(headline) ? NewerWorld.SENTENCE : headline);
       return;
@@ -2642,7 +2673,7 @@ public final class EditorPanel extends ToolWindow
     ProblemDetails.show(parent, title, headline, reason, details, actionId, retry);
   }
 
-  private static String openFailureReason(IOException error) {
+  private static @Nullable String openFailureReason(IOException error) {
     if (error instanceof StudioDocument.SiteFileFailure) return error.getMessage();
     if (error instanceof NoSuchFileException || error.getCause() instanceof NoSuchFileException)
       return "The file or its folder is missing.";
@@ -2678,19 +2709,19 @@ public final class EditorPanel extends ToolWindow
     return true;
   }
 
-  private static Location location(Tab tab) {
+  private static @Nullable Location location(@Nullable Tab tab) {
     return OpenFiles.location(tab);
   }
 
-  public Location currentLocation() {
+  public @Nullable Location currentLocation() {
     return location(current());
   }
 
-  private void rememberCurrentPosition(Tab tab) {
+  private void rememberCurrentPosition(@Nullable Tab tab) {
     navigation.remember(location(tab));
   }
 
-  private void recordLocation(Location location) {
+  private void recordLocation(@Nullable Location location) {
     if (navigation.record(location)) gate.changed();
   }
 
@@ -2704,16 +2735,17 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// A save writes what was painted before it was asked for, so it waits for those cells.
-  private void save(Tab tab, Consumer<SaveOutcome> done) {
+  private void save(@Nullable Tab tab, Consumer<SaveOutcome> done) {
     boolean waits =
-        whenPainted(
-            tab,
-            () -> save(hasOpenTab(tab) ? tab : null, done),
-            why -> done.accept(notPainted(tab.editor.file(), why)));
+        tab != null
+            && whenPainted(
+                tab,
+                () -> save(hasOpenTab(tab) ? tab : null, done),
+                why -> done.accept(notPainted(tab.editor.file(), why)));
     if (!waits) fileOperations.save(tab, null, done);
   }
 
-  private static SaveOutcome notPainted(Path file, String why) {
+  private static SaveOutcome notPainted(@Nullable Path file, String why) {
     return new SaveOutcome(file, null, new IOException(why), null, SaveCompletion.NOT_PAINTED);
   }
 
@@ -2726,7 +2758,7 @@ public final class EditorPanel extends ToolWindow
       fileOperations.saveAll(this::dirty, done);
   }
 
-  public void saveAll(TabRevisions approval, Consumer<SaveOutcome> done) {
+  public void saveAll(@Nullable TabRevisions approval, Consumer<SaveOutcome> done) {
     fileOperations.saveAll(this::dirty, approval, done);
   }
 
@@ -2779,7 +2811,8 @@ public final class EditorPanel extends ToolWindow
 
   /// Moves a tab from one side of a reload to the other: its text and the disk version it was
   /// loaded from. Says why not when the tab changed since.
-  private String switchReload(Tab tab, ReloadState from, ReloadState to, String keptOver) {
+  private @Nullable String switchReload(
+      Tab tab, ReloadState from, ReloadState to, @Nullable String keptOver) {
     var file = fileName(tab.editor.file());
     if (gate.closed() || !openTabs.contains(tab))
       return file + " was closed after the reload. Your changes are kept.";
@@ -2793,7 +2826,7 @@ public final class EditorPanel extends ToolWindow
     return null;
   }
 
-  public boolean selectPath(Path file) {
+  public boolean selectPath(@Nullable Path file) {
     int index = indexOf(file);
     if (index < 0) return false;
     tabs.setSelectedIndex(index);
@@ -2917,7 +2950,8 @@ public final class EditorPanel extends ToolWindow
 
   /// A hidden editor's caret may have moved before it had a viewport to scroll.
   public JComponent revealDiagnosticCaret() {
-    var area = current().editor.area();
+    // The callers have just shown the file.
+    var area = Objects.requireNonNull(current()).editor.area();
     try {
       var position = area.modelToView2D(area.getCaretPosition());
       if (position != null) area.scrollRectToVisible(position.getBounds());
@@ -2943,12 +2977,12 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// Why the selected file takes no edits, or null when it does or no file is open.
-  public String currentReadOnlyReason() {
+  public @Nullable String currentReadOnlyReason() {
     return current() == null ? null : current().readOnlyReason();
   }
 
   /// Whether the builder can look through this tab's text: a read-only file is searched too.
-  private boolean canRead(Tab tab) {
+  private boolean canRead(@Nullable Tab tab) {
     if (canEdit(tab)) return true;
     return tab != null
         && tab.readOnlyReason() != null
@@ -2957,8 +2991,9 @@ public final class EditorPanel extends ToolWindow
         && !gate.busy();
   }
 
-  private RSyntaxTextArea searchArea() {
-    return canRead(current()) ? current().editor.area() : null;
+  private @Nullable RSyntaxTextArea searchArea() {
+    var tab = current();
+    return tab != null && canRead(tab) ? tab.editor.area() : null;
   }
 
   private void closeSearch() {
@@ -3002,7 +3037,7 @@ public final class EditorPanel extends ToolWindow
     return textCommands;
   }
 
-  boolean canEdit(Tab tab) {
+  boolean canEdit(@Nullable Tab tab) {
     return gate.canEdit(tab);
   }
 
@@ -3014,7 +3049,7 @@ public final class EditorPanel extends ToolWindow
   /// where the caret was. Nothing moves when the text is not a place in the file.
   ///
   /// @return null once the caret moved, otherwise a plain sentence saying what to fix
-  public String goToLine(String text) {
+  public @Nullable String goToLine(String text) {
     var tab = current();
     if (gate.closed() || tab == null) return "Open a design file first.";
     var root = tab.editor.area().getDocument().getDefaultRootElement();
@@ -3098,11 +3133,11 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// The file of the selected tab, or null when no file is open.
-  public Path currentFile() {
+  public @Nullable Path currentFile() {
     return caret.currentFile();
   }
 
-  public void onSelectedFileChanged(Consumer<Path> listener) {
+  public void onSelectedFileChanged(Consumer<@Nullable Path> listener) {
     caret.onSelectedFile(listener);
   }
 
@@ -3119,7 +3154,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// Puts the caret at the start of an element's declaration, opening its file.
-  public void reveal(String element) {
+  public void reveal(@Nullable String element) {
     lsp.elements().stream()
         .filter(e -> element != null && element.equals(e.name()))
         .findFirst()
@@ -3127,7 +3162,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// Where the element is declared, when that is one of the site's design files.
-  public Optional<ElementLocation> location(LanguageServer.Element element) {
+  public Optional<ElementLocation> location(LanguageServer.@Nullable Element element) {
     return ElementLocation.from(element, site.designFiles());
   }
 
@@ -3166,11 +3201,11 @@ public final class EditorPanel extends ToolWindow
     return indexOf(file) >= 0;
   }
 
-  private int indexOf(Path file) {
+  private int indexOf(@Nullable Path file) {
     return openFiles.indexOf(file);
   }
 
-  public Tab current() {
+  public @Nullable Tab current() {
     return openFiles.current();
   }
 
@@ -3224,11 +3259,11 @@ public final class EditorPanel extends ToolWindow
     private final ElementSourceView elementView;
 
     // Why the file takes no edits, or null when it does.
-    private String readOnly;
+    private @Nullable String readOnly;
 
     private final StudioPanel crumbRow;
     // The tab's kit while a grid shows or has shown it, or null.
-    KitDocument kit;
+    @Nullable KitDocument kit;
     private boolean saving;
     private boolean unreadable;
 
@@ -3254,7 +3289,7 @@ public final class EditorPanel extends ToolWindow
     }
 
     /// Why this tab takes no edits, or null when it does.
-    public String readOnlyReason() {
+    public @Nullable String readOnlyReason() {
       return readOnly;
     }
 

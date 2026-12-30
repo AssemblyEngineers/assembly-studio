@@ -7,6 +7,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.StudioDocument.SaveConflict;
+import org.jspecify.annotations.Nullable;
 
 /// The event thread owns the live text and revision of one tab. A save can advance the saved text
 /// to an earlier revision while the live text keeps moving. The disk baseline belongs to the
@@ -20,16 +21,16 @@ public final class EditorBuffer {
   /// The text on disk that differs from a file's unsaved edits.
   public record DiskConflict(String text) {}
 
-  private DiskConflict conflict;
+  private @Nullable DiskConflict conflict;
   // Suppress a banner only for the exact text acknowledged by the builder or by Review.
-  private String keptOver;
+  private @Nullable String keptOver;
   private long editRevision;
   private long baselineRevision;
   private long diskDecisionRevision;
   private long caretRevision;
   private long textRevision = -1;
-  private String cachedText;
-  private String comparedWith;
+  private @Nullable String cachedText;
+  private @Nullable String comparedWith;
   private boolean dirty;
   private boolean removed;
   // Whether edits are on their way into the text, which the buffer holds no part of yet.
@@ -93,7 +94,8 @@ public final class EditorBuffer {
       textRevision = editRevision;
       comparedWith = null;
     }
-    return cachedText;
+    // textRevision starts behind editRevision, so the first call reads the text.
+    return Objects.requireNonNull(cachedText);
   }
 
   /// A synchronous capture can run before Swing has delivered the document event.
@@ -153,15 +155,15 @@ public final class EditorBuffer {
     return diskDecisionRevision;
   }
 
-  public DiskConflict conflict() {
+  public @Nullable DiskConflict conflict() {
     return conflict;
   }
 
-  public String diskChange() {
+  public @Nullable String diskChange() {
     return conflict == null ? null : conflict.text();
   }
 
-  public boolean showDiskChange(String disk) {
+  public boolean showDiskChange(@Nullable String disk) {
     if (Objects.equals(diskChange(), disk)) return false;
     conflict = disk == null ? null : new DiskConflict(disk);
     diskDecisionRevision++;
@@ -170,7 +172,7 @@ public final class EditorBuffer {
 
   /// @param disk the file's text that the tab's own is kept over, or null for none
   /// @return whether that changed
-  boolean keepOver(String disk) {
+  boolean keepOver(@Nullable String disk) {
     if (Objects.equals(keptOver, disk)) return false;
     keptOver = disk;
     diskDecisionRevision++;
@@ -203,7 +205,7 @@ public final class EditorBuffer {
   /// The queue serializes the write for the same document. The captured text stays fixed until the
   /// write is published, even while document events advance the live revision.
   public record SaveSnapshot(StudioDocument document, String text) {
-    public Optional<SaveConflict> write(SaveConflict approved) throws IOException {
+    public Optional<SaveConflict> write(@Nullable SaveConflict approved) throws IOException {
       document.setText(text);
       // A kit's folder can be gone, as after a checkout of a branch without it.
       if (document.path().toString().endsWith(".aekit"))
@@ -226,7 +228,7 @@ public final class EditorBuffer {
       long editRevision,
       long baselineRevision,
       long selectionRevision) {
-    boolean appliesTo(EditorBuffer selected, long currentSelection) {
+    boolean appliesTo(@Nullable EditorBuffer selected, long currentSelection) {
       return owner == selected
           && owner.document == document
           && owner.editRevision == editRevision
@@ -247,7 +249,7 @@ public final class EditorBuffer {
     return new ReloadState(document, document.adoptionBaseline(), savedText, liveText(), removed);
   }
 
-  boolean restoreReload(ReloadState from, ReloadState to, String acknowledgedDisk) {
+  boolean restoreReload(ReloadState from, ReloadState to, @Nullable String acknowledgedDisk) {
     if (document != from.document()
         || removed != from.removed()
         || !savedText.equals(from.savedText())

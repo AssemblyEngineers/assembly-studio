@@ -24,11 +24,11 @@ import org.jspecify.annotations.Nullable;
 /// including the time spent choosing a location or reading a destination from disk.
 final class EditorLanguageActions {
   interface View {
-    Source source();
+    @Nullable Source source();
 
     void showCompletions(AeEditor editor, LanguageServer.Completions completions);
 
-    LanguageLocation chooseLocation(String title, List<LanguageLocation> locations);
+    @Nullable LanguageLocation chooseLocation(String title, List<LanguageLocation> locations);
 
     void open(Jump jump);
 
@@ -43,7 +43,7 @@ final class EditorLanguageActions {
       long caretRevision,
       long navigation,
       boolean acceptsQuery) {
-    boolean sameBuffer(Source other) {
+    boolean sameBuffer(@Nullable Source other) {
       return other != null
           && editor == other.editor
           && editRevision == other.editRevision
@@ -66,7 +66,7 @@ final class EditorLanguageActions {
       String title,
       String headline,
       @Nullable String reason,
-      String details,
+      @Nullable String details,
       @Nullable Runnable retry) {}
 
   enum PositionalAction {
@@ -82,7 +82,7 @@ final class EditorLanguageActions {
       this.method = method;
     }
 
-    static PositionalAction fromId(String id) {
+    static @Nullable PositionalAction fromId(String id) {
       for (var action : values()) if (action.id.equals(id)) return action;
       return null;
     }
@@ -100,9 +100,9 @@ final class EditorLanguageActions {
   private final boolean demo;
   private final LanguageServer server;
   private final View view;
-  private Request command;
-  private Request pointer;
-  private Menu menu;
+  private @Nullable Request command;
+  private @Nullable Request pointer;
+  private @Nullable Menu menu;
 
   EditorLanguageActions(Path root, boolean demo, LanguageServer server, View view) {
     this.root = root.toAbsolutePath().normalize();
@@ -124,12 +124,12 @@ final class EditorLanguageActions {
     pointer = null;
   }
 
-  private Source querySource() {
+  private @Nullable Source querySource() {
     var source = view.source();
     return source != null && source.acceptsQuery() ? source : null;
   }
 
-  Request begin() {
+  @Nullable Request begin() {
     var source = querySource();
     if (source == null) return null;
     sourceChanged();
@@ -137,7 +137,7 @@ final class EditorLanguageActions {
     return command;
   }
 
-  private Request use(Menu clicked) {
+  private @Nullable Request use(@Nullable Menu clicked) {
     if (clicked == null) return begin();
     if (menu != clicked || !clicked.request.current()) return null;
     cancelCommandAndPointer();
@@ -196,7 +196,7 @@ final class EditorLanguageActions {
       return source != null && origin.source().navigation() == source.navigation() && at(source);
     }
 
-    private boolean at(Source source) {
+    private boolean at(@Nullable Source source) {
       return matchesSource(source) && server.fileVersions().equals(origin.versions());
     }
 
@@ -214,7 +214,7 @@ final class EditorLanguageActions {
       return versions.equals(origin.versions());
     }
 
-    private boolean matchesSource(Source source) {
+    private boolean matchesSource(@Nullable Source source) {
       if (cancelled || !origin.source().sameBuffer(source)) return false;
       var area = editor().area();
       return area.getDocument() == origin.document()
@@ -341,7 +341,7 @@ final class EditorLanguageActions {
 
   /// Pointer documentation has its own lifetime so incidental mouse movement does not replace a
   /// command the builder is waiting for.
-  HoverRequest pointerHover(AeEditor editor, int offset) {
+  @Nullable HoverRequest pointerHover(AeEditor editor, int offset) {
     var source = querySource();
     if (source == null || source.editor() != editor || menu != null) return null;
     if (pointer != null) pointer.cancel();
@@ -349,14 +349,14 @@ final class EditorLanguageActions {
     return pointer.hover();
   }
 
-  void hover(Menu clicked) {
+  void hover(@Nullable Menu clicked) {
     var request = use(clicked);
     if (request == null) return;
     if (clicked == null) request.editor().showDocumentation(request.origin.caret(), request::hover);
     else request.editor().showDocumentation(clicked.documentation, clicked.point);
   }
 
-  void navigate(PositionalAction action, Menu clicked) {
+  void navigate(PositionalAction action, @Nullable Menu clicked) {
     var request = use(clicked);
     if (request == null) return;
     if (clicked != null) {
@@ -386,7 +386,7 @@ final class EditorLanguageActions {
   private void unavailable(PositionalAction action, Request request, LanguageLocation location) {
     // A file operation can refuse a jump without changing the source that requested it.
     var source = view.source();
-    if (!request.at(source)) return;
+    if (source == null || !request.at(source)) return;
     // A language jump advances navigation itself. A retry can only start at that new revision.
     Runnable retry =
         () -> {
@@ -404,7 +404,7 @@ final class EditorLanguageActions {
             retry));
   }
 
-  Menu menu(AeEditor editor, int offset, Point point) {
+  @Nullable Menu menu(AeEditor editor, int offset, Point point) {
     var source = querySource();
     if (source == null || source.editor() != editor) return null;
     sourceChanged();
@@ -418,14 +418,14 @@ final class EditorLanguageActions {
     private final Map<PositionalAction, String> blocked = new EnumMap<>(PositionalAction.class);
     private final Map<PositionalAction, List<LanguageLocation>> locations =
         new EnumMap<>(PositionalAction.class);
-    private Object documentation;
+    private @Nullable Object documentation;
 
     private Menu(Request request, Point point) {
       this.request = request;
       this.point = point;
     }
 
-    String unavailableReason(PositionalAction action) {
+    @Nullable String unavailableReason(PositionalAction action) {
       return request.current()
           ? blocked.get(action)
           : "The editor has changed. Open the menu again.";
@@ -458,7 +458,7 @@ final class EditorLanguageActions {
       return true;
     }
 
-    private void setBlocked(PositionalAction action, JMenuItem item, String reason) {
+    private void setBlocked(PositionalAction action, JMenuItem item, @Nullable String reason) {
       if (reason == null) blocked.remove(action);
       else blocked.put(action, reason);
       item.setEnabled(reason == null);

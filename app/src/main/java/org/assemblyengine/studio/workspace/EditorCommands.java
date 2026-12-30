@@ -128,7 +128,7 @@ record EditorCommands(
     return editor.canSearch() ? null : "Open an editable file first.";
   }
 
-  private String replaceReason() {
+  private @Nullable String replaceReason() {
     var reason = searchReason();
     return reason != null ? reason : editor.currentReadOnlyReason();
   }

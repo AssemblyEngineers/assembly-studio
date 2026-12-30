@@ -10,6 +10,7 @@ import org.assemblyengine.studio.workspace.editor.EditorNavigation.Intent;
 import org.assemblyengine.studio.workspace.editor.EditorNavigation.LoadMode;
 import org.assemblyengine.studio.workspace.editor.EditorNavigation.Location;
 import org.assemblyengine.studio.workspace.editor.EditorNavigation.PendingOpen;
+import org.jspecify.annotations.Nullable;
 
 /// The interaction owns its evidence, load policy and result. The editor decides when a result can
 /// be committed to Swing, and a tab restoration owns its sequence independently of Swing.
@@ -87,7 +88,7 @@ final class EditorOpen {
   }
 
   sealed interface Jump extends Request permits DiagnosticJump, Language {
-    Location checkedDestination(String text);
+    @Nullable Location checkedDestination(String text);
 
     @Override
     default boolean needsAvailableEditor() {
@@ -105,7 +106,7 @@ final class EditorOpen {
     }
 
     @Override
-    default Location checkedDestination(String text) {
+    default @Nullable Location checkedDestination(String text) {
       var location = target().resolveIn(text);
       return location == null
           ? null
@@ -154,7 +155,7 @@ final class EditorOpen {
     }
 
     @Override
-    public Location checkedDestination(String text) {
+    public @Nullable Location checkedDestination(String text) {
       return jump.location().range().fits(text) ? destination() : null;
     }
 
@@ -229,8 +230,8 @@ final class EditorOpen {
     private final Intent intent;
     private final Runnable done;
     private int next;
-    private PendingOpen loading;
-    private Restore failed;
+    private @Nullable PendingOpen loading;
+    private @Nullable Restore failed;
 
     Restoration(SiteState.Tabs saved, Intent intent, Runnable done) {
       this.saved = saved;
@@ -242,7 +243,7 @@ final class EditorOpen {
       return intent;
     }
 
-    PendingOpen loading() {
+    @Nullable PendingOpen loading() {
       return loading;
     }
 

@@ -19,6 +19,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.EditBuffer;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.MoveOffer;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SaveOutcome;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.jspecify.annotations.Nullable;
 
 /// One Move block, from reading the two files to the last save. It ends by calling `done` once,
 /// except after the editor closes, when it drops its result.
@@ -58,19 +59,27 @@ final class BlockMoveTransaction {
   private final LanguageServer lsp;
   private final MoveOffer offer;
   private final BlockMove.Destination destination;
-  private final Supplier<String> unavailable;
+  private final Supplier<@Nullable String> unavailable;
   private final Consumer<BlockMove.Outcome> done;
+
+  @SuppressWarnings("NullAway.Init") // prepare sets it before any step that reads it.
   private BlockMove.Plan plan;
-  private Tab sourceTab;
+
+  private @Nullable Tab sourceTab;
+
+  @SuppressWarnings("NullAway.Init") // prepare sets it before any step that reads it.
   private MoveBuffers buffers;
+
+  @SuppressWarnings("NullAway.Init") // prepare sets it before any step that reads it.
   private WorkspaceEditApplier applier;
-  private WorkspaceEditApplier.Applied addition;
+
+  private WorkspaceEditApplier.@Nullable Applied addition;
 
   BlockMoveTransaction(
       Owners owners,
       MoveOffer offer,
       BlockMove.Destination destination,
-      Supplier<String> unavailable,
+      Supplier<@Nullable String> unavailable,
       Consumer<BlockMove.Outcome> done) {
     this.owners = owners;
     this.gate = owners.gate();
@@ -82,7 +91,8 @@ final class BlockMoveTransaction {
     this.done = done;
   }
 
-  private record Inputs(BlockMove.Source source, BlockMove.Source destination) {}
+  private record Inputs(
+      BlockMove.@Nullable Source source, BlockMove.@Nullable Source destination) {}
 
   void start() {
     var problem = readiness();
@@ -116,7 +126,7 @@ final class BlockMoveTransaction {
   }
 
   /// Why the editor lets no move start now, or null.
-  private String moveBlocked() {
+  private @Nullable String moveBlocked() {
     if (owners.demo()) return "A recorded site’s files are not changed.";
     if (gate.closing()) return "This site is closed.";
     if (gate.busy() || owners.editing().drawing() || owners.history().replaying())
@@ -124,7 +134,7 @@ final class BlockMoveTransaction {
     return null;
   }
 
-  private String readiness() {
+  private @Nullable String readiness() {
     var problem = unavailable.get();
     if (problem != null) return problem;
     problem = moveBlocked();
@@ -144,14 +154,14 @@ final class BlockMoveTransaction {
         && offer.unsaved().equals(owners.files().unsavedMoveFiles(from(), to()));
   }
 
-  private EditBuffer openInput(Path file) {
+  private @Nullable EditBuffer openInput(Path file) {
     var tab = owners.files().tab(file);
     if (tab == null) return null;
     var version = lsp.fileVersions().get(SitePath.slashed(file));
     return new EditBuffer(tab.buffer.liveText(), version == null ? null : version.longValue());
   }
 
-  private Inputs read(EditBuffer sourceTab, EditBuffer targetTab) {
+  private Inputs read(@Nullable EditBuffer sourceTab, @Nullable EditBuffer targetTab) {
     var source = readInput(from(), sourceTab);
     if (destination.createsFile()) {
       var path = root.resolve(to());
@@ -164,7 +174,7 @@ final class BlockMoveTransaction {
     return new Inputs(source, readInput(to(), targetTab));
   }
 
-  private BlockMove.Source readInput(Path file, EditBuffer open) {
+  private BlockMove.@Nullable Source readInput(Path file, @Nullable EditBuffer open) {
     try {
       var uri = root.resolve(file).toUri().toString();
       return open == null
@@ -183,13 +193,16 @@ final class BlockMoveTransaction {
       return;
     }
     var finding = offer.finding().diagnostic();
-    var block = BlockMove.at(inputs.source().text(), finding.line(), BlockMove.blockType(finding));
+    // inputProblem refused a missing file, and a finding whose block it couldn't find.
+    var source = Objects.requireNonNull(inputs.source());
+    var type = Objects.requireNonNull(BlockMove.blockType(finding));
+    var block = Objects.requireNonNull(BlockMove.at(source.text(), finding.line(), type));
     var tabs = owners.files().moveTabs(from(), to());
     if (!tabs.stream().allMatch(gate::canEdit)) {
       decline("Wait for the current file operation.");
       return;
     }
-    plan = BlockMove.plan(inputs.source(), block, inputs.destination());
+    plan = BlockMove.plan(source, block, Objects.requireNonNull(inputs.destination()));
     sourceTab = owners.files().tab(from());
     buffers = new MoveBuffers(tabs, offer.revisions());
     applier = owners.editing().applier(buffers::find);
@@ -211,7 +224,7 @@ final class BlockMoveTransaction {
     }
   }
 
-  private String inputProblem(Inputs inputs) {
+  private @Nullable String inputProblem(Inputs inputs) {
     if (inputs.source() == null) return "Studio couldn’t read " + from() + ".";
     if (inputs.destination() == null)
       return destination.createsFile()
@@ -236,7 +249,8 @@ final class BlockMoveTransaction {
                 : null;
           });
       return problem == null
-          ? applier.apply(plan.addition())
+          // The worker is only given a plan that adds the block.
+          ? applier.apply(Objects.requireNonNull(plan.addition()))
           : new WorkspaceEditApplier.Refused(problem);
     } catch (RuntimeException failure) {
       return new WorkspaceEditApplier.Refused("Studio couldn’t apply the design edit.");
@@ -244,7 +258,7 @@ final class BlockMoveTransaction {
   }
 
   /// The first half: the block is in the destination, which is saved before the source changes.
-  private void added(WorkspaceEditApplier.Outcome outcome) {
+  private void added(WorkspaceEditApplier.@Nullable Outcome outcome) {
     if (closed()) {
       buffers.release();
       return;
@@ -291,7 +305,7 @@ final class BlockMoveTransaction {
   ///
   /// @param edit the source edit's outcome, or null when it was not tried
   /// @param destinationLost whether the destination on disk no longer held the block
-  private record Removal(WorkspaceEditApplier.Outcome edit, boolean destinationLost) {}
+  private record Removal(WorkspaceEditApplier.@Nullable Outcome edit, boolean destinationLost) {}
 
   private Removal removeOnWorker() {
     try {
@@ -331,7 +345,8 @@ final class BlockMoveTransaction {
       stop(true, removal.destinationLost() ? partial.destinationLost() : partial.sourceKept());
       return;
     }
-    var removed = (WorkspaceEditApplier.Applied) removal.edit();
+    // Only a lost destination leaves the source edit untried.
+    var removed = (WorkspaceEditApplier.Applied) Objects.requireNonNull(removal.edit());
     var edit = addition == null ? removed : addition.followedBy(removed);
     owners.disk().writtenNotYetReported(removed.diskWrites());
     owners.disk().reportToEngine(edit.diskWrites());
@@ -350,7 +365,7 @@ final class BlockMoveTransaction {
     owners.fileOperations().saveApproved(source, saved -> sourceSaved(step, saved));
   }
 
-  private String sourceHold() {
+  private @Nullable String sourceHold() {
     return destinationHoldsBlock() ? null : to() + " no longer has the block.";
   }
 
@@ -369,7 +384,7 @@ final class BlockMoveTransaction {
   private void stop(boolean copySaved, String message) {
     // The move ends with the copy wherever the first half left it, which is now the design.
     if (addition != null) owners.disk().reportToEngine(addition.diskWrites());
-    DesignHistory.Step step = null;
+    DesignHistory.@Nullable Step step = null;
     try {
       if (addition != null) step = owners.editing().remember(title(), addition);
     } finally {
@@ -408,7 +423,7 @@ final class BlockMoveTransaction {
   /// The move's own edits and their rollback use the approved tab identities. History replay
   /// resolves the live buffers again, since the builder may close and reopen the files later.
   private final class MoveBuffers {
-    private List<MoveBuffer> active;
+    private @Nullable List<MoveBuffer> active;
 
     MoveBuffers(List<Tab> tabs, TabRevisions approved) {
       active = tabs.stream().map(tab -> new MoveBuffer(tab, approved)).toList();
@@ -427,8 +442,9 @@ final class BlockMoveTransaction {
     }
 
     /// Lets the builder type in one file's tab again while the move goes on, and gives its buffer.
-    MoveBuffer unlock(Path file) {
-      for (var buffer : active) {
+    @Nullable MoveBuffer unlock(Path file) {
+      // The buffers are held until they are released, once.
+      for (var buffer : Objects.requireNonNull(active)) {
         if (!buffer.file().equals(file)) continue;
         unlock(buffer.tab);
         return buffer;
@@ -437,7 +453,7 @@ final class BlockMoveTransaction {
     }
 
     List<MoveBuffer> release() {
-      var released = active;
+      var released = Objects.requireNonNull(active);
       active = null;
       gate.setBusy(false);
       for (var buffer : released) unlock(buffer.tab);
@@ -456,7 +472,7 @@ final class BlockMoveTransaction {
     private final Tab tab;
     private final WorkspaceEditApplier.OpenBuffer live;
     private final TabRevisions approved;
-    private TabRevisions written;
+    private @Nullable TabRevisions written;
     private boolean needsSave;
 
     MoveBuffer(Tab tab, TabRevisions approved) {
@@ -471,7 +487,7 @@ final class BlockMoveTransaction {
     }
 
     @Override
-    public String text() {
+    public @Nullable String text() {
       return live.text();
     }
 
@@ -500,7 +516,7 @@ final class BlockMoveTransaction {
     }
 
     @Override
-    public boolean replace(String expected, String text, List<TextPatch.Change> patch) {
+    public boolean replace(String expected, String text, @Nullable List<TextPatch.Change> patch) {
       return EditorPanel.onEventThread(() -> {
         if (!(patch == null ? live.replace(expected, text) : live.replace(expected, text, patch)))
           return false;
@@ -519,7 +535,7 @@ final class BlockMoveTransaction {
     }
 
     /// @param hold a reason not to write, asked on the worker just before the write, or null
-    EditorFileOperations.SaveTarget saveTarget(Supplier<String> hold) {
+    EditorFileOperations.SaveTarget saveTarget(@Nullable Supplier<@Nullable String> hold) {
       return hold == null
           ? new EditorFileOperations.SaveTarget(tab, this::approvedToSave)
           : new EditorFileOperations.SaveTarget(tab, this::approvedToSave, hold);

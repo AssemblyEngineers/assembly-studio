@@ -173,7 +173,7 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
     ask(Mode.DETAILS, () -> caretBounds(offset), request == null ? () -> query(offset) : request);
   }
 
-  void showDetails(Object reply, Point point) {
+  void showDetails(@Nullable Object reply, Point point) {
     present(reply, pointBounds(point), Mode.DETAILS);
   }
 

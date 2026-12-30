@@ -6,10 +6,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.workspace.editor.EditorNavigation.Location;
+import org.jspecify.annotations.Nullable;
 
 /// A semantic destination inside the site. Its range still needs the destination's actual text.
 public record LanguageLocation(Path file, LanguageRange range) {
-  static List<LanguageLocation> read(Path root, Object reply) {
+  static List<LanguageLocation> read(Path root, @Nullable Object reply) {
     var locations =
         reply instanceof List<?> list ? list : reply == null ? List.of() : List.of(reply);
     var destinations = new ArrayList<LanguageLocation>(locations.size());
@@ -20,7 +21,7 @@ public record LanguageLocation(Path file, LanguageRange range) {
     return List.copyOf(destinations);
   }
 
-  private static LanguageLocation readLocation(Path root, Object item) {
+  private static @Nullable LanguageLocation readLocation(Path root, @Nullable Object item) {
     if (!(item instanceof Map<?, ?> map) || !(map.get("uri") instanceof String uri)) return null;
     var range = LanguageRange.read(map.get("range"));
     if (range == null) return null;

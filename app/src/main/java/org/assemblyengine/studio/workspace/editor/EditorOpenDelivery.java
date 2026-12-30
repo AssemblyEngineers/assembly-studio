@@ -4,10 +4,11 @@ import java.awt.Component;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.ui.ProblemDetails;
+import org.jspecify.annotations.Nullable;
 
 /// Publishes file reads on the event thread and presents an ordinary open's retry.
 class EditorOpenDelivery {
-  record Failure(String headline, String reason, String details, Runnable retry) {}
+  record Failure(String headline, @Nullable String reason, String details, Runnable retry) {}
 
   void post(Runnable delivery) {
     SwingUtilities.invokeLater(delivery);
