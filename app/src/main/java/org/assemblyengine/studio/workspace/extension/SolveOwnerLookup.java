@@ -64,7 +64,7 @@ public final class SolveOwnerLookup {
 
   /// Looks up the solvers for `lookup`, or only clears when it is null because the selection has a
   /// solve of its own or none is needed.
-  public void follow(Lookup lookup) {
+  public void follow(@Nullable Lookup lookup) {
     clear();
     if (closed || lookup == null) {
       changed.run();

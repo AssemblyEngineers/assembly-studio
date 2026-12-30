@@ -8,6 +8,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// Solve options: the menu of commands the selected solve offers beside Solve, such as undoing its
 /// last result.
@@ -27,8 +28,8 @@ public final class SolveOptions {
     void show(List<StudioAction> actions, BooleanSupplier current, Consumer<StudioAction> choose);
   }
 
-  private final Supplier<ElementSolveWorkflow.Options> offered;
-  private final Supplier<String> missing;
+  private final Supplier<ElementSolveWorkflow.@Nullable Options> offered;
+  private final Supplier<@Nullable String> missing;
   private final Menu menu;
   private final SiteActions actions;
   private final Consumer<String> studioCommand;
@@ -41,8 +42,8 @@ public final class SolveOptions {
   /// @param studioCommand runs one of Studio's own commands as a menu item does
   /// @param commandStarting tells the window a command is about to run
   public SolveOptions(
-      Supplier<ElementSolveWorkflow.Options> offered,
-      Supplier<String> missing,
+      Supplier<ElementSolveWorkflow.@Nullable Options> offered,
+      Supplier<@Nullable String> missing,
       Menu menu,
       SiteActions actions,
       Consumer<String> studioCommand,
@@ -59,7 +60,7 @@ public final class SolveOptions {
     commands.bind("solve.options", this::show, this::unavailableReason);
   }
 
-  String unavailableReason() {
+  @Nullable String unavailableReason() {
     if (!menu.ready()) return "This workspace is still opening.";
     // A registered command can still explain its own refusal in the menu.
     return offered.get() != null ? null : missing.get();

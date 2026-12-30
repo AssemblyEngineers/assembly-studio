@@ -484,7 +484,7 @@ public final class JobClient {
       super("ae/job/result", cause);
     }
 
-    public static boolean matches(Throwable failure) {
+    public static boolean matches(@Nullable Throwable failure) {
       while (failure instanceof CompletionException && failure.getCause() != null)
         failure = failure.getCause();
       return failure instanceof UnreadableResult;

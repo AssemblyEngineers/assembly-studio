@@ -150,7 +150,7 @@ public final class ProposalController
     void openFinding(Finding finding);
 
     /// The action the run widget runs to solve the selected element, or null when it has none.
-    String solveAction();
+    @Nullable String solveAction();
 
     /// Why the run widget cannot solve the current selection.
     String solveUnavailableReason();
@@ -2339,7 +2339,7 @@ public final class ProposalController
     }
 
     @Override
-    public String solveAction() {
+    public @Nullable String solveAction() {
       return solves.batch() != null ? SOLVE_OUT_OF_DATE : links.solveAction();
     }
 

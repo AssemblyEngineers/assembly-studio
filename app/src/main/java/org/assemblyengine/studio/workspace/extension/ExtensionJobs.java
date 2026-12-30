@@ -40,6 +40,7 @@ import org.assemblyengine.studio.workspace.run.JobReport;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.SaveFailureMessage;
+import org.jspecify.annotations.Nullable;
 
 /// One module's worker jobs. All public operations and observations belong to the EDT; protocol
 /// requests run in the background. A request's jobId is a published solver or survey name of this
@@ -58,9 +59,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       "Start or cancel the solve that is waiting for you first.";
 
   private final String componentId;
-  private final LanguageServer lsp;
+  private final @Nullable LanguageServer lsp;
   private final DesignDocuments editor;
-  private final JobClient client;
+  private final @Nullable JobClient client;
   private final Consumer<String> status;
   private final Consumer<Notice> notice;
   private final Consumer<String> completedJob;
@@ -74,7 +75,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       long generation, long sourceRevision, boolean builderReason, List<JobClient.Stop> values) {}
 
   private boolean presentationFailed;
-  private Handle active;
+  private @Nullable Handle active;
   private boolean closed;
   private Window window = Window.NONE;
   private Supplier<List<String>> selection = List::of;
@@ -83,7 +84,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   ///
   /// @param element the element's name, or null when the engine has not named it
   /// @param unavailable why it can't start now, or null
-  public record Solve(String element, String component, String solver, String unavailable) {}
+  public record Solve(
+      @Nullable String element, String component, String solver, @Nullable String unavailable) {}
 
   /// What one survey would run.
   ///
@@ -93,7 +95,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   /// @param path the design file for new elements
   /// @param unavailable why it can't start now, or null
   public record Survey(
-      String name, Box box, Map<String, String> settings, String path, String unavailable) {}
+      String name,
+      Box box,
+      Map<String, String> settings,
+      String path,
+      @Nullable String unavailable) {}
 
   /// What the window does for a module's solves before they reach the engine.
   public interface Window {
@@ -111,7 +117,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
           }
 
           @Override
-          public Runnable ask(
+          public @Nullable Runnable ask(
               Supplier<Solve> solve, Runnable start, Runnable cancel, BooleanSupplier typed) {
             return null;
           }
@@ -140,10 +146,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     /// @param solve what would run, read again each time the question is looked at
     /// @param typed what [#typing] returned when the solve was asked for
     /// @return what takes the question down, or null when solves start at once
-    Runnable ask(Supplier<Solve> solve, Runnable start, Runnable cancel, BooleanSupplier typed);
+    @Nullable Runnable ask(
+        Supplier<Solve> solve, Runnable start, Runnable cancel, BooleanSupplier typed);
 
     /// As [#ask], for a survey.
-    default Runnable askSurvey(
+    default @Nullable Runnable askSurvey(
         Supplier<Survey> survey, Runnable start, Runnable cancel, BooleanSupplier typed) {
       return null;
     }
@@ -177,7 +184,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
 
   public ExtensionJobs(
       String componentId,
-      LanguageServer lsp,
+      @Nullable LanguageServer lsp,
       DesignDocuments editor,
       RunLog runs,
       JobPreviews previews,
@@ -213,8 +220,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
 
   private ExtensionJobs(
       String componentId,
-      LanguageServer lsp,
-      JobClient client,
+      @Nullable LanguageServer lsp,
+      @Nullable JobClient client,
       DesignDocuments editor,
       RunLog runs,
       JobPreviews previews,
@@ -317,7 +324,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     // A second request cannot replace the active job or its notice.
     if (busy())
       throw new IllegalStateException(
-          "This extension already has a " + active.noun() + " in progress.");
+          "This extension already has a "
+              + Objects.requireNonNull(active).noun()
+              + " in progress.");
     if (window.waiting()) {
       window.takeKeys(window.typing());
       notice.accept(new Notice(SOLVE_WAITING, null));
@@ -387,7 +396,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                 handle.requestCancel();
               });
     } catch (ExtensionCalls.Refusal refusal) {
-      handle.problem("failed", new Notice(refusal.getMessage(), null));
+      // A refusal is made from its sentence.
+      var why = Objects.requireNonNull(refusal.getMessage());
+      handle.problem("failed", new Notice(why, null));
       return;
     }
     handle.publish(new Update("pending", "Draw the box for " + name + ".", -1));
@@ -415,7 +426,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         typed,
         () ->
             window.askSurvey(
-                () -> surveyAsItStands(survey, request, handle.box),
+                // The question is asked only once the box is drawn or taken from the selection.
+                () -> surveyAsItStands(survey, request, Objects.requireNonNull(handle.box)),
                 () -> surveyAnswered(handle, launch),
                 handle::requestCancel,
                 typed),
@@ -431,7 +443,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       if (value == null) continue;
       // The engine lets two settings share a label, and the card has to show what each was given.
       var shown =
-          labelled.get(setting.label()) > 1
+          Objects.requireNonNull(labelled.get(setting.label())) > 1
               ? setting.label() + " (" + setting.name() + ")"
               : setting.label();
       settings.put(shown, value);
@@ -451,7 +463,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     if (names.isEmpty())
       throw refuse("Select what the survey should cover, then run it again.", null);
     if (lsp == null || !lsp.designCurrent()) throw selectionUnplaced();
-    Box bounds = null;
+    @Nullable Box bounds = null;
     for (var name : names) {
       var box =
           lsp.elements().stream()
@@ -467,7 +479,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                       null));
       bounds = around(bounds, box);
     }
-    return bounds;
+    // The selection has at least one name.
+    return Objects.requireNonNull(bounds);
   }
 
   /// Why the selection has no place yet, which is only worth waiting for while a check runs.
@@ -488,7 +501,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return lsp != null && lsp.diagnostics().stream().anyMatch(SolveStanding::refusesSolve);
   }
 
-  private static Box around(Box bounds, LanguageServer.Box box) {
+  private static Box around(@Nullable Box bounds, LanguageServer.Box box) {
     if (bounds == null)
       return new Box(
           new Cell(box.minX(), box.minY(), box.minZ()),
@@ -534,7 +547,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         details);
   }
 
-  private String requestedElement(Request request, Target target) {
+  private @Nullable String requestedElement(Request request, @Nullable Target target) {
     var element = request.arguments().get("element");
     if (element == null && target != null && lsp != null) {
       element =
@@ -551,7 +564,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   }
 
   private void askThenStart(
-      Handle handle, BooleanSupplier typed, Supplier<Runnable> ask, Launch launch) {
+      Handle handle, BooleanSupplier typed, Supplier<@Nullable Runnable> ask, Launch launch) {
     // A solve asked for elsewhere may have reached the preview while the jobs were listed.
     if (window.waiting()) {
       window.takeKeys(typed);
@@ -611,14 +624,14 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   /// element of its own, so the name is read again each time. While the elements Studio holds may
   /// not match the text, that name can be another block's, and the solve waits. With no name on
   /// show nothing is claimed, and the engine decides what is at the position.
-  private Solve solveAsItStands(Request request, Target target) {
+  private Solve solveAsItStands(Request request, @Nullable Target target) {
     var element = requestedElement(request, target);
     var shown = element != null ? element : elementAt(target);
     boolean fromPosition = !request.arguments().containsKey("element") && shown != null;
     return new Solve(shown, componentId, request.jobId(), fromPosition ? positionUnknown() : null);
   }
 
-  private String positionUnknown() {
+  private @Nullable String positionUnknown() {
     if (lsp == null || lsp.designCurrent()) return null;
     return lsp.checkingDesign()
         ? EditorPanel.SOLVE_ADMISSION_WAIT
@@ -626,7 +639,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   }
 
   /// The name of the element whose block holds a position, for a request that names a position.
-  private String elementAt(Target target) {
+  private @Nullable String elementAt(@Nullable Target target) {
     if (target == null || lsp == null) return null;
     long line = target.start().line();
     long character = target.start().character();
@@ -670,7 +683,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     });
   }
 
-  private Launch solveLaunch(Request request, Target target) {
+  private Launch solveLaunch(Request request, @Nullable Target target) {
     return new Launch() {
       @Override
       public boolean stands(Handle handle) {
@@ -687,7 +700,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       public void resume(Handle handle) {
         var name = request.arguments().get("element");
         if (name == null) {
-          send(handle, target);
+          // Only a request by element name can be without a target.
+          send(handle, Objects.requireNonNull(target));
           return;
         }
         var named = namedTarget(name);
@@ -705,7 +719,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
 
       @Override
       public void send(Handle handle) {
-        send(handle, target);
+        // A launch without a target waits for the check, which resumes it instead.
+        send(handle, Objects.requireNonNull(target));
       }
 
       private void send(Handle handle, Target at) {
@@ -738,7 +753,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
 
       @Override
       public void send(Handle handle) {
-        var box = handle.box;
+        // A survey goes to the engine only after its box is known.
+        var box = Objects.requireNonNull(handle.box);
         var cells = new JobClient.Cells(point(box.min()), point(box.max()));
         var settings = SurveySettings.wire(survey.settings(), request.settings());
         handle.send(() ->
@@ -759,7 +775,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return new Point(cell.x(), cell.y(), cell.z());
   }
 
-  private boolean targetStillSelected(Handle handle, Request request, Target target) {
+  private boolean targetStillSelected(Handle handle, Request request, @Nullable Target target) {
     var name = request.arguments().get("element");
     if (target == null
         || name == null
@@ -776,11 +792,15 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return request.arguments().get("element") != null && lsp != null && lsp.checkingDesign();
   }
 
-  private static String saveFailure(EditorPanel.SaveOutcome saved) {
+  private static @Nullable String saveFailure(EditorPanel.SaveOutcome saved) {
+    // An outcome that was not painted always carries its reason.
     if (saved.completion() == EditorPanel.SaveCompletion.NOT_PAINTED)
-      return saved.error().getMessage();
-    if (saved.error() != null)
-      return SaveFailureMessage.create(saved.path(), saved.error()).replace('\n', ' ');
+      return Objects.requireNonNull(saved.error()).getMessage();
+    if (saved.error() != null) {
+      // Only an outcome that was not painted has an error without a file.
+      var path = Objects.requireNonNull(saved.path());
+      return SaveFailureMessage.create(path, saved.error()).replace('\n', ' ');
+    }
     if (saved.result() == StudioDocument.SaveResult.CONFLICT)
       return "Studio couldn’t save "
           + saved.path()
@@ -803,7 +823,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
 
   /// Says in the solve's notice why Studio refuses the request, and returns the refusal to throw,
   /// which is the builder's next step and never reported as the extension's failure.
-  private ExtensionCalls.Refusal refuse(String sentence, String actionId) {
+  private ExtensionCalls.Refusal refuse(String sentence, @Nullable String actionId) {
     notice.accept(new Notice(sentence, null, actionId, null));
     return new ExtensionCalls.Refusal(sentence);
   }
@@ -814,7 +834,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   }
 
   /// What this module's job is doing, such as "Solving grade", or null when no job is active.
-  public String activeJob() {
+  public @Nullable String activeJob() {
     requireEdt();
     if (active == null) return null;
     if (active.drawing) return "Waiting for you to draw the " + active.title() + " box";
@@ -924,7 +944,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return !Objects.equals(valueAt(subject, edit.before()), valueAt(subject, edit.after()));
   }
 
-  private static Object valueAt(Jobs.Subject subject, MemberValue value) {
+  private static @Nullable Object valueAt(Jobs.Subject subject, @Nullable MemberValue value) {
     int row = subject.row().orElse(-1);
     if (row < 0) return value;
     return switch (value) {
@@ -984,10 +1004,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
             Target.of(key.path(), new Position(key.line(), key.character())).at(key.snapshot()));
   }
 
-  private Target target(Request request) {
+  private @Nullable Target target(Request request) {
     var args = request.arguments();
     if (args.keySet().equals(Set.of("element"))) {
-      var element = args.get("element");
+      // The one key is "element", and a request holds no null.
+      var element = Objects.requireNonNull(args.get("element"));
       var bound = namedTarget(element);
       if (bound.isPresent()) return bound.orElseThrow();
       // While a check is in flight the engine retains no binding to resolve the name in: a
@@ -1012,7 +1033,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         snapshot);
   }
 
-  private static String validatedTargetPath(String path) {
+  private static String validatedTargetPath(@Nullable String path) {
     if (path == null
         || path.isBlank()
         || path.indexOf('\\') >= 0
@@ -1032,7 +1053,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return refuse("Studio couldn’t find a unique element named " + element + ".", "view.findings");
   }
 
-  private static int position(String value, String name) {
+  private static int position(@Nullable String value, String name) {
     if (value != null && value.matches("[0-9]+")) {
       try {
         return Integer.parseInt(value);
@@ -1114,7 +1135,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private final Set<Consumer<Update>> listeners = new LinkedHashSet<>();
     private final long startedAt = runs.now();
     private Update update;
-    private String id;
+    private @Nullable String id;
     private Runnable unsubscribe = () -> {};
     private boolean waitingForDesign;
     private boolean waitingForStart;
@@ -1123,27 +1144,28 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private boolean cancelling;
     private boolean cancelConfirmed;
     private boolean resultUnavailable;
-    private String contactFailure;
+    private @Nullable String contactFailure;
     private boolean terminal;
     private boolean released;
     private boolean observing;
     private boolean wentAhead;
-    private Runnable ended;
+    private @Nullable Runnable ended;
     private volatile boolean startSent;
-    private JobPreviews.Data data;
+    private JobPreviews.@Nullable Data data;
     private final long generation = lsp == null ? 0 : lsp.connectionGeneration();
 
     /// The design's text as it was when the job was asked for.
     private final long askedRevision = lsp == null ? 0 : lsp.designSourceRevision();
 
     private final JobClient ownedClient =
+        // admit() refuses a job when there is neither a language server nor a client.
         lsp == null
-            ? client
+            ? Objects.requireNonNull(client)
             : new JobClient(
                 new ServeChannel() {
                   @Override
                   public CompletableFuture<Object> request(
-                      String method, Map<String, Object> params) {
+                      String method, @Nullable Map<String, Object> params) {
                     if (!currentConnection())
                       return CompletableFuture.failedFuture(
                           new LanguageServer.EngineRestartedException());
@@ -1169,19 +1191,20 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                   }
 
                   @Override
-                  public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+                  public Runnable subscribe(
+                      String method, Consumer<Map<String, @Nullable Object>> listener) {
                     return lsp.subscribe(method, listener);
                   }
                 });
     private volatile long sourceRevision;
 
-    private String element;
-    private final String survey;
+    private @Nullable String element;
+    private final @Nullable String survey;
     private final boolean builderReason;
-    private Box box;
+    private @Nullable Box box;
     private boolean drawing;
 
-    Handle(String element, String survey, boolean builderReason) {
+    Handle(@Nullable String element, @Nullable String survey, boolean builderReason) {
       this.builderReason = builderReason;
       this.element = element;
       this.survey = survey;
@@ -1194,7 +1217,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     }
 
     private String title() {
-      return JobPreviews.name(survey);
+      // Only a survey has a title.
+      return JobPreviews.name(Objects.requireNonNull(survey));
     }
 
     private boolean currentConnection() {
@@ -1324,7 +1348,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
 
     private void startChecked(Launch launch, Map<String, Integer> savedVersions) {
       if (!waitingForDesign || terminal) return;
-      if (generation == lsp.connectionGeneration() && lsp.checkingDesign()) return;
+      // Only a job with a language server waits for a check.
+      var sameEngine = generation == Objects.requireNonNull(lsp).connectionGeneration();
+      if (sameEngine && lsp.checkingDesign()) return;
       waitingForDesign = false;
       unsubscribe.run();
       unsubscribe = () -> {};
@@ -1376,7 +1402,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                 id == null ? null : this::stopIfCurrent));
     }
 
-    private void startedJob(Begun begun, Throwable failure) {
+    private void startedJob(@Nullable Begun begun, @Nullable Throwable failure) {
       if (!currentConnection()) {
         connectionChanged();
         return;
@@ -1399,8 +1425,10 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         }
         return;
       }
-      id = begun.job();
-      begun.bind().run();
+      // Without a failure there is a job.
+      var started = Objects.requireNonNull(begun);
+      id = started.job();
+      started.bind().run();
       // A late start reply supplies the job ID needed to stop it after cancellation or release.
       if (cancelled || closed || released) {
         cancelStarted();
@@ -1418,7 +1446,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private void observeResult() {
       if (observing || closed || terminal) return;
       observing = true;
-      background(() -> ownedClient.result(id))
+      // A job is observed once the engine has named it.
+      var job = Objects.requireNonNull(id);
+      background(() -> ownedClient.result(job))
           .whenComplete((result, error) -> onEdt(() -> result(result, error)));
     }
 
@@ -1446,20 +1476,22 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
               fraction));
     }
 
-    private void result(JobClient.Result result, Throwable failure) {
+    private void result(JobClient.@Nullable Result reply, @Nullable Throwable failure) {
       if (terminal || closed) return;
       if (!currentConnection()) {
         connectionChanged();
         return;
       }
       boolean unreadable = JobClient.UnreadableResult.matches(failure);
-      if (!unreadable && (failure != null || !id.equals(result.job()))) {
-        missingResult(result, failure);
+      if (!unreadable
+          && (failure != null
+              || !Objects.requireNonNull(id).equals(Objects.requireNonNull(reply).job()))) {
+        missingResult(reply, failure);
         return;
       }
       // Do not release ownership while an outstanding cancel can still affect the same job id.
       if (cancelling) {
-        ended = () -> result(result, failure);
+        ended = () -> result(reply, failure);
         publish(
             new Update(
                 "cancelling",
@@ -1471,6 +1503,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         finish("failed", JobClient.UnreadableResult.MESSAGE, 1);
         return;
       }
+      var result = Objects.requireNonNull(reply);
       var report =
           survey == null
               ? JobReport.of(result, Instant.now())
@@ -1486,10 +1519,12 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       if (preview) completedJob.accept(id);
     }
 
-    private void missingResult(JobClient.Result result, Throwable failure) {
+    private void missingResult(JobClient.@Nullable Result result, @Nullable Throwable failure) {
       resultUnavailable = true;
       String detail =
-          failure != null ? explanation(failure) : "Received result for " + result.job() + ".";
+          failure != null
+              ? explanation(failure)
+              : "Received result for " + Objects.requireNonNull(result).job() + ".";
       if (cancelConfirmed) {
         finish("cancelled", gone(), update.progress());
       } else {
@@ -1629,7 +1664,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private void cancelStarted() {
       if (cancelling || cancelConfirmed) return;
       cancelling = true;
-      background(() -> ownedClient.cancel(id))
+      var job = Objects.requireNonNull(id);
+      background(() -> ownedClient.cancel(job))
           .whenComplete((ignored, failure) ->
               onEdt(() -> {
                 cancelling = false;
@@ -1700,7 +1736,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private String whyNotStarted(Throwable failure) {
       if (failure instanceof ServeError.ContentModified)
         return "The design changed before the " + noun() + " could start.";
-      if (failure instanceof LanguageServer.EngineRestartedException) return failure.getMessage();
+      if (failure instanceof LanguageServer.EngineRestartedException)
+        // The exception is made with its sentence.
+        return Objects.requireNonNull(failure.getMessage());
       if (survey != null
           && failure instanceof ServeError refusal
           && refusal.data().get("path") instanceof String path)

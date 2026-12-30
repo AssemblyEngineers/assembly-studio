@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.extension;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,6 +17,7 @@ import org.assemblyengine.studio.workspace.command.ServerChoices;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactCatalog;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// The receipts an extension may ask about and open: the receipt that applied an element, with the
 /// command that would roll it back, and opening a receipt by its ID.
@@ -26,8 +28,8 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 public final class ExtensionReceipts {
   private final Path site;
   private final WorkspaceEngine engines;
-  private final SiteMemory memory;
-  private final StudioPreferences preferences;
+  private final @Nullable SiteMemory memory;
+  private final @Nullable StudioPreferences preferences;
   private final SavedArtifactCatalog saved;
   private final Consumer<String> show;
   // Written by reads off the event thread, read when a receipt is opened on it.
@@ -43,8 +45,8 @@ public final class ExtensionReceipts {
   public ExtensionReceipts(
       Path site,
       WorkspaceEngine engines,
-      SiteMemory memory,
-      StudioPreferences preferences,
+      @Nullable SiteMemory memory,
+      @Nullable StudioPreferences preferences,
       SavedArtifactCatalog saved,
       Consumer<String> show) {
     this.site = site;
@@ -92,7 +94,8 @@ public final class ExtensionReceipts {
               MutationReview.Mode.ROLLBACK,
               engine,
               root,
-              servers.configuration(),
+              // A server can only match when it was read from a file.
+              Objects.requireNonNull(servers.configuration()),
               receipt.server(),
               receipt.id());
       return Optional.of(CommandConfirmation.commands(List.of(review.invocation())));

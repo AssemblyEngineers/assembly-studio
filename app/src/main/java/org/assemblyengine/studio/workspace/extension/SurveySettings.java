@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.serve.JobClient;
+import org.jspecify.annotations.Nullable;
 
 /// The settings a module gives a survey, held to what the survey declares before anything starts.
 /// The engine refuses the same ones, naming only the setting.
@@ -61,7 +62,7 @@ final class SurveySettings {
   }
 
   /// The rest of a sentence that starts with the setting's label, or null.
-  private static String wrong(JobClient.Setting setting, String value) {
+  private static @Nullable String wrong(JobClient.Setting setting, String value) {
     return switch (setting.type()) {
       case "INTEGER" ->
           WHOLE.matcher(value).matches() && fits(value)
@@ -102,7 +103,7 @@ final class SurveySettings {
         && new BigInteger(number.group(1)).gcd(denominator).equals(BigInteger.ONE);
   }
 
-  private static String outside(JobClient.Setting setting, String value) {
+  private static @Nullable String outside(JobClient.Setting setting, String value) {
     var low = setting.minimum();
     var high = setting.maximum();
     boolean under = low != null && compare(value, low.toString()) < 0;

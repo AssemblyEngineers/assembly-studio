@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.extension;
 
 import java.awt.Component;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
@@ -15,6 +16,7 @@ import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
+import org.jspecify.annotations.Nullable;
 
 /// Disabling a loaded extension for the next time the site opens, and forgetting a saved decision
 /// about one.
@@ -27,7 +29,7 @@ public final class ExtensionManagement {
   private static final String MANAGE = "extensions.manage";
   private static final String FORGET = "extensions.forget";
 
-  private final Supplier<ExtensionSession> session;
+  private final Supplier<@Nullable ExtensionSession> session;
   private final StatusBar status;
   private final WorkspaceProblems problems;
   private final Component parent;
@@ -38,7 +40,7 @@ public final class ExtensionManagement {
   /// @param problems reports a failed read or change, with Details and Retry
   /// @param parent the component the choice and confirmation dialogs open over
   public ExtensionManagement(
-      Supplier<ExtensionSession> session,
+      Supplier<@Nullable ExtensionSession> session,
       StatusBar status,
       WorkspaceProblems problems,
       Component parent) {
@@ -85,7 +87,7 @@ public final class ExtensionManagement {
   }
 
   private void disable() {
-    var modules = session.get().loadedModules();
+    var modules = opened().loadedModules();
     if (modules.isEmpty()) return;
     var names = modules.stream().map(ExtensionSession.LoadedModule::name).toList();
     var labels =
@@ -102,7 +104,7 @@ public final class ExtensionManagement {
 
   private void disable(ExtensionSession.LoadedModule module) {
     whenAnswered(
-        session.get().disable(module.fingerprint()),
+        opened().disable(module.fingerprint()),
         (unused, failure) -> {
           if (failure == null) {
             status.clearProblem(DISABLE);
@@ -123,7 +125,7 @@ public final class ExtensionManagement {
 
   private void manage() {
     whenAnswered(
-        session.get().rememberedDecisions(),
+        opened().rememberedDecisions(),
         (decisions, failure) -> {
           if (failure != null) {
             problems.report(
@@ -171,7 +173,7 @@ public final class ExtensionManagement {
 
   private void forget(ExtensionSession.RememberedDecision decision) {
     whenAnswered(
-        session.get().forgetDecision(decision.fingerprint()),
+        opened().forgetDecision(decision.fingerprint()),
         (unused, failure) -> {
           if (failure == null) {
             status.clearProblem(FORGET);
@@ -190,8 +192,14 @@ public final class ExtensionManagement {
         });
   }
 
+  /// The commands are off while the site has no session, and a site keeps the one it gets.
+  private ExtensionSession opened() {
+    return Objects.requireNonNull(session.get());
+  }
+
   /// Every answer passes through here, so one check drops all of them after [#close].
-  private <T> void whenAnswered(CompletableFuture<T> answer, BiConsumer<T, Throwable> then) {
+  private <T> void whenAnswered(
+      CompletableFuture<T> answer, BiConsumer<T, @Nullable Throwable> then) {
     answer.whenCompleteAsync(
         (value, failure) -> {
           if (!closed) then.accept(value, failure);

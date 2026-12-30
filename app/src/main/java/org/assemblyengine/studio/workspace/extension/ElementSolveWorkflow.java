@@ -18,15 +18,16 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.assemblyengine.studio.workspace.site.PendingSolves;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the run widget's targets on the event thread. A module can report a candidate before the
 /// engine catalog confirms it. Leaving the selection keeps that evidence, while requesting a solve
 /// binds it to one check and one action registration until the extension takes over.
 public final class ElementSolveWorkflow implements AutoCloseable {
   public interface Solver {
-    Report selectedSolve();
+    @Nullable Report selectedSolve();
 
-    String recallUnavailableReason(Target target);
+    @Nullable String recallUnavailableReason(Target target);
 
     /// Whether the selected element's members have been read. A solve action that is off by then is
     /// refusing the element, and is not still waiting to hear about it.
@@ -37,16 +38,19 @@ public final class ElementSolveWorkflow implements AutoCloseable {
   /// retain an exact registration while the catalog is still loading.
   public record Report(
       SolveStatus standing,
-      Target target,
-      String candidateAction,
-      String unavailableReason,
-      Target optionsTarget) {
+      @Nullable Target target,
+      @Nullable String candidateAction,
+      @Nullable String unavailableReason,
+      @Nullable Target optionsTarget) {
     public Report(SolveStatus standing) {
       this(standing, null, null, null);
     }
 
     public Report(
-        SolveStatus standing, Target target, String candidateAction, String unavailableReason) {
+        SolveStatus standing,
+        @Nullable Target target,
+        @Nullable String candidateAction,
+        @Nullable String unavailableReason) {
       this(standing, target, candidateAction, unavailableReason, null);
     }
   }
@@ -56,7 +60,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
   public record Options(Target target, long selectionRevision, List<StudioAction> actions) {}
 
   public record Target(RetainedDeclaration declaration, long connection, long sourceRevision) {
-    public static Target find(LanguageServer language, String name, Path file) {
+    public static @Nullable Target find(LanguageServer language, String name, @Nullable Path file) {
       long connection = language.connectionGeneration();
       long source = language.designSourceRevision();
       var declaration = RetainedDeclaration.find(language, name, file);
@@ -65,7 +69,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
       return target.sameSource(language) ? target : null;
     }
 
-    static Target fromPlanFinding(LanguageServer language, String name) {
+    static @Nullable Target fromPlanFinding(LanguageServer language, String name) {
       // Plan recovery can point to an element in a check still in flight. The last published
       // declaration locates the selection, but dispatch still requires a matching retained binding.
       var check = Check.capture(language);
@@ -98,7 +102,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
       return declaration.file();
     }
 
-    boolean sameDeclaration(Target other) {
+    boolean sameDeclaration(@Nullable Target other) {
       return other != null
           && connection == other.connection
           && sourceRevision == other.sourceRevision
@@ -131,9 +135,9 @@ public final class ElementSolveWorkflow implements AutoCloseable {
   }
 
   /// Plan recovery chooses a declaration first. A recall also has an exact action registration.
-  public record Intent(Target target, StudioAction registration) {}
+  public record Intent(Target target, @Nullable StudioAction registration) {}
 
-  public record Recall(Intent intent, String unavailableReason) {
+  public record Recall(Intent intent, @Nullable String unavailableReason) {
     public String name() {
       return intent.target().name();
     }
@@ -157,7 +161,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     private final Target target;
     private final Check check;
     private final Consumer<Runnable> carryOut;
-    private StudioAction registration;
+    private @Nullable StudioAction registration;
 
     Request(Intent intent, Check check, Consumer<Runnable> carryOut) {
       this.target = intent.target();
@@ -176,11 +180,11 @@ public final class ElementSolveWorkflow implements AutoCloseable {
   private final Map<String, StudioAction> registrations = new HashMap<>();
   private final Runnable stopSelection;
   private final Runnable stopActions;
-  private Intent remembered;
-  private Report currentReport;
-  private Options currentOptions;
-  private Request pending;
-  private Request queued;
+  private @Nullable Intent remembered;
+  private @Nullable Report currentReport;
+  private @Nullable Options currentOptions;
+  private @Nullable Request pending;
+  private @Nullable Request queued;
   private long selectionRevision;
   private boolean closed;
 
@@ -218,7 +222,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
             });
   }
 
-  public Report refresh() {
+  public @Nullable Report refresh() {
     if (closed) return null;
     var report = selectedReport();
     var options = resolveOptions(report);
@@ -231,7 +235,9 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     if (offer != null) remembered = offer;
     retireStaleRequest();
     var request = pending;
-    if (request != null && offer != null && offer.registration().id().equals(selectedAction()))
+    if (request != null
+        && offer != null
+        && Objects.requireNonNull(offer.registration()).id().equals(selectedAction()))
       queue(request, offer);
     return report;
   }
@@ -248,15 +254,15 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     }
   }
 
-  public String selectedAction() {
+  public @Nullable String selectedAction() {
     return currentReport == null ? null : action(currentReport.standing());
   }
 
-  public Report currentReport() {
+  public @Nullable Report currentReport() {
     return currentReport;
   }
 
-  private Options resolveOptions(Report report) {
+  private @Nullable Options resolveOptions(@Nullable Report report) {
     if (report == null || report.optionsTarget() == null) return null;
     var standing = report.standing();
     var commands =
@@ -271,7 +277,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
   }
 
   /// Compares registrations by identity, because a replacement can look the same.
-  private static boolean sameCommands(Options now, Options before) {
+  private static boolean sameCommands(@Nullable Options now, @Nullable Options before) {
     if (now == null || before == null) return now == before;
     if (!now.target().equals(before.target())
         || now.selectionRevision() != before.selectionRevision()
@@ -281,7 +287,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     return true;
   }
 
-  public Options options() {
+  public @Nullable Options options() {
     var options = currentOptions;
     return options != null
             && options.selectionRevision() == selectionRevision
@@ -292,12 +298,13 @@ public final class ElementSolveWorkflow implements AutoCloseable {
         : null;
   }
 
-  public Recall rememberedSolve() {
+  public @Nullable Recall rememberedSolve() {
     if (closed || selection.current() != null || remembered == null) return null;
     var intent = remembered;
     var target = intent.target();
     var bound = Target.find(language, target.name(), null);
-    if (!registered(intent.registration())
+    // Only a published offer is remembered, and it carries its registration.
+    if (!registered(Objects.requireNonNull(intent.registration()))
         || !target.sameSource(language)
         || bound != null && !target.sameDeclaration(bound)) {
       remembered = null;
@@ -315,7 +322,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     return new Recall(intent, reason);
   }
 
-  public Intent planTarget(List<String> names) {
+  public @Nullable Intent planTarget(List<String> names) {
     var needed = pendingSolves.blockingPlan();
     for (var name : names) {
       if (!needed.contains(name)) continue;
@@ -357,7 +364,9 @@ public final class ElementSolveWorkflow implements AutoCloseable {
   private void dispatch(Request request) {
     if (queued == request) queued = null;
     if (!admitted(request)) return;
-    var invocation = actions.availableInvocation(request.registration.id());
+    // Admission found this registration in a published offer.
+    var registration = Objects.requireNonNull(request.registration);
+    var invocation = actions.availableInvocation(registration.id());
     if (!admitted(request)) return;
     if (invocation.isEmpty()) {
       // A press starts at once or not at all. Kept, it would start a solve when the action comes
@@ -373,6 +382,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     retireStaleRequest();
     if (pending != request || !checked(request)) return false;
     var report = selectedReport();
+    if (report == null) return false;
     var offer = registeredOffer(report);
     if (offer == null || !request.target.sameDeclaration(offer.target())) return false;
     if (request.registration != offer.registration()) {
@@ -380,13 +390,13 @@ public final class ElementSolveWorkflow implements AutoCloseable {
       return false;
     }
     // Reading the report or availability can publish a replacement before the action runs.
-    return request.registration.id().equals(action(report.standing()))
+    return Objects.requireNonNull(request.registration).id().equals(action(report.standing()))
         && pending == request
         && checked(request)
         && current(request);
   }
 
-  private Report selectedReport() {
+  private @Nullable Report selectedReport() {
     var module = solver.get();
     var name = selection.current();
     if (module == null) return null;
@@ -402,7 +412,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
         : null;
   }
 
-  private Intent registeredOffer(Report report) {
+  private @Nullable Intent registeredOffer(@Nullable Report report) {
     if (report == null || report.target() == null || !report.target().matches(selection))
       return null;
     var target = report.target();
@@ -411,8 +421,8 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     return registration == null ? null : new Intent(target, registration);
   }
 
-  private static String action(SolveStatus standing) {
-    return standing == null ? null : standing.solveAction().orElse(null);
+  private static @Nullable String action(SolveStatus standing) {
+    return standing.solveAction().orElse(null);
   }
 
   private boolean registered(StudioAction registration) {

@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -16,6 +17,7 @@ import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.workspace.editor.ElementRename;
+import org.jspecify.annotations.Nullable;
 
 /// Asks the engine who uses the selected element and which of those elements has a solve.
 public final class SolveOwners {
@@ -60,15 +62,18 @@ public final class SolveOwners {
       LanguageServer lsp,
       List<Element> elements,
       Element selected,
-      Object references,
+      @Nullable Object references,
       String snapshot) {
     if (references == null) return CompletableFuture.completedFuture(List.of());
     var referring = new java.util.LinkedHashSet<Element>();
     for (Object item : Json.array(references)) {
-      var location = Json.object(item);
+      // A location without one of these members fails the whole reply.
+      var location = Json.object(Objects.requireNonNull(item));
       var file = Path.of(URI.create((String) location.get("uri"))).normalize();
-      var start = Json.object(Json.object(location.get("range")).get("start"));
-      long line = (Long) start.get("line"), column = (Long) start.get("character");
+      var range = Json.object(Objects.requireNonNull(location.get("range")));
+      var start = Json.object(Objects.requireNonNull(range.get("start")));
+      long line = (Long) Objects.requireNonNull(start.get("line"));
+      long column = (Long) Objects.requireNonNull(start.get("character"));
       for (var owner : elements) {
         if (!owner.equals(selected)
             && owner.containsPosition(line, column)

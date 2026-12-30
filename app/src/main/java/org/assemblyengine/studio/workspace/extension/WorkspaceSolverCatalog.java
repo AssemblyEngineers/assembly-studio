@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.extension;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletionException;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -9,6 +10,7 @@ import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.JobClient.Solver;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the job catalog for one workspace. A result can establish ownership only on the connection
 /// that supplied it. The previous result can still reserve toolbar space.
@@ -24,8 +26,8 @@ public final class WorkspaceSolverCatalog implements AutoCloseable {
   private final LanguageServer language;
   private final JobClient jobs;
   private final Runnable changed;
-  private Request request;
-  private Catalog catalog;
+  private @Nullable Request request;
+  private @Nullable Catalog catalog;
   private boolean failed;
   private boolean closed;
 
@@ -49,12 +51,13 @@ public final class WorkspaceSolverCatalog implements AutoCloseable {
             (result, failure) -> SwingUtilities.invokeLater(() -> finish(next, result, failure)));
   }
 
-  private void finish(Request completed, List<Solver> result, Throwable failure) {
+  private void finish(
+      Request completed, @Nullable List<Solver> result, @Nullable Throwable failure) {
     if (closed
         || !completed.equals(request)
         || completed.connection() != language.connectionGeneration()) return;
     if (failure == null) {
-      catalog = new Catalog(completed.connection(), result);
+      catalog = new Catalog(completed.connection(), Objects.requireNonNull(result));
     } else {
       var cause =
           failure instanceof CompletionException wrapped && wrapped.getCause() != null
@@ -69,7 +72,7 @@ public final class WorkspaceSolverCatalog implements AutoCloseable {
   }
 
   /// An empty list is a complete result. Null means there is no usable catalog for this connection.
-  public List<Solver> current() {
+  public @Nullable List<Solver> current() {
     return !closed
             && catalog != null
             && ready()
@@ -78,12 +81,12 @@ public final class WorkspaceSolverCatalog implements AutoCloseable {
         : null;
   }
 
-  public List<Solver> lastKnown() {
+  public @Nullable List<Solver> lastKnown() {
     return catalog == null ? null : catalog.options();
   }
 
   public boolean failed() {
-    return failed && request.connection() == language.connectionGeneration();
+    return failed && request != null && request.connection() == language.connectionGeneration();
   }
 
   private boolean ready() {

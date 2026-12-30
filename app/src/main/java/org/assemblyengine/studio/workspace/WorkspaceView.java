@@ -2697,7 +2697,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public String solveAction() {
+    public @Nullable String solveAction() {
       return solves.selectedAction();
     }
 

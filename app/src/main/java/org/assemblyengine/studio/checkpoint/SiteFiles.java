@@ -73,8 +73,8 @@ public final class SiteFiles {
   /// already be named before the edit; newly created data must be named by the resulting design, so
   /// reject can identify and delete it. Null values denote removed documents. Paths have already
   /// been confined by the caller. This method performs blocking disk reads.
-  public static void requireCheckpointCoverage(Path site, Map<String, String> replacements)
-      throws IOException {
+  public static void requireCheckpointCoverage(
+      Path site, Map<String, @Nullable String> replacements) throws IOException {
     if (!validateReplacementPaths(site, replacements)) return;
     var designs = designFiles(site);
     var namedBefore = new TreeSet<>(namedData(site, designs, dataFiles(site)));
@@ -93,8 +93,8 @@ public final class SiteFiles {
     }
   }
 
-  private static boolean validateReplacementPaths(Path site, Map<String, String> replacements)
-      throws IOException {
+  private static boolean validateReplacementPaths(
+      Path site, Map<String, @Nullable String> replacements) throws IOException {
     boolean touchesData = false;
     for (var path : replacements.keySet()) {
       inside(site, path);
@@ -115,8 +115,9 @@ public final class SiteFiles {
   }
 
   private static TreeSet<String> prospectiveData(
-      Path site, List<String> designs, Map<String, String> replacements) throws IOException {
-    var prospective = new LinkedHashMap<String, String>();
+      Path site, List<String> designs, Map<String, @Nullable String> replacements)
+      throws IOException {
+    var prospective = new LinkedHashMap<String, @Nullable String>();
     for (var path : designs) {
       if (replacements.containsKey(path)) prospective.put(path, replacements.get(path));
       else {

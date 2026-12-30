@@ -793,7 +793,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     if (solve != null) return solveReport(solve, site, members);
     mountedPresentation().fallbackSolveState(null, null);
     if (members.isEmpty()) return null;
-    var element = target.declaration().element();
+    // Members are only read for a declaration that was found.
+    var element = requireNonNull(target).declaration().element();
     var reason =
         moduleFor(modules, element.component()) == null
             ? missingSolveModule(element)
@@ -898,7 +899,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   }
 
   private static Report designReport(
-      LanguageServer.Element element, @Nullable DesignState state, String unavailable) {
+      LanguageServer.Element element, @Nullable DesignState state, @Nullable String unavailable) {
     // With members to report, elementState always has something to say about the element.
     var standing = requireNonNull(state).runStanding();
     return new Report(hostSolveStatus(element.name(), standing), null, null, unavailable);

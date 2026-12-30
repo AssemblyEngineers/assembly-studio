@@ -28,6 +28,7 @@ import org.assemblyengine.studio.workspace.editor.ExtensionEditing;
 import org.assemblyengine.studio.workspace.review.JobPreviews;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.review.ReviewIntake;
+import org.jspecify.annotations.Nullable;
 
 /// One module's confined local edit requests. Disk snapshots are prepared away from Swing, then
 /// rechecked by the shared applier; review always owns a checkpoint before any document changes.
@@ -45,7 +46,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
           Thread.ofPlatform().daemon().name("studio-extension-edits").factory());
   private boolean closed;
   private boolean pending;
-  private EditorPanel.DrawingEdit joining;
+  private EditorPanel.@Nullable DrawingEdit joining;
 
   /// Tool ownership is scoped to this component and one local tool lifetime. Document text and
   /// versions separately establish freshness.
@@ -74,14 +75,14 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   }
 
   @Override
-  public void oneUndoStep(String toolId, Proposal proposal) {
+  public void oneUndoStep(@Nullable String toolId, Proposal proposal) {
     requireEdt();
     if (toolId == null || toolId.isBlank())
       throw new IllegalArgumentException("A tool id is required.");
     request(toolId, proposal);
   }
 
-  private void request(String toolId, Proposal proposal) {
+  private void request(@Nullable String toolId, Proposal proposal) {
     requireEdt();
     if (closed) throw new IllegalStateException("The extension’s edits are closed.");
     Objects.requireNonNull(proposal);
@@ -108,7 +109,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     worker.execute(() -> prepareInBackground(request, documents));
   }
 
-  private Notice unavailable(String toolId, OptionalLong ownership) {
+  private @Nullable Notice unavailable(@Nullable String toolId, OptionalLong ownership) {
     if (toolId != null) {
       return ownership.isPresent()
           ? null
@@ -122,9 +123,9 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
 
   private record EditRequest(
       Proposal proposal,
-      String toolId,
+      @Nullable String toolId,
       OptionalLong ownership,
-      EditorPanel.DrawingEdit drawing,
+      EditorPanel.@Nullable DrawingEdit drawing,
       long connection) {}
 
   /// Paths and editor buffers are captured in proposal order on the EDT before checking the disk.
@@ -164,7 +165,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     SwingUtilities.invokeLater(() -> applyPrepared(request, edit));
   }
 
-  private String invalidationReason(EditRequest request) {
+  private @Nullable String invalidationReason(EditRequest request) {
     if (request.connection() != lsp.connectionGeneration())
       return "The engine connection changed before Studio could apply the edit.";
     // A joined drawing can finish before preparation returns. Its reservation still owns the edit.
@@ -226,7 +227,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
       editor.editBuffer(path).ifPresent(buffer -> buffers.put(path, buffer));
   }
 
-  private static Path relative(String value) {
+  private static Path relative(@Nullable String value) {
     if (value == null || value.isBlank() || value.indexOf('\\') >= 0)
       throw new IllegalArgumentException("Every document path must be site-relative.");
     var path = Path.of(value);
@@ -240,12 +241,12 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   }
 
   private static final class FileState {
-    final String disk;
-    final String original;
-    final Long version;
-    String text;
+    final @Nullable String disk;
+    final @Nullable String original;
+    final @Nullable Long version;
+    @Nullable String text;
 
-    FileState(String disk, EditorPanel.EditBuffer buffer) {
+    FileState(@Nullable String disk, EditorPanel.@Nullable EditBuffer buffer) {
       this.disk = disk;
       this.original = buffer == null ? disk : buffer.text();
       this.version = buffer == null ? null : buffer.version();
@@ -280,23 +281,23 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     for (var change : proposal.changes()) {
       switch (change) {
         case Replace replace -> {
-          var state = states.get(paths.get(replace.file()));
+          var state = state(states, paths, replace.file());
           expected(replace.file(), state.text, replace.expectedText());
           state.text = Objects.requireNonNull(replace.text(), "Replacement text is required.");
         }
         case Create create -> {
-          var state = states.get(paths.get(create.file()));
+          var state = state(states, paths, create.file());
           if (state.text != null) throw new IOException(create.file() + " already exists.");
           state.text = Objects.requireNonNull(create.text(), "Created text is required.");
         }
         case Delete delete -> {
-          var state = states.get(paths.get(delete.file()));
+          var state = state(states, paths, delete.file());
           expected(delete.file(), state.text, delete.expectedText());
           state.text = null;
         }
         case Rename rename -> {
-          var source = states.get(paths.get(rename.from()));
-          var target = states.get(paths.get(rename.to()));
+          var source = state(states, paths, rename.from());
+          var target = state(states, paths, rename.to());
           if (source.text == null) throw new IOException(rename.from() + " does not exist.");
           if (target.text != null) {
             if (!rename.ignoreIfExists()) throw new IOException(rename.to() + " already exists.");
@@ -307,7 +308,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
         }
       }
     }
-    var after = new LinkedHashMap<String, String>();
+    var after = new LinkedHashMap<String, @Nullable String>();
     for (var entry : states.entrySet())
       after.put(entry.getKey().toString().replace('\\', '/'), entry.getValue().text);
     SiteFiles.requireCheckpointCoverage(root, after);
@@ -327,7 +328,14 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     return new WorkspaceEdit(changes);
   }
 
-  private static void expected(String file, String text, String expected) throws IOException {
+  /// There is one for every path the proposal named when its documents were captured.
+  private static FileState state(
+      Map<Path, FileState> states, Map<String, Path> paths, String file) {
+    return Objects.requireNonNull(states.get(paths.get(file)));
+  }
+
+  private static void expected(String file, @Nullable String text, @Nullable String expected)
+      throws IOException {
     if (text == null || expected == null || !text.equals(expected))
       throw new IOException(file + " no longer matches the proposal’s original text.");
   }
