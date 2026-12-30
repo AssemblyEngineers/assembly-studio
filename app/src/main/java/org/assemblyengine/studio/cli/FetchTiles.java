@@ -14,7 +14,8 @@ import org.jspecify.annotations.Nullable;
 /// Each streams its events to a listener while it runs, and Studio shows each before it runs.
 public final class FetchTiles {
   private static final Pattern REGION = Pattern.compile("-?[0-9]+,-?[0-9]+,[0-9]+,[0-9]+");
-  private static final Pattern STORED = Pattern.compile("\\.ae/[a-z]+/([0-9a-f]{64})\\.json");
+  private static final Pattern STORED =
+      Pattern.compile("\\.ae(?:-world)?/(?:snapshots|manifests|registry)/([0-9a-f]{64})\\.json");
 
   private final StreamingRunner runner;
 

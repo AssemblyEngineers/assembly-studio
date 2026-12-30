@@ -79,7 +79,8 @@ public final class FetchSnapshot {
     if (error != null) return invalid(error);
     String server = invocation.arguments().get(14);
     return CommandSupport.report(
-        runner.run(invocation, listener), (stdout, exit) -> reportEvents(stdout, exit, server));
+        runner.fetch(invocation, listener),
+        (stdout, exit) -> reportEvents(stdout, exit, server, invocation.store()));
   }
 
   private static @Nullable String validateInvocation(Invocation invocation) {
@@ -109,9 +110,9 @@ public final class FetchSnapshot {
         && args.get(15).equals("--servers");
   }
 
-  private static CommandReport reportEvents(String stdout, int exit, String server) {
+  private static CommandReport reportEvents(String stdout, int exit, String server, String store) {
     String summary =
-        switch (FetchSnapshotEvents.parse(stdout, exit, server)) {
+        switch (FetchSnapshotEvents.parse(stdout, exit, server, false, store)) {
           case FetchSnapshotEvents.Stored stored -> "World snapshot saved: " + stored.path();
           case FetchSnapshotEvents.Refused refused -> {
             var text =

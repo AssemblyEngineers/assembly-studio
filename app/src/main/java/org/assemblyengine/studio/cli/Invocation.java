@@ -74,6 +74,10 @@ public record Invocation(
     return new Invocation(executable, directory, arguments, engine, readTarget, expected);
   }
 
+  String store() {
+    return world == null ? ".ae" : ".ae-world";
+  }
+
   /** Displays each argv item as data, never as a shell command. */
   public String preview() {
     var text = new StringBuilder();

@@ -106,7 +106,8 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
         deadlineMillis,
         "receiptNote",
         "Record which images you inspected for this plan.",
-        "Select only renders you inspected. This saves your name and the selected paths in a local inspection record. It does not contact a server or change a world.",
+        "Select only renders you inspected. This saves your name and the selected paths in a local"
+            + " inspection record. It does not contact a server or change a world.",
         TITLE,
         "Cancel");
   }
@@ -245,7 +246,7 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
     var plan = review.plan();
     String reason = CommandForm.NOTE.recheck(plan);
     if (reason != null) return reason;
-    var invalid = SavedRender.changed(plan.site(), plan.id(), review.renders());
+    var invalid = SavedRender.changed(plan.scope(), plan.id(), review.renders());
     if (!invalid.isEmpty()) {
       SwingUtilities.invokeLater(() -> removeChanged(review.renders(), invalid));
       return changedMessage(invalid.getFirst().entry().filename());
@@ -284,7 +285,15 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
         + counted(review.renders().size(), "render")
         + " of plan "
         + CommandDefaults.shortId(review.plan().id())
-        + ". The record is saved in this site. No server is contacted.";
+        + (scope().world() == null
+            ? ". The record is saved in this site."
+            : ". Studio saves .ae-world/reviews/"
+                + review.plan().id()
+                + (review.rollback() ? ".rollback.json" : ".json")
+                + " in "
+                + scope().label()
+                + ".")
+        + " No server is contacted.";
   }
 
   @Override
@@ -297,7 +306,8 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
             review.plan().id(),
             review.name(),
             review.renders().stream().map(SavedRender::path).toList(),
-            review.rollback());
+            review.rollback(),
+            review.plan().scope().inspection());
     // Keep the inspected versions beside the preview. The paths alone cannot identify the images.
     displayedReview = review;
     return invocation;

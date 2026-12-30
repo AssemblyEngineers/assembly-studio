@@ -162,7 +162,8 @@ final class RenderAllPanel extends LocalCommandPanel {
         120_000,
         "renderAll",
         "Choose the plan and views to render.",
-        "Create images of one saved view or all views in this plan. Rendering saves local files without contacting a server or changing the world.",
+        "Create images of one saved view or all views in this plan. Rendering saves local files"
+            + " without contacting a server or changing the world.",
         "Render",
         "Cancel render");
     this.inspect = Objects.requireNonNull(inspect);
@@ -258,12 +259,24 @@ final class RenderAllPanel extends LocalCommandPanel {
         });
   }
 
+  private PlanInspection.@Nullable Result inspectPlan(String selected) {
+    var world = scope().world();
+    return world == null
+        ? inspect.apply(site(), selected)
+        : PlanInspection.inspect(world, selected);
+  }
+
   private @Nullable PreparedViews inspectViews(String selected) {
     try {
-      var result = inspect.apply(site(), selected);
+      var result = inspectPlan(selected);
       if (result == null || result.manifest() == null) return null;
       var manifest = result.manifest();
-      var game = PlanInspection.registryGame(site(), manifest).orElse(null);
+      var world = scope().world();
+      var game =
+          (world == null
+                  ? PlanInspection.registryGame(site(), manifest)
+                  : PlanInspection.registryGame(world, manifest))
+              .orElse(null);
       var provenance = manifest.provenance();
       if (game == null && provenance != null && provenance.registry() != null) return null;
       return new PreparedViews(manifest, result.version(), game);
@@ -382,9 +395,10 @@ final class RenderAllPanel extends LocalCommandPanel {
     if (frozen.isEmpty()) return;
     var first = frozen.getFirst().arguments();
     outputFiles.setText(
-        ".ae/plans/"
-            + first.get(2)
-            + "/renders/\n"
+        (scope().world() == null
+                ? ".ae/plans/" + first.get(2) + "/renders/"
+                : Objects.requireNonNull(prepared).manifest().worldRenderDirectory())
+            + "\n"
             + frozen.stream()
                 .map(run -> run.arguments().get(6) + "." + run.arguments().get(8) + ".png")
                 .collect(Collectors.joining(", ")));
@@ -399,7 +413,10 @@ final class RenderAllPanel extends LocalCommandPanel {
         + CommandDefaults.shortId(frozen.getFirst().arguments().get(2))
         + ": "
         + String.join(", ", views)
-        + ". The images are saved in this site. No server is contacted and the world is not"
+        + (scope().world() == null
+            ? ". The images are saved in this site."
+            : ". The images are saved in " + scope().label() + ".")
+        + " No server is contacted and the world is not"
         + " changed.";
   }
 
@@ -414,12 +431,13 @@ final class RenderAllPanel extends LocalCommandPanel {
                 ALL_VIEWS.equals(view.getSelectedItem()) || name.equals(view.getSelectedItem()))
             .map(view ->
                 RenderGeneration.invocation(
-                    executablePath(),
-                    site(),
-                    manifest.planId(),
-                    assets.getText(),
-                    view,
-                    (String) image.getSelectedItem()))
+                        executablePath(),
+                        site(),
+                        manifest.planId(),
+                        assets.getText(),
+                        view,
+                        (String) image.getSelectedItem())
+                    .inWorld(scope().inspection()))
             .toList();
     new RenderBatch(frozen);
     return frozen;
@@ -433,11 +451,12 @@ final class RenderAllPanel extends LocalCommandPanel {
         frozen,
         batches.apply(frozen),
         () -> {
-          if (selection == null
-              || !selection.matches(inspect.apply(site(), selection.manifest().planId())))
-            return "The saved plan changed or could not be inspected. Load views and review commands again.";
+          if (selection == null || !selection.matches(inspectPlan(selection.manifest().planId())))
+            return "The saved plan changed or could not be inspected. Load views and review"
+                + " commands again.";
           if (archive != null && !archive.stillAvailable())
-            return "The asset archive changed or could not be read. Choose it and review the commands again.";
+            return "The asset archive changed or could not be read. Choose it and review the"
+                + " commands again.";
           return null;
         });
   }
@@ -454,7 +473,8 @@ final class RenderAllPanel extends LocalCommandPanel {
         stopped
             ? CommandReport.Stopped.FACT + " Read its error output below before rendering again."
             : noCells
-                ? "The plan has no cells to draw. Check its findings, then create a plan with cells before rendering again."
+                ? "The plan has no cells to draw. Check its findings, then create a plan with cells"
+                    + " before rendering again."
                 : findings.isEmpty()
                     ? "Read the result before rendering again."
                     : "Check the findings before rendering again.";

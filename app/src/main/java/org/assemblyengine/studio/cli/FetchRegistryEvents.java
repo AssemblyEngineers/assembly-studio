@@ -31,6 +31,10 @@ public final class FetchRegistryEvents {
   public record Invalid(String reason) implements Result {}
 
   public static Result parse(String stdout, int exit, String server) {
+    return parse(stdout, exit, server, ".ae");
+  }
+
+  static Result parse(String stdout, int exit, String server, String store) {
     try {
       validateServer(server);
       requireLines(stdout);
@@ -46,7 +50,7 @@ public final class FetchRegistryEvents {
         case "finished" -> {
           keys(terminal, Set.of("event", "path"), Set.of());
           String path = string(terminal, "path");
-          if (exit != 0 || !path.matches("\\.ae/registry/[0-9a-f]{64}\\.json"))
+          if (exit != 0 || !FetchSnapshotEvents.storedPath(path, store, "registry"))
             throw bad("invalid stored path or exit");
           yield new Stored(path);
         }

@@ -182,6 +182,12 @@ public final class WorldFormat {
     return root;
   }
 
+  /// A saved follow-up must refer to the same declaration, including its historical boundary.
+  public String declarationFingerprint() {
+    return ArtifactSha256.fingerprint(
+        declaration.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  }
+
   public String world() {
     return world;
   }

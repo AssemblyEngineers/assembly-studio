@@ -81,7 +81,8 @@ public final class RenderBatch {
         throw new IllegalArgumentException("Batch commands must use the default camera.");
       var a = invocation.arguments();
       var b = first.arguments();
-      if (!Objects.equals(invocation.engine(), first.engine())
+      if (!Objects.equals(invocation.world(), first.world())
+          || !Objects.equals(invocation.engine(), first.engine())
           || !invocation.executable().equals(first.executable())
           || !invocation.directory().equals(first.directory())
           || !a.get(2).equals(b.get(2))
@@ -169,7 +170,9 @@ public final class RenderBatch {
     } catch (Throwable e) {
       var report =
           new CommandReport(
-              "Studio couldn’t collect the render result. Files may have changed and the command may still be running. Check and stop it and its child processes before trying again. "
+              "Studio couldn’t collect the render result. Files may have changed and the command"
+                  + " may still be running. Check and stop it and its child processes before trying"
+                  + " again. "
                   + e.getClass().getSimpleName(),
               "",
               "",

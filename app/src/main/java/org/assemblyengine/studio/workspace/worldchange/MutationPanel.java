@@ -1055,7 +1055,6 @@ public final class MutationPanel extends DialogScaffold {
         || !evidence.reportedSuccess()
         || !evidence.savedRecordsAgree()) return null;
     var review = run.review();
-    if (review.world() != null) return null;
     boolean apply = review.mode() == MutationReview.Mode.APPLY;
     String plan = apply ? review.artifact() : review.receiptMetadata().orElseThrow().planId();
     return new OperationFollowThrough.Operation(

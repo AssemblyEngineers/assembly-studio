@@ -152,7 +152,8 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
     var connection =
         server instanceof LanguageServerSession session ? session.connection().orElse(null) : null;
     if (connection == null
-        || !connection.command().equals(List.of(operation.executable().toString(), "serve"))) {
+        || !connection.command().equals(List.of(operation.executable().toString(), "serve"))
+        || !matchesWorld(operation)) {
       done.accept(null, ComparisonFailure.CONNECTION);
       return;
     }
@@ -192,6 +193,13 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
                         SwingUtilities::invokeLater);
             },
             SwingUtilities::invokeLater);
+  }
+
+  private boolean matchesWorld(Operation operation) {
+    var expected = operation.reads().isEmpty() ? null : operation.reads().getFirst().world();
+    return expected == null
+        || server instanceof LanguageServerSession session
+            && session.world().filter(expected::sameScope).isPresent();
   }
 
   private static @Nullable ComparisonFailure comparisonTarget(
@@ -250,7 +258,8 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
   private static @Nullable String receiptCheckRefusal(Invocation check) {
     var target = check.readTarget();
     if (target == null)
-      return "The saved check has no reviewed engine. Open Check applied change against world to review a new check.";
+      return "The saved check has no reviewed engine. Open Check applied change against world to"
+          + " review a new check.";
     return switch (target.validateExecutable(check.executable())) {
       case MATCH -> null;
       case CHANGED -> "The reviewed engine has changed. Restore it before retrying.";
@@ -280,7 +289,7 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
         || !(report.observation() instanceof CommandReport.Fetch fetch)
         || !fetch.stored()) return null;
     var path = Objects.requireNonNull(fetch.path()); // A stored fetch has its path.
-    if (path.startsWith(".ae/registry/") != registry) return null;
+    if (path.contains("/registry/") != registry) return null;
     return FetchTiles.digest(path);
   }
 

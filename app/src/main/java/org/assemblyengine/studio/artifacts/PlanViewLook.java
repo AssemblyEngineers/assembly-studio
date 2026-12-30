@@ -23,15 +23,28 @@ public final class PlanViewLook {
     if (view.equals(TOP) || view.equals(ISO)) return view;
     try {
       var file = site.resolve(".ae").resolve("plans").resolve(planId).resolve("views.json");
-      if (Json.parse(Files.readString(file)) instanceof Map<?, ?> root
-          && root.get("views") instanceof List<?> views)
-        for (var item : views)
-          if (item instanceof Map<?, ?> declared
-              && view.equals(declared.get("name"))
-              && TOP.equals(declared.get("look"))) return TOP;
+      return look(Files.readString(file), view);
     } catch (IOException | RuntimeException unreadable) {
       return ISO;
     }
+  }
+
+  public static String of(WorldFormat world, String planId, String view) {
+    if (view.equals(TOP) || view.equals(ISO)) return view;
+    try {
+      var metadata = WorldPlan.metadata(world, planId);
+      return look(metadata.companion("views.json"), view);
+    } catch (IOException | RuntimeException unreadable) {
+      return ISO;
+    }
+  }
+
+  private static String look(String text, String view) {
+    if (Json.parse(text) instanceof Map<?, ?> root && root.get("views") instanceof List<?> views)
+      for (var item : views)
+        if (item instanceof Map<?, ?> declared
+            && view.equals(declared.get("name"))
+            && TOP.equals(declared.get("look"))) return TOP;
     return ISO;
   }
 }

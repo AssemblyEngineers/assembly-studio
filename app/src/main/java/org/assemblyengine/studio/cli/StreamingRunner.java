@@ -82,12 +82,39 @@ public final class StreamingRunner {
   ///
   /// @param listener who is told, or null to run exactly as [ProcessRunner] does
   public ProcessRunner.Result run(Invocation invocation, @Nullable Listener listener) {
-    if (listener == null) return runner.run(invocation);
+    return run(invocation, listener, null);
+  }
+
+  /// Only validated fetch adapters request the scoped path. A generic caller cannot opt in.
+  ProcessRunner.Result fetch(Invocation invocation, @Nullable Listener listener) {
+    var expected = invocation.world();
+    if (expected == null) return run(invocation, listener);
+    try {
+      return run(
+          invocation,
+          listener,
+          PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true));
+    } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      return new ProcessRunner.StartupFailure(
+          new IOException(CommandSupport.message(failure), failure),
+          ProcessRunner.Lifecycle.notLaunched());
+    }
+  }
+
+  private ProcessRunner.Result run(
+      Invocation invocation,
+      @Nullable Listener listener,
+      org.assemblyengine.studio.artifacts.WorldInspection.@Nullable World world) {
+    if (listener == null)
+      return world == null ? runner.run(invocation) : runner.scoped(invocation, world, null);
     var dispatch = new Dispatch(listener);
     var lines = new Lines(dispatch::event);
     ProcessRunner.Result result = null;
     try {
-      result = runner.run(invocation, lines::accept);
+      result =
+          world == null
+              ? runner.run(invocation, lines::accept)
+              : runner.scoped(invocation, world, lines::accept);
       return result;
     } catch (RuntimeException e) {
       // The listener must hear that the run is over, whatever the reason.

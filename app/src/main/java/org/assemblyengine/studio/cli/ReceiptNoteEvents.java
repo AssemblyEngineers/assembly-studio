@@ -43,6 +43,10 @@ public final class ReceiptNoteEvents {
   }
 
   public static Result parse(String stdout, int exitCode, String plan, boolean rollback) {
+    return parse(stdout, exitCode, plan, rollback, ".ae");
+  }
+
+  static Result parse(String stdout, int exitCode, String plan, boolean rollback, String store) {
     try {
       if (plan == null || !plan.matches("p-[0-9a-f]{16}")) throw bad("invalid plan");
       requireLines(stdout);
@@ -61,7 +65,7 @@ public final class ReceiptNoteEvents {
           String id = string(terminal, "plan_id");
           String path = string(terminal, "path");
           if (!id.equals(plan)
-              || !path.equals(".ae/reviews/" + plan + (rollback ? ".rollback.json" : ".json")))
+              || !path.equals(store + "/reviews/" + plan + (rollback ? ".rollback.json" : ".json")))
             throw bad("invalid plan identity or path");
           yield new Finished(id, path);
         }

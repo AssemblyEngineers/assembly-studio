@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -12,6 +13,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview;
@@ -39,7 +42,9 @@ final class PendingOperationCodec {
   private static Map<String, Object> fields(State state) {
     var operation = state.operation();
     var root = new LinkedHashMap<String, Object>();
-    root.put("version", 1L);
+    var world = operation.reads().isEmpty() ? null : operation.reads().getFirst().world();
+    root.put("version", world == null ? 1L : 2L);
+    if (world != null) root.put("world", encodeWorld(world));
     root.put("phase", state.phase().name());
     root.put("apply", operation.apply());
     root.put("server", operation.server());
@@ -67,6 +72,27 @@ final class PendingOperationCodec {
     return root;
   }
 
+  private static Map<String, Object> encodeWorld(WorldInspection.World world) {
+    var assembly = world.assembly();
+    return Map.of(
+        "name",
+        world.format().world(),
+        "assembly",
+        assembly.name(),
+        "dimension",
+        assembly.dimension(),
+        "format",
+        world.format().declarationFingerprint(),
+        "min",
+        point(assembly.min()),
+        "max",
+        point(assembly.max()));
+  }
+
+  private static List<Long> point(WorldInspection.Point point) {
+    return List.of(point.x(), point.y(), point.z());
+  }
+
   private static Map<String, Object> encodeRead(Invocation read) {
     var fields = new LinkedHashMap<String, Object>();
     fields.put("executable", read.executable().toString());
@@ -87,8 +113,10 @@ final class PendingOperationCodec {
     try {
       // A record that lacks a required member throws here and is reported as unreadable.
       var root = Json.object(Objects.requireNonNull(Json.parse(text)));
-      if (!Long.valueOf(1).equals(root.get("version")) || !site.equals(path(root, "site")))
-        return null;
+      var version = root.get("version");
+      if (!(Long.valueOf(1).equals(version) || Long.valueOf(2).equals(version))
+          || Long.valueOf(2).equals(version) != root.containsKey("world")
+          || !site.equals(path(root, "site"))) return null;
       var operation = decodeOperation(root, site);
       var phase = Phase.valueOf(text(root, "phase"));
       var snapshot = (String) root.get("snapshot");
@@ -101,7 +129,7 @@ final class PendingOperationCodec {
           new State(
               operation, phase, snapshot, unchecked, differences, "", retryOutcome(root, phase));
       return restoreSnapshot(root, state);
-    } catch (RuntimeException unreadable) {
+    } catch (IOException | RuntimeException unreadable) {
       return null;
     }
   }
@@ -151,13 +179,20 @@ final class PendingOperationCodec {
     return Optional.of(new Unavailable(Reason.UNREADABLE));
   }
 
-  private static Operation decodeOperation(Map<String, @Nullable Object> root, Path site) {
+  private static Operation decodeOperation(Map<String, @Nullable Object> root, Path site)
+      throws IOException {
     var target =
         root.containsKey("engine_digest")
             ? new MutationReview.ReadTarget(
                 text(root, "engine_digest"), text(root, "servers_digest"))
             : null;
     var reads = decodeReads(Objects.requireNonNull(root.get("reads")), target != null);
+    if (root.containsKey("world")) {
+      if (reads.isEmpty() || target == null)
+        throw new IllegalArgumentException("Missing reviewed world reads");
+      var world = decodeWorld(site, Json.object(Objects.requireNonNull(root.get("world"))));
+      reads = reads.stream().map(read -> read.inWorld(world)).toList();
+    }
     var operation =
         new Operation(
             (Boolean) Objects.requireNonNull(root.get("apply")),
@@ -174,6 +209,29 @@ final class PendingOperationCodec {
                 .toList());
     if (!reads.isEmpty()) operation.readConfiguration();
     return operation;
+  }
+
+  private static WorldInspection.World decodeWorld(Path site, Map<String, @Nullable Object> fields)
+      throws IOException {
+    var format = WorldFormat.read(site, text(fields, "name"), text(fields, "assembly"));
+    var assembly =
+        new WorldInspection.Assembly(
+            format.assembly(),
+            text(fields, "dimension"),
+            point(fields.get("min")),
+            point(fields.get("max")));
+    var world = new WorldInspection.World(format, assembly, null);
+    if (!encodeWorld(world).equals(fields)) throw new IOException("The reviewed world changed.");
+    world.checkCurrent();
+    return world;
+  }
+
+  private static WorldInspection.Point point(@Nullable Object value) {
+    var coordinates = Json.array(Objects.requireNonNull(value));
+    return new WorldInspection.Point(
+        (Long) Objects.requireNonNull(coordinates.get(0)),
+        (Long) Objects.requireNonNull(coordinates.get(1)),
+        (Long) Objects.requireNonNull(coordinates.get(2)));
   }
 
   private static List<Invocation> decodeReads(Object value, boolean reviewedTarget) {

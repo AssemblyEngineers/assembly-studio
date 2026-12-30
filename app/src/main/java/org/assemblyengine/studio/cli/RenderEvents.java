@@ -51,6 +51,17 @@ public final class RenderEvents {
       String view,
       String image,
       @Nullable Camera camera) {
+    return parse(stdout, exitCode, plan, view, image, camera, ".ae/plans/" + plan + "/renders/");
+  }
+
+  static Result parse(
+      String stdout,
+      int exitCode,
+      String plan,
+      String view,
+      String image,
+      @Nullable Camera camera,
+      String directory) {
     String slot = camera == null || camera.isDefault() ? "" : ".camera";
     try {
       RenderGeneration.validateRequest(plan, "assets.zip", view, image);
@@ -72,9 +83,7 @@ public final class RenderEvents {
           var findings = findings(terminal);
           if (terminal.containsKey("path")) {
             String path = string(terminal, "path");
-            if (!findings.isEmpty()
-                || !path.equals(
-                    ".ae/plans/" + plan + "/renders/" + view + "." + image + slot + ".png"))
+            if (!findings.isEmpty() || !path.equals(directory + view + "." + image + slot + ".png"))
               throw bad("invalid render path or findings");
             yield new Rendered(path);
           }

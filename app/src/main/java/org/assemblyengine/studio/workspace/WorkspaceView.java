@@ -1437,6 +1437,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private PlanPane createPlanPane() {
     var pane = new PlanPane(site.root(), this::renderPlan);
+    pane.renders().useWorld(scope().world());
     pane.attachActions(this);
     pane.planFindings(
         (id, version) -> savedArtifacts.findings(id, version, localCommandRuns, site.root()));
@@ -1613,7 +1614,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             () -> run("file.open-site"),
             Actions.get("engine.settings").name(),
             () -> run("engine.settings"));
-    view3d.renders().useSite(site.root());
+    var world = scope().world();
+    if (world == null) view3d.renders().useSite(site.root());
+    else view3d.renders().useWorld(world);
     view3d.renders().onRender(this::renderPlan);
     view3d
         .renders()
@@ -1621,10 +1624,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             site.isDemo()
                 ? null
                 : new RenderCameraRuns(
-                    site.root(),
-                    engines::current,
-                    this::renderArchivePath,
-                    mutationRuns.ownership()));
+                    scope(), engines::current, this::renderArchivePath, mutationRuns.ownership()));
     view3d.renders().onShowPlan(() -> run("view.plan"));
   }
 

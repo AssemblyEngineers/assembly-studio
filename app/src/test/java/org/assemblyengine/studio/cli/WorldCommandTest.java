@@ -115,6 +115,102 @@ class WorldCommandTest {
   }
 
   @Test
+  void fetchOnlyAcceptsTheInspectedWorldStoreAndRechecksBeforeEachRead() throws Exception {
+    var reads =
+        FetchWorld.invocations(engine, root, config, "sandbox", "minecraft:overworld", "0,0,1,1")
+            .stream()
+            .map(read -> read.inWorld(world))
+            .toList();
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new FetchWorld(List.of(reads.getFirst(), reads.getLast().inWorld(null))));
+    var digest = "a".repeat(64);
+    var reply = temp.resolve("reply");
+    var events =
+        """
+        {"event":"started","command":"fetch snapshot","server":"sandbox"}
+        {"event":"progress","done":1,"total":1,"path":".ae-world/snapshots/%s.json","reused":false}
+        {"event":"finished","path":".ae-world/manifests/%s.json"}
+        """
+            .formatted(digest, digest);
+    Files.writeString(reply, events.replace(".ae-world/snapshots", ".ae/snapshots"));
+    assertEquals(
+        RenderBatch.Status.STOPPED, new FetchWorld(reads).run().children().getFirst().status());
+    Files.writeString(reply, events);
+    Files.writeString(root.resolve("after"), PENDING);
+    var children = new FetchWorld(reads).run().children();
+    assertEquals(
+        CommandReport.Fetch.stored(".ae-world/manifests/" + digest + ".json"),
+        children.getFirst().report().observation());
+    assertEquals(RenderBatch.Status.STOPPED, children.getLast().status());
+    assertEquals(2, Files.readAllLines(log).size());
+    Files.writeString(root.resolve("inspection"), WORLD);
+    Files.writeString(
+        reply,
+        """
+        {"event":"started","command":"fetch registry","server":"sandbox"}
+        {"event":"finished","path":".ae-world/registry/%s.json"}
+        """
+            .formatted(digest));
+    assertEquals(
+        CommandReport.Fetch.stored(".ae-world/registry/" + digest + ".json"),
+        new FetchWorld(reads).resumeRegistry(reads.getLast()).observation());
+  }
+
+  @Test
+  void renderAndNoteRequireTheCheckedWorldPlanAndExactPublishedPaths() throws Exception {
+    var plan = WorldPlanFixtures.current(root);
+    var image = ".ae-world/plans/" + plan + "/renders/iso.change.png";
+    var render =
+        RenderGeneration.invocation(engine.executable(), root, plan, "assets.zip", "iso", "change")
+            .with(engine)
+            .inWorld(world);
+    var reply = temp.resolve("reply");
+    var events =
+        """
+        {"event":"started","command":"render","plan_id":"%s","view":"iso","image":"change"}
+        {"event":"finished","findings":[],"path":"%s"}
+        """
+            .formatted(plan, image);
+    Files.writeString(reply, events.replace(".ae-world/plans", ".ae-world/history/legacy/plans"));
+    assertTrue(!new RenderGeneration().runOutcome(render).rendered());
+    Files.writeString(reply, events);
+    assertTrue(new RenderGeneration().runOutcome(render).rendered());
+    var historical = image.replace(".ae-world/plans", ".ae-world/history/legacy/plans");
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            ReceiptNote.invocation(
+                engine.executable(),
+                root,
+                plan,
+                "reader",
+                List.of(image, historical),
+                false,
+                world));
+    var wrong =
+        ReceiptNote.invocation(
+                engine.executable(), root, plan, "reader", List.of(historical), false, world)
+            .with(engine);
+    assertTrue(new ReceiptNote().run(wrong).summary().contains("selected world plan"));
+    assertEquals(2, Files.readAllLines(log).size());
+    var note =
+        ReceiptNote.invocation(
+                engine.executable(), root, plan, "reader", List.of(image), false, world)
+            .with(engine);
+    Files.writeString(
+        reply,
+        """
+        {"event":"started","command":"receipt note","plan_id":"%s"}
+        {"event":"finished","plan_id":"%s","path":".ae-world/reviews/%s.json"}
+        """
+            .formatted(plan, plan, plan));
+    assertTrue(new ReceiptNote().run(note).summary().contains("couldn’t verify"));
+    liveApproval(plan, RecordFixtures.id(2), "missing");
+    assertTrue(new ReceiptNote().run(note).summary().contains("Inspection saved"));
+  }
+
+  @Test
   void applyRunsTheReviewedWorldPlanAndMatchesTheNewEntry() throws Exception {
     apply(null, MutationEvidence.Status.CONSISTENT);
   }

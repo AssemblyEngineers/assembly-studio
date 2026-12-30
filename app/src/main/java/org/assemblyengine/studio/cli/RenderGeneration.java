@@ -1,11 +1,13 @@
 package org.assemblyengine.studio.cli;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
 import org.jspecify.annotations.Nullable;
@@ -101,9 +103,24 @@ public final class RenderGeneration {
     List<String> args = invocation.arguments();
     String invalid = CommandSupport.validatePaths(invocation);
     if (invalid != null) return new Outcome(invalid(invalid), false);
-    var result = runner.run(invocation);
-    var outcome = outcome(result, args.get(2), args.get(6), args.get(8), cameraOf(args));
-    return new Outcome(outcome.report(), outcome.rendered());
+    var expected = invocation.world();
+    if (expected == null)
+      return outcome(runner.run(invocation), args.get(2), args.get(6), args.get(8), cameraOf(args));
+    try {
+      var current = PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true);
+      var manifest = PlanInspection.inspect(current.format(), args.get(2)).manifest();
+      if (manifest == null || !manifest.views().contains(args.get(6)))
+        return new Outcome(invalid("Choose a saved view of this world plan."), false);
+      return outcome(
+          runner.scoped(invocation, current, null),
+          args.get(2),
+          args.get(6),
+          args.get(8),
+          cameraOf(args),
+          manifest.worldRenderDirectory());
+    } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      return new Outcome(invalid(CommandSupport.message(failure)), false);
+    }
   }
 
   static void validateInvocation(Invocation invocation) {
@@ -160,12 +177,22 @@ public final class RenderGeneration {
       String view,
       String image,
       @Nullable Camera camera) {
+    return outcome(result, plan, view, image, camera, ".ae/plans/" + plan + "/renders/");
+  }
+
+  private static Outcome outcome(
+      ProcessRunner.Result result,
+      String plan,
+      String view,
+      String image,
+      @Nullable Camera camera,
+      String directory) {
     boolean rendered =
         result instanceof ProcessRunner.Completed completed
             && !result.lifecycle().releaseBlocked()
-            && RenderEvents.parse(completed.stdout(), 0, plan, view, image, camera)
+            && RenderEvents.parse(completed.stdout(), 0, plan, view, image, camera, directory)
                 instanceof RenderEvents.Rendered;
-    return new Outcome(report(result, plan, view, image, camera), rendered);
+    return new Outcome(report(result, plan, view, image, camera, directory), rendered);
   }
 
   static CommandReport report(ProcessRunner.Result result, String plan, String view, String image) {
@@ -178,9 +205,20 @@ public final class RenderGeneration {
       String view,
       String image,
       @Nullable Camera camera) {
+    return report(result, plan, view, image, camera, ".ae/plans/" + plan + "/renders/");
+  }
+
+  private static CommandReport report(
+      ProcessRunner.Result result,
+      String plan,
+      String view,
+      String image,
+      @Nullable Camera camera,
+      String directory) {
     var report =
         CommandSupport.report(
-            result, (stdout, exit) -> fromEvents(stdout, exit, plan, view, image, camera));
+            result,
+            (stdout, exit) -> fromEvents(stdout, exit, plan, view, image, camera, directory));
     return !result.lifecycle().releaseBlocked()
             && (result instanceof ProcessRunner.Completed
                 || result instanceof ProcessRunner.Nonzero)
@@ -189,8 +227,14 @@ public final class RenderGeneration {
   }
 
   private static CommandReport fromEvents(
-      String stdout, int exit, String plan, String view, String image, @Nullable Camera camera) {
-    var parsed = RenderEvents.parse(stdout, exit, plan, view, image, camera);
+      String stdout,
+      int exit,
+      String plan,
+      String view,
+      String image,
+      @Nullable Camera camera,
+      String directory) {
+    var parsed = RenderEvents.parse(stdout, exit, plan, view, image, camera, directory);
     String summary;
     if (parsed instanceof RenderEvents.Rendered rendered)
       summary =

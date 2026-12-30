@@ -11,8 +11,8 @@ import javax.swing.SwingUtilities;
 import org.jspecify.annotations.Nullable;
 
 /// The two reads that bring a world into a site: the snapshot of a region, then the registry. Both
-/// reach the server and write only into the site's `.ae` folder, and the second is not started when
-/// the first does not store its file.
+/// reach the server and write only into the selected store, and the second is not started when the
+/// first does not store its file.
 public final class FetchWorld {
   private static final Pattern REGION = Pattern.compile("-?[0-9]+,-?[0-9]+,[0-9]+,[0-9]+");
   private static final int LIMIT = 8 * 1024 * 1024;
@@ -57,6 +57,7 @@ public final class FetchWorld {
         || !isRegistry(b)
         || !a.get(4).equals(b.get(4))
         || !a.get(6).equals(b.get(6))
+        || !Objects.equals(snapshot.world(), registry.world())
         || !Objects.equals(snapshot.engine(), registry.engine())
         || !Objects.equals(snapshot.readTarget(), registry.readTarget())
         || !snapshot.executable().equals(registry.executable())
@@ -192,7 +193,7 @@ public final class FetchWorld {
     if (!matchesReadTarget(invocation)) return new CommandReport(TARGET_CHANGED, "", "");
     var reusedTile = new AtomicBoolean();
     var result =
-        current.run(
+        current.fetch(
             invocation,
             snapshot
                 ? event -> {
@@ -218,7 +219,8 @@ public final class FetchWorld {
 
   private static CommandReport observeFetch(
       Invocation invocation, boolean snapshot, boolean reusedTile, String stdout, int exit) {
-    var report = describeFetch(snapshot, invocation.arguments().get(6), stdout, exit);
+    var report =
+        describeFetch(snapshot, invocation.arguments().get(6), stdout, exit, invocation.store());
     if (!(report.observation() instanceof CommandReport.Fetch fetch) || !fetch.stored())
       return report;
     // A resumed tile can carry samples from another server even when the command names this one.
@@ -229,11 +231,11 @@ public final class FetchWorld {
   }
 
   private static CommandReport describeFetch(
-      boolean snapshot, String server, String stdout, int exit) {
+      boolean snapshot, String server, String stdout, int exit, String store) {
     String summary;
     String storedPath = null;
     if (snapshot) {
-      var parsed = FetchSnapshotEvents.parse(stdout, exit, server, true);
+      var parsed = FetchSnapshotEvents.parse(stdout, exit, server, true, store);
       if (parsed instanceof FetchSnapshotEvents.Stored stored) storedPath = stored.path();
       summary =
           switch (parsed) {
@@ -252,7 +254,7 @@ public final class FetchWorld {
                 "The engine returned an unreadable world snapshot result: " + invalid.reason();
           };
     } else {
-      var parsed = FetchRegistryEvents.parse(stdout, exit, server);
+      var parsed = FetchRegistryEvents.parse(stdout, exit, server, store);
       if (parsed instanceof FetchRegistryEvents.Stored stored) storedPath = stored.path();
       summary =
           switch (parsed) {

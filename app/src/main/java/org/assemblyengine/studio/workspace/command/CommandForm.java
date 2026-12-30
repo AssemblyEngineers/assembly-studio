@@ -18,7 +18,6 @@ public enum CommandForm {
   CHECK,
   ROLLBACK;
 
-  private static final String WORLD_UNAVAILABLE = "This command is unavailable for this world.";
   public static final String PLAN_MISSING = "The selected plan is no longer available.";
   private static final String RECEIPT_MISSING =
       "The selected applied change is no longer available. Choose another.";
@@ -56,7 +55,6 @@ public enum CommandForm {
       } catch (java.io.IOException | SecurityException unavailable) {
         return selectionChangedReason();
       }
-      if (!worldSupported()) return WORLD_UNAVAILABLE;
       if (!readsPlanTarget()) {
         var result = inspectReceipt(target);
         if (this == CHECK) return checkReceiptRefusal(target, result, selectionChangedReason());
@@ -65,8 +63,9 @@ public enum CommandForm {
         return ReceiptEligibility.rollbackReason(result.receipt());
       }
       var plan = inspectPlan(target);
-      if (plan.manifest() == null || plan.manifest().historical() || target.changed(plan.version()))
-        return selectionChangedReason();
+      if (plan.manifest() == null
+          || (plan.manifest().historical() && !acceptsHistoricalPlan())
+          || target.changed(plan.version())) return selectionChangedReason();
       return null;
     }
     if (this == CHECK) {
@@ -116,8 +115,8 @@ public enum CommandForm {
   /// Runs after the picker read. The requested ID must still denote an eligible artifact in this
   /// site, and a surface that showed a version must still be looking at the same saved bytes.
   Selection readTarget(@Nullable CommandTarget target, CommandDefaults available) {
-    if (available.scope().world() != null && !worldSupported())
-      return new Selection(available, WORLD_UNAVAILABLE);
+    if (available.scope().world() != null && usesPlan() && available.plans().ids().isEmpty())
+      return new Selection(available, PLAN_MISSING);
     if (target == null) return new Selection(available, null);
     if (!target.scope().sameScope(available.scope())) {
       var reason =
@@ -133,8 +132,8 @@ public enum CommandForm {
     return readsPlanTarget() ? readPlan(target, available) : readReceipt(target, available);
   }
 
-  private boolean worldSupported() {
-    return this == PLAN || this == CHECK || this == APPLY || this == DRY_RUN || this == ROLLBACK;
+  private boolean acceptsHistoricalPlan() {
+    return this == RENDER || this == NOTE;
   }
 
   private static ReceiptInspection.Result inspectReceipt(CommandTarget target) {
@@ -156,7 +155,7 @@ public enum CommandForm {
     if (plan.status() == PlanInspection.Status.ABSENT)
       return new Selection(available, PLAN_MISSING);
     if (plan.manifest() == null) return new Selection(available, PlanEvidence.readReason(plan));
-    if (plan.manifest().historical())
+    if (plan.manifest().historical() && !acceptsHistoricalPlan())
       return new Selection(
           available,
           this == PLAN
@@ -208,7 +207,8 @@ public enum CommandForm {
         checkReceiptRefusal(
             target,
             result,
-            "The file recording this change was modified. Read it again before opening the command.");
+            "The file recording this change was modified. Read it again before opening the"
+                + " command.");
     if (refusal != null) return new Selection(available, refusal);
     // The targeted read can be newer than the headers read for the picker.
     // readReceipt has already returned when there is no receipt.

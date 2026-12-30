@@ -11,6 +11,7 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.ui.CameraRunner;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.jspecify.annotations.Nullable;
 
@@ -23,6 +24,7 @@ import org.jspecify.annotations.Nullable;
 /// cannot overlap Render all.
 final class RenderCameraRuns implements CameraRunner {
   private final Path site;
+  private final SiteScope scope;
   private final Supplier<Optional<Engine>> engine;
   private final Supplier<Path> archive;
   private final SiteCommandOwnership ownership;
@@ -37,7 +39,16 @@ final class RenderCameraRuns implements CameraRunner {
       Supplier<Optional<Engine>> engine,
       Supplier<Path> archive,
       SiteCommandOwnership ownership) {
-    this.site = site;
+    this(SiteScope.legacy(site), engine, archive, ownership);
+  }
+
+  RenderCameraRuns(
+      SiteScope scope,
+      Supplier<Optional<Engine>> engine,
+      Supplier<Path> archive,
+      SiteCommandOwnership ownership) {
+    this.scope = scope;
+    this.site = scope.root();
     this.engine = engine;
     this.archive = archive;
     this.ownership = ownership;
@@ -79,7 +90,8 @@ final class RenderCameraRuns implements CameraRunner {
     var invocation =
         RenderGeneration.invocation(
                 chosen.get().executable(), site, plan, archive.toString(), view, image, camera)
-            .with(chosen.get());
+            .with(chosen.get())
+            .inWorld(scope.inspection());
     try {
       var canonical = ownership.resolve(site);
       var lease = ownership.acquire(canonical);

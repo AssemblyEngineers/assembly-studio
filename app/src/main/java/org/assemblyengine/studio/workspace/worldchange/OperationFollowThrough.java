@@ -573,6 +573,7 @@ public final class OperationFollowThrough {
       check = CheckEvidence.invocation(operation.executable(), operation.site(), id, snapshot);
       if (operation.target() != null)
         check = check.with(new Engine(operation.executable())).withReadTarget(operation.target());
+      if (!operation.reads().isEmpty()) check = check.inWorld(operation.reads().getFirst().world());
     } catch (IllegalArgumentException unusable) {
       unchecked.add(id);
       verify(operation, snapshot, receipts, at + 1, unchecked, differences, true);

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.cli;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -7,6 +8,9 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.jspecify.annotations.Nullable;
 
 /** Runs a bounded receipt note command through the process adapter. */
@@ -28,7 +32,18 @@ public final class ReceiptNote {
 
   public static Invocation invocation(
       Path executable, Path site, String plan, String by, List<String> renders, boolean rollback) {
-    validate(plan, by, renders, rollback);
+    return invocation(executable, site, plan, by, renders, rollback, null);
+  }
+
+  public static Invocation invocation(
+      Path executable,
+      Path site,
+      String plan,
+      String by,
+      List<String> renders,
+      boolean rollback,
+      WorldInspection.@Nullable World world) {
+    validate(plan, by, renders, rollback, world != null);
     var args = new ArrayList<>(List.of("--json", "receipt", "note", plan));
     if (rollback) args.add("--rollback");
     args.addAll(List.of("--by", by));
@@ -36,7 +51,7 @@ public final class ReceiptNote {
       args.add("--render");
       args.add(render);
     }
-    return new Invocation(executable, site, args);
+    return new Invocation(executable, site, args).inWorld(world);
   }
 
   public void cancel() {
@@ -50,12 +65,7 @@ public final class ReceiptNote {
     List<String> args = invocation.arguments();
     boolean rollback = args.size() > 4 && args.get(4).equals("--rollback");
     int byOption = rollback ? 5 : 4;
-    if (args.size() < byOption + 4
-        || (args.size() - byOption) % 2 != 0
-        || !args.get(0).equals("--json")
-        || !args.get(1).equals("receipt")
-        || !args.get(2).equals("note")
-        || !args.get(byOption).equals("--by"))
+    if (!matchesCommand(args, byOption))
       return invalid("arguments must match the fixed receipt note command.");
     var renders = new ArrayList<String>();
     for (int i = byOption + 2; i < args.size(); i += 2) {
@@ -64,14 +74,78 @@ public final class ReceiptNote {
       renders.add(args.get(i + 1));
     }
     try {
-      validate(args.get(3), args.get(byOption + 1), renders, rollback);
+      validate(args.get(3), args.get(byOption + 1), renders, rollback, invocation.world() != null);
     } catch (IllegalArgumentException e) {
       return invalid(e.getMessage());
     }
     String invalid = CommandSupport.validatePaths(invocation);
     if (invalid != null) return invalid(invalid);
-    var result = runner.run(invocation);
-    return report(result, args.get(3), rollback);
+    var expected = invocation.world();
+    if (expected == null) return report(runner.run(invocation), args.get(3), rollback);
+    return runWorld(invocation, expected, args.get(3), args.get(byOption + 1), renders, rollback);
+  }
+
+  private static boolean matchesCommand(List<String> args, int byOption) {
+    return args.size() >= byOption + 4
+        && (args.size() - byOption) % 2 == 0
+        && args.subList(0, 3).equals(List.of("--json", "receipt", "note"))
+        && args.get(byOption).equals("--by");
+  }
+
+  private CommandReport runWorld(
+      Invocation invocation,
+      WorldInspection.World expected,
+      String plan,
+      String reviewer,
+      List<String> renders,
+      boolean rollback) {
+    try {
+      var current = PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true);
+      var manifest = PlanInspection.inspect(current.format(), plan).manifest();
+      if (manifest == null
+          || renders.stream().anyMatch(path -> !path.startsWith(manifest.worldRenderDirectory())))
+        return invalid("Choose renders from the selected world plan.");
+      var result = runner.scoped(invocation, current, null);
+      var report = report(result, plan, rollback, invocation.store());
+      if (result instanceof ProcessRunner.Completed completed
+          && ReceiptNoteEvents.parse(completed.stdout(), 0, plan, rollback, invocation.store())
+              instanceof ReceiptNoteEvents.Finished) {
+        if (!published(current, manifest, reviewer, renders, rollback))
+          return CommandSupport.uncertainWrites(
+              new CommandReport(
+                  "Studio couldn’t verify the saved inspection record.",
+                  report.stdout(),
+                  report.stderr(),
+                  report.lifecycle(),
+                  null),
+              UNCERTAIN);
+      }
+      return report;
+    } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      return invalid(CommandSupport.message(failure));
+    }
+  }
+
+  private static boolean published(
+      WorldInspection.World world,
+      PlanInspection.Manifest manifest,
+      String reviewer,
+      List<String> renders,
+      boolean rollback) {
+    var plan = manifest.planId();
+    var inspection =
+        rollback
+            ? InspectionRecordInspection.inspectRollback(world.format(), plan)
+            : InspectionRecordInspection.inspect(world.format(), plan);
+    var record = inspection.record();
+    return record != null
+        && record.by().equals(reviewer)
+        && manifest.provenance() != null
+        && record.snapshot().equals(manifest.provenance().snapshot())
+        && record.renders().stream()
+            .map(InspectionRecordInspection.Render::file)
+            .toList()
+            .equals(renders.stream().sorted().toList());
   }
 
   static CommandReport report(ProcessRunner.Result result, String plan) {
@@ -79,8 +153,14 @@ public final class ReceiptNote {
   }
 
   static CommandReport report(ProcessRunner.Result result, String plan, boolean rollback) {
+    return report(result, plan, rollback, ".ae");
+  }
+
+  private static CommandReport report(
+      ProcessRunner.Result result, String plan, boolean rollback, String store) {
     var report =
-        CommandSupport.report(result, (stdout, exit) -> fromEvents(stdout, exit, plan, rollback));
+        CommandSupport.report(
+            result, (stdout, exit) -> fromEvents(stdout, exit, plan, rollback, store));
     return !result.lifecycle().releaseBlocked()
             && (result instanceof ProcessRunner.Completed
                 || result instanceof ProcessRunner.Nonzero)
@@ -88,8 +168,9 @@ public final class ReceiptNote {
         : CommandSupport.uncertainWrites(report, UNCERTAIN);
   }
 
-  private static CommandReport fromEvents(String stdout, int exit, String plan, boolean rollback) {
-    var parsed = ReceiptNoteEvents.parse(stdout, exit, plan, rollback);
+  private static CommandReport fromEvents(
+      String stdout, int exit, String plan, boolean rollback, String store) {
+    var parsed = ReceiptNoteEvents.parse(stdout, exit, plan, rollback, store);
     String summary;
     if (parsed instanceof ReceiptNoteEvents.Finished finished)
       summary =
@@ -132,19 +213,30 @@ public final class ReceiptNote {
     return new CommandReport("Invalid: " + message, "", "");
   }
 
-  private static void validate(String plan, String by, List<String> renders, boolean rollback) {
+  private static void validate(
+      String plan, String by, List<String> renders, boolean rollback, boolean world) {
     if (plan == null || !plan.matches("p-[0-9a-f]{16}"))
       throw new IllegalArgumentException("invalid plan ID.");
     if (!isInspectorName(by)) throw new IllegalArgumentException("invalid inspector name.");
     if (renders == null || renders.isEmpty())
       throw new IllegalArgumentException("at least one render is required.");
     var seen = new HashSet<String>();
+    var root =
+        world
+            ? (renders.getFirst() != null
+                    && renders.getFirst().startsWith(".ae-world/history/legacy/")
+                ? ".ae-world/history/legacy"
+                : ".ae-world")
+            : ".ae";
     for (String render : renders) {
       if (render == null
           || !render.matches(
-              "\\.ae/plans/"
+              java.util.regex.Pattern.quote(root)
+                  + "/plans/"
                   + plan
-                  + "/renders/[a-z][a-z0-9_]*\\."
+                  + "/renders/"
+                  + (world ? "(iso|top)" : "[a-z][a-z0-9_]*")
+                  + "\\."
                   + (rollback ? "before" : "(after|before|change)")
                   + "\\.png")
           || !seen.add(render))

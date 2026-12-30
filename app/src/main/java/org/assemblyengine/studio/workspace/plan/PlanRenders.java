@@ -29,6 +29,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import org.assemblyengine.studio.artifacts.RenderImage;
 import org.assemblyengine.studio.artifacts.RenderInspection;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Disclosure;
@@ -82,6 +83,7 @@ public final class PlanRenders extends StudioPanel {
   private final Map<RenderInspection.Rendered, ImageIcon> cache = new HashMap<>();
   private final Map<JButton, String> renderForms = new LinkedHashMap<>();
   private final Map<String, Disclosure> disclosures = new HashMap<>();
+  private @Nullable WorldFormat world;
   private @Nullable RenderOpener open;
   private @Nullable String id;
   private @Nullable SwingWorker<Scan, Void> worker;
@@ -98,6 +100,10 @@ public final class PlanRenders extends StudioPanel {
     add(Ui.title("Renders"), BorderLayout.NORTH);
     add(Ui.column(StudioTheme.px("space-6"), gallery, entries), BorderLayout.CENTER);
     setVisible(false);
+  }
+
+  public void useWorld(@Nullable WorldFormat world) {
+    this.world = world;
   }
 
   public void onOpen(BiConsumer<String, String> callback) {
@@ -197,6 +203,7 @@ public final class PlanRenders extends StudioPanel {
     if (worker != null) worker.cancel(true);
     if (id == null || site == null) return CompletableFuture.completedFuture(null);
     String plan = id;
+    var selectedWorld = world;
     Map<RenderInspection.Rendered, ImageIcon> retained =
         canRetrySavedRenders() ? Map.of() : Map.copyOf(cache);
     int width = StudioTheme.px("dock-overlay-width") / 3;
@@ -205,7 +212,10 @@ public final class PlanRenders extends StudioPanel {
         new SwingWorker<>() {
           @Override
           protected Scan doInBackground() {
-            var inspection = RenderInspection.inspect(site, plan);
+            var inspection =
+                selectedWorld == null
+                    ? RenderInspection.inspect(site, plan)
+                    : RenderInspection.inspect(selectedWorld, plan);
             if (inspection.status() != RenderInspection.Status.UNVERIFIED)
               return new Scan(List.of(), inspection.status(), inspection.reason());
 
@@ -231,7 +241,10 @@ public final class PlanRenders extends StudioPanel {
               if (isCancelled()) break;
               var icon = retained.get(r);
               if (icon == null) {
-                var read = RenderImage.read(site, plan, r);
+                var read =
+                    selectedWorld == null
+                        ? RenderImage.read(site, plan, r)
+                        : RenderImage.read(selectedWorld, plan, r);
                 if (read.image() == null) {
                   result.add(new Tile(r, null, read.status(), read.reason()));
                   continue;

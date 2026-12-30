@@ -10,13 +10,19 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.RenderImage;
 import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.artifacts.RenderInspection.Rendered;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 
 /// A choice in the render note form. The picker worker snapshots cheap file facts and the published
 /// image hash. Only the selected images are decoded under the command's site lease.
-record SavedRender(String plan, Rendered entry, FileStamp stamp) {
+record SavedRender(String plan, Rendered entry, FileStamp stamp, String path) {
+  SavedRender(String plan, Rendered entry, FileStamp stamp) {
+    this(plan, entry, stamp, ".ae/plans/" + plan + "/renders/" + entry.filename());
+  }
+
   record FileStamp(Object key, long size, FileTime modified) {
     static Optional<FileStamp> read(Path file) {
       try {
@@ -35,38 +41,64 @@ record SavedRender(String plan, Rendered entry, FileStamp stamp) {
   }
 
   static List<SavedRender> listed(Path site, String plan) {
+    return listed(SiteScope.legacy(site), plan, ".ae/plans/" + plan + "/renders/");
+  }
+
+  static List<SavedRender> listed(SiteScope scope, PlanInspection.Manifest manifest) {
+    return listed(
+        scope,
+        manifest.planId(),
+        scope.world() == null
+            ? ".ae/plans/" + manifest.planId() + "/renders/"
+            : manifest.worldRenderDirectory());
+  }
+
+  private static List<SavedRender> listed(SiteScope scope, String plan, String directory) {
     var result = new ArrayList<SavedRender>();
-    for (var entry : RenderInspection.inspect(site, plan).entries()) {
+    var world = scope.world();
+    var inspection =
+        world == null
+            ? RenderInspection.inspect(scope.root(), plan)
+            : RenderInspection.inspect(world, plan);
+    for (var entry : inspection.entries()) {
       // The engine refuses to note a moved-camera image, so it is not offered as a choice.
-      if (entry instanceof Rendered image && image.camera() == null) {
-        FileStamp.read(site.resolve(path(plan, image)))
-            .ifPresent(stamp -> result.add(new SavedRender(plan, image, stamp)));
+      if (entry instanceof Rendered image
+          && image.camera() == null
+          && (world == null || image.view().equals("iso") || image.view().equals("top"))) {
+        var path = directory + image.filename();
+        FileStamp.read(scope.root().resolve(path))
+            .ifPresent(stamp -> result.add(new SavedRender(plan, image, stamp, path)));
       }
     }
     return List.copyOf(result);
   }
 
-  private static String path(String plan, Rendered entry) {
-    return ".ae/plans/" + plan + "/renders/" + entry.filename();
-  }
-
-  String path() {
-    return path(plan, entry);
-  }
-
   /// File size and timestamp can survive an in-place rewrite. Compare the recorded pixels or
   /// content digest too, then require the published index to still describe those exact images.
   static List<SavedRender> changed(Path site, String plan, List<SavedRender> chosen) {
+    return changed(SiteScope.legacy(site), plan, chosen);
+  }
+
+  static List<SavedRender> changed(SiteScope scope, String plan, List<SavedRender> chosen) {
     if (chosen.isEmpty()) return List.of();
-    var invalid = chosen.stream().filter(image -> !image.matches(site, plan)).toList();
+    var invalid = chosen.stream().filter(image -> !image.matches(scope, plan)).toList();
     if (!invalid.isEmpty()) return invalid;
-    var current = new HashSet<>(listed(site, plan));
+    var world = scope.world();
+    var manifest = world == null ? null : PlanInspection.inspect(world, plan).manifest();
+    if (world != null && manifest == null) return chosen;
+    var current =
+        new HashSet<>(manifest == null ? listed(scope.root(), plan) : listed(scope, manifest));
     return chosen.stream().filter(image -> !current.contains(image)).toList();
   }
 
-  private boolean matches(Path site, String selectedPlan) {
+  private boolean matches(SiteScope scope, String selectedPlan) {
+    var world = scope.world();
     return plan.equals(selectedPlan)
-        && FileStamp.read(site.resolve(path())).filter(stamp::equals).isPresent()
-        && RenderImage.read(site, plan, entry).status() == RenderImage.Status.UNVERIFIED;
+        && FileStamp.read(scope.root().resolve(path())).filter(stamp::equals).isPresent()
+        && (world == null
+                    ? RenderImage.read(scope.root(), plan, entry)
+                    : RenderImage.read(world, plan, entry))
+                .status()
+            == RenderImage.Status.UNVERIFIED;
   }
 }

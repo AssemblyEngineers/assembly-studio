@@ -86,6 +86,13 @@ public final class PlanInspection {
       boolean releases,
       Optional<Staging> staging,
       boolean historical) {
+    /// The world-relative destination for a render of this inspected plan.
+    public String worldRenderDirectory() {
+      return (historical ? ".ae-world/history/legacy/plans/" : ".ae-world/plans/")
+          + planId
+          + "/renders/";
+    }
+
     public Manifest {
       views = List.copyOf(views);
       Objects.requireNonNull(staging);

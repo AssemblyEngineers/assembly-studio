@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.cli;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
@@ -56,29 +57,39 @@ public final class FetchRegistry {
     }
     String pathError = CommandSupport.validatePaths(invocation);
     if (pathError != null) return invalid(pathError);
-    var processResult = runner.run(invocation);
-    var report =
-        CommandSupport.report(
-            processResult,
-            (stdout, exit) -> {
-              var result = FetchRegistryEvents.parse(stdout, exit, args.get(6));
-              String summary;
-              if (result instanceof FetchRegistryEvents.Stored stored)
-                summary = "Block list saved: " + stored.path();
-              else if (result instanceof FetchRegistryEvents.Refused refused) {
-                var text =
-                    new StringBuilder("Block list fetch refused: ")
-                        .append(refused.findings().size())
-                        .append(" finding(s).");
-                CommandSupport.appendFindings(text, refused.findings());
-                summary = text.toString();
-              } else if (result instanceof FetchRegistryEvents.Failure failure)
-                summary = "Block list fetch failed (" + failure.kind() + "): " + failure.message();
-              else summary = "The engine returned an unreadable block list result.";
-              return new CommandReport(
-                  summary + CommandSupport.exitSuffix(OptionalInt.of(exit)), stdout, "");
-            });
-    return report;
+    var expected = invocation.world();
+    ProcessRunner.Result processResult;
+    try {
+      processResult =
+          expected == null
+              ? runner.run(invocation)
+              : runner.scoped(
+                  invocation,
+                  PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true),
+                  null);
+    } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      return invalid(CommandSupport.message(failure));
+    }
+    return CommandSupport.report(
+        processResult, (stdout, exit) -> fromEvents(stdout, exit, args.get(6), invocation.store()));
+  }
+
+  private static CommandReport fromEvents(String stdout, int exit, String server, String store) {
+    var result = FetchRegistryEvents.parse(stdout, exit, server, store);
+    String summary;
+    if (result instanceof FetchRegistryEvents.Stored stored)
+      summary = "Block list saved: " + stored.path();
+    else if (result instanceof FetchRegistryEvents.Refused refused) {
+      var text =
+          new StringBuilder("Block list fetch refused: ")
+              .append(refused.findings().size())
+              .append(" finding(s).");
+      CommandSupport.appendFindings(text, refused.findings());
+      summary = text.toString();
+    } else if (result instanceof FetchRegistryEvents.Failure failure)
+      summary = "Block list fetch failed (" + failure.kind() + "): " + failure.message();
+    else summary = "The engine returned an unreadable block list result.";
+    return new CommandReport(summary + CommandSupport.exitSuffix(OptionalInt.of(exit)), stdout, "");
   }
 
   private static CommandReport invalid(String message) {

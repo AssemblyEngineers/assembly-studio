@@ -40,6 +40,10 @@ public final class FetchSnapshotEvents {
   /// in a progress event, and ends with the path of the manifest that lists them; a fetch of one
   /// box ends with the path of its snapshot.
   public static Result parse(String stdout, int exit, String server, boolean tiled) {
+    return parse(stdout, exit, server, tiled, ".ae");
+  }
+
+  static Result parse(String stdout, int exit, String server, boolean tiled, String store) {
     try {
       validateServer(server);
       requireLines(stdout);
@@ -52,14 +56,15 @@ public final class FetchSnapshotEvents {
       if (!"started".equals(start.get("event"))
           || !"fetch snapshot".equals(start.get("command"))
           || !server.equals(string(start, "server"))) throw bad("start does not match request");
-      for (int i = 1; i < lines.length - 2; i++) progress(object(Json.parse(lines[i])), tiled);
+      for (int i = 1; i < lines.length - 2; i++)
+        progress(object(Json.parse(lines[i])), tiled, store);
       var terminal = object(Json.parse(lines[lines.length - 2]));
       return switch (string(terminal, "event")) {
         case "finished" -> {
           keys(terminal, Set.of("event", "path"), Set.of());
           String path = string(terminal, "path");
           var stored = tiled ? "manifests" : "snapshots";
-          if (exit != 0 || !path.matches("\\.ae/" + stored + "/[0-9a-f]{64}\\.json"))
+          if (exit != 0 || !storedPath(path, store, stored))
             throw bad("invalid stored path or exit");
           yield new Stored(path);
         }
@@ -93,7 +98,7 @@ public final class FetchSnapshotEvents {
   }
 
   /// A progress event carries a count of work done and, when the command knows it, the total.
-  private static void progress(Map<String, @Nullable Object> event, boolean tiled) {
+  private static void progress(Map<String, @Nullable Object> event, boolean tiled, String store) {
     if (!"progress".equals(event.get("event"))) throw bad("expected a progress event");
     // A tile's progress also says which box it is, where it was stored and whether it was reused.
     keys(
@@ -102,9 +107,16 @@ public final class FetchSnapshotEvents {
         tiled ? Set.of("total", "box", "path", "reused") : Set.of("total"));
     if (!(event.get("done") instanceof Number done) || done.longValue() < 0)
       throw bad("invalid progress count");
+    if (tiled
+        && event.containsKey("path")
+        && !storedPath(string(event, "path"), store, "snapshots")) throw bad("invalid tile path");
     var total = event.get("total");
     if (total != null && (!(total instanceof Number n) || n.longValue() < done.longValue()))
       throw bad("invalid progress total");
+  }
+
+  static boolean storedPath(String path, String store, String kind) {
+    return path.matches(java.util.regex.Pattern.quote(store) + "/" + kind + "/[0-9a-f]{64}\\.json");
   }
 
   static void validateServer(String name) {

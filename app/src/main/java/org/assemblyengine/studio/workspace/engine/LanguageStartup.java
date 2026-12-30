@@ -742,6 +742,7 @@ public final class LanguageStartup {
           || !fetch.stored()) continue;
       // A stored fetch has a path.
       var path = Objects.requireNonNull(fetch.path());
+      if (!path.startsWith(scope.store() + "/")) continue;
       var digest = FetchTiles.digest(path);
       if (path.startsWith(scope.store() + "/registry/")) registry = digest;
       else snapshot = digest;

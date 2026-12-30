@@ -33,7 +33,6 @@ record FollowUpReads(List<Invocation> invocations, String note) {
   /// @param region the site's saved region, or null
   static FollowUpReads planned(
       MutationReview frozen, Optional<Engine> current, SiteState.@Nullable Region region) {
-    if (frozen.world() != null) return none("Read the saved world history after this command.");
     var engine = current.filter(e -> e.executable().equals(frozen.executable()));
     if (engine.isEmpty())
       return none(
@@ -50,18 +49,22 @@ record FollowUpReads(List<Invocation> invocations, String note) {
     try {
       var reads =
           FetchWorld.invocations(
-              engine.orElseThrow(),
-              frozen.site(),
-              frozen.config(),
-              frozen.server().name(),
-              region.dimension(),
-              TileGrid.argument(
-                  region.chunkX(), region.chunkZ(), region.countX(), region.countZ()));
+                  engine.orElseThrow(),
+                  frozen.site(),
+                  frozen.config(),
+                  frozen.server().name(),
+                  region.dimension(),
+                  TileGrid.argument(
+                      region.chunkX(), region.chunkZ(), region.countX(), region.countZ()))
+              .stream()
+              .map(read -> read.inWorld(frozen.world()))
+              .toList();
       String note =
           frozen.mode() == MutationReview.Mode.APPLY
               ? ""
-              : "With a supported engine, Studio then compares saved block samples with the original"
-                  + " block states at rollback positions. The comparison uses local files.";
+              : "With a supported engine, Studio then compares saved block samples with the"
+                  + " original block states at rollback positions. The comparison uses local"
+                  + " files.";
       return new FollowUpReads(reads, note);
     } catch (IllegalArgumentException unusable) {
       return none("The saved region cannot be read again, so fetch the world afterwards.");

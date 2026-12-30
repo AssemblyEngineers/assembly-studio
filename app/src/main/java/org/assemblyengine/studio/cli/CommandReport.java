@@ -62,7 +62,8 @@ public record CommandReport(
   /// `.ae/manifests/<digest>.json`, so what was fetched can be put to use.
   public record Fetch(@Nullable String path) implements Observation {
     private static final java.util.regex.Pattern STORED =
-        java.util.regex.Pattern.compile("\\.ae/(snapshots|manifests|registry)/[0-9a-f]{64}\\.json");
+        java.util.regex.Pattern.compile(
+            "\\.ae(?:-world)?/(snapshots|manifests|registry)/[0-9a-f]{64}\\.json");
     public static final Fetch NOT_STORED = new Fetch(null);
 
     /// @throws IllegalArgumentException if `path` is not where the Engine's store puts a file

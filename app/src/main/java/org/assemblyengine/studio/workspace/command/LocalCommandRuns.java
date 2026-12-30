@@ -207,7 +207,10 @@ public final class LocalCommandRuns {
       this.operation = operation;
       this.invocations = List.copyOf(invocations);
       this.invocation = this.invocations.get(0);
-      this.scope = SiteScope.legacy(invocation.directory());
+      this.scope =
+          invocation.world() == null
+              ? SiteScope.legacy(invocation.directory())
+              : new SiteScope(invocation.directory(), invocation.world());
       this.batch = batch;
       this.batchCommand = true;
       this.followThroughFetch = followThroughFetch;
@@ -1142,10 +1145,12 @@ public final class LocalCommandRuns {
             e.releaseBlocked()
                 && e.invocation.directory().toAbsolutePath().normalize().equals(site)))
       throw new IllegalStateException(
-          "A command may still be running for this site. Check and stop it and its child processes before trying again. Its output does not prove what changed in the world.");
+          "A command may still be running for this site. Check and stop it and its child processes"
+              + " before trying again. Its output does not prove what changed in the world.");
     if (entries.stream().filter(Entry::releaseBlocked).count() >= ACTIVE_LIMIT)
       throw new IllegalStateException(
-          "Eight commands are running or may still be running. Check and stop them before starting another.");
+          "Eight commands are running or may still be running. Check and stop them before starting"
+              + " another.");
     if (entry.reservedLease == null) ownership.begin();
     entries.add(entry);
     try {

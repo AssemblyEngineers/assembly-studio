@@ -328,8 +328,8 @@ public record CommandDefaults(
                 : PlanInspection.inspect(world, plan);
         var manifest = inspected.manifest();
         if (manifest != null) views.put(plan, manifest.views());
-        if (includeRenders && world == null)
-          renders.put(plan, SavedRender.listed(scope.root(), plan));
+        if (includeRenders && manifest != null)
+          renders.put(plan, SavedRender.listed(scope, manifest));
         var modified =
             world == null
                 ? SiteArtifacts.planModified(scope.root(), plan)

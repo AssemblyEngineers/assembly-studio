@@ -4,13 +4,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.FetchWorld;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Phase;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /// Which reads a retry may still run. None of them is the command.
 class FollowUpReadsTest {
@@ -24,6 +31,56 @@ class FollowUpReadsTest {
     var operation =
         new Operation(true, "sandbox", READS, List.of("r-000000000001"), Path.of("/bin/ae"), SITE);
     return new State(operation, phase, snapshot, List.of("r-000000000001"), "text");
+  }
+
+  @Test
+  void retriesRetainTheReviewedWorldAcrossReopen(@TempDir Path site) throws Exception {
+    site = site.toRealPath();
+    Files.createFile(site.resolve("world.ae"));
+    Files.createFile(Files.createDirectory(site.resolve("bay")).resolve("assembly.ae"));
+    var format = Files.createDirectory(site.resolve(".ae-world")).resolve("format.json");
+    var declaration = "{\"features\":[],\"format\":2,\"world\":\"hall\"}";
+    Files.writeString(format, declaration);
+    var point = new WorldInspection.Point(0, 0, 0);
+    var world =
+        new WorldInspection.World(
+            WorldFormat.read(site, "hall", "bay"),
+            new WorldInspection.Assembly("bay", "minecraft:overworld", point, point),
+            null);
+    var engine = new Engine(Path.of("/bin/ae"));
+    var reads =
+        FetchWorld.invocations(
+                engine,
+                site,
+                site.resolve("servers.json"),
+                "sandbox",
+                "minecraft:overworld",
+                "0,0,1,1")
+            .stream()
+            .map(read -> read.inWorld(world))
+            .toList();
+    var digest = "a".repeat(64);
+    var operation =
+        new Operation(
+            true,
+            "sandbox",
+            reads,
+            List.of("r-000000000001"),
+            engine.executable(),
+            site,
+            null,
+            null,
+            new MutationReview.ReadTarget(digest, digest));
+    var saved =
+        OperationFollowThrough.encode(
+            new State(
+                operation, Phase.READ_FAILED, digest, operation.receipts(), List.of(), "text"));
+    var restored = OperationFollowThrough.decode(saved, site);
+    assertTrue(
+        restored.operation().reads().stream().allMatch(read -> world.sameScope(read.world())));
+    assertEquals(digest, restored.snapshot());
+    Files.writeString(format, declaration.replace("hall", "yard"));
+    assertEquals(null, OperationFollowThrough.decode(saved, site));
   }
 
   @Test

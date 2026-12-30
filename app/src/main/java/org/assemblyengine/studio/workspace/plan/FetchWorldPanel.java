@@ -83,7 +83,8 @@ final class FetchWorldPanel extends LocalCommandPanel {
         10 * 60_000,
         "fetchWorld",
         "Fetch saved world data from the selected server.",
-        "Fetch a world snapshot and block list from this server, in that order. Both are saved locally without changing the world.",
+        "Fetch a world snapshot and block list from this server, in that order. Both are saved"
+            + " locally without changing the world.",
         "Fetch world",
         "Cancel fetch");
     this.batches = Objects.requireNonNull(batches);
@@ -232,7 +233,13 @@ final class FetchWorldPanel extends LocalCommandPanel {
         + cx.getText()
         + ", "
         + cz.getText()
-        + ", then the server’s block list. Both are saved in this site. The world is not"
+        + ", then the server’s block list."
+        + (scope().world() == null
+            ? " Both are saved in this site."
+            : " Studio saves the files in "
+                + scope().label()
+                + " under .ae-world/snapshots, .ae-world/manifests and .ae-world/registry.")
+        + " The world is not"
         + " changed.";
   }
 
@@ -292,12 +299,15 @@ final class FetchWorldPanel extends LocalCommandPanel {
   protected List<Invocation> invocations() {
     var engine = engine();
     return FetchWorld.invocations(
-        engine,
-        site(),
-        Path.of(configuration.getText()),
-        server.getText(),
-        dimension.getText(),
-        TileGrid.argument(integer(cx), integer(cz), integer(countX), integer(countZ)));
+            engine,
+            site(),
+            Path.of(configuration.getText()),
+            server.getText(),
+            dimension.getText(),
+            TileGrid.argument(integer(cx), integer(cz), integer(countX), integer(countZ)))
+        .stream()
+        .map(read -> read.inWorld(scope().inspection()))
+        .toList();
   }
 
   @Override

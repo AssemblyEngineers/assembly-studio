@@ -39,6 +39,7 @@ import org.assemblyengine.studio.artifacts.PlanViewLook;
 import org.assemblyengine.studio.artifacts.RenderCameraMoves;
 import org.assemblyengine.studio.artifacts.RenderImage;
 import org.assemblyengine.studio.artifacts.RenderInspection;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.jspecify.annotations.Nullable;
 
@@ -502,6 +503,25 @@ public final class RenderPanel extends StudioPanel {
         return PlanViewLook.of(site, id, view);
       }
     };
+  }
+
+  public void useWorld(WorldFormat world) {
+    backend =
+        new Backend() {
+          public RenderInspection.Result inspect(String id) {
+            return RenderInspection.inspect(world, id);
+          }
+
+          public RenderImage.Result image(String id, RenderInspection.Rendered entry) {
+            return RenderImage.read(world, id, entry);
+          }
+
+          public String look(String id, String view) {
+            return PlanViewLook.of(world, id, view);
+          }
+        };
+    if (planId == null) clearPlan();
+    else refresh();
   }
 
   public void useSite(Path site) {
