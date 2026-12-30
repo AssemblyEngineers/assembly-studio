@@ -59,7 +59,7 @@ public final class EditorElementRename {
     Consumer<Boolean> renaming(Path file, String from, String to);
   }
 
-  private final Path site;
+  private final StudioDocument.WorldSite site;
   private final LanguageServer lsp;
   private final SessionOperations operations;
   private final EditorFileQueue queue;
@@ -73,7 +73,7 @@ public final class EditorElementRename {
   private volatile boolean closed;
 
   EditorElementRename(
-      Path site,
+      StudioDocument.WorldSite site,
       LanguageServer lsp,
       SessionOperations operations,
       EditorFileQueue queue,
@@ -99,6 +99,9 @@ public final class EditorElementRename {
 
   /// Why no rename can start now, or null.
   @Nullable String unavailableReason() {
+    if (site.world().isPresent())
+      return "Studio can’t rename elements in a world. Renaming requires moving saved solves and"
+          + " private files with their bindings.";
     if (awaitingSource() || blocked()) return BUSY;
     if (files.hasUnsavedDesign()) return "Save all design files before renaming an element.";
     return null;
@@ -180,14 +183,14 @@ public final class EditorElementRename {
     var file = Path.of(element.path());
     Source source;
     try {
-      source = confirmedSource == null ? Source.capture(lsp, site, file) : confirmedSource;
+      source = confirmedSource == null ? Source.capture(lsp, site.root(), file) : confirmedSource;
     } catch (IOException | RuntimeException failure) {
       done.accept(refusal(failure, Direction.RENAME));
       return;
     }
     var binding = Binding.read(lsp, source, element.name(), file);
     if (binding == null
-        || !source.disk().root().equals(site)
+        || !source.disk().root().equals(site.root())
         || !source.disk().file().equals(file)
         || !binding.declaration().matches(element)
         || confirmedKey != null && !confirmedKey.equals(binding.declaration().key())) {
@@ -322,7 +325,7 @@ public final class EditorElementRename {
           binding.source().disk().verify();
           var edit =
               ElementRename.prepare(
-                  site,
+                  site.root(),
                   lsp,
                   binding.declaration().element(),
                   request.name(),

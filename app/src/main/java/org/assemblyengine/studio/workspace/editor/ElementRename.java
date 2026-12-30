@@ -147,6 +147,7 @@ public final class ElementRename {
       Map<Path, String> openText,
       long connection)
       throws IOException {
+    NewerWorld.requireOlderForm(site);
     var problem = nameProblem(element.name(), newName, lsp.elements());
     if (problem != null) throw new Refusal(problem);
     if (!NAME.matcher(element.name()).matches())
@@ -274,8 +275,9 @@ public final class ElementRename {
     if (kind < 0 || !text.startsWith(word, kind)) throw new Refusal(failure);
     int endOfKind = kind + word.length();
     int name = skipLayout(text, endOfKind);
-    int endOfName = name + element.name().length();
-    if (name == endOfKind || !text.startsWith(element.name(), name)) throw new Refusal(failure);
+    var spelling = declarationSpelling(text, name, element);
+    int endOfName = name + spelling.length();
+    if (name == endOfKind || !text.startsWith(spelling, name)) throw new Refusal(failure);
     int brace = skipLayout(text, endOfName);
     if (brace == text.length() || text.charAt(brace) != '{') throw new Refusal(failure);
     long line = start.line();
@@ -286,8 +288,27 @@ public final class ElementRename {
         column = 0;
       } else column++;
     }
-    return new Range(
-        new Position(line, column), new Position(line, column + element.name().length()));
+    return new Range(new Position(line, column), new Position(line, column + spelling.length()));
+  }
+
+  // Solve owners use the same lookup. The engine identifies a world element by its full name
+  // even when the declaration spells only the local part.
+  private static String declarationSpelling(String text, int start, LanguageServer.Element element)
+      throws IOException {
+    var full = element.name();
+    int dot = full.indexOf('.');
+    if (dot < 0) return full;
+    var assembly = full.substring(0, dot);
+    var local = full.substring(dot + 1);
+    var file = Path.of(element.path());
+    if (!NAME.matcher(assembly).matches()
+        || !NAME.matcher(local).matches()
+        || file.getNameCount() < 2
+        || !file.startsWith(assembly)
+        || !file.normalize().equals(file)
+        || file.equals(Path.of(assembly, "assembly.ae")))
+      throw new Refusal("Check the design file for " + full + ".");
+    return text.startsWith(full, start) ? full : local;
   }
 
   private static int skipLayout(String text, int at) {
@@ -304,6 +325,7 @@ public final class ElementRename {
   }
 
   static FileRevision observeDesign(Path root, Path file) throws IOException {
+    NewerWorld.requireOlderForm(root);
     if (file.isAbsolute()
         || file.startsWith("..")
         || !file.normalize().equals(file)
@@ -576,6 +598,7 @@ public final class ElementRename {
 
   private Map<Path, SavedDesign> checkedDocuments(
       boolean forward, DesignHistory.@Nullable Discard discard) throws IOException {
+    NewerWorld.requireOlderForm(root);
     if (discard != null && (forward || !changes.containsKey(discard.file())))
       throw new Refusal("Studio doesn’t have the earlier text of " + discard.file() + ".");
     siteIdentity.verify();

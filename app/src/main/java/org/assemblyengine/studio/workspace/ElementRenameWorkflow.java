@@ -96,6 +96,7 @@ final class ElementRenameWorkflow {
       if (open.dialog() != null) open.dialog().toFront();
       return;
     }
+    if (site.world().isPresent()) return;
     var target = selectedDeclaration();
     if (target == null || !site.designFiles().contains(target.file())) return;
     var prompt = new RenameDialog(target, canNavigate, navigate);

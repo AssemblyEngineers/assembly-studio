@@ -379,7 +379,7 @@ public final class EditorPanel extends ToolWindow
             site.root(), gate, openFiles, disk, fileOperations, workspaceEditing);
     elementRename =
         new EditorElementRename(
-            site.root(),
+            site,
             languageServer,
             operations,
             fileQueue,

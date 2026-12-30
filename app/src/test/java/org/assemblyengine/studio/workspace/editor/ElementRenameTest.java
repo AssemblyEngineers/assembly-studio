@@ -31,6 +31,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.ConvertedWorld;
 import org.assemblyengine.studio.TreeSnapshot;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -613,6 +615,63 @@ class ElementRenameTest {
     assertEquals(
         "detail", Files.readString(root.resolve("data/stores/example.tool/" + name + "/detail")));
     assertEquals("shared", Files.readString(root.resolve("data/stores/example.road/global")));
+  }
+
+  @Test
+  void aWorldRefusesRenameBeforeOpeningAFileOrMovingData() throws Exception {
+    ConvertedWorld.convert(root);
+    write(Path.of(".ae-world/format.json"), WorldFormat.newDeclaration("hall", "hall"));
+    write(Path.of("hall/roads.ae"), SOURCE);
+    write(Path.of("hall/data/solved/old.profile"), "profile");
+    var point = new WorldInspection.Point(0, 0, 0);
+    var assembly = new WorldInspection.Assembly("hall", "minecraft:overworld", point, point);
+    var site =
+        DemoSite.openWorld(
+            new WorldInspection.World(WorldFormat.read(root, "hall", "hall"), assembly, null));
+    var element =
+        new LanguageServer.Element("hall.old", "road", "example.road", "hall/roads.ae", 0, 1, null);
+    var before = TreeSnapshot.of(root);
+    var panel =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return new EditorPanel(
+              site, ignored -> {}, file -> null, new SessionOperations(), server());
+        });
+    try {
+      var reason = onEdt(panel::elementRenameUnavailableReason);
+      assertTrue(reason.contains("world"));
+      var result = new CompletableFuture<WorkspaceEditApplier.Refused>();
+      SwingUtilities.invokeAndWait(
+          () -> panel.renameElement(element, "new_road", (name, file) -> {}, result::complete));
+      assertEquals(reason, result.get(5, TimeUnit.SECONDS).message());
+      assertTrue(onEdt(panel::openTabs).isEmpty());
+      assertThrows(NewerWorld.Refused.class, () -> prepare(server(), "new_road"));
+      assertThrows(
+          NewerWorld.Refused.class,
+          () -> ElementRename.observeDesign(root, Path.of("hall/assembly.ae")));
+      assertEquals(before, TreeSnapshot.of(root));
+    } finally {
+      SwingUtilities.invokeAndWait(panel::dispose);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"old", "bay.old"})
+  void aWorldDeclarationUsesTheActualSpellingForTheReferenceRequest(String spelling)
+      throws Exception {
+    var element =
+        new LanguageServer.Element(
+            "bay.old", "road", "example.road", "bay/parts/roads.ae", 0, 0, null);
+    var name = ElementRename.declarationName("road " + spelling + " {}", element);
+    assertEquals(new Position(0, 5), name.start());
+    assertEquals(new Position(0, 5 + spelling.length()), name.end());
+    assertThrows(
+        IOException.class, () -> ElementRename.declarationName("road other.old {}", element));
+    var outside =
+        new LanguageServer.Element("bay.old", "road", "example.road", "other/roads.ae", 0, 0, null);
+    assertThrows(
+        IOException.class,
+        () -> ElementRename.declarationName("road " + spelling + " {}", outside));
   }
 
   @Test
