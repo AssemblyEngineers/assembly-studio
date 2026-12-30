@@ -91,6 +91,22 @@ class WorldCheckpointTest {
   }
 
   @Test
+  void undoKeepsAnUnreviewedSiblingWithAStudioTemporaryName() throws IOException {
+    var store = open();
+    store.setStorePaths(List.of(STORE));
+    var file = write(FILE, "before");
+    store.create(Optional.empty());
+    write(FILE, "after");
+    store.accept(Optional.empty());
+    var accepted = store.retainAcceptance(List.of());
+    var sibling = write(STORE + "/nested/.studio-restore-notes.tmp", "module notes");
+
+    store.replayDecision(accepted, false);
+    assertEquals("before", Files.readString(file));
+    assertEquals("module notes", Files.readString(sibling));
+  }
+
+  @Test
   void interruptionResumesWithTheManifestBeforeAnyModulesRegister() throws IOException {
     var writes =
         new FileWrites() {

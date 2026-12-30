@@ -119,7 +119,9 @@ final class SiteRestore {
       throw new RestoreInterrupted(from, completed, backup, failure);
     }
     layout.checkLayout();
-    removeTemporaries(from, folders);
+    // A world may have private files with the same prefix beside a target. Only the writer
+    // knows which temporary it created, and it cleans up that exact path on failure.
+    if (world == null) removeTemporaries(from, folders);
     return new Restoration(written, deleted, created, removed);
   }
 

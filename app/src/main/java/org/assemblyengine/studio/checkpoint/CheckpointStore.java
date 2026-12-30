@@ -622,11 +622,14 @@ public final class CheckpointStore {
     // What the checkpoint or the review holds stays held, whether or not a design still names it.
     var scoped =
         expectedDigests.keySet().stream().filter(path -> path.startsWith("data/")).toList();
+    // Review compared the checkpoint's declarations. A module may have unregistered since,
+    // but even a reviewed deletion must still be checked against the live subtree.
+    var reviewedStores = world == null ? storePaths : current.storePaths();
     var taken =
         snapshots.take(
             state.next(),
             designCells,
-            storePaths,
+            reviewedStores,
             scoped,
             current.dataFiles(),
             Optional.of(withKitsLeftAlone(current, expectedDigests, shownAsLeft)));

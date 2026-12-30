@@ -607,6 +607,32 @@ class WorldOfferTest implements SolverAcceptance.Host {
   }
 
   @Test
+  void aRecreatedPrivateFileInvalidatesAReviewedDeletionAfterDeregistration() throws IOException {
+    publisher(true);
+    var directory = ".ae-world/studio/bay/test.module";
+    var file = site.resolve(directory + "/state.bin");
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "before");
+    proposal.setCheckpointStores(List.of(directory));
+    var before =
+        proposal.startNamed(Optional.empty(), new Proposal.NamedSource("Update", "Example"));
+    proposal.publishDraft(before.id());
+    Files.delete(file);
+    var shown = proposal.review(Optional.empty(), "");
+    assertEquals(1, shown.files().size());
+    proposal.setCheckpointStores(List.of());
+    Files.writeString(file, "recreated");
+
+    assertThrows(
+        CheckpointStore.StaleReview.class,
+        () -> proposal.acceptForHistory(shown, Optional.empty()));
+    assertEquals("recreated", Files.readString(file));
+    Files.delete(file);
+    var accepted = proposal.acceptForHistory(shown, Optional.empty());
+    assertEquals(List.of(directory), accepted.files().after().storePaths());
+  }
+
+  @Test
   void checkpointsCoverAssemblyDataAndKitsWithoutChangingHistoryOrReceipts() throws IOException {
     publisher(true);
     var data = site.resolve("bay/data/notes/line.json");
