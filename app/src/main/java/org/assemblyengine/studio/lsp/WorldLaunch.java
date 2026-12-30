@@ -15,13 +15,19 @@ record WorldLaunch(Path selected, WorldInspection.World expected) {
   WorldInspection.World inspect(
       ServeTransport target, List<String> argv, @Nullable Map<String, String> environment)
       throws IOException {
-    if (argv.size() != 2 || !"serve".equals(argv.get(1)) || !Path.of(argv.getFirst()).isAbsolute())
-      throw new Closed("Expected an absolute Engine executable followed by serve.", false);
+    // Invocation normalizes the inspection path. A symlink followed by .. could otherwise make
+    // the original serve command run a different executable.
+    var executable = Path.of(argv.getFirst());
+    if (argv.size() != 2
+        || !"serve".equals(argv.get(1))
+        || !executable.isAbsolute()
+        || !executable.normalize().toString().equals(argv.getFirst()))
+      throw new Closed("Expected a normalized absolute Engine path followed by serve.", false);
     var command = new WorldInspect();
     target.inspecting(command);
     try {
       if (target.closing()) throw new IOException("The connection closed.");
-      var reply = command.read(Path.of(argv.getFirst()), selected, environment);
+      var reply = command.read(executable, selected, environment);
       return switch (reply) {
         case WorldInspection.World world -> verify(world);
         case WorldInspection.Newer newer ->

@@ -266,6 +266,25 @@ class WorldLaunchTest {
   }
 
   @Test
+  void inspectionAndServeCannotResolveDifferentExecutables() throws Exception {
+    var other = Files.createDirectory(temp.resolve("other"));
+    var second = Files.writeString(other.resolve("ae"), "#!/bin/sh\ntouch second-started\n");
+    assertTrue(second.toFile().setExecutable(true));
+    var alias =
+        Files.createSymbolicLink(
+            temp.resolve("alias"), Files.createDirectory(other.resolve("child")));
+    var ambiguous = alias.resolve("../ae");
+    assertEquals(engine.executable(), ambiguous.normalize());
+    assertTrue(Files.isSameFile(second, ambiguous));
+    session.connectWorld(
+        List.of(ambiguous.toString(), "serve"), root, engine.environment(), expected);
+    awaitLaunch();
+    assertTrue(refused().contains("normalized absolute Engine path"));
+    assertFalse(Files.exists(log));
+    assertFalse(Files.exists(root.resolve("second-started")));
+  }
+
+  @Test
   void aRejectedHandshakePublishesNoWorldAndDoesNotRetry() throws Exception {
     Files.createFile(root.resolve("reject"));
     connect(root);
