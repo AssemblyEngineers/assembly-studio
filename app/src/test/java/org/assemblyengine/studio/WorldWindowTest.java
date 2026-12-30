@@ -7,6 +7,7 @@ import static org.assemblyengine.studio.WelcomeActionsTest.openWorkspace;
 import static org.assemblyengine.studio.WelcomeActionsTest.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -38,10 +39,12 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.WorkspaceView;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /// Run in the window VM with -PworldWindows. Use the pinned Engine for the refusal case and the
 /// format 2 Engine for the remaining cases. All changes stay inside the test's own folder.
+@Timeout(60)
 final class WorldWindowTest {
   @TempDir Path temp;
   private final CompletableFuture<Void> exited = new CompletableFuture<>();
@@ -55,11 +58,20 @@ final class WorldWindowTest {
   @AfterEach
   void close() throws Exception {
     if (screens == null) return;
-    SwingUtilities.invokeAndWait(() -> {
-      for (var window : Window.getWindows())
-        if (window instanceof JDialog dialog && dialog.isShowing()) dialog.dispose();
-      screens.requestQuit();
+    // Cancel releases the review on its worker. Quit must wait for publication back on the EDT.
+    awaitOnEdt(() -> {
+      for (var window : Window.getWindows()) {
+        if (!(window instanceof JDialog dialog) || !dialog.isShowing()) continue;
+        var close = button(dialog, "dialogClose");
+        if (close == null) close = button(dialog, "messageClose");
+        if (close != null) close.doClick();
+        else dialog.dispose();
+        return false;
+      }
+      return !screens.quitBlockedByWork();
     });
+    CompletableFuture.runAsync(screens::requestQuit, SwingUtilities::invokeLater)
+        .get(15, TimeUnit.SECONDS);
     exited.get(15, TimeUnit.SECONDS);
   }
 
@@ -183,13 +195,12 @@ final class WorldWindowTest {
         "Choose an assembly name",
         form -> field(form, "Assembly name").setText("bay"));
     click(
-        "Convert files",
+        confirm ? "Convert files" : "Cancel",
         "Convert site?",
         review -> {
           checkReview(review, root, "convert");
           assertTrue(Files.exists(root.resolve("site.ae")));
           assertFalse(Files.exists(root.resolve("world.ae")));
-          if (!confirm) button(review, "dialogClose").doClick();
         });
   }
 
@@ -197,9 +208,14 @@ final class WorldWindowTest {
     var details = text(dialog);
     assertTrue(details.contains(root.toString()), details);
     assertTrue(details.contains("Assembly bay"), details);
-    assertTrue(details.contains("world " + operation), details);
-    assertTrue(details.contains("--confirm"), details);
-    assertTrue(details.contains("sha256:"), details);
+    var command =
+        find(
+                dialog,
+                JTextComponent.class,
+                field -> "worldConversionCommandPreview".equals(field.getName()))
+            .getText();
+    assertTrue(command.contains("\"world\"\n\"" + operation + "\""), command);
+    assertTrue(command.matches("(?s).*\"--confirm\"\n\"sha256:[0-9a-f]{64}\".*"), command);
   }
 
   private static WorkspaceView workspace(String action) throws Exception {
@@ -221,26 +237,29 @@ final class WorldWindowTest {
 
   private static void click(String label, String heading, Consumer<JDialog> check)
       throws Exception {
-    var target = new AtomicReference<JButton>();
+    var target = new AtomicReference<JDialog>();
     awaitOnEdt(() -> {
       for (var window : Window.getWindows()) {
         if (!(window instanceof JDialog dialog) || !dialog.isShowing()) continue;
-        var action = find(dialog, JButton.class, button -> label.equals(button.getText()));
-        if (action != null) {
-          target.set(action);
+        var title =
+            find(dialog, JTextComponent.class, field -> "dialogHeading".equals(field.getName()));
+        if (title != null
+            && (heading.equals(title.getText()) || title.getText().endsWith(" unavailable"))) {
+          target.set(dialog);
           return true;
         }
       }
       return false;
     });
     SwingUtilities.invokeAndWait(() -> {
-      var action = target.get();
-      var dialog = (JDialog) SwingUtilities.getWindowAncestor(action);
+      var dialog = target.get();
       var title =
           find(dialog, JTextComponent.class, field -> "dialogHeading".equals(field.getName()));
-      assertEquals(heading, title.getText());
+      assertEquals(heading, title.getText(), text(dialog));
+      var action = find(dialog, JButton.class, button -> label.equals(button.getText()));
+      assertNotNull(action, () -> "Missing " + label + " in " + text(dialog));
       check.accept(dialog);
-      if (dialog.isShowing()) action.doClick();
+      action.doClick();
     });
   }
 

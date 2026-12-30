@@ -348,17 +348,24 @@ public final class Screens {
     requestQuit(exit, () -> {});
   }
 
+  boolean quitBlockedByWork() {
+    return converting || operations.pending();
+  }
+
   private void requestQuit(Runnable completed, Runnable cancelled) {
     if (reopenAfterQuit.quitting()) {
       cancelled.run();
       return;
     }
     List.copyOf(opening).forEach(SiteOpening::abandon);
-    if (converting || operations.pending()) {
+    if (quitBlockedByWork()) {
       Messages.problem(
           null,
           "Quit Studio",
-          "Site and file operations are still running.\nWait for them to finish before quitting.");
+          converting
+              ? "If a conversion review is open, choose Cancel there. "
+                  + "Wait for Studio to finish, then quit again."
+              : "Site and file operations are still running.\nWait for them to finish before quitting.");
       cancelled.run();
       return;
     }
