@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -108,6 +109,23 @@ class SavedDocumentWritesDatingTest {
 
   @Test
   void aRemovedFileHasNoDate() throws Exception {
+    Files.delete(file);
+
+    assertEquals(OptionalLong.empty(), writes.writtenAt(file));
+  }
+
+  // A run dates a removal too, and the watcher's late notice of it then counts as old.
+  @Test
+  void aRemovalIsDatedWhileItsFolderStandsAsItDid() throws Exception {
+    writes.reading(writes.dateDesigns(site));
+    Files.delete(file);
+
+    assertEquals(List.of(file), writes.untold(writes.dateDesigns(site)));
+    assertTrue(writes.writtenAt(file).isPresent());
+
+    // Where the clock of the file system ticks coarsely, a change in the same tick looks the same.
+    Thread.sleep(20);
+    Files.writeString(file, "# saved\n");
     Files.delete(file);
 
     assertEquals(OptionalLong.empty(), writes.writtenAt(file));

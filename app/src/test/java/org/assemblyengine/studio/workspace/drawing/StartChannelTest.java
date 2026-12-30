@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.drawing;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -12,11 +13,11 @@ class StartChannelTest {
   // A tool can start a solve, on the channel that guards its own starts.
   @Test
   void aSolveStartedFromAToolDatesTheDesignFiles() {
-    var dated = new CompletableFuture<Void>();
+    var dated = new CompletableFuture<List<String>>();
     var delegate =
         new ServeChannel() {
           @Override
-          public CompletableFuture<Void> dateDesigns() {
+          public CompletableFuture<List<String>> dateDesigns() {
             return dated;
           }
 

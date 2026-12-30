@@ -272,7 +272,7 @@ public final class LanguageServerSession implements LanguageServer {
   }
 
   @Override
-  public CompletableFuture<Void> dateDesigns() {
+  public CompletableFuture<List<String>> dateDesigns() {
     return delegate.dateDesigns();
   }
 

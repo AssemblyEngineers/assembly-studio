@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.serve;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -43,8 +44,8 @@ public interface ServeChannel {
 
   /// As [LanguageServer#dateDesigns], for a run about to be asked of the engine. A channel with no
   /// site completes at once.
-  default CompletableFuture<Void> dateDesigns() {
-    return CompletableFuture.completedFuture(null);
+  default CompletableFuture<List<String>> dateDesigns() {
+    return CompletableFuture.completedFuture(List.of());
   }
 
   /// Sends a request only on connection `generation`, and fails it unsent with
@@ -111,7 +112,7 @@ public interface ServeChannel {
       }
 
       @Override
-      public CompletableFuture<Void> dateDesigns() {
+      public CompletableFuture<List<String>> dateDesigns() {
         return channel.dateDesigns();
       }
 
@@ -156,7 +157,7 @@ public interface ServeChannel {
       }
 
       @Override
-      public CompletableFuture<Void> dateDesigns() {
+      public CompletableFuture<List<String>> dateDesigns() {
         return server.dateDesigns();
       }
 

@@ -35,6 +35,7 @@ import java.util.function.Function;
 import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.contracts.DesignFiles;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
@@ -638,6 +639,8 @@ public final class LiveLanguageServer implements LanguageServer {
         builder.environment().clear();
         builder.environment().putAll(environment);
       }
+      // Before the process exists, so that a file saved while it reads the site counts as untold.
+      var designs = SavedDocumentWrites.designs(site);
       Process p = spawned = starter.start(builder);
       target.markLaunchReturned();
       registerChildProcess(p, target);
@@ -649,6 +652,7 @@ public final class LiveLanguageServer implements LanguageServer {
         target.attach(p);
         process = p;
         exit = null;
+        written.reading(designs);
       }
       startTransportWorkers(p, target);
       target
@@ -776,7 +780,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
       @Override
       public boolean report(List<Map<String, Object>> changes, boolean sourceChanged, long epoch) {
-        return reportWatchedChanges(changes, sourceChanged, epoch);
+        return reportWatchedChanges(changes, sourceChanged, epoch, () -> telling(changes));
       }
 
       @Override
@@ -1385,13 +1389,14 @@ public final class LiveLanguageServer implements LanguageServer {
             Map.of("uri", uri(Path.of("ae.lock")), "type", 2),
             Map.of("uri", uri(Path.of("site.ae")), "type", 2)),
         false,
-        epoch);
+        epoch,
+        () -> {});
   }
 
   @Override
   public void watchedFileChanged(Path file, FileEvent event) {
     reportWatchedChanges(
-        List.of(Map.of("uri", uri(path(file)), "type", event.wire)), false, generation);
+        List.of(Map.of("uri", uri(path(file)), "type", event.wire)), false, generation, () -> {});
   }
 
   @Override
@@ -1407,11 +1412,19 @@ public final class LiveLanguageServer implements LanguageServer {
     siteWatch.written(inside, generation);
   }
 
+  private void telling(List<Map<String, Object>> changes) {
+    for (var change : changes)
+      written.telling(site, Path.of(URI.create((String) change.get("uri"))));
+  }
+
+  /// `telling` notes what the changed files are now, for [#dateDesigns]. It and the report are one
+  /// step, so a solve that finds nothing untold asks after the report is queued.
   private boolean reportWatchedChanges(
-      List<Map<String, Object>> changes, boolean sourceChanged, long epoch) {
+      List<Map<String, Object>> changes, boolean sourceChanged, long epoch, Runnable telling) {
     synchronized (this) {
       // Disk classification can finish after the connection that observed it was replaced.
       if (!currentConnection(epoch)) return false;
+      telling.run();
       if (sourceChanged) designSourceRevision.incrementAndGet();
       markStale();
       notifyMessage("workspace/didChangeWatchedFiles", Map.of("changes", changes));
@@ -1453,10 +1466,22 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   @Override
-  public CompletableFuture<Void> dateDesigns() {
-    return CompletableFuture.runAsync(
-        () -> written.dateDesigns(site),
+  public CompletableFuture<List<String>> dateDesigns() {
+    return CompletableFuture.supplyAsync(
+        () -> reportUntold(written.dateDesigns(site)),
         task -> Thread.ofVirtual().name("site-design-dates").start(task));
+  }
+
+  /// Reports the design files and kits the engine may not have as `found` has them, and returns
+  /// them. The watcher hears of an outside save some seconds late, and until then the engine would
+  /// solve the old text.
+  private List<String> reportUntold(Map<Path, Map<String, Object>> found) {
+    List<Path> untold;
+    synchronized (this) {
+      untold = written.untold(found);
+    }
+    if (!untold.isEmpty()) filesWritten(untold);
+    return untold.stream().map(file -> SitePath.slashed(site.relativize(file))).toList();
   }
 
   @Override
@@ -1478,6 +1503,7 @@ public final class LiveLanguageServer implements LanguageServer {
           () ->
               ServeTransport.notificationBody(
                   "textDocument/didSave", Map.of("textDocument", Map.of("uri", uri(p)))));
+    written.toldSave(site.resolve(p));
     refreshForDesignCheck();
     return true;
   }

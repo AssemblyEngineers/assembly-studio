@@ -40,10 +40,12 @@ public interface LanguageServer extends AutoCloseable {
     return SavedDocumentWrites.UNTRACKED;
   }
 
-  /// Dates the site's design files and kits in [#savedDocumentWrites], off the calling thread. Call
-  /// as a run starts and before the engine is asked, and time the run from its completion.
-  default CompletableFuture<Void> dateDesigns() {
-    return CompletableFuture.completedFuture(null);
+  /// Dates the site's design files and kits in [#savedDocumentWrites], off the calling thread, and
+  /// reports to the engine those it was not told of as they are now. Call as a run starts and
+  /// before the engine is asked, and time the run from its completion. Returns the reported files,
+  /// relative to the site with forward slashes.
+  default CompletableFuture<List<String>> dateDesigns() {
+    return CompletableFuture.completedFuture(List.of());
   }
 
   /// Reports a tracked write when the editor publishes its save. The file identifies the open

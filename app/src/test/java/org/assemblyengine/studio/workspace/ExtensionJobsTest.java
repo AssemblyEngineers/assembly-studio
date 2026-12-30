@@ -93,6 +93,7 @@ class ExtensionJobsTest {
   private final AtomicReference<Map<String, Integer>> versions =
       new AtomicReference<>(Map.of("site.ae", 1));
   private final AtomicLong sourceRevision = new AtomicLong();
+  private final List<String> savedOutside = new ArrayList<>();
   private final List<LanguageServer.Diagnostic> findings = new ArrayList<>();
   private final RunLog runs = new RunLog();
   private final JobPreviews previews = ReviewTestHooks.jobPreviews(Path.of("/site"));
@@ -281,7 +282,7 @@ class ExtensionJobsTest {
                       case "request", "subscribe" -> protocolCall(owner, method, args);
                       case "dateDesigns" -> {
                         dated.incrementAndGet();
-                        yield CompletableFuture.completedFuture(null);
+                        yield CompletableFuture.completedFuture(List.of());
                       }
                       default -> throw new AssertionError(method);
                     });
@@ -480,7 +481,10 @@ class ExtensionJobsTest {
                   case "retainedTarget" -> java.util.Optional.ofNullable(target);
                   case "elements" -> List.copyOf(elements);
                   case "request", "subscribe" -> protocolCall(owner, method, args);
-                  case "dateDesigns" -> CompletableFuture.completedFuture(null);
+                  case "dateDesigns" -> {
+                    if (!savedOutside.isEmpty()) sourceRevision.incrementAndGet();
+                    yield CompletableFuture.completedFuture(List.copyOf(savedOutside));
+                  }
                   default -> throw new AssertionError(method);
                 });
   }
@@ -636,7 +640,7 @@ class ExtensionJobsTest {
                               ? java.util.Optional.empty()
                               : java.util.Optional.of(checked.get());
                       case "request", "subscribe" -> protocolCall(owner, method, args);
-                      case "dateDesigns" -> CompletableFuture.completedFuture(null);
+                      case "dateDesigns" -> CompletableFuture.completedFuture(List.of());
                       default -> throw new AssertionError(method);
                     });
     ui(() -> {
@@ -713,7 +717,7 @@ class ExtensionJobsTest {
                               : java.util.Optional.of(
                                   new LanguageServer.ElementKey("pad.ae", 3, 0, snapshot.get()));
                       case "request", "subscribe" -> protocolCall(owner, method, args);
-                      case "dateDesigns" -> CompletableFuture.completedFuture(null);
+                      case "dateDesigns" -> CompletableFuture.completedFuture(List.of());
                       default -> throw new AssertionError(method);
                     });
     ui(() -> {
@@ -1764,6 +1768,38 @@ class ExtensionJobsTest {
     ui(() -> {
       assertTrue(jobs.latestStop("crossing").isEmpty());
       assertEquals(2, window.starting);
+      return null;
+    });
+  }
+
+  // Plant: the stops of a solve that told the engine of an outside save as it started are taken
+  // for stops of the design before that save.
+  @Test
+  void theStopsOfASolveThatReportedAnOutsideSaveAsItStartedAreCurrent() throws Exception {
+    var target = new LanguageServer.ElementKey("decks.ae", 0, 0, "de".repeat(32));
+    open(language(LanguageServer.State.READY, target, false));
+    savedOutside.add("other.ae");
+    var window = askedBy();
+    startAndAnswer(Jobs.Request.forElement("profile", "crossing"), window);
+    var reply = result("stopped", null);
+    reply.put(
+        "report",
+        Map.of(
+            "summary",
+            "No room.",
+            "stops",
+            List.of(
+                Map.of(
+                    "reason",
+                    "No room",
+                    "box",
+                    Map.of("min", List.of(0, 0, 0), "max", List.of(1, 1, 1))))));
+    channel.next("ae/job/start").answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/result").answer(reply);
+    await(update -> update.state().equals("stopped"));
+
+    ui(() -> {
+      assertEquals(ExtensionJobs.StopAge.CURRENT, jobs.latestStop("crossing").orElseThrow());
       return null;
     });
   }

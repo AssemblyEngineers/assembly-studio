@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.drawing;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -40,7 +41,7 @@ final class StartChannel implements ServeChannel {
   }
 
   @Override
-  public CompletableFuture<Void> dateDesigns() {
+  public CompletableFuture<List<String>> dateDesigns() {
     return delegate.dateDesigns();
   }
 

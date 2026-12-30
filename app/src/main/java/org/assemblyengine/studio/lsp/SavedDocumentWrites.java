@@ -6,12 +6,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,6 +42,11 @@ import org.jspecify.annotations.Nullable;
 ///
 /// The same writers are dated for [#writtenAt], so that a late notice of a write is not taken for a
 /// change made when it arrives.
+///
+/// Apart from the records, this keeps what stood at each design file and kit when the connection
+/// last read the site or was told of the file. A solve of one element is answered from the compile
+/// the engine already holds, so [#untold] names the files that differ, for Studio to report before
+/// it asks.
 public final class SavedDocumentWrites {
   static final SavedDocumentWrites UNTRACKED = new SavedDocumentWrites();
 
@@ -50,6 +59,11 @@ public final class SavedDocumentWrites {
   // Neither a new connection nor another version ends these, unlike `saved`: every answer asks the
   // file system again, and only [#endDates] takes them back.
   private final Map<Path, Written> dated = new ConcurrentHashMap<>();
+
+  private final Map<Path, Map<String, Object>> told = new ConcurrentHashMap<>();
+
+  /// The [#state] of a file the file system says too little of. Such a file is always reported.
+  private static final Map<String, Object> UNKNOWN = Map.of();
 
   /// What the file system said of a file Studio wrote, and the [System#nanoTime] just after.
   private record Written(Map<String, Object> stamp, long at) {}
@@ -122,10 +136,10 @@ public final class SavedDocumentWrites {
     return true;
   }
 
-  /// Dates every design file and kit of `site` as a run starts, whoever wrote it, so a late notice
-  /// of a save made before the run is not taken for a change since. A file or folder that cannot be
-  /// read gets no date. Walks the site, so call it off the event thread.
-  void dateDesigns(Path site) {
+  /// Every design file and kit of `site` with its [#state]. A file or folder that cannot be read is
+  /// left out. Walks the site, so call it off the event thread.
+  static Map<Path, Map<String, Object>> designs(Path site) {
+    var found = new HashMap<Path, Map<String, Object>>();
     try {
       Files.walkFileTree(
           site,
@@ -139,7 +153,7 @@ public final class SavedDocumentWrites {
 
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
-              if (designFile(site.relativize(file))) date(file);
+              if (designFile(site.relativize(file))) found.put(file, state(file));
               return FileVisitResult.CONTINUE;
             }
 
@@ -154,9 +168,56 @@ public final class SavedDocumentWrites {
               return FileVisitResult.CONTINUE;
             }
           });
-    } catch (IOException undated) {
+    } catch (IOException incomplete) {
       // A file the walk did not reach counts as changed when its notice arrives.
     }
+    return found;
+  }
+
+  /// Dates every design file and kit of `site` as a run starts, whoever wrote it, so a late notice
+  /// of a save made before the run is not taken for a change since. Returns what [#designs] found,
+  /// for [#untold]. Call it off the event thread.
+  Map<Path, Map<String, Object>> dateDesigns(Path site) {
+    var found = designs(site);
+    found.keySet().forEach(this::date);
+    return found;
+  }
+
+  /// A connection is about to read the site, where [#designs] found `found`.
+  void reading(Map<Path, Map<String, Object>> found) {
+    told.putAll(found);
+  }
+
+  /// The files of `found`, and those gone since, that are not as the connection last read them or
+  /// was told. A gone one is dated here, as [#dateDesigns] dates the others.
+  List<Path> untold(Map<Path, Map<String, Object>> found) {
+    var untold = new ArrayList<Path>();
+    found.forEach((file, state) -> {
+      if (state.equals(UNKNOWN) || !state.equals(told.get(file))) untold.add(file);
+    });
+    for (var file : told.keySet()) {
+      if (found.containsKey(file) || !Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) continue;
+      var gone = gone(file);
+      if (gone != null) dated.put(file, new Written(gone, System.nanoTime()));
+      untold.add(file);
+    }
+    return untold;
+  }
+
+  /// The engine is about to be told of `file`, so it reads what stands there now or something
+  /// newer. Call before the report is sent, under the lock that orders reports.
+  void telling(Path site, Path file) {
+    if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS))
+      told.keySet().removeIf(known -> known.startsWith(file));
+    else if (designFile(site.relativize(file)) && !Files.isDirectory(file))
+      told.put(file, state(file));
+  }
+
+  /// The engine was told of Studio's save of the open document at `file`. Takes what the write's
+  /// date saw, since this runs on the event thread.
+  void toldSave(Path file) {
+    var written = dated.get(file);
+    if (written != null) told.put(file, written.stamp());
   }
 
   /// A time, by [System#nanoTime], at which `target` was already as it is now, for a file Studio
@@ -167,8 +228,10 @@ public final class SavedDocumentWrites {
     disk.lock();
     try {
       var written = dated.get(target);
-      if (written == null || !written.stamp().equals(stamp(target))) return OptionalLong.empty();
-      return OptionalLong.of(written.at());
+      if (written == null) return OptionalLong.empty();
+      var now = stamp(target, LinkOption.NOFOLLOW_LINKS);
+      if (now == null && Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) now = gone(target);
+      return written.stamp().equals(now) ? OptionalLong.of(written.at()) : OptionalLong.empty();
     } finally {
       disk.unlock();
     }
@@ -181,7 +244,7 @@ public final class SavedDocumentWrites {
   }
 
   private void date(Path target) {
-    var stamp = stamp(target);
+    var stamp = stamp(target, LinkOption.NOFOLLOW_LINKS);
     if (stamp == null) return;
     var written = new Written(stamp, System.nanoTime());
     // A second report of one write keeps the earlier time, which a solve may have started after.
@@ -189,19 +252,41 @@ public final class SavedDocumentWrites {
   }
 
   /// Equal only while nothing has written, replaced or touched the file at `target`: the change
-  /// time, unlike the other times, cannot be set back. Null when it is not a regular file, or where
-  /// the file system keeps no change time.
-  private static @Nullable Map<String, Object> stamp(Path target) {
+  /// time, unlike the other times, cannot be set back. HFS+ keeps these times in whole seconds, so
+  /// there a change in place of the same length within the second of the stamp can leave it equal.
+  /// Null when it is not a regular file, or where the file system keeps no change time.
+  private static @Nullable Map<String, Object> stamp(Path target, LinkOption... options) {
     try {
       var seen =
           Files.readAttributes(
-              target,
-              "unix:isRegularFile,ino,size,lastModifiedTime,ctime",
-              LinkOption.NOFOLLOW_LINKS);
+              target, "unix:isRegularFile,ino,size,lastModifiedTime,ctime", options);
       return Boolean.TRUE.equals(seen.get("isRegularFile")) ? seen : null;
     } catch (IOException | UnsupportedOperationException unknown) {
       return null;
     }
+  }
+
+  /// What [#told] keeps of the design file at `target`. Unlike a date it follows a link, so a
+  /// linked file that has not changed is not reported at every solve.
+  private static Map<String, Object> state(Path target) {
+    var stamp = stamp(target);
+    return stamp == null ? UNKNOWN : stamp;
+  }
+
+  /// The date of a file that is gone holds while the folder that would hold it is as it was, since
+  /// adding or removing an entry changes that. Null where no such folder can be read.
+  private static @Nullable Map<String, Object> gone(Path target) {
+    for (var folder = target.getParent(); folder != null; folder = folder.getParent()) {
+      try {
+        return Map.of(
+            "gone", Files.readAttributes(folder, "unix:ino,ctime", LinkOption.NOFOLLOW_LINKS));
+      } catch (NoSuchFileException removed) {
+        // The folder went with the file.
+      } catch (IOException | UnsupportedOperationException unknown) {
+        return null;
+      }
+    }
+    return null;
   }
 
   /// Ends `record` of `target`, unless a later write replaced it.
@@ -213,6 +298,7 @@ public final class SavedDocumentWrites {
   /// written records after this, which is right: its bytes are newer than the read.
   void clear() {
     saved.clear();
+    told.clear();
   }
 
   /// Whether the watcher's report of `target`, absent when `deleted`, is Studio's own write.

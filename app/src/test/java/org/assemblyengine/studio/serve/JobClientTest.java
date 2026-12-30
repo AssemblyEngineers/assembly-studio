@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -98,12 +99,12 @@ class JobClientTest {
     var recorded = new ElementTarget("decks.ae", new Position(0, 0));
     var members =
         StubChannel.recorded("workspace.jsonl", "ae/workspace/members", recorded.toJson());
-    var dated = new CompletableFuture<Void>();
+    var dated = new CompletableFuture<List<String>>();
     var asked = new ArrayList<String>();
     var channel =
         new ServeChannel() {
           @Override
-          public CompletableFuture<Void> dateDesigns() {
+          public CompletableFuture<List<String>> dateDesigns() {
             return dated;
           }
 
@@ -133,9 +134,61 @@ class JobClientTest {
             .startForReview("fixture.gate", "profile", Target.of("decks.ae", new Position(0, 0)));
     assertEquals(List.of(), asked);
     long whileDating = System.nanoTime();
-    dated.complete(null);
+    dated.complete(List.of());
 
     assertTrue(get(started).requestedAt() - whileDating >= 0);
+  }
+
+  // A pin names the compile the caller read the element from, which a report of outside changes
+  // replaces: it is kept when nothing was reported or the element's own file was, so that the
+  // engine refuses it, and let go when only other files were.
+  @Test
+  void aPinnedSolveMovesOnlyWithAReportThatLeftItsElementAlone() throws Exception {
+    var recorded = new ElementTarget("decks.ae", new Position(0, 0));
+    var members =
+        StubChannel.recorded("workspace.jsonl", "ae/workspace/members", recorded.toJson());
+    var pin = "1".repeat(64);
+    assertEquals(List.of(pin, pin), pins(members, pin, List.of()));
+    assertEquals(Arrays.asList(pin, null), pins(members, pin, List.of("data/kits/spare.aekit")));
+    assertEquals(List.of(pin, pin), pins(members, pin, List.of("decks.ae", "other.ae")));
+  }
+
+  /// The snapshot each request for the element's members named, for a solve pinned to `pin` whose
+  /// dating reported `reported`.
+  private static List<Object> pins(Object members, String pin, List<String> reported)
+      throws Exception {
+    var named = new ArrayList<>();
+    var channel =
+        new ServeChannel() {
+          @Override
+          public CompletableFuture<List<String>> dateDesigns() {
+            return CompletableFuture.completedFuture(reported);
+          }
+
+          @Override
+          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+            if (method.equals("ae/workspace/members")) named.add(params.get("snapshot"));
+            return CompletableFuture.completedFuture(
+                method.equals("ae/job/start")
+                    ? Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/")
+                    : members);
+          }
+
+          @Override
+          public boolean notify(String method, Map<String, Object> params, Object coalesceKey) {
+            return false;
+          }
+
+          @Override
+          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+            return () -> {};
+          }
+        };
+    get(
+        new JobClient(channel)
+            .startForReview(
+                "fixture.gate", "profile", Target.of("decks.ae", new Position(0, 0)).at(pin)));
+    return named;
   }
 
   @Test

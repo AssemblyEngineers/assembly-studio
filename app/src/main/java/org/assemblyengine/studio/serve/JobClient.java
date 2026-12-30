@@ -410,12 +410,22 @@ public final class JobClient {
   /// Pin both requests to the same binding, so a result cannot authorize its own destination.
   public CompletableFuture<BoundStart> startForReview(
       String component, String solver, Target target) {
-    return channel
-        .dateDesigns()
-        .thenCompose(dated -> {
+    var workspace = new WorkspaceClient(channel);
+    var pin = target.snapshot().orElse(null);
+    // Reporting outside changes replaces the compile a caller's pin was taken from, so the pin is
+    // checked first, while that compile still answers.
+    CompletableFuture<?> chosen =
+        pin == null
+            ? CompletableFuture.completedFuture(null)
+            : workspace.members(target.path(), target.start(), pin);
+    return chosen
+        .thenCompose(checked -> channel.dateDesigns())
+        .thenCompose(reported -> {
           long requestedAt = System.nanoTime();
-          return new WorkspaceClient(channel)
-              .members(target.path(), target.start(), target.snapshot().orElse(null))
+          // With its own file unchanged the element stands where it did, in the newer compile.
+          var kept = reported.isEmpty() || reported.contains(target.path()) ? pin : null;
+          return workspace
+              .members(target.path(), target.start(), kept)
               .thenCompose(members ->
                   start(component, solver, target.at(members.retained().snapshot()))
                       .thenApply(started ->

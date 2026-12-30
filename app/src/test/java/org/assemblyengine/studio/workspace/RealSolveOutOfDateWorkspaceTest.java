@@ -16,11 +16,14 @@ import java.awt.event.KeyEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
@@ -32,6 +35,10 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.Target;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -351,6 +358,61 @@ class RealSolveOutOfDateWorkspaceTest {
     view = null;
     for (var process : running)
       assertNotNull(process.onExit().get(10, TimeUnit.SECONDS), process.info().toString());
+  }
+
+  // Plants: the engine hears of a followed link's file only after it is asked to solve, so the
+  // result holds the digest of the link as it was.
+  @Test
+  void aSingleSolveReadsAFollowedLinkSavedOutsideJustBeforeIt() throws Exception {
+    var ae = LinkSite.runtime().resolve("ae").toAbsolutePath().normalize();
+    assumeTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
+    var site = LinkSite.create(temporary.resolve("links"), "test_link a {\n  from = b\n}\n");
+    var other = site.resolve("other.ae");
+    Files.writeString(other, "test_link b {}\n");
+    open(site, ae, "fixture.test", "b");
+    var solved = site.resolve("data/solved/a.solution");
+    acceptLink(startModuleSolve("link", "a"));
+    until("write the first result", () -> Files.exists(solved));
+    var before = Files.readAllBytes(solved);
+    Thread.sleep(6000);
+
+    // Asked at once, without the card, so that nothing gives the watcher time to tell the engine.
+    var jobs = new JobClient(ServeChannel.over(engine));
+    Files.writeString(other, "test_link b {\n  hold = 1\n}\n");
+    var start =
+        jobs.startForReview(
+                "fixture.test",
+                "link",
+                new Target("links.ae", new WorkspaceEdit.Position(0, 0), Optional.empty()))
+            .get(60, TimeUnit.SECONDS);
+    var job = start.started().job();
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals().jobStarted(job, "fixture.test", start.binding(), start.requestedAt()));
+    until("offer the result", () -> ui(() -> view.unavailableReason("job.preview-result") == null));
+    acceptOffered(suggested -> Optional.of(job));
+
+    until("write the second result", () -> !Arrays.equals(before, Files.readAllBytes(solved)));
+  }
+
+  /// Starts the previewed solve and accepts its result.
+  private void acceptLink(Jobs.OwnedJob job) throws Exception {
+    until("show the preview", () -> ui(() -> SolvePreviewSteps.showing(view).isPresent()));
+    SolvePreviewSteps.start(view);
+    until("solve", () -> ui(() -> job.current().state()).equals("done"));
+    until("offer the result", () -> ui(() -> view.unavailableReason("job.preview-result") == null));
+    acceptOffered(Optional::of);
+  }
+
+  private void acceptOffered(Function<String, Optional<String>> choice) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      proposals(view.proposals()).jobChoiceForTest(choice::apply);
+      view.run("job.preview-result");
+    });
+    until("open the review", () -> ui(() -> view.proposals().isOpen()));
+    Thread.sleep(6000);
+    assertEquals(null, ui(() -> view.unavailableReason("proposal.accept")));
+    SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
+    until("close the review", () -> ui(() -> !view.proposals().isOpen()));
   }
 
   // ---- helpers ----

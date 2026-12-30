@@ -1152,8 +1152,14 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                   }
 
                   @Override
-                  public CompletableFuture<Void> dateDesigns() {
-                    return lsp.dateDesigns();
+                  public CompletableFuture<List<String>> dateDesigns() {
+                    return lsp.dateDesigns()
+                        .thenApply(reported -> {
+                          // The run reads what was just reported, so its stops are of the source
+                          // after that report.
+                          if (!reported.isEmpty()) sourceRevision = lsp.designSourceRevision();
+                          return reported;
+                        });
                   }
 
                   @Override
@@ -1167,7 +1173,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                     return lsp.subscribe(method, listener);
                   }
                 });
-    private long sourceRevision;
+    private volatile long sourceRevision;
 
     private String element;
     private final String survey;

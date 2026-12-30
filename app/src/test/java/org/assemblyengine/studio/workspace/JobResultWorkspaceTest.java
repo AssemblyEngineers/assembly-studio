@@ -2574,7 +2574,7 @@ class JobResultWorkspaceTest {
                             ? InvocationHandler.invokeDefault(owner, method, args)
                             : request((String) args[0], args[1]);
                     case "subscribe" -> subscribeProgress((String) args[0]);
-                    case "dateDesigns" -> CompletableFuture.completedFuture(null);
+                    case "dateDesigns" -> CompletableFuture.completedFuture(List.of());
                     default -> throw new AssertionError(method);
                   });
     }

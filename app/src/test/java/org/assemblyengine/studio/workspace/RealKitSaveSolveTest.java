@@ -2,9 +2,11 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Container;
@@ -14,6 +16,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 import javax.swing.JTabbedPane;
@@ -24,6 +27,11 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.Target;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -204,6 +212,76 @@ class RealKitSaveSolveTest {
     var plain = library(site);
     edt(() -> view.kitPanes().openKit(site.relativize(plain), true)).get(30, TimeUnit.SECONDS);
     until("count the default", () -> titles().contains("Kit plain.aekit · 1 element"));
+  }
+
+  @Test
+  void aSolveAskedAtOnceAfterAnOutsideSaveOfTheKitReadsTheSavedText() throws Exception {
+    var site = solvedNorth();
+    var kit = site.resolve(KitSolveSite.KIT);
+    var fresh = Files.readString(kit).replace("\"efffe\"", "\"effee\"");
+    Files.writeString(kit, fresh);
+
+    solveOneAndAccept(site.resolve("data/solved/north.solution"), fresh);
+  }
+
+  /// A removal can't be judged by what is solved: the engine solves an element whose kit is gone
+  /// with the text it last read, also once it has said that the file is gone.
+  @Test
+  void aKitMadeAgainOutsideIsKnownToASolveAskedAtOnce() throws Exception {
+    var site = solvedNorth();
+    var kit = site.resolve(KitSolveSite.KIT);
+    var fresh = Files.readString(kit).replace("\"efffe\"", "\"effee\"");
+    Files.delete(kit);
+    until(
+        "say that the kit is gone",
+        () -> engine.diagnostics().stream().anyMatch(found -> "AE2340".equals(found.code())));
+
+    Files.writeString(kit, fresh);
+    solveOneAndAccept(site.resolve("data/solved/north.solution"), fresh);
+  }
+
+  /// A site of one element, solved, with the watcher's notices of that solve over.
+  private Path solvedNorth() throws Exception {
+    var site = open("test_panel north {\n  kit = \"kits/plateau_stone.aekit\"\n}\n");
+    until("know the site's element", () -> engine.elements().size() == 1);
+    solve();
+    until("solved", () -> pending() == 0);
+    Thread.sleep(6000);
+    return site;
+  }
+
+  private CompletableFuture<JobClient.BoundStart> askForOne() {
+    var jobs = new JobClient(ServeChannel.over((LanguageServerSession) engine));
+    var target = new Target("panels.ae", new WorkspaceEdit.Position(0, 0), Optional.empty());
+    return jobs.startForReview("fixture.kits", "panel", target);
+  }
+
+  /// Solves the one element as a module does, waits out the watcher's notice of the file that was
+  /// saved, and accepts. The `panel` solver writes the bytes of the kit it read, which end the file
+  /// after the job data's own header.
+  private void solveOneAndAccept(Path solved, String kit) throws Exception {
+    var start = askForOne().get(60, TimeUnit.SECONDS);
+    var job = start.started().job();
+    edt(() -> {
+      view.proposals().jobStarted(job, "fixture.kits", start.binding(), start.requestedAt());
+      return null;
+    });
+    until("offer the result", () -> view.unavailableReason("job.preview-result") == null);
+    edt(() -> {
+      proposals(view.proposals()).jobChoiceForTest(suggested -> Optional.of(job));
+      view.run("job.preview-result");
+      return null;
+    });
+    until("open the review", () -> view.proposals().isOpen());
+    Thread.sleep(6000);
+    assertEquals(null, edt(() -> view.unavailableReason("proposal.accept")));
+    edt(() -> {
+      view.run("proposal.accept");
+      return null;
+    });
+    until("close the review", () -> !view.proposals().isOpen());
+    var written = Files.readString(solved);
+    assertTrue(written.endsWith(kit), written);
   }
 
   private static void paint(KitEditor grid) throws Exception {
