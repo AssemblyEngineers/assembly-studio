@@ -25,6 +25,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.ConvertedWorld;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -156,6 +157,25 @@ final class WelcomeRecentSitesTest {
       button(rows.get(1), "locateRecentSite");
       button(rows.get(1), "retryRecentSite");
       assertNull(WelcomePanelTest.named(rows.get(1), JButton.class, "removeMissingSite"));
+    });
+  }
+
+  /// The folder is there and readable: looking elsewhere or reading again changes nothing, so the
+  /// row offers only removal.
+  @Test
+  void aConvertedFolderSaysSoInItsRowAndOffersOnlyRemove() throws Exception {
+    var converted = ConvertedWorld.convert(directory.resolve("hall"));
+    var panel =
+        WelcomePanelTest.panel(
+            List.of(new RecentSite(converted, OPENED, false)),
+            new WelcomePanelTest.Recording(),
+            Theme.DARK);
+    SwingUtilities.invokeAndWait(() -> {
+      var row = rows(panel).getFirst();
+      assertTrue(hasLabel(row, "Needs a newer Studio"));
+      button(row, "removeMissingSite");
+      assertNull(WelcomePanelTest.named(row, JButton.class, "locateRecentSite"));
+      assertNull(WelcomePanelTest.named(row, JButton.class, "retryRecentSite"));
     });
   }
 }

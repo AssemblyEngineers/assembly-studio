@@ -6,6 +6,7 @@ import java.io.StringWriter;
 import java.util.function.BooleanSupplier;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.ProblemDetails;
@@ -61,17 +62,22 @@ public final class WorkspaceProblems {
       String actionId,
       String actionLabel,
       Runnable action) {
+    var dialog = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
+    // A converted world refuses every write alike: the refusal is the message, with no retry.
+    var converted = NewerWorld.saidIn(details);
+    var next = converted ? null : action;
+    if (converted) dialog.heading(NewerWorld.TITLE).intro(NewerWorld.TEXT);
+    else dialog.heading(headline);
     return withDetails(
-        new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
-            .heading(headline),
+        dialog,
         context,
         details,
         actionId,
         actionLabel,
-        action == null
+        next == null
             ? null
             : () -> {
-              if (!disposed.getAsBoolean()) action.run();
+              if (!disposed.getAsBoolean()) next.run();
             });
   }
 

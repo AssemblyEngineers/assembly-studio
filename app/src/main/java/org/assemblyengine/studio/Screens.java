@@ -48,6 +48,7 @@ import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
@@ -769,6 +770,19 @@ public final class Screens {
             "Studio couldn’t open the example. You can still open a site or plan folder.");
         return;
       }
+      if (failure.getCause() instanceof NewerWorld.Refused) {
+        // Nothing to retry and no advice: only a newer Studio opens it.
+        ProblemDetails.show(
+            previous,
+            "Open site",
+            NewerWorld.TITLE,
+            NewerWorld.TEXT,
+            selection.path().toString(),
+            "file.open-site",
+            null);
+        SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
+        return;
+      }
       boolean timedOut = failure instanceof TimeoutException;
       ProblemDetails.show(
           previous,
@@ -1132,7 +1146,8 @@ public final class Screens {
                 ? "Studio can’t save the list of sites without its settings folder."
                 : panel == null
                         || panel.selectedRecent() == null
-                        || !panel.selectedRecent().missing()
+                        || !(panel.selectedRecent().missing()
+                            || panel.selectedRecent().needsNewerStudio())
                     ? "Select a missing site."
                     : null;
         case "file.remove-missing-sites" ->
@@ -1177,6 +1192,7 @@ public final class Screens {
     private @Nullable String recentUnavailableReason(String id) {
       var recent = panel == null ? null : panel.selectedRecent();
       if (recent == null) return "Select a recent site.";
+      if (recent.needsNewerStudio()) return NewerWorld.TITLE + ".";
       return switch (id) {
         case "file.open-recent-site" ->
             recent.available()

@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
@@ -218,24 +219,30 @@ final class ReviewSteps implements AutoCloseable {
     status.message(null);
     // What cannot be read and what to do about it belong in the message, not only under Details.
     var said = UnreadableFiles.says(detail) && !headline.contains(detail) ? detail : guidance;
+    // A converted world refuses every write alike: the refusal is the message, with no next step.
+    var converted = NewerWorld.saidIn(detail);
+    var heading = converted ? NewerWorld.TITLE : headline;
+    var intro = converted ? NewerWorld.TEXT : guidance;
+    var step = converted ? null : action;
+    var line = said == null ? headline : headline + " " + said;
     status.problem(
         PROBLEM,
-        said == null ? headline : headline + " " + said,
+        converted ? NewerWorld.SENTENCE : line,
         "status.details",
         "Details",
         () -> {
           if (GraphicsEnvironment.isHeadless()) return;
           var dialog =
               new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
-          dialog.heading(headline);
-          if (guidance != null) dialog.intro(guidance);
+          dialog.heading(heading);
+          if (intro != null) dialog.intro(intro);
           dialog.body(ProblemDetails.disclosure("reviewProblemDetails", detail));
-          if (action != null) {
+          if (step != null) {
             var next = dialog.primary(label);
             next.setActionCommand(actionId);
             next.addActionListener(event -> {
               dialog.dismiss();
-              SwingUtilities.invokeLater(action);
+              SwingUtilities.invokeLater(step);
             });
           }
           dialog.showModal(SwingUtilities.getWindowAncestor(dialogParent), "Review");

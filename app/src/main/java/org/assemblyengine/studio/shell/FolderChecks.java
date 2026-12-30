@@ -9,12 +9,14 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
 
 /// Owns the folder checks that are in flight for the recent sites.
@@ -60,10 +62,17 @@ final class FolderChecks {
               answer.accept(
                   choice,
                   failure != null
-                      ? RecentChoice.State.UNREACHABLE
+                      ? failed(failure)
                       : found ? RecentChoice.State.AVAILABLE : RecentChoice.State.MISSING);
             },
             SwingUtilities::invokeLater);
+  }
+
+  private static RecentChoice.State failed(Throwable failure) {
+    var cause = failure instanceof CompletionException ? failure.getCause() : failure;
+    return cause instanceof NewerWorld.Refused
+        ? RecentChoice.State.NEWER
+        : RecentChoice.State.UNREACHABLE;
   }
 
   void stop(RecentChoice choice) {
@@ -92,6 +101,7 @@ final class FolderChecks {
 
   /// A site folder counts only when its site.ae is a readable file that stays inside the folder.
   private static boolean hasReadableSite(Path folder) throws IOException {
+    NewerWorld.requireOlderForm(folder);
     var siteFile = folder.resolve("site.ae");
     try {
       return Files.readAttributes(siteFile, BasicFileAttributes.class).isRegularFile()

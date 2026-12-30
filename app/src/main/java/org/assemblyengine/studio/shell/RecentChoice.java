@@ -12,7 +12,9 @@ public final class RecentChoice {
     CHECKING,
     AVAILABLE,
     MISSING,
-    UNREACHABLE
+    UNREACHABLE,
+    /// The folder holds a world that only a newer Studio can open.
+    NEWER
   }
 
   private RecentSite site;
@@ -42,6 +44,10 @@ public final class RecentChoice {
 
   public boolean missing() {
     return state == State.MISSING;
+  }
+
+  public boolean needsNewerStudio() {
+    return state == State.NEWER;
   }
 
   State state() {

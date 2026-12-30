@@ -12,6 +12,8 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
+import org.assemblyengine.studio.ConvertedWorld;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -80,6 +82,16 @@ class LocalSiteTest {
     assertThrows(UncheckedIOException.class, () -> site.read(Path.of("../outside.ae")));
     assertThrows(UncheckedIOException.class, () -> site.read(Path.of("link.ae")));
     assertFalse(site.designFiles().contains(Path.of("link.ae")));
+  }
+
+  @Test
+  void aConvertedFolderIsRefusedForWhatItIsAndASiteStillOpens() throws Exception {
+    var converted = ConvertedWorld.convert(temp.resolve("hall"));
+    var refused = assertThrows(UncheckedIOException.class, () -> DemoSite.openLocal(converted));
+    assertInstanceOf(NewerWorld.Refused.class, refused.getCause());
+
+    Files.writeString(converted.resolve("site.ae"), "site = {}\n");
+    assertNotNull(DemoSite.openLocal(converted));
   }
 
   @Test

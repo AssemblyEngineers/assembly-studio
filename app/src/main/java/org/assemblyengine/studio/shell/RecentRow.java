@@ -20,6 +20,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
@@ -39,6 +40,7 @@ final class RecentRow {
   static final String RETRY_RECENT = "file.retry-recent-site";
   static final String REMOVE_RECENT = "file.remove-missing-site";
   private static final String NO_OPEN_DATE = "Not recorded";
+  static final String NEWER_BADGE = "Needs a newer Studio";
   private static final int SPACE_8 = StudioTheme.px("space-8");
 
   /// What the list does for a row.
@@ -54,7 +56,7 @@ final class RecentRow {
       case AVAILABLE -> OPEN_RECENT;
       case MISSING -> LOCATE_RECENT;
       case UNREACHABLE -> RETRY_RECENT;
-      case CHECKING -> null;
+      case CHECKING, NEWER -> null;
     };
   }
 
@@ -148,6 +150,8 @@ final class RecentRow {
   void refresh() {
     var focused = focusedControl();
     applyAppearance();
+    if (choice.needsNewerStudio())
+      remove.getAccessibleContext().setAccessibleName("Remove site " + choice.site().path());
     status.removeAll();
     RecentColumns.fill(status, badge(), GridBagConstraints.WEST, widths.status());
     retry.setEnabled(choice.unreachable());
@@ -198,6 +202,7 @@ final class RecentRow {
               : warning("Site not found", "No readable site.ae was found at this location.");
       case UNREACHABLE ->
           warning("Can’t reach this folder", "Can’t reach this folder: " + choice.site().path());
+      case NEWER -> warning(NEWER_BADGE, NewerWorld.SENTENCE);
     };
   }
 
@@ -207,6 +212,8 @@ final class RecentRow {
       case MISSING -> Ui.row(SPACE_8, locate, remove);
       case UNREACHABLE -> Ui.row(SPACE_8, locate, retry);
       case CHECKING -> choice.lastCheckFailed() ? Ui.row(SPACE_8, locate, retry) : null;
+      // No Locate: the folder is where it was, and another one would not open this world.
+      case NEWER -> Ui.row(SPACE_8, remove);
     };
   }
 

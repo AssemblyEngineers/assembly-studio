@@ -26,19 +26,24 @@ import java.util.function.BooleanSupplier;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JDialog;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SettingsDialog;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shell.WelcomePanel;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.workspace.WorkspaceFrame;
 import org.assemblyengine.studio.workspace.WorkspaceView;
 import org.junit.jupiter.api.Test;
@@ -420,6 +425,57 @@ final class WelcomeActionsTest {
     }
   }
 
+  @Test
+  void openingAConvertedFolderSaysThatItNeedsANewerStudio() throws Exception {
+    assumeFalse(GraphicsEnvironment.isHeadless());
+    var folder = ConvertedWorld.convert(temp.toRealPath().resolve("hall"));
+    var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    var exited = new CompletableFuture<Void>();
+    var screens = new Screens(ROOT, preferences, () -> exited.complete(null));
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        var welcome = screens.welcome();
+        welcome.setVisible(true);
+        screens.openWorkspace(folder, welcome);
+      });
+      awaitOnEdt(() -> dialogSaying(NewerWorld.TITLE) != null);
+      SwingUtilities.invokeAndWait(() -> {
+        var dialog = dialogSaying(NewerWorld.TITLE);
+        var said = text(dialog.getContentPane());
+        assertTrue(said.contains(NewerWorld.TEXT), said);
+        assertFalse(said.contains("site.ae"), said);
+        // Details hold the folder, not the trace of an exception.
+        assertTrue(said.contains(folder.toString()), said);
+        assertFalse(said.contains("Exception"), said);
+        assertNull(button(dialog, "problemRetry"));
+        dialog.dispose();
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(screens::requestQuit);
+      exited.get(10, TimeUnit.SECONDS);
+    }
+  }
+
+  private static JDialog dialogSaying(String words) {
+    for (var window : Window.getWindows()) {
+      if (window instanceof JDialog dialog
+          && dialog.isShowing()
+          && text(dialog.getContentPane()).contains(words)) return dialog;
+    }
+    return null;
+  }
+
+  private static String text(Container root) {
+    var said = new StringBuilder();
+    for (var child : root.getComponents()) {
+      if (child instanceof JLabel label) said.append(label.getText()).append('\n');
+      if (child instanceof JTextComponent area) said.append(area.getText()).append('\n');
+      if (child instanceof Container container) said.append(text(container));
+    }
+    return said.toString();
+  }
+
   private static List<Path> recentPaths(StudioPreferences preferences) {
     return preferences.recentSites().stream().map(StudioPreferences.RecentSite::path).toList();
   }
@@ -472,5 +528,53 @@ final class WelcomeActionsTest {
       }
     }
     return null;
+  }
+
+  @Test
+  void aConvertedRecentSiteSaysWhyItCannotBeOpened() throws Exception {
+    var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    var converted = ConvertedWorld.convert(temp.resolve("hall"));
+    preferences.recordSuccessfulOpen(converted, Instant.parse("2026-11-18T12:00:00Z"), false, null);
+    var actions = new AtomicReference<Screens.WelcomeActions>();
+    var panel = new AtomicReference<WelcomePanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      actions.set(
+          new Screens(ROOT, preferences)
+          .new WelcomeActions(null, selection -> {}, original -> Optional.empty()));
+      panel.set(actions.get().createPanel());
+    });
+    panel.get().recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      var why = NewerWorld.TITLE + ".";
+      assertEquals(why, actions.get().unavailableReason(OPEN_RECENT));
+      assertEquals(why, actions.get().unavailableReason(LOCATE));
+    });
+  }
+
+  /// A refused write reaches this dialog from many places, each with its own headline and retry.
+  @Test
+  void aRefusedWriteIsTitledForWhatItIsAndOffersNoRetry() throws Exception {
+    assumeFalse(GraphicsEnvironment.isHeadless());
+    SwingUtilities.invokeLater(() -> {
+      StudioTheme.install(Theme.DARK);
+      ProblemDetails.show(
+          null,
+          "Save",
+          "Studio couldn’t save roads.ae.",
+          "Check that the folder is writable.",
+          new NewerWorld.Refused().toString(),
+          "file.save",
+          () -> {});
+    });
+    awaitOnEdt(() -> dialogSaying(NewerWorld.TITLE) != null);
+    SwingUtilities.invokeAndWait(() -> {
+      var dialog = dialogSaying(NewerWorld.TITLE);
+      var said = text(dialog.getContentPane());
+      assertTrue(said.contains(NewerWorld.TEXT), said);
+      assertFalse(said.contains("writable"), said);
+      assertNull(button(dialog, "problemRetry"));
+      dialog.dispose();
+    });
   }
 }

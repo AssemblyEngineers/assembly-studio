@@ -11,6 +11,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -468,6 +469,7 @@ public final class EditorElementRename {
   }
 
   private static Refused refusal(Exception failure, Direction direction) {
+    if (failure instanceof NewerWorld.Refused) return new Refused(NewerWorld.SENTENCE);
     if (direction != Direction.RENAME)
       return new Refused(
           failure instanceof IOException

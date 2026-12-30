@@ -28,6 +28,7 @@ import javax.swing.SwingWorker;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
 import org.assemblyengine.studio.contracts.ServerKey;
@@ -536,6 +537,7 @@ final class ServerEditPanel extends DialogScaffold {
           var headline =
               cause instanceof ServersFile.ChangedException
                       || cause instanceof ServersFile.WriteException
+                      || cause instanceof NewerWorld.Refused
                   ? cause.getMessage()
                   : "Studio couldn’t save the servers file.";
           String detail =

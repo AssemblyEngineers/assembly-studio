@@ -12,6 +12,7 @@ import javax.swing.JComponent;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -241,7 +242,11 @@ final class AnnotationForm {
     failureDetails.add(
         Ui.column(
             StudioTheme.px("space-4"),
-            Prose.small("Studio couldn’t save the annotation.", "danger-text"),
+            Prose.small(
+                NewerWorld.saidIn(failure.toString())
+                    ? NewerWorld.SENTENCE
+                    : "Studio couldn’t save the annotation.",
+                "danger-text"),
             ProblemDetails.disclosure("annotationSaveDetails", failure.toString())));
     failureDetails.setVisible(true);
     scaffold.fit();

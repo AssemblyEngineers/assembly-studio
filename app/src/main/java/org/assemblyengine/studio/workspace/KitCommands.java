@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.documents.NewKitFile;
 import org.assemblyengine.studio.json.Json;
@@ -597,6 +598,8 @@ final class KitCommands {
           "Studio couldn’t finish writing " + shown + ". Check the file in the site tree.", true);
     } catch (FileAlreadyExistsException taken) {
       return new Attempt.Refused(shown + " already exists. Choose another name.", false);
+    } catch (NewerWorld.Refused converted) {
+      return new Attempt.Refused(NewerWorld.SENTENCE, false);
     } catch (IOException | RuntimeException failure) {
       return new Attempt.Refused(
           "Studio couldn’t create " + shown + ". Nothing was added to the site.", false);

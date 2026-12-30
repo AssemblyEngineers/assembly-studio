@@ -198,6 +198,8 @@ val displayTests = listOf(
     "*SolveSetWorkspaceTest.inAWindow*",
     "*ToolGestureEditorsTest.rangeSheetGrowsToShowTheRangeLineNote",
     "*WelcomeActionsTest.reopeningAnOpenEarthworksSiteRaisesItsOriginalWindow",
+    "*WelcomeActionsTest.openingAConvertedFolderSaysThatItNeedsANewerStudio",
+    "*WelcomeActionsTest.aRefusedWriteIsTitledForWhatItIsAndOffersNoRetry",
 )
 
 // The real terrain fixture is kept outside the checkout. `-PrealTerrainCache=<folder>` or

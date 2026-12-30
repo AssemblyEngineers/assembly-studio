@@ -19,6 +19,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -133,6 +134,7 @@ public final class DemoSite {
       if (!Files.isDirectory(root)) {
         throw new IOException("Choose a site directory: " + siteDir);
       }
+      NewerWorld.requireOlderForm(root);
       var siteFile = root.resolve("site.ae");
       if (!Files.isRegularFile(siteFile)
           || !Files.isReadable(siteFile)

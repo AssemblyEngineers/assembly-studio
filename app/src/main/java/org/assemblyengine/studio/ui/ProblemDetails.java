@@ -7,6 +7,7 @@ import javax.swing.JComponent;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.jspecify.annotations.Nullable;
 
@@ -73,17 +74,22 @@ public final class ProblemDetails {
       @Nullable String detail,
       String actionId,
       @Nullable Runnable retry) {
+    // A converted world refuses every write alike: the refusal is the message, with no retry.
+    var converted = NewerWorld.saidIn(reason) || NewerWorld.saidIn(detail);
+    var heading = converted ? NewerWorld.TITLE : headline;
+    var intro = converted ? NewerWorld.TEXT : reason;
+    var again = converted ? null : retry;
     var dialog = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
-    dialog.heading(headline);
-    if (reason != null) dialog.intro(reason);
+    dialog.heading(heading);
+    if (intro != null) dialog.intro(intro);
     if (detail != null) dialog.body(disclosure("problemDetails", detail));
-    if (retry != null) {
+    if (again != null) {
       var button = dialog.primary("Retry");
       button.setActionCommand(actionId);
       button.setName("problemRetry");
       button.addActionListener(event -> {
         dialog.dismiss();
-        SwingUtilities.invokeLater(retry);
+        SwingUtilities.invokeLater(again);
       });
     }
     dialog.showModal(parent, title);

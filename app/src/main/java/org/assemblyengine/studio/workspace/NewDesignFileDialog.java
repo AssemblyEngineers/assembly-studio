@@ -13,6 +13,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JTextField;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
@@ -442,6 +443,7 @@ final class NewDesignFileDialog {
 
   private static String failureText(Path file, IOException failure) {
     var shown = file.toString().replace('\\', '/');
+    if (failure instanceof NewerWorld.Refused) return NewerWorld.SENTENCE;
     if (failure instanceof FileAlreadyExistsException)
       return shown + " already exists. Choose another name.";
     if (failure instanceof AccessDeniedException)

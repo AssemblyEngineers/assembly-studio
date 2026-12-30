@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
@@ -421,9 +422,13 @@ final class RecentSiteList implements RecentRow.Owner {
             + Buttons.primary("Retry", Buttons.Height.COMPACT).getPreferredSize().width
             + SPACE_8;
     int status =
-        Math.max(
-            new Chip("Can’t reach this folder", Chip.Kind.WARN).getPreferredSize().width,
-            new Chip("Checking site folder…", Chip.Kind.INFO).getPreferredSize().width);
+        Stream.of(
+                new Chip("Can’t reach this folder", Chip.Kind.WARN),
+                new Chip("Checking site folder…", Chip.Kind.INFO),
+                new Chip(RecentRow.NEWER_BADGE, Chip.Kind.WARN))
+            .mapToInt(chip -> chip.getPreferredSize().width)
+            .max()
+            .orElse(0);
     int date =
         Math.max(
             Ui.small("Last opened", "text-secondary").getPreferredSize().width,

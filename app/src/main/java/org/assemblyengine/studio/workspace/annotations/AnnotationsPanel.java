@@ -51,6 +51,7 @@ import javax.swing.event.ListSelectionListener;
 import javax.swing.text.View;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Annotation;
@@ -487,7 +488,10 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   private void finishLinks(List<String> ids, IOException failure) {
     ids.forEach(savingLinks::remove);
     if (failure != null && !closed)
-      actions.status("Studio couldn’t save the annotation’s link. Check the annotations file.");
+      actions.status(
+          failure instanceof NewerWorld.Refused
+              ? NewerWorld.SENTENCE
+              : "Studio couldn’t save the annotation’s link. Check the annotations file.");
   }
 
   void selection(Supplier<Optional<Annotations.Target>> supplier) {
