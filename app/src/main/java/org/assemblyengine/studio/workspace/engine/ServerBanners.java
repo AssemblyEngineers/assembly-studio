@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.engine;
 import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -23,6 +24,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Chooses the banner an editor shows for the language server's state.
 ///
@@ -42,8 +44,8 @@ public final class ServerBanners {
   private final LanguageServer lsp;
   private final Consumer<LanguageServer.Diagnostic> goTo;
   private final boolean recordedDemo;
-  private final LanguageStartup startup;
-  private final ActionContext actions;
+  private final @Nullable LanguageStartup startup;
+  private final @Nullable ActionContext actions;
   private long acknowledgedStart = -1;
 
   /// @param goTo moves the editor to a diagnostic, for the paused banner's link
@@ -57,7 +59,7 @@ public final class ServerBanners {
       LanguageServer lsp,
       Consumer<LanguageServer.Diagnostic> goTo,
       boolean recordedDemo,
-      LanguageStartup startup) {
+      @Nullable LanguageStartup startup) {
     this(lsp, goTo, recordedDemo, startup, null);
   }
 
@@ -65,8 +67,8 @@ public final class ServerBanners {
       LanguageServer lsp,
       Consumer<LanguageServer.Diagnostic> goTo,
       boolean recordedDemo,
-      LanguageStartup startup,
-      ActionContext actions) {
+      @Nullable LanguageStartup startup,
+      @Nullable ActionContext actions) {
     this.lsp = lsp;
     this.goTo = goTo;
     this.recordedDemo = recordedDemo;
@@ -80,7 +82,7 @@ public final class ServerBanners {
 
   /// The banner for the editor of `file` under the server's current state, or null when it needs
   /// none.
-  public JComponent bannerFor(Path file) {
+  public @Nullable JComponent bannerFor(Path file) {
     return switch (lsp.state()) {
       case READY -> null;
       case PAUSED -> paused(file);
@@ -92,9 +94,11 @@ public final class ServerBanners {
 
   /// What a service that is not connected says, which depends on why Studio did not start it.
   private JComponent unavailable() {
+    // A phase comes from the startup, so below each one there is one to ask.
     var phase = startup == null ? null : startup.phase();
     if (phase == LanguageStartup.Phase.UNTRUSTED) {
-      var trust = action("Trust this site…", "language.trust", startup::trust);
+      var trust =
+          action("Trust this site…", "language.trust", Objects.requireNonNull(startup)::trust);
       return new Banner(
           Banner.Kind.INFO,
           "The engine needs your permission.",
@@ -104,7 +108,11 @@ public final class ServerBanners {
           trust);
     }
     if (phase == LanguageStartup.Phase.SEARCHING) {
-      var choose = action("Choose engine…", "language.choose-engine", startup::chooseEngine);
+      var choose =
+          action(
+              "Choose engine…",
+              "language.choose-engine",
+              Objects.requireNonNull(startup)::chooseEngine);
       return new Banner(
           Banner.Kind.INFO,
           "Looking for the engine.",
@@ -114,7 +122,11 @@ public final class ServerBanners {
           choose);
     }
     if (phase == LanguageStartup.Phase.NO_ENGINE) {
-      var choose = action("Choose engine…", "language.choose-engine", startup::chooseEngine);
+      var choose =
+          action(
+              "Choose engine…",
+              "language.choose-engine",
+              Objects.requireNonNull(startup)::chooseEngine);
       choose.setName("chooseEngine");
       return new Banner(
           Banner.Kind.INFO,
@@ -136,7 +148,10 @@ public final class ServerBanners {
           null,
           starting
               ? action("language.disconnect", lsp::close, Buttons.Role.SECONDARY)
-              : action("language.restart", startup::restart, Buttons.Role.PRIMARY));
+              : action(
+                  "language.restart",
+                  Objects.requireNonNull(startup)::restart,
+                  Buttons.Role.PRIMARY));
     }
     var choose =
         action(
@@ -154,7 +169,7 @@ public final class ServerBanners {
 
   /// The banner for a paused server, or null in the file whose syntax finding caused the pause:
   /// that file already shows the finding where it is.
-  private JComponent paused(Path file) {
+  private @Nullable JComponent paused(Path file) {
     var findings = lsp.diagnostics();
     // A broken kit no member names pauses nothing, so it is named only when no error in the design
     // explains the pause.
@@ -195,7 +210,7 @@ public final class ServerBanners {
         go);
   }
 
-  private JComponent reloading() {
+  private @Nullable JComponent reloading() {
     // A live engine that is starting has no components to list, and an ordinary start needs no
     // banner: the status bar already says it is starting. Only a slow start asks for attention.
     if (!recordedDemo && lsp.reloads().isEmpty()) return slowStart();
@@ -233,7 +248,7 @@ public final class ServerBanners {
             lsp::restart));
   }
 
-  private JComponent slowStart() {
+  private @Nullable JComponent slowStart() {
     if (!lsp.startingSlowly() || acknowledgedStart == lsp.connectionGeneration()) return null;
     return new Banner(
         Banner.Kind.WARN,

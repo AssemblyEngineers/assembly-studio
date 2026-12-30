@@ -6,6 +6,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteContext;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.jspecify.annotations.Nullable;
 
 /// The world snapshot and block list a site uses, which every plan, the toolbar and an Apply review
 /// compare against. Each is null when Studio does not know it.
@@ -22,13 +23,13 @@ public final class SiteInputs {
   private static final SiteContext NONE = new SiteContext(null, null);
 
   private final LanguageServer lsp;
-  private final LanguageStartup startup;
+  private final @Nullable LanguageStartup startup;
   private final Path root;
 
   /// @param startup what starts the site's engine, or null for a site with none, such as the demo,
   ///   which then has no fetch waiting for an engine
   /// @param root the site's folder, where its block lists are stored
-  public SiteInputs(LanguageServer lsp, LanguageStartup startup, Path root) {
+  public SiteInputs(LanguageServer lsp, @Nullable LanguageStartup startup, Path root) {
     this.lsp = lsp;
     this.startup = startup;
     this.root = root;
@@ -71,7 +72,7 @@ public final class SiteInputs {
 
   /// The stored block list the site uses, or null when it uses none or names one Studio cannot
   /// store.
-  public Path blockListFile() {
+  public @Nullable Path blockListFile() {
     var registry = used().registry();
     if (registry == null || !registry.matches("[0-9a-f]{64}")) return null;
     return root.resolve(".ae/registry").resolve(registry + ".json");

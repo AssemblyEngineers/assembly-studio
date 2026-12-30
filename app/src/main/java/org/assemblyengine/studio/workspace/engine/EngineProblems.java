@@ -8,6 +8,7 @@ import org.assemblyengine.studio.workspace.command.SavedInputFailure;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
+import org.jspecify.annotations.Nullable;
 
 /// The engine's problem in the status bar: its headline, its details, and the recovery it offers.
 ///
@@ -21,7 +22,7 @@ public final class EngineProblems {
   private final WorkspaceProblems problems;
   private final ActionContext actions;
   private final Consumer<StoredInputs.Stored> chooseSnapshot;
-  private final Supplier<LanguageConnectionPanel> connection;
+  private final Supplier<@Nullable LanguageConnectionPanel> connection;
 
   /// @param problems shows a problem's details, with its recovery
   /// @param actions runs a recovery that is a window command, and says why one can't run
@@ -33,7 +34,7 @@ public final class EngineProblems {
       WorkspaceProblems problems,
       ActionContext actions,
       Consumer<StoredInputs.Stored> chooseSnapshot,
-      Supplier<LanguageConnectionPanel> connection) {
+      Supplier<@Nullable LanguageConnectionPanel> connection) {
     this.issues = issues;
     this.status = status;
     this.problems = problems;
@@ -89,14 +90,14 @@ public final class EngineProblems {
         issues.recovery(issue, actions, chooseSnapshot));
   }
 
-  private String detailsReason() {
+  private @Nullable String detailsReason() {
     var issue = issues.current();
     return issue != null && issue.problem().details() != null
         ? null
         : "No engine problem has details.";
   }
 
-  private Runnable selectionRetry() {
+  private @Nullable Runnable selectionRetry() {
     var panel = connection.get();
     if (panel != null && panel.canRetrySelection()) return panel::retrySelection;
     var file = issues.retrySnapshot();

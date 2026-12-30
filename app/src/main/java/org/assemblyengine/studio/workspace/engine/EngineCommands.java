@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.engine;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -8,22 +9,23 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// The settings window can own an unfinished selection. Consult the live panel before starting the
 /// engine or retrying a choice, since closing it hands control back to the site.
 public record EngineCommands(
     LanguageServer lsp,
-    LanguageStartup startup,
+    @Nullable LanguageStartup startup,
     WorkspaceEngine engines,
     boolean demo,
-    Supplier<LanguageConnectionPanel> settings) {
+    Supplier<@Nullable LanguageConnectionPanel> settings) {
   /// Binds the engine's commands. `chooseEngine` opens the engine settings, and `openConnection`
   /// opens the connection settings on a saved-file input, or on none for null.
   public void bind(
       CommandBindings commands,
       Runnable restart,
       Runnable chooseEngine,
-      Consumer<LanguageConnectionPanel.Input> openConnection) {
+      Consumer<LanguageConnectionPanel.@Nullable Input> openConnection) {
     commands.bind("language.choose-engine", chooseEngine, this::demoReason);
     commands.bind("engine.connection", () -> openConnection.accept(null), this::demoReason);
     commands.bind(
@@ -49,10 +51,16 @@ public record EngineCommands(
         this::disconnectReason);
     commands.bind(
         "language.refresh-saved-files",
-        () -> settings.get().refreshStored(),
+        // A command runs only when its reason is null, which here means that there is a panel,
+        // and below that there is a startup.
+        () -> Objects.requireNonNull(settings.get()).refreshStored(),
         this::refreshSavedFilesReason);
-    commands.bind("language.trust", () -> startup.trust(), () -> trustReason(true));
-    commands.bind("language.forget-trust", () -> startup.forgetTrust(), () -> trustReason(false));
+    commands.bind(
+        "language.trust", () -> Objects.requireNonNull(startup).trust(), () -> trustReason(true));
+    commands.bind(
+        "language.forget-trust",
+        () -> Objects.requireNonNull(startup).forgetTrust(),
+        () -> trustReason(false));
     commands.bind(
         "language.use-default-engine",
         engines::useDefault,
@@ -78,11 +86,11 @@ public record EngineCommands(
                 : "No engine preference write is ready to retry.");
   }
 
-  public String demoReason() {
+  public @Nullable String demoReason() {
     return demo ? "The demo uses recorded replies and runs no engine." : null;
   }
 
-  String inputReason() {
+  @Nullable String inputReason() {
     if (!(lsp instanceof LanguageServerSession session) || !session.connected())
       return "Start the engine to choose saved files.";
     return lsp.state() == LanguageServer.State.READY || lsp.state() == LanguageServer.State.PAUSED
@@ -90,7 +98,7 @@ public record EngineCommands(
         : "Start the engine to choose saved files.";
   }
 
-  private String trustReason(boolean trust) {
+  private @Nullable String trustReason(boolean trust) {
     if (startup == null)
       return "You can only change trust for a local site when Studio can save your settings.";
     if (trust != startup.trusted()) return null;
@@ -107,7 +115,7 @@ public record EngineCommands(
     else ((LanguageServerSession) lsp).retrySavedInputs();
   }
 
-  private String languageStartReason() {
+  private @Nullable String languageStartReason() {
 
     if (demo) return "The demo uses recorded replies and runs no engine.";
     var panel = settings.get();
@@ -119,7 +127,7 @@ public record EngineCommands(
     return engines.current().isPresent() ? null : "Choose an engine before starting it.";
   }
 
-  private String languageRestartReason() {
+  private @Nullable String languageRestartReason() {
     var refused =
         EngineReadiness.stopped(lsp) ? lsp.refusal() : Optional.<LanguageServer.Refusal>empty();
     if (refused.isPresent() && !refused.get().restartCanHelp()) return refused.get().message();
@@ -131,7 +139,7 @@ public record EngineCommands(
             : "Choose an engine to start it.";
   }
 
-  private String disconnectReason() {
+  private @Nullable String disconnectReason() {
     return lsp instanceof LanguageServerSession session
             && session.connected()
             && lsp.state() != LanguageServer.State.STOPPED
@@ -139,7 +147,7 @@ public record EngineCommands(
         : "The engine is not running.";
   }
 
-  private String refreshSavedFilesReason() {
+  private @Nullable String refreshSavedFilesReason() {
 
     var panel = settings.get();
     if (panel == null) return "Open Engine settings to refresh saved files.";

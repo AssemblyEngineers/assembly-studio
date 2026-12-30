@@ -1,8 +1,10 @@
 package org.assemblyengine.studio.workspace.engine;
 
 import java.awt.Component;
+import java.util.Objects;
 import java.util.function.Supplier;
 import javax.swing.JDialog;
+import org.jspecify.annotations.Nullable;
 
 /// The site's Engine connection window.
 ///
@@ -13,7 +15,7 @@ public final class EngineConnectionWindow {
   private final Component parent;
   private final boolean demo;
   private final Supplier<LanguageConnectionPanel> content;
-  private JDialog dialog;
+  private @Nullable JDialog dialog;
   private boolean closed;
 
   /// @param parent the component whose window the dialog sits over
@@ -26,12 +28,13 @@ public final class EngineConnectionWindow {
   }
 
   /// Brings the window forward, or opens it, with focus in `input` when one is named.
-  public void open(LanguageConnectionPanel.Input input) {
+  public void open(LanguageConnectionPanel.@Nullable Input input) {
     if (demo || closed) return;
     var open = panel();
     if (open != null) {
       if (input != null) open.focusInput(input);
-      dialog.toFront();
+      // A window's content means there is a window.
+      Objects.requireNonNull(dialog).toFront();
       return;
     }
     dialog = content.get().show(parent, "Engine connection");
@@ -39,7 +42,7 @@ public final class EngineConnectionWindow {
   }
 
   /// The content of the open window, or null when none is open.
-  public LanguageConnectionPanel panel() {
+  public @Nullable LanguageConnectionPanel panel() {
     return dialog != null && dialog.isDisplayable() ? panel(dialog) : null;
   }
 

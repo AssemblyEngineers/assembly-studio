@@ -292,6 +292,13 @@ public class DialogScaffold extends StudioPanel {
         risk == Risk.LOCAL_DESTRUCTIVE ? Buttons.secondary(text) : Buttons.primary(text));
   }
 
+  /// Takes the primary action away, for a dialog that has one only in some of its states.
+  public void removePrimary() {
+    safePrimary = false;
+    primary = null;
+    rebuildButtons();
+  }
+
   /// Sets a primary action that loses nothing, in a dialog whose other choices destroy work (Save
   /// beside Discard changes): filled and the default, so Return takes it, as macOS does. The
   /// destructive choices stay outlined secondaries.

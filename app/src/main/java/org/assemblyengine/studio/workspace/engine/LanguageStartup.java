@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -35,6 +36,7 @@ import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.TrustDialog;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the workspace's site trust decision and starts its language service.
 ///
@@ -98,28 +100,28 @@ public final class LanguageStartup {
   private Runnable onTrustGranted = () -> {};
   private volatile boolean closed;
   private volatile List<String> startedCommand = List.of();
-  private volatile WorkspaceEngine.Problem contextProblem;
-  private volatile WorkspaceEngine.Problem trustSaveProblem;
-  private volatile WorkspaceEngine.Problem contextSaveProblem;
+  private volatile WorkspaceEngine.@Nullable Problem contextProblem;
+  private volatile WorkspaceEngine.@Nullable Problem trustSaveProblem;
+  private volatile WorkspaceEngine.@Nullable Problem contextSaveProblem;
   private long trustSaveRevision;
   private long contextSaveRevision;
   private volatile boolean savingPreferences;
   private volatile boolean applyingDefaults;
   private boolean defaultReadFailed;
-  private SiteContext failedDefaults;
-  private volatile String emptyDefaultsSummary;
+  private @Nullable SiteContext failedDefaults;
+  private volatile @Nullable String emptyDefaultsSummary;
   private String snapshotSummary = "Date unavailable";
   private long snapshotRequest;
   // After the first accepted context, the session restores it on reconnect. Choosing defaults
   // again would race with restoration.
   private boolean observedContext;
   private long defaultsFor = -1;
-  private volatile BackgroundRead<StoredInputs> defaultsRead;
+  private volatile @Nullable BackgroundRead<StoredInputs> defaultsRead;
   private CompletableFuture<Void> restoredVerification = CompletableFuture.completedFuture(null);
-  private Supplier<String> stagedSnapshot = () -> null;
-  private BackgroundRead<String> snapshotRead;
+  private Supplier<@Nullable String> stagedSnapshot = () -> null;
+  private @Nullable BackgroundRead<String> snapshotRead;
   // Remember the last accepted context so reconnecting with the same inputs skips the date read.
-  private LanguageContext seen;
+  private @Nullable LanguageContext seen;
   // Fetched inputs wait here until the service is ready and any default or user choice settles.
   private FetchedInputs fetched = FetchedInputs.NONE;
   // A published fetch or a later lookup takes precedence over earlier discovery for that input.
@@ -130,9 +132,9 @@ public final class LanguageStartup {
   private int userRequests;
   // Track each input independently: two fetches can be in flight together and store different
   // files. Only the newest request for an input can carry that input across a restart.
-  private SentInput sendingSnapshot;
-  private SentInput sendingRegistry;
-  private WorkspaceEngine.Problem fetchedProblem;
+  private @Nullable SentInput sendingSnapshot;
+  private @Nullable SentInput sendingRegistry;
+  private WorkspaceEngine.@Nullable Problem fetchedProblem;
   // Keep a fetch failure attached to the connection that reported it.
   private long fetchedProblemFor = -1;
 
@@ -142,7 +144,7 @@ public final class LanguageStartup {
       return connection != activeConnection;
     }
 
-    String unaccepted() {
+    @Nullable String unaccepted() {
       return answer.state() == Future.State.SUCCESS ? null : selector;
     }
   }
@@ -193,7 +195,7 @@ public final class LanguageStartup {
   /// workspace to publish saved progress. Selection asks for the current digest on the foreground
   /// executor because an operation may advance while discovery reads the files.
   public void bindSavedOperation(
-      CompletableFuture<Void> restored, Supplier<String> stagedSnapshot) {
+      CompletableFuture<Void> restored, Supplier<@Nullable String> stagedSnapshot) {
     this.stagedSnapshot = stagedSnapshot;
     restoredVerification = restored;
     if (!restored.isDone())
@@ -334,7 +336,7 @@ public final class LanguageStartup {
         foreground);
   }
 
-  WorkspaceEngine.Problem problem() {
+  WorkspaceEngine.@Nullable Problem problem() {
     if (contextProblem != null) return contextProblem;
     if (fetchedProblem != null) return fetchedProblem;
     return trustSaveProblem != null ? trustSaveProblem : contextSaveProblem;
@@ -547,13 +549,15 @@ public final class LanguageStartup {
 
   /// Preserves the remembered selector for KEEP. An explicit choice records the accepted selector,
   /// or clears the preference if the engine accepted no input.
-  private static String pinned(
-      LanguageContext.Change change, LanguageContext.Input accepted, String remembered) {
+  private static @Nullable String pinned(
+      LanguageContext.Change change,
+      LanguageContext.@Nullable Input accepted,
+      @Nullable String remembered) {
     if (change == LanguageContext.Change.KEEP) return remembered;
     return accepted == null ? null : accepted.selector();
   }
 
-  private void saveChoice(String snapshot, String registry) {
+  private void saveChoice(@Nullable String snapshot, @Nullable String registry) {
     long revision = ++contextSaveRevision;
     try {
       preferences
@@ -573,7 +577,7 @@ public final class LanguageStartup {
 
   /// The world snapshot remembered as chosen for this site, by digest, or null. A chooser always
   /// offers it, even when it is a part of a fetch, so a remembered choice never drops out of view.
-  public String rememberedSnapshot() {
+  public @Nullable String rememberedSnapshot() {
     var memory = preferences.siteContext(site).orElse(null);
     return memory == null || memory.snapshot() == null
         ? null
@@ -666,7 +670,7 @@ public final class LanguageStartup {
   ///
   /// @param snapshot the digest of the stored snapshot or manifest, or null if neither was stored
   /// @param registry the digest of the stored block list, or null if none was stored
-  public void fetched(String snapshot, String registry) {
+  public void fetched(@Nullable String snapshot, @Nullable String registry) {
     if (closed || snapshot == null && registry == null) return;
     if (snapshot != null) snapshotDiscoveryRevision++;
     if (registry != null) registryDiscoveryRevision++;
@@ -720,8 +724,10 @@ public final class LanguageStartup {
       if (child.report() == null
           || !(child.report().observation() instanceof CommandReport.Fetch fetch)
           || !fetch.stored()) continue;
-      var digest = FetchTiles.digest(fetch.path());
-      if (fetch.path().startsWith(".ae/registry/")) registry = digest;
+      // A stored fetch has a path.
+      var path = Objects.requireNonNull(fetch.path());
+      var digest = FetchTiles.digest(path);
+      if (path.startsWith(".ae/registry/")) registry = digest;
       else snapshot = digest;
     }
     fetched(snapshot, registry);
@@ -781,7 +787,7 @@ public final class LanguageStartup {
   }
 
   private void finishFetched(
-      long connection, CompletableFuture<LanguageContext> answer, Throwable failure) {
+      long connection, CompletableFuture<LanguageContext> answer, @Nullable Throwable failure) {
     try {
       foreground.execute(() -> {
         if (closed || connection != session.connectionGeneration()) return;
@@ -896,9 +902,9 @@ public final class LanguageStartup {
     changed();
   }
 
-  private static String pick(
-      String rememberedDigest,
-      String fetchedDigest,
+  private static @Nullable String pick(
+      @Nullable String rememberedDigest,
+      @Nullable String fetchedDigest,
       List<StoredInputs.Stored> stored,
       Optional<StoredInputs.Stored> newest) {
     for (var digest : java.util.Arrays.asList(rememberedDigest, fetchedDigest))
@@ -907,7 +913,8 @@ public final class LanguageStartup {
     return newest.map(StoredInputs.Stored::digest).orElse(null);
   }
 
-  private void applyDefaults(long connection, String snapshot, String registry) {
+  private void applyDefaults(
+      long connection, @Nullable String snapshot, @Nullable String registry) {
     if (closed || observedContext || connection != session.connectionGeneration()) return;
     defaultReadFailed = false;
     var selected = new SiteContext(snapshot, registry);
@@ -918,7 +925,7 @@ public final class LanguageStartup {
         .whenComplete((accepted, failure) -> finishDefaults(connection, selected, failure));
   }
 
-  private void finishDefaults(long connection, SiteContext selected, Throwable failure) {
+  private void finishDefaults(long connection, SiteContext selected, @Nullable Throwable failure) {
     try {
       foreground.execute(() -> {
         if (closed || connection != session.connectionGeneration()) return;
@@ -953,7 +960,7 @@ public final class LanguageStartup {
     }
   }
 
-  private static LanguageContext.Change change(String digest) {
+  private static LanguageContext.Change change(@Nullable String digest) {
     return digest == null ? LanguageContext.Change.KEEP : LanguageContext.Change.select(digest);
   }
 
@@ -965,13 +972,14 @@ public final class LanguageStartup {
     long request = ++snapshotRequest;
     if (snapshotRead != null) snapshotRead.cancel();
     snapshotSummary = "Date unavailable";
-    if (accepted.snapshot() == null) return;
+    var used = accepted.snapshot();
+    if (used == null) return;
     snapshotRead =
         new BackgroundRead<>(
             background,
             Duration.ofSeconds(10),
             () -> {
-              var filename = accepted.snapshot().selector() + ".json";
+              var filename = used.selector() + ".json";
               try {
                 var manifest = site.resolve(".ae/manifests").resolve(filename);
                 return "Whole site · " + savedDate(Files.getLastModifiedTime(manifest).toInstant());

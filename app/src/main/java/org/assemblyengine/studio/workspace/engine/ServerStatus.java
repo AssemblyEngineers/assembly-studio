@@ -8,6 +8,7 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.KeyboardFocusManager;
 import java.nio.file.Path;
+import java.util.Objects;
 import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -31,6 +32,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.jspecify.annotations.Nullable;
 
 /// An engine summary at the end of the status bar. Only states needing attention take a label.
 public final class ServerStatus {
@@ -46,23 +48,30 @@ public final class ServerStatus {
 
     final String label;
     final String token;
-    public final EngineChoice.State settingsState;
+    public final EngineChoice.@Nullable State settingsState;
 
-    State(String label, String token, String settingsLabel, String settingsToken) {
+    State(
+        String label,
+        String token,
+        @Nullable String settingsLabel,
+        @Nullable String settingsToken) {
       this.label = label;
       this.token = token;
+      // A stage gives Settings both a label and a color, or neither.
       settingsState =
-          settingsLabel == null ? null : new EngineChoice.State(settingsLabel, settingsToken);
+          settingsLabel == null
+              ? null
+              : new EngineChoice.State(settingsLabel, Objects.requireNonNull(settingsToken));
     }
   }
 
   public record Inputs(
       String engine,
-      String executable,
+      @Nullable String executable,
       String snapshotSummary,
-      String snapshot,
-      String blockList,
-      Path archive,
+      @Nullable String snapshot,
+      @Nullable String blockList,
+      @Nullable Path archive,
       String lastCheck,
       int worldTiles) {}
 
@@ -87,17 +96,17 @@ public final class ServerStatus {
   private final JButton anchor = Buttons.quiet("", COMPACT);
   private final JPanel body = new StudioPanel(new BorderLayout());
   private final Popover popover = new Popover(WIDTH, body);
-  private State state;
-  private Frame frame;
-  private JLabel loadedTiles;
+  private @Nullable State state;
+  private @Nullable Frame frame;
+  private @Nullable JLabel loadedTiles;
   private int shownTiles;
   private boolean restartCanHelp = true;
 
   private record Frame(
       State state,
-      Inputs inputs,
-      String file,
-      LanguageServer.Exit exit,
+      @Nullable Inputs inputs,
+      @Nullable String file,
+      LanguageServer.@Nullable Exit exit,
       String siteName,
       boolean findingEngine) {}
 
@@ -120,26 +129,34 @@ public final class ServerStatus {
   }
 
   public boolean showingWorldTiles() {
-    return popover.isOpen() && frame.state() == State.READY;
+    return popover.isOpen() && frame != null && frame.state() == State.READY;
   }
 
   public void updateWorldTiles(int tiles) {
     if (tiles == shownTiles) return;
     shownTiles = tiles;
     var text = worldTilesText(tiles);
-    loadedTiles.setText(text);
-    loadedTiles.setToolTipText(text);
-    loadedTiles.getAccessibleContext().setAccessibleName(text);
+    // Only asked for while showingWorldTiles, and the ready popover made the label.
+    var label = Objects.requireNonNull(loadedTiles);
+    label.setText(text);
+    label.setToolTipText(text);
+    label.getAccessibleContext().setAccessibleName(text);
   }
 
   public void show(
-      Inputs inputs, String file, LanguageServer.Exit exit, String siteName, boolean searching) {
+      @Nullable Inputs inputs,
+      @Nullable String file,
+      LanguageServer.@Nullable Exit exit,
+      String siteName,
+      boolean searching) {
     if (!anchor.isShowing()) return;
     if (popover.isOpen()) {
       close();
       return;
     }
-    var first = updateContent(new Frame(state, inputs, file, exit, siteName, searching));
+    // The window follows the engine's stage from its first status fill, before it can be asked.
+    var shown = Objects.requireNonNull(state);
+    var first = updateContent(new Frame(shown, inputs, file, exit, siteName, searching));
     popover.showAt(anchor, first);
   }
 
@@ -191,15 +208,21 @@ public final class ServerStatus {
   }
 
   public void refresh(
-      Inputs inputs, String file, LanguageServer.Exit exit, String siteName, boolean searching) {
-    var next = new Frame(state, inputs, file, exit, siteName, searching);
-    if (!popover.isOpen() || next.equals(frame)) return;
+      @Nullable Inputs inputs,
+      @Nullable String file,
+      LanguageServer.@Nullable Exit exit,
+      String siteName,
+      boolean searching) {
+    if (!popover.isOpen()) return;
+    // An open popover was shown from a stage.
+    var next = new Frame(Objects.requireNonNull(state), inputs, file, exit, siteName, searching);
+    if (next.equals(frame)) return;
     var first = updateContent(next);
     popover.refit(anchor);
     if (first != null) SwingUtilities.invokeLater(first::requestFocusInWindow);
   }
 
-  private JButton updateContent(Frame next) {
+  private @Nullable JButton updateContent(Frame next) {
     var focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     var id = focused instanceof JComponent component ? component.getClientProperty(ACTION) : null;
     var content =
@@ -216,7 +239,7 @@ public final class ServerStatus {
     return firstButton(content, id);
   }
 
-  private static JButton firstButton(JComponent content, Object id) {
+  private static @Nullable JButton firstButton(JComponent content, @Nullable Object id) {
     JButton fallback = null;
     for (var child : content.getComponents()) {
       if (!(child instanceof JComponent component)) continue;
@@ -230,13 +253,14 @@ public final class ServerStatus {
 
   JComponent content(
       State state,
-      Inputs inputs,
-      String file,
-      LanguageServer.Exit exit,
+      @Nullable Inputs inputs,
+      @Nullable String file,
+      LanguageServer.@Nullable Exit exit,
       String siteName,
       boolean searching) {
     return switch (state) {
-      case READY -> ready(inputs);
+      // The facts are read for the stage being shown, so a ready one comes with them.
+      case READY -> ready(Objects.requireNonNull(inputs));
       case DEMO ->
           statePanel(
               "Engine",
@@ -282,11 +306,12 @@ public final class ServerStatus {
     String snapshot = inputs.snapshotSummary();
     String dateSeparator = " · File modified ";
     int separator = snapshot.indexOf(dateSeparator);
-    boolean unscopedDate = snapshot.startsWith("File modified ") && inputs.snapshot() != null;
+    var undated = snapshot.startsWith("File modified ") ? inputs.snapshot() : null;
+    boolean unscopedDate = undated != null;
     String snapshotName =
         separator >= 0
             ? snapshot.substring(0, separator)
-            : unscopedDate ? CommandDefaults.shortId(inputs.snapshot()) : snapshot;
+            : undated != null ? CommandDefaults.shortId(undated) : snapshot;
     fact(
         columns,
         1,
@@ -349,7 +374,7 @@ public final class ServerStatus {
         : tiles + (tiles == 1 ? " tile in view" : " tiles in view");
   }
 
-  private JComponent waiting(State state, String file, boolean searching) {
+  private JComponent waiting(State state, @Nullable String file, boolean searching) {
     var paragraph =
         switch (state) {
           case STARTING ->
@@ -374,7 +399,7 @@ public final class ServerStatus {
     return statePanel(state.label, Progress.spinner(state.label), text, footer);
   }
 
-  private JComponent stopped(LanguageServer.Exit exit) {
+  private JComponent stopped(LanguageServer.@Nullable Exit exit) {
     var message =
         prose(
             exit == null
@@ -450,7 +475,13 @@ public final class ServerStatus {
   }
 
   private static JLabel fact(
-      JPanel panel, int row, String title, String text, String full, boolean mono, JButton change) {
+      JPanel panel,
+      int row,
+      String title,
+      String text,
+      @Nullable String full,
+      boolean mono,
+      @Nullable JButton change) {
     int gap = StudioTheme.px("space-8");
     var cell = new GridBagConstraints();
     cell.gridy = row;
@@ -476,7 +507,8 @@ public final class ServerStatus {
     return value;
   }
 
-  public static State state(LanguageServer lsp, boolean demo, LanguageStartup.Phase phase) {
+  public static State state(
+      LanguageServer lsp, boolean demo, LanguageStartup.@Nullable Phase phase) {
     if (demo) return State.DEMO;
     if (phase == LanguageStartup.Phase.UNTRUSTED) return State.UNTRUSTED;
     if (phase == LanguageStartup.Phase.NO_ENGINE) return State.NO_ENGINE;
@@ -492,7 +524,7 @@ public final class ServerStatus {
     };
   }
 
-  public static String checkingFile(LanguageServer lsp) {
+  public static @Nullable String checkingFile(LanguageServer lsp) {
     var drawn = lsp.elementVersions();
     return lsp.fileVersions().entrySet().stream()
         .filter(entry -> !entry.getValue().equals(drawn.get(entry.getKey())))
@@ -516,7 +548,7 @@ public final class ServerStatus {
     return new DesignState(facts).lastCheck(lsp.elements().size(), lsp.designCurrent());
   }
 
-  public static String selector(LanguageContext.Input input) {
+  public static @Nullable String selector(LanguageContext.@Nullable Input input) {
     return input == null ? null : input.selector();
   }
 }

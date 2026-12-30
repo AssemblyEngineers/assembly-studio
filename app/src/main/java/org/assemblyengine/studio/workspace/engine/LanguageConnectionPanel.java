@@ -45,6 +45,7 @@ import org.assemblyengine.studio.workspace.command.SavedInputFailure;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// A connection belongs to the workspace, so dismissing its settings keeps the server running.
 ///
@@ -75,7 +76,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
   private final WorkspaceEngine engines;
   private final AssetArchive assets;
   private final SiteTrust trust;
-  private final ActionContext actions;
+  private final @Nullable ActionContext actions;
   private final JTextField archive = new JTextField();
   private final JButton clearArchive = Buttons.secondary("Remove asset archive");
   private final JLabel engineInUse = Ui.label("", "text-primary");
@@ -102,21 +103,21 @@ public final class LanguageConnectionPanel extends DialogScaffold {
   private final Prose contextStatus = Prose.small("", "text-secondary");
   private final FormLayout.Form contextControls;
   private final Prose startReason = Prose.small("", "text-secondary");
-  private String executableProblem;
-  private Engine previewedEngine;
+  private @Nullable String executableProblem;
+  private @Nullable Engine previewedEngine;
   private long applyingInputsOn = -1;
   private boolean listingStored;
-  private Throwable storedFailure;
+  private @Nullable Throwable storedFailure;
   private final Runnable unsubscribe;
   private final Runnable unsubscribeEngine;
   private boolean closed;
   private final Runnable unsubscribeActions;
   private long contextRequest;
   private long storedRequest;
-  private SelectionFailure contextFailure;
+  private @Nullable SelectionFailure contextFailure;
   private boolean storedListed;
   private List<StoredInputs.Stored> storedSnapshots = List.of();
-  private Following following;
+  private @Nullable Following following;
 
   private record SelectionFailure(
       LanguageContext.Change snapshot,
@@ -142,7 +143,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
       BiConsumer<Boolean, Boolean> follow,
       BiFunction<LanguageContext.Change, LanguageContext.Change, CompletableFuture<LanguageContext>>
           choose,
-      Supplier<String> rememberedSnapshot) {
+      Supplier<@Nullable String> rememberedSnapshot) {
     Following(
         Predicate<Boolean> chosen,
         BiConsumer<Boolean, Boolean> follow,
@@ -154,7 +155,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
   }
 
   /// One entry of a stored-file chooser: what the request does with the input, and its label.
-  private record Choice(String label, LanguageContext.Change change, String details) {
+  private record Choice(String label, LanguageContext.Change change, @Nullable String details) {
     @Override
     public String toString() {
       return label;
@@ -203,7 +204,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
       WorkspaceEngine engines,
       AssetArchive assets,
       SiteTrust trust,
-      ActionContext actions) {
+      @Nullable ActionContext actions) {
     super(Width.COMPACT, Risk.ORDINARY);
     heading("Choose the engine and saved world data for this site.");
     this.site = site;
@@ -262,7 +263,10 @@ public final class LanguageConnectionPanel extends DialogScaffold {
   private void prepareDetails() {
     engineCommand.withDetails("Full arguments and environment");
     engineCommand.area().getAccessibleContext().setAccessibleName("Engine command");
-    engineCommand.details().getAccessibleContext().setAccessibleName("Engine command preview");
+    // withDetails above is what makes the text.
+    Objects.requireNonNull(engineCommand.details())
+        .getAccessibleContext()
+        .setAccessibleName("Engine command preview");
     retryChecks.putClientProperty("studio.actionId", "language.retry-design-checks");
     retryChecks.addActionListener(event -> session.retryDesignChecks());
     recoverSelection.addActionListener(event -> recoverSelection());
@@ -285,7 +289,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     intro(
         "The engine checks designs and builds the preview. It receives unsaved edits and "
             + "can run code from this site’s extensions. Trust only engines and sites you know.");
-    var about = introText();
+    var about = Objects.requireNonNull(introText());
     about.getAccessibleContext().setAccessibleName("About the engine");
     // Assistive tools set an area's text without asking whether it is editable, so the document
     // refuses every change as well.
@@ -448,7 +452,8 @@ public final class LanguageConnectionPanel extends DialogScaffold {
         });
   }
 
-  private void finishStored(long request, StoredInputs found, Throwable failure) {
+  private void finishStored(
+      long request, @Nullable StoredInputs found, @Nullable Throwable failure) {
     if (closed || request != storedRequest) return;
     if (found != null) {
       var snapshotChoice = snapshot.getSelectedItem();
@@ -537,7 +542,8 @@ public final class LanguageConnectionPanel extends DialogScaffold {
   }
 
   void retrySelection() {
-    if (canRetrySelection()) chooseContext(contextFailure.snapshot(), contextFailure.registry());
+    var failed = contextFailure;
+    if (failed != null && canRetrySelection()) chooseContext(failed.snapshot(), failed.registry());
   }
 
   boolean canRefreshStored() {
@@ -557,11 +563,11 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     return SavedInputFailure.describe(failure);
   }
 
-  static String failedInput(Throwable failure) {
+  static @Nullable String failedInput(Throwable failure) {
     return SavedInputFailure.failedInput(failure);
   }
 
-  private Throwable selectionFailure() {
+  private @Nullable Throwable selectionFailure() {
     return contextFailure != null
         ? contextFailure.cause()
         : session.savedInputFailure().orElse(null);
@@ -629,7 +635,8 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     engineCommand.show(CommandConfirmation.commands(List.of(invocation)));
     engineCommand.area().getAccessibleContext().setAccessibleName("Engine command");
     var details = invocation.preview();
-    if (!engineCommand.details().getText().equals(details)) engineCommand.setDetails(details);
+    var shown = Objects.requireNonNull(engineCommand.details()).getText();
+    if (!shown.equals(details)) engineCommand.setDetails(details);
   }
 
   private void updateState() {
@@ -763,7 +770,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     };
   }
 
-  private static void unavailable(JButton button, String reason) {
+  private static void unavailable(JButton button, @Nullable String reason) {
     Buttons.block(button, reason);
   }
 
@@ -782,7 +789,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     boolean stopped = phase == Phase.STOPPED;
     connect.setVisible(stopped);
     if (stopped && primaryButton() != connect) primary(connect);
-    else if (!stopped && primaryButton() != null) primary((JButton) null);
+    else if (!stopped && primaryButton() != null) removePrimary();
     var root = SwingUtilities.getRootPane(this);
     if (root != null) root.setDefaultButton(defaultButton());
   }
@@ -811,7 +818,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
       return "Design checks use a saved world snapshot and block list once the engine is ready.";
     if (noSelection)
       return "Choose a world snapshot or block list, then use the selected files for design checks.";
-    var selection = accepted.get();
+    var selection = accepted.orElseThrow();
     String snapshotText =
         selection.snapshot() == null
             ? "No world snapshot chosen"
@@ -843,7 +850,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     return slot;
   }
 
-  private static void showDetails(JPanel slot, String name, String details) {
+  private static void showDetails(JPanel slot, String name, @Nullable String details) {
     if (Objects.equals(slot.getClientProperty("details"), details)) return;
     slot.putClientProperty("details", details);
     slot.removeAll();
@@ -857,7 +864,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     return storedListed && snapshot.getItemCount() == fixed && registry.getItemCount() == fixed;
   }
 
-  private static String selector(LanguageContext.Input input) {
+  private static String selector(LanguageContext.@Nullable Input input) {
     return input == null ? "none" : input.selector();
   }
 

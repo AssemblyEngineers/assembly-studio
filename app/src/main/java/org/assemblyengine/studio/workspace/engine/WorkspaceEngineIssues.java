@@ -12,6 +12,7 @@ import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine.Problem;
+import org.jspecify.annotations.Nullable;
 
 /// Owns toolbar selections and the Engine problem shown by the workspace, on the event thread. An
 /// unanswered selection belongs to its connection. A reported rejection remains useful across a
@@ -46,8 +47,8 @@ public final class WorkspaceEngineIssues {
     }
   }
 
-  record Issue<T>(Source source, long connection, T evidence, Problem problem) {
-    private boolean matches(Issue<?> other) {
+  record Issue<T>(Source source, long connection, @Nullable T evidence, Problem problem) {
+    private boolean matches(@Nullable Issue<?> other) {
       return other != null
           && connection == other.connection
           && source == other.source
@@ -56,16 +57,19 @@ public final class WorkspaceEngineIssues {
   }
 
   private final LanguageServer language;
-  private final LanguageServerSession session;
-  private final LanguageStartup startup;
+  private final @Nullable LanguageServerSession session;
+  private final @Nullable LanguageStartup startup;
   private final WorkspaceEngine engines;
   private final boolean demo;
-  private SnapshotRequest pending;
-  private Rejection rejected;
+  private @Nullable SnapshotRequest pending;
+  private @Nullable Rejection rejected;
   private boolean closed;
 
   public WorkspaceEngineIssues(
-      LanguageServer language, LanguageStartup startup, WorkspaceEngine engines, boolean demo) {
+      LanguageServer language,
+      @Nullable LanguageStartup startup,
+      WorkspaceEngine engines,
+      boolean demo) {
     this.language = language;
     session = language instanceof LanguageServerSession live ? live : null;
     this.startup = startup;
@@ -73,7 +77,7 @@ public final class WorkspaceEngineIssues {
     this.demo = demo;
   }
 
-  public String acceptedSnapshotSelector() {
+  public @Nullable String acceptedSnapshotSelector() {
     return language
         .context()
         .map(LanguageContext::snapshot)
@@ -81,7 +85,7 @@ public final class WorkspaceEngineIssues {
         .orElse(null);
   }
 
-  public SnapshotRequest beginSnapshot(StoredInputs.Stored file) {
+  public @Nullable SnapshotRequest beginSnapshot(StoredInputs.Stored file) {
     long connection = language.connectionGeneration();
     reconcile(connection);
     if (!canSelectSnapshot()) return null;
@@ -89,7 +93,7 @@ public final class WorkspaceEngineIssues {
     return pending;
   }
 
-  public boolean finishSnapshot(SnapshotRequest request, Throwable failure) {
+  public boolean finishSnapshot(SnapshotRequest request, @Nullable Throwable failure) {
     if (pending != request) return false;
     pending = null;
     var accepted = acceptedSnapshotSelector();
@@ -111,7 +115,7 @@ public final class WorkspaceEngineIssues {
     return !closed && !demo && pending == null && EngineReadiness.accepts(language.state());
   }
 
-  StoredInputs.Stored retrySnapshot() {
+  StoredInputs.@Nullable Stored retrySnapshot() {
     reconcile(language.connectionGeneration());
     return rejected != null
             && SavedInputFailure.RETRY_SELECTION.equals(rejected.problem().actionId())
@@ -120,7 +124,7 @@ public final class WorkspaceEngineIssues {
         : null;
   }
 
-  Issue<?> current() {
+  @Nullable Issue<?> current() {
     if (closed || demo) return null;
     long connection = language.connectionGeneration();
     reconcile(connection);
@@ -128,7 +132,7 @@ public final class WorkspaceEngineIssues {
     return connection == language.connectionGeneration() ? issue : null;
   }
 
-  private Issue<?> current(long connection) {
+  private @Nullable Issue<?> current(long connection) {
     if (session != null
         && language.state() == LanguageServer.State.STOPPED
         && session.connected()) {
@@ -163,7 +167,7 @@ public final class WorkspaceEngineIssues {
     return notice(connection);
   }
 
-  private Issue<?> notice(long connection) {
+  private @Nullable Issue<?> notice(long connection) {
     var notice = session == null ? null : session.problemNotice().orElse(null);
     if (notice == null || notice.details() == null) return null;
     var retry = notice.retry() ? "language.retry-design-checks" : null;
@@ -177,7 +181,7 @@ public final class WorkspaceEngineIssues {
 
   /// A details button is a promise about the issue that supplied its text. Resolve the same issue
   /// and its recovery again after the modal dialog has yielded to Engine updates.
-  Runnable recovery(
+  @Nullable Runnable recovery(
       Issue<?> shown, ActionContext actions, Consumer<StoredInputs.Stored> chooseSnapshot) {
     if (availableRecovery(shown, actions, chooseSnapshot) == null) return null;
     var inputs = shown.source() == Source.SNAPSHOT ? language.context().orElse(null) : null;
@@ -190,7 +194,7 @@ public final class WorkspaceEngineIssues {
     };
   }
 
-  private Runnable availableRecovery(
+  private @Nullable Runnable availableRecovery(
       Issue<?> shown, ActionContext actions, Consumer<StoredInputs.Stored> chooseSnapshot) {
     if (!shown.matches(current())) return null;
     var action = shown.problem().actionId();
@@ -209,14 +213,20 @@ public final class WorkspaceEngineIssues {
     };
   }
 
-  private Runnable savedInputRecovery(Source source) {
-    if (source == Source.STARTUP) return startup.canRetryContext() ? startup::retryContext : null;
+  private @Nullable Runnable savedInputRecovery(Source source) {
+    if (source == Source.STARTUP) {
+      // Only a startup gives its own issues.
+      var starting = Objects.requireNonNull(startup);
+      return starting.canRetryContext() ? starting::retryContext : null;
+    }
     return session != null && session.canRetrySavedInputs() ? session::retrySavedInputs : null;
   }
 
-  private Runnable preferenceRecovery(Source source) {
-    if (source == Source.STARTUP)
-      return startup.canRetryPreferences() ? startup::retryPreferences : null;
+  private @Nullable Runnable preferenceRecovery(Source source) {
+    if (source == Source.STARTUP) {
+      var starting = Objects.requireNonNull(startup);
+      return starting.canRetryPreferences() ? starting::retryPreferences : null;
+    }
     return engines.canRetryPreferences() ? engines::retryPreferences : null;
   }
 

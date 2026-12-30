@@ -249,7 +249,7 @@ import org.jspecify.annotations.Nullable;
 public final class WorkspaceView extends StudioPanel implements ActionContext {
   static BiFunction<PaneRegistry, WorkspaceView, DockHost> hostFactory = DockHost::create;
 
-  Path blockListFile() {
+  @Nullable Path blockListFile() {
     return inputs.blockListFile();
   }
 
@@ -587,7 +587,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       runs = createRuns(prompts.followUpRead());
       engineIssues = connectEngineStatus();
       banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
-      editor = new EditorPanel(site, status::message, banners::bannerFor, operations);
+      // The editor takes null for no banner, and isn't checked yet to say so.
+      Function<Path, @Nullable JComponent> bannerFor = banners::bannerFor;
+      editor = new EditorPanel(site, status::message, bannerFor, operations);
       documents = createDocumentActions(prompts, deliveries.reloadAfterSave());
       closing = createClosing();
       nextStep = createNextStep();
