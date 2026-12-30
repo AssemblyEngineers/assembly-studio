@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.OptionalInt;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.RecordFixtures;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.artifacts.WorldPlanFixtures;
@@ -72,8 +73,15 @@ class WorldCommandTest {
             """
             #!/bin/sh
             case "$*" in
-              'world inspect --json') cat inspection ;;
+              'world inspect --json')
+                 if test -f ../replacement; then mv ../replacement ../servers.json; fi
+                 if test -f during-inspect; then mv during-inspect "$(cat image-path)"; fi
+                 cat inspection ;;
               *) echo "$*" >> log
+                 if test -f during-note; then
+                   mv during-note "$(cat image-path)"
+                   mv new-review "$(cat record-path)"
+                 fi
                  cat ../reply
                  if test -d ../result; then
                    mv ../result/manifest.json .ae-world/ownership/manifest.json
@@ -112,6 +120,22 @@ class WorldCommandTest {
   private MutationReview rollback() throws MutationReview.ReviewException {
     return MutationReview.captureWorld(
         MutationReview.Mode.ROLLBACK, engine, world, config, "sandbox", RECEIPT);
+  }
+
+  @Test
+  void replacementDuringInspectionStopsTheReviewedReadBeforeServerAccess() throws Exception {
+    var target = rollback().readTarget();
+    var reads =
+        FetchWorld.invocations(engine, root, config, "sandbox", "minecraft:overworld", "0,0,1,1")
+            .stream()
+            .map(read -> read.inWorld(world).withReadTarget(target))
+            .toList();
+    Files.writeString(temp.resolve("replacement"), "{}");
+    var child = new FetchWorld(reads).run().children().getFirst();
+    assertEquals(RenderBatch.Status.STOPPED, child.status());
+    assertTrue(child.report().summary().contains("servers file has changed"));
+    assertEquals("{}", Files.readString(config));
+    assertEquals("", Files.readString(log));
   }
 
   @Test
@@ -205,9 +229,68 @@ class WorldCommandTest {
         {"event":"finished","plan_id":"%s","path":".ae-world/reviews/%s.json"}
         """
             .formatted(plan, plan, plan));
-    assertTrue(new ReceiptNote().run(note).summary().contains("couldn’t verify"));
     liveApproval(plan, RecordFixtures.id(2), "missing");
-    assertTrue(new ReceiptNote().run(note).summary().contains("Inspection saved"));
+    var reviewed =
+        new InspectionRecordInspection.Render(
+            image,
+            InspectionRecordInspection.worldImageFingerprint(world.format(), image).orElseThrow());
+    var file = root.resolve(".ae-world/reviews/" + plan + ".json");
+    var record = Files.readString(file);
+    Files.delete(file);
+    assertTrue(new ReceiptNote(List.of(reviewed)).run(note).summary().contains("couldn’t verify"));
+    Files.writeString(file, record);
+    assertTrue(new ReceiptNote(List.of(reviewed)).run(note).summary().contains("Inspection saved"));
+  }
+
+  @Test
+  void inspectionNotesRequireTheReviewedBytesBeforeLaunchAndInThePublishedRecord()
+      throws Exception {
+    var plan = WorldPlanFixtures.current(root);
+    liveApproval(plan, RecordFixtures.id(2), "missing");
+    var image = ".ae-world/plans/" + plan + "/renders/iso.change.png";
+    var record = ".ae-world/reviews/" + plan + ".json";
+    Files.writeString(root.resolve("image-path"), image);
+    Files.writeString(root.resolve("record-path"), record);
+    var reviewed =
+        new InspectionRecordInspection.Render(
+            image,
+            InspectionRecordInspection.worldImageFingerprint(world.format(), image).orElseThrow());
+    var note =
+        ReceiptNote.invocation(
+                engine.executable(), root, plan, "reader", List.of(image), false, world)
+            .with(engine);
+    Files.writeString(
+        temp.resolve("reply"),
+        """
+        {"event":"started","command":"receipt note","plan_id":"%s"}
+        {"event":"finished","plan_id":"%s","path":"%s"}
+        """
+            .formatted(plan, plan, record));
+    Files.writeString(root.resolve("during-inspect"), "switch");
+    assertTrue(new ReceiptNote(List.of(reviewed)).run(note).summary().contains("renders changed"));
+    assertEquals("", Files.readString(log));
+    assertEquals("switch", Files.readString(root.resolve(image)));
+
+    Files.writeString(root.resolve(image), "sample");
+    Files.writeString(root.resolve("during-note"), "switch");
+    var replacement =
+        "sha256:"
+            + HexFormat.of()
+                .formatHex(
+                    MessageDigest.getInstance("SHA-256")
+                        .digest(Files.readAllBytes(root.resolve("during-note"))));
+    Files.writeString(
+        root.resolve("new-review"),
+        Files.readString(root.resolve(record)).replace(reviewed.hash(), replacement));
+    assertTrue(new ReceiptNote(List.of(reviewed)).run(note).summary().contains("couldn’t verify"));
+    assertEquals(1, Files.readAllLines(log).size());
+    assertEquals(
+        replacement,
+        InspectionRecordInspection.inspect(world.format(), plan)
+            .record()
+            .renders()
+            .getFirst()
+            .hash());
   }
 
   @Test

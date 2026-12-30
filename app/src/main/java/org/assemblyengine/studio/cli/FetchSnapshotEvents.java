@@ -43,7 +43,7 @@ public final class FetchSnapshotEvents {
     return parse(stdout, exit, server, tiled, ".ae");
   }
 
-  static Result parse(String stdout, int exit, String server, boolean tiled, String store) {
+  public static Result parse(String stdout, int exit, String server, boolean tiled, String store) {
     try {
       validateServer(server);
       requireLines(stdout);

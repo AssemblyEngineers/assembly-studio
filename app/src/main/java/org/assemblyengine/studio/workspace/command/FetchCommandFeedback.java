@@ -69,7 +69,8 @@ final class FetchCommandFeedback {
     String server = stopped.invocation().arguments().get(6);
     var report = stopped.report();
     if (report != null && CommandReport.Fetch.NOT_STORED.equals(report.observation())) {
-      String described = step.describeRefusalOrFault(report.stdout(), server);
+      String described =
+          step.describeRefusalOrFault(report.stdout(), server, stopped.invocation().store());
       if (described != null) return described;
     }
     return step.subject
@@ -94,21 +95,21 @@ final class FetchCommandFeedback {
       return child.invocation().arguments().get(2).equals("snapshot") ? SNAPSHOT : REGISTRY;
     }
 
-    @Nullable String describeRefusalOrFault(String output, String server) {
+    @Nullable String describeRefusalOrFault(String output, String server, String store) {
       // Only use details that validate against the expected event, command and server.
       if (this == SNAPSHOT) {
-        var refusal = FetchSnapshotEvents.parse(output, 1, server, true);
+        var refusal = FetchSnapshotEvents.parse(output, 1, server, true, store);
         if (refusal instanceof FetchSnapshotEvents.Refused r && unauthorized(r.findings()))
           return credentials(server);
-        var failure = FetchSnapshotEvents.parse(output, 4, server, true);
+        var failure = FetchSnapshotEvents.parse(output, 4, server, true, store);
         return failure instanceof FetchSnapshotEvents.Failure f && f.kind().equals("io")
             ? connectionFailure(server, f.detail())
             : null;
       }
-      var refusal = FetchRegistryEvents.parse(output, 1, server);
+      var refusal = FetchRegistryEvents.parse(output, 1, server, store);
       if (refusal instanceof FetchRegistryEvents.Refused r && unauthorized(r.findings()))
         return credentials(server);
-      var failure = FetchRegistryEvents.parse(output, 4, server);
+      var failure = FetchRegistryEvents.parse(output, 4, server, store);
       return failure instanceof FetchRegistryEvents.Failure f && f.kind().equals("io")
           ? connectionFailure(server, f.detail())
           : null;

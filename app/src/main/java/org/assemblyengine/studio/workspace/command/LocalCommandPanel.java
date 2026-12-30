@@ -337,7 +337,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
             SwingUtilities.invokeLater(() -> {
               if (!closed)
                 setResult(
-                    "Studio couldn’t read your saved choices. Choose the command inputs before running.");
+                    "Studio couldn’t read your saved choices. Choose the command inputs before"
+                        + " running.");
             });
           }
         });
@@ -537,6 +538,13 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   /// The check runs under the command's site lease on the same worker as the reviewed invocation.
   protected final LocalCommandRuns.Entry submit(
       List<Invocation> frozen, @Nullable Supplier<@Nullable String> check) {
+    return submit(frozen, check, runs);
+  }
+
+  protected final LocalCommandRuns.Entry submit(
+      List<Invocation> frozen,
+      @Nullable Supplier<@Nullable String> check,
+      Supplier<? extends Run> runs) {
     if (frozen.size() != 1) throw new IllegalArgumentException("Expected one command.");
     var invocation = frozen.getFirst();
     if (choices != null && choices.scope().world() != null && operation.equals("planGeneration"))

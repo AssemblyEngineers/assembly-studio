@@ -3,12 +3,14 @@ package org.assemblyengine.studio.cli;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
+import org.assemblyengine.studio.artifacts.InspectionRecordInspection.Render;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.jspecify.annotations.Nullable;
@@ -19,6 +21,17 @@ public final class ReceiptNote {
   private static final String UNCERTAIN =
       "The local inspection record may have been partially changed. Inspect it before retrying.";
   private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
+
+  private final List<Render> reviewed;
+
+  public ReceiptNote() {
+    this(List.of());
+  }
+
+  /// World notes need the exact images the person selected, in the record's canonical order.
+  public ReceiptNote(List<Render> reviewed) {
+    this.reviewed = reviewed.stream().sorted(Comparator.comparing(Render::file)).toList();
+  }
 
   /// Whether the Engine's inspection record accepts this exact value for `--by`.
   public static boolean isInspectorName(String name) {
@@ -105,12 +118,15 @@ public final class ReceiptNote {
       if (manifest == null
           || renders.stream().anyMatch(path -> !path.startsWith(manifest.worldRenderDirectory())))
         return invalid("Choose renders from the selected world plan.");
+      if (!matchesImages(current, renders))
+        return invalid(
+            "The inspected renders changed. Look at them again before saving the record.");
       var result = runner.scoped(invocation, current, null);
       var report = report(result, plan, rollback, invocation.store());
       if (result instanceof ProcessRunner.Completed completed
           && ReceiptNoteEvents.parse(completed.stdout(), 0, plan, rollback, invocation.store())
               instanceof ReceiptNoteEvents.Finished) {
-        if (!published(current, manifest, reviewer, renders, rollback))
+        if (!published(current, manifest, reviewer, rollback))
           return CommandSupport.uncertainWrites(
               new CommandReport(
                   "Studio couldn’t verify the saved inspection record.",
@@ -126,11 +142,19 @@ public final class ReceiptNote {
     }
   }
 
-  private static boolean published(
+  private boolean matchesImages(WorldInspection.World world, List<String> renders) {
+    return reviewed.stream().map(Render::file).toList().equals(renders.stream().sorted().toList())
+        && reviewed.stream()
+            .allMatch(image ->
+                InspectionRecordInspection.worldImageFingerprint(world.format(), image.file())
+                    .filter(image.hash()::equals)
+                    .isPresent());
+  }
+
+  private boolean published(
       WorldInspection.World world,
       PlanInspection.Manifest manifest,
       String reviewer,
-      List<String> renders,
       boolean rollback) {
     var plan = manifest.planId();
     var inspection =
@@ -142,10 +166,7 @@ public final class ReceiptNote {
         && record.by().equals(reviewer)
         && manifest.provenance() != null
         && record.snapshot().equals(manifest.provenance().snapshot())
-        && record.renders().stream()
-            .map(InspectionRecordInspection.Render::file)
-            .toList()
-            .equals(renders.stream().sorted().toList());
+        && record.renders().equals(reviewed);
   }
 
   static CommandReport report(ProcessRunner.Result result, String plan) {

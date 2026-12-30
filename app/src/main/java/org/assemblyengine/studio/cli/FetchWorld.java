@@ -16,7 +16,7 @@ import org.jspecify.annotations.Nullable;
 public final class FetchWorld {
   private static final Pattern REGION = Pattern.compile("-?[0-9]+,-?[0-9]+,[0-9]+,[0-9]+");
   private static final int LIMIT = 8 * 1024 * 1024;
-  private static final String TARGET_CHANGED =
+  static final String TARGET_CHANGED =
       "The engine or servers file has changed. Open Fetch world to review the current target.";
 
   @FunctionalInterface
@@ -208,7 +208,7 @@ public final class FetchWorld {
         (stdout, exit) -> observeFetch(invocation, snapshot, reusedTile.get(), stdout, exit));
   }
 
-  private static boolean matchesReadTarget(Invocation invocation) {
+  static boolean matchesReadTarget(Invocation invocation) {
     var target = invocation.readTarget();
     return target == null
         || target.matches(

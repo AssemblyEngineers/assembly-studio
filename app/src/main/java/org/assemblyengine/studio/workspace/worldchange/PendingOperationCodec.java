@@ -74,19 +74,15 @@ final class PendingOperationCodec {
 
   private static Map<String, Object> encodeWorld(WorldInspection.World world) {
     var assembly = world.assembly();
-    return Map.of(
-        "name",
-        world.format().world(),
-        "assembly",
-        assembly.name(),
-        "dimension",
-        assembly.dimension(),
-        "format",
-        world.format().declarationFingerprint(),
-        "min",
-        point(assembly.min()),
-        "max",
-        point(assembly.max()));
+    // The rollback checksum includes this object's JSON member order across JVM restarts.
+    var fields = new LinkedHashMap<String, Object>();
+    fields.put("name", world.format().world());
+    fields.put("assembly", assembly.name());
+    fields.put("dimension", assembly.dimension());
+    fields.put("format", world.format().declarationFingerprint());
+    fields.put("min", point(assembly.min()));
+    fields.put("max", point(assembly.max()));
+    return fields;
   }
 
   private static List<Long> point(WorldInspection.Point point) {

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
@@ -62,7 +63,7 @@ class FollowUpReadsTest {
     var digest = "a".repeat(64);
     var operation =
         new Operation(
-            true,
+            false,
             "sandbox",
             reads,
             List.of("r-000000000001"),
@@ -73,14 +74,43 @@ class FollowUpReadsTest {
             new MutationReview.ReadTarget(digest, digest));
     var saved =
         OperationFollowThrough.encode(
-            new State(
-                operation, Phase.READ_FAILED, digest, operation.receipts(), List.of(), "text"));
+            new State(operation, Phase.READ_FAILED, digest, List.of(), List.of(), "text"));
     var restored = OperationFollowThrough.decode(saved, site);
     assertTrue(
         restored.operation().reads().stream().allMatch(read -> world.sameScope(read.world())));
     assertEquals(digest, restored.snapshot());
+    var file = Files.writeString(site.resolve("pending.json"), saved);
+    var process =
+        new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp",
+                System.getProperty("studio.test.classpath"),
+                Restart.class.getName(),
+                file.toString(),
+                digest)
+            .redirectErrorStream(true)
+            .start();
+    try {
+      assertTrue(process.waitFor(15, TimeUnit.SECONDS));
+      assertEquals(
+          0,
+          process.exitValue(),
+          new String(
+              process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+    } finally {
+      process.destroyForcibly();
+    }
     Files.writeString(format, declaration.replace("hall", "yard"));
     assertEquals(null, OperationFollowThrough.decode(saved, site));
+  }
+
+  public static final class Restart {
+    public static void main(String[] args) throws Exception {
+      var file = Path.of(args[0]);
+      var restored = OperationFollowThrough.decode(Files.readString(file), file.getParent());
+      if (restored == null || !args[1].equals(restored.snapshot()))
+        throw new AssertionError("The saved rollback snapshot did not survive a restart.");
+    }
   }
 
   @Test

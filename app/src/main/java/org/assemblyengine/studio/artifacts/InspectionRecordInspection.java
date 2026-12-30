@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -70,7 +71,8 @@ public final class InspectionRecordInspection {
       scope.checkCurrent();
       return new Result(
           Status.UNVERIFIED,
-          "The saved render hashes match the files read. This does not prove that the plan is up to date, who created the files or who inspected them.",
+          "The saved render hashes match the files read. This does not prove that the plan is up to"
+              + " date, who created the files or who inspected them.",
           new Record(fields.by(), planId, fields.snapshot(), renders));
     } catch (Failure e) {
       return result(e.status, Objects.requireNonNull(e.getMessage()));
@@ -235,6 +237,21 @@ public final class InspectionRecordInspection {
         || previous.compareTo(name) >= 0)
       throw new Failure(Status.MALFORMED, "Invalid or unordered render record");
     return new Render(name, hash);
+  }
+
+  /// A historical render can have a difference hash. Notes always bind the original PNG bytes.
+  public static Optional<String> worldImageFingerprint(WorldFormat world, String path) {
+    if (!path.matches(
+        "\\.ae-world/(history/legacy/)?plans/p-[0-9a-f]{16}/renders/(iso|top)\\.(before|after|change)\\.png"))
+      return Optional.empty();
+    try {
+      world.checkCurrent();
+      var hash = readRenderHash(findRender(world.root(), path), path);
+      world.checkCurrent();
+      return Optional.of(hash);
+    } catch (IOException | Failure | SecurityException unavailable) {
+      return Optional.empty();
+    }
   }
 
   private static Path findRender(Path site, String name) throws Failure, InterruptedIOException {

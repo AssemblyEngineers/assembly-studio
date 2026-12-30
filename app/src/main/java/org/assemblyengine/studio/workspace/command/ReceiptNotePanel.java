@@ -18,6 +18,7 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.artifacts.InspectionRecordInspection.Render;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.ReceiptNote;
@@ -76,21 +77,20 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
   }
 
   ReceiptNotePanel(Path site, Runnable closeDialog) {
-    this(
-        site,
-        () -> {
-          var note = new ReceiptNote();
-          return new Run() {
-            public CommandReport run(Invocation invocation) {
-              return note.run(invocation);
-            }
+    this(site, () -> noteRun(List.of()), closeDialog);
+  }
 
-            public void cancel() {
-              note.cancel();
-            }
-          };
-        },
-        closeDialog);
+  private static Run noteRun(List<Render> reviewed) {
+    var note = new ReceiptNote(reviewed);
+    return new Run() {
+      public CommandReport run(Invocation invocation) {
+        return note.run(invocation);
+      }
+
+      public void cancel() {
+        note.cancel();
+      }
+    };
   }
 
   ReceiptNotePanel(Path site, Supplier<Run> runs, Runnable closeDialog) {
@@ -239,7 +239,9 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
     var review = Objects.requireNonNull(displayedReview);
     if (!review.equals(currentReview()))
       return submit(frozen, () -> "The inspection inputs changed. Review the command again.");
-    return submit(frozen, () -> recheck(review));
+    if (review.plan().scope().world() == null) return submit(frozen, () -> recheck(review));
+    var reviewed = review.renders().stream().map(SavedRender::reviewed).toList();
+    return submit(frozen, () -> recheck(review), () -> noteRun(reviewed));
   }
 
   private @Nullable String recheck(Review review) {

@@ -34,7 +34,7 @@ public final class FetchRegistryEvents {
     return parse(stdout, exit, server, ".ae");
   }
 
-  static Result parse(String stdout, int exit, String server, String store) {
+  public static Result parse(String stdout, int exit, String server, String store) {
     try {
       validateServer(server);
       requireLines(stdout);

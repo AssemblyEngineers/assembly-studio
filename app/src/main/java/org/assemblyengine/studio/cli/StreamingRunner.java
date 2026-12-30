@@ -90,10 +90,11 @@ public final class StreamingRunner {
     var expected = invocation.world();
     if (expected == null) return run(invocation, listener);
     try {
-      return run(
-          invocation,
-          listener,
-          PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true));
+      var current = PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true);
+      // Inspection runs another process. A reviewed target may change while it is running.
+      if (invocation.readTarget() != null && !FetchWorld.matchesReadTarget(invocation))
+        throw new IOException(FetchWorld.TARGET_CHANGED);
+      return run(invocation, listener, current);
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
       return new ProcessRunner.StartupFailure(
           new IOException(CommandSupport.message(failure), failure),

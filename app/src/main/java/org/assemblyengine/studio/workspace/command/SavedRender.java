@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.RenderImage;
 import org.assemblyengine.studio.artifacts.RenderInspection;
@@ -18,9 +19,18 @@ import org.assemblyengine.studio.workspace.site.SiteScope;
 
 /// A choice in the render note form. The picker worker snapshots cheap file facts and the published
 /// image hash. Only the selected images are decoded under the command's site lease.
-record SavedRender(String plan, Rendered entry, FileStamp stamp, String path) {
+record SavedRender(String plan, Rendered entry, FileStamp stamp, String path, String fingerprint) {
+  InspectionRecordInspection.Render reviewed() {
+    return new InspectionRecordInspection.Render(path, fingerprint);
+  }
+
   SavedRender(String plan, Rendered entry, FileStamp stamp) {
-    this(plan, entry, stamp, ".ae/plans/" + plan + "/renders/" + entry.filename());
+    this(
+        plan,
+        entry,
+        stamp,
+        ".ae/plans/" + plan + "/renders/" + entry.filename(),
+        entry.provenance().imageHash());
   }
 
   record FileStamp(Object key, long size, FileTime modified) {
@@ -66,8 +76,15 @@ record SavedRender(String plan, Rendered entry, FileStamp stamp, String path) {
           && image.camera() == null
           && (world == null || image.view().equals("iso") || image.view().equals("top"))) {
         var path = directory + image.filename();
+        var hash = image.provenance().imageHash();
+        var fingerprint =
+            world != null && !hash.startsWith("sha256:")
+                ? InspectionRecordInspection.worldImageFingerprint(world, path)
+                : Optional.of(hash);
         FileStamp.read(scope.root().resolve(path))
-            .ifPresent(stamp -> result.add(new SavedRender(plan, image, stamp, path)));
+            .ifPresent(stamp ->
+                fingerprint.ifPresent(
+                    value -> result.add(new SavedRender(plan, image, stamp, path, value))));
       }
     }
     return List.copyOf(result);

@@ -20,6 +20,8 @@ import javax.swing.JComboBox;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
@@ -76,9 +78,58 @@ class FetchWorldPanelTest {
   }
 
   @Test
+  void worldTileProgressKeepsTheServerFailureAdvice() throws Exception {
+    var site = temp.toRealPath();
+    Files.writeString(
+        Files.createDirectory(site.resolve(".ae-world")).resolve("format.json"),
+        "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
+    var point = new WorldInspection.Point(0, 0, 0);
+    var world =
+        new WorldInspection.World(
+            WorldFormat.read(site, "hall", "bay"),
+            new WorldInspection.Assembly("bay", "minecraft:overworld", point, point),
+            null);
+    var invocation =
+        new Invocation(
+                Path.of("/ae"),
+                site,
+                List.of(
+                    "--json",
+                    "fetch",
+                    "snapshot",
+                    "--servers",
+                    "/servers.json",
+                    "--server",
+                    "main"))
+            .inWorld(world);
+    var events =
+        """
+        {"event":"started","command":"fetch snapshot","server":"main"}
+        {"event":"progress","done":1,"total":2,"path":".ae-world/snapshots/%s.json","reused":false}
+        {"event":"failed","fault":{"kind":"io","message":"unavailable","path":"http://127.0.0.1:9/v1/info"}}
+        """
+            .formatted("a".repeat(64));
+    var report =
+        new CommandReport(
+            "",
+            events,
+            "",
+            org.assemblyengine.studio.cli.ProcessRunner.Lifecycle.notLaunched(),
+            CommandReport.Fetch.NOT_STORED);
+    var batch =
+        new RenderBatch.Result(
+            List.of(new RenderBatch.Child(invocation, RenderBatch.Status.STOPPED, report)),
+            false,
+            false);
+    assertTrue(CommandTestHooks.fetchFailure(batch, digest -> false).contains("127.0.0.1:9"));
+  }
+
+  @Test
   void fetchFailuresUseStructuredFieldsRatherThanEngineSentences() {
     String expected =
-        "Couldn’t reach or get a response from the server main at 127.0.0.1:9 while getting server information. Check that the server is running and its address in your servers file, then retry. Open the raw result for details.";
+        "Couldn’t reach or get a response from the server main at 127.0.0.1:9 while getting server"
+            + " information. Check that the server is running and its address in your servers file,"
+            + " then retry. Open the raw result for details.";
     for (String detail :
         List.of(
             "ConnectException",
@@ -86,21 +137,25 @@ class FetchWorldPanelTest {
             "UnknownHostException",
             "HTTP 500")) {
       String terminal =
-          "{\"event\":\"failed\",\"fault\":{\"kind\":\"io\",\"message\":\"requesting the server failed: "
+          "{\"event\":\"failed\",\"fault\":{\"kind\":\"io\",\"message\":\"requesting the server"
+              + " failed: "
               + detail
               + "\",\"path\":\"http://127.0.0.1:9/v1/info\"}}";
       assertEquals(expected, failureMessage("snapshot", terminal));
     }
     assertEquals(
-        "The block list fetch was refused by server main. Check the server credentials in your servers file. Open the raw result for details.",
+        "The block list fetch was refused by server main. Check the server credentials in your"
+            + " servers file. Open the raw result for details.",
         failureMessage(
             "registry",
             "{\"event\":\"refused\",\"findings\":[{\"code\":\"AE6001\",\"cause\":\"unauthorized\",\"message\":\"Unauthorized\"}]}"));
     assertEquals(
-        "The world snapshot fetch stopped for server main. Check the server and your servers file, then try again. Open the raw result for details.",
+        "The world snapshot fetch stopped for server main. Check the server and your servers file,"
+            + " then try again. Open the raw result for details.",
         failureMessage(
             "snapshot",
-            "{\"event\":\"failed\",\"fault\":{\"kind\":\"io\",\"message\":\"disk error\",\"path\":\"/tmp/file\"}}"));
+            "{\"event\":\"failed\",\"fault\":{\"kind\":\"io\",\"message\":\"disk"
+                + " error\",\"path\":\"/tmp/file\"}}"));
   }
 
   /// The snapshot was stored before the server refused the block list, and the line says so.

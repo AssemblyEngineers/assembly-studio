@@ -74,7 +74,7 @@ public record Invocation(
     return new Invocation(executable, directory, arguments, engine, readTarget, expected);
   }
 
-  String store() {
+  public String store() {
     return world == null ? ".ae" : ".ae-world";
   }
 
