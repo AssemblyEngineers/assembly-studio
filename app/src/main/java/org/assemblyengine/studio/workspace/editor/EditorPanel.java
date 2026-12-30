@@ -1052,7 +1052,7 @@ public final class EditorPanel extends ToolWindow
     var buffer = buffers.findingFix(tab, verified, target.disk());
     // A finding fix can empty an open buffer. The settings cleanup used by drawings may delete
     // a file, so this transaction has no settings files eligible for cleanup.
-    var applier = workspaceEditing.applier(buffer::find);
+    var applier = new WorkspaceEditApplier(site, buffer::find, new HashSet<>());
     applyNamedEdit(
         fix.workspaceEdit(version),
         fix.title(),

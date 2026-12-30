@@ -16,12 +16,14 @@ import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.documents.NewDesignFile.Names;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.editor.BlockMove;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 import org.jspecify.annotations.Nullable;
 
@@ -96,18 +98,35 @@ final class NewDesignFileDialog {
       Function<SnapshotExtent.@Nullable SiteBounds, String> example,
       Consumer<Path> created,
       Consumer<Path> left) {
-    return exampleScaffold(new Names(root), blocked, io, example, created, left);
+    return createScaffold(
+        new Names(root),
+        "example.ae",
+        blocked,
+        io,
+        created,
+        left,
+        new Example(SiteScope.legacy(root), example));
   }
 
   static DialogScaffold exampleScaffold(
-      Names names,
+      DemoSite site,
       Supplier<@Nullable String> blocked,
       Io io,
       Function<SnapshotExtent.@Nullable SiteBounds, String> example,
       Consumer<Path> created,
       Consumer<Path> left) {
-    return createScaffold(names, "example.ae", blocked, io, created, left, example);
+    return createScaffold(
+        new Names(site),
+        "example.ae",
+        blocked,
+        io,
+        created,
+        left,
+        new Example(new SiteScope(site), example));
   }
+
+  private record Example(
+      SiteScope scope, Function<SnapshotExtent.@Nullable SiteBounds, String> render) {}
 
   private static DialogScaffold createScaffold(
       Names names,
@@ -116,12 +135,11 @@ final class NewDesignFileDialog {
       Io io,
       Consumer<Path> created,
       Consumer<Path> left,
-      @Nullable Function<SnapshotExtent.@Nullable SiteBounds, String> example) {
+      @Nullable Example example) {
     var dialog =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading("What should the design file be named?")
             .closeLabel("Cancel");
-    suggested = names.suggestion(suggested);
     var submission = namedSubmission(dialog, "Create", suggested, PROBLEM);
     var creation = new Creation(names, io, submission, blocked, created, left, example);
     // Read by the worker, which must not start writing for a dialog that has been cancelled.
@@ -139,7 +157,7 @@ final class NewDesignFileDialog {
       Supplier<@Nullable String> blocked,
       Consumer<Path> created,
       Consumer<Path> left,
-      @Nullable Function<SnapshotExtent.@Nullable SiteBounds, String> example) {
+      @Nullable Example example) {
     void checkSuggestion(String suggested) {
       // A whole suggestion may already name a file. A suggested folder needs no early check.
       if (suggested.isBlank() || suggested.endsWith("/")) return;
@@ -172,7 +190,7 @@ final class NewDesignFileDialog {
     private void prepareExample(String typed, AtomicBoolean cancelled) {
       try {
         io.run(
-            () -> SnapshotExtent.readSiteBounds(names.root()).orElse(null),
+            () -> SnapshotExtent.readSiteBounds(requireNonNull(example).scope()).orElse(null),
             bounds -> exampleBoundsRead(typed, bounds, cancelled));
       } catch (RuntimeException notStarted) {
         submission.retry(CANNOT_CHECK);
@@ -185,7 +203,7 @@ final class NewDesignFileDialog {
       String text;
       try {
         // Bounds are read only for an example.
-        text = requireNonNull(example).apply(bounds);
+        text = requireNonNull(example).render().apply(bounds);
       } catch (RuntimeException unavailable) {
         submission.retry("Studio couldn’t prepare the example. Try again.");
         return;

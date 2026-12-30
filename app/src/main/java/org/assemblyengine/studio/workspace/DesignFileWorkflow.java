@@ -141,7 +141,7 @@ final class DesignFileWorkflow {
               : assembly.relativize(folder);
     }
     var prefix = folder == null ? "" : folder.toString().replace('\\', '/') + "/";
-    // Site tree rows under data and other reserved directories start at the site root.
+    // Pass the assembly-relative name through unchanged, even if a subfolder shares its name.
     createNamed(
         NewDesignFile.spelled(prefix + "name") instanceof NewDesignFile.Accepted ? prefix : "");
   }
@@ -155,7 +155,7 @@ final class DesignFileWorkflow {
     if (!canAskToCreate()) return;
     showCreation(
         NewDesignFileDialog.exampleScaffold(
-            new NewDesignFile.Names(site),
+            site,
             this::creationUnavailableReason,
             editor::siteIo,
             bounds -> ExampleDesign.text(bounds, surface),

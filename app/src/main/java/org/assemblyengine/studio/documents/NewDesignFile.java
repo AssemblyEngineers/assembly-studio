@@ -243,10 +243,6 @@ public final class NewDesignFile {
       designs = site.world().isPresent() ? new WorldDesigns(site) : null;
     }
 
-    public Path root() {
-      return root;
-    }
-
     public String suggestion(String name) {
       if (designs == null) return name;
       var prefix = designs.assembly() + "/";

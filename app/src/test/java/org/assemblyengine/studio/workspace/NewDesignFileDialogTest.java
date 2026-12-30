@@ -21,6 +21,10 @@ import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -126,6 +130,56 @@ class NewDesignFileDialogTest {
       assertEquals(List.of(Path.of("plots", "east.ae")), created);
       assertEquals(List.of("plots", "plots/east.ae", "site.ae"), siteFiles());
     });
+  }
+
+  @Test
+  void worldFolderSuggestionsAndExampleUseTheInspectedAssembly() throws Exception {
+    root = root.toRealPath();
+    Files.delete(root.resolve("site.ae"));
+    Files.createDirectories(root.resolve("bay/bay/inner"));
+    Files.writeString(root.resolve("world.ae"), "world hall { format = 2 language = 1 }");
+    Files.writeString(
+        root.resolve("bay/assembly.ae"),
+        "assembly bay { dimension = \"minecraft:overworld\" bounds = { min = [3,4,5] max = [3,9,5] } }");
+    Files.writeString(
+        Files.createDirectory(root.resolve(".ae-world")).resolve("format.json"),
+        "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
+    var world =
+        new WorldInspection.World(
+            WorldFormat.read(root, "hall", "bay"),
+            new WorldInspection.Assembly(
+                "bay",
+                "minecraft:overworld",
+                new WorldInspection.Point(3, 4, 5),
+                new WorldInspection.Point(3, 9, 5)),
+            null);
+    var site = DemoSite.openWorld(world);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var names = new NewDesignFile.Names(site);
+      var folder =
+          NewDesignFileDialog.createScaffold(
+              names,
+              names.suggestion("bay/bay/inner/"),
+              () -> blocked,
+              INLINE,
+              created::add,
+              left::add);
+      assertEquals("bay/inner/", field(folder).getText());
+      field(folder).setText(field(folder).getText() + "door");
+      folder.primaryButton().doClick();
+      var example =
+          NewDesignFileDialog.exampleScaffold(
+              site,
+              () -> blocked,
+              INLINE,
+              bounds -> ExampleDesign.text(bounds, (x, z) -> 6),
+              created::add,
+              left::add);
+      example.primaryButton().doClick();
+    });
+    assertEquals(List.of(Path.of("bay/bay/inner/door.ae"), Path.of("bay/example.ae")), created);
+    assertTrue(read("bay/example.ae").contains("box = { min = [3, 7, 5] max = [3, 7, 5] }"));
   }
 
   @Test

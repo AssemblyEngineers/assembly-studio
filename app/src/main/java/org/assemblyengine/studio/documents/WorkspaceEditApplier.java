@@ -10,6 +10,7 @@ import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -375,6 +376,7 @@ public final class WorkspaceEditApplier {
         if (files.putIfAbsent(file, local) != null)
           throw new Refusal(name(file) + " is named twice by the edit.");
       }
+      checkSet(files.keySet());
       return ReviewDraft.save(root, designs, files, open, active);
     } catch (Refusal refusal) {
       // Every Refusal is made with a message.
@@ -484,13 +486,27 @@ public final class WorkspaceEditApplier {
 
   private Set<Path> localFiles(Path root, WorkspaceEdit edit) throws Refusal {
     var local = new HashSet<Path>();
+    var named = new LinkedHashSet<Path>();
     for (var change : edit.changes()) {
       if (change instanceof WorkspaceEdit.LocalFile file) {
         var path = relative(root, file.uri());
         if (!local.add(path)) throw new Refusal(name(path) + " is named twice by the edit.");
+        named.add(path);
+      } else if (designs != null && change instanceof WorkspaceEdit.FileEdit file) {
+        named.add(relative(root, file.uri()));
       }
     }
+    checkSet(named);
     return local;
+  }
+
+  private void checkSet(Collection<Path> files) throws Refusal {
+    if (designs == null) return;
+    try {
+      WorldDesigns.checkSet(files);
+    } catch (IOException conflict) {
+      throw new Refusal("The edit names conflicting design paths.", conflict.getMessage());
+    }
   }
 
   private final class EditPlanner {

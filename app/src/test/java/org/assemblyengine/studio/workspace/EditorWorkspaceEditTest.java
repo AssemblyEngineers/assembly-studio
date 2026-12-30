@@ -19,6 +19,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.FindingFix;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,6 +62,43 @@ class EditorWorkspaceEditTest {
 
       assertTrue(result.redo().isEmpty());
       assertFiles(editor, root, "alpha BETA\n", "OTHER\n");
+    } finally {
+      editor.close();
+    }
+  }
+
+  @Test
+  void findingFixLeavesTheNewSettingsFileOnDiskWhenItsBlockBecomesEmpty() throws Exception {
+    var root = directory.toRealPath();
+    Files.writeString(root.resolve(OPEN), "site sample {}\n");
+    var operations = new SessionOperations();
+    var editor =
+        StandaloneEditorFixture.open(
+            root, OPEN, operations, versionedServer(new AtomicInteger(EDIT_VERSION)));
+    try {
+      var panel = editor.panel();
+      var uri = root.resolve(CLOSED).toUri().toString();
+      var original = "settings sample { value = 1 }";
+      var create =
+          new WorkspaceEdit(List.of(new WorkspaceEdit.LocalFile(uri, null, null, null, original)));
+      var created = new CompletableFuture<WorkspaceEditApplier.Outcome>();
+      SwingUtilities.invokeAndWait(() -> panel.applyWorkspaceEdit(create, created::complete));
+      assertInstanceOf(WorkspaceEditApplier.Applied.class, created.get(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> panel.open(CLOSED));
+      DesignEditUndoTest.awaitIdle(operations);
+      var replacement = replace(0, 18, 27, "");
+      var fix = new FindingFix("Remove value", replacement.range(), uri, List.of(replacement));
+      var disk = FindingFix.readSaved(root, CLOSED);
+      var applied = new CompletableFuture<WorkspaceEditApplier.Outcome>();
+      SwingUtilities.invokeAndWait(() -> {
+        var target =
+            new EditorPanel.FindingFixTarget(
+                CLOSED, original, disk, EDIT_VERSION, panel.sourceRevision());
+        panel.applyWorkspaceEdit(fix, target, () -> true, applied::complete);
+      });
+      assertInstanceOf(WorkspaceEditApplier.Applied.class, applied.get(5, TimeUnit.SECONDS));
+      assertEquals(original, Files.readString(root.resolve(CLOSED)));
+      assertEquals("settings sample {  }", onEdt(() -> panel.selectedEditor().area().getText()));
     } finally {
       editor.close();
     }
@@ -122,7 +160,7 @@ class EditorWorkspaceEditTest {
             new Class<?>[] {LanguageServer.class},
             (proxy, method, args) ->
                 method.getName().equals("fileVersions")
-                    ? Map.of(OPEN.toString(), version.get())
+                    ? Map.of(OPEN.toString(), version.get(), CLOSED.toString(), version.get())
                     : method.invoke(fallback, args));
   }
 }

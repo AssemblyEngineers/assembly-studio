@@ -5,6 +5,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.text.Normalizer;
+import java.util.Collection;
+import java.util.TreeMap;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -31,6 +33,21 @@ final class WorldDesigns {
 
   SiteWriteLock lock() {
     return new SiteWriteLock(site.root(), world.format());
+  }
+
+  /// A set of new files can conflict even while the disk holds none of them. Check every directory
+  /// spelling too, so two files cannot introduce distinct spellings of one folder.
+  static void checkSet(Collection<Path> files) throws IOException {
+    var spellings = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+    for (var file : files) {
+      for (var part = file; part != null; part = part.getParent()) {
+        var name = SitePath.slashed(part);
+        var previous = spellings.putIfAbsent(name, name);
+        if (previous != null && !previous.equals(name))
+          throw new IOException("Conflicting design paths: " + previous + " and " + name);
+      }
+    }
+    SitePath.requireNoFileDirectoryCollision(files.stream().map(SitePath::slashed).toList());
   }
 
   void check(Path file) throws IOException {

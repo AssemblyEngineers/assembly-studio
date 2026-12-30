@@ -82,6 +82,33 @@ class WorldWorkspaceEditsTest {
   }
 
   @Test
+  void conflictingNewPathsAreRefusedBeforeApplyOrDraftWrites() throws IOException {
+    for (var pair :
+        List.of(
+            List.of("bay/new.ae", "bay/NEW.ae"),
+            List.of("bay/upper/one.ae", "bay/UPPER/two.ae"),
+            List.of("bay/file.ae", "bay/file.ae/child.ae"))) {
+      var edit =
+          new WorkspaceEdit(
+              List.of(
+                  local("bay/door.ae", "old", "changed"),
+                  local(pair.getFirst(), null, "one"),
+                  local(pair.getLast(), null, "two")));
+      var refused = assertInstanceOf(Refused.class, applier.apply(edit));
+      assertTrue(refused.message().contains("conflicting design paths"), pair.toString());
+      var draft =
+          applier.saveDraft(
+              edit,
+              () -> {
+                throw new AssertionError("A conflicting draft reached the write phase");
+              });
+      assertEquals(refused, draft.refusal().orElseThrow());
+      assertEquals("old", Files.readString(root.resolve("bay/door.ae")));
+      assertFalse(Files.exists(root.resolve(pair.getFirst())));
+    }
+  }
+
+  @Test
   void textReplayAndDraftRefuseUnsafeTargetsBeforeAnyWrite() throws IOException {
     var replacement =
         new WorkspaceEdit.TextEdit(
