@@ -132,6 +132,20 @@ final class SiteSettingsPage extends StudioPanel {
 
   private static final MemberForm.References NO_REFERENCES = new MemberForm.References(List.of());
 
+  private boolean assembly;
+
+  void useAssemblySettings() {
+    assembly = true;
+  }
+
+  String title() {
+    return assembly ? "Assembly settings" : "Site settings";
+  }
+
+  private String settings() {
+    return assembly ? "assembly settings" : "site settings";
+  }
+
   SiteSettingsPage(
       LanguageServer lsp,
       SettingsAccess access,
@@ -269,7 +283,7 @@ final class SiteSettingsPage extends StudioPanel {
               ? null
               : DesignMessage.loadProblem(
                   failure,
-                  "Studio couldn’t load site settings.",
+                  "Studio couldn’t load " + settings() + ".",
                   () -> request(ReadState.capture(lsp, read.trusted()), true));
       presentationChanged();
     } else {
@@ -462,7 +476,7 @@ final class SiteSettingsPage extends StudioPanel {
     for (var section : components.values())
       sections.add(Ui.column(StudioTheme.px("space-4"), section.toArray(JComponent[]::new)));
     if (sections.isEmpty())
-      sections.add(Ui.small("No extensions provide site settings.", "text-secondary"));
+      sections.add(Ui.small("No extensions provide " + settings() + ".", "text-secondary"));
     replace(content, Ui.column(StudioTheme.px("space-12"), sections.toArray(JComponent[]::new)));
     layoutGroups = List.copyOf(groups);
     if (restoreFocus && SwingUtilities.isDescendingFrom(focus, content)) FocusReturn.request(focus);
@@ -480,12 +494,16 @@ final class SiteSettingsPage extends StudioPanel {
     if (group.block().isPresent() || group.supportsCreation()) return Access.EDITABLE;
     return navigation.hasSettingsFile().getAsBoolean()
         ? new Access(
-            "Add these site settings in settings.ae. This engine can’t add them from the Inspector.",
+            "Add these "
+                + settings()
+                + " in settings.ae. This engine can’t add them from the Inspector.",
             null,
             null,
             navigation.openSettingsFile())
         : new Access(
-            "Create settings.ae before adding these site settings. This engine can’t add them from the Inspector.");
+            "Create settings.ae before adding these "
+                + settings()
+                + ". This engine can’t add them from the Inspector.");
   }
 
   private void clearReply() {
@@ -668,27 +686,27 @@ final class SiteSettingsPage extends StudioPanel {
       var print =
           new WaitingPrint(
               lsp,
-              "Site settings",
+              title(),
               key,
               reply.source(),
               () -> client().printInitialSettings(target, values, snapshot),
               reprint(
                   shown,
-                  "Site settings",
+                  title(),
                   // The settings block this would add may have been added meanwhile.
                   (now, latest) ->
                       now.block().isPresent() == hadBlock
                           ? client().printInitialSettings(target, values, latest)
                           : WaitingPrint.refused(
-                              "Site settings wasn’t updated because the design changed.")));
+                              title() + " wasn’t updated because the design changed.")));
       edit.accept(
           new Edit(
               print,
               reply.source(),
               access.reason(),
-              "Set site settings",
-              "Site settings",
-              "Site settings updated.",
+              "Set " + settings(),
+              title(),
+              title() + " updated.",
               current(print, reply, unchanged),
               SiteSettingsPage.this::showSetupProgress,
               address,

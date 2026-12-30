@@ -58,6 +58,7 @@ final class ElementEdits {
   private final SettingsAccess access;
   private final Place place;
   private final EditNotice notice = new EditNotice();
+  boolean assembly;
   private @Nullable WorkspaceClient workspace;
   private @Nullable EditSource completingShapeWrite;
   private Consumer<String> designEdited = text -> {};
@@ -270,8 +271,13 @@ final class ElementEdits {
                 ? selected.printUnavailable(member, value.isEmpty())
                 : binding.readOnly(),
             label,
-            useSiteValue ? "Use site value for " + label : "Set " + label,
-            useSiteValue ? label + " uses the site value again." : label + " updated.",
+            useSiteValue
+                ? (assembly ? "Use assembly value for " : "Use site value for ") + label
+                : "Set " + label,
+            useSiteValue
+                ? label
+                    + (assembly ? " uses the assembly value again." : " uses the site value again.")
+                : label + " updated.",
             print,
             print),
         progress,

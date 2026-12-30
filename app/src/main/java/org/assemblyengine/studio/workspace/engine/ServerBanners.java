@@ -97,13 +97,21 @@ public final class ServerBanners {
     // A phase comes from the startup, so below each one there is one to ask.
     var phase = startup == null ? null : startup.phase();
     if (phase == LanguageStartup.Phase.UNTRUSTED) {
+      boolean world = Objects.requireNonNull(startup).isWorld();
       var trust =
-          action("Trust this site…", "language.trust", Objects.requireNonNull(startup)::trust);
+          action(
+              world ? "Trust this world…" : "Trust this site…",
+              "language.trust",
+              Objects.requireNonNull(startup)::trust);
       return new Banner(
           Banner.Kind.INFO,
           "The engine needs your permission.",
-          "Trust this site to check designs and show the preview.",
-          "The engine can run code from the site’s components. Trust only sites you know.",
+          world
+              ? "Trust this world to check designs and show the preview."
+              : "Trust this site to check designs and show the preview.",
+          world
+              ? "The engine can run code from the world’s components. Trust only worlds you know."
+              : "The engine can run code from the site’s components. Trust only sites you know.",
           null,
           trust);
     }
@@ -239,7 +247,9 @@ public final class ServerBanners {
         recordedDemo ? "Recorded demo: component reload." : "The engine is updating.",
         recordedDemo
             ? "This is a recorded state. No engine is updating."
-            : "Loading the site’s components to check your design.",
+            : startup != null && startup.isWorld()
+                ? "Loading the world’s components to check your design."
+                : "Loading the site’s components to check your design.",
         null,
         Ui.column(StudioTheme.px("space-8"), rows, bar),
         action(

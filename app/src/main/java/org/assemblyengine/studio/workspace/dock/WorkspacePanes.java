@@ -40,7 +40,16 @@ public final class WorkspacePanes {
       JComponent annotations,
       @Nullable JComponent findings) {
     panes.register(
-        new PaneSpec("site", "Site", "tree", PaneRegion.LEFT, 0, true, true, "view.site", tree));
+        new PaneSpec(
+            "site",
+            "World".equals(tree.getName()) ? "World" : "Site",
+            "tree",
+            PaneRegion.LEFT,
+            0,
+            true,
+            true,
+            "view.site",
+            tree));
     panes.register(
         new PaneSpec(
             "editor",

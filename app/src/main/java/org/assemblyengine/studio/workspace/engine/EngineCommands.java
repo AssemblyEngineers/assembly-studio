@@ -102,6 +102,8 @@ public record EngineCommands(
     if (startup == null)
       return "You can only change trust for a local site when Studio can save your settings.";
     if (trust != startup.trusted()) return null;
+    if (startup.isWorld())
+      return trust ? "This world is already trusted." : "This world is not trusted.";
     return trust ? "This site is already trusted." : "This site is not trusted.";
   }
 
@@ -123,7 +125,10 @@ public record EngineCommands(
     if (!(lsp instanceof LanguageServerSession session))
       return "This site has no engine connection.";
     if (session.connected()) return "The engine is already connected.";
-    if (startup != null && !startup.trusted()) return "Trust this site to start the engine.";
+    if (startup != null && !startup.trusted())
+      return startup.isWorld()
+          ? "Trust this world to start the engine."
+          : "Trust this site to start the engine.";
     return engines.current().isPresent() ? null : "Choose an engine before starting it.";
   }
 
@@ -132,7 +137,9 @@ public record EngineCommands(
         EngineReadiness.stopped(lsp) ? lsp.refusal() : Optional.<LanguageServer.Refusal>empty();
     if (refused.isPresent() && !refused.get().restartCanHelp()) return refused.get().message();
     return startup != null && !startup.trusted()
-        ? "Trust this site before starting its engine."
+        ? (startup.isWorld()
+            ? "Trust this world before starting its engine."
+            : "Trust this site before starting its engine.")
         : lsp instanceof LanguageServerSession session
                 && (session.connected() || engines.current().isPresent())
             ? null

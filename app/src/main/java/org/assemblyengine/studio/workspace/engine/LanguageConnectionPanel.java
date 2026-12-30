@@ -172,8 +172,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
       new Choice(
           "Follow the newest fetch",
           LanguageContext.Change.KEEP,
-          "Forget the file chosen for this site and use the newest saved one, now and after each"
-              + " fetch.");
+          "Forget the chosen file and use the newest saved one, now and after each fetch.");
 
   /// Lets nothing into a document or out of it.
   private static final class Frozen extends DocumentFilter {
@@ -218,7 +217,11 @@ public final class LanguageConnectionPanel extends DialogScaffold {
       SiteTrust trust,
       @Nullable ActionContext actions) {
     super(Width.COMPACT, Risk.ORDINARY);
-    heading("Choose the engine and saved world data for this site.");
+    heading(
+        scope.world() == null
+            ? "Choose the engine and saved world data for this site."
+            : "Choose the engine and saved data for this world.");
+    if (scope.world() != null) trustSite.setText("Trust this world…");
     this.scope = scope;
     this.site = scope.root();
     this.session = session;
@@ -301,7 +304,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
   private void prepareIntroduction() {
     intro(
         "The engine checks designs and builds the preview. It receives unsaved edits and "
-            + "can run code from this site’s extensions. Trust only engines and sites you know.");
+            + "can run code from extensions. Trust only engines and extensions you know.");
     var about = Objects.requireNonNull(introText());
     about.getAccessibleContext().setAccessibleName("About the engine");
     // Assistive tools set an area's text without asking whether it is editable, so the document
@@ -429,7 +432,8 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     for (var file : stored) {
       var name = file.kind().equals("registry dump") ? "Block list" : "World snapshot";
       var label = name + " · " + ArtifactDate.fileTime(file.modified());
-      if (file.kind().equals("manifest")) label += " (whole site)";
+      if (file.kind().equals("manifest"))
+        label += scope.world() == null ? " (whole site)" : " (whole world)";
       chooser.addItem(
           new Choice(label, LanguageContext.Change.select(file.digest()), file.digest()));
     }
@@ -672,7 +676,9 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     boolean trusted = trust.trusted().getAsBoolean();
     String restartReason =
         !trusted
-            ? "Trust this site before restarting the engine."
+            ? scope.world() == null
+                ? "Trust this site before restarting the engine."
+                : "Trust this world before restarting the engine."
             : session.command().isEmpty() ? "Start the engine first." : null;
     if (restartReason == null && !session.restartCanHelp())
       restartReason = session.refusal().map(LanguageServer.Refusal::message).orElse(null);
@@ -826,7 +832,9 @@ public final class LanguageConnectionPanel extends DialogScaffold {
             .orElse(null));
     boolean noSelection = accepted.isEmpty() || accepted.get().empty();
     if (noSelection && nothingStored())
-      return "This site has no saved world snapshot or block list.";
+      return scope.world() == null
+          ? "This site has no saved world snapshot or block list."
+          : "This world has no saved snapshot or block list.";
     if (!running)
       return "Design checks use a saved world snapshot and block list once the engine is ready.";
     if (noSelection)
@@ -840,19 +848,24 @@ public final class LanguageConnectionPanel extends DialogScaffold {
                 .findFirst()
                 .map(file -> LanguageStartup.snapshotLabel(file.modified()))
                 .orElse("World snapshot date unavailable");
+    return selectionText(selection, snapshotText);
+  }
+
+  private String selectionText(LanguageContext selection, String snapshotText) {
     if (following == null)
       return snapshotText
           + (selection.registry() == null ? ". No block list chosen." : ". Block list chosen.");
     // Whether a later fetch changes what is used, which a choice made here decides.
+    String chosenFor = scope.world() == null ? "chosen for this site" : "chosen for this world";
     if (selection.snapshot() != null)
       snapshotText +=
-          following.chosen().test(true) ? ", chosen for this site" : ", follows the newest fetch";
+          following.chosen().test(true) ? ", " + chosenFor : ", follows the newest fetch";
     return snapshotText
         + ". "
         + (selection.registry() == null
             ? "No block list chosen."
             : following.chosen().test(false)
-                ? "Block list chosen for this site."
+                ? "Block list " + chosenFor + "."
                 : "Block list follows the newest fetch.");
   }
 

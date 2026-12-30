@@ -99,7 +99,7 @@ final class WorkspaceClosing implements AutoCloseable {
 
   /// Asks to close the site, deciding unsaved files and unsaved progress with the builder.
   void requestClose(Runnable accept, Runnable cancel) {
-    var title = "Close site";
+    var title = dialogs.closeTitle();
     request(
         title,
         () -> decideUnsaved(title),

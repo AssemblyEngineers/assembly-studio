@@ -39,11 +39,11 @@ public record PaneSpec(
     var action = viewAction != null && Actions.has(viewAction) ? Actions.get(viewAction) : null;
     var description =
         switch (id) {
-          case "inspector" -> "Inspect the selected element or site settings.";
-          case "agent" -> "Work with an agent on this site.";
+          case "inspector" -> "Inspect the selected element or settings.";
+          case "agent" -> "Work with an agent on this design.";
           case "review" -> "Decide which changes to keep.";
           case "plan" -> "See what the plan would change and what was applied.";
-          case "annotations" -> "View and edit annotations on this site.";
+          case "annotations" -> "View and edit annotations.";
           case WorkspacePanes.PROFILE -> "Read heights along a section.";
           default -> title();
         };

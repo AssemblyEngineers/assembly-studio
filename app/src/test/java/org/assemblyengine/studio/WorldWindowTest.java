@@ -34,6 +34,7 @@ import javax.swing.JPopupMenu;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shell.NewWorldDialog;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -108,6 +109,13 @@ final class WorldWindowTest {
     start(preferences);
     var root = create();
     var first = workspace("file.undo-conversion");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("World", first.actionName(Actions.get("view.site")));
+      assertEquals("Format assembly…", first.paletteActionName(Actions.get("edit.format")));
+      assertEquals(
+          "Save assembly settings",
+          first.actionName(Actions.get("inspector.saveRequiredSiteSettings")));
+    });
     assertTrue(Files.isRegularFile(root.resolve("world.ae")));
     assertTrue(Files.isRegularFile(root.resolve("bay/assembly.ae")));
     assertTrue(Files.isRegularFile(root.resolve(".ae-world/format.json")));
@@ -173,6 +181,10 @@ final class WorldWindowTest {
     start(fixture.preferences(temp.resolve("state")));
     SwingUtilities.invokeAndWait(() -> screens.openWorkspace(root, null));
     var legacy = workspace("file.convert-world");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("Site", legacy.actionName(Actions.get("view.site")));
+      assertEquals("Format site…", legacy.paletteActionName(Actions.get("edit.format")));
+    });
     preview(legacy, root, false);
     var reopened = workspace("file.convert-world");
     assertEquals(header, Files.readString(root.resolve("site.ae")));
@@ -249,7 +261,7 @@ final class WorldWindowTest {
         for (var window : Window.getWindows()) {
           if (!(window instanceof JDialog dialog) || !dialog.isShowing()) continue;
           var title = heading(dialog);
-          if (title.equals("Creating world") || title.equals("Studio is opening this site.")) {
+          if (title.equals("Creating world") || title.equals("Studio is opening this folder.")) {
             loading = true;
             continue;
           }

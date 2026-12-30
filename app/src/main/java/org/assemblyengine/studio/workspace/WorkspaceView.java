@@ -48,6 +48,7 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.actions.WorldLabels;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.SiteFiles;
@@ -564,7 +565,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       WorkspacePrompts prompts,
       WorkspaceDeliveries deliveries) {
     super(new BorderLayout());
-    dialogs = new DocumentDialogs(this, prompts);
+    dialogs = new DocumentDialogs(this, prompts, site.world().isPresent());
     try {
       this.operations = Objects.requireNonNull(operations);
       this.formatSession = operations.formatSession(mutationRuns.ownership());
@@ -1828,6 +1829,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         scope().inspection() == null
             ? Path.of("settings.ae")
             : Path.of(scope().inspection().assembly().name(), "settings.ae");
+    if (site.world().isPresent()) pane.useAssemblySettings();
     pane.onRecoveryNavigation(
         this::jumpTo,
         () -> editor.open(settingsFile),
@@ -2056,7 +2058,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // Even a legacy site may have an unfinished restore. A draft made before the worker
     // finds it would prevent retries, and a paused restore cannot save that draft.
     if (reason == null && !checkpointsPublished && preferences != null && !site.isDemo())
-      reason = "Studio is checking this site for unfinished changes.";
+      reason = "Studio is checking for unfinished changes.";
     editor.restoreReason(reason);
   }
 
@@ -2281,18 +2283,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // The debounce cannot deliver the replacement read after the watcher stops.
     if (savedArtifacts.facts().designs().containsValue(PlanDesignMatch.CHECKING))
       refreshArtifacts();
-    String text = "Studio can’t watch for changes to site files.";
+    String text =
+        site.world().isPresent()
+            ? "Studio can’t watch for changes to world files."
+            : "Studio can’t watch for changes to site files.";
     status.persistentProblem(
         text,
         "status.details",
         "Details",
         () ->
             problems.details(
-                "Site file watching",
+                site.world().isPresent() ? "World file watching" : "Site file watching",
                 text,
                 WorkspaceProblems.failureText(failure),
                 "file.refresh-site",
-                "Refresh site files",
+                actionName(Actions.get("file.refresh-site")),
                 () -> run("file.refresh-site")));
   }
 
@@ -2492,7 +2497,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     } catch (IOException failure) {
       showWorkspaceProblem(
           "app.reopen-sites",
-          "Reopen sites at startup",
+          actionName(Actions.get("app.reopen-sites")),
           "Studio couldn’t save your startup setting.",
           failure,
           this::toggleReopenSites);
@@ -3867,6 +3872,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   @Override
+  public boolean worldWorkspace() {
+    return site.world().isPresent();
+  }
+
+  @Override
   public String actionName(StudioAction action) {
     var recovery = status.actionLabel(action.id());
     if (recovery != null && action.id().startsWith("status.")) return recovery;
@@ -3918,7 +3928,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       var candidate = shapeDrawing.otherLevel();
       if (candidate != null) return MemberNames.pickLevel(candidate.label());
     }
-    return action.name();
+    return worldWorkspace() ? WorldLabels.workspace(action) : action.name();
   }
 
   CompletableFuture<Optional<String>> undoDesignEdit() {
@@ -4027,7 +4037,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind(
         "file.cancel-refresh",
         () -> status.runAction("file.cancel-refresh"),
-        () -> files.refreshing() ? null : "No site file refresh is running.");
+        () ->
+            files.refreshing()
+                ? null
+                : site.world().isPresent()
+                    ? "No world file refresh is running."
+                    : "No site file refresh is running.");
     commands.bind("file.open-plan", this::choosePlan);
     commands.bind(
         "file.start-from-server",
@@ -4042,12 +4057,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("file.open-site", this::chooseSite);
     commands.bind("file.choose-recent-site", this::showRecentSites);
     commands.unavailable(
-        "Choose a recent site from the welcome screen.",
+        "Choose a recent folder from the welcome screen.",
         "file.open-recent-site",
         "file.locate-recent-site",
         "file.retry-recent-site");
     commands.unavailable(
-        "Manage missing sites from the welcome screen.",
+        "Manage missing folders from the welcome screen.",
         "file.toggle-missing-sites",
         "file.remove-missing-site",
         "file.remove-missing-sites");
@@ -4066,7 +4081,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           if (reason != null) return reason;
           return tree.hasFileRow(editor.currentFile())
               ? null
-              : "This file has no row in the Site tree.";
+              : site.world().isPresent()
+                  ? "This file has no row in the World tree."
+                  : "This file has no row in the Site tree.";
         });
     commands.bind("file.save", this::saveFocusedFile, () -> saveReason(text));
   }
@@ -4217,7 +4234,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind(
         "view.profile-panel",
         () -> dock.focusPane(WorkspacePanes.PROFILE),
-        () -> view3d.hasProfiles() ? null : "No extension supplies a profile for this site.");
+        () ->
+            view3d.hasProfiles()
+                ? null
+                : site.world().isPresent()
+                    ? "No extension supplies a profile for this world."
+                    : "No extension supplies a profile for this site.");
     commands.bind(
         "view.pick-profile-marker",
         this::pickProfileMarker,
@@ -4443,7 +4465,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   @Override
   public @Nullable String unavailableReason(String id) {
-    if (disposed) return "This site is closed.";
+    if (disposed)
+      return site.world().isPresent() ? "This world is closed." : "This site is closed.";
     var waiting = entryRefusal(id);
     if (waiting != null) return waiting;
     if (siteActions.has(id)) return siteActions.unavailableReason(id);
@@ -4695,7 +4718,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void refreshSiteFiles() {
     if (disposed) return;
     status.progress(
-        "Refreshing site files",
+        site.world().isPresent() ? "Refreshing world files" : "Refreshing site files",
         "file.cancel-refresh",
         "Cancel",
         () ->
@@ -4713,8 +4736,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         failure ->
             showWorkspaceProblem(
                 "file.refresh-site",
-                "Refresh site files",
-                "Studio couldn’t refresh the files in " + site.name() + ".",
+                actionName(Actions.get("file.refresh-site")),
+                "Studio couldn’t refresh the files in " + scope().label() + ".",
                 failure,
                 this::refreshSiteFiles),
         () -> status.progress(null));
@@ -4729,7 +4752,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void chooseSite() {
-    FilePickers.folder(this, "Open site", "Open site", site.root()).ifPresent(openSite);
+    String openTitle = site.world().isPresent() ? "Open world or site" : "Open site";
+    FilePickers.folder(this, openTitle, openTitle, site.root()).ifPresent(openSite);
   }
 
   private void closeWindow() {

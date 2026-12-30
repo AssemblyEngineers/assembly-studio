@@ -71,8 +71,15 @@ final class DocumentDialogs {
   private final LoadPrompt loadModule;
   private final Consumer<DialogScaffold> moduleQuestion;
 
+  private final boolean world;
+
   /// @param prompts a test's answers, where it gives them in place of a dialog
   DocumentDialogs(Component parent, WorkspacePrompts prompts) {
+    this(parent, prompts, false);
+  }
+
+  DocumentDialogs(Component parent, WorkspacePrompts prompts, boolean world) {
+    this.world = world;
     this.parent = parent;
     fileDialogDisplay =
         Objects.requireNonNullElse(
@@ -100,6 +107,10 @@ final class DocumentDialogs {
     return loadModule.ask(name, fingerprint, reply);
   }
 
+  String closeTitle() {
+    return world ? "Close world" : "Close site";
+  }
+
   /// Whether to save before the site closes, from a test's answer where it gives one.
   int decideCloseSite(String title, Path root, List<Path> dirty) {
     return closeSite != null ? closeSite.getAsInt() : askCloseSite(title, root, dirty);
@@ -108,14 +119,22 @@ final class DocumentDialogs {
   int askCloseSite(String title, Path root, List<Path> dirty) {
     // The path distinguishes open sites that share the same folder name.
     var details =
-        Ui.stack(DialogScaffold.gap(), pathText("Site path", "documentSitePath", root.toString()));
+        Ui.stack(
+            DialogScaffold.gap(),
+            pathText(world ? "World path" : "Site path", "documentSitePath", root.toString()));
     var count = dirty.size();
     appendFiles(
         details,
         root,
         dirty,
         count == 1 ? "1 file has unsaved changes" : count + " files have unsaved changes");
-    return askUnsaved(title, "Save changes before closing this site?", "Save all", details);
+    return askUnsaved(
+        title,
+        world
+            ? "Save changes before closing this world?"
+            : "Save changes before closing this site?",
+        "Save all",
+        details);
   }
 
   /// Dialogs render the safe default last. Callers use the same choice order as the editor.
@@ -142,14 +161,15 @@ final class DocumentDialogs {
     var details =
         Ui.stack(
             DialogScaffold.gap(),
-            pathText("Site path", "documentSitePath", root.toString()),
+            pathText(world ? "World path" : "Site path", "documentSitePath", root.toString()),
             pathSection("Design files", "parkedDraftPaths", paths));
     var dialog =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.LOCAL_DESTRUCTIVE)
             .heading("Discard these drafts and close?")
-            .intro("You can still use Redo to restore your edits. Closing the site discards them.")
+            .intro(
+                "You can still use Redo to restore your edits. Closing this window discards them.")
             .body(details)
-            .closeLabel("Keep site open");
+            .closeLabel(world ? "Keep world open" : "Keep site open");
     var discard = new boolean[1];
     dialog
         .primary("Discard and close")

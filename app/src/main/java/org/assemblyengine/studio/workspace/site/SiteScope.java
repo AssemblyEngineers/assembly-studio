@@ -53,6 +53,10 @@ public record SiteScope(Path root, WorldInspection.@Nullable World inspection) {
         .resolve(inspection.assembly().name());
   }
 
+  public String wholeSnapshotLabel() {
+    return inspection == null ? "Whole site" : "Whole world";
+  }
+
   public String store() {
     return inspection == null ? ".ae" : ".ae-world";
   }

@@ -34,10 +34,11 @@ public final class FileNavigator {
       Consumer<Path> open,
       @Nullable ActionContext actions,
       QuickPicker.Recents recents) {
+    boolean world = actions != null && actions.worldWorkspace();
     var picker =
         new QuickPicker<Path>(
             "fileNavigator",
-            "Search site files",
+            world ? "Search world files" : "Search site files",
             () -> files,
             file -> file.getFileName() == null ? file.toString() : file.getFileName().toString(),
             Path::toString,
@@ -46,14 +47,18 @@ public final class FileNavigator {
             recents,
             blank ->
                 files.isEmpty()
-                    ? "This site has no text files to open."
-                    : "No text files in this site match your search.",
+                    ? world
+                        ? "This world has no text files to open."
+                        : "This site has no text files to open."
+                    : world
+                        ? "No text files in this world match your search."
+                        : "No text files in this site match your search.",
             file -> {
               open.accept(file);
               return true;
             });
     if (actions != null) {
-      var refresh = Buttons.secondary("Refresh site files");
+      var refresh = Buttons.secondary(world ? "Refresh world files" : "Refresh site files");
       refresh.setName("fileNavigatorRefresh");
       picker.emptyAction(
           refresh, files::isEmpty, () -> MenuBars.dispatch(actions, "file.refresh-site"));

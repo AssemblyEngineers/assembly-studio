@@ -26,6 +26,7 @@ import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.setup.NewWorld;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.SiteScope;
+import org.assemblyengine.studio.workspace.site.TrustDialog;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -70,7 +71,7 @@ class WorldOpeningTest {
   }
 
   @Test
-  void recentChoicesAreOnlyCandidatesAndBothSelectionsOpenTheInspectedScope() throws IOException {
+  void recentChoicesAreOnlyCandidatesAndBothSelectionsOpenTheInspectedScope() throws Exception {
     var root = fixture();
     var preferences = engine(WORLD);
     Files.writeString(root.resolve("bay/door.ae"), "");
@@ -81,6 +82,9 @@ class WorldOpeningTest {
           NewerWorld.Refused.class, () -> FolderChecks.canSelect(path, WorldOpening.LEGACY));
       var opened = WorldOpening.WORLDS.read(path, preferences);
       assertEquals(root, opened.root());
+      var scope = new SiteScope(opened);
+      assertEquals("Whole world", scope.wholeSnapshotLabel());
+      assertTrustLabel(scope, "Trust this world");
       assertEquals(request().assembly(), opened.world().orElseThrow().assembly());
       assertEquals(List.of(Path.of("bay/door.ae"), Path.of("bay/world.ae")), opened.designFiles());
     }
@@ -141,15 +145,26 @@ class WorldOpeningTest {
   }
 
   @Test
-  void aLegacySiteOpensWithoutInspectingOrChangingIt() throws IOException {
+  void aLegacySiteOpensWithoutInspectingOrChangingIt() throws Exception {
     var root = Files.createDirectory(temporary.resolve("old"));
     Files.writeString(root.resolve("site.ae"), "site station {}");
     Files.writeString(root.resolve("world.ae"), "# design");
     var preferences = engine("unexpected");
     assertTrue(FolderChecks.canSelect(root, WorldOpening.WORLDS));
-    assertTrue(WorldOpening.WORLDS.read(root, preferences).world().isEmpty());
+    var opened = WorldOpening.WORLDS.read(root, preferences);
+    assertTrue(opened.world().isEmpty());
+    var scope = new SiteScope(opened);
+    assertEquals("Whole site", scope.wholeSnapshotLabel());
+    assertTrustLabel(scope, "Trust this site");
     assertEquals("site station {}", Files.readString(root.resolve("site.ae")));
     assertFalse(Files.exists(root.resolve(".ae-world")));
+  }
+
+  private static void assertTrustLabel(SiteScope scope, String expected) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      assertEquals(expected, TrustDialog.createScaffold(scope).primaryButton().getText());
+    });
   }
 
   @Test

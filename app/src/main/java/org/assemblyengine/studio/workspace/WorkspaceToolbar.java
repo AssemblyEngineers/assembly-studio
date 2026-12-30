@@ -195,7 +195,9 @@ final class WorkspaceToolbar extends StudioPanel {
     // Under the pointer, the full name covered the view tabs below the bar. Beside the button it
     // stays on the bar, where it only passes over controls the person is not reading.
     AnchorPlacement.tipOn(button, AnchorPlacement.Side.BESIDE);
-    button.getAccessibleContext().setAccessibleName("Sites: " + siteName);
+    button
+        .getAccessibleContext()
+        .setAccessibleName((context.worldWorkspace() ? "World: " : "Sites: ") + siteName);
     bind(button, "file.choose-recent-site");
     return button;
   }
@@ -429,7 +431,9 @@ final class WorkspaceToolbar extends StudioPanel {
           new JRadioButtonMenuItem(
               ArtifactDate.fileTime(file.modified())
                   + " · "
-                  + (file.kind().equals("manifest") ? "Whole site" : "Tile")
+                  + (file.kind().equals("manifest")
+                      ? (context.worldWorkspace() ? "Whole world" : "Whole site")
+                      : "Tile")
                   + " · "
                   + snapshotId(file.digest(), ids),
               file.equals(selected));
@@ -472,7 +476,7 @@ final class WorkspaceToolbar extends StudioPanel {
   private void menuItem(JPopupMenu menu, String id) {
     var availability = Availability.of(context, id);
     if (availability instanceof Availability.Hidden) return;
-    var item = new JMenuItem(Actions.get(id).name());
+    var item = new JMenuItem(context.actionName(Actions.get(id)));
     var reason = availability.reason();
     item.setEnabled(reason == null);
     item.setToolTipText(reason);

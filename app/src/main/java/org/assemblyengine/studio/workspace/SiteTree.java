@@ -150,6 +150,7 @@ final class SiteTree extends ToolWindow {
   }
 
   private final DemoSite site;
+  private final String treeName;
   private final JTree tree;
   private final FileActions files;
   private final Consumer<String> action;
@@ -184,8 +185,9 @@ final class SiteTree extends ToolWindow {
       };
 
   SiteTree(DemoSite site, WorkspaceToolbar.Mode mode, FileActions files, Consumer<String> action) {
-    super("site", "Site", "tree");
+    super("site", site.world().isPresent() ? "World" : "Site", "tree");
     this.site = site;
+    treeName = site.world().isPresent() ? "World tree" : "Site tree";
     this.files = files;
     this.action = action;
     listing = listing();
@@ -224,7 +226,7 @@ final class SiteTree extends ToolWindow {
     tree.setRootVisible(true);
     tree.setShowsRootHandles(false);
     tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
-    tree.getAccessibleContext().setAccessibleName("Site tree");
+    tree.getAccessibleContext().setAccessibleName(treeName);
     tree.setCellRenderer(new Renderer());
     tree.setRowHeight(ListRows.height());
     tree.setLargeModel(true);
@@ -576,13 +578,18 @@ final class SiteTree extends ToolWindow {
     return rowReason(id, itemOf(tree.getSelectionPath()));
   }
 
-  private static @Nullable String rowReason(String id, @Nullable Item item) {
+  private @Nullable String rowReason(String id, @Nullable Item item) {
     return switch (id) {
       case OPEN_ELEMENT, COPY_NAME ->
-          item != null && item.declaration() != null ? null : "Select an element in the Site tree.";
-      case COPY_PATH -> pathOf(item) != null ? null : "Select a file or folder in the Site tree.";
+          item != null && item.declaration() != null
+              ? null
+              : "Select an element in the " + treeName + ".";
+      case COPY_PATH ->
+          pathOf(item) != null ? null : "Select a file or folder in the " + treeName + ".";
       default ->
-          item != null && item.file() != null ? null : "Select a file or element in the Site tree.";
+          item != null && item.file() != null
+              ? null
+              : "Select a file or element in the " + treeName + ".";
     };
   }
 
@@ -1238,7 +1245,13 @@ final class SiteTree extends ToolWindow {
     var components = node(Item.folder("Components", "group:components"));
     if (listing.components().isEmpty()) {
       for (var id : listing.declarations())
-        components.add(node(Item.component("extension", id, "Listed for this site", id)));
+        components.add(
+            node(
+                Item.component(
+                    "extension",
+                    id,
+                    site.world().isPresent() ? "Listed for this world" : "Listed for this site",
+                    id)));
       return components;
     }
     for (var component : listing.components()) {

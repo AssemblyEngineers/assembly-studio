@@ -93,6 +93,7 @@ public final class LanguageStartup {
   private final StudioPreferences preferences;
   private final WorkspaceEngine engines;
   private final Prompt prompt;
+  private @Nullable Component trustParent;
   private final Executor background;
   private final Executor foreground;
   private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
@@ -182,17 +183,24 @@ public final class LanguageStartup {
       WorkspaceEngine engines,
       Component parent,
       Consumer<String> report) {
-    return new LanguageStartup(
-        site,
-        session,
-        preferences,
-        engines,
-        (path, answer) -> {
-          if (!GraphicsEnvironment.isHeadless()) answer.accept(TrustDialog.ask(parent, path));
-        },
-        BackgroundRead.readers(),
-        SwingUtilities::invokeLater,
-        report);
+    var startup =
+        new LanguageStartup(
+            site,
+            session,
+            preferences,
+            engines,
+            (path, answer) -> {
+              if (!GraphicsEnvironment.isHeadless()) answer.accept(TrustDialog.ask(parent, path));
+            },
+            BackgroundRead.readers(),
+            SwingUtilities::invokeLater,
+            report);
+    startup.trustParent = parent;
+    return startup;
+  }
+
+  boolean isWorld() {
+    return scope.world() != null;
   }
 
   /// Bind the inspected scope before startup. A world must finish its local recovery before a trust
@@ -322,7 +330,10 @@ public final class LanguageStartup {
     // The dialog pumps the EDT. Checkpoint recovery and another Trust action can run inside it.
     trustDecision = TrustDecision.ASKING;
     changed();
-    if (!closed && trustDecision == TrustDecision.ASKING) prompt.ask(site, this::trustAnswered);
+    if (closed || trustDecision != TrustDecision.ASKING) return;
+    if (trustParent != null && isWorld()) {
+      if (!GraphicsEnvironment.isHeadless()) trustAnswered(TrustDialog.ask(trustParent, scope));
+    } else prompt.ask(site, this::trustAnswered);
   }
 
   private void trustAnswered(boolean granted) {
@@ -999,7 +1010,9 @@ public final class LanguageStartup {
               var filename = used.selector() + ".json";
               try {
                 var manifest = site.resolve(scope.store() + "/manifests").resolve(filename);
-                return "Whole site · " + savedDate(Files.getLastModifiedTime(manifest).toInstant());
+                return scope.wholeSnapshotLabel()
+                    + " · "
+                    + savedDate(Files.getLastModifiedTime(manifest).toInstant());
               } catch (NoSuchFileException missingManifest) {
                 var snapshot = site.resolve(scope.store() + "/snapshots").resolve(filename);
                 return savedDate(Files.getLastModifiedTime(snapshot).toInstant());

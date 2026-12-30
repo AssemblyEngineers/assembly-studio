@@ -282,6 +282,13 @@ public final class ElementInspector extends ToolWindow {
     refresh();
   }
 
+  public void useAssemblySettings() {
+    elementEdits.assembly = true;
+    if (siteSettings == null) return;
+    siteSettings.useAssemblySettings();
+    tabs.setTitleAt(tabs.indexOfComponent(siteSettings), siteSettings.title());
+  }
+
   private void mountSiteSettings(Consumer<String> actions) {
     siteSettings =
         new SiteSettingsPage(
@@ -289,7 +296,7 @@ public final class ElementInspector extends ToolWindow {
     siteSettings.holdWhile(() -> edits.waiting(EditSource.SITE_SCOPE), edits::queues);
     var settingsPage = new InspectorPage(PaneContent.fill(siteSettings.content()));
     siteSettings.add(scrollPage(settingsPage), BorderLayout.CENTER);
-    tabs.addTab("Site settings", siteSettings);
+    tabs.addTab(siteSettings.title(), siteSettings);
     body().add(siteSettings.setupProgress(this::cancelSave), BorderLayout.NORTH);
     // The model changes before Swing transfers focus into the newly selected tab.
     tabs.getModel()
@@ -1358,7 +1365,7 @@ public final class ElementInspector extends ToolWindow {
           tabs.setSelectedComponent(page);
           refresh();
         },
-        "Site settings",
+        page.title(),
         edit.done());
   }
 

@@ -196,13 +196,17 @@ public final class ServerStatus {
         facts.engines().searching());
   }
 
+  private String label(State state) {
+    return state == State.UNTRUSTED && actions.worldWorkspace() ? "World not trusted" : state.label;
+  }
+
   public void update(State next) {
     if (state == next) return;
     state = next;
-    anchor.setText(next.label);
+    anchor.setText(label(next));
     anchor.setIcon(Icons.get("engine", StudioTheme.px("icon-sm"), next.token));
     StudioTheme.fg(anchor, next.token);
-    var name = next.label.isEmpty() ? "Engine details" : next.label + ": engine details";
+    var name = label(next).isEmpty() ? "Engine details" : label(next) + ": engine details";
     anchor.setToolTipText(name);
     anchor.getAccessibleContext().setAccessibleName(name);
   }
@@ -271,19 +275,23 @@ public final class ServerStatus {
       case STOPPED -> stopped(exit);
       case NO_ENGINE ->
           statePanel(
-              state.label,
+              label(state),
               icon("warning", state.token),
               prose(
-                  "Choose an Assembly Engine folder or an ae executable to check and draw the site."),
+                  actions.worldWorkspace()
+                      ? "Choose an Assembly Engine folder or an ae executable to check and draw the assembly."
+                      : "Choose an Assembly Engine folder or an ae executable to check and draw the site."),
               foot(
                   Box.createHorizontalGlue(),
                   action("Choose engine…", "language.choose-engine", Buttons.Role.PRIMARY)));
       case UNTRUSTED ->
           statePanel(
-              state.label,
+              label(state),
               icon("warning", state.token),
               prose(
-                  "The engine can run code from this site’s extensions. Start it only if you trust "
+                  (actions.worldWorkspace()
+                          ? "The engine can run code from this world’s extensions. Start it only if you trust "
+                          : "The engine can run code from this site’s extensions. Start it only if you trust ")
                       + siteName
                       + "."),
               foot(
