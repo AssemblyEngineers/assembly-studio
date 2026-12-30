@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineLocator;
+import org.assemblyengine.studio.cli.WorldConversion.Layout;
 import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -32,6 +33,26 @@ public enum WorldOpening {
       case WorldInspection.Interrupted interrupted -> throw new Interrupted(root, interrupted);
       case WorldInspection.Convertible site -> throw new IOException(root + ": " + site.reason());
     };
+  }
+
+  /// Reopening crosses an asynchronous boundary. Even an original site needs a fresh inspection
+  /// here, because the ordinary legacy open path intentionally accepts older Engines.
+  public DemoSite reopen(Layout expected, @Nullable StudioPreferences preferences)
+      throws IOException {
+    var root = expected.root();
+    if (this == WORLDS && root.equals(root.toRealPath())) {
+      var result = new WorldInspect().readRoot(engine(preferences, root), root);
+      if (result instanceof WorldInspection.Convertible site
+          && expected.assembly() == null
+          && site.name().equals(expected.world())) return DemoSite.openLocal(root);
+      if (result instanceof WorldInspection.World world
+          && world.format().world().equals(expected.world())
+          && world.assembly().name().equals(expected.assembly())) return DemoSite.openWorld(world);
+      if (result instanceof WorldInspection.Interrupted interrupted)
+        throw new Interrupted(root, interrupted);
+    }
+    throw new IOException(
+        "The folder changed after inspection. Open it again to review it: " + root);
   }
 
   /// An interruption offers a separate review. Opening itself never runs recovery.

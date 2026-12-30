@@ -403,6 +403,8 @@ class AgentClientTest {
       client.close();
       assertThrows(ExecutionException.class, () -> prompt.get(5, TimeUnit.SECONDS));
       assertEquals(0, client.exit().get(5, TimeUnit.SECONDS).code());
+      client.termination().get(5, TimeUnit.SECONDS);
+      assertFalse(first.get().isAlive());
       assertTrue(second.get().isAlive());
       assertEquals(1, other.initialize().get(5, TimeUnit.SECONDS).protocolVersion());
     } finally {

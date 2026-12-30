@@ -92,6 +92,7 @@ public final class AgentClient implements AutoCloseable {
   private final ArrayDeque<String> stderr = new ArrayDeque<>();
   private long stderrCharacters;
   private final CompletableFuture<Exit> exit = new CompletableFuture<>();
+  private final CompletableFuture<Void> termination;
   private long ids;
   private long generation;
   private @Nullable Session session;
@@ -159,6 +160,7 @@ public final class AgentClient implements AutoCloseable {
           invalidate(new IOException("Agent is stopping"));
           process.getOutputStream().close();
         });
+    termination = children.ended(process);
     var reader = Thread.ofVirtual().name("agent-reader").start(this::read);
     var logs = Thread.ofVirtual().name("agent-stderr").start(this::readStderr);
     Thread.ofVirtual()
@@ -305,6 +307,11 @@ public final class AgentClient implements AutoCloseable {
   /// outlive its connection.
   public synchronized boolean isOpen() {
     return !closed;
+  }
+
+  /// A process report can arrive before a descendant that writes site files has exited.
+  public CompletableFuture<Void> termination() {
+    return termination.copy();
   }
 
   /// Confirms process exit independently of request completion or connection loss.

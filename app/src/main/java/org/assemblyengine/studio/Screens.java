@@ -76,6 +76,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.ConversionSession;
 import org.assemblyengine.studio.workspace.WorkspaceFrame;
 import org.assemblyengine.studio.workspace.WorkspaceView;
+import org.assemblyengine.studio.workspace.WorkspaceWriters;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.plan.PlanBrowser;
@@ -107,6 +108,7 @@ public final class Screens {
   private final MutationRuns mutationRuns;
   private final LocalCommandRuns localCommandRuns = new LocalCommandRuns(ownership);
   private final SessionOperations operations = new SessionOperations();
+  private final WorkspaceWriters writers = new WorkspaceWriters();
   private final Runnable exit;
   private final @Nullable Runnable hardExit;
   private final Set<SiteOpening> opening = new LinkedHashSet<>();
@@ -650,10 +652,12 @@ public final class Screens {
     return switch (selection.mode()) {
       case EXAMPLE -> example.open();
       case DEMO -> DemoSite.open(selection.path());
-      case LOCAL ->
-          selection.created() == null
-              ? worlds.read(selection.path(), preferences)
-              : DemoSite.openWorld(selection.created());
+      case LOCAL -> {
+        if (selection.reopening() != null) yield worlds.reopen(selection.reopening(), preferences);
+        yield selection.created() == null
+            ? worlds.read(selection.path(), preferences)
+            : DemoSite.openWorld(selection.created());
+      }
     };
   }
 
@@ -785,16 +789,6 @@ public final class Screens {
       var opened = Screens.this.readSite(selection);
       if (worlds == WorldOpening.WORLDS && !selection.demo() && ownership.blocked(opened.root()))
         throw new IOException("A command still owns " + opened.root() + ". Wait for it to finish.");
-      var expected = selection.reopening();
-      if (expected != null) {
-        var world = opened.world().orElse(null);
-        if (!expected.root().equals(opened.root())
-            || (world == null
-                ? expected.assembly() != null
-                : !world.format().world().equals(expected.world())
-                    || !world.assembly().name().equals(expected.assembly())))
-          throw new IOException("The folder changed after inspection. Open it again to review it.");
-      }
       var memory =
           preferences == null || opened.isDemo()
               ? null
@@ -949,6 +943,8 @@ public final class Screens {
     var path = site.path();
     frame.getRootPane().putClientProperty(WORKSPACE_SITE, path);
     openSites.put(frame, site);
+    if (worlds == WorldOpening.WORLDS && site.mode() == SiteMode.LOCAL)
+      writers.track(path, frame.writerShutdown());
     frame.addWindowListener(
         new WindowAdapter() {
           @Override
@@ -1080,12 +1076,12 @@ public final class Screens {
             throw new IOException("Choose a folder with an interrupted conversion or undo.");
         }
       }
-      var shutdown = new CompletableFuture<Void>();
-      var session = new ConversionSession(settings, shutdown, layout -> reopening = layout);
+      var shutdown = new CompletableFuture<Boolean>();
+      var session =
+          new ConversionSession(settings, shutdown, writers, layout -> reopening = layout);
       var conversion = new WorldConversion(engine, root, mutationRuns, session);
       SwingUtilities.invokeLater(() -> close(root, shutdown));
-      shutdown.join();
-      closed = true;
+      closed = shutdown.join();
       try (var review = action.prepare(conversion, assembly)) {
         var confirmed =
             CompletableFuture.supplyAsync(
@@ -1099,7 +1095,7 @@ public final class Screens {
       }
     }
 
-    private void close(Path root, CompletableFuture<Void> shutdown) {
+    private void close(Path root, CompletableFuture<Boolean> shutdown) {
       if (operations.pending() || operations.formatLocked() || ownership.blocked(root)) {
         shutdown.completeExceptionally(
             new IOException("Wait for the current operation to finish."));
@@ -1114,13 +1110,13 @@ public final class Screens {
       if (frames.size() > 1) {
         shutdown.completeExceptionally(new IOException("Close the other windows for " + root));
       } else if (frames.isEmpty()) {
-        shutdown.complete(null);
+        shutdown.complete(false);
       } else {
         try {
           frames
               .getFirst()
               .requestClose(
-                  () -> shutdown.complete(null),
+                  () -> shutdown.complete(true),
                   () ->
                       shutdown.completeExceptionally(
                           new IOException("Closing the site was cancelled.")));

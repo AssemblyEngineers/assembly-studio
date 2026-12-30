@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class SiteSuccessionTest {
@@ -75,6 +76,35 @@ class SiteSuccessionTest {
     second.close().end();
     assertFalse(succession.holds(SITE));
     assertEquals(List.of(), succession.enter(SITE, new Peer()));
+  }
+
+  @Test
+  void conversionWaitsOnlyForUnfinishedWritersOfTheSelectedSite() throws Exception {
+    var succession = new SiteSuccession();
+    var selected = new Peer();
+    var unrelated = new Peer();
+    succession.enter(SITE, selected);
+    succession.enter(OTHER, unrelated.close());
+    assertFalse(succession.awaitSite(SITE, Duration.ZERO));
+    var release = new CompletableFuture<Void>();
+    var started = new CompletableFuture<Void>();
+    selected
+        .ended()
+        .thenRun(() -> {
+          started.complete(null);
+          release.join();
+        });
+    var completion = Thread.startVirtualThread(selected::end);
+    try {
+      started.get(5, TimeUnit.SECONDS);
+      assertTrue(succession.holds(SITE));
+      assertTrue(succession.awaitSite(SITE, Duration.ZERO));
+      assertFalse(succession.awaitSite(OTHER, Duration.ZERO));
+    } finally {
+      release.complete(null);
+      completion.join();
+      unrelated.end();
+    }
   }
 
   @Test

@@ -35,6 +35,7 @@ public final class WorkspaceFrame extends JFrame {
   private final WorkspaceView view;
   private final Supplier<CompletableFuture<Void>> pendingPreferences;
   private final Runnable unregister;
+  private final CompletableFuture<Void> writerShutdown = new CompletableFuture<>();
   private boolean detached;
   private boolean quitting;
   private static final Dimension INITIAL_SIZE = new Dimension(1440, 900);
@@ -264,6 +265,11 @@ public final class WorkspaceFrame extends JFrame {
             "layouts", LayoutStore.flushWrites()));
   }
 
+  /// Registered before the window opens so a later review can still wait after windowClosed.
+  public CompletableFuture<Void> writerShutdown() {
+    return writerShutdown.copy();
+  }
+
   @Override
   public void dispose() {
     if (!SwingUtilities.isEventDispatchThread()) {
@@ -275,6 +281,14 @@ public final class WorkspaceFrame extends JFrame {
     try {
       // Captures the last view state before Quit takes its disk barriers.
       view.dispose();
+      view.writerShutdown()
+          .whenComplete((ignored, failure) -> {
+            if (failure == null) writerShutdown.complete(null);
+            else writerShutdown.completeExceptionally(failure);
+          });
+    } catch (RuntimeException | Error failure) {
+      writerShutdown.completeExceptionally(failure);
+      throw failure;
     } finally {
       try {
         if (!quitting) closeWrites(pendingPreferences.get()).keepAliveForWindowClose();

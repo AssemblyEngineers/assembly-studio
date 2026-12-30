@@ -210,6 +210,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private long discoveryGeneration;
   private boolean discovering = true;
   private @Nullable AgentClient client;
+  private CompletableFuture<Void> writers = CompletableFuture.completedFuture(null);
   private Runnable unsubscribe = () -> {};
   private Runnable changed = () -> {};
   private final @Nullable AgentReview proposals;
@@ -956,12 +957,22 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       Thread.ofVirtual()
           .name("agent-settings")
           .start(() -> ignoredFiles.complete(AgentPolicy.ignoredSettings(site)));
-    policy
-        .thenCompose(ready ->
-            connect.start(agent, ready, request -> requestPermission(epoch, ready, request)))
-        .whenComplete((opened, failure) ->
-            SwingUtilities.invokeLater(
-                () -> connectSession(epoch, policy, ignoredFiles, opened, failure)));
+    var launch =
+        policy.thenCompose(ready ->
+            connect.start(agent, ready, request -> requestPermission(epoch, ready, request)));
+    // A window can close during launch, before the EDT has received the client. Keep the
+    // barrier even when a later connection replaces this one or a stop clears the client.
+    var stopped =
+        launch
+            .handle((opened, failure) ->
+                opened == null
+                    ? CompletableFuture.<Void>completedFuture(null)
+                    : opened.termination())
+            .thenCompose(termination -> termination);
+    writers = CompletableFuture.allOf(writers, stopped);
+    launch.whenComplete((opened, failure) ->
+        SwingUtilities.invokeLater(
+            () -> connectSession(epoch, policy, ignoredFiles, opened, failure)));
   }
 
   private void connectSession(
@@ -1926,6 +1937,11 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     public boolean getScrollableTracksViewportHeight() {
       return false;
     }
+  }
+
+  public CompletableFuture<Void> writerShutdown() {
+    requireEdt();
+    return writers.copy();
   }
 
   @Override

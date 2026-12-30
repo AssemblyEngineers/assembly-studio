@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -72,6 +73,28 @@ class HorizontalPathAnnotationsTest {
               new Point(7, 92, 8)));
 
   @TempDir Path root;
+
+  @Test
+  void closingTheWindowRetainsQueuedAnnotationWritesUntilTheyFinish() throws Exception {
+    var fixture = open(false);
+    var release = new CompletableFuture<Void>();
+    try {
+      var saved =
+          edt(() -> {
+            fixture.panel.holdWorkerForTest(release);
+            var write = fixture.panel.addAt(new Annotation.Position(1, 2, 3), "Check the bend.");
+            fixture.panel.close();
+            return write;
+          });
+      assertFalse(fixture.panel.writerShutdown().isDone());
+      release.complete(null);
+      fixture.panel.writerShutdown().get(5, TimeUnit.SECONDS);
+      assertEquals("Check the bend.", saved.get(5, TimeUnit.SECONDS).note());
+    } finally {
+      release.complete(null);
+      SwingUtilities.invokeAndWait(fixture::close);
+    }
+  }
 
   @Test
   void anOrdinaryPointListKeepsItsAuthoredElevation() {

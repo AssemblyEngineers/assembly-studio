@@ -93,6 +93,17 @@ final class SiteSuccession {
     return awaitEnded(closed, time);
   }
 
+  /// A completed future can still be in the map while its cleanup callback is running. Wait for
+  /// this root's unfinished writers, not the cleanup or any other root.
+  boolean awaitSite(Path site, Duration time) {
+    var pending =
+        sites.getOrDefault(site, Set.of()).stream()
+            .filter(member -> !member.ended().isDone())
+            .toList();
+    return awaitEnded(pending, time)
+        && sites.getOrDefault(site, Set.of()).stream().allMatch(member -> member.ended().isDone());
+  }
+
   /// Whether any process of `site` is still counted.
   boolean holds(Path site) {
     return sites.containsKey(site);

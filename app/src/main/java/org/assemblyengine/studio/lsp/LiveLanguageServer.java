@@ -607,9 +607,9 @@ public final class LiveLanguageServer implements LanguageServer {
     return SITES.awaitClosed(time);
   }
 
-  /// An active connection is outside awaitClosed's set. Conversion requires both checks.
-  public static boolean holdsSite(Path canonicalRoot) {
-    return SITES.holds(canonicalRoot);
+  /// Conversion needs every writer of this root to stop, including a connection still in use.
+  public static boolean awaitSite(Path canonicalRoot, Duration time) {
+    return SITES.awaitSite(canonicalRoot, time);
   }
 
   private static Path realPath(Path path) {

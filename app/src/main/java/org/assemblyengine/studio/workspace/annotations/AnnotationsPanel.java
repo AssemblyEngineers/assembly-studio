@@ -25,8 +25,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -121,9 +120,14 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   private final Map<String, JButton> buttons = new LinkedHashMap<>();
   private final JButton noteActions = iconButton("more", "Annotation actions");
   private final Component addGap = Box.createHorizontalStrut(StudioTheme.px("space-4"));
-  private final ScheduledExecutorService worker =
-      Executors.newSingleThreadScheduledExecutor(
-          Thread.ofVirtual().name("studio-annotations").factory());
+  private final CompletableFuture<Void> drained = new CompletableFuture<>();
+  private final ScheduledThreadPoolExecutor worker =
+      new ScheduledThreadPoolExecutor(1, Thread.ofVirtual().name("studio-annotations").factory()) {
+        @Override
+        protected void terminated() {
+          drained.complete(null);
+        }
+      };
   private Function<Ray, Optional<AnnotationCanvas.DesignPick>> designPicker =
       ray -> Optional.empty();
   private Consumer<DialogScaffold> addPrompt = form -> form.showModal(this, "Add annotation");
@@ -1211,6 +1215,11 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
           button.getIcon() == null ? reason : reason == null ? name : name + ". " + reason);
       button.getAccessibleContext().setAccessibleDescription(reason);
     });
+  }
+
+  /// Includes association changes already queued when the window closed.
+  public CompletableFuture<Void> writerShutdown() {
+    return drained.copy();
   }
 
   @Override

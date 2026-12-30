@@ -12,10 +12,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
 import org.assemblyengine.studio.artifacts.WorldInspection.Point;
+import org.assemblyengine.studio.cli.WorldConversion.Layout;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -110,6 +112,32 @@ class WorldOpeningTest {
     assertEquals(
         LayoutStore.forSite(preferences, root, "hall"),
         LayoutStore.forSite(preferences, legacy, "hall"));
+  }
+
+  @Test
+  void reopeningRequiresTheSameLegacyIdentityAfterAHeaderReplacement() throws IOException {
+    var root = Files.createDirectory(temporary.toRealPath().resolve("old"));
+    Files.writeString(root.resolve("site.ae"), "site hall {}");
+    var executable =
+        Files.writeString(
+            temporary.resolve("ae"),
+            """
+            #!/bin/sh
+            set -eu
+            [ "$*" = 'world inspect --json' ]
+            name=$(cut -d ' ' -f2 site.ae)
+            printf '{"assemblies":[],"engine":{"features":[],"read":[2],"write":[2]},"features":[],"kind":"convertible","operation":null,"path":"site.ae","reason":"Convert first.","settlement":null,"world":"%s"}\n' "$name"
+            """);
+    assertTrue(executable.toFile().setExecutable(true));
+    var preferences = new StudioPreferences(temporary.resolve("preferences"));
+    preferences.setEnginePath(executable);
+    var layout = new Layout(root, "hall", null);
+    assertEquals(root, WorldOpening.WORLDS.reopen(layout, preferences).root());
+    Files.writeString(root.resolve("replacement"), "site other {}");
+    Files.move(
+        root.resolve("replacement"), root.resolve("site.ae"), StandardCopyOption.REPLACE_EXISTING);
+    assertThrows(IOException.class, () -> WorldOpening.WORLDS.reopen(layout, preferences));
+    assertEquals("site other {}", Files.readString(root.resolve("site.ae")));
   }
 
   @Test

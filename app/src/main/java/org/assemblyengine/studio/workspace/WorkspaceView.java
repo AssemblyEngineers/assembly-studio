@@ -4555,6 +4555,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return inspectorPin != null && inspectorPin.pinChosen();
   }
 
+  CompletableFuture<Void> writerShutdown() {
+    return CompletableFuture.allOf(annotations.writerShutdown(), agent.writerShutdown());
+  }
+
   public void dispose() {
     if (disposed) return;
     disposed = true;
