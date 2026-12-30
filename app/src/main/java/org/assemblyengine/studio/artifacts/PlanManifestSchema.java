@@ -178,6 +178,8 @@ final class PlanManifestSchema {
             "views.json")
         .contains(path)) return true;
     if (path.startsWith("cells/c.") && path.endsWith(".json")) {
+      // The two dots in the prefix and suffix can be the same dot in cells/c.json.
+      if (path.length() < "cells/c.0.0.json".length()) return false;
       String coordinates = path.substring(8, path.length() - 5);
       int dot = coordinates.indexOf('.');
       return dot >= 0

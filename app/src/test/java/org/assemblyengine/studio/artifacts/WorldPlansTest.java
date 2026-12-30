@@ -359,6 +359,49 @@ class WorldPlansTest {
   }
 
   @Test
+  void rejectsACellFilenameWithNoCoordinatesAcrossMetadataReaders() throws IOException {
+    String id = plan(false, "bay.floor", "minecraft:overworld");
+    var world = world(Map.of(), 0);
+    Path manifest = current.resolve(id).resolve("manifest.json");
+    Files.writeString(
+        manifest, Files.readString(manifest).replace("cells/c.0.0.json", "cells/c.json"));
+    assertThrows(IOException.class, () -> PlanDesignInputs.read(world, id));
+    assertNull(PlanInspection.releases(world, id));
+    assertNull(PlanDesignInputs.newestPlan(world));
+    assertEquals(PlanInspection.Status.MALFORMED, PlanInspection.inspect(world, id).status());
+  }
+
+  @Test
+  void readsOnlyTheNewestManifestAndRechecksTheDeclaration() throws IOException {
+    String id = plan(false, "bay.floor", "minecraft:overworld");
+    var world = world(Map.of(), 0);
+    for (int i = 0; i < 100; i++) {
+      Path candidate = Files.createDirectory(current.resolve("p-%016x".formatted(i)));
+      Path file = Files.writeString(candidate.resolve("manifest.json"), "{}");
+      Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(1000L));
+    }
+    var reads = new AtomicInteger();
+    String newest =
+        PlanDesignInputs.newestPlan(
+            world,
+            (scope, selected) -> {
+              reads.incrementAndGet();
+              assertEquals(id, selected);
+              return WorldPlan.metadata(scope, selected);
+            });
+    assertEquals(id, newest);
+    assertEquals(1, reads.get());
+    assertNull(
+        PlanDesignInputs.newestPlan(
+            world,
+            (scope, selected) -> {
+              var metadata = WorldPlan.metadata(scope, selected);
+              Files.createFile(root.resolve(".ae-conversion"));
+              return metadata;
+            }));
+  }
+
+  @Test
   void readsScopedPlanMetadataWithoutRewritingHistoricalPaths() throws IOException {
     String old = plan(true, "floor", "minecraft:overworld");
     Path oldFile = history.resolve(old).resolve("manifest.json");

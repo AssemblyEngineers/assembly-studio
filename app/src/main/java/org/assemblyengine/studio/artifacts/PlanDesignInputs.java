@@ -34,23 +34,41 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
 
   /// A historical plan is evidence for replay, never a candidate for the current design.
   public static @Nullable String newestPlan(WorldFormat world) {
+    return newestPlan(world, WorldPlan::metadata);
+  }
+
+  @FunctionalInterface
+  interface ManifestReader {
+    WorldPlan.Metadata read(WorldFormat world, String id) throws IOException;
+  }
+
+  static @Nullable String newestPlan(WorldFormat world, ManifestReader reader) {
     var discovery = PlanInspection.discover(world);
     if (discovery.status() != PlanInspection.DiscoveryStatus.AVAILABLE) return null;
     String newest = null;
     Instant latest = Instant.MIN;
     var legacy = world.legacy();
+    Path plans = ArtifactScope.world(world).plans();
     try {
       for (String id : discovery.planIds()) {
         if (legacy != null && legacy.plans().containsKey(id)) continue;
-        var plan = WorldPlan.resolve(world, id);
-        if (plan == null) continue;
-        Instant modified =
-            Files.getLastModifiedTime(plan.manifest(), LinkOption.NOFOLLOW_LINKS).toInstant();
+        // Discovery checked both namespaces. Only the selected plan needs a manifest read.
+        Path file = plans.resolve(id).resolve("manifest.json");
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) continue;
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
+        Instant modified = Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toInstant();
         // Discovery lists IDs in ascending order, so the first wins a tie.
         if (modified.isAfter(latest)) {
           latest = modified;
           newest = id;
         }
+      }
+      if (newest != null) {
+        var selected = reader.read(world, newest).plan();
+        if (selected.historical()
+            || !latest.equals(
+                Files.getLastModifiedTime(selected.manifest(), LinkOption.NOFOLLOW_LINKS)
+                    .toInstant())) return null;
       }
       world.checkCurrent();
       return newest;
