@@ -54,7 +54,11 @@ final class CheckpointReview {
   private static final String NO_SAVED_CHANGE_CELLS =
       "No cells were saved with these changes. Review the file changes.";
 
-  record Opened(@Nullable Proposal proposal, @Nullable String reason, DemoSite.Listing files) {}
+  record Opened(
+      @Nullable Proposal proposal,
+      @Nullable String reason,
+      DemoSite.Listing files,
+      @Nullable RestoreConflict conflict) {}
 
   record FinishedTurn(
       @Nullable Review review,
@@ -134,16 +138,30 @@ final class CheckpointReview {
     Proposal proposal;
     try {
       proposal = Proposal.open(checkpoints, site.root());
+    } catch (RestoreConflict conflict) {
+      return stopped(conflict);
     } catch (IOException | RuntimeException failure) {
       return new Opened(
-          null, "Checkpoints are unavailable: " + failure.getMessage(), DemoSite.Listing.none());
+          null,
+          "Checkpoints are unavailable: " + failure.getMessage(),
+          DemoSite.Listing.none(),
+          null);
     }
+    return opened(proposal);
+  }
+
+  /// A partial world restore can refuse the open itself. Keep its exact versions for confirmation.
+  static Opened stopped(RestoreConflict conflict) {
+    return new Opened(null, conflict.getMessage(), DemoSite.Listing.none(), conflict);
+  }
+
+  Opened opened(Proposal proposal) {
     var listing =
         proposal.recovered().isPresent()
                 || proposal.interruptedRestore().flatMap(RestoreConflict::applied).isPresent()
             ? listFilesAfterRestore()
             : DemoSite.Listing.none();
-    return new Opened(proposal, null, listing);
+    return new Opened(proposal, null, listing, null);
   }
 
   void openCells() {
@@ -413,7 +431,7 @@ final class CheckpointReview {
     }
   }
 
-  private DemoSite.Listing listFilesAfterRestore() {
+  DemoSite.Listing listFilesAfterRestore() {
     try {
       return site.discoverDesignFiles();
     } catch (RuntimeException unreadable) {

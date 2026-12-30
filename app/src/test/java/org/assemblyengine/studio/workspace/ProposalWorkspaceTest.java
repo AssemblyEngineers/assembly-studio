@@ -22,9 +22,11 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.management.LockInfo;
 import java.lang.management.ManagementFactory;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -3502,6 +3504,41 @@ class ProposalWorkspaceTest {
     SwingUtilities.invokeAndWait(editor.textCommands()::undo);
     assertEquals(original, ui(editor::currentText));
     assertEquals(file.equals("plots/west.ae"), ui(editor::currentDirty));
+  }
+
+  @Test
+  void aBusyRestoreAllowsReadingAndRetriesBeforeEnablingWrites() throws Exception {
+    interruptRestore();
+    var lockFile = site.resolve(".ae/solver-store-accept.lock");
+    try (var channel = FileChannel.open(lockFile, StandardOpenOption.WRITE);
+        var lock = channel.lock()) {
+      assertTrue(lock.isValid());
+      openWindow();
+      var waiting = ui(() -> view.proposals().restoreReason());
+      assertNotNull(waiting);
+      assertTrue(waiting.contains("restore is waiting"), waiting);
+      assertTrue(statusText().contains("restore is waiting"), statusText());
+      assertNull(reason("file.refresh-site"));
+      assertNull(reason("checkpoint.recover"));
+      for (var action :
+          List.of(
+              "file.save",
+              "edit.paste",
+              "inspector.addSetting",
+              "solve.out-of-date",
+              "solve.last-element",
+              "proposal.accept",
+              "checkpoint.save")) {
+        assertEquals(waiting, reason(action), action);
+        run(action);
+      }
+      assertTrue(Files.exists(site.resolve("plots/west.ae")));
+      assertEquals(waiting, ui(() -> view.proposals().restoreReason()));
+    }
+    until(() -> ui(() -> view.proposals().restoreReason() == null));
+    assertFalse(Files.exists(site.resolve("plots/west.ae")));
+    assertEquals(GATE, read("gate.ae"));
+    assertNull(reason("checkpoint.save"));
   }
 
   @Test

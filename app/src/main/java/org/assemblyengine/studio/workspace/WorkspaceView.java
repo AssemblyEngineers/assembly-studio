@@ -127,6 +127,7 @@ import org.assemblyengine.studio.workspace.command.PlanConfirmations;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.command.PlanProvenance;
+import org.assemblyengine.studio.workspace.command.RestoreCommands;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 import org.assemblyengine.studio.workspace.command.SiteFileMonitor;
 import org.assemblyengine.studio.workspace.command.SiteServerChoice;
@@ -795,6 +796,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             solveOwners,
             () -> extensions.solving(),
             this::solveEngine,
+            proposals::restoreReason,
             this::agentWriting);
     solvePreview =
         new SolvePreview(
@@ -1795,7 +1797,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this::run,
             recording == null || recording.hasSiteSettings());
     pane.trustState(() -> startup == null || startup.trusted());
-    pane.onNamedEdit(editor::applyPrintedEdit);
+    pane.onNamedEdit((edit, title, done) -> {
+      var waiting = proposals.restoreReason();
+      if (waiting != null) done.accept(new WorkspaceEditApplier.Refused(waiting));
+      else editor.applyPrintedEdit(edit, title, done);
+    });
     pane.onPreviewSaving(view3d::editSaveProgress);
     var settingsFile = Path.of("settings.ae");
     pane.onRecoveryNavigation(
@@ -2324,7 +2330,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   @Override
   public boolean isTextEditLocked(Component focused) {
     var selected = editor.selectedEditor();
-    return selected != null && selected.area() == focused && editor.isBusy();
+    return selected != null
+        && selected.area() == focused
+        && (editor.isBusy() || proposals.restoreReason() != null);
   }
 
   @Override
@@ -2488,6 +2496,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// is taken before the Agent pane reports a running turn, until its files reach Review.
   private boolean agentWriting() {
     return proposals.agentOwnsDisk() || agent != null && agent.turnRunning();
+  }
+
+  private boolean solveBlocked() {
+    return proposals != null && (proposals.restoreReason() != null || agentWriting());
   }
 
   /// The file and 1-based line of the editor's caret, such as `plots/yard.ae:2`.
@@ -2959,7 +2971,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private ElementSolveWorkflow createElementSolves() {
     return new ElementSolveWorkflow(
-        lsp, pendingSolves, selection, siteActions, () -> extensions.solving(), this::agentWriting);
+        lsp, pendingSolves, selection, siteActions, () -> extensions.solving(), this::solveBlocked);
   }
 
   // A test reads what was copied here, where a headless run has no clipboard.
@@ -3680,6 +3692,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void applyDesignEdit(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done) {
+    var waiting = proposals.restoreReason();
+    if (waiting != null) {
+      done.accept(new WorkspaceEditApplier.Refused(waiting));
+      return;
+    }
     // An extension tool names its own result (Add terrace); an edit with no tool behind it keeps
     // the plain "Edit design".
     if (tools != null && tools.namesHistory())
@@ -3856,6 +3873,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void dispatch(String id, Supplier<@Nullable String> command) {
     if (disposed) return;
+    var waiting = restoreRefusal(id);
+    if (waiting != null) {
+      status.message(waiting);
+      return;
+    }
     findingFixes.commandStarted();
     if (siteActions.has(id)) {
       var reason = siteActions.unavailableReason(id);
@@ -4268,6 +4290,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// review holds the design until its changes are decided. `action` names what waits, such as
   /// "creating a plan".
   private @Nullable String authoringRefusal(String action) {
+    if (proposals.restoreReason() != null) return proposals.restoreReason();
     if (agent != null && agent.turnRunning()) return "Wait for the agent turn to finish.";
     if (proposals.isOpen()) return "Finish the open review before " + action + ".";
     return null;
@@ -4318,11 +4341,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   @Override
   public @Nullable String unavailableReason(String id) {
     if (disposed) return "This site is closed.";
+    var waiting = restoreRefusal(id);
+    if (waiting != null) return waiting;
     if (siteActions.has(id)) return siteActions.unavailableReason(id);
     var refusal = commands.unavailableReason(id);
     return refusal == null && id.equals("server.check")
         ? forms.worldChanges().checkRefusal(selectedReceiptId())
         : refusal;
+  }
+
+  private @Nullable String restoreRefusal(String id) {
+    // The Run pane asks about actions before the review controller is constructed.
+    if (proposals == null) return null;
+    var waiting = proposals.restoreReason();
+    if (waiting == null) return null;
+    return siteActions.has(id) || RestoreCommands.blocked(id) ? waiting : null;
   }
 
   public FormatSession formatSession() {

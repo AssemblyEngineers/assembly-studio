@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.KeyStroke;
@@ -68,6 +69,27 @@ class CheckpointDialogsTest {
   void installTheme() throws Exception {
     onEdt(() -> {
       StudioTheme.install(Theme.DARK);
+      return null;
+    });
+  }
+
+  @Test
+  void restoreChoiceListsEveryPathAndRequiresAnExplicitDecision() throws Exception {
+    var files = List.of("bindings/front.json", "front/data/solved/arch.shape");
+    var choices = new ArrayList<Boolean>();
+    Supplier<DialogScaffold> prompt = () -> CheckpointDialogs.conflictDialog(files, choices::add);
+    onEdt(() -> {
+      var dialog = prompt.get();
+      var rows = (JList<?>) ExtensionUiFixture.named(dialog, "restoreConflictFiles");
+      assertEquals(2, rows.getModel().getSize());
+      assertEquals(files.getFirst(), rows.getModel().getElementAt(0));
+      assertEquals(files.getLast(), rows.getModel().getElementAt(1));
+      assertSafeDismissal(prompt);
+      assertTrue(choices.isEmpty());
+      dialog.primaryButton().doClick(0);
+      var replace = (JButton) ExtensionUiFixture.named(prompt.get(), "restoreWithoutCopy");
+      replace.doClick(0);
+      assertEquals(List.of(true, false), choices);
       return null;
     });
   }

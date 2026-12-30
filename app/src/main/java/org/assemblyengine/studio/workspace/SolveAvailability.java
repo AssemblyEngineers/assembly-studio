@@ -28,6 +28,7 @@ final class SolveAvailability {
   private final Supplier<ExtensionWorkspace> extensions;
   private final Supplier<ExtensionWorkspace.SolveEngine> engine;
   private final BooleanSupplier agentWriting;
+  private final Supplier<@Nullable String> restoreReason;
 
   /// @param owners the solvers found for a selected element that has no solve of its own
   /// @param extensions the site's extensions, or null for a site that loads none or before they
@@ -41,6 +42,7 @@ final class SolveAvailability {
       SolveOwnerLookup owners,
       Supplier<ExtensionWorkspace> extensions,
       Supplier<ExtensionWorkspace.SolveEngine> engine,
+      Supplier<@Nullable String> restoreReason,
       BooleanSupplier agentWriting) {
     this.language = language;
     this.solves = solves;
@@ -49,6 +51,7 @@ final class SolveAvailability {
     this.extensions = extensions;
     this.engine = engine;
     this.agentWriting = agentWriting;
+    this.restoreReason = restoreReason;
   }
 
   /// Why the solve the toolbar shows can't run, or null.
@@ -57,6 +60,8 @@ final class SolveAvailability {
   /// @param recall the last solve, offered while nothing is selected, or null
   @Nullable String blockedReason(
       ElementSolveWorkflow.@Nullable Report report, ElementSolveWorkflow.@Nullable Recall recall) {
+    var waiting = restoreReason.get();
+    if (waiting != null) return waiting;
     if (recall != null) return recall.unavailableReason();
     if (report == null) return idleReason();
     var solve = report.standing();
@@ -87,6 +92,8 @@ final class SolveAvailability {
 
   /// Why no solve may start now, whatever is selected, or null.
   @Nullable String startRefusal() {
+    var waiting = restoreReason.get();
+    if (waiting != null) return waiting;
     return agentWriting.getAsBoolean() ? AGENT_WRITING : null;
   }
 

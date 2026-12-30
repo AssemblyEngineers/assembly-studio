@@ -256,6 +256,13 @@ final class CheckpointRestore {
         });
   }
 
+  /// Another opener may have finished the journal. Its file list and tab baselines are new here.
+  void refreshAfterRestore() {
+    published.accept(checkpoints.listFilesAfterRestore());
+    editor.refreshOpenFilesFromDisk();
+    status.message("The restore is complete. Studio is refreshing the site’s files.");
+  }
+
   private void recovered(
       Proposal opened, CheckpointStore.AppliedRestore restore, DemoSite.Listing files) {
     var done = restore.plan();

@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import java.util.stream.Stream;
 import javax.swing.DefaultListModel;
@@ -17,8 +18,10 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Saved;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
+import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.DialogScaffold.Risk;
@@ -66,6 +69,40 @@ final class CheckpointDialogs {
     undo(rejection, unsaved, () -> confirmed[0] = true)
         .showModal(SwingUtilities.getWindowAncestor(parent), undoTitle(rejection));
     return confirmed[0];
+  }
+
+  void resolve(RestoreConflict conflict, Consumer<Boolean> confirm) {
+    if (GraphicsEnvironment.isHeadless()) return;
+    conflictDialog(conflict.paths(), confirm)
+        .showModal(SwingUtilities.getWindowAncestor(parent), "Finish the restore?");
+  }
+
+  static DialogScaffold conflictDialog(List<String> paths, Consumer<Boolean> confirm) {
+    var dialog =
+        new DialogScaffold(Width.WIDE, Risk.LOCAL_DESTRUCTIVE)
+            .heading("Files changed during the restore")
+            .intro(
+                "Studio will put the earlier versions back for all these files. Keep a copy"
+                    + " of the changed files in a saved checkpoint, or replace them without a copy.")
+            .closeLabel("Cancel")
+            .cancelByDefault();
+    var files = new JList<>(paths.toArray(String[]::new));
+    files.setName("restoreConflictFiles");
+    files.getAccessibleContext().setAccessibleName("Files changed during the restore");
+    dialog.fill(new JScrollPane(files), 6);
+    var keep = dialog.primary("Keep a copy and restore");
+    var replace = Buttons.secondary("Put back without a copy");
+    replace.setName("restoreWithoutCopy");
+    dialog.secondary(replace);
+    keep.addActionListener(e -> {
+      dialog.dismiss();
+      confirm.accept(true);
+    });
+    replace.addActionListener(e -> {
+      dialog.dismiss();
+      confirm.accept(false);
+    });
+    return dialog;
   }
 
   static DialogScaffold savedCopies(List<Saved> saved, LongConsumer choose) {

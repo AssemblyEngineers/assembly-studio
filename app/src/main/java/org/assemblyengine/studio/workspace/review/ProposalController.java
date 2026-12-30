@@ -263,6 +263,8 @@ public final class ProposalController
   private final ReviewComparison comparison;
   private final DisplayedReview displayed;
   private final CheckpointRestore restores;
+  private final CheckpointDialogs dialogs;
+  private @Nullable PendingRestore pendingRestore;
 
   public ProposalController(
       DemoSite site,
@@ -338,7 +340,7 @@ public final class ProposalController
     this.jobs = jobResults();
     this.staleRun = staleSolveRun();
     this.acceptPress = acceptPress();
-    var dialogs = new CheckpointDialogs(pane);
+    dialogs = new CheckpointDialogs(pane);
     undoConfirmation = dialogs::confirmUndo;
     this.restores = restores(dialogs);
     connectComparison();
@@ -565,32 +567,48 @@ public final class ProposalController
       return;
     }
     var root = preferences.checkpointsDirectory();
+    pendingRestore =
+        new PendingRestore(steps, checkpoints, dialogs, status, editor, this::opened, root);
     steps.siteStep(
         () -> checkpoints.open(root),
         pane::refreshActions,
         (opened, problem) -> {
           if (open.closed()) return;
-          if (problem == null) opened(opened.proposal(), opened.reason(), opened.files());
+          if (problem == null) opened(opened);
           else
             opened(
-                null,
-                "Checkpoints are unavailable: " + problem.getMessage(),
-                DemoSite.Listing.none());
+                new CheckpointReview.Opened(
+                    null,
+                    "Checkpoints are unavailable: " + problem.getMessage(),
+                    DemoSite.Listing.none(),
+                    null));
           whenOpened.run();
         });
   }
 
-  private void opened(@Nullable Proposal result, @Nullable String reason, DemoSite.Listing files) {
+  private void opened(CheckpointReview.Opened opened) {
+    var pending = Objects.requireNonNull(pendingRestore);
+    boolean resumed = pending.pending();
+    var result = opened.proposal();
     open.opened(result);
+    loaded = true;
+    if (pending.pause(opened)) {
+      showIdleReview();
+      open.changed();
+      return;
+    }
     if (isOpen()) checkpoints.openCells();
     updateCheckpointStores();
-    failure = reason;
-    loaded = true;
+    failure = opened.reason();
     if (result != null && result.reopened()) history.adoptReopened(result);
     if (result != null && result.closedStaleReview())
       status.message(
           "This site’s files changed outside Studio; earlier reviews for it were closed.");
-    if (result != null) restores.reportStartup(result, files);
+    if (result != null) {
+      restores.reportStartup(result, opened.files());
+      if (resumed && result.recovered().isEmpty() && result.interruptedRestore().isEmpty())
+        restores.refreshAfterRestore();
+    }
     if (isOpen() && pane.isShowing()) refreshSoon();
     else showIdleReview();
     open.changed();
@@ -599,6 +617,11 @@ public final class ProposalController
   /// Whether a proposal is open.
   public boolean isOpen() {
     return open.isOpen();
+  }
+
+  /// The site remains readable while the lock is busy or a restore needs a decision.
+  public @Nullable String restoreReason() {
+    return pendingRestore == null ? null : pendingRestore.reason();
   }
 
   /// Whether a step is running or a solve acceptance is waiting for a file operation.
@@ -648,6 +671,7 @@ public final class ProposalController
   public @Nullable String unavailableReason(String id) {
     if (id.startsWith("review.")) return reviewCommandReason(id);
     if (id.equals(RECOVER)) {
+      if (restoreReason() != null) return steps.waitReason();
       var general = generalReason(id);
       if (general != null) return general;
       return isOpen() ? "Decide the open review before recovering a checkpoint." : null;
@@ -799,6 +823,7 @@ public final class ProposalController
 
   /// Whether the controller can take any proposal command at all, apart from the demo.
   private @Nullable String setupReason() {
+    if (restoreReason() != null) return restoreReason();
     if (preferences == null) return "Studio has no folder for checkpoints here.";
     if (failure != null) return failure;
     if (!loaded) return "Studio is still checking for an open proposal.";
@@ -914,6 +939,8 @@ public final class ProposalController
   }
 
   public String actionCaption(String id) {
+    if (id.equals(RECOVER) && pendingRestore != null && pendingRestore.pending())
+      return pendingRestore.caption();
     if (!id.equals(REVIEW_FILES)) return pane.actionCaption(id);
     // Hiding Review unmounts the comparison but leaves its paused source available to resume.
     return !open.closed() && isOpen() && comparison.resumable() ? RESUME_COMPARISON : "";
@@ -940,6 +967,7 @@ public final class ProposalController
 
   /// Why a new prompt cannot reserve a checkpoint now. Called on the event thread after saving.
   @Nullable String agentTurnUnavailableReason() {
+    if (restoreReason() != null) return restoreReason();
     if (open.closed()) return "The workspace is closed.";
     if (site.isDemo()) return "Agent turns require a local site.";
     if (preferences == null) return "Studio has no folder for checkpoints here.";
@@ -1171,7 +1199,7 @@ public final class ProposalController
       return;
     }
     if (id.equals(RECOVER)) {
-      restores.recover(this::recoveryRestored);
+      requestRecovery();
       return;
     }
     // Opening a kit decides nothing, whichever review it is from.
@@ -1186,6 +1214,11 @@ public final class ProposalController
     if (solves.batch() != null) runSetCommand(id);
     else if (solves.single() != null) runStoreCommand(id);
     else runProposalCommand(id);
+  }
+
+  private void requestRecovery() {
+    if (pendingRestore != null && pendingRestore.pending()) pendingRestore.request();
+    else restores.recover(this::recoveryRestored);
   }
 
   private void runSetCommand(String id) {
@@ -1465,6 +1498,7 @@ public final class ProposalController
   /// Why Solve everything out of date cannot run now, or null when it can.
   @Override
   public @Nullable String solveOutOfDateReason(boolean engineReady) {
+    if (restoreReason() != null) return restoreReason();
     if (site.isDemo()) return "Solving requires a local site. The demo changes no files.";
     if (!results.canRun(engineReady)) return "The engine is not ready.";
     var setup = setupReason();
@@ -2599,6 +2633,7 @@ public final class ProposalController
   public void close() {
     if (open.closed()) return;
     open.close();
+    if (pendingRestore != null) pendingRestore.close();
     displayed.retireChoices();
     reviewReturn.close();
     editor.reviewDiff(null);

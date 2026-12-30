@@ -72,6 +72,7 @@ class SolveCommandsTest {
               null,
               () -> null,
               () -> ExtensionWorkspace.SolveEngine.READY,
+              () -> null,
               () -> false);
       commands =
           new SolveCommands(
