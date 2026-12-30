@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
+import org.jspecify.annotations.Nullable;
 
 /// Which checkpoint folders stay on disk. A folder survives only while the store's state or restore
 /// record names it, or editor history holds a lease on it; [#sweep] removes every other one.
@@ -24,6 +25,8 @@ final class CheckpointRetention {
 
   private final Path checkpoints;
   private final Map<Long, Integer> pins = new HashMap<>();
+  // Only a published draft taken directly from a leased checkpoint can return to it.
+  private final Map<Long, Checkpoint> draftBases = new HashMap<>();
 
   CheckpointRetention(Path checkpoints) {
     this.checkpoints = checkpoints;
@@ -35,10 +38,19 @@ final class CheckpointRetention {
     pins.merge(replay.after().id(), 1, Integer::sum);
   }
 
+  void rememberDraft(Checkpoint draft, Checkpoint base) {
+    if (pins.containsKey(base.id()) && draft.sameFiles(base)) draftBases.put(draft.id(), base);
+  }
+
+  @Nullable Checkpoint draftBase(Checkpoint draft) {
+    return draftBases.get(draft.id());
+  }
+
   /// Returns one lease on each side of `replay`. Releasing a side with no lease does nothing.
   void release(Replay replay) {
     for (long id : new long[] {replay.before().id(), replay.after().id()}) {
       pins.computeIfPresent(id, (_, count) -> count == 1 ? null : count - 1);
+      if (!pins.containsKey(id)) draftBases.values().removeIf(base -> base.id() == id);
     }
   }
 
@@ -51,7 +63,10 @@ final class CheckpointRetention {
       for (var child : children.toList()) {
         var name = child.getFileName().toString();
         long id = parseCheckpointId(name);
-        if (!pins.containsKey(id) && !named.names(name, id)) StoreFiles.deleteTree(child);
+        if (!pins.containsKey(id) && !named.names(name, id)) {
+          draftBases.remove(id);
+          StoreFiles.deleteTree(child);
+        }
       }
     } catch (IOException unreadable) {
       // What is left is wasted space and nothing else; the next sweep tries again.

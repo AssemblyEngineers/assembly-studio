@@ -321,7 +321,20 @@ public final class CheckpointStore {
       restoreRecord.delete();
       interruptedRestore = null;
     }
-    commit(current, null);
+    commit(priorDraftBase(current), null);
+  }
+
+  /// Undoing a published draft returns to its own checkpoint so Review still has its preview. Once
+  /// the builder lets it go, return to the identical, retained side of the earlier decision.
+  private Checkpoint priorDraftBase(Checkpoint current) {
+    var base = retention.draftBase(current);
+    if (base == null || !current.sameFiles(base)) return current;
+    try {
+      return base.equals(read(base.id())) ? base : current;
+    } catch (IOException missing) {
+      // A missing older checkpoint must not prevent closing the current review.
+      return current;
+    }
   }
 
   /// Records what closing over the checkpoint numbered `next` means, before anything names it.
@@ -560,7 +573,10 @@ public final class CheckpointStore {
   public synchronized void keepTentative() throws IOException {
     if (!state.tentative()) return;
     requireNoUnfinishedRestore();
-    commit(Objects.requireNonNull(state.current()), state.previous());
+    var draft = Objects.requireNonNull(state.current());
+    var base = state.previous() == null ? state.retainedCurrent() : null;
+    commit(draft, state.previous());
+    if (base != null) retention.rememberDraft(draft, base);
   }
 
   /// Drops the tentative checkpoint and restores only the store's preceding history. The state

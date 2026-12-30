@@ -1126,6 +1126,60 @@ class WorldOfferTest implements SolverAcceptance.Host {
     assertEquals("unrelated", Files.readString(site.resolve("bay/front.ae")));
   }
 
+  private void followUp(Path design) throws IOException {
+    var draft =
+        proposal.startNamed(Optional.empty(), new Proposal.NamedSource("Update", "Example"));
+    Files.writeString(design, "follow-up");
+    proposal.publishDraft(draft.id());
+    var edit = proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.empty());
+    proposal.replayAcceptanceForHistory(edit, false, null, null);
+    assertTrue(proposal.reopened());
+    assertEquals("sample", Files.readString(design));
+    proposal.reject();
+    assertFalse(proposal.isOpen());
+    proposal.releaseAcceptance(edit);
+  }
+
+  @Test
+  void rejectingTheUndoneFollowUpLeavesTheSurveyAvailableForItsOwnUndo() throws IOException {
+    survey("bay/new.ae");
+    var design = site.resolve("bay/new.ae");
+    var data = site.resolve("bay/data/sample.aekit");
+    var change = new LinkedHashMap<>(Json.object(changes.getFirst()));
+    change.put("newUri", data.toUri().toString());
+    changes.set(0, change);
+    acceptance.accept(surveyRequest(), this);
+    var survey = proposal.keepAcceptedSolve();
+    followUp(design);
+    assertTrue(Files.exists(data));
+    var other = Files.writeString(site.resolve("bay/front.ae"), "outside edit");
+    Files.writeString(design, "changed");
+    assertThrows(
+        IOException.class, () -> proposal.replayAcceptanceForHistory(survey, false, null, null));
+    assertTrue(Files.exists(data));
+    assertEquals("changed", Files.readString(design));
+    Files.writeString(design, "sample");
+    proposal.replayAcceptanceForHistory(survey, false, null, null);
+    assertFalse(Files.exists(data));
+    assertFalse(Files.exists(design));
+    assertEquals("outside edit", Files.readString(other));
+  }
+
+  @Test
+  void anUnrelatedChangeBeforeTheFollowUpStillBlocksTheEarlierUndo() throws IOException {
+    survey("bay/new.ae");
+    acceptance.accept(surveyRequest(), this);
+    var survey = proposal.keepAcceptedSolve();
+    var design = site.resolve("bay/new.ae");
+    var other = Files.writeString(site.resolve("bay/front.ae"), "outside edit");
+    followUp(design);
+    assertThrows(
+        IOException.class, () -> proposal.replayAcceptanceForHistory(survey, false, null, null));
+    assertEquals("outside edit", Files.readString(other));
+    assertEquals("sample", Files.readString(design));
+    assertTrue(Files.exists(site.resolve("bay/data/sample.bin")));
+  }
+
   @Test
   void interruptedPublicationRecoversAFullSurveyWithTwoDesigns() throws IOException {
     survey("bay/new.ae");

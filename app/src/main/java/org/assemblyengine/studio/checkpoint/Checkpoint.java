@@ -72,6 +72,18 @@ public record Checkpoint(
     digests = Map.copyOf(digests);
   }
 
+  /// A fresh draft can capture a new design preview without changing the files it covers.
+  boolean sameFiles(Checkpoint other) {
+    return designFiles.equals(other.designFiles)
+        && dataFiles.equals(other.dataFiles)
+        && knownData.equals(other.knownData)
+        && storePaths.equals(other.storePaths)
+        && storeFiles.equals(other.storeFiles)
+        && solveDirectories.equals(other.solveDirectories)
+        && everyKit == other.everyKit
+        && digests.equals(other.digests);
+  }
+
   /// Whether this checkpoint holds a copy of the file at `path`.
   public boolean contains(String path) {
     return digests.containsKey(path);
