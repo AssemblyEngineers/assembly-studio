@@ -587,9 +587,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       runs = createRuns(prompts.followUpRead());
       engineIssues = connectEngineStatus();
       banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
-      // The editor takes null for no banner, and isn't checked yet to say so.
-      Function<Path, @Nullable JComponent> bannerFor = banners::bannerFor;
-      editor = new EditorPanel(site, status::message, bannerFor, operations);
+      editor = createEditor();
       documents = createDocumentActions(prompts, deliveries.reloadAfterSave());
       closing = createClosing();
       nextStep = createNextStep();
@@ -1270,6 +1268,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     bindRuns();
     bindServerCommands();
     commands.verifyCoverage();
+  }
+
+  private EditorPanel createEditor() {
+    // The editor takes null for no banner, and isn't checked yet to say so.
+    Function<Path, @Nullable JComponent> bannerFor = banners::bannerFor;
+    return new EditorPanel(site, status::message, bannerFor, operations);
   }
 
   private DocumentActions createDocumentActions(
