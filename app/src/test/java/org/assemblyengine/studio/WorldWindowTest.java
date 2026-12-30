@@ -17,6 +17,8 @@ import java.awt.Window;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +38,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shell.NewWorldDialog;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.workspace.WorkspaceView;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -175,7 +178,15 @@ final class WorldWindowTest {
     assertEquals(header, Files.readString(root.resolve("site.ae")));
     assertFalse(Files.exists(root.resolve("world.ae")));
     preview(reopened, root, true);
-    var converted = workspace("file.undo-conversion");
+    var converted =
+        workspace(
+            "file.undo-conversion",
+            new Message("Convert site", root.toRealPath().toString(), "converted"),
+            new Message(
+                "Converted world",
+                "Undo conversion ends at the first change, including a design edit. "
+                    + "Studio keeps the old site’s checkpoints and window settings for use after undo.",
+                ""));
     assertFalse(Files.exists(root.resolve("site.ae")));
     assertTrue(Files.isRegularFile(root.resolve("bay/assembly.ae")));
     SwingUtilities.invokeLater(() -> converted.run("file.undo-conversion"));
@@ -183,7 +194,9 @@ final class WorldWindowTest {
         "Restore original files",
         "Undo conversion?",
         review -> checkReview(review, root, "undo-conversion"));
-    workspace("file.convert-world");
+    workspace(
+        "file.convert-world",
+        new Message("Undo conversion", root.toRealPath().toString(), "restored"));
     assertEquals(header, Files.readString(root.resolve("site.ae")));
     assertFalse(Files.exists(root.resolve("world.ae")));
   }
@@ -218,7 +231,17 @@ final class WorldWindowTest {
     assertTrue(command.matches("(?s).*\"--confirm\"\n\"sha256:[0-9a-f]{64}\".*"), command);
   }
 
-  private static WorkspaceView workspace(String action) throws Exception {
+  private record Message(String title, String heading, String firstLine) {
+    static Message read(JDialog dialog) {
+      var panel = (DialogScaffold) dialog.getContentPane();
+      var intro = panel.introText();
+      var firstLine = intro == null ? "" : intro.getText().lines().findFirst().orElse("");
+      return new Message(dialog.getTitle(), panel.headingText(), firstLine);
+    }
+  }
+
+  private static WorkspaceView workspace(String action, Message... expected) throws Exception {
+    var pending = new HashSet<>(List.of(expected));
     var messages = new StringBuilder();
     try {
       awaitOnEdt(() -> {
@@ -232,15 +255,18 @@ final class WorldWindowTest {
           }
           messages.append(dialog.getTitle()).append('\n').append(text(dialog).strip()).append('\n');
           var close = button(dialog, "messageClose");
-          if (close == null) throw new AssertionError(messages.toString());
+          if (close == null || !pending.remove(Message.read(dialog)))
+            throw new AssertionError("Unexpected dialog\n" + messages);
           close.doClick();
           return false;
         }
         return !loading && openWorkspace() != null;
       });
     } catch (AssertionError timeout) {
-      throw new AssertionError("Waiting for " + action + "\n" + messages, timeout);
+      throw new AssertionError(
+          "Waiting for " + action + " and " + pending + "\n" + messages, timeout);
     }
+    assertTrue(pending.isEmpty(), () -> "Missing " + pending + "\n" + messages);
     var view = (WorkspaceView) openWorkspace().getContentPane();
     WorkspaceTestSupport.awaitLoaded(view);
     SwingUtilities.invokeAndWait(
