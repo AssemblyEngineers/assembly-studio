@@ -304,10 +304,14 @@ public final class PlanInspection {
   }
 
   static Optional<Set<List<?>>> changedPositions(
-      WorldFormat world, String planId, String element, boolean imported, String dimension) {
-    String storedName = imported ? element.substring(world.assembly().length() + 1) : element;
+      WorldFormat world, String element, ReceiptStoreEntry entry) {
+    var receipt = entry.receipt();
+    String storedName =
+        world.importedReceipt(receipt.id())
+            ? element.substring(world.assembly().length() + 1)
+            : element;
     var positions = new HashSet<List<?>>();
-    var result = inspect(world, planId, changes(storedName, positions), imported, dimension);
+    var result = inspect(world, receipt.planId(), changes(storedName, positions), entry);
     return result.manifest() == null ? Optional.empty() : Optional.of(positions);
   }
 
@@ -345,28 +349,35 @@ public final class PlanInspection {
   }
 
   public static Result inspect(WorldFormat world, String planId) {
-    return inspect(world, planId, null, false, null);
+    return inspect(world, planId, null, null);
   }
 
   private static Result inspect(
       WorldFormat world,
       String planId,
       @Nullable Consumer<Map<?, ?>> changes,
-      boolean imported,
-      @Nullable String dimension) {
+      @Nullable ReceiptStoreEntry entry) {
     try {
       var plan = WorldPlan.resolve(world, planId);
       if (plan == null) {
         world.checkCurrent();
         return result(Status.ABSENT, "Plan or manifest is absent");
       }
-      if (changes != null && imported != plan.historical())
+      if (entry != null && world.importedReceipt(entry.receipt().id()) != plan.historical())
         return result(Status.REFUSED, "Receipt and plan belong to different histories");
       var result =
-          inspectManifest(plan.manifest(), planId, changes, PlanLimits.DEFAULT, plan, dimension);
+          inspectManifest(
+              plan.manifest(),
+              planId,
+              changes,
+              PlanLimits.DEFAULT,
+              plan,
+              entry == null ? null : entry.receipt().dimension());
+      if (entry != null && result.manifest() != null && !PlanStage.matches(plan, result, entry))
+        return result(Status.REFUSED, "Receipt stage does not match the plan");
       world.checkCurrent();
       return result;
-    } catch (IllegalArgumentException e) {
+    } catch (ReceiptStoreInspection.Failure | IllegalArgumentException e) {
       return result(Status.REFUSED, said(e));
     } catch (ArtifactJson.LimitException e) {
       return result(Status.REFUSED, said(e));

@@ -37,8 +37,20 @@ final class PlanCellsSchema {
   }
 
   static Map<?, ?> validateCell(@Nullable Object value, @Nullable String assembly) {
+    return validateCell(value, assembly, assembly != null);
+  }
+
+  static Map<?, ?> validateCell(@Nullable Object value, @Nullable String assembly, boolean world) {
     var entry = map(value);
     cell(entry, assembly);
+    if (world && "conflict".equals(entry.get("kind"))) {
+      String previous = null;
+      for (Object contender : list(entry.get("elements"))) {
+        String name = string(contender);
+        require(previous == null || previous.compareTo(name) < 0);
+        previous = name;
+      }
+    }
     return entry;
   }
 

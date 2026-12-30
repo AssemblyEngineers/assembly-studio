@@ -61,6 +61,17 @@ class WorldPlansTest {
   }
 
   private String plan(boolean imported, String owner, String dimension) throws IOException {
+    return plan(imported, owner, dimension, false, false, false);
+  }
+
+  private String plan(
+      boolean imported,
+      String owner,
+      String dimension,
+      boolean staged,
+      boolean conflict,
+      boolean blocking)
+      throws IOException {
     String prefix = imported ? "" : "bay.";
     var folder = Files.createDirectories((imported ? history : current).resolve("staging"));
     Files.createDirectory(folder.resolve("cells"));
@@ -84,10 +95,31 @@ class WorldPlansTest {
     Files.writeString(folder.resolve("cells/c.0.0.json"), CanonicalJson.encode(List.of(cell)));
     Files.writeString(folder.resolve("order.json"), "{\"units\":[[[0,0,0]]]}");
     var files = new HashMap<String, String>();
+    if (staged) {
+      var second = new HashMap<>(cell);
+      second.put("at", List.of(1L, 0L, 0L));
+      Files.writeString(
+          folder.resolve("cells/c.0.0.json"), CanonicalJson.encode(List.of(cell, second)));
+      Files.writeString(folder.resolve("order.json"), "{\"units\":[[[0,0,0]],[[1,0,0]]]}");
+      Files.writeString(folder.resolve("stages.json"), "{\"max_cells\":1,\"stages\":[1,1]}");
+      files.put("stages.json", RecordReader.fingerprint(folder.resolve("stages.json")));
+    }
+    if (conflict) {
+      var contenders =
+          Map.of(
+              "at",
+              List.of(1L, 0L, 0L),
+              "kind",
+              "conflict",
+              "elements",
+              List.of(prefix + "floor", prefix + "other"));
+      Files.writeString(
+          folder.resolve("cells/c.0.0.json"), CanonicalJson.encode(List.of(cell, contenders)));
+    }
     for (String name : List.of("cells/c.0.0.json", "order.json", "registry.json"))
       files.put(name, RecordReader.fingerprint(folder.resolve(name)));
     var fields = new HashMap<String, Object>();
-    fields.put("blocking", false);
+    fields.put("blocking", blocking);
     fields.put("dimension", dimension);
     fields.put("elements", List.of(prefix + "floor", prefix + "other"));
     fields.put("roles", Map.of("sample:base", Map.of("scoped", false, "class", "body")));
@@ -139,6 +171,57 @@ class WorldPlansTest {
     Files.move(
         directory,
         Files.createDirectories(store.resolve("history/entries")).resolve(directory.getFileName()));
+  }
+
+  @Test
+  void requiresTheDeclaredStageAndItsOwnOrderedUnits() throws IOException {
+    String id = plan(false, "bay.floor", "minecraft:overworld", true, false, false);
+    receipt(id, false);
+    var world = world(Map.of(), 0);
+    Path file =
+        store.resolve("history/entries").resolve(RecordFixtures.id(1)).resolve("receipt.json");
+    var fields = new HashMap<>(Json.object(Json.parse(Files.readString(file))));
+    assertFalse(ReceiptStoreInspection.appliedReceipt(world, "floor").known());
+    for (long stage : List.of(2L, 1L, 0L)) {
+      fields.put("stage", stage);
+      Files.writeString(file, CanonicalJson.encode(fields));
+      var lookup = ReceiptStoreInspection.appliedReceipt(world, "floor");
+      assertEquals(stage == 0, lookup.known(), "Stage " + stage);
+      if (stage == 0) assertEquals(id, lookup.receipt().planId());
+      else assertNull(lookup.receipt());
+    }
+  }
+
+  @Test
+  void refusesAStageOnAnUnstagedPlan() throws IOException {
+    String id = plan(false, "bay.floor", "minecraft:overworld");
+    receipt(id, false);
+    var world = world(Map.of(), 0);
+    Path file =
+        store.resolve("history/entries").resolve(RecordFixtures.id(1)).resolve("receipt.json");
+    var fields = new HashMap<>(Json.object(Json.parse(Files.readString(file))));
+    fields.put("stage", 0L);
+    Files.writeString(file, CanonicalJson.encode(fields));
+    assertFalse(ReceiptStoreInspection.appliedReceipt(world, "floor").known());
+  }
+
+  @Test
+  void requiresOrderedContendersAndBlockingForWorldConflicts() throws IOException {
+    var world = world(Map.of(), 0);
+    String invalid = plan(false, "bay.floor", "minecraft:overworld", false, true, false);
+    assertEquals(PlanInspection.Status.MALFORMED, PlanInspection.inspect(world, invalid).status());
+    String valid = plan(false, "bay.floor", "minecraft:overworld", false, true, true);
+    assertEquals(PlanInspection.Status.UNVERIFIED, PlanInspection.inspect(world, valid).status());
+    var reversed =
+        Map.of(
+            "at",
+            List.of(0L, 0L, 0L),
+            "kind",
+            "conflict",
+            "elements",
+            List.of("bay.other", "bay.floor"));
+    assertThrows(
+        IllegalArgumentException.class, () -> PlanCellsSchema.validateCell(reversed, "bay"));
   }
 
   @Test

@@ -214,6 +214,8 @@ final class PlanDirectoryInspection {
   private static final class Companions {
     private final PlanRelationships relationships;
     private final @Nullable String assembly;
+    private final boolean world;
+    private final boolean blocking;
     private final @Nullable Consumer<Map<?, ?>> changes;
     private final PlanLimits limits;
     private final @Nullable SchematicCells schematic;
@@ -229,6 +231,8 @@ final class PlanDirectoryInspection {
         PlanLimits limits,
         @Nullable WorldPlan plan) {
       relationships = new PlanRelationships(manifest);
+      world = plan != null;
+      blocking = Boolean.TRUE.equals(manifest.get("blocking"));
       assembly = plan == null || plan.historical() ? null : plan.world().assembly();
       this.changes = changes;
       this.limits = limits;
@@ -269,7 +273,9 @@ final class PlanDirectoryInspection {
                         relative, size, limits.cells());
                   Object value = stream.value();
                   problem.check(() -> {
-                    var cell = PlanCellsSchema.validateCell(value, assembly);
+                    var cell = PlanCellsSchema.validateCell(value, assembly, world);
+                    if (world && !blocking && "conflict".equals(cell.get("kind")))
+                      throw new IllegalArgumentException("A plan with conflicts must block");
                     related.accept(cell);
                     project(cell);
                   });
