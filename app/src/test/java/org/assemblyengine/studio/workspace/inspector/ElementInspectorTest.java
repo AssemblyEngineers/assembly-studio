@@ -749,13 +749,18 @@ public class ElementInspectorTest {
       var element = new Element("site", "structure", "kernel", "site.ae", 0, 0, null);
       var delegate = fakeLanguageServer(element, null, "site.ae");
       var state = new LanguageServer.State[] {LanguageServer.State.READY};
+      var canHelp = new boolean[] {true};
       var lsp =
           (LanguageServer)
               Proxy.newProxyInstance(
                   getClass().getClassLoader(),
                   new Class<?>[] {LanguageServer.class},
                   (proxy, method, args) ->
-                      method.getName().equals("state") ? state[0] : method.invoke(delegate, args));
+                      switch (method.getName()) {
+                        case "state" -> state[0];
+                        case "restartCanHelp" -> canHelp[0];
+                        default -> method.invoke(delegate, args);
+                      });
       var runs = new ArrayList<String>();
       var inspector =
           new ElementInspector(
@@ -777,6 +782,15 @@ public class ElementInspectorTest {
       assertEquals("Restart engine", fix.getText());
       fix.doClick();
       assertEquals(List.of("go.element", "language.choose-engine", "language.restart"), runs);
+      // An engine that refused what a restart can't change.
+      canHelp[0] = false;
+      inspector.refresh();
+      assertFalse(fix.isVisible());
+      assertTrue(
+          components(inspector, javax.swing.text.JTextComponent.class)
+                  .anyMatch(text -> text.getText().contains("element details can’t be shown"))
+              || components(inspector, javax.swing.JLabel.class)
+                  .anyMatch(label -> String.valueOf(label.getText()).contains("can’t be shown")));
       inspector.dispose();
     });
   }

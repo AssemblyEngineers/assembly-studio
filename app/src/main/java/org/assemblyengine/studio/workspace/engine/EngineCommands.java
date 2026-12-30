@@ -1,10 +1,12 @@
 package org.assemblyengine.studio.workspace.engine;
 
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// The settings window can own an unfinished selection. Consult the live panel before starting the
@@ -118,6 +120,9 @@ public record EngineCommands(
   }
 
   private String languageRestartReason() {
+    var refused =
+        EngineReadiness.stopped(lsp) ? lsp.refusal() : Optional.<LanguageServer.Refusal>empty();
+    if (refused.isPresent() && !refused.get().restartCanHelp()) return refused.get().message();
     return startup != null && !startup.trusted()
         ? "Trust this site before starting its engine."
         : lsp instanceof LanguageServerSession session

@@ -654,6 +654,8 @@ public final class LanguageConnectionPanel extends DialogScaffold {
         !trusted
             ? "Trust this site before restarting the engine."
             : session.command().isEmpty() ? "Start the engine first." : null;
+    if (restartReason == null && !session.restartCanHelp())
+      restartReason = session.refusal().map(LanguageServer.Refusal::message).orElse(null);
     restart.setVisible(connected && restartReason == null);
     unavailable(restart, restartReason);
     trustSite.setVisible(!trusted);

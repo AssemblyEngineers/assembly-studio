@@ -178,6 +178,12 @@ public interface LanguageServer extends AutoCloseable {
     return Optional.empty();
   }
 
+  /// False when the engine refused to start for a reason that starting it again can't change, so
+  /// nothing offers to.
+  default boolean restartCanHelp() {
+    return refusal().map(Refusal::restartCanHelp).orElse(true);
+  }
+
   /// An engine's own reason for not starting. `details` is the error's code and data, as the exit
   /// output keeps them.
   record Refusal(String message, String details, boolean restartCanHelp) {}

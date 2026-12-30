@@ -27,7 +27,10 @@ import javax.swing.JRootPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.ConvertedWorld;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.EngineChoice;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -38,9 +41,13 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.workspace.ReviewScreenshotTest;
 import org.assemblyengine.studio.workspace.StandInServe;
 import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.preview.LocalScene;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class LanguageConnectionPanelTest {
   @TempDir Path site;
@@ -450,6 +457,102 @@ class LanguageConnectionPanelTest {
   private LanguageConnectionPanel.SiteTrust trust() {
     var trusted = new AtomicBoolean(true);
     return new LanguageConnectionPanel.SiteTrust(trusted::get, () -> trusted.set(true));
+  }
+
+  /// Every other place that offers to restart a stopped engine: this panel, the engine popover, the
+  /// preview and the command that the status bar's button runs.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aRefusalThatRestartingCannotChangeOffersNoRestart(boolean converted) throws Exception {
+    var folder = converted ? ConvertedWorld.convert(site.resolve("hall")) : site;
+    var script = site.resolve("refusing.py");
+    Files.writeString(
+        script,
+        """
+        import sys,json
+        while True:
+          headers={}
+          while True:
+            line=sys.stdin.buffer.readline()
+            if not line: sys.exit(0)
+            if line in (b'\\r\\n',b'\\n'): break
+            k,v=line.decode().split(':',1); headers[k.lower()]=v.strip()
+          m=json.loads(sys.stdin.buffer.read(int(headers['content-length'])))
+          if m.get('method')=='exit': sys.exit(0)
+          if 'id' not in m: continue
+          v={'jsonrpc':'2.0','id':m['id'],'error':{'code':-32602,'message':'Not served here.'}}
+          b=json.dumps(v).encode()
+          sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b)
+          sys.stdout.buffer.flush()
+        """);
+    try (var session = new LanguageServerSession()) {
+      // The panel reads the first word of the command as the engine, so its path is absolute.
+      session.connect(java.util.List.of("/usr/bin/env", "python3", script.toString()), folder);
+      session.openDocument(Path.of("test.ae"), "one");
+      awaitState(() -> session.refusal().isPresent(), "the engine refuses to start");
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        var engines = WorkspaceEngine.none();
+        var panel = new LanguageConnectionPanel(folder, session, engines, assets(), trust());
+        try {
+          assertEquals(!converted, button(panel, "Restart engine").isVisible());
+        } finally {
+          panel.close();
+        }
+        var commands = new CommandBindings();
+        new EngineCommands(session, null, engines, false, () -> null)
+            .bind(commands, () -> {}, () -> {}, input -> {});
+        assertEquals(
+            converted ? "Not served here." : null, commands.unavailableReason("language.restart"));
+        assertEquals(
+            converted
+                ? "The engine didn’t start, so this site can’t be drawn."
+                : "Restart the engine to draw this site.",
+            LocalScene.Gate.engine(session, true).text());
+        var status = new ServerStatus(noActions());
+        status.showDetails(facts(session, engines));
+        var details =
+            EngineTestHooks.content(
+                status, ServerStatus.State.STOPPED, null, null, null, "hall", false);
+        assertEquals(!converted, buttonOrNull(details, "Restart engine") != null);
+      });
+    }
+  }
+
+  private static ActionContext noActions() {
+    return new ActionContext() {
+      public void run(String id) {}
+
+      public String commandLine(String id) {
+        return null;
+      }
+
+      public void status(String text) {}
+    };
+  }
+
+  private static ServerStatus.Facts facts(LanguageServerSession session, WorkspaceEngine engines) {
+    return new ServerStatus.Facts() {
+      public ServerStatus.State state() {
+        return ServerStatus.State.STOPPED;
+      }
+
+      public ServerStatus.Inputs inputs() {
+        return null;
+      }
+
+      public LanguageServer language() {
+        return session;
+      }
+
+      public String siteName() {
+        return "hall";
+      }
+
+      public EngineChoice engines() {
+        return engines;
+      }
+    };
   }
 
   @Test

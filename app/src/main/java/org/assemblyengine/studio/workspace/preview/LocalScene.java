@@ -98,13 +98,18 @@ public final class LocalScene implements AutoCloseable {
       var state = lsp.state();
       if (state == LanguageServer.State.UNAVAILABLE || state == LanguageServer.State.STOPPED) {
         boolean stopped = EngineReadiness.stopped(lsp);
-        // The sentence names the step its button takes: Restart engine, or Choose engine….
+        // The sentence names the step its button takes: Restart engine, or Choose engine…. Where
+        // a restart can't help there is no button, and the editor's banner gives the reason.
+        var next =
+            !stopped
+                ? "Choose an engine to draw this site."
+                : lsp.restartCanHelp()
+                    ? "Restart the engine to draw this site."
+                    : "The engine didn’t start, so this site can’t be drawn.";
         return new Gate(
             Kind.NO_SERVICE,
             stopped ? "Engine stopped" : "No engine chosen",
-            stopped
-                ? "Restart the engine to draw this site."
-                : "Choose an engine to draw this site.",
+            next,
             null,
             Optional.empty());
       }
@@ -930,6 +935,8 @@ public final class LocalScene implements AutoCloseable {
               : "Outlines only. No world snapshot selected.");
       if (reading) pane.showEmpty(READING_SNAPSHOT, "");
       else pane.noWorldSnapshot(gate.text(), this::requestSnapshot);
+    } else if (EngineReadiness.stopped(lsp) && !lsp.restartCanHelp()) {
+      pane.showEmpty(gate.title(), gate.text());
     } else {
       String id = EngineReadiness.stopped(lsp) ? "language.restart" : "language.choose-engine";
       pane.showEmpty(

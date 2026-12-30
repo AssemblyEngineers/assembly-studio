@@ -91,6 +91,7 @@ public final class ServerStatus {
   private Frame frame;
   private JLabel loadedTiles;
   private int shownTiles;
+  private boolean restartCanHelp = true;
 
   private record Frame(
       State state,
@@ -156,6 +157,7 @@ public final class ServerStatus {
     anchor.setToolTipText(engine == null ? name : name + ": " + engine.executable());
     if (!isOpen()) return;
     var lsp = facts.language();
+    restartCanHelp = next != State.STOPPED || lsp.restartCanHelp();
     refresh(
         next == State.READY ? facts.inputs() : null,
         next == State.CHECKING ? checkingFile(lsp) : null,
@@ -168,6 +170,7 @@ public final class ServerStatus {
   public void showDetails(Facts facts) {
     var current = facts.state();
     var lsp = facts.language();
+    restartCanHelp = current != State.STOPPED || lsp.restartCanHelp();
     show(
         current == State.READY ? facts.inputs() : null,
         current == State.CHECKING ? checkingFile(lsp) : null,
@@ -386,11 +389,8 @@ public final class ServerStatus {
                 StudioTheme.px("space-8"),
                 message,
                 Ui.small("Exit code: " + exit.status(), "text-secondary"));
-    var footer =
-        foot(
-            action("engine.settings", Buttons.Role.QUIET),
-            Box.createHorizontalGlue(),
-            action("language.restart", Buttons.Role.PRIMARY));
+    var footer = foot(action("engine.settings", Buttons.Role.QUIET), Box.createHorizontalGlue());
+    if (restartCanHelp) footer.add(action("language.restart", Buttons.Role.PRIMARY));
     if (exit != null) footer.add(action("engine.output", Buttons.Role.QUIET), 0);
     return statePanel(State.STOPPED.label, icon("error", State.STOPPED.token), details, footer);
   }

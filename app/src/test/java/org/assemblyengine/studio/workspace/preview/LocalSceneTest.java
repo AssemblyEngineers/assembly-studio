@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.preview;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -126,7 +127,9 @@ class LocalSceneTest {
   private final AtomicReference<List<LanguageServer.Element>> elements =
       new AtomicReference<>(List.of());
   private final AtomicBoolean elementsStale = new AtomicBoolean();
-  private final LanguageServer lsp = server(state, context, elements, elementsStale);
+  private final AtomicBoolean restartCanHelp = new AtomicBoolean(true);
+  private final LanguageServer lsp =
+      server(state, context, elements, elementsStale, restartCanHelp);
   private final SceneChannel channel = new SceneChannel();
   private final List<TileStreamer> made = new CopyOnWriteArrayList<>();
   // The bytes of the cache of the streamers made, or 0 for the usual.
@@ -298,6 +301,21 @@ class LocalSceneTest {
     // The sentence names the step of its button, Restart engine, not a Start there is none of.
     assertTrue(
         paneTexts().contains("Restart the engine to draw this site."), paneTexts().toString());
+    SwingUtilities.invokeAndWait(() -> assertNotNull(button(pane, "Restart engine")));
+  }
+
+  // Plant: a pane that offers a restart where the engine would refuse again.
+  @Test
+  void aRefusalThatRestartingCannotChangeLeavesNoRestartButton() throws Exception {
+    context.set(selected(SNAPSHOT));
+    start(Optional.empty());
+    restartCanHelp.set(false);
+    state.set(LanguageServer.State.STOPPED);
+    SwingUtilities.invokeAndWait(scene::reconcile);
+    assertTrue(
+        paneTexts().contains("The engine didn’t start, so this site can’t be drawn."),
+        paneTexts().toString());
+    SwingUtilities.invokeAndWait(() -> assertNull(button(pane, "Restart engine")));
   }
 
   @Test
@@ -2022,7 +2040,8 @@ class LocalSceneTest {
       AtomicReference<LanguageServer.State> state,
       AtomicReference<LanguageContext> context,
       AtomicReference<List<LanguageServer.Element>> elements,
-      AtomicBoolean elementsStale) {
+      AtomicBoolean elementsStale,
+      AtomicBoolean restartCanHelp) {
     return (LanguageServer)
         Proxy.newProxyInstance(
             LanguageServer.class.getClassLoader(),
@@ -2030,6 +2049,7 @@ class LocalSceneTest {
             (proxy, method, args) ->
                 switch (method.getName()) {
                   case "state" -> state.get();
+                  case "restartCanHelp" -> restartCanHelp.get();
                   case "context" -> Optional.ofNullable(context.get());
                   case "elements" -> elements.get();
                   case "elementsSnapshot" -> Optional.empty();

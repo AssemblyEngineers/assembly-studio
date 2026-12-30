@@ -999,9 +999,11 @@ public final class ElementInspector extends ToolWindow {
           engine.title(),
           engine.kind() == LocalScene.Kind.UNTRUSTED
               ? engine.text()
-              : EngineReadiness.stopped(lsp)
-                  ? "Start the engine to see element details."
-                  : "Choose an engine to see element details.");
+              : !EngineReadiness.stopped(lsp)
+                  ? "Choose an engine to see element details."
+                  : lsp.restartCanHelp()
+                      ? "Start the engine to see element details."
+                      : "The engine didn’t start, so element details can’t be shown.");
       return null;
     }
     if (lsp.state() == LanguageServer.State.RELOADING && lsp.elements().isEmpty()) {
@@ -1087,7 +1089,9 @@ public final class ElementInspector extends ToolWindow {
     emptyAction.setActionCommand(emptyActionId);
     emptyAction.putClientProperty("studio.actionId", emptyActionId);
     emptyAction.setText(Actions.get(emptyActionId).name());
-    emptyAction.setVisible(actions != null && (engine != null || !lsp.elements().isEmpty()));
+    boolean offered = !"language.restart".equals(emptyActionId) || lsp.restartCanHelp();
+    emptyAction.setVisible(
+        offered && actions != null && (engine != null || !lsp.elements().isEmpty()));
     showContent(emptyContent);
   }
 
