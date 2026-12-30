@@ -19,6 +19,7 @@ public final class PlanGeneration {
   private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
 
   private final WorldInspection.@Nullable World inspection;
+  private final WorldInspect inspect = new WorldInspect();
 
   public PlanGeneration() {
     this(null);
@@ -59,6 +60,7 @@ public final class PlanGeneration {
 
   public void cancel() {
     runner.cancel();
+    inspect.cancel();
   }
 
   public CommandReport run(Invocation invocation) {
@@ -82,17 +84,47 @@ public final class PlanGeneration {
     }
     String invalid = CommandSupport.validatePaths(invocation);
     if (invalid != null) return invalid(invalid);
+    ProcessRunner.Result result;
     try {
-      if (inspection == null) NewerWorld.requireOlderForm(invocation.directory());
-      else inspection.checkCurrent();
-    } catch (IOException | SecurityException failure) {
+      if (inspection == null) {
+        NewerWorld.requireOlderForm(invocation.directory());
+        result = runner.run(invocation);
+      } else {
+        result = runner.plan(invocation, inspectForPlan(invocation, inspection));
+      }
+    } catch (IOException | SecurityException | IllegalArgumentException failure) {
       return invalid(CommandSupport.message(failure));
     }
-    var result = runner.run(invocation);
     return report(result, args.get(3), args.get(5), invocation.directory(), world);
   }
 
-  private static boolean matches(Invocation invocation, @Nullable WorldFormat world, int stage) {
+  /// A workspace's last settlement notice may be older than the files on disk. Inspect with the
+  /// exact executable and environment of the frozen command before permitting a write.
+  private WorldInspection.World inspectForPlan(
+      Invocation invocation, WorldInspection.World expected) throws IOException {
+    var engine = invocation.engine();
+    if (engine == null || !engine.equals(Engine.of(invocation.executable())))
+      throw new IOException("Choose the Engine for this world again.");
+    expected.checkCurrent();
+    var result = inspect.read(engine, invocation.directory());
+    if (result instanceof WorldInspection.Invalid invalid)
+      throw new IOException(invalid.path() + ": " + invalid.reason());
+    if (!(result instanceof WorldInspection.World current) || !expected.sameScope(current))
+      throw new IOException("The inspected world or assembly changed. Reopen the world.");
+    var pending = current.pending();
+    if (pending != null)
+      throw new IOException(
+          "Finish "
+              + pending.operation()
+              + " at "
+              + pending.path()
+              + " with "
+              + pending.settlement()
+              + " first.");
+    return current;
+  }
+
+  static boolean matches(Invocation invocation, @Nullable WorldFormat world, int stage) {
     var args = invocation.arguments();
     if (args.size() != stage && args.size() != stage + 2) return false;
     if (!args.get(0).equals("--json")
@@ -172,6 +204,8 @@ public final class PlanGeneration {
       summary = text.toString();
     } else if (parsed instanceof PlanEvents.EngineFailure failure)
       summary = "Engine error (" + failure.invariant() + "): " + failure.message();
+    else if (parsed instanceof PlanEvents.OpeningFailure failure)
+      summary = "Could not open the world at " + failure.path() + ": " + failure.reason();
     else if (parsed instanceof PlanEvents.IoFailure failure)
       summary = "File error at " + failure.path() + ": " + failure.message();
     else if (parsed instanceof PlanEvents.Invalid invalid)
@@ -185,6 +219,7 @@ public final class PlanGeneration {
             ProcessRunner.Lifecycle.notLaunched(),
             new CommandReport.Plan(parsed));
     return parsed instanceof PlanEvents.Finished
+            || parsed instanceof PlanEvents.OpeningFailure
             || parsed instanceof PlanEvents.Refused refused && refused.needsSolve()
         ? report
         : CommandSupport.uncertainWrites(report, UNCERTAIN);

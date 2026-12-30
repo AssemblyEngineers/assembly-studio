@@ -26,7 +26,8 @@ public final class PlanEvents {
       "This plan releases an element the design no longer has. If that element was renamed, the"
           + " new name owns none of the cells already in place. After Apply, no element owns them.";
 
-  public sealed interface Result permits Finished, Refused, EngineFailure, IoFailure, Invalid {}
+  public sealed interface Result
+      permits Finished, Refused, EngineFailure, IoFailure, OpeningFailure, Invalid {}
 
   /// @param releases whether the plan's manifest releases an element the site no longer has, or
   ///   null when it was not read
@@ -144,6 +145,9 @@ public final class PlanEvents {
 
   public record EngineFailure(String invariant, String message) implements Result {}
 
+  /// Opening the world can fail before the Engine emits the start event.
+  public record OpeningFailure(String path, String reason) implements Result {}
+
   public record IoFailure(String path, String message) implements Result {}
 
   public record Invalid(String reason) implements Result {}
@@ -160,6 +164,8 @@ public final class PlanEvents {
       String expectedRegistry = digest(registry, true);
       requireLines(stdout);
       String[] lines = stdout.split("\n", -1);
+      if (world != null && lines.length == 2)
+        return openingFailure(object(Json.parse(lines[0])), exitCode);
       if (lines.length != 3) throw bad("expected start and terminal event");
       Map<String, @Nullable Object> start = object(Json.parse(lines[0]));
       keys(start, Set.of("event", "command", "snapshot", "registry"), Set.of());
@@ -209,6 +215,19 @@ public final class PlanEvents {
     } catch (IllegalArgumentException e) {
       return new Invalid(CommandSupport.message(e));
     }
+  }
+
+  private static OpeningFailure openingFailure(Map<String, @Nullable Object> event, int exit) {
+    keys(event, Set.of("event", "fault"), Set.of());
+    if (!"failed".equals(event.get("event")) || exit != 1 && exit != 4)
+      throw bad("invalid world opening failure");
+    var fault = object(event.get("fault"));
+    keys(fault, Set.of("kind", "message", "path"), Set.of());
+    var path = string(fault, "path");
+    var reason = string(fault, "message");
+    if (!"io".equals(fault.get("kind")) || path.isBlank() || reason.isBlank())
+      throw bad("invalid world opening fault");
+    return new OpeningFailure(path, reason);
   }
 
   private static String digest(String value, boolean allowPrefix) {

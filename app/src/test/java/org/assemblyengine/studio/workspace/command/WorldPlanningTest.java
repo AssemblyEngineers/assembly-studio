@@ -17,6 +17,8 @@ import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.PlanGeneration;
 import org.assemblyengine.studio.settings.SiteState;
@@ -101,6 +103,78 @@ class WorldPlanningTest {
         new CommandTarget(scope, ID, null)
             .affectedBy(
                 CommandForm.PLAN, root.resolve(".ae-world/history/legacy/plans").resolve(ID)));
+  }
+
+  @Test
+  void launchesOnlyAfterInspectingTheFrozenEngineAndCheckingSettlement() throws IOException {
+    var executable =
+        Files.writeString(
+            root.resolve("ae"),
+            """
+            #!/bin/sh
+            test "$LC_ALL" = C || exit 2
+            echo "$*" >> log
+            case "$*" in
+              'world inspect --json') cat inspection ;;
+              '--json plan --snapshot abc --registry def --assembly bay --stage 4') cat result ;;
+              *) exit 2 ;;
+            esac
+            """);
+    assertTrue(executable.toFile().setExecutable(true));
+    String inspection =
+        """
+        {"assemblies":[{"bounds":{"max":[0,0,0],"min":[0,0,0]},"dimension":"minecraft:overworld","name":"bay"}],\
+        "engine":{"features":[],"read":[2],"write":[2]},"features":[],"kind":"world",\
+        "operation":null,"path":"world.ae","reason":null,"settlement":null,"world":"hall"}
+        """;
+    var file = Files.writeString(root.resolve("inspection"), inspection);
+    Files.writeString(root.resolve("result"), START + END);
+    var reviewed = PlanGeneration.invocation(executable, root, "abc", "def", "4", scope.world());
+    var command = reviewed.with(Engine.of(executable));
+    var result = new PlanGeneration(scope.inspection()).run(command);
+    var plan = assertInstanceOf(CommandReport.Plan.class, result.observation());
+    assertEquals(ID, assertInstanceOf(PlanEvents.Finished.class, plan.result()).planId());
+    var log = root.resolve("log");
+    assertEquals(
+        List.of("world inspect --json", String.join(" ", command.arguments())),
+        Files.readAllLines(log));
+    Files.delete(log);
+    assertTrue(new PlanGeneration(scope.inspection()).run(reviewed).summary().contains("Invalid"));
+    assertTrue(new PlanGeneration().run(command).summary().contains("Invalid"));
+    assertTrue(Files.notExists(log));
+    Files.writeString(
+        file,
+        inspection
+            .replace(
+                "\"operation\":null,\"path\":\"world.ae\"",
+                "\"operation\":\"index\",\"path\":\".ae-world/ownership/pending.json\"")
+            .replace("\"settlement\":null", "\"settlement\":\"ae world settle\""));
+    assertTrue(
+        new PlanGeneration(scope.inspection()).run(command).summary().contains("ae world settle"));
+    Files.writeString(file, inspection.replace("\"name\":\"bay\"", "\"name\":\"other\""));
+    assertTrue(new PlanGeneration(scope.inspection()).run(command).summary().contains("Invalid"));
+    assertEquals(List.of("world inspect --json", "world inspect --json"), Files.readAllLines(log));
+  }
+
+  @Test
+  void openingFailuresPreserveThePathAndReasonWithoutAStart() {
+    String failure =
+        """
+        {"event":"failed","fault":{"kind":"io","message":"The world has no assembly named bay.","path":"world.ae"}}
+        """;
+    var parsed = PlanEvents.parse(failure, 1, "abc", "def", scope.world());
+    assertEquals(
+        new PlanEvents.OpeningFailure("world.ae", "The world has no assembly named bay."), parsed);
+    assertInstanceOf(
+        PlanEvents.OpeningFailure.class, PlanEvents.parse(failure, 4, "abc", "def", scope.world()));
+    assertInstanceOf(PlanEvents.Invalid.class, PlanEvents.parse(failure, 1, "abc", "def"));
+    assertInstanceOf(
+        PlanEvents.Invalid.class, PlanEvents.parse(failure, 0, "abc", "def", scope.world()));
+    assertInstanceOf(
+        PlanEvents.Invalid.class, PlanEvents.parse(END, 0, "abc", "def", scope.world()));
+    assertInstanceOf(
+        PlanEvents.Invalid.class,
+        PlanEvents.parse(START + failure, 1, "abc", "def", scope.world()));
   }
 
   @Test

@@ -26,6 +26,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.jspecify.annotations.Nullable;
@@ -342,13 +343,15 @@ public final class ProcessRunner {
   }
 
   private record Inspection(
-      @Nullable Map<String, String> environment, WorldConversion.@Nullable Command conversion) {}
+      @Nullable Map<String, String> environment,
+      WorldConversion.@Nullable Command conversion,
+      WorldInspection.@Nullable World plan) {}
 
   /// Construct the entire argument list here so the read permission cannot carry over to another
   /// invocation.
   Result inspect(Path executable, Path root, @Nullable Map<String, String> environment) {
     var invocation = new Invocation(executable, root, List.of("world", "inspect", "--json"));
-    return run(invocation, null, null, null, new Inspection(environment, null));
+    return run(invocation, null, null, null, new Inspection(environment, null, null));
   }
 
   /// Only a reviewed conversion can supply the command. Ordinary invocations still require the
@@ -356,7 +359,20 @@ public final class ProcessRunner {
   Result conversion(WorldConversion.Command command) {
     var invocation = command.invocation();
     return run(
-        invocation, null, null, null, new Inspection(command.engine().environment(), command));
+        invocation,
+        null,
+        null,
+        null,
+        new Inspection(command.engine().environment(), command, null));
+  }
+
+  /// Permission to compile one inspected assembly cannot authorize another local command.
+  Result plan(Invocation invocation, WorldInspection.World world) {
+    var engine = invocation.engine();
+    if (engine == null || !PlanGeneration.matches(invocation, world.format(), 8))
+      return new StartupFailure(
+          new IOException("Expected a scoped plan command."), Lifecycle.notLaunched());
+    return run(invocation, null, null, null, new Inspection(engine.environment(), null, world));
   }
 
   private static void verifyLayout(
@@ -366,6 +382,11 @@ public final class ProcessRunner {
     if (inspection != null) {
       if (inspection.conversion() != null) {
         inspection.conversion().checkRoot();
+      } else if (inspection.plan() != null) {
+        var plan = inspection.plan();
+        if (plan.pending() != null) throw new IOException("Settle the world before planning.");
+        plan.checkCurrent();
+        new SiteWriteLock(root, plan.format()).checkLayout();
       } else if (!WorldInspect.isRoot(root))
         throw new IOException("The world folder changed: " + root);
       return;
