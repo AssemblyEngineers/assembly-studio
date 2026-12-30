@@ -44,7 +44,10 @@ class RealAddedCellsWithoutBlockListTest extends RealAddedCellsReviewSupport {
                 && details.contains("\"code\":\"AE7006\""),
             "the engine's refusal is under Details: " + details);
       }
-      assertTrue(edt(() -> named(pane, "reviewCellsRetry").isVisible()), "Retry stays");
+      // Retry is gone for that moment too.
+      await(
+          () -> edt(() -> named(pane, "reviewCellsRetry").isVisible()),
+          () -> "Retry never stayed: " + review.state());
       String unchecked =
           "No findings in the changed files, but their cells were not checked: no block list is"
               + " chosen.";
