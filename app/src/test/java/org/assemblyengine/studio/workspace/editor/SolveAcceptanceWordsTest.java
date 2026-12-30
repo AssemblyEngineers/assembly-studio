@@ -28,8 +28,11 @@ class SolveAcceptanceWordsTest {
     var left =
         "Studio couldn’t put every file back. These are still changed: design.ae. "
             + NewerWorld.ADVICE;
+    // The rollback keeps the refusal that stopped it with the failure.
+    var stopped = Refusals.stoppedPartway(left);
+    stopped.addSuppressed(new NewerWorld.Refused());
 
-    var said = SolveAcceptanceRun.refusal(two, Refusals.stoppedPartway(left));
+    var said = SolveAcceptanceRun.refusal(two, stopped);
     var shown = NewerWorld.words(said.message(), null);
 
     assertEquals("Studio couldn’t accept these solves. " + left, shown.line());
