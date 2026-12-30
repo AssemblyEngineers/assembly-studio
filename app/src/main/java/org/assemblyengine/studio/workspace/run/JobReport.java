@@ -14,7 +14,7 @@ import org.assemblyengine.studio.serve.Span;
 /// preview, why.
 ///
 /// @param job the job's id
-/// @param received when Studio first received the completed result, or null if not recorded
+/// @param received when Studio first received the completed result
 /// @param outcome how the job ended, as a word
 /// @param summary the report's summary, which may be empty
 /// @param stops one line for each place the solver stopped on: its reason and the cells it concerns

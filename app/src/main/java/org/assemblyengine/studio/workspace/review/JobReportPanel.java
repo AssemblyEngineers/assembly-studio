@@ -35,10 +35,7 @@ final class JobReportPanel extends StudioPanel {
         };
     kind.setName("reviewJobKind");
     kind.setToolTipText(report.job());
-    var received =
-        Ui.small(
-            report.received() == null ? "" : "Received " + Dates.format(report.received()),
-            "text-secondary");
+    var received = Ui.small("Received " + Dates.format(report.received()), "text-secondary");
     received.setName("reviewJobReceived");
     received.setToolTipText(report.job());
     var parts = new ArrayList<Component>();
