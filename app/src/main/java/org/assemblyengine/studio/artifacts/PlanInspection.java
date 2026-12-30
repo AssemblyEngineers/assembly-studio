@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Consumer;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Failure;
 import org.jspecify.annotations.Nullable;
 
 /// Inspects selected plan bytes without verifying cell semantics or freshness.
@@ -298,30 +298,54 @@ public final class PlanInspection {
 
   /// Uses validated plan cells, not the size-limited preview representation.
   static Optional<Set<List<?>>> changedPositions(Path site, String planId, String element) {
-    var positions = new HashSet<List<?>>();
-    var result = inspect(site, planId, changes(element, positions), PlanLimits.DEFAULT);
-    return result.manifest() == null ? Optional.empty() : Optional.of(positions);
+    return changes(site, planId, element).map(Changes::positions);
   }
 
-  static Optional<Set<List<?>>> changedPositions(
-      WorldFormat world, String element, ReceiptStoreEntry entry) {
-    var receipt = entry.receipt();
+  static Optional<Changes> changes(Path site, String planId, String element) {
+    var changes = new Changes(element);
+    var result = inspect(site, planId, changes, PlanLimits.DEFAULT);
+    return result.manifest() == null ? Optional.empty() : Optional.of(changes);
+  }
+
+  static Optional<Changes> changes(
+      WorldFormat world, String element, ReceiptStoreInspection.Receipt receipt) {
     String storedName =
         world.importedReceipt(receipt.id())
             ? element.substring(world.assembly().length() + 1)
             : element;
-    var positions = new HashSet<List<?>>();
-    var result = inspect(world, receipt.planId(), changes(storedName, positions), entry);
-    return result.manifest() == null ? Optional.empty() : Optional.of(positions);
+    var changes = new Changes(storedName);
+    var result = inspect(world, receipt.planId(), changes, receipt);
+    return result.manifest() == null ? Optional.empty() : Optional.of(changes);
   }
 
-  private static Consumer<Map<?, ?>> changes(String element, Set<List<?>> positions) {
-    return cell -> {
+  /// A single lookup's checked plan evidence. Each receipt still has to prove its own stage.
+  static final class Changes {
+    private final String element;
+    private final Set<List<?>> positions = new HashSet<>();
+    private PlanStage.@Nullable Order order;
+
+    Changes(String element) {
+      this.element = element;
+    }
+
+    void order(PlanStage.Order order) {
+      this.order = order;
+    }
+
+    Set<List<?>> positions() {
+      return positions;
+    }
+
+    boolean matches(ReceiptStoreEntry entry) throws IOException, Failure {
+      return order == null ? entry.receipt().stage().isEmpty() : order.matches(entry);
+    }
+
+    void cell(Map<?, ?> cell) {
       var owner = cell.get("owner");
       if ((owner instanceof Map<?, ?> named && element.equals(named.get("element")))
           || (cell.get("co_owners") instanceof List<?> coOwners && coOwners.contains(element)))
         positions.add((List<?>) cell.get("at"));
-    };
+    }
   }
 
   /// Whether a plan releases an element the site no longer has, read from its manifest alone, or
@@ -355,15 +379,15 @@ public final class PlanInspection {
   private static Result inspect(
       WorldFormat world,
       String planId,
-      @Nullable Consumer<Map<?, ?>> changes,
-      @Nullable ReceiptStoreEntry entry) {
+      @Nullable Changes changes,
+      ReceiptStoreInspection.@Nullable Receipt receipt) {
     try {
       var plan = WorldPlan.resolve(world, planId);
       if (plan == null) {
         world.checkCurrent();
         return result(Status.ABSENT, "Plan or manifest is absent");
       }
-      if (entry != null && world.importedReceipt(entry.receipt().id()) != plan.historical())
+      if (receipt != null && world.importedReceipt(receipt.id()) != plan.historical())
         return result(Status.REFUSED, "Receipt and plan belong to different histories");
       var result =
           inspectManifest(
@@ -372,12 +396,10 @@ public final class PlanInspection {
               changes,
               PlanLimits.DEFAULT,
               plan,
-              entry == null ? null : entry.receipt().dimension());
-      if (entry != null && result.manifest() != null && !PlanStage.matches(plan, result, entry))
-        return result(Status.REFUSED, "Receipt stage does not match the plan");
+              receipt == null ? null : receipt.dimension());
       world.checkCurrent();
       return result;
-    } catch (ReceiptStoreInspection.Failure | IllegalArgumentException e) {
+    } catch (IllegalArgumentException e) {
       return result(Status.REFUSED, said(e));
     } catch (ArtifactJson.LimitException e) {
       return result(Status.REFUSED, said(e));
@@ -393,7 +415,7 @@ public final class PlanInspection {
   }
 
   private static Result inspect(
-      Path site, String planId, @Nullable Consumer<Map<?, ?>> changes, PlanLimits limits) {
+      Path site, String planId, @Nullable Changes changes, PlanLimits limits) {
     if (planId == null || !planId.matches("p-[0-9a-f]{16}")) {
       return result(Status.REFUSED, "Invalid plan ID");
     }
@@ -453,7 +475,7 @@ public final class PlanInspection {
   private static Result inspectManifest(
       Path manifest,
       String planId,
-      @Nullable Consumer<Map<?, ?>> changes,
+      @Nullable Changes changes,
       PlanLimits limits,
       @Nullable WorldPlan plan,
       @Nullable String dimension)
@@ -481,7 +503,7 @@ public final class PlanInspection {
       String text,
       String planId,
       Path directory,
-      @Nullable Consumer<Map<?, ?>> changes,
+      @Nullable Changes changes,
       PlanLimits limits,
       @Nullable WorldPlan plan,
       @Nullable String dimension)

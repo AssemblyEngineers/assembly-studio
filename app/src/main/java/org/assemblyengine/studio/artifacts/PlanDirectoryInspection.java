@@ -18,7 +18,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 
 /// Checks selected directory bytes and static relationships without establishing freshness.
@@ -73,13 +72,16 @@ final class PlanDirectoryInspection {
 
   /// Callers validate the manifest schema first, which restricts every companion path.
   static Result inspectContents(
-      Path directory, Map<?, ?> manifest, @Nullable Consumer<Map<?, ?>> changes)
+      Path directory, Map<?, ?> manifest, PlanInspection.@Nullable Changes changes)
       throws IOException {
     return inspectContents(directory, manifest, changes, PlanLimits.DEFAULT);
   }
 
   static Result inspectContents(
-      Path directory, Map<?, ?> manifest, @Nullable Consumer<Map<?, ?>> changes, PlanLimits limits)
+      Path directory,
+      Map<?, ?> manifest,
+      PlanInspection.@Nullable Changes changes,
+      PlanLimits limits)
       throws IOException {
     return inspectContents(directory, manifest, changes, limits, null);
   }
@@ -87,7 +89,7 @@ final class PlanDirectoryInspection {
   static Result inspectContents(
       Path directory,
       Map<?, ?> manifest,
-      @Nullable Consumer<Map<?, ?>> changes,
+      PlanInspection.@Nullable Changes changes,
       PlanLimits limits,
       @Nullable WorldPlan plan)
       throws IOException {
@@ -216,7 +218,8 @@ final class PlanDirectoryInspection {
     private final @Nullable String assembly;
     private final boolean world;
     private final boolean blocking;
-    private final @Nullable Consumer<Map<?, ?>> changes;
+    private final PlanInspection.@Nullable Changes changes;
+    private final @Nullable PlanStage stage;
     private final PlanLimits limits;
     private final @Nullable SchematicCells schematic;
     // RenderInputs.views at the pinned contract adds these even without views.json.
@@ -227,7 +230,7 @@ final class PlanDirectoryInspection {
 
     Companions(
         Map<?, ?> manifest,
-        @Nullable Consumer<Map<?, ?>> changes,
+        PlanInspection.@Nullable Changes changes,
         PlanLimits limits,
         @Nullable WorldPlan plan) {
       relationships = new PlanRelationships(manifest);
@@ -235,6 +238,8 @@ final class PlanDirectoryInspection {
       blocking = Boolean.TRUE.equals(manifest.get("blocking"));
       assembly = plan == null || plan.historical() ? null : plan.world().assembly();
       this.changes = changes;
+      var files = (Map<?, ?>) Objects.requireNonNull(manifest.get("files"));
+      stage = world && changes != null && files.containsKey("stages.json") ? new PlanStage() : null;
       this.limits = limits;
       String prefix = plan != null && plan.historical() ? plan.world().assembly() + "." : "";
       schematic = changes == null ? new SchematicCells(limits, prefix) : null;
@@ -296,7 +301,9 @@ final class PlanDirectoryInspection {
             stream.array(() -> {
               Object unit = stream.value();
               problem.check(() -> {
-                relationships.unit(PlanCompanionSchema.unit(unit));
+                var positions = PlanCompanionSchema.unit(unit);
+                relationships.unit(positions);
+                if (stage != null) stage.unit(positions);
               });
             });
             stream.expect("}");
@@ -410,6 +417,13 @@ final class PlanDirectoryInspection {
         case "stages.json" -> {
           PlanCompanionSchema.stages(value);
           relationships.stages(value);
+          if (stage != null) {
+            var counts =
+                (List<?>)
+                    Objects.requireNonNull(
+                        ((Map<?, ?>) Objects.requireNonNull(value)).get("stages"));
+            Objects.requireNonNull(changes).order(stage.finish(counts));
+          }
         }
         case "floating.json" -> PlanCompanionSchema.floating(value);
         case "views.json" -> {
@@ -430,7 +444,7 @@ final class PlanDirectoryInspection {
       if (schematic != null) schematic.add(cell);
       // There is no list of cells only when the caller takes the changes.
       else if ("write".equals(cell.get("kind")) || "clear".equals(cell.get("kind")))
-        Objects.requireNonNull(changes).accept(cell);
+        Objects.requireNonNull(changes).cell(cell);
     }
 
     Accepted finish() {

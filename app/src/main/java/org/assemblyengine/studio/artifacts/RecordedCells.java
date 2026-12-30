@@ -66,19 +66,6 @@ final class RecordedCells implements RecordReader.Cells {
     return unit == 0 ? 0 : ends[unit - 1];
   }
 
-  /// The unit boundary and every position must agree with the checked plan's order.
-  boolean matchesUnit(int unit, List<?> ordered) {
-    int first = start(unit);
-    if (ordered.size() != ends[unit] - first) return false;
-    for (int i = 0; i < ordered.size(); i++) {
-      var position = (List<?>) ordered.get(i);
-      for (int axis = 0; axis < 3; axis++) {
-        if (positions[3 * (first + i) + axis] != (Long) position.get(axis)) return false;
-      }
-    }
-    return true;
-  }
-
   /// Marks the units that `left` names every cell of, refusing a unit left in part and a left cell
   /// the request does not have once.
   BitSet unitsLeft(Map<PlanCellPosition, Boolean> left) throws ReceiptStoreInspection.Failure {

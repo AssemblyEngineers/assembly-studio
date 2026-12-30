@@ -13,6 +13,8 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -140,12 +142,21 @@ class WorldPlansTest {
   }
 
   private void receipt(String id, boolean imported) throws IOException {
-    var directory = RecordFixtures.apply(root.resolve("staging"), 1, 1);
+    receipt(id, imported, 1, null);
+  }
+
+  private void receipt(String id, boolean imported, int sequence, Long stage) throws IOException {
+    var directory = RecordFixtures.apply(root.resolve("staging"), sequence, 1);
     var request = directory.resolve("request.json");
     var file = directory.resolve("receipt.json");
     var fields = new HashMap<>(Json.object(Json.parse(Files.readString(file))));
-    String key = id + ":" + RecordFixtures.id(1);
-    Files.writeString(request, Files.readString(request).replace("p-0123456789abcdef", id));
+    String key = id + ":" + RecordFixtures.id(sequence);
+    String text = Files.readString(request).replace("p-0123456789abcdef", id);
+    if (stage != null) {
+      fields.put("stage", stage);
+      text = text.replace("[0,0,0]", "[" + stage + ",0,0]");
+    }
+    Files.writeString(request, text);
     String fingerprint = RecordReader.fingerprint(request);
     fields.put("plan_id", id);
     fields.put("request", fingerprint);
@@ -171,6 +182,45 @@ class WorldPlansTest {
     Files.move(
         directory,
         Files.createDirectories(store.resolve("history/entries")).resolve(directory.getFileName()));
+  }
+
+  @Test
+  void readsOnePlanPerLookupAndChecksBothStageRequests() throws Exception {
+    String id = plan(false, "bay.floor", "minecraft:overworld", true, false, false);
+    receipt(id, false, 1, 0L);
+    receipt(id, false, 2, 1L);
+    var world = world(Map.of(), 0);
+    var scope = ArtifactScope.world(world);
+    var entries = new TreeMap<String, ReceiptStoreEntry>();
+    for (Path directory : ReceiptStoreFiles.receiptDirectories(scope.receipts())) {
+      String record = directory.getFileName().toString();
+      entries.put(
+          record,
+          ReceiptStoreEntry.decode(
+              record,
+              ReceiptStoreFiles.entryFiles(directory),
+              RecordLimits.DEFAULT,
+              new ReceiptStoreEntry.Kept(),
+              world));
+    }
+    var history = ReceiptStoreRelationships.validate(entries);
+    var reads = new AtomicInteger();
+    // A name absent from the plan forces the lookup to visit both stages.
+    for (int lookup = 1; lookup <= 2; lookup++) {
+      var result =
+          history.appliedReceipt(
+              scope,
+              receipt -> {
+                reads.incrementAndGet();
+                return PlanInspection.changes(world, "bay.absent", receipt);
+              });
+      assertTrue(result.known());
+      assertNull(result.receipt());
+      assertEquals(lookup, reads.get());
+    }
+    Path file = scope.receipts().resolve(RecordFixtures.id(1)).resolve("receipt.json");
+    Files.writeString(file, Files.readString(file).replace("\"stage\":0", "\"stage\":1"));
+    assertFalse(ReceiptStoreInspection.appliedReceipt(world, "absent").known());
   }
 
   @Test

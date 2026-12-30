@@ -8,6 +8,7 @@ import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.AppliedLookup;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Failure;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Receipt;
@@ -107,43 +108,41 @@ final class ReceiptStoreRelationships {
   private record PlanKey(String id, boolean imported, String dimension) {}
 
   AppliedLookup appliedReceipt(ArtifactScope scope, String element) throws IOException, Failure {
-    var changes = new HashMap<PlanKey, Optional<Set<List<?>>>>();
+    var world = scope.format();
+    return appliedReceipt(
+        scope,
+        receipt ->
+            world == null
+                ? PlanInspection.changes(scope.root(), receipt.planId(), element)
+                : PlanInspection.changes(world, element, receipt));
+  }
+
+  AppliedLookup appliedReceipt(
+      ArtifactScope scope, Function<Receipt, Optional<PlanInspection.Changes>> readPlan)
+      throws IOException, Failure {
+    // Evidence is local to this lookup. Only the request check varies between stages.
+    var changes = new HashMap<PlanKey, Optional<PlanInspection.Changes>>();
+    var world = scope.format();
     // Receipt order is publication order. The latest candidate may make the outcome unknown.
     for (var entry : entries.reversed()) {
       Receipt receipt = entry.receipt();
       String rollback = activeRollbacks.get(receipt.id());
       if (!isApplyCandidate(receipt) || "done".equals(rollback)) continue;
-      var positions = positions(scope, element, entry, changes);
-      if (positions.isEmpty() || entry.request() == null) return new AppliedLookup(null, false);
-      if (entry.request().changesElement(positions.orElseThrow())) {
+      var key =
+          new PlanKey(
+              receipt.planId(),
+              world != null && world.importedReceipt(receipt.id()),
+              receipt.dimension());
+      var checked = changes.computeIfAbsent(key, ignored -> readPlan.apply(receipt));
+      if (checked.isEmpty() || entry.request() == null) return new AppliedLookup(null, false);
+      var plan = checked.orElseThrow();
+      if (world != null && !plan.matches(entry)) return new AppliedLookup(null, false);
+      if (entry.request().changesElement(plan.positions())) {
         boolean known = receipt.state().equals("done") && !"prepared".equals(rollback);
         return new AppliedLookup(known ? receipt : null, known);
       }
     }
     return new AppliedLookup(null, true);
-  }
-
-  private static Optional<Set<List<?>>> positions(
-      ArtifactScope scope,
-      String element,
-      ReceiptStoreEntry entry,
-      Map<PlanKey, Optional<Set<List<?>>>> cache) {
-    var receipt = entry.receipt();
-    var world = scope.format();
-    // A stage is evidence about this particular request. Another receipt cannot establish it.
-    if (world != null && receipt.stage().isPresent())
-      return PlanInspection.changedPositions(world, element, entry);
-    var key =
-        new PlanKey(
-            receipt.planId(),
-            world != null && world.importedReceipt(receipt.id()),
-            receipt.dimension());
-    return cache.computeIfAbsent(
-        key,
-        plan ->
-            world == null
-                ? PlanInspection.changedPositions(scope.root(), plan.id(), element)
-                : PlanInspection.changedPositions(world, element, entry));
   }
 
   private static boolean isApplyCandidate(Receipt receipt) {

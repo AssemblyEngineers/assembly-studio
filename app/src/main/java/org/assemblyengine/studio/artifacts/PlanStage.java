@@ -1,82 +1,82 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Failure;
 
-/// A staged apply must name exactly the consecutive units of its stage. Recheck the original
-/// fingerprints when streaming the order a second time, since stages.json follows order.json.
+/// Retain the exact ordered coordinates and unit boundaries only for a staged world lookup. The
+/// plan reader checks both files and their fingerprints before this evidence is used.
 final class PlanStage {
-  private record Range(int first, int count) {}
+  private final LongStream.Builder coordinates = LongStream.builder();
+  private final IntStream.Builder unitStarts = IntStream.builder();
+  private int cells;
 
-  private PlanStage() {}
-
-  static boolean matches(WorldPlan plan, PlanInspection.Result result, ReceiptStoreEntry entry)
-      throws IOException, Failure {
-    var manifest = Objects.requireNonNull(result.manifest());
-    var stage = entry.receipt().stage();
-    if (stage.isEmpty()) return manifest.staging().isEmpty();
-    if (manifest.staging().isEmpty()
-        || stage.getAsLong() >= manifest.staging().orElseThrow().stageCount()) return false;
-    var request = entry.request();
-    if (request == null) return false;
-    var limits = PlanLimits.DEFAULT;
-    var bytes = limits.document(plan.manifest(), "manifest.json");
-    if (!ArtifactSha256.fingerprint(bytes).equals(result.version())) return false;
-    // The preceding full inspection validated the schema and stage counts for these exact bytes.
-    var fields =
-        (Map<?, ?>)
-            Objects.requireNonNull(
-                ArtifactJson.parse(ArtifactJson.decode(bytes, limits.documentBytes())));
-    var files = (Map<?, ?>) Objects.requireNonNull(fields.get("files"));
-    Path directory = Objects.requireNonNull(plan.manifest().getParent());
-    var stages = limits.document(directory.resolve("stages.json"), "stages.json");
-    if (!ArtifactSha256.fingerprint(stages).equals(files.get("stages.json"))) return false;
-    var range = range(stages, (int) stage.getAsLong());
-    if (range.count() != request.units()) return false;
-    return matchesOrder(
-        directory.resolve("order.json"),
-        ReceiptSchema.required(files, "order.json"),
-        range,
-        request.recordedCells());
-  }
-
-  private static Range range(byte[] bytes, int stage) throws IOException {
-    var fields =
-        (Map<?, ?>)
-            Objects.requireNonNull(
-                ArtifactJson.parse(ArtifactJson.decode(bytes, PlanLimits.DEFAULT.documentBytes())));
-    var counts = (List<?>) Objects.requireNonNull(fields.get("stages"));
-    int first = 0;
-    for (int i = 0; i < stage; i++) first += ((Long) counts.get(i)).intValue();
-    return new Range(first, ((Long) counts.get(stage)).intValue());
-  }
-
-  private static boolean matchesOrder(
-      Path file, String fingerprint, Range range, RecordedCells cells) throws IOException {
-    var limits = PlanLimits.DEFAULT;
-    var digest = ArtifactSha256.newDigest();
-    int[] unit = {0};
-    try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-      var stream =
-          new PlanJsonStream(
-              input, digest, "order.json", limits.planBytes(), limits.documentBytes());
-      stream.expect("{\"units\":");
-      stream.array(() -> {
-        int relative = unit[0]++ - range.first();
-        var positions = PlanCompanionSchema.unit(stream.value());
-        if (relative >= 0 && relative < range.count() && !cells.matchesUnit(relative, positions))
-          throw new IllegalArgumentException("Request does not match the staged order");
-      });
-      stream.expect("}");
-      stream.end();
+  void unit(List<?> positions) {
+    unitStarts.add(cells);
+    for (Object position : positions) {
+      for (Object axis : (List<?>) position) coordinates.add((Long) axis);
+      cells++;
     }
-    return unit[0] >= range.first() + range.count()
-        && fingerprint.equals(ArtifactSha256.finishFingerprint(digest));
+  }
+
+  Order finish(List<?> counts) {
+    unitStarts.add(cells);
+    int[] stages = new int[counts.size() + 1];
+    for (int i = 0; i < counts.size(); i++)
+      stages[i + 1] = stages[i] + ((Long) counts.get(i)).intValue();
+    return new Order(coordinates.build().toArray(), unitStarts.build().toArray(), stages);
+  }
+
+  record Order(long[] positions, int[] units, int[] stages) {
+    boolean matches(ReceiptStoreEntry entry) throws IOException, Failure {
+      var stage = entry.receipt().stage();
+      var request = entry.request();
+      if (request == null || stage.isEmpty() || stage.getAsLong() >= stages.length - 1)
+        return false;
+      int index = (int) stage.getAsLong();
+      int first = stages[index];
+      int end = stages[index + 1];
+      if (request.units() != end - first) return false;
+      var check = new Match(this, first, end);
+      request.cells(check);
+      return check.unit == end;
+    }
+  }
+
+  private static final class Match implements RecordReader.Cells {
+    private final Order order;
+    private final int end;
+    private int unit;
+    private int cell;
+
+    Match(Order order, int first, int end) {
+      this.order = order;
+      this.end = end;
+      unit = first;
+      cell = order.units()[first];
+    }
+
+    @Override
+    public void cell(Map<?, ?> value) {
+      if (unit >= end || cell >= order.units()[unit + 1]) throw mismatch();
+      var at = (List<?>) Objects.requireNonNull(value.get("at"));
+      for (int axis = 0; axis < 3; axis++)
+        if (order.positions()[3 * cell + axis] != (Long) at.get(axis)) throw mismatch();
+      cell++;
+    }
+
+    @Override
+    public void endUnit() {
+      if (unit >= end || cell != order.units()[unit + 1]) throw mismatch();
+      unit++;
+    }
+
+    private static IllegalArgumentException mismatch() {
+      return new IllegalArgumentException("Request does not match the staged order");
+    }
   }
 }
