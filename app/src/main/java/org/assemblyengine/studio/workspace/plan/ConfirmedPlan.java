@@ -8,6 +8,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.PlanConfirmations;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.jspecify.annotations.Nullable;
 
 /// The plan the builder confirmed for the site's inputs, remembered for the next time the site
 /// opens.
@@ -18,7 +19,7 @@ import org.assemblyengine.studio.workspace.site.SiteMemory;
 /// already under way, which was made for the earlier choice and would otherwise replace it.
 public final class ConfirmedPlan {
   private final PlanConfirmations confirmations;
-  private final SiteMemory memory;
+  private final @Nullable SiteMemory memory;
   private final SavedArtifactCatalog saved;
   private final SiteArtifactReads reads;
   private final SavedFileRefresh savedFiles;
@@ -32,7 +33,7 @@ public final class ConfirmedPlan {
   /// @param standing the plan on stage, whose stage limit a confirmation can learn
   public ConfirmedPlan(
       PlanConfirmations confirmations,
-      SiteMemory memory,
+      @Nullable SiteMemory memory,
       SavedArtifactCatalog saved,
       SiteArtifactReads reads,
       SavedFileRefresh savedFiles,
@@ -58,8 +59,9 @@ public final class ConfirmedPlan {
   boolean choose(SiteState.Planned confirmation) {
     var previous = confirmations.active();
     if (!confirmations.choose(confirmation)) return false;
-    if (previous != confirmations.active()) {
-      saved.prefer(confirmations.active());
+    var active = confirmations.active();
+    if (active != null && previous != active) {
+      saved.prefer(active);
       remember();
       // A catalog already reading the previous active choice must not replace this decision.
       if (reads.scanning()) savedFiles.refresh();
@@ -70,11 +72,13 @@ public final class ConfirmedPlan {
   /// Learns the stage limit of the plan on stage from the inspection a command form chose it with.
   void observeStage(CommandForm.Selection selection) {
     var freshness = standing.freshness();
-    var target = selection.target();
+    // A command form hands on a selection without a refusal only with the target it read.
+    var target = Objects.requireNonNull(selection.target());
     if (!target.id().equals(freshness.stagingPlan())) return;
     var previous = confirmations.active();
     confirmations.learnOrigin(freshness.exactConfirmation(target), selection.plan());
-    if (previous != confirmations.active()) saved.prefer(confirmations.active());
+    var active = confirmations.active();
+    if (active != null && previous != active) saved.prefer(active);
     remember();
   }
 

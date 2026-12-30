@@ -190,7 +190,7 @@ public final class SceneMarks {
 
   /// Why the 3D view has no way to what the plan `id` changes of `element`, or null when it has one
   /// or the layer holds another plan's cells.
-  public @Nullable String elementUnavailable(String id, String element) {
+  public @Nullable String elementUnavailable(@Nullable String id, @Nullable String element) {
     return planLoad != null && planLoad.id.equals(id)
         ? pane.planChanges().elementUnavailable(element)
         : null;

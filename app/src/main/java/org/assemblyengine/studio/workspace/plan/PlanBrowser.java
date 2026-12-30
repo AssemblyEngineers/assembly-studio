@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import javax.swing.JDialog;
 import javax.swing.JTabbedPane;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -20,6 +21,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.PlanEvidence;
+import org.jspecify.annotations.Nullable;
 
 /// Read-only inspection of explicitly selected stored plan manifests.
 public final class PlanBrowser extends ArtifactBrowser {
@@ -28,16 +30,18 @@ public final class PlanBrowser extends ArtifactBrowser {
 
     PlanInspection.Result inspect(String id);
 
-    default InspectionRecordInspection.Result inspectRecord(String id, PlanInspection.Result plan) {
+    default InspectionRecordInspection.@Nullable Result inspectRecord(
+        String id, PlanInspection.Result plan) {
       return null;
     }
   }
 
-  public static JDialog chooseDirectory(Component parent) {
+  public static @Nullable JDialog chooseDirectory(@Nullable Component parent) {
     return chooseDirectory(parent, null);
   }
 
-  public static JDialog chooseDirectory(Component parent, ActionContext actions) {
+  public static @Nullable JDialog chooseDirectory(
+      @Nullable Component parent, @Nullable ActionContext actions) {
     return FilePickers.folder(parent, "Open plan folder", "Open plan folder", null)
         .map(directory -> {
           var dialog = showDirectory(parent, directory);
@@ -47,7 +51,7 @@ public final class PlanBrowser extends ArtifactBrowser {
         .orElse(null);
   }
 
-  public static JDialog showDirectory(Component parent, Path directory) {
+  public static JDialog showDirectory(@Nullable Component parent, Path directory) {
     return show(parent, "Open plan folder", close -> new PlanBrowser(directory, close));
   }
 
@@ -87,14 +91,15 @@ public final class PlanBrowser extends ArtifactBrowser {
   private static final class DirectoryRenders implements SelectionListener {
     private final JTabbedPane tabs = Tabs.create();
     private final StudioPanel unselected = new StudioPanel();
-    private RenderPanel panel;
-    private String inspectedId;
+    private @Nullable RenderPanel panel;
+    private @Nullable String inspectedId;
 
     DirectoryRenders() {
       tabs.getAccessibleContext().setAccessibleName("Plan details and renders");
       tabs.addTab("Renders", unselected);
       tabs.addChangeListener(event -> {
         if (inspectedId != null
+            && panel != null
             && tabs.getSelectedComponent() == panel
             && panel.selectedPlanId() == null) panel.showPlan(inspectedId);
       });
@@ -112,7 +117,7 @@ public final class PlanBrowser extends ArtifactBrowser {
       if (tabs.getTabCount() > 1) tabs.setSelectedIndex(0);
     }
 
-    public void inspected(String id, Object payload) {
+    public void inspected(String id, @Nullable Object payload) {
       if (payload instanceof DirectoryRenderAccess access && access.version() != null) {
         inspectedId = id;
         panel = RenderPanel.readOnly(access);
@@ -126,7 +131,7 @@ public final class PlanBrowser extends ArtifactBrowser {
     }
   }
 
-  private static SitePath.Observation observeManifest(Path directory, String id) {
+  private static SitePath.@Nullable Observation observeManifest(Path directory, String id) {
     if (!id.matches("p-[0-9a-f]{16}")) return null;
     try {
       return SitePath.observe(directory, Path.of("manifest.json"));
@@ -139,7 +144,7 @@ public final class PlanBrowser extends ArtifactBrowser {
 
   /// A render read belongs to the folder and manifest that supplied the summary.
   private record DirectoryRenderAccess(
-      Path directory, SitePath.Observation manifest, String version)
+      Path directory, SitePath.@Nullable Observation manifest, @Nullable String version)
       implements RenderPanel.Backend {
     public RenderInspection.Result inspect(String id) {
       try {
@@ -149,7 +154,9 @@ public final class PlanBrowser extends ArtifactBrowser {
         return result;
       } catch (IOException changed) {
         return new RenderInspection.Result(
-            RenderInspection.Status.REFUSED, changed.getMessage(), List.of());
+            RenderInspection.Status.REFUSED,
+            Objects.requireNonNullElse(changed.getMessage(), changed.toString()),
+            List.of());
       }
     }
 
@@ -163,7 +170,10 @@ public final class PlanBrowser extends ArtifactBrowser {
         verifyPlan(id);
         return image;
       } catch (IOException changed) {
-        return new RenderImage.Result(RenderImage.Status.REFUSED, changed.getMessage(), null);
+        return new RenderImage.Result(
+            RenderImage.Status.REFUSED,
+            Objects.requireNonNullElse(changed.getMessage(), changed.toString()),
+            null);
       }
     }
 
@@ -171,8 +181,9 @@ public final class PlanBrowser extends ArtifactBrowser {
       if (Thread.currentThread().isInterrupted())
         throw new InterruptedIOException("Render reading stopped.");
       try {
-        if (version.equals(PlanDesignInputs.readManifest(manifest, id).manifestFingerprint()))
-          return;
+        // Renders are only shown for a selection that has a version.
+        if (Objects.requireNonNull(version)
+            .equals(PlanDesignInputs.readManifest(manifest, id).manifestFingerprint())) return;
       } catch (IOException | IllegalArgumentException | SecurityException changed) {
         throw new IOException("The plan’s files changed. Refresh to inspect it again.", changed);
       }
@@ -196,15 +207,15 @@ public final class PlanBrowser extends ArtifactBrowser {
     void inspected(String id, PlanInspection.Result result);
   }
 
-  PlanBrowser(Backend backend) {
+  PlanBrowser(@Nullable Backend backend) {
     this(backend, () -> {});
   }
 
-  PlanBrowser(Backend backend, Runnable close) {
+  PlanBrowser(@Nullable Backend backend, Runnable close) {
     this(backend, close, null);
   }
 
-  PlanBrowser(Backend backend, Runnable close, Selection selection) {
+  PlanBrowser(@Nullable Backend backend, Runnable close, @Nullable Selection selection) {
     super(
         "Plan",
         backend == null ? null : adapt(backend),
@@ -214,7 +225,7 @@ public final class PlanBrowser extends ArtifactBrowser {
             if (selection != null) selection.clear();
           }
 
-          public void inspected(String id, Object payload) {
+          public void inspected(String id, @Nullable Object payload) {
             if (selection != null && payload instanceof PlanInspection.Result result)
               selection.inspected(id, result);
           }
@@ -250,8 +261,8 @@ public final class PlanBrowser extends ArtifactBrowser {
   private static Inspection presentation(
       String id,
       PlanInspection.Result plan,
-      InspectionRecordInspection.Result record,
-      String location,
+      InspectionRecordInspection.@Nullable Result record,
+      @Nullable String location,
       Object payload) {
     boolean standalone = location != null;
     boolean read = plan.manifest() != null;
@@ -268,7 +279,7 @@ public final class PlanBrowser extends ArtifactBrowser {
         summary, payload, diagnostic.isBlank() ? null : diagnostic.stripLeading(), read, recovery);
   }
 
-  static String formatRecord(InspectionRecordInspection.Result result) {
+  static String formatRecord(InspectionRecordInspection.@Nullable Result result) {
     if (result == null) return "";
     var text =
         new StringBuilder("\n\n")
@@ -308,7 +319,7 @@ public final class PlanBrowser extends ArtifactBrowser {
         new ManifestFact("Engine build", source.engineBuild()));
   }
 
-  private static String format(String id, PlanInspection.Result result, String location) {
+  private static String format(String id, PlanInspection.Result result, @Nullable String location) {
     var manifest = result.manifest();
     boolean standalone = location != null;
     if (manifest == null) {

@@ -125,7 +125,7 @@ public record PlanEvidence(
         && (cells == CellState.EMPTY || cells == CellState.IN_WORLD);
   }
 
-  public String renderReason(String commandReason) {
+  public @Nullable String renderReason(@Nullable String commandReason) {
     if (readProblem != null) return readProblem;
     return drawsNothing() ? "This plan has no cells to render." : commandReason;
   }

@@ -23,25 +23,25 @@ public final class PlanStanding {
   /// What the Plan pane has read of a plan, which decides Apply beyond what the catalog says.
   interface Evidence {
     /// A catalog plan, with the pane's evidence when the pane has read the same manifest.
-    PlanUse catalogUse(String id, String version, boolean reading);
+    PlanUse catalogUse(@Nullable String id, @Nullable String version, boolean reading);
 
     /// Why Apply can't open for the plan the pane displays, or null.
-    String applyReason(String id, String commandReason);
+    @Nullable String applyReason(String id, @Nullable String commandReason);
 
     /// Why Apply can't open for a catalog plan, or null.
-    String applyReason(PlanUse plan, String commandReason);
+    @Nullable String applyReason(PlanUse plan, @Nullable String commandReason);
   }
 
   /// What the window answers about its commands, since command availability is its job.
   public interface Commands {
     /// Why no plan can be made now, whatever the design, or null.
-    String planPreparationReason();
+    @Nullable String planPreparationReason();
 
     /// The toolbar's next step, or null when it offers none.
-    String toolbarStep();
+    @Nullable String toolbarStep();
 
     /// Why the command `id` can't run now, or null.
-    String unavailableReason(String id);
+    @Nullable String unavailableReason(String id);
 
     /// Why Apply can't run for any plan, or null.
     @Nullable String applyBlocked();
@@ -93,17 +93,17 @@ public final class PlanStanding {
   }
 
   /// What to solve before a plan can be made, or null when no solve is pending.
-  String solveStep() {
+  @Nullable String solveStep() {
     return pendingSolves.any() ? pendingSolves.nextStep() : null;
   }
 
   /// The plan the summary shows when no plan has been chosen.
-  String summaryPlan() {
+  @Nullable String summaryPlan() {
     return saved.summaryPlan(inputs.used(), designEdited());
   }
 
   /// Why the plan `id` is out of date, or null.
-  PlanOutOfDate outOfDate(String id) {
+  @Nullable PlanOutOfDate outOfDate(String id) {
     return freshness().compare(id, designEdited());
   }
 
@@ -115,7 +115,7 @@ public final class PlanStanding {
 
   /// The newest saved plan, or null. It is the plan the header treats as current while the design
   /// is being checked, edited or planned, when no plan matches yet.
-  String newestPlanId() {
+  @Nullable String newestPlanId() {
     return freshness().facts().newestPlan();
   }
 
@@ -137,7 +137,7 @@ public final class PlanStanding {
 
   /// A catalog plan with the pane's evidence. The selected plan counts as being read while its
   /// files are, so a decision waits for them.
-  public PlanUse catalogUse(PlanFreshness freshness, String id) {
+  public PlanUse catalogUse(PlanFreshness freshness, @Nullable String id) {
     boolean reading =
         id != null
             && detail.subject() instanceof SavedArtifactSelection.Plan selected
@@ -152,13 +152,14 @@ public final class PlanStanding {
   }
 
   /// Apply keeps the evidence of the displayed inspection through the handoff to exact review.
-  public String applyReason(String plan, String commandReason) {
+  public @Nullable String applyReason(String plan, @Nullable String commandReason) {
     return displayedPlan(plan) != null
         ? evidence.applyReason(plan, commandReason)
         : catalogApplyReason(freshness(), plan, commandReason);
   }
 
-  public String catalogApplyReason(PlanFreshness freshness, String id, String commandReason) {
+  public @Nullable String catalogApplyReason(
+      PlanFreshness freshness, @Nullable String id, @Nullable String commandReason) {
     var plan = catalogUse(freshness, id);
     return plan.applyPreflight(evidence.applyReason(plan, commandReason), freshness.catalog());
   }
@@ -217,7 +218,7 @@ public final class PlanStanding {
     return detail.displayedPlan() != null;
   }
 
-  private PlanProvenance displayedPlan(String id) {
+  private @Nullable PlanProvenance displayedPlan(String id) {
     var displayed = detail.displayedPlan();
     return displayed != null && displayed.id().equals(id) ? displayed : null;
   }

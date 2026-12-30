@@ -6,10 +6,11 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.SavedInputFailure;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.jspecify.annotations.Nullable;
 
 /// Source-check precedence shared by the toolbar and Create plan dispatch. Saved-input failures
 /// supply the recovery choice, and this rule decides when the design check needs it.
-public record PlanSource(Check check, boolean errors, String unsettled) {
+public record PlanSource(Check check, boolean errors, @Nullable String unsettled) {
   static final String FIX_DESIGN_ERRORS = "Fix design errors before creating a plan.";
   public static final String CHECK_BEFORE_PLAN = "Wait for the engine to check your last change.";
   static final String CHECK_STOPPED_RETRY =
@@ -25,9 +26,9 @@ public record PlanSource(Check check, boolean errors, String unsettled) {
     STARTING(EngineReadiness.STARTING),
     STOPPED(PLAN_NEEDS_ENGINE);
 
-    private final String reason;
+    private final @Nullable String reason;
 
-    Check(String reason) {
+    Check(@Nullable String reason) {
       this.reason = reason;
     }
   }
@@ -53,13 +54,13 @@ public record PlanSource(Check check, boolean errors, String unsettled) {
     return language.diagnostics().stream().anyMatch(SolveStanding::designError);
   }
 
-  public String createRefusal() {
+  public @Nullable String createRefusal() {
     if (check.reason != null) return check.reason;
     return errors ? FIX_DESIGN_ERRORS : unsettled;
   }
 
   /// Keep an expected toolbar step in place with its reason while the check catches up.
-  public String toolbarWait(CommandFlow flow) {
+  public @Nullable String toolbarWait(CommandFlow flow) {
     if (flow.next().contains(CommandFlow.PLAN) || errors && flow.planWaitsForCorrections())
       return createRefusal();
     // An unavailable check takes precedence over the errors it has yet to check again.

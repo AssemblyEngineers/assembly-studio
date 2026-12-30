@@ -12,6 +12,7 @@ import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// The site's one Create plan form: reading what it offers, and showing it for a new plan or for a
 /// changed stage limit. Whoever opens the form says where its submitted run is reported, so the
@@ -28,8 +29,8 @@ public final class PlanForm {
   private final Component parent;
   private final ActionContext actions;
   private final Consumer<LocalCommandRuns.Entry> results;
-  private BiConsumer<CommandForm, CommandDefaults> openerForTest;
-  private Function<Path, PlanGenerationPanel> panelForTest;
+  private @Nullable BiConsumer<CommandForm, CommandDefaults> openerForTest;
+  private @Nullable Function<Path, PlanGenerationPanel> panelForTest;
 
   /// @param slots where the form's read waits and its window is kept
   /// @param parent what the form opens over

@@ -31,6 +31,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// Confirms the fetch of a world's region and registry as two commands that run in order.
 final class FetchWorldPanel extends LocalCommandPanel {
@@ -39,18 +40,24 @@ final class FetchWorldPanel extends LocalCommandPanel {
   private static final String CUSTOM = "Custom";
 
   private final Function<List<Invocation>, LocalCommandRuns.BatchRun> batches;
+  // The superclass constructor calls addFields, which sets these.
+  @SuppressWarnings("NullAway.Init")
   private JTextField configuration, server, dimension, cx, cz, countX, countZ;
+  @SuppressWarnings("NullAway.Init")
   private Prose dimensionHint, cxHint, czHint, countXHint, countZHint, regionHint;
+
+  @SuppressWarnings("NullAway.Init")
   private JComboBox<String> regionChoice;
+
   private Map<String, SiteState.Region> regions = Map.of();
   private boolean choosingRegion;
 
   static JDialog show(
       Component parent,
       Path site,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       LocalCommandRuns owner,
-      SiteMemory memory,
+      @Nullable SiteMemory memory,
       WorkspaceEngine engines,
       CommandDefaults defaults) {
     var panel = new FetchWorldPanel(site, preferences, () -> {}, FetchWorldPanel::batch);
@@ -63,7 +70,7 @@ final class FetchWorldPanel extends LocalCommandPanel {
 
   FetchWorldPanel(
       Path site,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       Runnable closeDialog,
       Function<List<Invocation>, LocalCommandRuns.BatchRun> batches) {
     super(
@@ -112,7 +119,7 @@ final class FetchWorldPanel extends LocalCommandPanel {
     form.field("Region preset", regionChoice);
     var dimensionRow = FormLayout.form();
     dimension = choiceField(dimensionRow, "Dimension", "fetchWorldDimension", "");
-    dimensionHint = dimensionRow.hintAt(0, 0);
+    dimensionHint = Objects.requireNonNull(dimensionRow.hintAt(0, 0)); // Its hint is empty.
     form.full(dimensionRow);
     cx = newField("fetchWorldCx");
     cz = newField("fetchWorldCz");
@@ -124,10 +131,11 @@ final class FetchWorldPanel extends LocalCommandPanel {
     var depth = coordinate("Chunks along Z", countZ);
     form.pair(null, x, null, z);
     form.pair(null, width, null, depth);
-    cxHint = x.hintAt(0, 0);
-    czHint = z.hintAt(0, 0);
-    countXHint = width.hintAt(0, 0);
-    countZHint = depth.hintAt(0, 0);
+    // coordinate() gives each of these an empty hint.
+    cxHint = Objects.requireNonNull(x.hintAt(0, 0));
+    czHint = Objects.requireNonNull(z.hintAt(0, 0));
+    countXHint = Objects.requireNonNull(width.hintAt(0, 0));
+    countZHint = Objects.requireNonNull(depth.hintAt(0, 0));
     regionHint = Prose.small("", "danger-text");
     form.full(regionHint);
     var changes =
@@ -236,7 +244,7 @@ final class FetchWorldPanel extends LocalCommandPanel {
   }
 
   @Override
-  protected String inputProblem() {
+  protected @Nullable String inputProblem() {
     var x = coordinateValue(cx, cxHint, false);
     var z = coordinateValue(cz, czHint, false);
     var width = coordinateValue(countX, countXHint, true);
@@ -261,7 +269,7 @@ final class FetchWorldPanel extends LocalCommandPanel {
     return regionProblems.isEmpty() ? null : "Choose a region within the limits shown above.";
   }
 
-  private static Integer coordinateValue(JTextField field, Prose hint, boolean count) {
+  private static @Nullable Integer coordinateValue(JTextField field, Prose hint, boolean count) {
     var input = field.getText().strip();
     try {
       int value = Integer.parseInt(input);

@@ -14,6 +14,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
+import org.jspecify.annotations.Nullable;
 
 /// The header of the Plan pane. It is always about one plan, the one on show: its name and state,
 /// what is true of it, the buttons that act on it (Apply, Render and the step that moves the design
@@ -32,10 +33,11 @@ final class PlanLead extends StudioPanel {
   /// @param server the server Apply would send a plan to, or null when the site has none chosen
   /// @param step the action that moves the design on, or null when there is none
   /// @param currentId the plan the current design would apply, or null when there is none
-  record State(String sentence, String server, String step, String currentId) {
+  record State(
+      String sentence, @Nullable String server, @Nullable String step, @Nullable String currentId) {
     static final State NONE = new State("", null, null, null);
 
-    State(String sentence, String server, String step) {
+    State(String sentence, @Nullable String server, @Nullable String step) {
       this(sentence, server, step, null);
     }
   }
@@ -47,7 +49,8 @@ final class PlanLead extends StudioPanel {
   /// @param earlier whether the plan on show is not the current one
   /// @param receipt whether a receipt is on show, which Apply and Render do not act on
   /// @param noPlan whether there is nothing to show yet
-  record Shown(String title, String sentence, boolean earlier, boolean receipt, boolean noPlan) {
+  record Shown(
+      String title, @Nullable String sentence, boolean earlier, boolean receipt, boolean noPlan) {
     static final Shown NOTHING = new Shown("No plan yet", null, false, false, true);
   }
 
@@ -63,8 +66,8 @@ final class PlanLead extends StudioPanel {
   private final JButton showCurrent = Buttons.link("Show current plan", Buttons.Height.COMPACT);
   private final JPanel earlierRow;
   private final JPanel actionRow;
-  private ActionContext actions;
-  private String action;
+  private @Nullable ActionContext actions;
+  private @Nullable String action;
   private State state = State.NONE;
   private Shown shown = Shown.NOTHING;
 
@@ -137,7 +140,7 @@ final class PlanLead extends StudioPanel {
     if (action != null && ("server.apply".equals(action) || "plan.render".equals(action)))
       action = null;
     step.setVisible(action != null && Actions.has(action));
-    if (step.isVisible()) {
+    if (action != null && step.isVisible()) {
       step.setText(Actions.get(action).name());
       var reason = actions == null ? null : actions.unavailableReason(action);
       Buttons.block(step, reason);

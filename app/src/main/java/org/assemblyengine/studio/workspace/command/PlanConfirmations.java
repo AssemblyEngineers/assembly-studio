@@ -37,11 +37,13 @@ public final class PlanConfirmations {
 
   /// A legacy run with exact input evidence can learn the stage from the same manifest. A modern
   /// run with an unverified stage already failed to establish that evidence.
-  public void learnOrigin(SiteState.@Nullable Planned exact, PlanInspection.Result inspected) {
+  public void learnOrigin(
+      SiteState.@Nullable Planned exact, PlanInspection.@Nullable Result inspected) {
     if (exact == null
         || !exact.equals(active)
         || exact.stageChoice() != null
         || !exact.hasExactInputs()
+        || inspected == null
         || inspected.manifest() == null
         || !exact.planId().equals(inspected.manifest().planId())
         // hasExactInputs covers the fingerprint.

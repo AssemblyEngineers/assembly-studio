@@ -13,12 +13,13 @@ import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.command.PlanProvenance;
 import org.assemblyengine.studio.workspace.command.SnapshotAge;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
+import org.jspecify.annotations.Nullable;
 
 /// One comparison of saved design evidence and the site's chosen world inputs.
 public record PlanFreshness(
     CommandFlow.Facts facts,
     SiteArtifacts.Snapshot catalog,
-    SiteState.Planned confirmed,
+    SiteState.@Nullable Planned confirmed,
     CommandFlow.Inputs used) {
 
   private static final String WORLD_INPUTS_MATCH =
@@ -39,12 +40,12 @@ public record PlanFreshness(
   static final String SITE_INPUTS_UNKNOWN =
       PlanDesignMatch.CONFIRMED.note() + " " + CHOOSE_SITE_INPUTS;
 
-  SiteArtifacts.Plan plan(String id) {
+  SiteArtifacts.@Nullable Plan plan(@Nullable String id) {
     for (var plan : catalog.plans()) if (plan.id().equals(id)) return plan;
     return null;
   }
 
-  public String planVersion(String id) {
+  public @Nullable String planVersion(@Nullable String id) {
     var saved = plan(id);
     var inputs = saved == null ? null : saved.designInputs();
     return inputs == null ? null : inputs.manifestFingerprint();
@@ -52,22 +53,22 @@ public record PlanFreshness(
 
   /// An inspection that could not open the plan displays no manifest facts. The catalog can still
   /// compare the saved design inputs in that case, independently of the cell read.
-  boolean matchesDisplayedVersion(String id, String version) {
+  boolean matchesDisplayedVersion(String id, @Nullable String version) {
     return version == null || version.equals(planVersion(id));
   }
 
-  PlanDesignMatch inspectedDesign(String id, String version) {
+  PlanDesignMatch inspectedDesign(String id, @Nullable String version) {
     return matchesDisplayedVersion(id, version) ? facts.design(id) : PlanDesignMatch.UNKNOWN;
   }
 
-  PlanOutOfDate compare(String id, boolean dirty) {
+  @Nullable PlanOutOfDate compare(@Nullable String id, boolean dirty) {
     if (id == null || facts.newestPlan() == null) return null;
     var saved = plan(id);
     return saved == null ? null : compareSavedPlan(saved, dirty);
   }
 
   /// Compares a plan from this catalog without looking it up again.
-  PlanOutOfDate compareSavedPlan(SiteArtifacts.Plan saved, boolean dirty) {
+  @Nullable PlanOutOfDate compareSavedPlan(SiteArtifacts.Plan saved, boolean dirty) {
     var id = saved.id();
     var made =
         id.equals(facts.newestPlan())
@@ -78,14 +79,15 @@ public record PlanFreshness(
 
   /// The inspection supplies the inputs for its cells. Reuse the catalog's design comparison when
   /// it describes the same manifest.
-  PlanOutOfDate compareDisplayedPlan(PlanProvenance displayed, boolean dirty) {
+  @Nullable PlanOutOfDate compareDisplayedPlan(PlanProvenance displayed, boolean dirty) {
     var id = displayed.id();
     boolean sameVersion = matchesDisplayedVersion(id, displayed.manifestFingerprint());
     return compareInputs(
         displayed.lastMadeFrom(confirmed), displayedDesignIssue(id, dirty, sameVersion));
   }
 
-  private PlanOutOfDate compareInputs(CommandFlow.Inputs made, PlanOutOfDate issue) {
+  private @Nullable PlanOutOfDate compareInputs(
+      CommandFlow.Inputs made, @Nullable PlanOutOfDate issue) {
     if (!made.differFrom(used)) return issue;
     var before = snapshot(made.snapshot());
     var now = snapshot(used.snapshot());
@@ -95,13 +97,13 @@ public record PlanFreshness(
         SnapshotAge.outOfDate(made, before, used, now));
   }
 
-  String currentPlan(boolean dirty) {
+  @Nullable String currentPlan(boolean dirty) {
     return CommandFlow.current(facts, dirty, used) ? facts.newestPlan() : null;
   }
 
   /// An unconfirmed run can still give Studio the previous stage limit. Missing proof of its design
   /// bytes prevents reuse, but does not prevent a new, reviewed compile.
-  public String stagingPlan() {
+  public @Nullable String stagingPlan() {
     if (!used.complete()) return null;
     var id = facts.newestPlan();
     if (facts.design(id).current() && used.equals(facts.planInputs())) return id;
@@ -122,7 +124,7 @@ public record PlanFreshness(
         && displayed.manifestFingerprint().equals(saved.designInputs().manifestFingerprint());
   }
 
-  SiteState.Planned exactConfirmation(CommandTarget target) {
+  SiteState.@Nullable Planned exactConfirmation(CommandTarget target) {
     if (facts.design(target.id()) != PlanDesignMatch.CONFIRMED || !used.complete()) return null;
     var saved = CommandFlowFacts.confirmation(plan(target.id()), confirmed);
     if (saved == null
@@ -132,9 +134,10 @@ public record PlanFreshness(
   }
 
   /// The current design can have a pending step while a saved plan is still open for review.
-  public record CurrentDesignPlan(String id, String text, String nextAction) {}
+  public record CurrentDesignPlan(@Nullable String id, String text, @Nullable String nextAction) {}
 
-  CurrentDesignPlan currentDesign(boolean dirty, boolean trusted, String pendingSolve) {
+  @Nullable CurrentDesignPlan currentDesign(
+      boolean dirty, boolean trusted, @Nullable String pendingSolve) {
     if (pendingSolve != null) return new CurrentDesignPlan(null, pendingSolve, null);
     var current = currentPlan(dirty);
     if (current == null) return null;
@@ -145,7 +148,8 @@ public record PlanFreshness(
         current.equals(stagingPlan()) ? CommandFlow.STAGING : null);
   }
 
-  CurrentDesignPlan nextDesignPlan(boolean dirty, String blocked, String action) {
+  CurrentDesignPlan nextDesignPlan(
+      boolean dirty, @Nullable String blocked, @Nullable String action) {
     var newest = facts.newestPlan();
     var match = facts.design(newest);
     if (!dirty && match == PlanDesignMatch.CHECKING)
@@ -156,14 +160,14 @@ public record PlanFreshness(
     return new CurrentDesignPlan(null, note + nextStep(action), action);
   }
 
-  static String nextStep(String action) {
+  static String nextStep(@Nullable String action) {
     if (CommandFlow.FETCH.equals(action)) return "Fetch a world snapshot and block list first.";
     if (CommandFlow.PLAN.equals(action)) return "Create a plan for the current design.";
     if (CommandFlow.NEW_DESIGN.equals(action)) return "Add a design file before creating a plan.";
     return "No plan is ready for the current design.";
   }
 
-  public String createRefusal(boolean dirty, boolean trusted) {
+  public @Nullable String createRefusal(boolean dirty, boolean trusted) {
     var id = currentPlan(dirty);
     if (id == null) return null;
     var match = facts.design(id);
@@ -172,11 +176,12 @@ public record PlanFreshness(
 
   /// An unknown site input leaves Studio unable to say what changed. With both site inputs known,
   /// missing provenance can be filled in by making a new plan.
-  static String currentReason(CommandFlow.Inputs made, CommandFlow.Inputs used, boolean trusted) {
+  static @Nullable String currentReason(
+      CommandFlow.Inputs made, CommandFlow.Inputs used, boolean trusted) {
     return currentReason(PlanDesignMatch.CONFIRMED, made, used, trusted);
   }
 
-  private static String currentReason(
+  private static @Nullable String currentReason(
       PlanDesignMatch match, CommandFlow.Inputs made, CommandFlow.Inputs used, boolean trusted) {
     if (!used.complete())
       return match.note() + " " + (trusted ? CHOOSE_SITE_INPUTS : TRUST_SITE_FOR_INPUTS);
@@ -191,7 +196,10 @@ public record PlanFreshness(
   }
 
   PlanHistory.World planWorld(
-      String id, String version, PlanHistory.SnapshotTicks ticks, String server) {
+      String id,
+      @Nullable String version,
+      PlanHistory.SnapshotTicks ticks,
+      @Nullable String server) {
     var saved = plan(id);
     if (version == null || saved == null) return PlanHistory.World.UNKNOWN;
     var publication = PlanProvenance.fromCatalog(saved);
@@ -226,7 +234,7 @@ public record PlanFreshness(
                 snapshot(made.snapshot()),
                 used,
                 snapshot(used.snapshot()),
-                offerCurrent ? CommandDefaults.shortId(current) : null);
+                offerCurrent && current != null ? CommandDefaults.shortId(current) : null);
     return new SnapshotSummary(
         text.stripTrailing(),
         offerCurrent
@@ -234,7 +242,7 @@ public record PlanFreshness(
             : sameVersion && (changed || issue != null) ? CommandFlow.PLAN : null);
   }
 
-  record SnapshotSummary(String text, String action) {
+  record SnapshotSummary(String text, @Nullable String action) {
     SnapshotSummary createBlocked(String reason) {
       return PlanSource.PLAN_NEEDS_ENGINE.equals(reason)
           ? new SnapshotSummary(text + " " + reason, "language.restart")
@@ -242,16 +250,17 @@ public record PlanFreshness(
     }
   }
 
-  private PlanOutOfDate designIssue(String id, boolean dirty) {
+  private @Nullable PlanOutOfDate designIssue(String id, boolean dirty) {
     if (dirty) return PlanOutOfDate.UNSAVED;
     return facts.newestPlan() == null ? null : facts.design(id).issue();
   }
 
-  private PlanOutOfDate displayedDesignIssue(String id, boolean dirty, boolean sameVersion) {
+  private @Nullable PlanOutOfDate displayedDesignIssue(
+      String id, boolean dirty, boolean sameVersion) {
     return sameVersion || dirty ? designIssue(id, dirty) : PlanDesignMatch.UNKNOWN.issue();
   }
 
-  private StoredInputs.Stored snapshot(String selector) {
+  private StoredInputs.@Nullable Stored snapshot(@Nullable String selector) {
     return CommandFlowFacts.acceptedSnapshot(facts.snapshots(), selector);
   }
 
@@ -262,7 +271,7 @@ public record PlanFreshness(
 
   /// The catalog can arrive before a replacement inspection. Its comparison belongs to the
   /// replacement, even if the displayed plan has the same ID.
-  String inspectedDesignNote(String id, String version, boolean dirty) {
+  String inspectedDesignNote(String id, @Nullable String version, boolean dirty) {
     return dirty ? PlanOutOfDate.UNSAVED.sentence() : inspectedDesign(id, version).note();
   }
 }

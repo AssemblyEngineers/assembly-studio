@@ -36,6 +36,7 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.jspecify.annotations.Nullable;
 
 /// Shared read-only artifact list, asynchronous selection, and dialog lifecycle.
 ///
@@ -60,17 +61,21 @@ public class ArtifactBrowser extends DialogScaffold {
     OPEN_PLAN_FOLDER("Open plan folder…", "file.open-plan");
 
     final String label;
-    final String actionId;
+    final @Nullable String actionId;
 
-    Recovery(String label, String actionId) {
+    Recovery(String label, @Nullable String actionId) {
       this.label = label;
       this.actionId = actionId;
     }
   }
 
   record Inspection(
-      String text, Object payload, String diagnostic, boolean completed, Recovery recovery) {
-    Inspection(String text, Object payload) {
+      String text,
+      @Nullable Object payload,
+      @Nullable String diagnostic,
+      boolean completed,
+      Recovery recovery) {
+    Inspection(String text, @Nullable Object payload) {
       this(text, payload, null, true, Recovery.NONE);
     }
   }
@@ -88,14 +93,14 @@ public class ArtifactBrowser extends DialogScaffold {
   interface SelectionListener {
     void clear();
 
-    void inspected(String id, Object payload);
+    void inspected(String id, @Nullable Object payload);
   }
 
   private static final SelectionListener NO_SELECTION_LISTENER =
       new SelectionListener() {
         public void clear() {}
 
-        public void inspected(String id, Object payload) {}
+        public void inspected(String id, @Nullable Object payload) {}
       };
 
   /// How many rows tall the list and the details are in a dialog.
@@ -103,7 +108,7 @@ public class ArtifactBrowser extends DialogScaffold {
 
   private static final int VISIBLE_LIST_ROWS = 4;
 
-  private final Backend backend;
+  private final @Nullable Backend backend;
   private final SelectionListener selectionListener;
   private final String kind;
   private final String prefix;
@@ -123,30 +128,33 @@ public class ArtifactBrowser extends DialogScaffold {
   private final JButton emptyFix = Buttons.secondary("");
   private boolean emptyPresentation;
   private boolean listed;
-  private ActionContext actions;
-  private Runnable readAction;
+  private @Nullable ActionContext actions;
+  private Runnable readAction = () -> {};
   private Recovery recovery = Recovery.NONE;
-  private SwingWorker<?, ?> worker;
+  private @Nullable SwingWorker<?, ?> worker;
   private long generation;
   private boolean closed;
   private boolean publishingListing;
-  private String observationId;
-  private String observation;
-  private String requestedId;
+  private @Nullable String observationId;
+  private @Nullable String observation;
+  private @Nullable String requestedId;
   private String listingMessage = "";
 
-  ArtifactBrowser(String kind, Backend backend, Runnable closeDialog) {
+  ArtifactBrowser(String kind, @Nullable Backend backend, Runnable closeDialog) {
     this(kind, backend, closeDialog, NO_SELECTION_LISTENER);
   }
 
   ArtifactBrowser(
-      String kind, Backend backend, Runnable closeDialog, SelectionListener selectionListener) {
+      String kind,
+      @Nullable Backend backend,
+      Runnable closeDialog,
+      SelectionListener selectionListener) {
     this(kind, backend, closeDialog, selectionListener, false);
   }
 
   ArtifactBrowser(
       String kind,
-      Backend backend,
+      @Nullable Backend backend,
       Runnable closeDialog,
       SelectionListener selectionListener,
       boolean standalone) {
@@ -244,7 +252,9 @@ public class ArtifactBrowser extends DialogScaffold {
         || actions.unavailableReason(action.actionId) != null) return;
     if (dialog() != null) {
       dismiss();
-      SwingUtilities.invokeLater(() -> MenuBars.dispatch(actions, action.actionId));
+      // Attached actions are never taken away again.
+      SwingUtilities.invokeLater(
+          () -> MenuBars.dispatch(Objects.requireNonNull(actions), action.actionId));
     } else MenuBars.dispatch(actions, action.actionId);
   }
 
@@ -269,7 +279,7 @@ public class ArtifactBrowser extends DialogScaffold {
                     && actions != null
                     && actions.unavailableReason(action.actionId) == null);
     String label = select ? "Select " + kind.toLowerCase(Locale.ROOT) : action.label;
-    String id = select ? prefix + ".select" : action.actionId;
+    @Nullable String id = select ? prefix + ".select" : action.actionId;
     next.setText(label);
     next.setActionCommand(id);
     next.setEnabled(available);
@@ -334,7 +344,8 @@ public class ArtifactBrowser extends DialogScaffold {
 
   /// Opens a browser beside the other windows. The factory is given what the browser runs after its
   /// window closes.
-  static JDialog show(Component parent, String title, Function<Runnable, ArtifactBrowser> create) {
+  static JDialog show(
+      @Nullable Component parent, String title, Function<Runnable, ArtifactBrowser> create) {
     return create.apply(() -> {}).show(parent, title);
   }
 
@@ -401,7 +412,8 @@ public class ArtifactBrowser extends DialogScaffold {
         () -> inspect(id),
         previous);
     run(
-        () -> backend.inspectSelection(id),
+        // Only a backend's listing fills the list, so a selected id has one.
+        () -> Objects.requireNonNull(backend).inspectSelection(id),
         result -> {
           recovery = result.recovery();
           boolean retry = recovery == Recovery.RETRY;
@@ -446,7 +458,7 @@ public class ArtifactBrowser extends DialogScaffold {
     refresh.setActionCommand(prefix + "." + label.toLowerCase(Locale.ROOT));
   }
 
-  private void publish(String message, String diagnostic) {
+  private void publish(String message, @Nullable String diagnostic) {
     diagnosticHost.removeAll();
     diagnosticHost.setVisible(diagnostic != null);
     if (diagnostic != null)
@@ -457,7 +469,7 @@ public class ArtifactBrowser extends DialogScaffold {
     detailContent.repaint();
   }
 
-  private String staleObservation(String selected) {
+  private String staleObservation(@Nullable String selected) {
     return observation != null && !observation.isBlank() && Objects.equals(selected, observationId)
         ? "\n\nPrevious result may be out of date:\n" + observation
         : "";

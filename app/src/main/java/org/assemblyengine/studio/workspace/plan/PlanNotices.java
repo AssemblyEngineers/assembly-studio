@@ -7,6 +7,7 @@ import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
+import org.jspecify.annotations.Nullable;
 
 /// What the plan summary, the preview's slice, the saved renders and the Plan pane's lead say about
 /// a plan the design or the world data has moved past, and the step each offers.
@@ -18,13 +19,13 @@ public final class PlanNotices {
   /// What the window answers about its commands, which decides the step a notice offers.
   public interface Commands {
     /// Why the command `id` can't run now, or null.
-    String unavailableReason(String id);
+    @Nullable String unavailableReason(String id);
 
     /// Whether `id` is the toolbar's step now.
     boolean primaryCommand(String id);
 
     /// The toolbar's next step, or null when it offers none.
-    String toolbarStep();
+    @Nullable String toolbarStep();
   }
 
   private static final String APPLY_OPENS_REVIEW = "Apply opens a review for this saved plan.";
@@ -36,7 +37,7 @@ public final class PlanNotices {
   private final PreviewData preview;
   private final SliceState sliceState;
   private final RenderPanel renders;
-  private final Supplier<String> server;
+  private final Supplier<@Nullable String> server;
   private final Commands commands;
 
   /// Shows on the preview's slice what the plan it draws says, and the step it offers.
@@ -59,7 +60,7 @@ public final class PlanNotices {
       PreviewData preview,
       SliceState sliceState,
       RenderPanel renders,
-      Supplier<String> server,
+      Supplier<@Nullable String> server,
       Commands commands) {
     this.demo = demo;
     this.standing = standing;
@@ -109,7 +110,7 @@ public final class PlanNotices {
     boolean changedPlan = outOfDate != null;
     var summary = preview.summary();
     var detail = preview.details();
-    if (changedPlan) {
+    if (outOfDate != null) {
       if (preview.planReason().isEmpty())
         summary = CommandDefaults.shortId(displayed.id()) + " · " + outOfDate.brief();
       detail += "\n" + outOfDate.sentence();
@@ -133,7 +134,7 @@ public final class PlanNotices {
     var solve = changed == null ? null : standing.solveStep();
     var wait =
         changed == null ? null : solve != null ? solve : commands.unavailableReason("plan.again");
-    if (solve != null) changed = PlanStanding.joinNotes(changed, wait);
+    if (changed != null && solve != null) changed = PlanStanding.joinNotes(changed, solve);
     renders.planOutOfDate(changed, wait);
   }
 
@@ -160,7 +161,10 @@ public final class PlanNotices {
   /// files or awaits a solve), the newest plan stands as the current one, so an older plan chosen
   /// in History still reads as earlier.
   static PlanLead.State leadState(
-      PlanFreshness.CurrentDesignPlan current, String server, String step, String newestPlan) {
+      PlanFreshness.CurrentDesignPlan current,
+      @Nullable String server,
+      @Nullable String step,
+      @Nullable String newestPlan) {
     var currentId = current.id() != null ? current.id() : newestPlan;
     return new PlanLead.State(current.text(), server, step, currentId);
   }
@@ -171,8 +175,9 @@ public final class PlanNotices {
       if (blocked != null) summary = summary.createBlocked(blocked);
     }
     var action = summary.action();
-    if ("language.restart".equals(action) && commands.unavailableReason(action) != null)
-      action = null;
+    if (action != null
+        && "language.restart".equals(action)
+        && commands.unavailableReason(action) != null) action = null;
     pane.snapshot(summary.text(), action);
   }
 }

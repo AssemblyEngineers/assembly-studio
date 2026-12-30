@@ -62,7 +62,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     void cancel();
   }
 
-  public record PreparationProblem(String message, String detail) {}
+  public record PreparationProblem(String message, @Nullable String detail) {}
 
   private final Path site;
   private final Supplier<? extends Run> runs;
@@ -198,7 +198,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     remedy.setText(offeredRemedy.label());
   }
 
-  protected final void defaultsPreferences(StudioPreferences preferences) {
+  protected final void defaultsPreferences(@Nullable StudioPreferences preferences) {
     this.preferences = preferences;
   }
 

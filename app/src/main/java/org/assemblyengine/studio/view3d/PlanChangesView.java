@@ -208,7 +208,7 @@ public final class PlanChangesView {
 
   /// Why there is no going to what the plan changes of `element`: its cells lie past the ones that
   /// are drawn. Null when there is, or when the plan's cells are not read yet.
-  public @Nullable String elementUnavailable(String element) {
+  public @Nullable String elementUnavailable(@Nullable String element) {
     if (plan == null || !plan.truncated() || plan.changes().has(element)) return null;
     return String.format(
         Locale.ROOT,
@@ -246,7 +246,7 @@ public final class PlanChangesView {
 
   /// Goes to what the plan changes of one element, or of none for null, once it is drawn. Next
   /// change goes on from there.
-  public void goToElement(String element) {
+  public void goToElement(@Nullable String element) {
     whenDrawn(() -> {
       var boxes = new ArrayList<SliceSource.Extent>();
       var groups = groups();

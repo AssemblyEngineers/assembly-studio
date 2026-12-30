@@ -52,6 +52,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.preview.SceneAssets;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 final class RenderAllPanel extends LocalCommandPanel {
   private static final Pattern PLAN_ID = Pattern.compile("p-[0-9a-f]{16}");
@@ -59,8 +60,9 @@ final class RenderAllPanel extends LocalCommandPanel {
   // Each saved view contributes one command to a batch.
   private static final int MAX_SAVED_VIEWS = 64;
 
-  private record PreparedViews(PlanInspection.Manifest manifest, String version, String game) {
-    boolean matches(PlanInspection.Result current) {
+  private record PreparedViews(
+      PlanInspection.Manifest manifest, @Nullable String version, @Nullable String game) {
+    boolean matches(PlanInspection.@Nullable Result current) {
       return current != null
           && manifest.equals(current.manifest())
           && Objects.equals(version, current.version());
@@ -69,24 +71,41 @@ final class RenderAllPanel extends LocalCommandPanel {
 
   private record ReviewedArchive(String argument, Checked archive) {}
 
+  // The superclass constructor calls addFields, which sets these and the widgets marked below.
+  @SuppressWarnings("NullAway.Init")
   private JTextField plan, assets;
+
+  @SuppressWarnings("NullAway.Init")
   private JComboBox<String> image;
+
+  @SuppressWarnings("NullAway.Init")
   private JComboBox<String> view;
+
   private FileBrowser archiveBrowser = FileBrowser.CHOOSERS;
-  private SceneAssets archiveChoices;
+  private @Nullable SceneAssets archiveChoices;
   private boolean standaloneArchives;
   private Runnable unsubscribeArchives = () -> {};
   private Runnable cancelArchiveCheck = () -> {};
   private boolean checkingArchive;
-  private Decision archiveDecision;
-  private ReviewedArchive reviewedArchive;
-  private SceneAssets.WriteProblem shownArchiveProblem;
+  private @Nullable Decision archiveDecision;
+  private @Nullable ReviewedArchive reviewedArchive;
+  private SceneAssets.@Nullable WriteProblem shownArchiveProblem;
+
+  @SuppressWarnings("NullAway.Init")
   private StudioPanel archiveSaveNotice;
+
   private boolean autoLoad;
+
+  @SuppressWarnings("NullAway.Init")
   private JButton load;
+
+  @SuppressWarnings("NullAway.Init")
   private Prose discovery;
+
+  @SuppressWarnings("NullAway.Init")
   private Prose archiveHint, outputFiles;
-  private PreparedViews prepared;
+
+  private @Nullable PreparedViews prepared;
   private long generation;
   private boolean disposed;
   private final BiFunction<Path, String, PlanInspection.Result> inspect;
@@ -98,7 +117,7 @@ final class RenderAllPanel extends LocalCommandPanel {
       LocalCommandRuns owner,
       WorkspaceEngine engines,
       CommandForm.Selection selection,
-      SceneAssets siteArchives) {
+      @Nullable SceneAssets siteArchives) {
     var panel = new RenderAllPanel(site, () -> {});
     if (siteArchives != null) panel.shareArchiveChoice(siteArchives);
     return showDialog(
@@ -156,7 +175,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     assets = newField("renderAllAssets");
     var archiveLabel = "Asset archive";
     form.field(archiveLabel, CommandPickers.fileField(assets, archiveLabel), "");
-    archiveHint = form.hintAt(1, 0);
+    archiveHint = Objects.requireNonNull(form.hintAt(1, 0)); // Its hint is empty.
     archiveHint.setName("renderAllArchiveHint");
     archiveSaveNotice = new StudioPanel(new BorderLayout());
     archiveSaveNotice.setOpaque(false);
@@ -239,7 +258,7 @@ final class RenderAllPanel extends LocalCommandPanel {
         });
   }
 
-  private PreparedViews inspectViews(String selected) {
+  private @Nullable PreparedViews inspectViews(String selected) {
     try {
       var result = inspect.apply(site(), selected);
       if (result == null || result.manifest() == null) return null;
@@ -253,7 +272,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     }
   }
 
-  private void publishViews(long request, CommandTarget selected, PreparedViews result) {
+  private void publishViews(long request, CommandTarget selected, @Nullable PreparedViews result) {
     if (disposed) return;
     // A changed selection can start a new read only after the previous one releases the loader.
     load.setEnabled(true);
@@ -264,7 +283,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     var manifest = result == null ? null : result.manifest();
     if (selected.changed(result == null ? null : result.version()))
       discovery.setText(CommandForm.RENDER.selectionChangedReason());
-    else if (hasUsableViews(selected.id(), manifest)) showViewChoices(result);
+    else if (result != null && hasUsableViews(selected.id(), manifest)) showViewChoices(result);
     else discovery.setText(unavailableViews(manifest));
     selectionChanged();
   }
@@ -273,14 +292,15 @@ final class RenderAllPanel extends LocalCommandPanel {
     return PLAN_ID.matcher(text).matches();
   }
 
-  private static boolean hasUsableViews(String selected, PlanInspection.Manifest manifest) {
+  private static boolean hasUsableViews(
+      String selected, PlanInspection.@Nullable Manifest manifest) {
     return manifest != null
         && manifest.planId().equals(selected)
         && !manifest.views().isEmpty()
         && manifest.views().size() <= MAX_SAVED_VIEWS;
   }
 
-  private static String unavailableViews(PlanInspection.Manifest manifest) {
+  private static String unavailableViews(PlanInspection.@Nullable Manifest manifest) {
     return manifest != null && manifest.views().size() > MAX_SAVED_VIEWS
         ? "More than " + MAX_SAVED_VIEWS + " views; use Render view for individual renders."
         : "Views unavailable. Inspect the plan before retrying.";
@@ -305,14 +325,14 @@ final class RenderAllPanel extends LocalCommandPanel {
   }
 
   @Override
-  protected String inputProblem() {
+  protected @Nullable String inputProblem() {
     var problem = archiveInputProblem();
     if (problem != null) return problem;
     if (plan.getText().isBlank()) return "Choose a saved plan.";
     return prepared == null ? "Load views from the selected saved plan." : null;
   }
 
-  private String archiveInputProblem() {
+  private @Nullable String archiveInputProblem() {
     if (checkingArchive) {
       inputHint(archiveHint, assets, "Checking the selected asset archive…", false);
       return "Wait for the archive check to finish.";
@@ -336,11 +356,11 @@ final class RenderAllPanel extends LocalCommandPanel {
     return missing || invalid ? "Choose an asset archive before rendering." : null;
   }
 
-  private String planGame() {
+  private @Nullable String planGame() {
     return prepared == null ? null : prepared.game();
   }
 
-  private String archiveHint(boolean missing, boolean invalid) {
+  private @Nullable String archiveHint(boolean missing, boolean invalid) {
     if (invalid) return "Choose a valid path to the asset archive.";
     if (archiveDecision != null && archiveDecision.message() != null) {
       if (archiveDecision.eligibility() == Eligibility.RENDER_ONLY)
@@ -413,7 +433,8 @@ final class RenderAllPanel extends LocalCommandPanel {
         frozen,
         batches.apply(frozen),
         () -> {
-          if (!selection.matches(inspect.apply(site(), selection.manifest().planId())))
+          if (selection == null
+              || !selection.matches(inspect.apply(site(), selection.manifest().planId())))
             return "The saved plan changed or could not be inspected. Load views and review commands again.";
           if (archive != null && !archive.stillAvailable())
             return "The asset archive changed or could not be read. Choose it and review the commands again.";
@@ -493,7 +514,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     generation++;
     cancelArchiveCheck.run();
     unsubscribeArchives.run();
-    if (standaloneArchives) archiveChoices.close();
+    if (standaloneArchives && archiveChoices != null) archiveChoices.close();
     super.close();
   }
 
@@ -532,11 +553,13 @@ final class RenderAllPanel extends LocalCommandPanel {
 
   private void archiveChoiceChanged() {
     if (disposed) return;
-    showArchiveWriteProblem(archiveChoices.archiveWriteProblem());
+    // shareArchiveChoice sets the choices before it subscribes.
+    var choices = Objects.requireNonNull(archiveChoices);
+    showArchiveWriteProblem(choices.archiveWriteProblem());
     // The archive already shown in the form is a review input. Only its own chooser can
     // replace it, even if another surface changes or clears the site's choice.
     if (!checkingArchive && assets.getText().isBlank()) {
-      archiveChoices
+      choices
           .renderArchive()
           .ifPresent(archive -> {
             archiveDecision = null;
@@ -551,8 +574,10 @@ final class RenderAllPanel extends LocalCommandPanel {
     checkingArchive = true;
     archiveDecision = null;
     selectionChanged();
+    // applyDefaults shares a choice before it installs the chooser.
+    var choices = Objects.requireNonNull(archiveChoices);
     cancelArchiveCheck =
-        archiveChoices.pick(
+        choices.pick(
             path,
             Surface.RENDER,
             planGame(),
@@ -560,13 +585,13 @@ final class RenderAllPanel extends LocalCommandPanel {
               if (disposed) return;
               checkingArchive = false;
               archiveDecision = decision;
-              if (decision.eligibility() != Eligibility.REFUSED)
-                reviewArchive(path, decision.archive());
+              if (decision.eligibility() != Eligibility.REFUSED) // Only a refusal has no archive.
+              reviewArchive(path, Objects.requireNonNull(decision.archive()));
               selectionChanged();
             });
   }
 
-  private Checked reviewedArchive(String argument) {
+  private @Nullable Checked reviewedArchive(String argument) {
     return reviewedArchive != null && reviewedArchive.argument().equals(argument)
         ? reviewedArchive.archive()
         : null;
@@ -577,7 +602,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     assets.setText(reviewedArchive.argument());
   }
 
-  private void showArchiveWriteProblem(SceneAssets.WriteProblem problem) {
+  private void showArchiveWriteProblem(SceneAssets.@Nullable WriteProblem problem) {
     if (shownArchiveProblem == problem) return;
     shownArchiveProblem = problem;
     archiveSaveNotice.removeAll();

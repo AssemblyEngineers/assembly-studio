@@ -27,6 +27,7 @@ import org.assemblyengine.studio.workspace.command.LatestRead;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
+import org.jspecify.annotations.Nullable;
 
 public final class PlanGenerationPanel extends LocalCommandPanel {
   private static final String CREATE_PLAN_INTRO =
@@ -62,18 +63,29 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
   private BiConsumer<Settings, LocalCommandRuns.Entry> submitted = (settings, entry) -> {};
   private final LatestRead reuse = new LatestRead();
   private final Set<PlanOptions.Match> unavailableMatches = new HashSet<>();
-  private PlanOptions.Match offeredMatch;
-  private PlanOptions options;
-  private Function<Settings, PlanOptions.Match> findMatch;
-  private Supplier<String> stagingRefusal;
-  private BiConsumer<SiteState.Planned, SiteArtifactReads.PlanDisplay> openPlan;
-  private BooleanSupplier repeatAdmission;
+  private PlanOptions.@Nullable Match offeredMatch;
+  private @Nullable PlanOptions options;
+  private @Nullable Function<Settings, PlanOptions.@Nullable Match> findMatch;
+  private @Nullable Supplier<@Nullable String> stagingRefusal;
+  private @Nullable BiConsumer<SiteState.Planned, SiteArtifactReads.PlanDisplay> openPlan;
+  private @Nullable BooleanSupplier repeatAdmission;
 
+  // The superclass constructor calls addFields, which sets these.
+  @SuppressWarnings("NullAway.Init")
   private JTextField snapshot;
+
+  @SuppressWarnings("NullAway.Init")
   private JTextField registry;
+
+  @SuppressWarnings("NullAway.Init")
   private JTextField stage;
+
   private final JButton createPlan;
+
+  @SuppressWarnings("NullAway.Init")
   private JButton openSaved;
+
+  @SuppressWarnings("NullAway.Init")
   private Prose snapshotHint, registryHint, stageHint;
 
   PlanGenerationPanel(Path site, Supplier<Run> runs, Runnable closeDialog) {
@@ -110,7 +122,8 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
         CREATE_PLAN_INTRO,
         "Create plan",
         "Cancel");
-    createPlan = defaultButton();
+    // The superclass has made the Create plan button, which is its default.
+    createPlan = Objects.requireNonNull(defaultButton());
   }
 
   @Override
@@ -120,9 +133,10 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
     stage = newField("planGenerationStage");
     stage.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "e.g. 25000");
     form.field("Maximum cells per stage (optional)", stage, "");
-    snapshotHint = form.hintAt(0, 0);
-    registryHint = form.hintAt(1, 0);
-    stageHint = form.hintAt(2, 0);
+    // Each of the three rows was just added with a hint.
+    snapshotHint = Objects.requireNonNull(form.hintAt(0, 0));
+    registryHint = Objects.requireNonNull(form.hintAt(1, 0));
+    stageHint = Objects.requireNonNull(form.hintAt(2, 0));
     snapshotHint.setName("planGenerationSnapshotHint");
     registryHint.setName("planGenerationRegistryHint");
     stageHint.setName("planGenerationStageHint");
@@ -154,7 +168,7 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
   }
 
   @Override
-  protected String inputProblem() {
+  protected @Nullable String inputProblem() {
     String snapshotProblem = digestProblem(snapshot, "Fetch a world snapshot first.");
     String registryProblem = digestProblem(registry, "Fetch a block list first.");
     var limit = stage.getText();
@@ -187,13 +201,13 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
     return offeredMatch != null ? "These choices match a saved plan." : null;
   }
 
-  private PlanOptions.Match savedMatch() {
-    if (options == null) return null;
+  private PlanOptions.@Nullable Match savedMatch() {
+    if (options == null || findMatch == null) return null;
     var match = findMatch.apply(settings());
     return unavailableMatches.contains(match) ? null : match;
   }
 
-  private void showPlanAction(PlanOptions.Match match) {
+  private void showPlanAction(PlanOptions.@Nullable Match match) {
     if (options == null) return;
     if (!Objects.equals(offeredMatch, match)) reuse.cancel();
     offeredMatch = match;
@@ -201,14 +215,15 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
     var action = match == null ? createPlan : openSaved;
     if (defaultButton() == action) return;
     var intro = match == null ? CREATE_PLAN_INTRO : OPEN_PLAN_INTRO;
-    introText().setText(intro);
-    introText().getAccessibleContext().setAccessibleName(intro);
+    var text = Objects.requireNonNull(introText()); // The constructor gave an intro.
+    text.setText(intro);
+    text.getAccessibleContext().setAccessibleName(intro);
     primary(action);
     var root = getRootPane();
     if (root != null) root.setDefaultButton(action);
   }
 
-  private static String digestProblem(JTextField field, String missing) {
+  private static @Nullable String digestProblem(JTextField field, String missing) {
     if (field.getText().isBlank()) return missing;
     return field.getText().matches("(?:sha256:)?[0-9a-f]{1,64}")
         ? null
@@ -235,8 +250,8 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
 
   void changeStaging(
       PlanOptions options,
-      Function<Settings, PlanOptions.Match> findMatch,
-      Supplier<String> refusal,
+      Function<Settings, PlanOptions.@Nullable Match> findMatch,
+      Supplier<@Nullable String> refusal,
       BiConsumer<SiteState.Planned, SiteArtifactReads.PlanDisplay> open) {
     this.options = options;
     this.findMatch = findMatch;
@@ -260,7 +275,7 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
 
   private void openSavedPlan() {
     var match = offeredMatch;
-    if (reuse.pending() || match == null) return;
+    if (reuse.pending() || match == null || options == null || stagingRefusal == null) return;
     var refusal = stagingRefusal.get();
     if (refusal != null) {
       showInputProblem(refusal);
@@ -278,8 +293,9 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
         failure -> finishReuse(match, null));
   }
 
-  private void finishReuse(PlanOptions.Match match, SiteArtifactReads.PlanDisplay plan) {
-    var refusal = stagingRefusal.get();
+  private void finishReuse(PlanOptions.Match match, SiteArtifactReads.@Nullable PlanDisplay plan) {
+    // openSavedPlan starts this read only with all that changeStaging sets.
+    var refusal = Objects.requireNonNull(stagingRefusal).get();
     if (refusal == null && !match.equals(savedMatch())) refusal = PlanOptions.CHANGED;
     if (refusal != null) {
       selectionChanged();
@@ -290,13 +306,13 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
       unavailableMatches.add(match);
       selectionChanged();
       showInputProblem(
-          match.target().equals(options.target())
+          match.target().equals(Objects.requireNonNull(options).target())
               ? PlanOptions.CHANGED
               : "This saved plan could not be opened. Review the command to create a plan.");
       return;
     }
     dismiss();
-    openPlan.accept(match.confirmation(), plan);
+    Objects.requireNonNull(openPlan).accept(match.confirmation(), plan);
   }
 
   void reuseDeliveryForTest(Consumer<Runnable> delivery) {
@@ -312,7 +328,8 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
 
   @Override
   protected void prepareSubmission(
-      List<Invocation> frozen, BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done) {
+      List<Invocation> frozen,
+      BiConsumer<LocalCommandRuns.@Nullable Entry, @Nullable PreparationProblem> done) {
     // Preparing the form can deliver Swing listeners. Check the live design after freezing the
     // command, while this submission still belongs to the original Repeat request.
     if (repeatAdmission != null && (!acceptingSubmission() || !repeatAdmission.getAsBoolean())) {
@@ -320,13 +337,15 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
       done.accept(null, null);
       return;
     }
-    var refusal = options == null ? null : stagingRefusal.get();
+    var refusal = stagingRefusal == null ? null : stagingRefusal.get();
     if (refusal == null) super.prepareSubmission(frozen, done);
     else done.accept(null, new PreparationProblem(refusal, null));
   }
 
-  private String recheckStagingTarget() {
-    return CommandForm.PLAN.recheck(options.target()) == null ? null : PlanOptions.CHANGED;
+  private @Nullable String recheckStagingTarget() {
+    // submit passes this check only for a form that changes staging.
+    var target = Objects.requireNonNull(options).target();
+    return CommandForm.PLAN.recheck(target) == null ? null : PlanOptions.CHANGED;
   }
 
   @Override

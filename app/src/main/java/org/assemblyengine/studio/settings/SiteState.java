@@ -751,7 +751,7 @@ public record SiteState(
         hiddenOverlays);
   }
 
-  public SiteState withPlanned(Planned confirmed) {
+  public SiteState withPlanned(@Nullable Planned confirmed) {
     return new SiteState(
         serversFile,
         server,

@@ -9,6 +9,7 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.Rectangle;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.swing.JButton;
@@ -83,15 +84,15 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   private final JButton check =
       named("receiptCheck", Buttons.secondary("Check…", Buttons.Height.COMPACT));
 
-  private String selectedReceiptId;
-  private String recordedKind;
-  private String recordedPlan;
+  private @Nullable String selectedReceiptId;
+  private @Nullable String recordedKind;
+  private @Nullable String recordedPlan;
   private boolean retryAvailable;
-  private ReceiptActions receiptActions;
-  private String receiptReason = READING;
-  private String rollbackReason;
-  private String rollbackStoreProblem;
-  private String checkReason;
+  private @Nullable ReceiptActions receiptActions;
+  private @Nullable String receiptReason = READING;
+  private @Nullable String rollbackReason;
+  private @Nullable String rollbackStoreProblem;
+  private @Nullable String checkReason;
   private final Prose actionReason =
       named("receiptActionReason", Prose.small("", "text-secondary"));
   private int viewportWidth;
@@ -150,7 +151,9 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     });
     retry.setActionCommand("receipt.retry-read");
     retry.getAccessibleContext().setAccessibleName("Retry reading applied change");
-    retry.addActionListener(event -> retryRequested.accept(selectedReceiptId));
+    retry.addActionListener(event -> {
+      if (selectedReceiptId != null) retryRequested.accept(selectedReceiptId);
+    });
     retry.setVisible(false);
     updateActions();
   }
@@ -202,7 +205,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   void showReceipt(
       SiteArtifacts.Receipt metadata,
       ReceiptInspection.Result result,
-      String rollbackStoreProblem) {
+      @Nullable String rollbackStoreProblem) {
     this.rollbackStoreProblem = rollbackStoreProblem;
     present(metadata, result);
   }
@@ -219,29 +222,29 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     planDate.setVisible(!date.isBlank());
   }
 
-  public void availability(String rollbackReason, String checkReason) {
+  public void availability(@Nullable String rollbackReason, @Nullable String checkReason) {
     this.rollbackReason = rollbackReason;
     this.checkReason = checkReason;
     updateActions();
   }
 
-  public String version(String id) {
+  public @Nullable String version(String id) {
     return receiptActions != null && id.equals(receiptActions.receiptId())
         ? receiptActions.version()
         : null;
   }
 
   /// Only a read of this exact receipt can establish a recorded-state refusal.
-  public String checkRefusal(String id) {
+  public @Nullable String checkRefusal(@Nullable String id) {
     return receiptActions != null && receiptActions.receiptId().equals(id)
         ? receiptActions.checkRefusal()
         : null;
   }
 
-  private void present(SiteArtifacts.Receipt metadata, ReceiptInspection.Result result) {
+  private void present(SiteArtifacts.Receipt metadata, ReceiptInspection.@Nullable Result result) {
     var receipt = result == null ? null : result.receipt();
     boolean sameReadableReceipt = receipt != null && receipt.receiptId().equals(selectedReceiptId);
-    receiptActions = receipt == null ? null : ReceiptActions.of(result);
+    receiptActions = result == null || receipt == null ? null : ReceiptActions.of(result);
     receiptReason = result == null ? READING : ReceiptEligibility.readReason(result);
     selectedReceiptId = receipt == null ? metadata.id() : receipt.receiptId();
     retryAvailable =
@@ -252,7 +255,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     commandBlock.setVisible(false);
     showIdentity(metadata, receipt);
     if (receipt == null) showUnavailable(metadata, result);
-    else showRecorded(result);
+    else showRecorded(Objects.requireNonNull(result)); // The receipt came from it.
     updateActions();
     note.getAccessibleContext().setAccessibleName(note.getText());
     details.setVisible(receipt != null);
@@ -261,8 +264,10 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     repaint();
   }
 
-  private void showIdentity(SiteArtifacts.Receipt metadata, ReceiptInspection.Receipt receipt) {
-    exactText(id, shortReceiptId(selectedReceiptId), selectedReceiptId);
+  private void showIdentity(
+      SiteArtifacts.Receipt metadata, ReceiptInspection.@Nullable Receipt receipt) {
+    var selected = Objects.requireNonNull(selectedReceiptId); // present() has just set it.
+    exactText(id, shortReceiptId(selected), selected);
     recordDate(ArtifactDate.fileTime(metadata.modified()));
     var kindWord = receipt == null ? metadata.kind() : receipt.kind();
     kind.setText(PlanHistory.kindName(kindWord));
@@ -274,7 +279,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   }
 
   private void showRecorded(ReceiptInspection.Result result) {
-    var receipt = result.receipt();
+    var receipt = Objects.requireNonNull(result.receipt()); // present() saw one.
     showSavedState(receipt);
     showCounts(result);
     var checkRefusal = checkRefusal(selectedReceiptId);
@@ -284,7 +289,8 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
             : checkRefusal);
   }
 
-  private void showUnavailable(SiteArtifacts.Receipt metadata, ReceiptInspection.Result result) {
+  private void showUnavailable(
+      SiteArtifacts.Receipt metadata, ReceiptInspection.@Nullable Result result) {
     state.removeAll();
     changes.setVisible(false);
     note.setText(receiptReason);
@@ -297,7 +303,8 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
 
   /// A change that is only too large, or a file that could not be read, is still the engine's to
   /// roll back. One whose record is wrong gets no command.
-  private void showCommandLine(SiteArtifacts.Receipt metadata, ReceiptInspection.Result result) {
+  private void showCommandLine(
+      SiteArtifacts.Receipt metadata, ReceiptInspection.@Nullable Result result) {
     if (result == null
         || !result.tooLarge() && result.status() != ReceiptInspection.Status.UNREADABLE
         || metadata.kind().equals("rollback")
@@ -316,7 +323,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     commandBlock.setVisible(true);
   }
 
-  private void showFacts(String planId, ReceiptInspection.Receipt receipt) {
+  private void showFacts(String planId, ReceiptInspection.@Nullable Receipt receipt) {
     exactText(plan, CommandDefaults.shortId(planId), planId);
     planDate.setVisible(false);
     planRow.setVisible(!planId.isBlank());
@@ -335,7 +342,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   }
 
   private void showCounts(ReceiptInspection.Result result) {
-    var receipt = result.receipt();
+    var receipt = Objects.requireNonNull(result.receipt()); // present() saw one.
     boolean reversing = receipt.kind().equals("rollback");
     changesTitle.setText(reversing ? "Reversal report" : "Recorded changes");
     var written = writtenCount(receipt);
@@ -406,17 +413,20 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   /// Selection metadata can name a receipt for retry. Only inspected data can name a command
   /// target.
   private record ReceiptActions(
-      String receiptId, String version, String rollbackRefusal, RecordedStatus status) {
+      String receiptId,
+      @Nullable String version,
+      @Nullable String rollbackRefusal,
+      RecordedStatus status) {
     boolean rolledBackApply() {
       return status.kind().equals("apply") && status.state().equals("rolled_back");
     }
 
-    String checkRefusal() {
+    @Nullable String checkRefusal() {
       return ReceiptEligibility.checkReason(status);
     }
 
     static ReceiptActions of(ReceiptInspection.Result result) {
-      var receipt = result.receipt();
+      var receipt = Objects.requireNonNull(result.receipt()); // present() saw one.
       return new ReceiptActions(
           receipt.receiptId(),
           result.version(),
@@ -425,22 +435,22 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     }
   }
 
-  private static void setAvailable(JButton button, String reason) {
+  private static void setAvailable(JButton button, @Nullable String reason) {
     Buttons.block(button, reason);
   }
 
   /// The full ID of the receipt on show, or null before one was chosen.
-  String selectedId() {
+  @Nullable String selectedId() {
     return selectedReceiptId;
   }
 
   /// The kind the record gives, `apply` or `rollback`, or null before one was chosen.
-  String recordedKind() {
+  @Nullable String recordedKind() {
     return recordedKind;
   }
 
   /// The plan the change on show came from, or null when its record names none.
-  String planId() {
+  @Nullable String planId() {
     return recordedPlan == null || recordedPlan.isBlank() ? null : recordedPlan;
   }
 

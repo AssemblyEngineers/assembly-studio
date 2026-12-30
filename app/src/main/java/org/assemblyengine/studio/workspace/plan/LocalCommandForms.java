@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.plan;
 
 import java.awt.Component;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import javax.swing.JDialog;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -15,6 +16,7 @@ import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.ApplyDryRunPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The site's Render, Note, Check, Dry run and Fetch forms. Each kind has one window, and several
 /// kinds may stay open together.
@@ -34,14 +36,14 @@ public final class LocalCommandForms {
 
   private final FormSlots slots;
   private final Path root;
-  private final StudioPreferences preferences;
+  private final @Nullable StudioPreferences preferences;
   private final LocalCommandRuns runs;
   private final WorkspaceEngine engines;
-  private final SiteMemory memory;
-  private final LocalScene scene;
+  private final @Nullable SiteMemory memory;
+  private final @Nullable LocalScene scene;
   private final Component parent;
   private final Connection connection;
-  private BiConsumer<CommandForm, CommandDefaults> openerForTest;
+  private @Nullable BiConsumer<CommandForm, CommandDefaults> openerForTest;
 
   /// @param slots where each form's read waits and its window is kept
   /// @param memory the site's remembered state, or null for a site that keeps none
@@ -51,11 +53,11 @@ public final class LocalCommandForms {
   public LocalCommandForms(
       FormSlots slots,
       Path root,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       LocalCommandRuns runs,
       WorkspaceEngine engines,
-      SiteMemory memory,
-      LocalScene scene,
+      @Nullable SiteMemory memory,
+      @Nullable LocalScene scene,
       Component parent,
       Connection connection) {
     this.slots = slots;
@@ -72,7 +74,7 @@ public final class LocalCommandForms {
   /// Opens `form` on `target`, or offers `target` to the form already open.
   ///
   /// @param target what the form acts on, captured now, or null for the form's own choice
-  public void open(CommandForm form, CommandTarget target) {
+  public void open(CommandForm form, @Nullable CommandTarget target) {
     var existing = slots.shown(form);
     if (existing == null) {
       // A disposed peer may still have a windowClosed event queued for this slot.
@@ -95,7 +97,9 @@ public final class LocalCommandForms {
         target,
         selection -> {
           if (slots.shown(form) != existing) return;
-          if (!panel.chooseTarget(before, selection.target(), selection.choices()))
+          // A read of a chosen target carries it, or refuses and never gets here.
+          var chosen = Objects.requireNonNull(selection.target());
+          if (!panel.chooseTarget(before, chosen, selection.choices()))
             connection.message(
                 "The open command kept its inputs. Choose the plan or applied change in the form.");
         });

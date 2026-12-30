@@ -58,6 +58,7 @@ import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.inspector.MaterialPanel;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.worldchange.WorldChangeResult;
+import org.jspecify.annotations.Nullable;
 
 /// The plan on show and what Apply would change, with what was applied before behind History.
 public final class PlanPane extends StudioPanel implements PlanStanding.Evidence {
@@ -106,7 +107,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private boolean historyShowing;
   private final PlanLead lead = new PlanLead();
   private final ResultRow resultRow = new ResultRow();
-  private WorldChangeResult result;
+  private @Nullable WorldChangeResult result;
   private final Prose snapshotLine = Prose.small("", "text-secondary");
   // Said beside the counts, which stay those of the plan: they do not show the undo.
   private final Prose rolledBackLine = Prose.of("", "text-primary");
@@ -125,7 +126,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final JPanel badge = lead.badge();
   private final PlanFigures figures = new PlanFigures();
   private final PlanElementChanges elementChanges = new PlanElementChanges(this::showElement);
-  private Consumer<String> elementShown = element -> {};
+  private Consumer<@Nullable String> elementShown = element -> {};
   // What the summary says beyond the counts, such as stages and releases, or the whole summary
   // when the counts were not read.
   private final Prose summary = Prose.of("", "text-primary");
@@ -161,32 +162,33 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final JButton staging =
       Buttons.secondary(Actions.get(CommandFlow.STAGING).name(), Buttons.Height.COMPACT);
   private final JPanel stagingRow = Ui.row(0, staging);
-  private String snapshotAction;
-  private String stagingPlan;
+  private @Nullable String snapshotAction;
+  private @Nullable String stagingPlan;
   private final Consumer<String> renderRequested;
-  private ActionContext actions;
-  private Consumer<String> applyRequested;
-  private Consumer<String> rollBackRequested;
-  private String renderReason;
-  private String applyReason;
-  private BiFunction<String, String, PlanEvidence.Findings> planFindings =
+  private @Nullable ActionContext actions;
+  private @Nullable Consumer<String> applyRequested;
+  private @Nullable Consumer<String> rollBackRequested;
+  private @Nullable String renderReason;
+  private @Nullable String applyReason;
+  private BiFunction<String, @Nullable String, PlanEvidence.Findings> planFindings =
       (id, version) -> PlanEvidence.Findings.NONE;
-  private BiFunction<String, String, PlanHistory.World> world =
+  private BiFunction<String, @Nullable String, PlanHistory.World> world =
       (id, version) -> PlanHistory.World.UNKNOWN;
-  private Function<String, String> appliedBy = id -> null;
-  private Function<String, String> partway = id -> null;
+  private Function<String, @Nullable String> appliedBy = id -> null;
+  private Function<String, @Nullable String> partway = id -> null;
 
   // Only facts derived from plan bytes belong here. The catalog and inspection finish
   // independently, so findings, world and receipts are read when a decision is made.
-  private record PlanContents(PlanEvidence evidence, String version, Instant modified) {}
+  private record PlanContents(
+      PlanEvidence evidence, @Nullable String version, @Nullable Instant modified) {}
 
   private final Map<String, PlanContents> contents = new HashMap<>();
 
-  public void planFindings(BiFunction<String, String, PlanEvidence.Findings> findings) {
+  public void planFindings(BiFunction<String, @Nullable String, PlanEvidence.Findings> findings) {
     planFindings = Objects.requireNonNull(findings);
   }
 
-  public void world(BiFunction<String, String, PlanHistory.World> world) {
+  public void world(BiFunction<String, @Nullable String, PlanHistory.World> world) {
     this.world = Objects.requireNonNull(world);
   }
 
@@ -200,43 +202,44 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   /// Where the pane learns which finished Apply holds a plan in the world now: the id of its
   /// receipt, or null for a plan no Apply holds, as one rolled back. The toolbar takes its Apply
   /// away by the same receipts ([CommandFlow.Facts#applied]).
-  public void applied(Function<String, String> receipt) {
+  public void applied(Function<String, @Nullable String> receipt) {
     appliedBy = Objects.requireNonNull(receipt);
     updateActions();
   }
 
   /// Where the pane learns what to say of a staged plan an earlier Apply stopped partway through,
   /// which Apply can finish: null for any other plan.
-  public void stoppedPartway(Function<String, String> note) {
+  public void stoppedPartway(Function<String, @Nullable String> note) {
     partway = Objects.requireNonNull(note);
     updateActions();
   }
 
   /// Goes to what the selected plan changes of one element, or of none for null, in the 3D view.
-  public void onShowElement(Consumer<String> show) {
+  public void onShowElement(Consumer<@Nullable String> show) {
     elementShown = Objects.requireNonNull(show);
   }
 
   /// Says which elements of the plan on show can't be gone to in the 3D view, and why. `reason`
   /// takes a plan's ID and an element, and gives null for one that can.
-  public void elementsUnavailable(BiFunction<String, String, String> reason) {
+  public void elementsUnavailable(
+      BiFunction<@Nullable String, @Nullable String, @Nullable String> reason) {
     elementChanges.block(element -> reason.apply(selectedPlan, element));
   }
 
-  private void showElement(String element) {
+  private void showElement(@Nullable String element) {
     elementShown.accept(element);
   }
 
-  private String nextAction;
-  private String selectedPlan;
-  private ReceiptSummary receipt;
+  private @Nullable String nextAction;
+  private @Nullable String selectedPlan;
+  private @Nullable ReceiptSummary receipt;
   private boolean receiptShowing;
   private boolean closed;
   private boolean plansListed;
 
   /// The applied-state label of the selected plan. Only the header reads it, in [#refreshHeader],
   /// so the chip follows what is on show.
-  private String stateLabel;
+  private @Nullable String stateLabel;
 
   public PlanPane(Path site, Consumer<String> renderRequested) {
     this.renderRequested = Objects.requireNonNull(renderRequested);
@@ -260,8 +263,10 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     next.setName("selectedPlanNext");
     next.addActionListener(e -> {
       // Roll back is of the receipt that holds this plan, not of whichever one is selected.
-      if ("server.rollback".equals(nextAction)) rollBackRequested.accept(selectedPlan);
-      else MenuBars.dispatch(actions, nextAction);
+      // recoveryAction offers this step only while someone listens for it.
+      if ("server.rollback".equals(nextAction))
+        Objects.requireNonNull(rollBackRequested).accept(selectedPlan);
+      else if (actions != null && nextAction != null) MenuBars.dispatch(actions, nextAction);
     });
     date.setName("selectedPlanDate");
     var header = date;
@@ -272,26 +277,31 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     snapshotLine.setVisible(false);
     again.setName("selectedPlanAgain");
     again.addActionListener(e -> {
-      if (snapshotAction != null) MenuBars.dispatch(actions, snapshotAction);
+      if (actions != null && snapshotAction != null) MenuBars.dispatch(actions, snapshotAction);
     });
     againRow.setVisible(false);
     staging.setName("selectedPlanChangeStageLimit");
     staging.putClientProperty("studio.actionId", CommandFlow.STAGING);
-    staging.addActionListener(e -> MenuBars.dispatch(actions, CommandFlow.STAGING));
+    staging.addActionListener(e -> {
+      if (actions != null) MenuBars.dispatch(actions, CommandFlow.STAGING);
+    });
     stagingRow.setVisible(false);
     design.setName("selectedPlanDesign");
     details.setFocusable(false);
     inspectionRecord.setVisible(false);
     details.setName("selectedPlanDetails");
     configureAction(render, this::renderDisplayedPlan);
-    configureAction(apply, () -> applyRequested.accept(selectedPlan));
+    // updateActions blocks the button while no one listens.
+    configureAction(apply, () -> Objects.requireNonNull(applyRequested).accept(selectedPlan));
     // Showing a plan switches the preview to Plan mode, so the plan's own actions offer it rather
     // than the preview's Frame button, which only frames the selected element.
     configureAction(
         showInPreview,
         "showPlanInPreview",
         "Show selected plan in preview",
-        () -> MenuBars.dispatch(actions, SHOW_PLAN));
+        () -> {
+          if (actions != null) MenuBars.dispatch(actions, SHOW_PLAN);
+        });
     showInPreview.putClientProperty("studio.actionId", SHOW_PLAN);
     actionsCard = new InspectorGroup(null, flush(Ui.row(gap, showInPreview, nextRow)));
     actionsCard.setName("selectedPlanPreviewActions");
@@ -362,7 +372,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   /// was about.
   ///
   /// @param last the result, or null when there is none to tell
-  public void result(WorldChangeResult last) {
+  public void result(@Nullable WorldChangeResult last) {
     result = last;
     showResult();
   }
@@ -396,7 +406,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   }
 
   /// Shows the applied-state chip for `label`, or none when null. A receipt or no plan has none.
-  private void showChip(String label) {
+  private void showChip(@Nullable String label) {
     boolean shown = badge.getComponentCount() > 0;
     if (label == null ? !shown : shown && label.equals(((JLabel) badge.getComponent(0)).getText()))
       return;
@@ -412,7 +422,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   }
 
   /// The full ID of the plan or receipt on show, or null when there is none.
-  private String shownId() {
+  private @Nullable String shownId() {
     return receiptShowing ? (receipt == null ? null : receipt.selectedId()) : selectedPlan;
   }
 
@@ -451,8 +461,10 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
 
   private void installEmptyState() {
     create.setName("selectedPlanCreate");
-    create.addActionListener(
-        e -> MenuBars.dispatch(actions, plansListed ? SHOW_CURRENT : "file.open-site"));
+    create.addActionListener(e -> {
+      if (actions != null)
+        MenuBars.dispatch(actions, plansListed ? SHOW_CURRENT : "file.open-site");
+    });
     emptyHint.setName("selectedPlanEmptyHint");
     detailCards.add(
         PaneContent.fill(new EmptyState("plan", emptyTitle, emptyHint, create)), "empty");
@@ -471,7 +483,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
 
   /// Follows the site's catalog: what was applied, and whether there is a plan to show.
   public void showCatalog(
-      SiteArtifacts.Snapshot catalog, Map<String, ArtifactDate> dates, String selected) {
+      SiteArtifacts.Snapshot catalog, Map<String, ArtifactDate> dates, @Nullable String selected) {
     changes.show(catalog, dates, selected);
     boolean listed = !catalog.plans().isEmpty();
     if (listed == plansListed) return;
@@ -496,7 +508,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     return label;
   }
 
-  static void exactText(JLabel value, String display, String full) {
+  static void exactText(JLabel value, @Nullable String display, @Nullable String full) {
     value.setText(display);
     value.setToolTipText(full);
     value.getAccessibleContext().setAccessibleName(full);
@@ -572,7 +584,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     rollBackRequested = Objects.requireNonNull(callback);
   }
 
-  public void setActionAvailability(String renderReason, String applyReason) {
+  public void setActionAvailability(@Nullable String renderReason, @Nullable String applyReason) {
     this.renderReason = renderReason;
     this.applyReason = applyReason;
     updateActions();
@@ -588,7 +600,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   }
 
   CompletableFuture<Void> showPlan(
-      String id, PlanInspection.Result result, Metadata metadata, Instant modified) {
+      String id, PlanInspection.Result result, Metadata metadata, @Nullable Instant modified) {
     if (id == null || !id.matches("p-[0-9a-f]{16}")) {
       throw new IllegalArgumentException("A full plan ID is required");
     }
@@ -623,7 +635,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   }
 
   /// Shows the counts as figures and the rest of the summary as text under them.
-  private void showCounts(PlanEvidence evidence, PlanEvidence.CellCounts counts) {
+  private void showCounts(PlanEvidence evidence, PlanEvidence.@Nullable CellCounts counts) {
     String said = evidence.summary();
     figures.setVisible(counts != null);
     if (counts != null) {
@@ -636,7 +648,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     summary.setVisible(!said.isEmpty());
   }
 
-  private PlanEvidence evidence(String id) {
+  private PlanEvidence evidence(@Nullable String id) {
+    if (id == null) return PlanEvidence.UNREAD;
     var content = contents.get(id);
     return content == null ? PlanEvidence.UNREAD : evidence(id, content);
   }
@@ -645,19 +658,19 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     return withFindings(id, content.version(), content.evidence());
   }
 
-  private PlanEvidence withFindings(String id, String version, PlanEvidence evidence) {
+  private PlanEvidence withFindings(String id, @Nullable String version, PlanEvidence evidence) {
     return evidence.releases() || evidence.drawsNothing()
         ? evidence.withFindings(planFindings.apply(id, version))
         : evidence;
   }
 
-  private String version(String id) {
-    var content = contents.get(id);
+  private @Nullable String version(@Nullable String id) {
+    var content = id == null ? null : contents.get(id);
     return content == null ? null : content.version();
   }
 
-  public String inspectedReason(
-      CommandForm form, String id, PlanInspection.Result result, String commandReason) {
+  public @Nullable String inspectedReason(
+      CommandForm form, String id, PlanInspection.Result result, @Nullable String commandReason) {
     var evidence = withFindings(id, result.version(), PlanEvidence.inspect(result));
     return switch (form) {
       case APPLY ->
@@ -669,20 +682,22 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
 
   /// A catalog choice can use an earlier inspection only if both describe the same manifest.
   @Override
-  public PlanUse catalogUse(String id, String version, boolean reading) {
-    var content = contents.get(id);
-    boolean matching = content != null && version != null && version.equals(content.version());
-    return new PlanUse(id, matching ? evidence(id, content) : null, reading);
+  public PlanUse catalogUse(@Nullable String id, @Nullable String version, boolean reading) {
+    var content = id == null ? null : contents.get(id);
+    return id != null && content != null && version != null && version.equals(content.version())
+        ? new PlanUse(id, evidence(id, content), reading)
+        : new PlanUse(id, null, reading);
   }
 
-  private PlanEvidence.Decision decision(String id) {
+  private PlanEvidence.Decision decision(@Nullable String id) {
     return decision(id, version(id), evidence(id));
   }
 
-  private PlanEvidence.Decision decision(String id, String version, PlanEvidence evidence) {
+  private PlanEvidence.Decision decision(
+      @Nullable String id, @Nullable String version, PlanEvidence evidence) {
     var receipt = id == null ? null : appliedBy.apply(id);
     var snapshot =
-        evidence.cells() == PlanEvidence.CellState.IN_WORLD
+        id != null && evidence.cells() == PlanEvidence.CellState.IN_WORLD
             ? world.apply(id, version)
             : PlanHistory.World.UNKNOWN;
     return evidence.apply(
@@ -693,7 +708,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
 
   /// What is worth knowing before applying a plan that can be applied, or null: that an earlier
   /// Apply stopped partway, or what a rename does to cells already in place.
-  private String contentNote(String id, PlanEvidence evidence) {
+  private @Nullable String contentNote(@Nullable String id, PlanEvidence evidence) {
     var stopped = id == null ? null : partway.apply(id);
     if (stopped != null) return stopped;
     return evidence.renamed() ? PlanEvents.RENAMED : null;
@@ -712,7 +727,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   /// @param action the command the text points to and that can run now, put under it as a button:
   ///   `plan.again` when it says to create a new plan, `go.newest-plan` when it offers the
   ///   preferred plan, `language.restart` when it says the engine is stopped, or null for no button
-  void snapshot(String text, String action) {
+  void snapshot(String text, @Nullable String action) {
     if (!Objects.equals(action, snapshotAction)) {
       snapshotAction = action;
       updateActions();
@@ -725,7 +740,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     snapshotLine.revalidate();
   }
 
-  void stagingPlan(String id) {
+  void stagingPlan(@Nullable String id) {
     stagingPlan = id;
     showStaging();
   }
@@ -761,14 +776,14 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
         exactText(fields.get(i), value, value);
       }
     }
-    boolean cellsAvailable = result.cells().tally() != null;
-    details.setText(cellsAvailable ? describe(PlanEvidence.counts(result.cells())) : "");
-    details.setVisible(cellsAvailable);
+    var counts = PlanEvidence.counts(result.cells());
+    details.setText(counts != null ? describe(counts) : "");
+    details.setVisible(counts != null);
     disclosure.setVisible(manifest != null);
     detailsCard.setVisible(manifest != null);
     problemDetails.removeAll();
     String diagnostic =
-        manifest == null ? result.reason() : cellsAvailable ? "" : result.cells().reason();
+        manifest == null ? result.reason() : counts != null ? "" : result.cells().reason();
     problemDetails.setVisible(!diagnostic.isBlank());
     if (!diagnostic.isBlank())
       problemDetails.add(ProblemDetails.disclosure("selectedPlanProblemDetails", diagnostic));
@@ -790,7 +805,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     rolledBackLine.revalidate();
   }
 
-  public String selectedPlanId() {
+  public @Nullable String selectedPlanId() {
     return selectedPlan;
   }
 
@@ -858,8 +873,9 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   }
 
   /// The plan on show, or the one the applied change on show came from.
-  private String shownPlanId() {
-    return receiptShowing ? receipt.planId() : selectedPlan;
+  private @Nullable String shownPlanId() {
+    // showReceipt sets the card before it says a receipt is showing.
+    return receiptShowing ? Objects.requireNonNull(receipt).planId() : selectedPlan;
   }
 
   private void copyPlanId() {
@@ -867,9 +883,9 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       Toolkit.getDefaultToolkit()
           .getSystemClipboard()
           .setContents(new StringSelection(shownPlanId()), null);
-      actions.status("Plan id copied.");
+      Objects.requireNonNull(actions).status("Plan id copied.");
     } catch (HeadlessException | IllegalStateException unavailable) {
-      actions.status("The clipboard is unavailable.");
+      Objects.requireNonNull(actions).status("The clipboard is unavailable.");
     }
   }
 
@@ -883,7 +899,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   void showHistory() {
     historyShowing = true;
     views.show(viewCards, HISTORY_VIEW);
-    changes.highlight(receiptShowing ? receipt.selectedId() : null);
+    changes.highlight(receiptShowing ? Objects.requireNonNull(receipt).selectedId() : null);
     changes.focusList();
   }
 
@@ -943,7 +959,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
             : null);
   }
 
-  private String recoveryAction(PlanEvidence.Recovery recovery) {
+  private @Nullable String recoveryAction(PlanEvidence.Recovery recovery) {
     if (actions == null || closed || receiptShowing || selectedPlan == null) return null;
     return switch (recovery) {
       case NONE -> null;
@@ -955,13 +971,15 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     };
   }
 
-  private String available(String action) {
-    return actions.unavailableReason(action) == null ? action : null;
+  private @Nullable String available(String action) {
+    // Both callers have checked for the window's actions.
+    return Objects.requireNonNull(actions).unavailableReason(action) == null ? action : null;
   }
 
-  private String createPlanAction() {
+  private @Nullable String createPlanAction() {
     // A second Create plan button would duplicate the one under the snapshot warning.
-    return !"plan.again".equals(snapshotAction) && actions.primaryCommand("plan.again")
+    return !"plan.again".equals(snapshotAction)
+            && Objects.requireNonNull(actions).primaryCommand("plan.again")
         ? "plan.again"
         : null;
   }
@@ -983,14 +1001,12 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   }
 
   private void showPlanCreation() {
-    boolean offerAgain = snapshotAction != null && actions != null && !closed && !actions.demo();
-    if (offerAgain) {
-      again.setText(
-          snapshotAction.equals("plan.again")
-              ? "Create plan…"
-              : Actions.get(snapshotAction).name());
-      again.putClientProperty("studio.actionId", snapshotAction);
+    var offered = actions != null && !closed && !actions.demo() ? snapshotAction : null;
+    if (offered != null) {
+      again.setText(offered.equals("plan.again") ? "Create plan…" : Actions.get(offered).name());
+      again.putClientProperty("studio.actionId", offered);
     }
+    boolean offerAgain = offered != null;
     if (againRow.isVisible() != offerAgain) {
       againRow.setVisible(offerAgain);
       againRow.revalidate();
@@ -1013,13 +1029,13 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
 
   /// Why Apply can't open for the displayed inspection.
   @Override
-  public String applyReason(String id, String commandReason) {
+  public @Nullable String applyReason(String id, @Nullable String commandReason) {
     return decision(id).withCommandReason(commandReason).reason();
   }
 
   /// Use the evidence already matched to this catalog choice for the same Apply decision.
   @Override
-  public String applyReason(PlanUse plan, String commandReason) {
+  public @Nullable String applyReason(PlanUse plan, @Nullable String commandReason) {
     var evidence = Objects.requireNonNullElse(plan.inspection(), PlanEvidence.UNREAD);
     return decision(plan.id(), version(plan.id()), evidence)
         .withCommandReason(commandReason)
@@ -1027,7 +1043,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   }
 
   /// Blocks `button` for why it cannot open its command now, and returns that reason.
-  private String availability(JButton button, Consumer<String> callback, String reason) {
+  private @Nullable String availability(
+      JButton button, @Nullable Consumer<String> callback, @Nullable String reason) {
     String unavailable =
         closed
             ? "This plan pane is closed."
@@ -1062,7 +1079,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   /// The entire summary scrolls as one piece; the render has no fixed-height slot to letterbox it.
   /// The result of the last world command, with its one next step.
   private static final class ResultRow extends StudioPanel {
-    private WorldChangeResult shown;
+    private @Nullable WorldChangeResult shown;
     private int widthHint;
 
     ResultRow() {
@@ -1072,18 +1089,25 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       setVisible(false);
     }
 
-    void show(WorldChangeResult result, ActionContext actions) {
+    void show(@Nullable WorldChangeResult result, @Nullable ActionContext actions) {
       if (Objects.equals(result, shown)) return;
       shown = result;
       removeAll();
       setVisible(result != null);
       if (result != null)
-        add(new Banner(result.kind(), result.headline(), "", result.detail(), null, step(actions)));
+        add(
+            new Banner(
+                result.kind(),
+                result.headline(),
+                "",
+                result.detail(),
+                null,
+                step(result, actions)));
       revalidate();
       repaint();
     }
 
-    private JComponent[] step(ActionContext actions) {
+    private JComponent[] step(WorldChangeResult shown, @Nullable ActionContext actions) {
       if (shown.action() == null || actions == null) return new JComponent[0];
       var id = shown.action();
       var button = Buttons.secondary(shown.actionLabel(), Buttons.Height.COMPACT);

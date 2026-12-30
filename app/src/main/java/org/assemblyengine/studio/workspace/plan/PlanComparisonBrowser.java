@@ -43,6 +43,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.ArtifactDate;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.PlanPickerLabel;
+import org.jspecify.annotations.Nullable;
 
 /// Compares two explicitly selected local plan manifests.
 public final class PlanComparisonBrowser extends DialogScaffold {
@@ -56,7 +57,7 @@ public final class PlanComparisonBrowser extends DialogScaffold {
       return List.of();
     }
 
-    default String cells(
+    default @Nullable String cells(
         String from, String to, PlanInspection.Result first, PlanInspection.Result second) {
       return null;
     }
@@ -70,19 +71,19 @@ public final class PlanComparisonBrowser extends DialogScaffold {
   private static final String CHOOSE_A = "Choose plan A…";
   private static final String CHOOSE_B = "Choose plan B…";
 
-  private final Backend backend;
+  private final @Nullable Backend backend;
   private Map<String, PlanChoice> choices = Map.of();
   private final JComboBox<String> left = picker("planComparisonA", FROM, CHOOSE_A);
   private final JComboBox<String> right = picker("planComparisonB", DESTINATION, CHOOSE_B);
   private final JTextArea details = new JTextArea();
-  private SwingWorker<?, ?> worker;
+  private @Nullable SwingWorker<?, ?> worker;
   private long generation;
   private boolean closed;
   private boolean updating;
-  private CompletedComparison observation;
+  private @Nullable CompletedComparison observation;
   private boolean listed;
   private ComparablePlans listedPlans = ComparablePlans.NONE;
-  private ActionContext actions;
+  private @Nullable ActionContext actions;
   static final String SWAP = "plan.compare-swap";
   static final String RENDER = "plan.compare-render";
   static final String APPLY = "plan.compare-apply";
@@ -90,21 +91,21 @@ public final class PlanComparisonBrowser extends DialogScaffold {
   private final JButton render = Buttons.secondary("Render…");
   private final JButton apply = Buttons.secondary("Review Apply…");
   private final JLabel target = Ui.small("", "text-secondary");
-  private PlanRead destination;
-  private String initialFrom, initialTo;
+  private @Nullable PlanRead destination;
+  private @Nullable String initialFrom, initialTo;
 
-  void seed(String from, String to) {
+  void seed(@Nullable String from, String to) {
     initialFrom = from;
     initialTo = to;
   }
 
-  private BiConsumer<CommandForm, PlanRead> openReview;
-  private BiFunction<CommandForm, PlanRead, String> destinationReason;
+  private @Nullable BiConsumer<CommandForm, PlanRead> openReview;
+  private @Nullable BiFunction<CommandForm, PlanRead, @Nullable String> destinationReason;
   private final JButton next = Buttons.primary("");
   private final JButton refresh = Buttons.secondary("Refresh");
   private final JPanel diagnosticHost = new StudioPanel(new BorderLayout());
-  private Runnable readAction;
-  private JComboBox<String> recoveryPicker;
+  private Runnable readAction = () -> {};
+  private @Nullable JComboBox<String> recoveryPicker;
 
   static PlanComparisonBrowser local(Path site, Supplier<List<SiteArtifacts.Plan>> catalog) {
     return new PlanComparisonBrowser(
@@ -134,11 +135,11 @@ public final class PlanComparisonBrowser extends DialogScaffold {
     showWindow(parent, "Compare with another plan");
   }
 
-  PlanComparisonBrowser(Backend backend) {
+  PlanComparisonBrowser(@Nullable Backend backend) {
     this(backend, () -> {});
   }
 
-  PlanComparisonBrowser(Backend backend, Runnable closeDialog) {
+  PlanComparisonBrowser(@Nullable Backend backend, Runnable closeDialog) {
     super(Width.WIDE, Risk.ORDINARY);
     heading("Compare saved plans");
     this.backend = backend;
@@ -154,7 +155,7 @@ public final class PlanComparisonBrowser extends DialogScaffold {
     diagnosticHost.setVisible(false);
     var output = Ui.column(StudioTheme.px("space-4"), scroll, diagnosticHost);
     var form = FormLayout.form().pair(FROM, left, DESTINATION, right).field("Comparison", output);
-    form.labelAt(1, 0).setLabelFor(details);
+    Objects.requireNonNull(form.labelAt(1, 0)).setLabelFor(details); // The Comparison row has one.
     bind(swap, SWAP);
     bind(render, RENDER);
     bind(apply, APPLY);
@@ -207,7 +208,7 @@ public final class PlanComparisonBrowser extends DialogScaffold {
     return picker;
   }
 
-  private ListRows.Cell popupRow(String id) {
+  private ListRows.Cell popupRow(@Nullable String id) {
     if (id == null) return new ListRows.Cell("No plan selected", null);
     return choice(id).row();
   }
@@ -227,7 +228,8 @@ public final class PlanComparisonBrowser extends DialogScaffold {
   }
 
   /// Catalog facts describe the dated publication. Command targets come from pair inspection.
-  private record PlanChoice(PlanPickerLabel label, String version, String problem) {
+  private record PlanChoice(
+      PlanPickerLabel label, @Nullable String version, @Nullable String problem) {
     private static final PlanPickerLabel.Receipts NO_RECEIPT_LABEL =
         new PlanPickerLabel.Receipts("", "");
 
@@ -246,7 +248,8 @@ public final class PlanComparisonBrowser extends DialogScaffold {
 
     PlanChoice withRead(PlanRead plan) {
       if (!plan.matches()) return new PlanChoice(label, version, readProblem(plan));
-      var elements = count(plan.result().manifest().elementCount(), "element");
+      var manifest = Objects.requireNonNull(plan.result().manifest()); // matches() needs one.
+      var elements = count(manifest.elementCount(), "element");
       var cells = plan.result().cells();
       var cellCount = cells.tally() == null ? null : count(cells.tally().cells(), "cell");
       var inspectedVersion = plan.result().version();
@@ -304,8 +307,8 @@ public final class PlanComparisonBrowser extends DialogScaffold {
     }
   }
 
-  private Listing readListing(List<SiteArtifacts.Plan> catalog) {
-    var discovery = backend.discover();
+  private Listing readListing(Backend source, List<SiteArtifacts.Plan> catalog) {
+    var discovery = source.discover();
     var choices = new HashMap<String, PlanChoice>();
     if (!discovery.planIds().isEmpty()) {
       for (var plan : catalog) choices.put(plan.id(), PlanChoice.fromCatalog(plan));
@@ -322,13 +325,14 @@ public final class PlanComparisonBrowser extends DialogScaffold {
   }
 
   void route(
-      BiConsumer<CommandForm, PlanRead> open, BiFunction<CommandForm, PlanRead, String> check) {
+      BiConsumer<CommandForm, PlanRead> open,
+      BiFunction<CommandForm, PlanRead, @Nullable String> check) {
     openReview = open;
     destinationReason = check;
     refreshActions();
   }
 
-  String unavailable(String command) {
+  @Nullable String unavailable(String command) {
     if (closed || backend == null || !listed) return "Open a comparison of two saved plans first.";
     if (left.isEnabled() && missingPicker() != null) return selectionPrompt();
     if (command.equals(SWAP)) {
@@ -340,7 +344,8 @@ public final class PlanComparisonBrowser extends DialogScaffold {
     }
     if (destination == null || !destination.id().equals(right.getSelectedItem()))
       return "Wait for Studio to read two different plans.";
-    if (openReview == null || actions == null) return "Open this comparison from its site.";
+    if (openReview == null || destinationReason == null || actions == null)
+      return "Open this comparison from its site.";
     return destinationReason.apply(destinationForm(command), destination);
   }
 
@@ -357,7 +362,9 @@ public final class PlanComparisonBrowser extends DialogScaffold {
       }
       selectionChanged();
     } else if (command.equals(APPLY) || command.equals(RENDER)) {
-      openReview.accept(destinationForm(command), destination);
+      // unavailable() refuses without both.
+      Objects.requireNonNull(openReview)
+          .accept(destinationForm(command), Objects.requireNonNull(destination));
     }
   }
 
@@ -365,7 +372,7 @@ public final class PlanComparisonBrowser extends DialogScaffold {
     return command.equals(APPLY) ? CommandForm.APPLY : CommandForm.RENDER;
   }
 
-  private void updateDestination(PlanRead plan) {
+  private void updateDestination(@Nullable PlanRead plan) {
     destination = plan;
     target.setText(plan == null ? "" : "Destination · " + plan.id());
     refreshActions();
@@ -398,11 +405,12 @@ public final class PlanComparisonBrowser extends DialogScaffold {
       return;
     }
     String id = commandId();
-    if (actions == null || actions.unavailableReason(id) != null) return;
+    var context = actions;
+    if (context == null || context.unavailableReason(id) != null) return;
     if (dialog() != null) {
       dismiss();
-      SwingUtilities.invokeLater(() -> MenuBars.dispatch(actions, id));
-    } else MenuBars.dispatch(actions, id);
+      SwingUtilities.invokeLater(() -> MenuBars.dispatch(context, id));
+    } else MenuBars.dispatch(context, id);
   }
 
   private void updateNext() {
@@ -422,11 +430,11 @@ public final class PlanComparisonBrowser extends DialogScaffold {
     if (dialog() != null) dialog().getRootPane().setDefaultButton(defaultButton());
   }
 
-  private JComboBox<String> nextPicker() {
+  private @Nullable JComboBox<String> nextPicker() {
     return recoveryPicker != null ? recoveryPicker : left.isEnabled() ? missingPicker() : null;
   }
 
-  private JComboBox<String> missingPicker() {
+  private @Nullable JComboBox<String> missingPicker() {
     if (left.getSelectedItem() == null) return left;
     return right.getSelectedItem() == null ? right : null;
   }
@@ -449,16 +457,17 @@ public final class PlanComparisonBrowser extends DialogScaffold {
   }
 
   private void discover() {
-    if (closed || backend == null) return;
+    var source = backend;
+    if (closed || source == null) return;
     listed = false;
     setPickersEnabled(false);
     String a = (String) left.getSelectedItem();
     String b = (String) right.getSelectedItem();
-    var catalog = backend.catalog();
+    var catalog = source.catalog();
     listedPlans = ComparablePlans.of(catalog);
     progress("Refreshing plans.", this::discover);
     run(
-        () -> readListing(catalog),
+        () -> readListing(source, catalog),
         result -> {
           if (!result.listed()) {
             discoveryFailed(result.discovery().reason());
@@ -469,7 +478,7 @@ public final class PlanComparisonBrowser extends DialogScaffold {
         error -> discoveryFailed(error.toString()));
   }
 
-  private void showListing(Listing result, String a, String b) {
+  private void showListing(Listing result, @Nullable String a, @Nullable String b) {
     var ids = result.discovery().planIds();
     choices = result.choices();
     // A null entry allows clearing either role. The remaining values stay exact IDs for
@@ -552,15 +561,16 @@ public final class PlanComparisonBrowser extends DialogScaffold {
       show("Choose two different plans. Plan B is the destination.", null);
       return;
     }
+    var source = Objects.requireNonNull(backend); // Only a listing leads here.
     progress("Loading the two saved plans", this::compareSelected);
     run(
         () -> {
-          var first = new PlanRead(a, backend.inspect(a));
+          var first = new PlanRead(a, source.inspect(a));
           if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-          var second = new PlanRead(b, backend.inspect(b));
+          var second = new PlanRead(b, source.inspect(b));
           String cells =
               first.matches() && second.matches()
-                  ? backend.cells(a, b, first.result(), second.result())
+                  ? source.cells(a, b, first.result(), second.result())
                   : null;
           return new ReadPair(first, second, cells);
         },
@@ -612,7 +622,8 @@ public final class PlanComparisonBrowser extends DialogScaffold {
 
   public record PlanRead(String id, PlanInspection.Result result) {
     boolean matches() {
-      return hasManifest() && id.equals(result.manifest().planId());
+      var manifest = result.manifest();
+      return manifest != null && id.equals(manifest.planId());
     }
 
     boolean changedId() {
@@ -628,14 +639,15 @@ public final class PlanComparisonBrowser extends DialogScaffold {
     }
 
     String detail() {
+      var manifest = result.manifest();
       String manifestId =
-          hasManifest() ? "Saved manifest plan ID: " + result.manifest().planId() + "\n" : "";
+          manifest != null ? "Saved manifest plan ID: " + manifest.planId() + "\n" : "";
       return id + "\n" + manifestId + result.reason();
     }
   }
 
   /// An observation of the exact distinct IDs captured when the read began.
-  private record ReadPair(PlanRead first, PlanRead second, String cells) {
+  private record ReadPair(PlanRead first, PlanRead second, @Nullable String cells) {
     boolean matches() {
       return first.matches() && second.matches();
     }
@@ -647,10 +659,11 @@ public final class PlanComparisonBrowser extends DialogScaffold {
     }
 
     String fingerprints() {
+      // Both plans match, so each has a manifest.
       return "Engine model ID\n  A: "
-          + first.result().manifest().provenance().model()
+          + Objects.requireNonNull(first.result().manifest()).provenance().model()
           + "\n  B: "
-          + second.result().manifest().provenance().model();
+          + Objects.requireNonNull(second.result().manifest()).provenance().model();
     }
 
     String diagnostics() {
@@ -739,13 +752,13 @@ public final class PlanComparisonBrowser extends DialogScaffold {
         + observation.text();
   }
 
-  private String withEarlierDetails(String reason) {
+  private @Nullable String withEarlierDetails(@Nullable String reason) {
     if (observation == null) return reason;
     String prior = "Last comparison\n" + observation.fingerprints();
     return reason == null ? prior : reason + "\n\n" + prior;
   }
 
-  private void show(String summary, String diagnostic) {
+  private void show(String summary, @Nullable String diagnostic) {
     diagnosticHost.removeAll();
     diagnosticHost.setVisible(diagnostic != null);
     if (diagnostic != null)

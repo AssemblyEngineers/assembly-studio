@@ -9,6 +9,7 @@ import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.jspecify.annotations.Nullable;
 
 /// The saved plans of a site as far as Studio can vouch for them: the ones the last completed read
 /// listed, and the ones created or opened since, which that read may not list yet.
@@ -39,7 +40,7 @@ public record KnownPlans(boolean read, boolean reading, Set<String> listed, Set<
   ///   counts only while a read is in flight, which settles it.
   public static KnownPlans of(
       SavedArtifactCatalog saved,
-      String selected,
+      @Nullable String selected,
       boolean reading,
       Supplier<List<LocalCommandRuns.Entry>> planRuns) {
     var listed = new HashSet<String>();
@@ -59,7 +60,7 @@ public record KnownPlans(boolean read, boolean reading, Set<String> listed, Set<
 
   /// Why a command that works on one saved plan has nothing to work on, or null. Only a read that
   /// listed none, with no plan seen since, can refuse: an unread list leaves the form to decide.
-  public String noneReason(String verb) {
+  public @Nullable String noneReason(String verb) {
     return read && listed.isEmpty() && unlisted.isEmpty()
         ? "No saved plans to " + verb + " yet. Create a plan first."
         : null;
@@ -68,7 +69,7 @@ public record KnownPlans(boolean read, boolean reading, Set<String> listed, Set<
   /// Why a comparison cannot open yet, or null when it can. A comparison needs two listed plans,
   /// since it reads both from the list. Until a site has them, the reason says what the next plan
   /// makes possible, because that is the step the person can take.
-  public String compareReason() {
+  public @Nullable String compareReason() {
     if (!read) return reading ? READING : UNREAD;
     if (listed.size() >= 2) return null;
     int known = listed.size() + unlisted.size();

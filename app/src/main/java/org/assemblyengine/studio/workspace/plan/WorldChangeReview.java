@@ -10,6 +10,7 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The site's one Apply or Roll back review, from the read of what it acts on until it closes.
 ///
@@ -21,22 +22,22 @@ public final class WorldChangeReview implements AutoCloseable {
   public interface Opener {
     Runnable open(
         Path site,
-        StudioPreferences preferences,
+        @Nullable StudioPreferences preferences,
         MutationRuns runs,
         MutationReview.Mode mode,
-        String target);
+        @Nullable String target);
   }
 
   private final FormSlots slots;
   private final Path root;
-  private final StudioPreferences preferences;
+  private final @Nullable StudioPreferences preferences;
   private final MutationRuns mutations;
   private final WorkspaceEngine engines;
   private final Component parent;
   private final Consumer<MutationPanel> connect;
-  private Opener opener;
+  private @Nullable Opener opener;
   private Runnable closeReview = () -> {};
-  private MutationPanel mutation;
+  private @Nullable MutationPanel mutation;
 
   /// @param slots where the review's read waits and its window is kept
   /// @param parent what the review opens over
@@ -44,7 +45,7 @@ public final class WorldChangeReview implements AutoCloseable {
   public WorldChangeReview(
       FormSlots slots,
       Path root,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       MutationRuns mutations,
       WorkspaceEngine engines,
       Component parent,
@@ -63,7 +64,7 @@ public final class WorldChangeReview implements AutoCloseable {
   }
 
   /// Opens the review of `target`, unless a review is busy, which comes forward instead.
-  public void open(MutationReview.Mode mode, CommandTarget target) {
+  public void open(MutationReview.Mode mode, @Nullable CommandTarget target) {
     var busy = busy();
     if (busy != null) {
       busy.toFront();
@@ -77,7 +78,7 @@ public final class WorldChangeReview implements AutoCloseable {
             : opener.open(root, preferences, mutations, mode, target == null ? null : target.id());
   }
 
-  private Runnable read(MutationReview.Mode mode, CommandTarget target) {
+  private Runnable read(MutationReview.Mode mode, @Nullable CommandTarget target) {
     var form = form(mode);
     slots.request(
         form,
@@ -102,14 +103,14 @@ public final class WorldChangeReview implements AutoCloseable {
   }
 
   /// The review whose command is running or being rehearsed, or null.
-  public FormSlots.Shown busy() {
+  public FormSlots.@Nullable Shown busy() {
     if (mutation == null || !mutation.busyDialog()) return null;
     var apply = slots.shown(CommandForm.APPLY);
     return apply != null ? apply : slots.shown(CommandForm.ROLLBACK);
   }
 
   /// The review open now, or null.
-  public MutationPanel panel() {
+  public @Nullable MutationPanel panel() {
     return mutation;
   }
 

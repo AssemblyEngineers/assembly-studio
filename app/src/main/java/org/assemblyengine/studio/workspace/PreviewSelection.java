@@ -64,7 +64,7 @@ final class PreviewSelection {
   }
 
   /// Goes to what the selected plan changes of `element` in the 3D view, or of no element for null.
-  void showPlanElement(String element) {
+  void showPlanElement(@Nullable String element) {
     show(() -> {
       view.setMode(ViewMode.SCENE);
       view.planChanges().goToElement(element);
@@ -79,7 +79,7 @@ final class PreviewSelection {
         };
     var plan = plans.selectedPlanId();
     if (preview.isPlan(plan)) showPlan.run();
-    else plans.open(plan, showPlan);
+    else if (plan != null) plans.open(plan, showPlan);
   }
 
   private @Nullable String planUnavailableReason() {

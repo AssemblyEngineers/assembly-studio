@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.plan;
 
 import java.util.Objects;
 import org.assemblyengine.studio.workspace.command.PlanProvenance;
+import org.jspecify.annotations.Nullable;
 
 /// The saved detail has one subject. A plan can be selected before its inspection reaches the pane,
 /// leaving the previous plan's provenance on display. A receipt takes over the detail immediately.
@@ -20,11 +21,11 @@ public final class SavedArtifactSelection {
 
   record Receipt(String id) implements Subject {}
 
-  private Subject subject;
-  private PlanProvenance displayedPlan;
+  private @Nullable Subject subject;
+  private @Nullable PlanProvenance displayedPlan;
   private boolean receiptRefreshQueued;
 
-  Subject subject() {
+  @Nullable Subject subject() {
     return subject;
   }
 
@@ -55,7 +56,7 @@ public final class SavedArtifactSelection {
     return true;
   }
 
-  PlanProvenance displayedPlan() {
+  @Nullable PlanProvenance displayedPlan() {
     return displayedPlan;
   }
 
@@ -69,8 +70,11 @@ public final class SavedArtifactSelection {
 
   /// A catalog can replace the default or ask for a reread of the chosen plan's files. It has no
   /// authority to choose a different detail while a receipt or an inspected plan is selected.
-  Plan followPlanCatalog(
-      String preferred, boolean preferredReadWhole, String selectedVersion, boolean readingPlan) {
+  @Nullable Plan followPlanCatalog(
+      @Nullable String preferred,
+      boolean preferredReadWhole,
+      @Nullable String selectedVersion,
+      boolean readingPlan) {
     if (subject instanceof Receipt) return null;
     if (subject instanceof Plan plan) {
       if (!readingPlan && displayedPlanReplaced(plan, selectedVersion)) return plan;
@@ -80,7 +84,7 @@ public final class SavedArtifactSelection {
     return preferred == null ? null : selectPlan(preferred, PlanPresentation.SUMMARY);
   }
 
-  private boolean displayedPlanReplaced(Plan selected, String version) {
+  private boolean displayedPlanReplaced(Plan selected, @Nullable String version) {
     return displayedPlan != null
         && selected.id().equals(displayedPlan.id())
         && !Objects.equals(displayedPlan.manifestFingerprint(), version);

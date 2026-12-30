@@ -16,6 +16,7 @@ import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
 import org.assemblyengine.studio.schematic.ChangeColors;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.workspace.command.PlanEvidence;
+import org.jspecify.annotations.Nullable;
 
 /// The cell counts of a plan as a grid of figures: each number large in the numeric face with its
 /// label quiet beneath it.
@@ -28,7 +29,7 @@ import org.assemblyengine.studio.workspace.command.PlanEvidence;
 /// before it is laid out.
 final class PlanFigures extends JComponent {
   /// @param color the token of the color the 3D view outlines these cells in, or null for none
-  record Figure(String label, long value, String color, boolean warns) {}
+  record Figure(String label, long value, @Nullable String color, boolean warns) {}
 
   private List<Figure> figures = List.of();
   private String sentence = "";

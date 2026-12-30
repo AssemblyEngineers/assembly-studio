@@ -22,6 +22,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.workspace.command.ArtifactDate;
+import org.jspecify.annotations.Nullable;
 
 /// What this site has applied to a world or rolled back from one, newest first. A plan that was
 /// never applied changed nothing, so it is not listed here. Comparing plans has its own command.
@@ -48,7 +49,7 @@ public final class AppliedChanges extends StudioPanel {
         }
       };
   private Consumer<String> chosen = id -> {};
-  private SiteArtifacts.Snapshot shown;
+  private SiteArtifacts.@Nullable Snapshot shown;
   private Map<String, ArtifactDate> shownDates = Map.of();
 
   AppliedChanges() {
@@ -88,12 +89,12 @@ public final class AppliedChanges extends StudioPanel {
     };
   }
 
-  static boolean rollback(String kind) {
+  static boolean rollback(@Nullable String kind) {
     return "rollback".equals(kind);
   }
 
   /// What a record of a kind is called on show.
-  static String title(String kind) {
+  static String title(@Nullable String kind) {
     return rollback(kind) ? "Rollback" : "Applied change";
   }
 
@@ -116,7 +117,8 @@ public final class AppliedChanges extends StudioPanel {
     chosen = Objects.requireNonNull(listener);
   }
 
-  void show(SiteArtifacts.Snapshot catalog, Map<String, ArtifactDate> dates, String selected) {
+  void show(
+      SiteArtifacts.Snapshot catalog, Map<String, ArtifactDate> dates, @Nullable String selected) {
     if (catalog.equals(shown) && dates.equals(shownDates)) return;
     shown = catalog;
     shownDates = dates;
@@ -141,7 +143,7 @@ public final class AppliedChanges extends StudioPanel {
   }
 
   /// Selects the row of `id`, or none, without opening it.
-  void highlight(String id) {
+  void highlight(@Nullable String id) {
     for (int i = 0; i < model.size(); i++)
       if (model.get(i).id().equals(id)) {
         list.setSelectedIndex(i);

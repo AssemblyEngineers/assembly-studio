@@ -350,7 +350,7 @@ public final class PreviewData {
     return displayedPlan;
   }
 
-  public boolean isPlan(String id) {
+  public boolean isPlan(@Nullable String id) {
     return displayedPlan != null && displayedPlan.id().equals(id);
   }
 

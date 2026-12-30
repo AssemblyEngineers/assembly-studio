@@ -247,7 +247,8 @@ public record ArtifactDate(Instant time, String source, @Nullable String inPlace
     return Map.copyOf(kept);
   }
 
-  public static String label(Map<String, ArtifactDate> recorded, String id, Instant modified) {
+  public static String label(
+      Map<String, ArtifactDate> recorded, String id, @Nullable Instant modified) {
     var known = recorded.get(id);
     return known == null ? fileTime(modified) : known.label();
   }

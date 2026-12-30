@@ -12,6 +12,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.PlanEvidence.ElementChanges;
+import org.jspecify.annotations.Nullable;
 
 /// What a plan changes, one row for each element, the most changed first. Choosing a row goes to
 /// that element's changes in the 3D view.
@@ -21,16 +22,16 @@ import org.assemblyengine.studio.workspace.command.PlanEvidence.ElementChanges;
 final class PlanElementChanges extends StudioPanel {
   static final int SHORT = 8;
 
-  private final Consumer<String> chosen;
+  private final Consumer<@Nullable String> chosen;
   // One column whose rows all take the card's width, so the counts share its far edge.
   private final JPanel rows = new StudioPanel(new GridLayout(0, 1));
   private final JButton more = Buttons.quiet("", Buttons.Height.COMPACT);
   private List<ElementChanges> changes = List.of();
   // Why a row's element can't be gone to, or null.
-  private Function<String, String> unavailable = element -> null;
+  private Function<@Nullable String, @Nullable String> unavailable = element -> null;
 
   /// @param chosen takes the element of the row that was chosen, or null for the cells of none
-  PlanElementChanges(Consumer<String> chosen) {
+  PlanElementChanges(Consumer<@Nullable String> chosen) {
     super(new BorderLayout());
     this.chosen = chosen;
     setName("selectedPlanElementChanges");
@@ -48,7 +49,7 @@ final class PlanElementChanges extends StudioPanel {
   }
 
   /// Blocks the rows of the elements `reason` says can't be gone to, and frees the others.
-  void block(Function<String, String> reason) {
+  void block(Function<@Nullable String, @Nullable String> reason) {
     unavailable = reason;
     var listed = rows.getComponents();
     for (int i = 0; i < listed.length; i++)

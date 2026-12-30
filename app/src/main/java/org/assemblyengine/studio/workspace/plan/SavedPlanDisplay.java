@@ -8,6 +8,7 @@ import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactSelection.PlanPresentation;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
+import org.jspecify.annotations.Nullable;
 
 /// Which saved plan or receipt the Plan pane shows: choosing one, reading its files, publishing
 /// what was read, and leaving it.
@@ -64,8 +65,8 @@ public final class SavedPlanDisplay {
   private final Updates updates;
   private boolean closed;
   // The plan read on its way, and the one that closing the pane stopped.
-  private Runnable reading;
-  private Runnable stopped;
+  private @Nullable Runnable reading;
+  private @Nullable Runnable stopped;
 
   /// @param selection the detail's subject, which this alone changes
   /// @param reads where the chosen plan's or receipt's files are read
@@ -92,29 +93,29 @@ public final class SavedPlanDisplay {
   }
 
   /// The chosen plan, which commands act on before the Plan pane has read it, or null.
-  public String selectedPlanId() {
+  public @Nullable String selectedPlanId() {
     return selection.subject() instanceof SavedArtifactSelection.Plan plan ? plan.id() : null;
   }
 
-  public String selectedReceiptId() {
+  public @Nullable String selectedReceiptId() {
     return selection.subject() instanceof SavedArtifactSelection.Receipt receipt
         ? receipt.id()
         : null;
   }
 
   /// The ID of the plan or receipt chosen, or null.
-  public String selectedId() {
+  public @Nullable String selectedId() {
     var subject = selection.subject();
     return subject == null ? null : subject.id();
   }
 
   /// The inspection on show, or null.
-  public PlanProvenance displayed() {
+  public @Nullable PlanProvenance displayed() {
     return selection.displayedPlan();
   }
 
   /// The inspection on show when it is of the plan `id`, or null.
-  public PlanProvenance displayed(String id) {
+  public @Nullable PlanProvenance displayed(@Nullable String id) {
     var displayed = selection.displayedPlan();
     return displayed != null && displayed.id().equals(id) ? displayed : null;
   }
@@ -127,7 +128,7 @@ public final class SavedPlanDisplay {
   /// Opens a saved plan to inspect, bringing the Plan pane into view.
   ///
   /// @param afterSelection runs once the plan is on show, if it still is then
-  public void open(String id, Runnable afterSelection) {
+  public void open(String id, @Nullable Runnable afterSelection) {
     open(id, Opening.REVEAL_PANE, afterSelection);
   }
 
@@ -233,17 +234,21 @@ public final class SavedPlanDisplay {
         "go.newest-receipt",
         () -> openReceipt(saved.artifacts().receipts().getFirst().id()),
         () -> saved.artifacts().receipts().isEmpty() ? NOTHING_APPLIED : null);
-    commands.bind("plan.retry-read", () -> open(selectedPlanId()), this::planRetryReason);
+    commands.bind(
+        "plan.retry-read",
+        () -> open(Objects.requireNonNull(selectedPlanId())), // planRetryReason needs one.
+        this::planRetryReason);
     commands.bind(
         "receipt.retry-read",
-        () -> openReceipt(selectedReceiptId()),
+        // The reason below refuses without a receipt.
+        () -> openReceipt(Objects.requireNonNull(selectedReceiptId())),
         () ->
             selectedReceiptId() != null && receipts.retryAvailable()
                 ? null
                 : "There is no applied change to read again.");
   }
 
-  private String planRetryReason() {
+  private @Nullable String planRetryReason() {
     var displayed = displayed();
     return displayed != null
             && displayed.id().equals(selectedPlanId())
@@ -258,7 +263,7 @@ public final class SavedPlanDisplay {
     closed = true;
   }
 
-  private void open(String id, Opening opening, Runnable afterSelection) {
+  private void open(String id, Opening opening, @Nullable Runnable afterSelection) {
     if (closed) return;
     var plan = choose(id);
     read(plan, opening, afterSelection);
@@ -274,7 +279,8 @@ public final class SavedPlanDisplay {
     return plan;
   }
 
-  private void read(SavedArtifactSelection.Plan plan, Opening opening, Runnable afterSelection) {
+  private void read(
+      SavedArtifactSelection.Plan plan, Opening opening, @Nullable Runnable afterSelection) {
     if (closed || !selection.isCurrent(plan)) return;
     problems.clear(READ_PLAN);
     reading = () -> read(plan, opening, afterSelection);
@@ -306,7 +312,7 @@ public final class SavedPlanDisplay {
       SavedArtifactSelection.Plan plan,
       Opening opening,
       SiteArtifactReads.PlanDisplay display,
-      Runnable afterSelection) {
+      @Nullable Runnable afterSelection) {
     var id = plan.id();
     var inspected = PlanProvenance.fromInspection(id, display.modified(), display.plan());
     if (closed || !selection.publishPlan(plan, inspected)) return;

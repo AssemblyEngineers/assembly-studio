@@ -26,8 +26,8 @@ import org.jspecify.annotations.Nullable;
 public final class SiteArtifactReads implements AutoCloseable {
   public record Catalog(
       long generation,
-      SiteState.Planned confirmation,
-      String usedSnapshot,
+      SiteState.@Nullable Planned confirmation,
+      @Nullable String usedSnapshot,
       SiteArtifacts.Snapshot artifacts,
       Map<String, ArtifactDate> dates,
       CommandFlow.Facts facts,
@@ -111,9 +111,9 @@ public final class SiteArtifactReads implements AutoCloseable {
   /// Capture the server, dates and selectors together on the event thread. Even the applied status
   /// of an otherwise identical plan depends on the selected server.
   public void refresh(
-      SiteState.Planned confirmed,
+      SiteState.@Nullable Planned confirmed,
       SiteState state,
-      String usedSnapshot,
+      @Nullable String usedSnapshot,
       Supplier<DemoSite.Listing> discovery,
       Consumer<Catalog> publish,
       Consumer<Throwable> failed) {
@@ -123,9 +123,9 @@ public final class SiteArtifactReads implements AutoCloseable {
 
   private Catalog read(
       long request,
-      SiteState.Planned confirmed,
+      SiteState.@Nullable Planned confirmed,
       SiteState state,
-      String usedSnapshot,
+      @Nullable String usedSnapshot,
       Supplier<DemoSite.Listing> discovery)
       throws Exception {
     var root = site.root();
@@ -226,9 +226,9 @@ public final class SiteArtifactReads implements AutoCloseable {
   static Map<String, SiteArtifacts.SnapshotFacts> snapshotTicks(
       Path root,
       SiteArtifacts.Snapshot artifacts,
-      SiteState.Planned confirmed,
+      SiteState.@Nullable Planned confirmed,
       List<StoredInputs.Stored> stored,
-      String used) {
+      @Nullable String used) {
     var digests = new java.util.LinkedHashSet<String>();
     for (var plan : artifacts.plans())
       digests.add(CommandFlowFacts.lastMadeFrom(plan, confirmed).snapshot());

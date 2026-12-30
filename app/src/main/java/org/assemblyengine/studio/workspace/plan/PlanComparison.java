@@ -8,6 +8,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.jspecify.annotations.Nullable;
 
 /// The window comparing two saved plans, of which a site has at most one open.
 ///
@@ -22,8 +23,8 @@ public final class PlanComparison {
   private final ActionContext actions;
   private final Component parent;
   private final BiConsumer<CommandForm, PlanComparisonBrowser.PlanRead> open;
-  private final BiFunction<CommandForm, PlanComparisonBrowser.PlanRead, String> reason;
-  private PlanComparisonBrowser comparison;
+  private final BiFunction<CommandForm, PlanComparisonBrowser.PlanRead, @Nullable String> reason;
+  private @Nullable PlanComparisonBrowser comparison;
 
   /// @param saved the published catalog, whose plans the pickers list
   /// @param actions what the comparison's own next step runs, such as Create plan
@@ -36,7 +37,7 @@ public final class PlanComparison {
       ActionContext actions,
       Component parent,
       BiConsumer<CommandForm, PlanComparisonBrowser.PlanRead> open,
-      BiFunction<CommandForm, PlanComparisonBrowser.PlanRead, String> reason) {
+      BiFunction<CommandForm, PlanComparisonBrowser.PlanRead, @Nullable String> reason) {
     this.site = site;
     this.saved = saved;
     this.actions = actions;
@@ -52,7 +53,7 @@ public final class PlanComparison {
   }
 
   /// The open comparison, or null when none is open.
-  public PlanComparisonBrowser active() {
+  public @Nullable PlanComparisonBrowser active() {
     if (comparison == null || comparison.closed()) return null;
     var window = comparison.dialog();
     return window == null || window.isDisplayable() ? comparison : null;

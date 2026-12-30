@@ -6,6 +6,7 @@ import java.awt.event.WindowEvent;
 import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import javax.swing.JDialog;
 import org.assemblyengine.studio.artifacts.PlanInspection;
@@ -16,6 +17,7 @@ import org.assemblyengine.studio.workspace.command.CommandFormReads;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The site's open command forms, one slot for each kind, and the saved-file reads they wait on.
 ///
@@ -89,7 +91,7 @@ public final class FormSlots implements AutoCloseable {
   /// Why a form can't act on the plan its read inspected, which command availability decides.
   @FunctionalInterface
   public interface Refusals {
-    String inspectedPlanReason(CommandForm form, String id, PlanInspection.Result result);
+    @Nullable String inspectedPlanReason(CommandForm form, String id, PlanInspection.Result result);
   }
 
   private record Slot(Shown shown, Runnable closed) {}
@@ -111,15 +113,19 @@ public final class FormSlots implements AutoCloseable {
   }
 
   /// Reads what `form` needs and shows it, or says why the form can't act on it.
-  void request(CommandForm form, CommandTarget target, Consumer<CommandForm.Selection> show) {
+  void request(
+      CommandForm form, @Nullable CommandTarget target, Consumer<CommandForm.Selection> show) {
     reads.request(
         form,
         target,
         selection -> {
           status.clearProblem("stored-files");
           var refusal = selection.refusal();
-          if (refusal == null && selection.plan() != null)
-            refusal = refusals.inspectedPlanReason(form, selection.target().id(), selection.plan());
+          if (refusal == null && selection.plan() != null) {
+            // A selection carries an inspection only with the target it was read for.
+            var inspected = Objects.requireNonNull(selection.target());
+            refusal = refusals.inspectedPlanReason(form, inspected.id(), selection.plan());
+          }
           if (refusal == null) {
             show.accept(selection);
           } else if (CommandForm.PLAN_MISSING.equals(refusal)) {
@@ -149,7 +155,7 @@ public final class FormSlots implements AutoCloseable {
   }
 
   /// The form open in `form`'s slot, or null.
-  Shown shown(CommandForm form) {
+  @Nullable Shown shown(CommandForm form) {
     var slot = slots.get(form);
     return slot != null && slot.shown().displayable() ? slot.shown() : null;
   }

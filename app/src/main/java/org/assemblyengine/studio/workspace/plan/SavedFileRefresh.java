@@ -11,6 +11,7 @@ import org.assemblyengine.studio.workspace.command.SiteFileMonitor;
 import org.assemblyengine.studio.workspace.engine.SiteInputs;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps the site's saved-file catalog current: rereads the saved plans, receipts, snapshots and
 /// design files, and publishes what it read.
@@ -47,7 +48,7 @@ public final class SavedFileRefresh {
   private final SiteArtifactReads reads;
   private final SavedArtifactCatalog saved;
   private final PlanConfirmations confirmations;
-  private final SiteMemory memory;
+  private final @Nullable SiteMemory memory;
   private final SiteInputs inputs;
   private final SiteFileMonitor files;
   private final WorkspaceProblems problems;
@@ -65,7 +66,7 @@ public final class SavedFileRefresh {
       SiteArtifactReads reads,
       SavedArtifactCatalog saved,
       PlanConfirmations confirmations,
-      SiteMemory memory,
+      @Nullable SiteMemory memory,
       SiteInputs inputs,
       SiteFileMonitor files,
       WorkspaceProblems problems,
@@ -115,7 +116,7 @@ public final class SavedFileRefresh {
   ///
   /// @param paths what changed, or null when that is not known
   /// @return whether any plan's design inputs were affected, so a new read is due
-  public boolean invalidate(List<Path> paths) {
+  public boolean invalidate(@Nullable List<Path> paths) {
     if (closed) return false;
     var affected = saved.affectedDesigns(site.root(), paths);
     if (affected.isEmpty()) return false;
@@ -163,7 +164,7 @@ public final class SavedFileRefresh {
     updates.published(state, published);
   }
 
-  private String server() {
+  private @Nullable String server() {
     return memory == null ? null : memory.state().server();
   }
 }

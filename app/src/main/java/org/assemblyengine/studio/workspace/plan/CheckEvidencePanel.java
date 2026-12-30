@@ -15,13 +15,16 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 final class CheckEvidencePanel extends LocalCommandPanel {
   interface Run extends LocalCommandPanel.Run {}
 
-  private JTextField receipt;
-  private JTextField snapshot;
-  private CommandDefaults defaults;
+  // The superclass constructor calls addFields, which sets these.
+  @SuppressWarnings("NullAway.Init")
+  private JTextField receipt, snapshot;
+
+  private @Nullable CommandDefaults defaults;
 
   static JDialog show(
       Component parent,
@@ -87,7 +90,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
   }
 
   @Override
-  protected String inputProblem() {
+  protected @Nullable String inputProblem() {
     if (receipt == null || defaults == null) return null;
     return defaults.receipts().checkRefusal(receipt.getText());
   }

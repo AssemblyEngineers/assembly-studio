@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.plan;
 
 import java.nio.file.Path;
+import java.util.Objects;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
@@ -8,6 +9,7 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
+import org.jspecify.annotations.Nullable;
 
 /// Changing the stage limit of the plan on stage: reading that plan, saying why it can't change,
 /// and opening the plan form on its stage options.
@@ -57,8 +59,12 @@ public final class PlanStaging implements AutoCloseable {
     if (id == null) return;
     // Staging takes its plan from the catalog, never from an inspection on display.
     var target = new CommandTarget(root, id, freshness.planVersion(id));
-    if (target.version() == null)
-      target = target.inspected(freshness.plan(id).designInputs().manifestFingerprint());
+    if (target.version() == null) {
+      // A staging plan is one the catalog lists with the design inputs it was made from.
+      var saved = Objects.requireNonNull(freshness.plan(id));
+      var made = Objects.requireNonNull(saved.designInputs());
+      target = target.inspected(made.manifestFingerprint());
+    }
     form.readStaged(target, this::show);
   }
 
@@ -89,7 +95,7 @@ public final class PlanStaging implements AutoCloseable {
         submitted);
   }
 
-  private String refusal(PlanOptions options) {
+  private @Nullable String refusal(PlanOptions options) {
     var refusal = actions.unavailableReason(CommandFlow.STAGING);
     if (refusal != null) return refusal;
     if (!options.stillAvailable(standing.freshness())) return PlanOptions.CHANGED;

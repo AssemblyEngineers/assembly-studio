@@ -1081,7 +1081,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Why a form can't act on the plan its read inspected, which the Plan pane's evidence decides.
-  private String inspectedPlanReason(CommandForm form, String id, PlanInspection.Result result) {
+  private @Nullable String inspectedPlanReason(
+      CommandForm form, String id, PlanInspection.Result result) {
     var reason = form == CommandForm.APPLY ? applyCommandReason() : null;
     return planPane.inspectedReason(form, id, result, reason);
   }
@@ -3240,7 +3241,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// What became of the world after the site's own world snapshot was fetched, by the rule the Plan
   /// pane uses for a plan made from it, or null while its tick is still being read.
-  private PlanHistory.World siteSnapshotWorld() {
+  private PlanHistory.@Nullable World siteSnapshotWorld() {
     return savedArtifacts.siteWorld(inputs.used());
   }
 
@@ -3447,11 +3448,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The selected command target can change before the Plan pane has read it.
-  String selectedPlanId() {
+  @Nullable String selectedPlanId() {
     return plans.display().selectedPlanId();
   }
 
-  String selectedReceiptId() {
+  @Nullable String selectedReceiptId() {
     return plans.display().selectedReceiptId();
   }
 
@@ -3538,7 +3539,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     forms.plan().panelForTest(factory);
   }
 
-  CommandTarget commandTarget(CommandForm form, String id) {
+  @Nullable CommandTarget commandTarget(CommandForm form, String id) {
     return plans.targets().target(form, id);
   }
 
@@ -3836,7 +3837,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return editing.replay().redo();
   }
 
-  PlanComparisonBrowser activeComparison() {
+  @Nullable PlanComparisonBrowser activeComparison() {
     return plans.comparison().active();
   }
 
@@ -4236,7 +4237,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : unavailableReason("plan.render");
   }
 
-  private String comparedPlanReason(CommandForm form, PlanComparisonBrowser.PlanRead plan) {
+  private @Nullable String comparedPlanReason(
+      CommandForm form, PlanComparisonBrowser.PlanRead plan) {
     var reason = form == CommandForm.APPLY ? applyCommandReason() : renderCommandReason();
     return planPane.inspectedReason(form, plan.id(), plan.result(), reason);
   }
@@ -4245,7 +4247,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     openPlanCommand(form, new CommandTarget(site.root(), plan.id(), plan.result().version()));
   }
 
-  private void openPlanCommand(CommandForm form, CommandTarget target) {
+  private void openPlanCommand(CommandForm form, @Nullable CommandTarget target) {
     if (form == CommandForm.APPLY) forms.review().open(MutationReview.Mode.APPLY, target);
     else forms.local().open(form, target);
   }

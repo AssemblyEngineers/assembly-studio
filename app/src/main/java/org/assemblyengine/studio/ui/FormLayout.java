@@ -87,7 +87,11 @@ public final class FormLayout {
     }
 
     /// Adds a row of two labelled fields in equal columns.
-    public Form pair(String leftLabel, JComponent left, String rightLabel, JComponent right) {
+    public Form pair(
+        @Nullable String leftLabel,
+        JComponent left,
+        @Nullable String rightLabel,
+        JComponent right) {
       rows.add(new Row(List.of(cell(leftLabel, left, null), cell(rightLabel, right, null))));
       return this;
     }

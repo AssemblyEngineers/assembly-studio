@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -36,17 +37,22 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.jspecify.annotations.Nullable;
 
 /** Only small thumbnails survive decoding. Full sized images belong to the preview. */
 public final class PlanRenders extends StudioPanel {
   private record Tile(
-      RenderInspection.Entry entry, ImageIcon icon, RenderImage.Status imageStatus, String detail) {
+      RenderInspection.Entry entry,
+      @Nullable ImageIcon icon,
+      RenderImage.@Nullable Status imageStatus,
+      @Nullable String detail) {
     String problemText() {
       String view = viewName(entry.view());
       String kind = imageName(entry.image());
       if (entry instanceof RenderInspection.Failed)
         return "Render failed: " + view + " (" + kind + ").";
-      return switch (imageStatus) {
+      // Only a tile without an icon has a problem, and then its render's read gave a status.
+      return switch (Objects.requireNonNull(imageStatus)) {
         case ABSENT -> "The " + view + " render image is missing (" + kind + ").";
         case UNREADABLE -> "Studio couldn’t read the " + view + " render (" + kind + ").";
         default -> "Studio couldn’t open the " + view + " render (" + kind + ").";
@@ -54,8 +60,8 @@ public final class PlanRenders extends StudioPanel {
     }
   }
 
-  private record Scan(List<Tile> tiles, RenderInspection.Status status, String problem) {
-    String listProblem(boolean rendering) {
+  private record Scan(List<Tile> tiles, RenderInspection.Status status, @Nullable String problem) {
+    @Nullable String listProblem(boolean rendering) {
       return switch (status) {
         case ABSENT, UNVERIFIED -> null;
         case PENDING -> rendering ? null : "The saved renders are not ready to open.";
@@ -76,12 +82,12 @@ public final class PlanRenders extends StudioPanel {
   private final Map<RenderInspection.Rendered, ImageIcon> cache = new HashMap<>();
   private final Map<JButton, String> renderForms = new LinkedHashMap<>();
   private final Map<String, Disclosure> disclosures = new HashMap<>();
-  private RenderOpener open;
-  private String id;
-  private SwingWorker<Scan, Void> worker;
-  private LocalCommandRuns.Entry renderRun;
+  private @Nullable RenderOpener open;
+  private @Nullable String id;
+  private @Nullable SwingWorker<Scan, Void> worker;
+  private LocalCommandRuns.@Nullable Entry renderRun;
   private Scan shown = new Scan(List.of(), RenderInspection.Status.ABSENT, null);
-  private String renderUnavailable;
+  private @Nullable String renderUnavailable;
 
   PlanRenders(Path site, Runnable openRenderForm) {
     super(new BorderLayout(0, StudioTheme.px("space-6")));
@@ -108,13 +114,13 @@ public final class PlanRenders extends StudioPanel {
     void open(String view, String image, boolean moved);
   }
 
-  public void activeRun(LocalCommandRuns.Entry run) {
+  public void activeRun(LocalCommandRuns.@Nullable Entry run) {
     if (renderRun == run && (run == null || !run.cancellationRequested())) return;
     renderRun = run;
     if (id != null) present(shown);
   }
 
-  private LocalCommandRuns.Entry activeRunForPlan() {
+  private LocalCommandRuns.@Nullable Entry activeRunForPlan() {
     return id != null
             && renderRun != null
             && renderRun.running()
@@ -132,7 +138,7 @@ public final class PlanRenders extends StudioPanel {
     stopRender(activeRunForPlan());
   }
 
-  private void stopRender(LocalCommandRuns.Entry run) {
+  private void stopRender(LocalCommandRuns.@Nullable Entry run) {
     if (run == null || run != activeRunForPlan() || run.cancellationRequested()) return;
     run.cancel(false);
     present(shown);
@@ -148,11 +154,11 @@ public final class PlanRenders extends StudioPanel {
     };
   }
 
-  private static boolean canRetryImage(RenderImage.Status status) {
+  private static boolean canRetryImage(RenderImage.@Nullable Status status) {
     return status == RenderImage.Status.UNREADABLE || status == RenderImage.Status.REFUSED;
   }
 
-  void setRetryUnavailable(String reason) {
+  void setRetryUnavailable(@Nullable String reason) {
     renderUnavailable = reason;
     if (renderForms.isEmpty()) return;
     var activeViews = activeViews(activeRunForPlan());
@@ -245,7 +251,8 @@ public final class PlanRenders extends StudioPanel {
               if (!shown.equals(next)) present(shown = next);
             } catch (ExecutionException e) {
               shown =
-                  new Scan(List.of(), RenderInspection.Status.UNREADABLE, e.getCause().toString());
+                  new Scan(
+                      List.of(), RenderInspection.Status.UNREADABLE, String.valueOf(e.getCause()));
               present(shown);
               done.completeExceptionally(e.getCause());
             } catch (InterruptedException e) {
@@ -277,7 +284,7 @@ public final class PlanRenders extends StudioPanel {
     return new ImageIcon(image);
   }
 
-  private static Set<String> activeViews(LocalCommandRuns.Entry run) {
+  private static Set<String> activeViews(LocalCommandRuns.@Nullable Entry run) {
     if (run == null) return Set.of();
     var views = new LinkedHashSet<String>();
     for (var invocation : run.invocations) views.add(invocation.arguments().get(6));
@@ -352,7 +359,9 @@ public final class PlanRenders extends StudioPanel {
         StudioTheme.px("space-4"),
         problem,
         Ui.row(StudioTheme.px("space-6"), action, preview),
-        details("renderDetails:" + entry.filename(), tile.detail(), expanded));
+        // A failed render and an unreadable image each come with their text.
+        details(
+            "renderDetails:" + entry.filename(), Objects.requireNonNull(tile.detail()), expanded));
   }
 
   private JComponent listProblemRow(Scan scan, String text, Set<String> expanded) {
@@ -361,11 +370,13 @@ public final class PlanRenders extends StudioPanel {
     problem.setName("renderListProblem");
     var row =
         Ui.column(StudioTheme.px("space-4"), problem, Ui.row(0, rereadButton("retrySavedRenders")));
-    if (!pending) row.add(details("renderListDetails", scan.problem(), expanded));
+    // Every list problem comes from a read that gave its reason.
+    if (!pending)
+      row.add(details("renderListDetails", Objects.requireNonNull(scan.problem()), expanded));
     return row;
   }
 
-  private void restoreFocus(String focused) {
+  private void restoreFocus(@Nullable String focused) {
     // Once a list retry succeeds, send focus to the first image if the retry control disappeared.
     AbstractButton restore = focused == null ? null : focusTarget(this, focused);
     if (restore == null && "retrySavedRenders".equals(focused) && gallery.isVisible())
@@ -399,7 +410,7 @@ public final class PlanRenders extends StudioPanel {
     return details;
   }
 
-  private static AbstractButton focusTarget(Container parent, String name) {
+  private static @Nullable AbstractButton focusTarget(Container parent, String name) {
     for (var child : parent.getComponents()) {
       if (!child.isVisible()) continue;
       if (child instanceof AbstractButton button && name.equals(button.getName())) return button;

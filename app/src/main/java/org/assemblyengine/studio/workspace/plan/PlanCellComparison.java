@@ -24,6 +24,7 @@ import org.assemblyengine.studio.artifacts.PlanCells.Kind;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.Point;
+import org.jspecify.annotations.Nullable;
 
 /// Describes two saved plans using bounded local reads. Call off the event thread.
 final class PlanCellComparison {
@@ -61,8 +62,9 @@ final class PlanCellComparison {
     }
 
     text.append("\nCounts are from the two saved plans.\n");
-    var before = left.manifest().provenance();
-    var after = right.manifest().provenance();
+    // Only a result with a manifest lists cells.
+    var before = Objects.requireNonNull(left.manifest()).provenance();
+    var after = Objects.requireNonNull(right.manifest()).provenance();
     text.append("Engine model ID: ").append(match(before.model(), after.model())).append('\n');
     text.append("World snapshot: ").append(match(before.snapshot(), after.snapshot())).append('\n');
     text.append("Block list: ").append(match(before.registry(), after.registry())).append('\n');
@@ -98,7 +100,7 @@ final class PlanCellComparison {
     return id != null && id.matches("p-[0-9a-f]{16}");
   }
 
-  private static String pairProblem(String from, String to) {
+  private static @Nullable String pairProblem(String from, String to) {
     if (!planId(from) || !planId(to)) return "Select two saved plans to compare their cells.";
     return from.equals(to) ? "Choose two different saved plans." : null;
   }
@@ -112,7 +114,7 @@ final class PlanCellComparison {
       text.append(side).append(" plan: ").append(cells.reason()).append('\n');
   }
 
-  private static String match(String from, String to) {
+  private static String match(@Nullable String from, @Nullable String to) {
     if (from == null || to == null) return "unavailable";
     return from.equals(to) ? "same" : "different";
   }
@@ -152,7 +154,8 @@ final class PlanCellComparison {
     return true;
   }
 
-  private static String dimension(Path site, String id, PlanInspection.Provenance inputs) {
+  private static @Nullable String dimension(
+      Path site, String id, PlanInspection.Provenance inputs) {
     // The inspected cell pair does not carry dimension. Bind the extra manifest read to its
     // content-derived plan ID and recorded snapshot without re-reading either plan's companions.
     Path folder = site.toAbsolutePath().normalize();
@@ -243,11 +246,12 @@ final class PlanCellComparison {
       var oldNames = elementsOf(a);
       var newNames = elementsOf(b);
       for (var name : oldNames) {
-        var count = elements.get(name);
+        var count = Objects.requireNonNull(elements.get(name)); // index counted every name.
         if (newNames.contains(name)) count.changed++;
         else count.fromOnly++;
       }
-      for (var name : newNames) if (!oldNames.contains(name)) elements.get(name).toOnly++;
+      for (var name : newNames)
+        if (!oldNames.contains(name)) Objects.requireNonNull(elements.get(name)).toOnly++;
     }
 
     var text = new StringBuilder("\nRecorded positions\n");
@@ -258,7 +262,7 @@ final class PlanCellComparison {
     return text;
   }
 
-  private static HashSet<String> elementsOf(Cell cell) {
+  private static HashSet<String> elementsOf(@Nullable Cell cell) {
     var names = new HashSet<String>();
     if (cell != null) {
       if (cell.owner() != null) names.add(cell.owner().element());
@@ -282,8 +286,8 @@ final class PlanCellComparison {
     return a.equals(b) || a.size() == b.size() && new HashSet<>(a).containsAll(b);
   }
 
-  private static String describe(Cell a, Cell b) {
-    if (a == null) return cellLabel(b);
+  private static String describe(@Nullable Cell a, @Nullable Cell b) {
+    if (a == null) return cellLabel(Objects.requireNonNull(b)); // A position has a side.
     if (b == null) return cellLabel(a);
     var detail = new StringBuilder(cellLabel(a)).append(" → ").append(cellLabel(b));
     if (!Objects.equals(a.from(), b.from())) detail.append(". Recorded starting block differs");
@@ -311,7 +315,8 @@ final class PlanCellComparison {
     };
   }
 
-  private static void position(StringBuilder text, int count, Point at, Cell a, Cell b) {
+  private static void position(
+      StringBuilder text, int count, Point at, @Nullable Cell a, @Nullable Cell b) {
     if (count <= MAX_ROWS) {
       text.append("  (")
           .append(at.x())

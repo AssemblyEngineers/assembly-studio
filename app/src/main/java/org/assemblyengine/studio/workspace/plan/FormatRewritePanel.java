@@ -16,6 +16,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /** Reviews and runs the local formatter under session-wide editor ownership. */
 public final class FormatRewritePanel extends LocalCommandPanel {
@@ -87,7 +88,8 @@ public final class FormatRewritePanel extends LocalCommandPanel {
 
   @Override
   protected void prepareSubmission(
-      List<Invocation> frozen, BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done) {
+      List<Invocation> frozen,
+      BiConsumer<LocalCommandRuns.@Nullable Entry, @Nullable PreparationProblem> done) {
     var invocation = frozen.getFirst();
     session.reserve(
         site(),
@@ -118,7 +120,7 @@ public final class FormatRewritePanel extends LocalCommandPanel {
 
   private static void releaseUnlaunched(
       FormatSession.Reservation reservation,
-      BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done,
+      BiConsumer<LocalCommandRuns.@Nullable Entry, @Nullable PreparationProblem> done,
       PreparationProblem problem) {
     var report =
         new CommandReport(problem.message(), "", "", ProcessRunner.Lifecycle.notLaunched());

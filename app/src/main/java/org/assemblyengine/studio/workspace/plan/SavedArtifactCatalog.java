@@ -21,6 +21,7 @@ import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.command.PlanInputScope;
 import org.assemblyengine.studio.workspace.command.PlanProvenance;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
+import org.jspecify.annotations.Nullable;
 
 /// Evidence from the last accepted site read. The catalog, dates, command facts and confirmation
 /// describe the same publications. The detail selection and its independent reads can lag behind.
@@ -31,7 +32,7 @@ public final class SavedArtifactCatalog {
       SiteArtifacts.Snapshot artifacts,
       Map<String, ArtifactDate> dates,
       CommandFlow.Facts facts,
-      SiteState.Planned confirmation,
+      SiteState.@Nullable Planned confirmation,
       PlanInputScope inputScope,
       PlanHistory.SnapshotTicks ticks) {
     private static final Publication EMPTY =
@@ -44,11 +45,12 @@ public final class SavedArtifactCatalog {
             PlanInputScope.EMPTY,
             PlanHistory.SnapshotTicks.EMPTY);
 
-    Publication withCommandFacts(CommandFlow.Facts facts, SiteState.Planned confirmation) {
+    Publication withCommandFacts(
+        CommandFlow.Facts facts, SiteState.@Nullable Planned confirmation) {
       return new Publication(generation, artifacts, dates, facts, confirmation, inputScope, ticks);
     }
 
-    Publication withTick(String selector, SiteArtifacts.SnapshotFacts facts) {
+    Publication withTick(String selector, SiteArtifacts.@Nullable SnapshotFacts facts) {
       return new Publication(
           generation,
           artifacts,
@@ -60,16 +62,19 @@ public final class SavedArtifactCatalog {
     }
   }
 
-  public record Published(String expiredResult) {}
+  public record Published(@Nullable String expiredResult) {}
 
   record ReceiptDetails(SiteArtifacts.Receipt metadata, String date) {}
 
   private Publication current = Publication.EMPTY;
-  private PlanResult keptResult;
+  private @Nullable PlanResult keptResult;
 
   /// A server or confirmation change can precede its refresh request. Reject that completed read
   /// before it changes any evidence or has its dates saved to preferences.
-  Published publish(SiteArtifactReads.Catalog read, String server, SiteState.Planned confirmation) {
+  @Nullable Published publish(
+      SiteArtifactReads.Catalog read,
+      @Nullable String server,
+      SiteState.@Nullable Planned confirmation) {
     if (!Objects.equals(server, read.artifacts().server())
         || !Objects.equals(confirmation, read.confirmation())) return null;
     current =
@@ -104,7 +109,7 @@ public final class SavedArtifactCatalog {
     return new PlanFreshness(facts(), artifacts(), current.confirmation(), used);
   }
 
-  Set<String> affectedDesigns(Path site, List<Path> paths) {
+  Set<String> affectedDesigns(Path site, @Nullable List<Path> paths) {
     return current.inputScope().affected(site, paths);
   }
 
@@ -125,15 +130,16 @@ public final class SavedArtifactCatalog {
   void prefer(SiteState.Planned confirmation) {
     var plan = plan(confirmation.planId());
     if (CommandFlowFacts.confirmation(plan, confirmation) == null) return;
+    var listed = Objects.requireNonNull(plan); // A confirmation is only found for a plan.
     current =
         current.withCommandFacts(
-            facts().preferring(plan, CommandFlowFacts.lastMadeFrom(plan, confirmation)),
+            facts().preferring(listed, CommandFlowFacts.lastMadeFrom(plan, confirmation)),
             confirmation);
   }
 
   /// Confirming an existing publication can leave its file older than other saved plans. Only the
   /// default summary follows this preference. Explicit browsing is owned by the selection.
-  String summaryPlan(CommandFlow.Inputs used, boolean dirty) {
+  @Nullable String summaryPlan(CommandFlow.Inputs used, boolean dirty) {
     if (artifacts().plans().isEmpty()) return null;
     var recent = artifacts().plans().getFirst();
     var preferred = freshness(used).currentPlan(dirty);
@@ -146,7 +152,7 @@ public final class SavedArtifactCatalog {
     return recent.id();
   }
 
-  public SiteArtifacts.Receipt receipt(String id) {
+  public SiteArtifacts.@Nullable Receipt receipt(String id) {
     for (var receipt : artifacts().receipts()) if (receipt.id().equals(id)) return receipt;
     return null;
   }
@@ -158,7 +164,7 @@ public final class SavedArtifactCatalog {
 
   /// The detail and catalog are independent reads. A recycled receipt number must not borrow the
   /// date of the plan, operation or server the list previously recorded under that number.
-  ReceiptDetails receiptDetails(String id, ReceiptInspection.Receipt inspected) {
+  ReceiptDetails receiptDetails(String id, ReceiptInspection.@Nullable Receipt inspected) {
     var saved = receiptMetadata(id);
     if (inspected != null && !sameReceipt(saved, inspected))
       return new ReceiptDetails(unknownReceipt(id), ArtifactDate.fileTime(null));
@@ -175,20 +181,20 @@ public final class SavedArtifactCatalog {
         && saved.server().equals(read.server());
   }
 
-  public String date(String id, Instant modified) {
+  public String date(String id, @Nullable Instant modified) {
     return ArtifactDate.label(dates(), id, modified);
   }
 
-  private SiteArtifacts.Plan plan(String id) {
+  private SiteArtifacts.@Nullable Plan plan(String id) {
     for (var plan : artifacts().plans()) if (plan.id().equals(id)) return plan;
     return null;
   }
 
-  public String applyReceipt(String plan) {
+  public @Nullable String applyReceipt(String plan) {
     return PlanHistory.applyOf(artifacts(), plan);
   }
 
-  public String stoppedPartway(String plan) {
+  public @Nullable String stoppedPartway(String plan) {
     return PlanHistory.stoppedPartway(artifacts(), plan);
   }
 
@@ -227,7 +233,7 @@ public final class SavedArtifactCatalog {
   }
 
   public PlanEvidence.Findings findings(
-      String id, String version, LocalCommandRuns runs, Path site) {
+      String id, @Nullable String version, LocalCommandRuns runs, Path site) {
     var date = dates().get(id);
     if (date != null && date.provesInPlace(version)) return PlanEvidence.Findings.ALL_IN_PLACE;
     if (version != null) {
@@ -244,31 +250,31 @@ public final class SavedArtifactCatalog {
     return PlanEvidence.Findings.NONE;
   }
 
-  public PlanHistory.World planWorld(String id, String version, CommandFlow.Inputs used) {
+  public PlanHistory.World planWorld(String id, @Nullable String version, CommandFlow.Inputs used) {
     return freshness(used).planWorld(id, version, current.ticks(), artifacts().server());
   }
 
-  public PlanHistory.World siteWorld(CommandFlow.Inputs used) {
+  public PlanHistory.@Nullable World siteWorld(CommandFlow.Inputs used) {
     return current.ticks().siteWorld(artifacts(), used, artifacts().server());
   }
 
-  String unreadSnapshot(String selector) {
+  @Nullable String unreadSnapshot(@Nullable String selector) {
     return selector == null || current.ticks().checked(selector) ? null : selector;
   }
 
-  void recordTick(String selector, SiteArtifacts.SnapshotFacts facts) {
+  void recordTick(String selector, SiteArtifacts.@Nullable SnapshotFacts facts) {
     current = current.withTick(selector, facts);
   }
 
   /// A result can arrive before a catalog knows its plan. Only reads begun after the result may
   /// establish its catalog baseline. Where the result already knows the manifest, the first
   /// eligible read must still match it.
-  String keepResult(String plan, long after, String version) {
+  String keepResult(String plan, long after, @Nullable String version) {
     keptResult = new PlanResult(plan, after, new Revision(null, version), null);
     return keptResult.key();
   }
 
-  private String followResult(long generation) {
+  private @Nullable String followResult(long generation) {
     var kept = keptResult;
     if (kept == null || generation <= kept.after()) return null;
     var saved = plan(kept.plan());
@@ -291,13 +297,14 @@ public final class SavedArtifactCatalog {
     return kept.key();
   }
 
-  private record PlanResult(String plan, long after, Revision revision, Set<String> plans) {
+  private record PlanResult(
+      String plan, long after, Revision revision, @Nullable Set<String> plans) {
     String key() {
       return "plan " + plan;
     }
   }
 
-  private record Revision(Instant modified, String version) {
+  private record Revision(@Nullable Instant modified, @Nullable String version) {
     static Revision of(SiteArtifacts.Plan plan) {
       var provenance = PlanProvenance.fromCatalog(plan);
       return new Revision(provenance.modified(), provenance.manifestFingerprint());

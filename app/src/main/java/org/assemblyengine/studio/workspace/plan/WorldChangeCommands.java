@@ -9,6 +9,7 @@ import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.CommandWindows;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.RecoveryPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The commands that change a world or prepare to: Apply, Roll back, the Apply dry run, Fetch
 /// world, Recovery and Check receipt.
@@ -30,7 +31,7 @@ public final class WorldChangeCommands {
   private final LocalCommandForms local;
   private final WorkspaceEngine engines;
   private final boolean demo;
-  private final Supplier<JDialog> recovery;
+  private final Supplier<@Nullable JDialog> recovery;
   private final Consumer<String> message;
   private final CommandWindows windows = new CommandWindows();
   private final CommandWindows.Slot<JDialog> recoveryDialog =
@@ -45,7 +46,7 @@ public final class WorldChangeCommands {
       LocalCommandForms local,
       WorkspaceEngine engines,
       boolean demo,
-      Supplier<JDialog> recovery,
+      Supplier<@Nullable JDialog> recovery,
       Consumer<String> message) {
     this.targets = targets;
     this.standing = standing;
@@ -86,7 +87,7 @@ public final class WorldChangeCommands {
   }
 
   /// Why Check can't take the receipt `id`, beyond what its command binding says, or null.
-  public String checkRefusal(String id) {
+  public @Nullable String checkRefusal(@Nullable String id) {
     return targets.checkRefusal(id);
   }
 
@@ -100,7 +101,7 @@ public final class WorldChangeCommands {
     review.open(mode, targets.target(WorldChangeReview.form(mode), id));
   }
 
-  private void open(CommandForm form, String id) {
+  private void open(CommandForm form, @Nullable String id) {
     local.open(form, targets.target(form, id));
   }
 
@@ -114,7 +115,7 @@ public final class WorldChangeCommands {
     else message.accept(refusal);
   }
 
-  private String worldChangeReason(MutationReview.Mode mode) {
+  private @Nullable String worldChangeReason(MutationReview.Mode mode) {
     if (demo) return mode == MutationReview.Mode.ROLLBACK ? ROLLBACK_IN_SAMPLE : APPLY_IN_SAMPLE;
     if (engines.current().isPresent()) return null;
     if (engines.searching()) return "Studio is still looking for the engine.";

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.plan;
 import java.nio.file.Path;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.jspecify.annotations.Nullable;
 
 /// Fixes the plan or receipt a command acts on, with its version, at the moment the command is
 /// chosen, so a catalog published while its form is open cannot move it to another version.
@@ -24,7 +25,7 @@ public final class CommandTargetCapture {
   }
 
   /// The target of the command `form` for the plan or receipt `id`, or null with no id.
-  public CommandTarget target(CommandForm form, String id) {
+  public @Nullable CommandTarget target(CommandForm form, @Nullable String id) {
     if (id == null) return null;
     if (form.readsPlanTarget()) {
       // Staging takes its source from the catalog. Plan actions can also come from an
@@ -40,12 +41,12 @@ public final class CommandTargetCapture {
 
   /// Why Check can't take the receipt `id`, by what the summary on show read of it, or null. Only
   /// the selected receipt has been read, so any other receipt is left to the command.
-  public String checkRefusal(String id) {
+  public @Nullable String checkRefusal(@Nullable String id) {
     return id != null && id.equals(display.selectedReceiptId()) ? receipts.checkRefusal(id) : null;
   }
 
   /// The plan `id` at the version the publication `freshness` gives it, or null with no id.
-  public CommandTarget catalogPlan(PlanFreshness freshness, String id) {
+  public @Nullable CommandTarget catalogPlan(PlanFreshness freshness, @Nullable String id) {
     return id == null ? null : new CommandTarget(root, id, freshness.planVersion(id));
   }
 }

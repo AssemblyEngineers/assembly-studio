@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.plan;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.PlanEvents;
@@ -8,6 +9,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
+import org.jspecify.annotations.Nullable;
 
 /// What Studio shows once a plan run, a render or the reuse of a saved plan has finished and its
 /// form has closed: the plan it made or chose, and a result in the status bar.
@@ -48,7 +50,8 @@ public final class FinishedPlans {
   /// Selects the plan a finished run made and says what came of it.
   ///
   /// @param note a sentence to add about the plan, or null
-  public void planFinished(PlanEvents.Finished finished, SiteState.Planned observed, String note) {
+  public void planFinished(
+      PlanEvents.Finished finished, SiteState.@Nullable Planned observed, @Nullable String note) {
     // The form's focus goes back to the control that opened it, often the toolbar's Create plan
     // step, which hides once a plan exists. The plan that just opened is the next thing to read.
     display.open(finished.planId(), focusPlan);
@@ -78,7 +81,8 @@ public final class FinishedPlans {
   /// Opens a saved plan the builder chose to reuse for the same inputs, once its files are read.
   void reused(SiteState.Planned confirmation, SiteArtifactReads.PlanDisplay read) {
     if (!confirmed.choose(confirmation)) return;
-    var id = read.plan().manifest().planId();
+    // PlanOptions hands on a plan only with its manifest.
+    var id = Objects.requireNonNull(read.plan().manifest()).planId();
     display.show(id, read);
     result(id, read.plan().version(), "Opened the saved plan with these inputs.");
   }
@@ -108,7 +112,7 @@ public final class FinishedPlans {
             + ". They show in Render and under Renders in the Plan pane.";
   }
 
-  private void result(String plan, String version, String text) {
+  private void result(String plan, @Nullable String version, String text) {
     status.result(saved.keepResult(plan, reads.generation(), version), text);
   }
 }
