@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.junit.jupiter.api.Test;
 
@@ -27,11 +28,16 @@ class RealAddedCellsWithoutBlockListTest extends RealAddedCellsReviewSupport {
                   .equals(edt(() -> pane.reviewSaysForTest(true))),
           () -> "Before never said why: " + review.state());
       for (boolean was : List.of(true, false)) {
-        // The reason shows before its details do.
+        // The reason shows before its details do, and the details are empty again for a moment when
+        // the view asks once more. So this judges the text that ended the wait.
+        var shown = new AtomicReference<String>();
         await(
-            () -> !edt(() -> pane.reviewDetailsForTest(was)).isEmpty(),
+            () -> {
+              shown.set(edt(() -> pane.reviewDetailsForTest(was)));
+              return !shown.get().isEmpty();
+            },
             () -> "The refusal never showed its details: " + review.state());
-        var details = edt(() -> pane.reviewDetailsForTest(was));
+        var details = shown.get();
         assertTrue(
             details.startsWith("ae/scene/designCells: Invalid params (code -32602)")
                 && details.contains("\"cause\":\"no_design\"")
