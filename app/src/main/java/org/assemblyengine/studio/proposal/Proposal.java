@@ -1412,7 +1412,7 @@ public final class Proposal {
   }
 
   public synchronized void checkAcceptanceDiscard(
-      Acceptance decision, CheckpointStore.Discard discard) throws IOException {
+      Acceptance decision, CheckpointStore.@Nullable Discard discard) throws IOException {
     if (open) throw new IOException("Finish the open proposal before undoing the acceptance.");
     store.checkDiscard(decision.files(), discard);
   }

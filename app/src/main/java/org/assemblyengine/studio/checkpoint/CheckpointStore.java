@@ -1086,7 +1086,8 @@ public final class CheckpointStore {
     return replayDecision(decision, redo, null);
   }
 
-  public synchronized void checkDiscard(Replay decision, Discard discard) throws IOException {
+  public synchronized void checkDiscard(Replay decision, @Nullable Discard discard)
+      throws IOException {
     requireNoUnfinishedRestore();
     replayJournal(decision, false, discard);
   }

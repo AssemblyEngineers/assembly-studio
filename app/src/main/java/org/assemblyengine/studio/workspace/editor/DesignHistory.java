@@ -23,6 +23,7 @@ import org.assemblyengine.studio.editor.AeEditor.AcceptanceMark;
 import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Proposal.AcceptanceKind;
+import org.jspecify.annotations.Nullable;
 
 /// One shared operation occupies a place in the native undo history of every file it affects. A
 /// preview action chooses the latest shared step, not the typing in an unrelated editor.
@@ -59,10 +60,11 @@ public final class DesignHistory {
   /// A file whose text changed after a shared step, which undoing the step would drop.
   public record Discard(Path file, String laterText) {}
 
-  /// Confirms that the file still holds the text a discard would drop, or throws.
+  /// Confirms that the file still holds the text a discard would drop, or throws. An undo that
+  /// takes later typing with it checks with no discard.
   @FunctionalInterface
   public interface CheckDiscard {
-    void check(Discard discard) throws IOException;
+    void check(@Nullable Discard discard) throws IOException;
   }
 
   @FunctionalInterface

@@ -242,10 +242,8 @@ final class ProposalHistory {
       return built;
     }
 
-    private void checkDiscard(DesignHistory.Discard discard) throws IOException {
-      // History only asks when there is later text to drop.
-      var dropped = Objects.requireNonNull(checkpointDiscard(files, discard));
-      owner.checkAcceptanceDiscard(decision, dropped);
+    private void checkDiscard(DesignHistory.@Nullable Discard discard) throws IOException {
+      owner.checkAcceptanceDiscard(decision, checkpointDiscard(files, discard));
     }
 
     private void replay(
