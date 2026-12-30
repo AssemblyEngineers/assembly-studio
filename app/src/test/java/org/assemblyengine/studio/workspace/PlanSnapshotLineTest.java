@@ -88,7 +88,7 @@ class PlanSnapshotLineTest {
         "World snapshot file modified "
             + Dates.format(fetched)
             + ". This plan was made from a snapshot of a tile, bda553f6. The site now uses one"
-            + " of the whole site, cccccccc, with the same file time."
+            + " of the full fetch, cccccccc, with the same file time."
             + PLAN_AGAIN,
         CommandTestHooks.planLine(planned, tile, used, whole));
     // Not older to the builder, whose dates show the same minute for both.
