@@ -284,6 +284,7 @@ public final class ElementInspector extends ToolWindow {
 
   public void useAssemblySettings() {
     elementEdits.assembly = true;
+    settingsForm.assembly = true;
     if (siteSettings == null) return;
     siteSettings.useAssemblySettings();
     tabs.setTitleAt(tabs.indexOfComponent(siteSettings), siteSettings.title());

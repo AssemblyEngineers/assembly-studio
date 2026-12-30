@@ -577,7 +577,8 @@ final class SiteSettingsPage extends StudioPanel {
               required,
               this::submitSetup,
               access.button(),
-              before != null && before.canRestore(group) ? before.control : null);
+              before != null && before.canRestore(group) ? before.control : null,
+              assembly);
       control.onInputChanged(notice::refresh);
       control.onHelp(text -> {});
       control.queuesEdits(queues);

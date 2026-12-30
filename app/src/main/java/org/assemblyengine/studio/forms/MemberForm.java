@@ -269,7 +269,8 @@ public final class MemberForm extends StudioPanel {
         ElementControls.site(null),
         null,
         List.of(),
-        null);
+        null,
+        false);
     initialize(null);
   }
 
@@ -287,7 +288,8 @@ public final class MemberForm extends StudioPanel {
       ElementControls controls,
       @Nullable Map<String, SettingValue> siteValues,
       List<Member> required,
-      @Nullable SubmitFirstSettings create) {
+      @Nullable SubmitFirstSettings create,
+      boolean assembly) {
     super(new BorderLayout());
     this.members = members;
     cellControls = controls.cells();
@@ -312,7 +314,7 @@ public final class MemberForm extends StudioPanel {
               requestFocus.accept(target);
               return true;
             };
-    values = new FormValues(members, presentation, siteValues);
+    values = new FormValues(members, presentation, siteValues, assembly);
     submissions =
         new EditSubmissions(
             submit, values, write, refusals, () -> this.controls, submissionOutcome());
@@ -355,6 +357,34 @@ public final class MemberForm extends StudioPanel {
       @Nullable Consumer<JComponent> requestFocus,
       ElementControls controls,
       @Nullable MemberForm previous) {
+    return elementSettings(
+        members,
+        references,
+        readOnly,
+        submit,
+        actions,
+        presentation,
+        shapes,
+        drawing,
+        requestFocus,
+        controls,
+        previous,
+        false);
+  }
+
+  public static MemberForm elementSettings(
+      List<Member> members,
+      References references,
+      @Nullable String readOnly,
+      Submit submit,
+      Consumer<String> actions,
+      MemberPresentation.Provider presentation,
+      @Nullable ElementShapes shapes,
+      @Nullable ShapeDrawing drawing,
+      @Nullable Consumer<JComponent> requestFocus,
+      ElementControls controls,
+      @Nullable MemberForm previous,
+      boolean assembly) {
     var form =
         new MemberForm(
             members,
@@ -369,7 +399,8 @@ public final class MemberForm extends StudioPanel {
             controls,
             null,
             List.of(),
-            null);
+            null,
+            assembly);
     form.initialize(previous);
     return form;
   }
@@ -422,6 +453,34 @@ public final class MemberForm extends StudioPanel {
       SubmitFirstSettings create,
       @Nullable JButton readOnlyAction,
       @Nullable MemberForm previous) {
+    return siteSettings(
+        members,
+        references,
+        readOnly,
+        submit,
+        actions,
+        presentation,
+        effective,
+        required,
+        create,
+        readOnlyAction,
+        previous,
+        false);
+  }
+
+  public static MemberForm siteSettings(
+      List<Member> members,
+      References references,
+      @Nullable String readOnly,
+      Submit submit,
+      Consumer<String> actions,
+      MemberPresentation.Provider presentation,
+      Map<String, SettingValue> effective,
+      List<Member> required,
+      SubmitFirstSettings create,
+      @Nullable JButton readOnlyAction,
+      @Nullable MemberForm previous,
+      boolean assembly) {
     var form =
         new MemberForm(
             members,
@@ -436,7 +495,8 @@ public final class MemberForm extends StudioPanel {
             ElementControls.site(readOnlyAction),
             effective,
             required,
-            create);
+            create,
+            assembly);
     form.initialize(previous);
     return form;
   }
@@ -927,7 +987,8 @@ public final class MemberForm extends StudioPanel {
     if (editable() && !unset.isEmpty()) {
       var addSetting =
           Buttons.link(
-              values.siteSettings() ? "Add site setting…" : "Add setting", Buttons.Height.COMPACT);
+              values.siteSettings() ? "Add " + values.settingName() + " setting…" : "Add setting",
+              Buttons.Height.COMPACT);
       controls.addSetting(addSetting);
       addSetting.setName(values.siteSettings() ? "addSiteSetting" : "addSetting");
       onFormAction(addSetting, addSettingAction());
@@ -1560,7 +1621,7 @@ public final class MemberForm extends StudioPanel {
             "inactive-" + member.name() + "-details", Json.encode(value.toJson())));
   }
 
-  private static void showPlaceholder(
+  private void showPlaceholder(
       JComponent editor,
       MemberPresentation p,
       MemberType type,
@@ -1570,7 +1631,10 @@ public final class MemberForm extends StudioPanel {
     if (editor instanceof DataFileField file) editor = file.input();
     if (editor instanceof JTextField field) {
       field.putClientProperty("JTextField.placeholderText", text);
-      if (inherited) field.getAccessibleContext().setAccessibleDescription("Site value " + text);
+      if (inherited)
+        field
+            .getAccessibleContext()
+            .setAccessibleDescription((values.assembly ? "Assembly value " : "Site value ") + text);
     } else if (editor instanceof JLabel label) {
       label.setText(Html.literal(text));
       StudioTheme.fg(label, "text-muted");
@@ -1596,7 +1660,8 @@ public final class MemberForm extends StudioPanel {
               if (!lifetime.isOpen()) return;
               if (value == null && field instanceof NumberField number) number.restore();
               else runAddressAction(address, "inspector.resetToSite");
-            });
+            },
+            values.assembly);
     source.setName("source-" + suffix(address));
     source.setResetEnabled(canEditValues());
     presentation
@@ -1698,7 +1763,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private JButton removeField(ShapeId address, MemberPresentation presentation) {
-    var reset = Buttons.link(FormValues.settingVerb(presentation, false), Buttons.Height.COMPACT);
+    var reset = Buttons.link(values.settingVerb(presentation, false), Buttons.Height.COMPACT);
     reset.setName("remove-" + suffix(address));
     var lifetime = inputs;
     reset.addActionListener(e -> {

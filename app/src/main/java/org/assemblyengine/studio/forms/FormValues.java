@@ -59,6 +59,7 @@ final class FormValues {
   private final Map<String, MemberValue> values = new LinkedHashMap<>();
   private final Map<String, MemberPresentation> labels = new HashMap<>();
   private final @Nullable Map<String, SettingValue> siteValues;
+  final boolean assembly;
   private @Nullable SettingDraft draft;
 
   /// @param siteValues the site's effective values, or null for an element's settings
@@ -66,6 +67,15 @@ final class FormValues {
       List<Member> members,
       MemberPresentation.Provider presentation,
       @Nullable Map<String, SettingValue> siteValues) {
+    this(members, presentation, siteValues, false);
+  }
+
+  FormValues(
+      List<Member> members,
+      MemberPresentation.Provider presentation,
+      @Nullable Map<String, SettingValue> siteValues,
+      boolean assembly) {
+    this.assembly = assembly;
     this.members = members;
     this.siteValues = siteValues;
     for (Member m : members) labels.put(m.name(), presentation.member(m));
@@ -351,6 +361,10 @@ final class FormValues {
     return p.label() + " " + p.display(level.type(), level.value());
   }
 
+  String settingName() {
+    return assembly ? "assembly" : "site";
+  }
+
   String resetLabel(Member member) {
     if (isDraft(member)) return "Cancel";
     var effective = siteValues != null ? siteValues.get(member.name()) : null;
@@ -368,10 +382,13 @@ final class FormValues {
           .map(site ->
               "Removes this value. "
                   + p.label()
-                  + " then uses the site value, "
+                  + " then uses the "
+                  + settingName()
+                  + " value, "
                   + p.display(member.type(), site)
                   + ".")
-          .orElse("Removes this value. " + p.label() + " then uses the site value.");
+          .orElse(
+              "Removes this value. " + p.label() + " then uses the " + settingName() + " value.");
     var effective = siteValues != null ? siteValues.get(member.name()) : null;
     var fallback =
         p.defaultValue()
@@ -397,8 +414,8 @@ final class FormValues {
     return "Remove " + p(member).singularLabel().toLowerCase(Locale.ROOT);
   }
 
-  static String settingVerb(MemberPresentation p, boolean observedDefault) {
-    if (p.inherits().isPresent()) return "Use site value";
+  String settingVerb(MemberPresentation p, boolean observedDefault) {
+    if (p.inherits().isPresent()) return assembly ? "Use assembly value" : "Use site value";
     if (observedDefault || p.defaultValue().isPresent()) return "Use default";
     return "Remove";
   }

@@ -91,7 +91,8 @@ final class RequiredSetup {
 
   /// Save and Cancel, with the save's progress and refusal, for the staging page.
   JComponent actions(BiConsumer<JButton, String> onAction) {
-    var save = Buttons.primary("Save site settings", Buttons.Height.COMPACT);
+    String settings = Objects.requireNonNull(values).settingName() + " settings";
+    var save = Buttons.primary("Save " + settings, Buttons.Height.COMPACT);
     save.setName("saveRequiredSiteSettings");
     onAction.accept(save, "inspector.saveRequiredSiteSettings");
     var cancel = Buttons.link("Cancel", Buttons.Height.COMPACT);
@@ -100,7 +101,7 @@ final class RequiredSetup {
     var refusal = Ui.small("", "danger-text");
     refusal.setName("requiredSiteSettingsRefusal");
     refusal.setVisible(false);
-    var progress = Ui.small("Saving site settings…", "text-secondary");
+    var progress = Ui.small("Saving " + settings + "…", "text-secondary");
     progress.setName("requiredSiteSettingsProgress");
     page = new Page(save, cancel, refusal, progress);
     updateActions();

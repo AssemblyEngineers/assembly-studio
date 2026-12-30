@@ -70,6 +70,7 @@ final class ElementSettingsForm {
   private @Nullable MemberForm live;
   private @Nullable MemberForm retired;
   private MemberForm.@Nullable CellControls cellControls;
+  boolean assembly;
   private MemberForm.@Nullable ChoiceRepair choiceRepair;
   private @Nullable Span siteBounds;
   private @Nullable Supplier<String> gripFocusReason;
@@ -136,7 +137,8 @@ final class ElementSettingsForm {
             drawing,
             focusRequest,
             controls(binding.selected(), repairable),
-            previous);
+            previous,
+            assembly);
     form.queuesEdits(parts::queuesEdits);
     parts.observe(form);
     if (live != null) live.dispose();

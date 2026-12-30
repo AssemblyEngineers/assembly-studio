@@ -733,6 +733,24 @@ final class KitControlsTest {
   }
 
   @Test
+  void inheritedAssemblyValuesNameTheirOriginAndResetForAccessibility() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var field = new javax.swing.JTextField();
+      var source = new ValueSource(field, ValueSource.Source.SITE, () -> {}, true);
+      assertEquals("Assembly", ((JLabel) source.getComponent(0)).getText());
+      assertEquals(
+          "Inherited from assembly settings.",
+          field.getAccessibleContext().getAccessibleDescription());
+      source.setSource(ValueSource.Source.HERE);
+      source.setSiteValueDescription("7");
+      var reset = (JButton) source.getComponent(1);
+      assertEquals("Reset to assembly value 7", reset.getAccessibleContext().getAccessibleName());
+      assertEquals("Reset to assembly value 7", reset.getToolTipText());
+    });
+  }
+
+  @Test
   void inheritedSourceTracksTypingAndEscape() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);

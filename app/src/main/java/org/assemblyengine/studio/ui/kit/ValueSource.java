@@ -19,27 +19,36 @@ public final class ValueSource extends StudioPanel {
   }
 
   private final CardLayout cards = new CardLayout();
-  private final JLabel site = StudioTheme.fg(new JLabel("Site"), "text-secondary");
+  private final JLabel site;
+  private final boolean assembly;
+  private final String resetLabel;
   private final JLabel mixed = StudioTheme.fg(new JLabel("Mixed"), "text-secondary");
-  private final JButton reset =
-      Buttons.quiet(Icons.get("reload"), "Reset to site value", Buttons.Height.COMPACT);
+  private final JButton reset;
   private final JComponent field;
   private Source source;
   private @Nullable Source beforeEdit;
   private boolean resetEnabled = true;
 
   public ValueSource(JComponent field, Source source, Runnable resetAction) {
+    this(field, source, resetAction, false);
+  }
+
+  public ValueSource(JComponent field, Source source, Runnable resetAction, boolean assembly) {
     this.field = field;
+    this.assembly = assembly;
+    site = StudioTheme.fg(new JLabel(assembly ? "Assembly" : "Site"), "text-secondary");
+    resetLabel = assembly ? "Reset to assembly value" : "Reset to site value";
+    reset = Buttons.quiet(Icons.get("reload"), resetLabel, Buttons.Height.COMPACT);
     setLayout(cards);
     setOpaque(false);
     site.setFont(StudioTheme.font("ui-small"));
     site.setIcon(Icons.get("link", StudioTheme.px("icon-sm"), "text-secondary"));
     site.setIconTextGap(StudioTheme.px("space-4"));
     mixed.setFont(StudioTheme.font("ui-small"));
-    reset.getAccessibleContext().setAccessibleName("Reset to site value");
+    reset.getAccessibleContext().setAccessibleName(resetLabel);
     reset.setFocusable(true);
     reset.setActionCommand("inspector.resetToSite");
-    reset.setToolTipText("Reset to site value");
+    reset.setToolTipText(resetLabel);
     reset.addActionListener(e -> {
       if (this.source == Source.HERE && reset.isEnabled()) resetAction.run();
     });
@@ -70,8 +79,7 @@ public final class ValueSource extends StudioPanel {
   }
 
   public void setSiteValueDescription(@Nullable String value) {
-    String text =
-        value == null || value.isEmpty() ? "Reset to site value" : "Reset to site value " + value;
+    String text = value == null || value.isEmpty() ? resetLabel : resetLabel + " " + value;
     reset.setToolTipText(text);
     reset.getAccessibleContext().setAccessibleName(text);
   }
@@ -96,7 +104,8 @@ public final class ValueSource extends StudioPanel {
     cards.show(this, source.name());
     String description =
         switch (source) {
-          case SITE -> "Inherited from site settings.";
+          case SITE ->
+              assembly ? "Inherited from assembly settings." : "Inherited from site settings.";
           case HERE -> "Set here.";
           case MIXED -> "Mixed sources.";
         };

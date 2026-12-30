@@ -268,7 +268,7 @@ final class FormCommands {
     var field = target.removableField(values.value(member));
     if (field == null) return null;
     var label =
-        nameInPalette ? FormValues.settingVerb(values.p(member).field(field.name()), false) : null;
+        nameInPalette ? values.settingVerb(values.p(member).field(field.name()), false) : null;
     // Removing a field replaces the written record list, so it uses the setting's set permission.
     return FormAction.ready(label, () -> edits.changeField(target, null))
         .when(() -> canSet(member));

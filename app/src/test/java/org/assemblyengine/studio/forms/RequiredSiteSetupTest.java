@@ -127,20 +127,47 @@ final class RequiredSiteSetupTest {
     });
   }
 
+  @Test
+  void assemblySetupNamesTheAddSaveAndProgressControls() throws Exception {
+    onEdt(() -> {
+      var form = setupForm(new AtomicReference<>(), true);
+      try {
+        assertEquals(
+            "Add assembly setting…", named(form, "addSiteSetting", JButton.class).getText());
+        stage(form, "3");
+        assertEquals(
+            "Save assembly settings",
+            named(form, "saveRequiredSiteSettings", JButton.class).getText());
+        assertEquals(
+            "Saving assembly settings…",
+            named(form, "requiredSiteSettingsProgress", javax.swing.JLabel.class).getText());
+      } finally {
+        form.dispose();
+      }
+    });
+  }
+
   private static MemberForm setupForm(AtomicReference<Save> save) {
+    return setupForm(save, false);
+  }
+
+  private static MemberForm setupForm(AtomicReference<Save> save, boolean assembly) {
     StudioTheme.install(Theme.DARK);
     var active = new AtomicReference<MemberForm>();
     var form =
         MemberForm.siteSettings(
             List.of(COUNT),
-            List.of(),
+            new MemberForm.References(List.of()),
             null,
             (name, value, current, done) -> fail("Required values are staged together"),
             id -> active.get().runAction(id),
             MemberPresentation::fallback,
             Map.of(),
             List.of(COUNT),
-            (values, current, done) -> save.set(new Save(values, current, done)));
+            (values, current, done) -> save.set(new Save(values, current, done)),
+            null,
+            null,
+            assembly);
     active.set(form);
     return form;
   }
