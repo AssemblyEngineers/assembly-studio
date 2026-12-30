@@ -316,7 +316,7 @@ public final class LiveLanguageServer implements LanguageServer {
       @Nullable LanguageContext inherited,
       EngineTimer timer,
       SavedDocumentWrites written,
-      WorldInspection.@Nullable World expected) {
+      @Nullable WorldLaunch launch) {
     this(
         argv,
         cwd,
@@ -327,7 +327,7 @@ public final class LiveLanguageServer implements LanguageServer {
         null,
         timer,
         written,
-        expected);
+        launch);
   }
 
   private LiveLanguageServer(
@@ -384,7 +384,7 @@ public final class LiveLanguageServer implements LanguageServer {
       @Nullable LaunchDeadline launchDeadline,
       EngineTimer timer,
       SavedDocumentWrites written,
-      WorldInspection.@Nullable World expected) {
+      @Nullable WorldLaunch launch) {
     this.timer = timer;
     this.written = written;
     this.starter = starter;
@@ -405,8 +405,8 @@ public final class LiveLanguageServer implements LanguageServer {
     if (argv.isEmpty()) throw new IllegalArgumentException("Empty command");
     this.argv = List.copyOf(argv);
     this.cwd = cwd.toAbsolutePath().normalize();
-    this.worldLaunch = expected == null ? null : new WorldLaunch(this.cwd, expected);
-    this.site = expected == null ? realPath(this.cwd) : expected.format().root();
+    this.worldLaunch = launch;
+    this.site = launch == null ? realPath(this.cwd) : launch.expected().format().root();
     this.decoder = new DiagnosticDecoder(site);
     this.siteWatch =
         new SiteWatch(

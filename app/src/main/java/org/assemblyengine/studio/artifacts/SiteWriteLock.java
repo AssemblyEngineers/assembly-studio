@@ -32,7 +32,7 @@ public record SiteWriteLock(Path root, @Nullable WorldFormat world) {
   }
 
   public void checkLayout() throws IOException {
-    WorldFormat.checkConversion(root);
+    NewerWorld.checkConversion(root);
     if (world != null
         || !Files.exists(root.resolve("site.ae"), LinkOption.NOFOLLOW_LINKS)
             && !Files.notExists(root.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS)) {

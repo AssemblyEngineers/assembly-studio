@@ -3,12 +3,12 @@ package org.assemblyengine.studio.workspace.review;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.Timer;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.ui.StatusBar;
-import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.review.CheckpointReview.Opened;
 import org.jspecify.annotations.Nullable;
 
@@ -21,7 +21,7 @@ final class PendingRestore {
   private final CheckpointReview checkpoints;
   private final CheckpointDialogs dialogs;
   private final StatusBar status;
-  private final EditorPanel editor;
+  private final BooleanSupplier editorUnavailable;
   private final Consumer<Opened> completed;
   private final Path root;
   private @Nullable Proposal waiting;
@@ -34,14 +34,14 @@ final class PendingRestore {
       CheckpointReview checkpoints,
       CheckpointDialogs dialogs,
       StatusBar status,
-      EditorPanel editor,
+      BooleanSupplier editorUnavailable,
       Consumer<Opened> completed,
       Path root) {
     this.steps = steps;
     this.checkpoints = checkpoints;
     this.dialogs = dialogs;
     this.status = status;
-    this.editor = editor;
+    this.editorUnavailable = editorUnavailable;
     this.completed = completed;
     this.root = root;
     retry.setRepeats(false);
@@ -105,7 +105,7 @@ final class PendingRestore {
 
   private void retry() {
     if (!pending() || settling) return;
-    if (steps.busy() || editor.isBusy() || editor.dirty()) {
+    if (steps.busy() || editorUnavailable.getAsBoolean()) {
       if (waiting != null) retry.restart();
       return;
     }

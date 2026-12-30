@@ -5,10 +5,10 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
-import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.jspecify.annotations.Nullable;
 
 /// Keeps legacy readers and writers out of world layouts. Only the Engine inspection can authorize
@@ -50,11 +50,26 @@ public final class NewerWorld {
   private static boolean worldStoreOrConversion(Path folder) {
     if (folder.getFileName() == null) return false;
     try {
-      WorldFormat.checkConversion(folder);
+      checkConversion(folder);
     } catch (IOException interrupted) {
       return true;
     }
     return !Files.notExists(folder.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS);
+  }
+
+  /// Staging and cleanup can outlast the marker. Refuse even an unreadable operation path.
+  public static void checkConversion(Path root) throws IOException {
+    Path name = root.getFileName();
+    if (name == null) throw new IOException("A world must have a named root");
+    String sibling = "." + name + ".ae-conversion";
+    for (Path path :
+        List.of(
+            root.resolve(".ae-conversion"),
+            root.resolveSibling(sibling),
+            root.resolveSibling(sibling + ".complete"))) {
+      if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
+        throw new IOException("World conversion or undo may be in progress: " + path);
+    }
   }
 
   private static boolean header(Path path) {

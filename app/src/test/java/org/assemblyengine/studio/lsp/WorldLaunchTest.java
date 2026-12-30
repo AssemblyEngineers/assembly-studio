@@ -131,7 +131,7 @@ class WorldLaunchTest {
   }
 
   private void connect(Path selected) {
-    session.connectWorld(argv(), selected, engine.environment(), expected);
+    session.connectWorld(argv(), selected, engine.environment(), expected, WorldInspect::new);
     awaitLaunch();
   }
 
@@ -277,7 +277,11 @@ class WorldLaunchTest {
     assertEquals(engine.executable(), ambiguous.normalize());
     assertTrue(Files.isSameFile(second, ambiguous));
     session.connectWorld(
-        List.of(ambiguous.toString(), "serve"), root, engine.environment(), expected);
+        List.of(ambiguous.toString(), "serve"),
+        root,
+        engine.environment(),
+        expected,
+        WorldInspect::new);
     awaitLaunch();
     assertTrue(refused().contains("normalized absolute Engine path"));
     assertFalse(Files.exists(log));

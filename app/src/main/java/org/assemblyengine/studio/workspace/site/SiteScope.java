@@ -6,6 +6,7 @@ import java.util.List;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -55,7 +56,7 @@ public record SiteScope(Path root, WorldInspection.@Nullable World inspection) {
   public void connect(LanguageServerSession session, Engine engine) {
     var command = List.of(engine.executable().toString(), "serve");
     if (inspection == null) session.connect(command, root, engine.environment());
-    else session.connectWorld(command, root, engine.environment(), inspection);
+    else session.connectWorld(command, root, engine.environment(), inspection, WorldInspect::new);
   }
 
   public @Nullable String settlementReason(LanguageServerSession session) {

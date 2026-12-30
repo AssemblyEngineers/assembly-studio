@@ -11,11 +11,12 @@ import java.util.Optional;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SiteFile;
+import org.assemblyengine.studio.lsp.LanguageServerSession.Inspection;
 import org.jspecify.annotations.Nullable;
 
 /// One bounded, read-only inspection. The selected folder can be the assembly, but the command
 /// always runs at the root. Both pipes must be complete before the reply can authorize a session.
-public final class WorldInspect {
+public final class WorldInspect implements Inspection {
   private static final int LIMIT = 1_048_576;
   private static final Duration TIMEOUT = Duration.ofSeconds(15);
   // Name the first compatible release here once it has a version.
@@ -28,6 +29,7 @@ public final class WorldInspect {
   }
 
   /// Use exactly the executable and environment of the proposed serve process.
+  @Override
   public WorldInspection.Result read(
       Path executable, Path selected, @Nullable Map<String, String> environment)
       throws IOException {
@@ -86,6 +88,7 @@ public final class WorldInspect {
     }
   }
 
+  @Override
   public void cancel() {
     runner.cancel();
   }

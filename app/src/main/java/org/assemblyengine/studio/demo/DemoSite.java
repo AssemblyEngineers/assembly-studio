@@ -21,6 +21,7 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.documents.StudioDocument.WorldSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.EngineTimer;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -33,7 +34,7 @@ import org.jspecify.annotations.Nullable;
 /// report about them comes from recorded replies: the language server's under `demo/lsp/<site>/`
 /// (see [DemoLanguageServer]) and `ae check` event streams under `demo/commands/<site>/`.
 /// Connecting the real engine replaces those recordings and leaves the files as they are.
-public final class DemoSite {
+public final class DemoSite implements WorldSite {
   /// A compiled plan of the site, from its manifest.
   ///
   /// @param id the plan's full id
@@ -173,6 +174,7 @@ public final class DemoSite {
   }
 
   /// The inspection that opened this window, independent of the language session's connection.
+  @Override
   public Optional<WorldInspection.World> world() {
     return Optional.ofNullable(world).map(WorldDocuments::inspection);
   }
@@ -199,6 +201,7 @@ public final class DemoSite {
   }
 
   /// The site's directory, absolute and normalized.
+  @Override
   public Path root() {
     return root;
   }
@@ -218,10 +221,12 @@ public final class DemoSite {
   }
 
   /// Language documents in opening order, including the headers.
+  @Override
   public List<Path> documentFiles() {
     return inventory.documents();
   }
 
+  @Override
   public Path initialFile() {
     return world == null ? Path.of("site.ae") : WorldDocuments.WORLD_HEADER;
   }
@@ -431,6 +436,7 @@ public final class DemoSite {
   }
 
   /// Resolves an existing path. Only legacy sites may follow symbolic links.
+  @Override
   public Path resolve(Path file) {
     try {
       if (world != null) return world.resolve(file);

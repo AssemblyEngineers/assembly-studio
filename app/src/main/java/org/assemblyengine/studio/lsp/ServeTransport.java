@@ -14,10 +14,10 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
-import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.assemblyengine.studio.lsp.LanguageServerSession.Inspection;
 import org.assemblyengine.studio.lsp.LiveLanguageServer.RequestFailure;
 import org.assemblyengine.studio.lsp.LiveLanguageServer.RequestTimeout;
 import org.jspecify.annotations.Nullable;
@@ -103,7 +103,7 @@ final class ServeTransport implements SiteSuccession.Member {
   // Completes once the process and its descendants have ended, or at once if none started.
   private final CompletableFuture<Void> ended = new CompletableFuture<>();
   private volatile @Nullable Process process;
-  private volatile @Nullable WorldInspect inspection;
+  private volatile @Nullable Inspection inspection;
   private volatile boolean retiring;
   private volatile boolean terminal;
   private volatile boolean launchReturned;
@@ -153,7 +153,7 @@ final class ServeTransport implements SiteSuccession.Member {
     return terminal;
   }
 
-  void inspecting(@Nullable WorldInspect command) {
+  void inspecting(@Nullable Inspection command) {
     inspection = command;
   }
 

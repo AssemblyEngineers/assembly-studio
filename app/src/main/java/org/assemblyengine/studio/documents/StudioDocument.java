@@ -14,21 +14,36 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.jspecify.annotations.Nullable;
 
 /// A local document buffer and the disk version its next save expects. The owner must serialize
 /// access and perform file operations away from the UI thread.
 public final class StudioDocument {
+  /// The inspected scope and the site's current document inventory. Resolve each read against the
+  /// site's path policy, including when a document is reloaded after opening.
+  public interface WorldSite {
+    Path root();
+
+    Optional<WorldInspection.World> world();
+
+    Path initialFile();
+
+    List<Path> documentFiles();
+
+    Path resolve(Path relative);
+  }
+
   public enum SaveResult {
     SAVED,
     CONFLICT
@@ -82,7 +97,7 @@ public final class StudioDocument {
   private final Path path;
   private final @Nullable Path siteRoot;
   private final @Nullable Path requestedPath;
-  private final @Nullable DemoSite world;
+  private final @Nullable WorldSite world;
   private DiskVersion diskBaseline;
   private String savedText;
   private String text;
@@ -130,7 +145,7 @@ public final class StudioDocument {
       @Nullable Path requestedPath,
       byte[] bytes,
       String text,
-      @Nullable DemoSite world) {
+      @Nullable WorldSite world) {
     this.path = path;
     this.world = world;
     this.siteRoot = siteRoot;
@@ -178,14 +193,14 @@ public final class StudioDocument {
 
   /// Keep the inspected scope with the document so a later reload or save cannot fall back to
   /// legacy paths. The world's document walk excludes generated records and private stores.
-  public static StudioDocument openWorld(DemoSite site, Path relative) throws IOException {
+  public static StudioDocument openWorld(WorldSite site, Path relative) throws IOException {
     if (site.world().isEmpty()) throw new SiteFileFailure("Open an inspected world first.");
     var bytes = readWorld(site, relative);
     var target = site.root().resolve(relative);
     return new StudioDocument(target, site.root(), target, bytes, decode(bytes), site);
   }
 
-  private static byte[] readWorld(DemoSite site, Path relative) throws IOException {
+  private static byte[] readWorld(WorldSite site, Path relative) throws IOException {
     checkWorldPath(site, relative);
     var observation = SitePath.observe(site.root(), relative);
     if (observation == null) throw new NoSuchFileException(relative.toString());
@@ -194,7 +209,7 @@ public final class StudioDocument {
     return bytes;
   }
 
-  private static void checkWorldPath(DemoSite site, Path relative) throws IOException {
+  private static void checkWorldPath(WorldSite site, Path relative) throws IOException {
     try {
       site.resolve(relative);
     } catch (UncheckedIOException e) {
@@ -393,7 +408,7 @@ public final class StudioDocument {
 
   /// The world lock is held here for both saves and approved overwrites. Only the exact header
   /// paths have these rules. An ordinary design can use the same block names.
-  private void checkHeader(DemoSite site) throws IOException {
+  private void checkHeader(WorldSite site) throws IOException {
     var scope = site.world().orElseThrow();
     var relative = site.root().relativize(path);
     if (relative.equals(site.initialFile())) {

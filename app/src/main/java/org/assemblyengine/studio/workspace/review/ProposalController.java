@@ -585,7 +585,14 @@ public final class ProposalController
     var root = preferences.checkpointsDirectory();
     this.whenOpened = whenOpened;
     pendingRestore =
-        new PendingRestore(steps, checkpoints, dialogs, status, editor, this::opened, root);
+        new PendingRestore(
+            steps,
+            checkpoints,
+            dialogs,
+            status,
+            () -> editor.isBusy() || editor.dirty(),
+            this::opened,
+            root);
     steps.siteStep(
         () -> checkpoints.open(root),
         pane::refreshActions,

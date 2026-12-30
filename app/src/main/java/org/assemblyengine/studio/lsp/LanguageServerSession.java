@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.lsp;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -12,6 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
+import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.jspecify.annotations.Nullable;
 
@@ -95,21 +97,36 @@ public final class LanguageServerSession implements LanguageServer {
     connect(argv, cwd, environment, null);
   }
 
+  /// A single cancellable inspection of the selection using the proposed serve command.
+  public interface Inspection {
+    WorldInspection.Result read(
+        Path executable, Path selected, @Nullable Map<String, String> environment)
+        throws IOException;
+
+    void cancel();
+  }
+
   /// Open the inspected assembly, rechecking the selection before every launch. Documents are
   /// relative to the world root, even if the user selected its assembly folder.
   public void connectWorld(
       List<String> argv,
       Path selected,
       @Nullable Map<String, String> environment,
-      WorldInspection.World expected) {
-    connect(argv, selected, environment, Objects.requireNonNull(expected));
+      WorldInspection.World expected,
+      Supplier<Inspection> inspections) {
+    connect(
+        argv,
+        selected,
+        environment,
+        new WorldLaunch(
+            selected.toAbsolutePath().normalize(), Objects.requireNonNull(expected), inspections));
   }
 
   private void connect(
       List<String> argv,
       Path cwd,
       @Nullable Map<String, String> environment,
-      WorldInspection.@Nullable World expected) {
+      @Nullable WorldLaunch launch) {
     synchronized (this) {
       if (closed) throw new IllegalStateException("Session closed");
       var old = delegate;
@@ -120,7 +137,7 @@ public final class LanguageServerSession implements LanguageServer {
       var selected = List.copyOf(argv);
       var next =
           new LiveLanguageServer(
-              selected, cwd, environment, retained, timers.get(), written, expected);
+              selected, cwd, environment, retained, timers.get(), written, launch);
       documents.forEach(next::openDocument);
       unsubscribe.run();
       replaceConnection(next, selected);

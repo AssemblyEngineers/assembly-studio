@@ -4,14 +4,16 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.WorldInspection;
-import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.lsp.LanguageServerSession.Inspection;
 import org.jspecify.annotations.Nullable;
 
 /// A session is bound to its original selection. Every generation asks the same executable to
 /// inspect it afresh, including after an unexpected process exit.
-record WorldLaunch(Path selected, WorldInspection.World expected) {
+record WorldLaunch(
+    Path selected, WorldInspection.World expected, Supplier<Inspection> inspections) {
   WorldInspection.World inspect(
       ServeTransport target, List<String> argv, @Nullable Map<String, String> environment)
       throws IOException {
@@ -23,7 +25,7 @@ record WorldLaunch(Path selected, WorldInspection.World expected) {
         || !executable.isAbsolute()
         || !executable.normalize().toString().equals(argv.getFirst()))
       throw new Closed("Expected a normalized absolute Engine path followed by serve.", false);
-    var command = new WorldInspect();
+    var command = inspections.get();
     target.inspecting(command);
     try {
       if (target.closing()) throw new IOException("The connection closed.");
