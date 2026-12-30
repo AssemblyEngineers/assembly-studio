@@ -119,6 +119,21 @@ class CheckpointStoreTest {
   }
 
   @Test
+  void lookingAtASiteWithAWorldDesignDoesNotCreateMetadata() throws IOException {
+    var plain = Files.createDirectory(temp.resolve("plain"));
+    write(plain.resolve("site.ae"), "site harbor {}");
+    write(plain.resolve("world.ae"), "solid front {}");
+    var store = CheckpointStore.open(cache, plain);
+    store.create(Optional.empty());
+    write(plain.resolve("world.ae"), "edited");
+    CheckpointStore.open(cache, plain).pendingRestore();
+    assertFalse(Files.exists(plain.resolve(".ae")));
+    store.restore();
+    assertEquals("solid front {}", Files.readString(plain.resolve("world.ae")));
+    assertTrue(Files.isRegularFile(plain.resolve(SiteWriteLock.LOCK)));
+  }
+
+  @Test
   void anOpenLegacyStoreCannotRestoreAcrossConversion() throws IOException {
     var store = open();
     store.create(Optional.empty());

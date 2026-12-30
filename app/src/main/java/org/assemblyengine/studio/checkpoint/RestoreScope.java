@@ -115,9 +115,9 @@ final class RestoreScope {
 
   private void findWrite(Checkpoint current, String path, Draft draft) throws IOException {
     var target = SiteFiles.inside(site, path);
-    if (SiteFiles.kitPath(path)) {
+    if (world == null ? SiteFiles.kitPath(path) : world.kit(path)) {
       var why = SiteFiles.blocked(site, path);
-      if (why != null) {
+      if (why != null && world == null) {
         draft.left.put(path, why);
         return;
       }
@@ -238,8 +238,23 @@ final class RestoreScope {
   /// nothing the engine places.
   Set<String> unnamedKits(Checkpoint from, Restoration plan) throws IOException {
     var kits = new HashSet<String>();
-    for (var path : plan.filePaths()) if (SiteFiles.kitPath(path)) kits.add(path);
+    for (var path : plan.filePaths())
+      if (world == null ? SiteFiles.kitPath(path) : world.kit(path)) kits.add(path);
     if (kits.isEmpty()) return kits;
+    if (world != null) {
+      var assembly = world.world().assembly();
+      var live = site.resolve(assembly);
+      var saved = from.directory().resolve("files").resolve(assembly);
+      for (var root : List.of(live, saved)) {
+        var designs =
+            SiteFiles.designFiles(root).stream()
+                .filter(path -> !path.equals("assembly.ae"))
+                .toList();
+        SiteFiles.namedData(root, designs, SiteFiles.dataFiles(root))
+            .forEach(path -> kits.remove(assembly + "/" + path));
+      }
+      return kits;
+    }
     var design = SiteFiles.designFiles(site);
     SiteFiles.namedData(site, design, SiteFiles.dataFiles(site)).forEach(kits::remove);
     var files = from.directory().resolve("files");
@@ -292,10 +307,15 @@ final class RestoreScope {
                   && SiteFiles.spelled(site, path)
               ? FileChange.Kind.CHANGED
               : FileChange.Kind.DELETED;
-      all.add(new FileChange(path, kind, SiteFiles.dataLike(path)));
+      all.add(
+          new FileChange(path, kind, world == null ? SiteFiles.dataLike(path) : world.data(path)));
     }
     for (var path : plan.deleted())
-      all.add(new FileChange(path, FileChange.Kind.ADDED, SiteFiles.dataLike(path)));
+      all.add(
+          new FileChange(
+              path,
+              FileChange.Kind.ADDED,
+              world == null ? SiteFiles.dataLike(path) : world.data(path)));
     all.sort(Comparator.comparing(FileChange::path));
     return all;
   }
@@ -336,7 +356,7 @@ final class RestoreScope {
       for (var child : children)
         if (!removed.contains(site.relativize(child).toString()))
           throw new IOException(
-              "The folder contains another file or folder: " + dir + ". Nothing was restored.");
+              "The folder contains another file or folder: " + dir + ". The restore stopped.");
     }
   }
 

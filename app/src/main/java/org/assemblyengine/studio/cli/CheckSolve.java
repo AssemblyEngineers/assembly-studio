@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.serve.GuardedReview;
 import org.assemblyengine.studio.serve.JobClient;
 import org.jspecify.annotations.Nullable;
@@ -37,12 +38,20 @@ public final class CheckSolve {
   /// A null return means the Engine approved this exact review. Every uncertain outcome refuses.
   public static @Nullable String refusal(
       Invocation invocation, List<JobClient.Result> results, Map<String, ?> open) {
+    return refusal(invocation, results, open, null);
+  }
+
+  public static @Nullable String refusal(
+      Invocation invocation,
+      List<JobClient.Result> results,
+      Map<String, ?> open,
+      @Nullable WorldFormat world) {
     try {
       var expected = GuardedReview.fingerprint(results);
       var request = GuardedReview.request(results, open);
       var process =
           new ProcessRunner(1024 * 1024)
-              .runWithInput(invocation, request.getBytes(StandardCharsets.UTF_8));
+              .runWithInput(invocation, request.getBytes(StandardCharsets.UTF_8), world);
       if (process.lifecycle().releaseBlocked()) return UNAVAILABLE;
       return switch (process) {
         case ProcessRunner.Completed done -> GuardedReview.refusal(done.stdout(), 0, expected);

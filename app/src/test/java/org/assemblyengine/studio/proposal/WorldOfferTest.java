@@ -8,16 +8,21 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileWrites;
+import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.cli.CheckSolve;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
@@ -135,6 +140,7 @@ class WorldOfferTest implements SolverAcceptance.Host {
     assertTrue(executable.toFile().setExecutable(true));
     check = CheckSolve.invocation(new Engine(executable), site, null, null);
     proposal = Proposal.open(root, world);
+    assertFalse(Files.exists(site.resolve(".ae")));
     acceptance = new SolverAcceptance(world);
   }
 
@@ -263,7 +269,9 @@ class WorldOfferTest implements SolverAcceptance.Host {
     var manifest = Json.object(Json.read(pending.resolve("manifest")));
     assertEquals(6L, manifest.get("version"));
     var wrong = WorldFormat.read(site, "hall", "other");
-    assertThrows(IOException.class, () -> Proposal.open(root, wrong));
+    var blocked = assertThrows(IOException.class, () -> Proposal.open(root, wrong));
+    assertTrue(blocked.getMessage().contains("assembly bay"));
+    assertTrue(blocked.getMessage().contains("Open that assembly"));
     assertEquals("{}", Files.readString(target));
     proposal = Proposal.open(root, world);
     assertFalse(Files.exists(pending));
@@ -358,8 +366,203 @@ class WorldOfferTest implements SolverAcceptance.Host {
     acceptance.accept(request(), this);
     interruptBeforeSecondMutation();
     Files.writeString(target, "outside");
-    assertThrows(IOException.class, () -> Proposal.open(root, world));
+    var conflict = assertThrows(RestoreConflict.class, () -> Proposal.open(root, world));
+    assertEquals(TABLE, conflict.path());
+    assertTrue(conflict.getMessage().contains("Keep a copy"));
+    assertThrows(RestoreConflict.class, () -> Proposal.open(root, world));
     assertEquals("outside", Files.readString(target));
+    assertEquals("{}", Files.readString(solution));
+    Files.writeString(target, "before");
+    assertFalse(Proposal.open(root, world).canUndoSolve());
+    assertEquals("before", Files.readString(solution));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aStoppedUndoCanKeepACopyOrRestoreTheEarlierVersion(boolean keepCopy) throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    interruptBeforeSecondMutation();
+    Files.writeString(solution, "outside");
+    var conflict = assertThrows(RestoreConflict.class, () -> Proposal.open(root, world));
+    assertEquals("bay/data/solved/front.shape", conflict.path());
+    assertTrue(conflict.canResolve());
+    var copy = conflict.resolve(keepCopy);
+    assertEquals(keepCopy, copy.isPresent());
+    if (keepCopy) assertEquals("outside", Files.readString(copy.orElseThrow()));
+    assertEquals("before", Files.readString(solution));
+    assertEquals("before", Files.readString(target));
+    assertFalse(Proposal.open(root, world).canUndoSolve());
+  }
+
+  @Test
+  void changingTheFileAgainInvalidatesTheChoiceButReturningItsApprovedBytesAllowsRecovery()
+      throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    interruptBeforeSecondMutation();
+    Files.writeString(solution, "outside");
+    var conflict = assertThrows(RestoreConflict.class, () -> Proposal.open(root, world));
+    Files.writeString(solution, "newer");
+    assertThrows(IOException.class, () -> conflict.resolve(false));
+    assertEquals("newer", Files.readString(solution));
+    Files.writeString(solution, "{}");
+    assertFalse(Proposal.open(root, world).canUndoSolve());
+    assertEquals("before", Files.readString(solution));
+  }
+
+  @Test
+  void aSaveDuringUndoCanBeResolvedOnReopen() throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    var writes =
+        new FileWrites() {
+          @Override
+          public void put(SitePath.Observation source, Path path) throws IOException {
+            FileWrites.ATOMIC.put(source, path);
+            if (path.equals(target)) Files.writeString(solution, "outside");
+          }
+
+          @Override
+          public void delete(Path path) throws IOException {
+            FileWrites.ATOMIC.delete(path);
+          }
+        };
+    var store = CheckpointStore.open(root, world, writes);
+    assertThrows(
+        RestoreConflict.class,
+        () -> store.restorePreviousSolve(List.of(TABLE, "bay/data/solved/front.shape")));
+    assertThrows(RestoreConflict.class, () -> Proposal.open(root, world));
+    Files.writeString(solution, "{}");
+    assertFalse(Proposal.open(root, world).canUndoSolve());
+    assertEquals("before", Files.readString(solution));
+  }
+
+  @Test
+  void aCaseOnlyRenameIsRestoredUnderItsOriginalSpelling() throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    var original = site.resolve("bay/front.ae");
+    var renamed = site.resolve("bay/Front.ae");
+    Files.move(original, site.resolve("bay/temp"));
+    Files.move(site.resolve("bay/temp"), renamed);
+    var store = CheckpointStore.open(root, world, FileWrites.ATOMIC);
+    store.reject(store.pendingRestore());
+    assertEquals("front.ae", original.toRealPath().getFileName().toString());
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+    assertTrue(Proposal.open(root, world).canUndoSolve());
+  }
+
+  @Test
+  void aBusyRestoreOpensForReadingUntilTheSharedLockIsFree() throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    interruptBeforeSecondMutation();
+    var lockFile = site.resolve(SolverAcceptance.LOCK);
+    assertFalse(Files.exists(site.resolve(".ae-world/solver-store-accept.lock")));
+    try (var channel = FileChannel.open(lockFile, StandardOpenOption.WRITE);
+        var lock = channel.lock()) {
+      assertTrue(lock.isValid());
+      proposal = Proposal.open(root, world);
+      assertTrue(proposal.waitingForRestore().orElseThrow().contains("waiting"));
+      assertFalse(proposal.retryPendingRestore());
+      assertThrows(IOException.class, proposal::checkpointBeforeGuardedSolve);
+      assertThrows(IOException.class, () -> acceptance.accept(request(), this));
+      assertEquals("{}", Files.readString(solution));
+    }
+    assertTrue(proposal.retryPendingRestore());
+    assertTrue(proposal.waitingForRestore().isEmpty());
+    assertEquals("before", Files.readString(solution));
+    assertFalse(proposal.canUndoSolve());
+  }
+
+  @Test
+  void checkpointsCoverAssemblyDataAndKitsWithoutChangingHistoryOrReceipts() throws IOException {
+    publisher(true);
+    var data = site.resolve("bay/data/notes/line.json");
+    var kit = site.resolve("bay/data/parts/sample.aekit");
+    var receipt = site.resolve(".ae-world/history/entries/one/receipt.json");
+    var owner = site.resolve(".ae-world/ownership/index.json");
+    for (var file : List.of(data, kit, receipt, owner)) {
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, "before");
+    }
+    acceptance.accept(request(), this);
+    for (var file : List.of(data, kit, receipt, owner)) Files.writeString(file, "after");
+    var store = CheckpointStore.open(root, world, FileWrites.ATOMIC);
+    var review = store.pendingRestore();
+    assertEquals(
+        List.of("bay/data/notes/line.json", "bay/data/parts/sample.aekit"),
+        review.plan().written());
+    store.reject(review);
+    assertEquals("before", Files.readString(data));
+    assertEquals("before", Files.readString(kit));
+    assertEquals("after", Files.readString(receipt));
+    assertEquals("after", Files.readString(owner));
+  }
+
+  @Test
+  void equalElementNamesInTwoAssembliesHaveIndependentUndo() throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    var bay = proposal;
+    var east = WorldFormat.read(site, "hall", "east");
+    var other = site.resolve("east/data/solved/front.shape");
+    Files.createDirectories(other.getParent());
+    Files.writeString(other, "before");
+    Files.writeString(site.resolve("east/front.ae"), "{}");
+    Files.writeString(site.resolve(".ae-world/bindings/east.json"), "before");
+    var raw = Json.encode(wire()).replace("/bay/", "/east/").replace("/bay.json", "/east.json");
+    var ask =
+        new SolverOffer.Request(
+            JOB,
+            "test.component",
+            new JobClient.Binding("east/front.ae", "east.front", Set.of("shape")),
+            JobClient.Result.ofStandalone(Json.parse(raw)),
+            null,
+            check);
+    assertThrows(IOException.class, () -> new SolverAcceptance(east).accept(ask, this));
+    proposal = Proposal.open(root, east);
+    new SolverAcceptance(WorldFormat.read(site, "hall", "east")).accept(ask, this);
+    Proposal.open(root, east).undoSolve();
+    assertEquals("before", Files.readString(other));
+    assertEquals("{}", Files.readString(solution));
+    bay.undoSolve();
+    assertEquals("before", Files.readString(solution));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void undoOfTheSecondSolvePreservesALaterDesignRenameOrDelete(boolean rename) throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    var job = "c".repeat(64);
+    var folder = Files.createDirectories(site.resolve(JOBS + job));
+    for (var file : List.of("bindings.json", "evidence.json", "solution"))
+      Files.writeString(folder.resolve(file), "{\"n\":2}");
+    var two = StoreDisk.hash("{\"n\":2}".getBytes(StandardCharsets.UTF_8));
+    table.put("previousFingerprint", HASH);
+    table.put("fingerprint", two);
+    solved.put("previousFingerprint", HASH);
+    solved.put("solutionFingerprint", two);
+    var raw = Json.encode(wire()).replace(JOB, job);
+    acceptance.accept(
+        new SolverOffer.Request(
+            job,
+            "test.component",
+            new JobClient.Binding("bay/front.ae", "bay.front", Set.of("shape")),
+            JobClient.Result.ofStandalone(Json.parse(raw)),
+            null,
+            check),
+        this);
+    var design = site.resolve("bay/front.ae");
+    var moved = site.resolve("bay/door.ae");
+    if (rename) Files.move(design, moved);
+    else Files.delete(design);
+    Proposal.open(root, world).undoSolve();
+    assertFalse(Files.exists(design));
+    assertEquals(rename, Files.exists(moved));
+    assertEquals("{}", Files.readString(target));
     assertEquals("{}", Files.readString(solution));
   }
 
@@ -421,6 +624,8 @@ class WorldOfferTest implements SolverAcceptance.Host {
         ".ae-world/components/locked.jar",
         ".ae-world/libraries/locked/data/input",
         ".ae-world/registry/blocks.json",
+        ".ae-world/history/entries/one/receipt.json",
+        ".ae-world/ownership/index.json",
         ".ae-world/snapshots/ground.json",
         ".ae-world/manifests/ground.json"
       })
@@ -439,7 +644,7 @@ class WorldOfferTest implements SolverAcceptance.Host {
                     step -> {
                       if (step.equals("staged")) Files.writeString(path, "outside");
                     }));
-    assertTrue(failure.getMessage().contains(input));
+    assertTrue(failure.getMessage().contains(input), failure::getMessage);
     assertEquals("outside", Files.readString(path));
     assertFalse(Files.exists(target));
     assertFalse(Files.exists(solution));
@@ -514,6 +719,61 @@ class WorldOfferTest implements SolverAcceptance.Host {
   }
 
   @Test
+  void inspectionDoesNotCreateTheSharedLock() throws IOException {
+    publisher(false);
+    acceptance.inspect(request(), () -> true, this::checkpointRolledBack);
+    assertFalse(Files.exists(site.resolve(".ae")));
+  }
+
+  @Test
+  void conversionUndoAndAcceptanceExcludeOneAnotherAndRecheckTheLayout() throws IOException {
+    publisher(false);
+    var lock = new SiteWriteLock(site, world);
+    lock.locked(() -> {
+      assertThrows(SiteWriteLock.Busy.class, () -> acceptance.accept(request(), this));
+      assertFalse(Files.exists(target));
+      return null;
+    });
+    var inode =
+        Files.readAttributes(
+                site.resolve(SolverAcceptance.LOCK),
+                java.nio.file.attribute.BasicFileAttributes.class)
+            .fileKey();
+    acceptance.accept(
+        request(),
+        this,
+        step -> {
+          if (step.equals(TABLE))
+            assertThrows(SiteWriteLock.Busy.class, () -> lock.locked(() -> null));
+        });
+    proposal.undoSolve();
+    assertEquals(
+        inode,
+        Files.readAttributes(
+                site.resolve(SolverAcceptance.LOCK),
+                java.nio.file.attribute.BasicFileAttributes.class)
+            .fileKey());
+    lock.locked(() -> {
+      Files.move(site.resolve(".ae-world"), site.resolve("archive"));
+      Files.writeString(site.resolve("site.ae"), "site hall {}");
+      return null;
+    });
+    assertThrows(IOException.class, () -> acceptance.accept(request(), this));
+    assertFalse(Files.exists(solution));
+    assertFalse(Files.exists(pending));
+  }
+
+  @Test
+  void aLinkedMetadataDirectoryCannotReceiveTheSharedLock() throws IOException {
+    publisher(false);
+    var other = Files.createDirectory(site.resolve("other"));
+    Files.createSymbolicLink(site.resolve(".ae"), other);
+    assertThrows(IOException.class, () -> acceptance.accept(request(), this));
+    assertFalse(Files.exists(other.resolve(SolverAcceptance.LOCK.getFileName())));
+    assertFalse(Files.exists(target));
+  }
+
+  @Test
   void aConvertedWorldWithAnOldJournalRefusesBeforeCreatingALockOrReplayingIt() throws IOException {
     var old = Files.createDirectories(site.resolve(SolverAcceptance.PENDING));
     Files.writeString(old.resolve("manifest"), "unreadable");
@@ -521,6 +781,7 @@ class WorldOfferTest implements SolverAcceptance.Host {
         assertThrows(IOException.class, () -> Proposal.open(site.resolve("history"), world));
     assertTrue(failure.getMessage().contains(SolverAcceptance.PENDING.toString()));
     assertThrows(IOException.class, () -> Proposal.open(site.resolve("history"), site));
+    assertThrows(IOException.class, () -> new SolverAcceptance(world).accept(request(), this));
     assertEquals("unreadable", Files.readString(old.resolve("manifest")));
     assertFalse(Files.exists(site.resolve(SolverAcceptance.LOCK)));
     assertFalse(Files.exists(site.resolve(".ae-world/solver-store-accept.lock")));

@@ -9,6 +9,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -21,6 +22,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.jspecify.annotations.Nullable;
@@ -322,17 +325,25 @@ public final class ProcessRunner {
    * limit, so what it has seen is a prefix of the captured stdout.
    */
   Result run(Invocation invocation, @Nullable Consumer<byte[]> stdoutTap) {
-    return run(invocation, stdoutTap, null);
+    return run(invocation, stdoutTap, null, null);
   }
 
   /// Sends a complete request and EOF while both output pipes drain. A command that exits before
   /// consuming its input cannot authorize a write.
   Result runWithInput(Invocation invocation, byte[] input) {
-    return run(invocation, null, Objects.requireNonNull(input));
+    return runWithInput(invocation, input, null);
+  }
+
+  /// Only the read-only check for an inspected assembly can run on the new layout.
+  Result runWithInput(Invocation invocation, byte[] input, @Nullable WorldFormat world) {
+    return run(invocation, null, Objects.requireNonNull(input), world);
   }
 
   private Result run(
-      Invocation invocation, @Nullable Consumer<byte[]> stdoutTap, byte @Nullable [] input) {
+      Invocation invocation,
+      @Nullable Consumer<byte[]> stdoutTap,
+      byte @Nullable [] input,
+      @Nullable WorldFormat world) {
     if (!claimRun()) return new Cancelled(evidence(OptionalInt.empty()), Lifecycle.notLaunched());
     var engine = invocation.engine();
     IOException setupFailure;
@@ -340,9 +351,16 @@ public final class ProcessRunner {
     synchronized (this) {
       if (cancelled) return new Cancelled(evidence(OptionalInt.empty()), Lifecycle.notLaunched());
       // A command run in a converted world could write the old files back.
-      if (NewerWorld.at(invocation.directory()))
-        return new StartupFailure(new NewerWorld.Refused(), Lifecycle.notLaunched());
       try {
+        if (world == null) NewerWorld.requireOlderForm(invocation.directory());
+        else {
+          var arguments = invocation.arguments();
+          if (invocation.engine() == null
+              || arguments.size() < 2
+              || !arguments.subList(0, 2).equals(List.of("--json", "check-solve")))
+            throw new NewerWorld.Refused();
+          new SiteWriteLock(invocation.directory(), world).checkLayout();
+        }
         startProcess(invocation, engine);
       } catch (IOException e) {
         return new StartupFailure(e, Lifecycle.notLaunched());

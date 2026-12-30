@@ -154,6 +154,13 @@ public final class WorldFormat {
     return new IllegalArgumentException("Invalid legacy boundary");
   }
 
+  /// Two inspections can describe the same assembly without sharing an object.
+  public boolean sameScope(WorldFormat other) {
+    return root.equals(other.root)
+        && assembly.equals(other.assembly)
+        && declaration.equals(other.declaration);
+  }
+
   public Path root() {
     return root;
   }

@@ -197,7 +197,8 @@ public record SolverOffer(
 
     SolverOffer bind(Path site) throws IOException {
       require(
-          Files.notExists(site.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS),
+          Files.isRegularFile(site.resolve("site.ae"), LinkOption.NOFOLLOW_LINKS)
+              || Files.notExists(site.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS),
           "Studio needs the open assembly to review a world solve.");
       return bound(JobPaths.at(site, job, null), this);
     }

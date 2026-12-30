@@ -55,10 +55,10 @@ public final class SolverAcceptance {
 
   private SolverAcceptance(Path site, @Nullable WorldFormat world) throws IOException {
     this.world = world;
-    pending = world == null ? PENDING : Path.of(".ae-world").resolve(PENDING.getFileName());
+    pending = world == null ? PENDING : SiteWriteLock.WORLD_PENDING;
     siteAlias = site.toAbsolutePath().normalize();
     try {
-      disk = new StoreDisk(siteAlias);
+      disk = new StoreDisk(siteAlias, world);
       lock = new SiteWriteLock(disk.site, world);
     } catch (IOException failure) {
       throw new Refusal(
@@ -146,6 +146,7 @@ public final class SolverAcceptance {
   void recover(Rollback rollback) throws IOException {
     lock.checkLayout();
     if (disk.stat(pending) != null) withRecoveredLock(rollback, () -> {});
+    lock.checkLayout();
   }
 
   enum Check {
@@ -311,14 +312,6 @@ public final class SolverAcceptance {
     return reason + (refused.survey ? " Run the survey again." : " Solve again.");
   }
 
-  private SolverOffer prepare(
-      SolverOffer.Request request, BooleanSupplier current, Rollback rollback) throws IOException {
-    Check.PENDING_JOURNAL.checking(() -> recoverLocked(rollback));
-    Check.UNSUPPORTED.checking(request::supported);
-    Check.RETIRED.require(current.getAsBoolean());
-    return Check.INVALID_SOURCE.checking(() -> bind(request));
-  }
-
   private SolverOffer bind(SolverOffer.Request request) throws IOException {
     var offer = world == null ? request.bind(siteAlias) : SolverOffer.decode(world, request);
     checkPaths(offer);
@@ -327,7 +320,14 @@ public final class SolverAcceptance {
 
   public SolverOffer inspect(
       SolverOffer.Request request, BooleanSupplier current, Rollback rollback) throws IOException {
-    return locked(() -> prepare(request, current, rollback));
+    Check.PENDING_JOURNAL.checking(() -> recover(rollback));
+    Check.UNSUPPORTED.checking(request::supported);
+    Check.RETIRED.require(current.getAsBoolean());
+    var offer = Check.INVALID_SOURCE.checking(() -> bind(request));
+    lock.checkLayout();
+    if (disk.stat(pending) != null)
+      throw new IOException("An accept started. Review the solve again.");
+    return offer;
   }
 
   /// A correctly named staged file can disappear. Review may show the missing size, but must not
@@ -531,7 +531,7 @@ public final class SolverAcceptance {
             new Told("Studio can’t verify the open text. Solve again. No files changed."));
       buffers.put(entry.getKey(), Map.of("text", buffer.text(), "version", buffer.version()));
     }
-    var reason = CheckSolve.refusal(invocation, results, buffers);
+    var reason = CheckSolve.refusal(invocation, results, buffers, world);
     if (reason != null)
       throw new Refusal(Check.CONFLICT, new Told(reason + " Solve again. No files changed."));
     seal.verify(host, List.of());
@@ -1323,6 +1323,19 @@ public final class SolverAcceptance {
     try {
       if (disk.stat(pending) == null) return;
       var bytes = disk.read(pending.resolve("manifest"), MAX_MANIFEST);
+      if (world != null) {
+        var fields = Json.object(Objects.requireNonNull(Json.parse(new String(bytes, UTF_8))));
+        if (Long.valueOf(6).equals(fields.get("version"))
+            && world.world().equals(fields.get("world"))
+            && fields.get("assembly") instanceof String assembly
+            && !world.assembly().equals(assembly)) {
+          WorldFormat.read(world.root(), world.world(), assembly);
+          throw new Told(
+              "An accept is unfinished in assembly "
+                  + assembly
+                  + ". Open that assembly to finish it.");
+        }
+      }
       var j = Journal.parse(bytes, world);
       requireJournalEntries(j);
       if (disk.stat(pending.resolve("committed")) != null) {

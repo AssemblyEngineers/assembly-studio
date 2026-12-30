@@ -51,6 +51,8 @@ record ReviewedDesigns(StoreDisk disk, Map<Path, String> files, @Nullable WorldF
             return path.getNameCount() == 1
                 || java.util.Set.of(
                         "jobs",
+                        "history",
+                        "ownership",
                         "bindings",
                         "components",
                         "libraries",

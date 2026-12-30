@@ -12,8 +12,8 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
 
-/// The approval survives a restart. A recorded conflict makes the journal a report so an
-/// interrupted decision cannot resume after the user has seen it fail.
+/// The approval survives a restart. A legacy conflict is a report. A world conflict keeps the
+/// interrupted decision and its confirmation evidence until all the files agree again.
 record RestoreJournal(
     long checkpoint,
     boolean fromSaved,
@@ -128,6 +128,12 @@ record RestoreJournal(
 
   RestoreJournal beginning() {
     return withProgress(confirmedFiles(), true, null);
+  }
+
+  RestoreJournal retrying(String path) {
+    var versions = new LinkedHashMap<>(confirmedFiles());
+    versions.remove(path);
+    return withProgress(versions, true, null);
   }
 
   RestoreJournal confirming(Checkpoint source, Restoration completed) {

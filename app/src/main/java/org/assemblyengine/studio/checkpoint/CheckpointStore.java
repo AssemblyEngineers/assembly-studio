@@ -33,7 +33,6 @@ import java.util.stream.Stream;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.DurableFiles;
-import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
@@ -183,6 +182,10 @@ public final class CheckpointStore {
   private SiteRestore siteRestore;
   private final RestoreScope restoreScope;
   private final RestoreRecord restoreRecord;
+  private static final String WAITING =
+      "A restore is waiting for another program to finish. You can read the site now. "
+          + "Retry the restore before editing, solving or accepting changes.";
+  private boolean waitingForRestore;
   private final CheckpointRetention retention;
   private final SiteSnapshot snapshots;
   private volatile List<String> storePaths = List.of();
@@ -340,9 +343,16 @@ public final class CheckpointStore {
   ///   published; then nothing is closed and the copies made are removed
   public synchronized SavedKits closeWithCopies(
       Set<String> removed, Optional<String> designCells, Closing closing) throws IOException {
+    return layout.restoring(() -> closeWithCopiesLocked(removed, designCells, closing));
+  }
+
+  private SavedKits closeWithCopiesLocked(
+      Set<String> removed, Optional<String> designCells, Closing closing) throws IOException {
+    requireWritable();
+    if (world != null) requireNoUnfinishedRestore();
     requireDataSpelled();
     var current = Objects.requireNonNull(state.current());
-    var press = SavedKits.write(site, "checkpoint-" + current.id(), unsavedKits(removed));
+    var press = SavedKits.write(site, "checkpoint-" + current.id(), unsavedKits(removed), layout);
     try {
       var pending = pendingJournal();
       var taken =
@@ -366,7 +376,8 @@ public final class CheckpointStore {
   /// file as deleted, and undoing it would refuse.
   private void requireDataSpelled() throws Refused {
     try {
-      SitePath.requireWritable(site, Path.of("data"));
+      SitePath.requireWritable(
+          world == null ? site : site.resolve(world.world().assembly()), Path.of("data"));
     } catch (IOException refused) {
       if (String.valueOf(refused.getMessage()).contains(" must be spelled "))
         throw new Refused(refused.getMessage() + " Rename it, then try again.");
@@ -377,15 +388,13 @@ public final class CheckpointStore {
     var current = Objects.requireNonNull(state.current());
     var copies = new ArrayList<SavedKits.Copy>();
     for (var path : new TreeSet<>(current.digests().keySet()))
-      if (SiteFiles.kitPath(path)
-          && !removed.contains(path)
-          && notAsHeld(current, path, true) != null)
+      if (kit(path) && !removed.contains(path) && notAsHeld(current, path, true) != null)
         copies.add(new SavedKits.Copy(current, path, ""));
     var held = state.held();
     if (held != null) {
       var accepted = held.after();
       for (var path : new TreeSet<>(accepted.digests().keySet()))
-        if (SiteFiles.kitPath(path)
+        if (kit(path)
             && !Objects.equals(accepted.digests().get(path), current.digests().get(path))
             && notAsHeld(accepted, path, true) != null)
           copies.add(new SavedKits.Copy(accepted, path, SavedKits.KEPT_CHANGES));
@@ -451,7 +460,7 @@ public final class CheckpointStore {
     var found = new TreeMap<String, String>();
     if (current == null) return found;
     for (var path : current.digests().keySet()) {
-      if (!SiteFiles.kitPath(path) || removed.contains(path)) continue;
+      if (!kit(path) || removed.contains(path)) continue;
       if (SiteFiles.blocked(site, path) != null) continue;
       var spelling = SiteFiles.spelling(site, path);
       if (spelling.isPresent()
@@ -463,11 +472,12 @@ public final class CheckpointStore {
 
   /// Whether a restore was recorded and is neither finished nor stopped at a conflict.
   public synchronized boolean restorePending() {
+    if (waitingForRestore) return true;
     dropClosedOver();
     if (restoreRecord.absent()) return false;
     try {
       var journal = readJournal();
-      return journal == null || journal.conflict() == null;
+      return journal == null || world != null || journal.conflict() == null;
     } catch (IOException unreadable) {
       return true;
     }
@@ -648,6 +658,7 @@ public final class CheckpointStore {
   /// @throws IllegalStateException if there is no previous checkpoint
   /// @throws IOException if a restore is still pending or the state cannot be written
   public synchronized Checkpoint undoAccept() throws IOException {
+    requireWritable();
     var back = state.previous();
     if (back == null) throw new IllegalStateException("There is no accept to undo.");
     requireNoUnfinishedRestore();
@@ -906,7 +917,7 @@ public final class CheckpointStore {
     requireNoUnfinishedRestore();
     checkTable(Objects.requireNonNull(state.current()));
     var paths = scope.filePaths();
-    if (world != null && !finalDecision && paths.stream().anyMatch(world::data))
+    if (world != null && !finalDecision && paths.stream().anyMatch(world::solve))
       throw new IOException("Restore the solved files and their bindings together.");
     if (!finalDecision && paths.size() != 1) throw new Refused("Choose one file to restore.");
     for (var path : paths)
@@ -985,7 +996,7 @@ public final class CheckpointStore {
   }
 
   private boolean resultFile(String path) {
-    if (world != null) return world.data(path) || world.design(path);
+    if (world != null) return world.solve(path) || world.design(path);
     return SiteFiles.solveData(path) || SiteFiles.designPath(path) || SiteFiles.namedDataPath(path);
   }
 
@@ -1151,10 +1162,11 @@ public final class CheckpointStore {
   private Restoration replayDecision(
       Replay decision, boolean redo, @Nullable Discard discard, ReplayKind kind)
       throws IOException {
+    requireWritable();
     dropClosedOver();
     try {
       var pending = readJournal();
-      if (pending != null && pending.conflict() == null) {
+      if (pending != null && (world != null || pending.conflict() == null)) {
         if (pendingHistoryReplay != null
             || discard != null
             || !matchesReplay(pending, decision, redo, kind))
@@ -1611,7 +1623,7 @@ public final class CheckpointStore {
     if (current == null) return List.of();
     var found = new ArrayList<LeftAlone>();
     for (var path : new TreeSet<>(current.digests().keySet())) {
-      if (!SiteFiles.kitPath(path) || removed.contains(path)) continue;
+      if (!kit(path) || removed.contains(path)) continue;
       var why = notAsHeld(current, path, asHeld.test(path));
       if (why != null) found.add(new LeftAlone(path, current.lost(path) ? LeftAlone.LOST : why));
     }
@@ -1678,7 +1690,7 @@ public final class CheckpointStore {
     var written = new ArrayList<String>();
     unwritten.clear();
     for (var path : new TreeSet<>(current.digests().keySet())) {
-      if (!SiteFiles.kitPath(path) || !restoreScope.free(path, Set.of())) continue;
+      if (!kit(path) || !restoreScope.free(path, Set.of())) continue;
       try {
         var one = new Restoration(List.of(path), List.of());
         restoreScope.check(current, one);
@@ -1803,21 +1815,54 @@ public final class CheckpointStore {
       for (var child : children.toList())
         if (child.getFileName().toString().endsWith(".tmp")) Files.deleteIfExists(child);
     }
+    if (!restoreRecord.absent()) resumeOnOpen();
+    if (!waitingForRestore) sweep();
+  }
+
+  private void resumeOnOpen() throws IOException {
     try {
-      if (!restoreRecord.absent()) layout.restoring(this::finishRestore);
+      interruptedRestore = null;
+      layout.restoring(this::finishRestore);
+      waitingForRestore = false;
+    } catch (SiteWriteLock.Busy busy) {
+      waitingForRestore = true;
     } catch (RestoreConflict conflict) {
       // A legacy site can show the conflict. A world must not open with a partial solve.
       interruptedRestore = conflict;
     }
     if (world != null && interruptedRestore != null) throw interruptedRestore;
-    sweep();
+  }
+
+  /// The caller can show the site for reading and retry once its writer becomes available.
+  public synchronized Optional<String> waitingForRestore() {
+    return waitingForRestore ? Optional.of(WAITING) : Optional.empty();
+  }
+
+  public synchronized boolean retryPendingRestore() throws IOException {
+    if (waitingForRestore) {
+      resumeOnOpen();
+      if (!waitingForRestore) sweep();
+    }
+    return !waitingForRestore;
+  }
+
+  public synchronized void requireWritable() throws IOException {
+    if (waitingForRestore) throw new IOException(WAITING);
+    if (world != null && interruptedRestore != null) throw interruptedRestore;
   }
 
   private @Nullable RestoreJournal readJournal() throws IOException {
     return restoreRecord.read();
   }
 
+  private boolean kit(String path) {
+    return world == null ? SiteFiles.kitPath(path) : world.kit(path);
+  }
+
   private void requireNoUnfinishedRestore() throws IOException {
+    requireWritable();
+    if (world != null && !restoreRecord.absent())
+      throw new IOException("Finish the pending restore before making changes.");
     dropClosedOver();
     restoreRecord.requireNone();
   }
@@ -1827,6 +1872,7 @@ public final class CheckpointStore {
   }
 
   private Restoration restoreLocked(Checkpoint from, RestoreJournal journal) throws IOException {
+    requireWritable();
     restoreScope.check(from, journal.plan(), leaving(journal));
     checkUnchangedTable(from, journal.plan());
     recordRestore(journal);
@@ -1837,7 +1883,7 @@ public final class CheckpointStore {
 
   private void recordRestore(RestoreJournal journal) throws IOException {
     // Before the record, so that a refused restore leaves none to finish.
-    NewerWorld.requireOlderForm(site);
+    layout.checkLayout();
     restoreRecord.record(journal);
     pendingHistoryReplay = null;
     interruptedRestore = null;
@@ -1865,7 +1911,7 @@ public final class CheckpointStore {
       RestoreAttempt attempt, @Nullable Checkpoint approvedSource) throws IOException {
     var journal = attempt.progress;
     reopenedWithSavedRecovery = journal.fromSaved();
-    if (journal.conflict() != null) {
+    if (journal.conflict() != null && world == null) {
       interruptedRestore = journal.conflict();
       return null;
     }
@@ -1889,16 +1935,7 @@ public final class CheckpointStore {
       dropStaleRestore(attempt);
       return null;
     }
-    var conflict = changedSinceRestore(from, journal, observed);
-    if (conflict.isPresent()) {
-      var completed =
-          journal.confirmed() == null
-              ? legacyCompletedOutput(from, journal, observed)
-              : output.verified();
-      if (completed.empty() && !journal.applying()) dropStaleRestore(attempt);
-      else throw attempt.stop(attempt.recorded, from, conflict.get(), completed, null);
-      return null;
-    }
+    if (stoppedDuringRecovery(attempt, from, output, observed)) return null;
     var previousAfter = journal.previousAfter();
     // Only Redo publishes a positive previous checkpoint. Its inputs are outside the restore plan.
     if (approvedSource == null && previousAfter != null && previousAfter > 0) {
@@ -1912,6 +1949,24 @@ public final class CheckpointStore {
     recoveredHistory = journal.previousAfter() != null;
     recovered = Optional.of(new AppliedRestore(from, plan));
     return journal;
+  }
+
+  private boolean stoppedDuringRecovery(
+      RestoreAttempt attempt, Checkpoint from, ConfirmedOutput output, Map<String, String> observed)
+      throws IOException {
+    var journal = attempt.progress;
+    var conflict = changedSinceRestore(from, journal, observed);
+    if (conflict.isPresent()) {
+      var completed =
+          journal.confirmed() == null
+              ? legacyCompletedOutput(from, journal, observed)
+              : output.verified();
+      if (completed.empty() && !journal.applying() && journal.conflict() == null)
+        dropStaleRestore(attempt);
+      else throw attempt.stop(attempt.recorded, from, conflict.get(), completed, null);
+      return true;
+    }
+    return false;
   }
 
   private void checkUnchangedTable(Checkpoint from, Restoration plan) throws IOException {
@@ -1993,6 +2048,13 @@ public final class CheckpointStore {
     var held = readHeldReview(journal.held(), from);
     if (held != null) requireHeld(journal.plan(), held);
     var completed = applyAttempt(from, attempt, observed, resumed);
+    if (world != null) {
+      var output = inspectConfirmedOutput(from, attempt.progress);
+      if (output.change() != null)
+        throw attempt.stop(
+            attempt.recorded, from, output.change().path(), output.verified(), output.change());
+      checkUnchangedTable(from, journal.plan());
+    }
     try {
       if (previousAfter != null) commit(from, before, held);
       attempt.retire(attempt.recorded);
@@ -2112,7 +2174,9 @@ public final class CheckpointStore {
         Restoration completed,
         @Nullable IOException cause)
         throws IOException {
-      var conflict = new RestoreConflict(path, source, completed, progress.backup(), cause);
+      var resolution = world == null ? null : resolution(source, progress, path);
+      var conflict =
+          new RestoreConflict(path, source, completed, progress.backup(), cause, resolution);
       // Keep the stopped outcome in the live continuation if it cannot reach disk yet.
       progress = progress.stoppedAt(conflict);
       try {
@@ -2123,6 +2187,48 @@ public final class CheckpointStore {
       interruptedRestore = conflict;
       return conflict;
     }
+  }
+
+  private RestoreConflict.@Nullable Resolution resolution(
+      Checkpoint source, RestoreJournal journal, String path) throws IOException {
+    if (!journal.plan().filePaths().contains(path)) return null;
+    var version = siteRestore.standing(path);
+    return keepCopy -> resolveConflict(source, journal, path, version, keepCopy);
+  }
+
+  private synchronized Optional<Path> resolveConflict(
+      Checkpoint source, RestoreJournal journal, String path, String version, boolean keepCopy)
+      throws IOException {
+    return layout.restoring(() -> {
+      var record = readJournal();
+      if (record == null
+          || record.conflict() == null
+          || !record.conflict().path().equals(path)
+          || !record.retrying(path).equals(journal.retrying(path))
+          || !source.equals(restoreSource(record))
+          || !siteRestore.standing(path).equals(version))
+        throw new IOException("The restore changed. Reopen the assembly and review it again.");
+      var retry = record.retrying(path);
+      var plan = retry.plan();
+      restoreScope.check(source, plan, leaving(retry));
+      checkUnchangedTable(source, plan);
+      verifyJournalBackup(retry);
+      var output = inspectConfirmedOutput(source, retry);
+      var observed = observePendingFiles(retry);
+      observed.put(path, versionIn(source, path));
+      if (output.change() != null || changedWorldRestore(source, retry, observed).isPresent())
+        throw new IOException("Another file changed. Reopen the assembly and review it again.");
+      Optional<Path> copy = Optional.empty();
+      if (keepCopy && !MISSING_FILE.equals(version)) {
+        var saved = saveBackup(source, plan);
+        checkBackup(saved, Map.of(path, version));
+        copy = Optional.of(savedVersions(saved.id()).resolve(path));
+      }
+      observed.put(path, version);
+      applyRecorded(source, new RestoreAttempt(record, retry), observed, true);
+      interruptedRestore = null;
+      return copy;
+    });
   }
 
   /// A world restore has a durable prefix. Later steps still have their original approvals.

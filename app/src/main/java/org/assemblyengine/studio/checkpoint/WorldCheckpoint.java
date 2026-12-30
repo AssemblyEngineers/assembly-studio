@@ -12,8 +12,8 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
-/// The world's root is the transaction root. Only the inspected assembly's designs, solves, solver
-/// stores and one binding table are in this checkpoint. An absent table is a version too.
+/// The world's root is the transaction root. Only the inspected assembly's designs, data and one
+/// binding table are in this checkpoint. An absent table is a version too.
 record WorldCheckpoint(WorldFormat world) {
   void checkManifest(Map<String, @Nullable Object> json) throws IOException {
     if (!Long.valueOf(Checkpoint.WORLD_FORMAT).equals(json.get("format"))
@@ -48,6 +48,16 @@ record WorldCheckpoint(WorldFormat world) {
   }
 
   boolean data(String path) {
+    if (path.equals(table())) return true;
+    if (!path.startsWith(prefix("data/"))) return false;
+    return !SitePath.caseVariant(Path.of(path.substring(prefix("").length())));
+  }
+
+  boolean kit(String path) {
+    return path.startsWith(prefix("")) && SiteFiles.kitPath(path.substring(prefix("").length()));
+  }
+
+  boolean solve(String path) {
     return path.equals(table())
         || path.startsWith(prefix("")) && SiteFiles.solveData(path.substring(prefix("").length()));
   }
@@ -71,18 +81,21 @@ record WorldCheckpoint(WorldFormat world) {
   List<String> files() throws IOException {
     var root = assembly();
     var files = new TreeSet<String>();
-    for (var folder : List.of("data/solved", "data/stores")) {
-      if (!SiteFiles.directoryExists(root, folder)) continue;
-      try (var walk = Files.walk(root.resolve(folder))) {
+    if (SiteFiles.directoryExists(root, "data")) {
+      try (var walk = Files.walk(root.resolve("data"))) {
         for (var entry : walk.toList()) {
           if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) continue;
-          if (!Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS))
-            throw new IOException("Invalid solve file: " + entry);
-          files.add(prefix(SiteFiles.relative(root, entry)));
+          var path = prefix(SiteFiles.relative(root, entry));
+          if (!Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
+              || !data(path)
+              || path.indexOf('\\') >= 0)
+            throw new IOException("Studio can’t include " + path + " in the checkpoint.");
+          files.add(path);
         }
       }
     }
     if (SiteFiles.regularFile(world.root(), world.root().resolve(table()))) files.add(table());
+    SiteFiles.requireKitRoom(files.stream().filter(this::kit).count());
     return List.copyOf(files);
   }
 
@@ -91,6 +104,8 @@ record WorldCheckpoint(WorldFormat world) {
     for (var path : plan.filePaths()) {
       SiteFiles.inside(world.root(), path);
       if (!data(path) && !design(path)) throw new IOException("Outside the open assembly: " + path);
+      if (path.startsWith(prefix("data/")))
+        SitePath.requireWritable(assembly(), Path.of(path.substring(prefix("").length())));
     }
     for (var path : plan.createFolders())
       if (!directory(path)) throw new IOException("Outside the open assembly: " + path);

@@ -74,7 +74,9 @@ final class RestoreRecord {
   }
 
   private void requireRecord(RestoreJournal expected) throws IOException {
-    if (!expected.equals(read()))
+    // A conflict reloaded from disk has no live recovery callback. Compare the recorded evidence.
+    var current = read();
+    if (current == null || !expected.text().equals(current.text()))
       throw new IOException("The pending restore changed before Studio could record progress.");
   }
 }

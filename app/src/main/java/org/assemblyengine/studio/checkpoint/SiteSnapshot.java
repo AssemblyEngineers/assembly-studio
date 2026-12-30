@@ -106,7 +106,8 @@ final class SiteSnapshot {
       List<String> data,
       Optional<Map<String, String>> reviewed)
       throws IOException {
-    NewerWorld.requireOlderForm(site);
+    if (world == null) NewerWorld.requireOlderForm(site);
+    else world.world().checkCurrent();
     var directory = checkpoints.resolve(Long.toString(id));
     StoreFiles.deleteTree(directory);
     try {

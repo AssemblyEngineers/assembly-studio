@@ -14,8 +14,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
-import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
@@ -24,7 +24,7 @@ import org.jspecify.annotations.Nullable;
 /// outside save made after the check that planned the restore stops it as a [RestoreConflict]
 /// instead of being overwritten. Any other failure after a change is a [RestoreInterrupted].
 ///
-/// Another program can convert the folder while this runs, so each step asks [NewerWorld] again.
+/// Each step rechecks the layout under the shared writer lock.
 ///
 /// Not locked: the store calls it only under its own lock, after the plan has been checked and the
 /// restore recorded.
@@ -33,6 +33,7 @@ final class SiteRestore {
   private final Path folder;
   private final FileWrites writes;
   private final @Nullable WorldCheckpoint world;
+  private final SiteWriteLock layout;
 
   /// @param folder the store folder, whose checkpoint copies supply the restored bytes
   SiteRestore(Path site, Path folder, FileWrites writes, @Nullable WorldCheckpoint world) {
@@ -40,6 +41,7 @@ final class SiteRestore {
     this.folder = folder;
     this.writes = writes;
     this.world = world;
+    layout = new SiteWriteLock(site, world == null ? null : world.world());
   }
 
   /// Applies `plan` from checkpoint `from`: creates folders, writes, deletes, then removes folders,
@@ -93,6 +95,7 @@ final class SiteRestore {
       var inTheWay = inTheWay(plan);
       for (var path : inTheWay) {
         if (delete(from, path, approved.get(path), resumed)) deleted.add(path);
+        confirm(path, new Restoration(List.of(), List.of(path)), progress);
       }
       for (var path : plan.written()) {
         if (put(from, path, approved.get(path), resumed, folders)) written.add(path);
@@ -100,8 +103,8 @@ final class SiteRestore {
         confirm(path, new Restoration(List.of(path), List.of()), progress);
       }
       for (var path : plan.deleted()) {
-        if (!inTheWay.contains(path) && delete(from, path, approved.get(path), resumed))
-          deleted.add(path);
+        if (inTheWay.contains(path)) continue;
+        if (delete(from, path, approved.get(path), resumed)) deleted.add(path);
         confirm(path, new Restoration(List.of(), List.of(path)), progress);
       }
       removeFolders(plan, removed);
@@ -115,12 +118,14 @@ final class SiteRestore {
       if (completed.empty()) throw failure;
       throw new RestoreInterrupted(from, completed, backup, failure);
     }
-    if (!NewerWorld.at(site)) removeTemporaries(from, folders);
+    layout.checkLayout();
+    removeTemporaries(from, folders);
     return new Restoration(written, deleted, created, removed);
   }
 
   private void removeFolders(Restoration plan, List<String> removed) throws IOException {
     for (var path : plan.removeFolders()) {
+      layout.checkLayout();
       if (checkFolderTarget(path)) removeFolder(path);
       removed.add(path);
       if (world != null) forceParents(path);
@@ -152,8 +157,6 @@ final class SiteRestore {
           .anyMatch(other ->
               path.equals(other) || path.startsWith(other + "/") || other.startsWith(path + "/")))
         found.add(path);
-    if (world != null && !found.isEmpty())
-      throw new IOException("The assembly has conflicting restore paths.");
     return found;
   }
 
@@ -194,8 +197,8 @@ final class SiteRestore {
     }
   }
 
-  private void unconverted() throws NewerWorld.Refused {
-    NewerWorld.requireOlderForm(site);
+  private void unconverted() throws IOException {
+    layout.checkLayout();
   }
 
   /// [#requireApproved] at the moment of a write or delete, with the folder's form asked again.

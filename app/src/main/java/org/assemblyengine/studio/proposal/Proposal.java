@@ -196,18 +196,15 @@ public final class Proposal {
                 recovered.checkpointRolledBack(before);
               }
             };
-    var result = new AtomicReference<Proposal>();
-    if (world == null) {
-      acceptance.recover(rollback);
-      result.set(readProposal(root, site, writes, null).finishOpen());
-    } else {
-      acceptance.withRecoveredLock(
-          rollback, () -> result.set(readProposal(root, site, writes, world).finishOpen()));
-    }
-    return Objects.requireNonNull(result.get());
+    acceptance.recover(rollback);
+    return readProposal(root, site, writes, world).finishOpen();
   }
 
   private Proposal finishOpen() throws IOException {
+    if (store.waitingForRestore().isPresent()) {
+      publishView();
+      return this;
+    }
     if (hasGuardedCheckpoint()) {
       if (store.previous().isPresent()) keepGuardedCheckpoint();
       else discardGuardedCheckpoint();
@@ -215,6 +212,18 @@ public final class Proposal {
     load();
     publishView();
     return this;
+  }
+
+  /// A waiting restore permits reading only. The opener retries before enabling any changes.
+  public synchronized Optional<String> waitingForRestore() {
+    return store.waitingForRestore();
+  }
+
+  public synchronized boolean retryPendingRestore() throws IOException {
+    if (store.waitingForRestore().isEmpty()) return true;
+    if (!store.retryPendingRestore()) return false;
+    finishOpen();
+    return true;
   }
 
   private static Proposal readProposal(
@@ -228,10 +237,9 @@ public final class Proposal {
 
   boolean covers(WorldFormat expected) throws IOException {
     if (world == null) return false;
+    store.requireWritable();
     world.checkCurrent();
-    return world.root().equals(expected.root())
-        && world.world().equals(expected.world())
-        && world.assembly().equals(expected.assembly());
+    return world.sameScope(expected);
   }
 
   synchronized void verifySolveCheckpoint(Map<String, String> versions) throws IOException {
@@ -256,6 +264,7 @@ public final class Proposal {
   }
 
   public synchronized String checkpointBeforeSolve() throws IOException {
+    store.requireWritable();
     saveCheckpoint(Optional.empty());
     return solveCheckpointId(store.current().orElseThrow());
   }
@@ -1811,6 +1820,7 @@ public final class Proposal {
   }
 
   private void writeState(Map<String, Decision> toSave) throws IOException {
+    store.requireWritable();
     recordOf(toSave).write(state);
   }
 

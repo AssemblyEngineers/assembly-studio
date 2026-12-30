@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -15,6 +16,12 @@ public final class RestoreConflict extends IOException {
   private final @Nullable Checkpoint source;
   private final Restoration completed;
   private final long backup;
+  private final transient @Nullable Resolution resolution;
+
+  @FunctionalInterface
+  interface Resolution {
+    Optional<Path> resolve(boolean keepCopy) throws IOException;
+  }
 
   RestoreConflict(
       String path,
@@ -22,9 +29,26 @@ public final class RestoreConflict extends IOException {
       Restoration completed,
       long backup,
       @Nullable IOException cause) {
+    this(path, source, completed, backup, cause, null);
+  }
+
+  RestoreConflict(
+      String path,
+      @Nullable Checkpoint source,
+      Restoration completed,
+      long backup,
+      @Nullable IOException cause,
+      @Nullable Resolution resolution) {
     super(
-        "The restore stopped because Studio couldn’t verify the reviewed version of " + path + ".",
+        "The restore stopped because Studio couldn’t verify the reviewed version of "
+            + path
+            + "."
+            + (resolution == null
+                ? ""
+                : " Keep a copy of the changed file or put the earlier version back. "
+                    + "Reopen the assembly to finish the restore."),
         cause);
+    this.resolution = resolution;
     this.path = Objects.requireNonNull(path);
     this.source = source;
     this.completed = Objects.requireNonNull(completed);
@@ -34,6 +58,18 @@ public final class RestoreConflict extends IOException {
   /// The site-relative path where the restore stopped.
   public String path() {
     return path;
+  }
+
+  /// A partial world restore must settle the solved files and their bindings together.
+  public boolean canResolve() {
+    return resolution != null;
+  }
+
+  /// After confirmation, finish the restore, optionally keeping the changed bytes in Studio’s saved
+  /// copies. The choice applies only to the exact version reported by this conflict.
+  public Optional<Path> resolve(boolean keepCopy) throws IOException {
+    if (resolution == null) throw new IOException("Reopen the site to check the restore again.");
+    return resolution.resolve(keepCopy);
   }
 
   /// The parts of the restore completed before the conflict.

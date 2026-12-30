@@ -24,7 +24,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.SecureDirectories;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
@@ -34,9 +35,15 @@ import org.jspecify.annotations.Nullable;
 final class StoreDisk {
   static final Path ROOT = Path.of("");
   final Path site;
+  private final SiteWriteLock layout;
 
   StoreDisk(Path site) throws IOException {
+    this(site, null);
+  }
+
+  StoreDisk(Path site, @Nullable WorldFormat world) throws IOException {
     this.site = site.toRealPath();
+    layout = new SiteWriteLock(this.site, world);
   }
 
   SecureDirectoryStream<Path> directory(@Nullable Path path) throws IOException {
@@ -72,18 +79,13 @@ final class StoreDisk {
   FileChannel channel(Path path, OpenOption... options) throws IOException {
     var set = new HashSet<OpenOption>(List.of(options));
     set.add(NOFOLLOW_LINKS);
-    if (set.contains(WRITE)) requireOlderForm();
+    if (set.contains(WRITE)) layout.checkLayout();
     try (var d = directory(path.getParent())) {
       var opened = d.newByteChannel(path.getFileName(), set);
       if (opened instanceof FileChannel file) return file;
       opened.close();
       throw new IOException("The filesystem cannot sync solver files.");
     }
-  }
-
-  /// Every change below the site asks first. Reads stay possible.
-  private void requireOlderForm() throws NewerWorld.Refused {
-    NewerWorld.requireOlderForm(site);
   }
 
   private SitePath.Observation regular(Path file) throws IOException {
@@ -180,7 +182,7 @@ final class StoreDisk {
   /// Gives a staged copy the permissions of the file it is to replace, so that accepting a result
   /// does not widen or narrow who may read it.
   void keepPermissions(Path of, Path copy) throws IOException {
-    requireOlderForm();
+    layout.checkLayout();
     var view = Files.getFileAttributeView(site.resolve(of), PosixFileAttributeView.class);
     if (view == null) return;
     var permissions = view.readAttributes().permissions();
@@ -197,7 +199,7 @@ final class StoreDisk {
   }
 
   Path temporaryDirectory() throws IOException {
-    requireOlderForm();
+    layout.checkLayout();
     return Files.createTempDirectory(site, ".solver-accept-").getFileName();
   }
 
@@ -226,7 +228,7 @@ final class StoreDisk {
   }
 
   void move(Path old, Path dest) throws IOException {
-    requireOlderForm();
+    layout.checkLayout();
     SitePath.requireWritable(site, dest);
     try (var src = directory(old.getParent());
         var dst = directory(dest.getParent())) {
@@ -237,7 +239,7 @@ final class StoreDisk {
   }
 
   void delete(Path path, boolean directory) throws IOException {
-    requireOlderForm();
+    layout.checkLayout();
     SitePath.requireWritable(site, path);
     try (var d = directory(path.getParent())) {
       if (directory) d.deleteDirectory(path.getFileName());
@@ -250,7 +252,7 @@ final class StoreDisk {
 
   void removeWork(Path dir) throws IOException {
     if (stat(dir) == null) return;
-    requireOlderForm();
+    layout.checkLayout();
     try (var d = directory(dir)) {
       for (var f : d) d.deleteFile(f.getFileName());
     }
