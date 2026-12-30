@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.findings;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -10,6 +11,7 @@ import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.WorkPlace;
 import org.assemblyengine.studio.workspace.findings.FindingArrival.Presentation;
+import org.jspecify.annotations.Nullable;
 
 /// Jumps from a finding or a diagnostic to its place in a design file.
 ///
@@ -72,15 +74,15 @@ public final class FindingNavigation {
   }
 
   /// Opens the diagnostic's file with the caret on the start of its range.
-  public void goTo(LanguageServer.Diagnostic diagnostic) {
+  public void goTo(LanguageServer.@Nullable Diagnostic diagnostic) {
     navigate(DiagnosticLocation.from(diagnostic), diagnostic, null, Presentation.SOURCE);
   }
 
   /// Opens the listed finding of this diagnostic as [#open] does, or its source when none is
   /// listed.
-  public void jumpTo(LanguageServer.Diagnostic diagnostic) {
+  public void jumpTo(LanguageServer.@Nullable Diagnostic diagnostic) {
     for (var finding : findings.live()) {
-      if (finding.diagnostic().equals(diagnostic)) {
+      if (Objects.equals(finding.diagnostic(), diagnostic)) {
         open(finding);
         return;
       }
@@ -95,8 +97,8 @@ public final class FindingNavigation {
 
   private void navigate(
       Optional<DiagnosticLocation> location,
-      LanguageServer.Diagnostic diagnostic,
-      Findings.Finding finding,
+      LanguageServer.@Nullable Diagnostic diagnostic,
+      Findings.@Nullable Finding finding,
       Presentation presentation) {
     if (closed) return;
     var asked = place.get();

@@ -81,19 +81,21 @@ import org.assemblyengine.studio.workspace.inspector.DesignMessagePanel;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /** The source picker changes the list, never what counts as a current diagnostic. */
 public final class AllFindings {
   /// Rows the list shows before it scrolls, so a long list leaves room for the selected detail.
   private static final int MAX_ROWS = 6;
 
-  record Row(Finding finding, String source, LocalCommandRuns.Entry run) {
+  record Row(Finding finding, String source, LocalCommandRuns.@Nullable Entry run) {
     boolean live() {
       return finding.diagnostic() != null;
     }
 
     String place() {
-      return live() ? place(finding.diagnostic().displayRange()) : source;
+      var diagnostic = finding.diagnostic();
+      return diagnostic != null ? place(diagnostic.displayRange()) : source;
     }
 
     /// Where the person goes to fix it, or [Route#NONE] when this finding offers no way to.
@@ -103,7 +105,7 @@ public final class AllFindings {
     }
 
     /// What says this finding may no longer hold, or null when it is from the current design.
-    String earlierNote() {
+    @Nullable String earlierNote() {
       if (live()) return null;
       String kind = source.startsWith("Earlier ") ? source.substring("Earlier ".length()) : null;
       String from = kind == null ? "From a saved result" : "From an earlier " + kind;
@@ -115,7 +117,7 @@ public final class AllFindings {
 
     String place(SourceRange range) {
       // The site-relative path distinguishes design files with the same name.
-      return finding.diagnostic().file() + ":" + (range.line() + 1);
+      return liveDiagnostic(finding).file() + ":" + (range.line() + 1);
     }
   }
 
@@ -143,10 +145,10 @@ public final class AllFindings {
   private final LocalCommandRuns runs;
   private final Consumer<Finding> open;
   private final Consumer<LocalCommandRuns.Entry> showRun;
-  private Function<Finding, DesignMessage> present;
+  private @Nullable Function<Finding, DesignMessage> present;
   private final JPanel detail = new StudioPanel(new BorderLayout());
-  private DetailCard detailCard;
-  private DetailScroll detailScroll;
+  private @Nullable DetailCard detailCard;
+  private @Nullable DetailScroll detailScroll;
   private final FocusAdapter revealDetailAction =
       new FocusAdapter() {
         @Override
@@ -163,7 +165,7 @@ public final class AllFindings {
   private static final String OPEN_SELECTED = "finding.open-selected";
   private static final String COPY = "finding.copy";
   private static final String SELECT_FIRST = "Select a finding first.";
-  private ActionContext actions;
+  private @Nullable ActionContext actions;
   private final JTextField query = new ValueField("", 14);
   private final JButton reviewFixes = Buttons.secondary("Review fixes", Buttons.Height.COMPACT);
   private final JButton closeFixes = Buttons.quiet("Close fix review", Buttons.Height.COMPACT);
@@ -177,28 +179,28 @@ public final class AllFindings {
       };
   private final Popover popover;
   private List<Row> rows = List.of();
-  private Filter shownFilter;
+  private @Nullable Filter shownFilter;
   private List<Finding> live = List.of();
-  private Finding selected;
-  private Consumer<Finding> selection = f -> {};
+  private @Nullable Finding selected;
+  private Consumer<@Nullable Finding> selection = f -> {};
   private Consumer<Finding> showInView = f -> {};
   private Consumer<List<Finding>> shown = f -> {};
   private Runnable reviewChanged = () -> {};
   private BooleanSupplier comparingFixes = () -> false;
   private boolean updating;
-  private JComponent shownAt;
+  private @Nullable JComponent shownAt;
   // Where focus was when the pane was last left, which showing it again goes back to.
   private final FocusMemory memory;
   // The drawer tab the findings live in once a workspace docks them; null keeps the popover.
-  private JPanel docked;
-  private Runnable reveal;
+  private @Nullable JPanel docked;
+  private @Nullable Runnable reveal;
   private final JPanel panel;
   private final JPanel body;
   private final JScrollPane scroll;
   // In the drawer, an empty list says why it is empty instead of showing a blank box.
   private final JLabel emptyTitle = new JLabel();
   private final JLabel emptyMessage = new JLabel();
-  private JComponent docBody;
+  private @Nullable JComponent docBody;
   private final JComponent heading = Ui.heading("Findings");
   // A recorded site's findings come from its recording and an edit adds none. Were its sources
   // called Live, a typo that produces no finding would read as a clean design. The menu says it, in
@@ -267,7 +269,7 @@ public final class AllFindings {
     button.addActionListener(e -> run.accept(id));
   }
 
-  void reviewControls(String unavailable, boolean deciding) {
+  void reviewControls(@Nullable String unavailable, boolean deciding) {
     Buttons.block(reviewFixes, unavailable);
     if (unavailable == null) {
       var description = "Review fixes for the filtered live findings.";
@@ -355,10 +357,11 @@ public final class AllFindings {
   }
 
   /// The menu of `row`, or null when the list has no window to run commands in.
-  JPopupMenu menuFor(Row row) {
+  @Nullable JPopupMenu menuFor(@Nullable Row row) {
     if (actions == null || row == null) return null;
     var finding = row.finding();
-    boolean fixable = row.live() && !site.isDemo() && !finding.diagnostic().fixTitle().isBlank();
+    var diagnostic = finding.diagnostic();
+    boolean fixable = diagnostic != null && !site.isDemo() && !diagnostic.fixTitle().isBlank();
     var groups =
         List.of(
             List.of(OPEN_SELECTED, "scene.show-finding"),
@@ -366,12 +369,15 @@ public final class AllFindings {
             List.of(COPY),
             List.of("help.findings"));
     return ContextMenus.build(
-        "Actions for " + FindingCopy.headline(finding), new RowCommands(row), list, groups);
+        "Actions for " + FindingCopy.headline(finding),
+        new RowCommands(actions, row),
+        list,
+        groups);
   }
 
   /// The menu of the selected row, as a right click or Shift+F10 opens it, or null when no row is
   /// selected.
-  public JPopupMenu menuForSelected() {
+  public @Nullable JPopupMenu menuForSelected() {
     return menuFor(list.getSelectedValue());
   }
 
@@ -384,7 +390,7 @@ public final class AllFindings {
     if (menu != null) menu.show(list, x, y);
   }
 
-  private void copy(Row row) {
+  private void copy(@Nullable Row row) {
     if (row == null) return;
     var finding = row.finding();
     var text =
@@ -404,35 +410,37 @@ public final class AllFindings {
 
   /// The window's commands, named for the row: Open finding says where it goes.
   private final class RowCommands implements ActionContext {
+    private final ActionContext window;
     private final Row row;
 
-    RowCommands(Row row) {
+    RowCommands(ActionContext window, Row row) {
+      this.window = window;
       this.row = row;
     }
 
     @Override
     public void run(String id) {
-      actions.run(id);
+      window.run(id);
     }
 
     @Override
-    public String unavailableReason(String id) {
-      return actions.unavailableReason(id);
+    public @Nullable String unavailableReason(String id) {
+      return window.unavailableReason(id);
     }
 
     @Override
-    public String commandLine(String id) {
-      return actions.commandLine(id);
+    public @Nullable String commandLine(String id) {
+      return window.commandLine(id);
     }
 
     @Override
     public void status(String text) {
-      actions.status(text);
+      window.status(text);
     }
 
     @Override
     public String actionName(StudioAction action) {
-      if (!action.id().equals(OPEN_SELECTED)) return actions.actionName(action);
+      if (!action.id().equals(OPEN_SELECTED)) return window.actionName(action);
       return switch (row.route()) {
         case RUN -> "Open run";
         case SOURCE -> row.live() ? action.name() : "Go to source";
@@ -442,12 +450,12 @@ public final class AllFindings {
 
     @Override
     public SiteActions siteActions() {
-      return actions.siteActions();
+      return window.siteActions();
     }
 
     @Override
     public boolean demo() {
-      return actions.demo();
+      return window.demo();
     }
   }
 
@@ -562,12 +570,13 @@ public final class AllFindings {
     this.present = presenter;
   }
 
-  private void activate(Row row) {
+  private void activate(@Nullable Row row) {
     if (row == null || row.route() == Route.NONE) return;
     popover.dismiss();
     switch (row.route()) {
       case SOURCE -> open.accept(row.finding());
-      case RUN -> showRun.accept(row.run());
+      // Only a row with a run takes this route.
+      case RUN -> showRun.accept(Objects.requireNonNull(row.run()));
       case NONE -> {}
     }
   }
@@ -593,7 +602,8 @@ public final class AllFindings {
     shown.accept(rows.stream().map(Row::finding).toList());
   }
 
-  private void addReport(List<Row> target, LocalCommandRuns.Entry run, CommandReport report) {
+  private void addReport(
+      List<Row> target, LocalCommandRuns.Entry run, @Nullable CommandReport report) {
     if (report == null || report.observation() == null) return;
     var source =
         switch (report.observation()) {
@@ -626,7 +636,7 @@ public final class AllFindings {
   }
 
   /// @param callback takes the finding selected, or null when the selection is cleared
-  public void onFindingSelected(Consumer<Finding> callback) {
+  public void onFindingSelected(Consumer<@Nullable Finding> callback) {
     selection = callback;
   }
 
@@ -734,6 +744,11 @@ public final class AllFindings {
     };
   }
 
+  /// The diagnostic of a live finding, for the paths that only live rows and findings reach.
+  private static LanguageServer.Diagnostic liveDiagnostic(Finding finding) {
+    return Objects.requireNonNull(finding.diagnostic());
+  }
+
   private static String filterHint(Filter scope) {
     // With findings present, at least one filter must be active for the list to be empty.
     if (!scope.narrowsSources()) return "Clear the filter.";
@@ -763,7 +778,7 @@ public final class AllFindings {
   }
 
   private SourceRange sourceRange(Finding finding) {
-    var diagnostic = finding.diagnostic();
+    var diagnostic = liveDiagnostic(finding);
     if (diagnostic.repairLocation() == null) return diagnostic.primaryRange();
     return site.lsp()
         .buffer(Path.of(diagnostic.file()))
@@ -778,14 +793,14 @@ public final class AllFindings {
     for (int i = 0; i < model.getSize(); i++)
       if (model.getElementAt(i).live()) out.add(model.getElementAt(i).finding());
     out.sort(
-        Comparator.comparing((Finding f) -> f.diagnostic().file())
+        Comparator.comparing((Finding f) -> liveDiagnostic(f).file())
             .thenComparing(
                 this::sourceRange,
                 Comparator.comparingInt(SourceRange::line).thenComparingInt(SourceRange::start)));
     return out;
   }
 
-  Finding selectedLiveFinding() {
+  @Nullable Finding selectedLiveFinding() {
     var row = list.getSelectedValue();
     return row != null && row.live() ? row.finding() : null;
   }
@@ -804,7 +819,7 @@ public final class AllFindings {
     filter.setSelectedIndex(0);
   }
 
-  private void renderDetail(Row row) {
+  private void renderDetail(@Nullable Row row) {
     if (row != null) {
       var content = detailContent(row);
       if (detailCard == null || !detailCard.update(content)) replaceDetail(new DetailCard(content));
@@ -814,7 +829,7 @@ public final class AllFindings {
     refit();
   }
 
-  private void replaceDetail(DetailCard next) {
+  private void replaceDetail(@Nullable DetailCard next) {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     if (focus != null && SwingUtilities.isDescendingFrom(focus, detail)) focusList();
     detailCard = next;
@@ -844,7 +859,8 @@ public final class AllFindings {
           && sameAction(message.secondary(), next.message.secondary());
     }
 
-    private static boolean sameAction(DesignMessage.Action current, DesignMessage.Action next) {
+    private static boolean sameAction(
+        DesignMessage.@Nullable Action current, DesignMessage.@Nullable Action next) {
       if (current == null || next == null) return current == next;
       return current.id().equals(next.id())
           && current.label().equals(next.label())
@@ -902,7 +918,8 @@ public final class AllFindings {
       return true;
     }
 
-    private DesignMessage.Action bind(Function<DesignMessage, DesignMessage.Action> action) {
+    private DesignMessage.@Nullable Action bind(
+        Function<DesignMessage, DesignMessage.@Nullable Action> action) {
       var shown = action.apply(content.message());
       if (shown == null) return null;
       return new DesignMessage.Action(
@@ -910,7 +927,8 @@ public final class AllFindings {
           shown.label(),
           () -> {
             if (detailCard != this) return;
-            var current = action.apply(content.message());
+            // An update keeps an action wherever the card was built with one.
+            var current = Objects.requireNonNull(action.apply(content.message()));
             popover.dismiss();
             current.invoke();
           },
@@ -938,7 +956,8 @@ public final class AllFindings {
     }
 
     private void openRun() {
-      var run = content.row().run();
+      // The button is only added for a row with a run.
+      var run = Objects.requireNonNull(content.row().run());
       popover.dismiss();
       showRun.accept(run);
     }
@@ -997,7 +1016,8 @@ public final class AllFindings {
   /// what it shows.
   private void refit() {
     if (shownAt != null && popover.isOpen())
-      SwingUtilities.invokeLater(() -> popover.refit(shownAt));
+      // Once shown somewhere, the anchor is only ever replaced.
+      SwingUtilities.invokeLater(() -> popover.refit(Objects.requireNonNull(shownAt)));
   }
 
   private DesignMessage defaultMessage(Row row) {
@@ -1036,7 +1056,7 @@ public final class AllFindings {
     if (!comparingFixes.getAsBoolean()) selection.accept(finding);
   }
 
-  public Finding selectedFinding() {
+  public @Nullable Finding selectedFinding() {
     return selected;
   }
 
@@ -1056,12 +1076,12 @@ public final class AllFindings {
     return !navigable().isEmpty();
   }
 
-  void navigate(int direction, Finding current) {
+  void navigate(int direction, @Nullable Finding current) {
     var next = step(direction, current);
     if (next != null) open.accept(next);
   }
 
-  Finding step(int direction, Finding current) {
+  @Nullable Finding step(int direction, @Nullable Finding current) {
     var walk = navigable();
     if (walk.isEmpty()) return null;
     int i = walk.indexOf(current);
@@ -1096,7 +1116,8 @@ public final class AllFindings {
   public void show(JComponent status) {
     if (docked != null) {
       refresh();
-      reveal.run();
+      // Set together with the pane.
+      Objects.requireNonNull(reveal).run();
       SwingUtilities.invokeLater(() -> memory.target().requestFocusInWindow());
       return;
     }
@@ -1109,7 +1130,7 @@ public final class AllFindings {
     refit();
   }
 
-  private static JComponent findAnchor(JComponent component) {
+  private static @Nullable JComponent findAnchor(JComponent component) {
     if ("findingCounts".equals(component.getName()) && component.isShowing()) return component;
     for (var child : component.getComponents())
       if (child instanceof JComponent c) {

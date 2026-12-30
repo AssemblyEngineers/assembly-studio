@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.findings;
 
 import java.awt.Rectangle;
 import java.util.HashMap;
+import java.util.Objects;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.editor.AeEditor.FindingMark;
@@ -14,6 +15,7 @@ import org.assemblyengine.studio.workspace.inspector.DesignMessage;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// The finding card open in the source editor, and the finding marks beside its lines.
 ///
@@ -28,9 +30,9 @@ public final class InlineFindings {
   private final Consumer<String> run;
   private final Consumer<Findings.Finding> open;
 
-  private Findings.Finding finding;
-  private FindingCard card;
-  private AeEditor shownIn;
+  private Findings.@Nullable Finding finding;
+  private @Nullable FindingCard card;
+  private @Nullable AeEditor shownIn;
   private int line;
 
   /// @param run runs a window action, as a key or button in the card would
@@ -51,7 +53,7 @@ public final class InlineFindings {
   }
 
   /// The finding whose card is open, or null.
-  public Findings.Finding finding() {
+  public Findings.@Nullable Finding finding() {
     return finding;
   }
 
@@ -67,16 +69,16 @@ public final class InlineFindings {
       card = null;
     }
     if (card != null && active != null && active.cardOpen())
-      card.refreshMove(messages.finding(finding).action());
+      card.refreshMove(messages.finding(Objects.requireNonNull(finding)).action());
     if (active != null) syncMarks(active, text);
   }
 
   /// Opens the card for `shown` at the caret, if its file is the selected editor's.
   ///
   /// @return the card, or null when the finding is in another file
-  FindingCard show(Findings.Finding shown) {
+  @Nullable FindingCard show(Findings.Finding shown) {
     var active = editor.selectedEditor();
-    if (active == null || !active.file().toString().equals(shown.diagnostic().file())) return null;
+    if (active == null || !active.file().toString().equals(diagnosticOf(shown).file())) return null;
     if (shownIn != null && shownIn != active) shownIn.hideCard();
     finding = shown;
     shownIn = active;
@@ -90,23 +92,24 @@ public final class InlineFindings {
   }
 
   public void close() {
-    shownIn.closeCard();
+    // Bound with closeReason, which refuses without a card.
+    Objects.requireNonNull(shownIn).closeCard();
   }
 
-  public String closeReason() {
+  public @Nullable String closeReason() {
     return shownIn == null || finding == null || !shownIn.cardOpen() ? "No finding is open." : null;
   }
 
-  public String fixReason() {
+  public @Nullable String fixReason() {
     var reason = closeReason();
     if (reason != null) return reason;
-    if (finding.diagnostic().fixTitle().isBlank()) return "This finding has no fix.";
+    if (diagnosticOf(finding).fixTitle().isBlank()) return "This finding has no fix.";
     if (editor.comparing()) return "Open the working file to use its inline fix.";
     return editor.busyReason();
   }
 
   public void fix() {
-    editor.applyFindingFix(finding.diagnostic());
+    editor.applyFindingFix(diagnosticOf(finding));
   }
 
   /// Binds the open card's Close and Apply fix.
@@ -115,11 +118,11 @@ public final class InlineFindings {
     commands.bind("finding.fix", this::fix, this::fixReason);
   }
 
-  private String repairText(AeEditor active) {
+  private @Nullable String repairText(AeEditor active) {
     String path = active.file().toString();
     int length = active.area().getDocument().getLength();
     for (var live : findings.live()) {
-      var diagnostic = live.diagnostic();
+      var diagnostic = diagnosticOf(live);
       var repair = diagnostic.repairLocation();
       if (repair != null && repair.sourceLength() == length && path.equals(diagnostic.file()))
         return active.area().getText();
@@ -127,12 +130,12 @@ public final class InlineFindings {
     return null;
   }
 
-  private void syncMarks(AeEditor active, String text) {
+  private void syncMarks(AeEditor active, @Nullable String text) {
     var byLine = new HashMap<Integer, Findings.Finding>();
     String path = active.file().toString();
     int lines = active.area().getLineCount();
     for (var live : findings.live()) {
-      var diagnostic = live.diagnostic();
+      var diagnostic = diagnosticOf(live);
       int at = diagnostic.displayRange(text).line();
       if (!diagnostic.positioned() || !path.equals(diagnostic.file()) || at < 0 || at >= lines)
         continue;
@@ -157,14 +160,20 @@ public final class InlineFindings {
     active.findingMarks(lineMarks);
   }
 
-  private boolean current(String text) {
-    var diagnostic = finding.diagnostic();
+  private boolean current(@Nullable String text) {
+    var diagnostic = diagnosticOf(finding);
     return diagnostic.displayRange(text).line() == line && lsp.diagnostics().contains(diagnostic);
+  }
+
+  /// The diagnostic of a live finding. Marks, cards and repair text are made from live ones only,
+  /// and an editor with a card has its finding.
+  private static LanguageServer.Diagnostic diagnosticOf(Findings.@Nullable Finding shown) {
+    return Objects.requireNonNull(Objects.requireNonNull(shown).diagnostic());
   }
 
   private DesignMessage message(Findings.Finding shown) {
     var message = messages.finding(shown);
-    if (shown.diagnostic().fixTitle().isBlank()
+    if (diagnosticOf(shown).fixTitle().isBlank()
         || message.action() != null && !DesignMessages.GO_TO_SOURCE.equals(message.action().id()))
       return message;
     var fix =
@@ -178,7 +187,7 @@ public final class InlineFindings {
     return new DesignMessage(
         message.kind(),
         FindingCopy.unlistedBlock(shown.diagnostic())
-            ? FindingCopy.plain(shown.diagnostic().fixTitle())
+            ? FindingCopy.plain(diagnosticOf(shown).fixTitle())
             : message.text(),
         message.details(),
         fix,

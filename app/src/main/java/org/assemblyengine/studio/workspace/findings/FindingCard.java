@@ -12,6 +12,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.inspector.DesignMessage;
 import org.assemblyengine.studio.workspace.inspector.DesignMessagePanel;
+import org.jspecify.annotations.Nullable;
 
 final class FindingCard extends StudioPanel {
   private final DesignMessagePanel content;
@@ -54,7 +55,7 @@ final class FindingCard extends StudioPanel {
             });
   }
 
-  void refreshMove(DesignMessage.Action action) {
+  void refreshMove(DesignMessage.@Nullable Action action) {
     content.refreshMove(action);
   }
 

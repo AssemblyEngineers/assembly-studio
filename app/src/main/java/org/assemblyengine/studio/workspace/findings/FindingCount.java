@@ -6,6 +6,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 public final class FindingCount {
   private FindingCount() {}
@@ -17,7 +18,7 @@ public final class FindingCount {
     return count + " " + noun + (count == 1 ? "" : "s");
   }
 
-  public static JLabel item(LanguageServer lsp, Runnable open) {
+  public static @Nullable JLabel item(LanguageServer lsp, @Nullable Runnable open) {
     if (lsp.state() != LanguageServer.State.READY && lsp.state() != LanguageServer.State.PAUSED)
       return null;
     var facts = DesignState.withKitErrors(DesignState.site(lsp, false), lsp.diagnostics());

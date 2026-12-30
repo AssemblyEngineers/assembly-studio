@@ -33,6 +33,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.SourceRevision;
 import org.assemblyengine.studio.workspace.editor.FindingFix;
 import org.assemblyengine.studio.workspace.editor.FindingFix.Check;
 import org.assemblyengine.studio.workspace.editor.FindingFix.SavedText;
+import org.jspecify.annotations.Nullable;
 
 /// Owns one workspace's filtered review. Call on the event thread. Publishing a row grants no edit
 /// authority. Only accepting that row from the current update starts a decision.
@@ -50,7 +51,7 @@ final class FindingFixReview implements AutoCloseable {
       String title,
       List<FindingFix.Snippet> snippets,
       List<Diagnostic> conflicts,
-      String reason) {
+      @Nullable String reason) {
     Row {
       snippets = List.copyOf(snippets);
       conflicts = List.copyOf(conflicts);
@@ -60,14 +61,14 @@ final class FindingFixReview implements AutoCloseable {
       return reason == null;
     }
 
-    String conflictReason() {
+    @Nullable String conflictReason() {
       return conflicts.isEmpty()
           ? null
           : "This fix overlaps another fix. Apply only one at a time.";
     }
   }
 
-  record Update(List<Row> rows, boolean busy, String message) {
+  record Update(List<Row> rows, boolean busy, @Nullable String message) {
     Update {
       rows = List.copyOf(rows);
     }
@@ -91,10 +92,10 @@ final class FindingFixReview implements AutoCloseable {
   private final Timer timer = new Timer(100, event -> tick());
   private final AtomicBoolean changePending = new AtomicBoolean();
   private final Runnable unsubscribe;
-  private Review review;
-  private Decision decision;
-  private CompletableFuture<Object> request;
-  private Future<?> read;
+  private @Nullable Review review;
+  private @Nullable Decision decision;
+  private @Nullable CompletableFuture<Object> request;
+  private @Nullable Future<?> read;
   private boolean closed;
 
   FindingFixReview(
@@ -134,7 +135,7 @@ final class FindingFixReview implements AutoCloseable {
 
   /// Accepts exactly one displayed row, including one of several overlapping alternatives. A
   /// decision consumes the review. Another decision requires another preview.
-  void accept(Row row) {
+  void accept(@Nullable Row row) {
     var current = review;
     if (current == null || decision != null || row == null || !row.applicable()) return;
     var candidate = current.rows.get(row);
@@ -178,7 +179,8 @@ final class FindingFixReview implements AutoCloseable {
         resolve(
             run.scope,
             finding,
-            file,
+            // A finding without a file is excluded above.
+            Objects.requireNonNull(file),
             null,
             prepared -> {
               run.prepared.add(prepared);
@@ -192,7 +194,7 @@ final class FindingFixReview implements AutoCloseable {
     publish(rows, false, limitMessage(run.scope.diagnostics().size() - limit));
   }
 
-  private static String exclusion(Diagnostic finding, Path file) {
+  private static @Nullable String exclusion(Diagnostic finding, @Nullable Path file) {
     if (finding.fixTitle().isBlank()) return "The engine offers no automatic fix for this finding.";
     if (file == null) return "This finding does not name an editable design file. Open its source.";
     if (!finding.positioned()
@@ -203,7 +205,7 @@ final class FindingFixReview implements AutoCloseable {
     return null;
   }
 
-  private static String limitMessage(int remaining) {
+  private static @Nullable String limitMessage(int remaining) {
     if (remaining == 0) return null;
     return remaining == 1
         ? "Narrow the filter to review the remaining finding."
@@ -236,11 +238,11 @@ final class FindingFixReview implements AutoCloseable {
     resolve(
         selected.scope,
         expected.diagnostic(),
-        expected.file(),
-        expected.source(),
+        expected.target(),
+        expected.reviewed(),
         reply -> {
           if (!decisionCurrent(selected)) finish(STALE);
-          else if (!expected.fix().equals(reply.fix())
+          else if (!expected.offered().equals(reply.fix())
               || !expected.snippets().equals(reply.snippets()))
             finish(reply.reason() == null ? CHANGED_FIX : reply.reason());
           else if (selected.scope.check().versions().containsKey(expected.diagnostic().file()))
@@ -254,7 +256,7 @@ final class FindingFixReview implements AutoCloseable {
     var start = source.snippets().getFirst().range().start();
     var target =
         new DiagnosticLocation(
-            source.file(),
+            source.target(),
             (int) start.line() + 1,
             (int) start.character() + 1,
             (int) start.character());
@@ -275,10 +277,10 @@ final class FindingFixReview implements AutoCloseable {
     if (decision != selected) return;
     var expected = selected.candidate;
     if (outcome != EditorPanel.DiagnosticNavigation.OPENED
-        || !expected.file().equals(editor.currentFile())
+        || !expected.target().equals(editor.currentFile())
         || editor
-            .openDesignText(expected.file())
-            .filter(expected.source().text()::equals)
+            .openDesignText(expected.target())
+            .filter(expected.reviewed().text()::equals)
             .isEmpty()) {
       finish("Studio couldn’t open the reviewed design text. Review the fix again.");
       return;
@@ -321,11 +323,11 @@ final class FindingFixReview implements AutoCloseable {
     var expected = selected.candidate;
     selected.phase = Phase.APPLYING;
     editor.applyWorkspaceEdit(
-        expected.fix(),
+        expected.offered(),
         new FindingFixTarget(
-            expected.file(),
-            expected.source().text(),
-            expected.source().disk(),
+            expected.target(),
+            expected.reviewed().text(),
+            expected.reviewed().disk(),
             selected.scope.check().versions().get(expected.diagnostic().file()),
             selected.selection),
         () -> decisionCurrent(selected),
@@ -343,7 +345,11 @@ final class FindingFixReview implements AutoCloseable {
   }
 
   private void resolve(
-      Scope scope, Diagnostic finding, Path file, Source expected, Consumer<Prepared> done) {
+      Scope scope,
+      Diagnostic finding,
+      Path file,
+      @Nullable Source expected,
+      Consumer<Prepared> done) {
     var owner = review;
     var accepting = decision;
     Integer version = scope.check().versions().get(finding.file());
@@ -371,7 +377,7 @@ final class FindingFixReview implements AutoCloseable {
         }));
   }
 
-  private boolean owns(Review owner, Decision accepting) {
+  private boolean owns(@Nullable Review owner, @Nullable Decision accepting) {
     return review == owner && decision == accepting;
   }
 
@@ -388,8 +394,8 @@ final class FindingFixReview implements AutoCloseable {
       Scope scope,
       Diagnostic finding,
       Path file,
-      String buffer,
-      Source expected,
+      @Nullable String buffer,
+      @Nullable Source expected,
       Object reply,
       Consumer<Prepared> done) {
     var owner = review;
@@ -409,7 +415,11 @@ final class FindingFixReview implements AutoCloseable {
 
   // The read's future would keep what is thrown, and the review would sit out its time limit.
   private Prepared attempt(
-      Diagnostic finding, Path file, String buffer, Source expected, Object reply) {
+      Diagnostic finding,
+      Path file,
+      @Nullable String buffer,
+      @Nullable Source expected,
+      Object reply) {
     try {
       return prepare(finding, file, buffer, expected, reply);
     } catch (RuntimeException | Error failure) {
@@ -419,7 +429,11 @@ final class FindingFixReview implements AutoCloseable {
   }
 
   private Prepared prepare(
-      Diagnostic finding, Path file, String buffer, Source expected, Object reply) {
+      Diagnostic finding,
+      Path file,
+      @Nullable String buffer,
+      @Nullable Source expected,
+      Object reply) {
     var offer = FindingFix.read(reply, finding, root, file);
     if (offer.fix() == null) return Prepared.excluded(finding, file, offer.reason());
     if (buffer != null && buffer.length() > FindingFix.MAX_SOURCE)
@@ -435,7 +449,9 @@ final class FindingFixReview implements AutoCloseable {
       return Prepared.excluded(
           finding, file, "Studio couldn’t safely read the finding’s design file.");
     } catch (IllegalArgumentException refused) {
-      return Prepared.excluded(finding, file, refused.getMessage());
+      // A refusal without a message must still leave the fix unavailable.
+      return Prepared.excluded(
+          finding, file, Objects.requireNonNullElse(refused.getMessage(), NOT_CHECKED));
     }
   }
 
@@ -515,7 +531,7 @@ final class FindingFixReview implements AutoCloseable {
     return Map.copyOf(entries);
   }
 
-  private void finish(String message) {
+  private void finish(@Nullable String message) {
     retire();
     publish(List.of(), false, message);
   }
@@ -533,7 +549,7 @@ final class FindingFixReview implements AutoCloseable {
     read = null;
   }
 
-  private void publish(List<Row> rows, boolean busy, String message) {
+  private void publish(List<Row> rows, boolean busy, @Nullable String message) {
     listener.accept(new Update(rows, busy, message));
   }
 
@@ -560,13 +576,26 @@ final class FindingFixReview implements AutoCloseable {
 
   private record Prepared(
       Diagnostic diagnostic,
-      Path file,
-      FindingFix fix,
-      Source source,
+      @Nullable Path file,
+      @Nullable FindingFix fix,
+      @Nullable Source source,
       List<FindingFix.Snippet> snippets,
-      String reason) {
-    static Prepared excluded(Diagnostic finding, Path file, String reason) {
+      @Nullable String reason) {
+    static Prepared excluded(Diagnostic finding, @Nullable Path file, @Nullable String reason) {
       return new Prepared(finding, file, null, null, List.of(), reason);
+    }
+
+    // Only a candidate with no reason against it reaches a decision, and it has all three.
+    Path target() {
+      return Objects.requireNonNull(file);
+    }
+
+    FindingFix offered() {
+      return Objects.requireNonNull(fix);
+    }
+
+    Source reviewed() {
+      return Objects.requireNonNull(source);
     }
 
     boolean overlaps(Prepared other) {

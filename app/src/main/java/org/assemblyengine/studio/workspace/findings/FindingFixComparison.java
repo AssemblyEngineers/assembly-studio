@@ -30,6 +30,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.editor.FindingFix;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
+import org.jspecify.annotations.Nullable;
 
 /// A read-only comparison of the exact replacements in a single Engine offer.
 final class FindingFixComparison extends StudioPanel {
@@ -52,7 +53,7 @@ final class FindingFixComparison extends StudioPanel {
           super.doLayout();
         }
       };
-  private Display displayed;
+  private @Nullable Display displayed;
 
   FindingFixComparison(Consumer<String> run) {
     super(new BorderLayout());
@@ -81,7 +82,7 @@ final class FindingFixComparison extends StudioPanel {
     button.addActionListener(e -> run.accept(id));
   }
 
-  void availability(String applyReason, String sourceReason) {
+  void availability(@Nullable String applyReason, @Nullable String sourceReason) {
     boolean losingFocus =
         apply.isFocusOwner() && applyReason != null
             || source.isFocusOwner() && sourceReason != null;
@@ -98,18 +99,18 @@ final class FindingFixComparison extends StudioPanel {
     return Buttons.acts(source) ? source : close;
   }
 
-  private static void available(JButton button, String reason) {
+  private static void available(JButton button, @Nullable String reason) {
     Buttons.block(button, reason);
   }
 
   void show(
-      Finding finding,
-      FindingFixReview.Row row,
+      @Nullable Finding finding,
+      FindingFixReview.@Nullable Row row,
       FindingFixReview.Update update,
-      String reviewedElement,
-      String previewContext,
-      String applyReason,
-      String sourceReason) {
+      @Nullable String reviewedElement,
+      @Nullable String previewContext,
+      @Nullable String applyReason,
+      @Nullable String sourceReason) {
     availability(applyReason, sourceReason);
     var next =
         new Display(finding, row, update.busy(), update.message(), reviewedElement, previewContext);
@@ -128,10 +129,11 @@ final class FindingFixComparison extends StudioPanel {
   }
 
   private void showWithoutOffer(
-      Finding finding, FindingFixReview.Update update, String previewContext) {
+      @Nullable Finding finding, FindingFixReview.Update update, @Nullable String previewContext) {
     body.add(Ui.heading("Review fixes"));
     if (finding != null) {
-      body.add(path(finding.diagnostic().file()));
+      // The comparison is only shown live findings.
+      body.add(path(Objects.requireNonNull(finding.diagnostic()).file()));
       showPreviewContext(previewContext);
       if (!update.busy() && update.message() == null)
         body.add(note("This finding has no fix in this review."));
@@ -140,7 +142,8 @@ final class FindingFixComparison extends StudioPanel {
     }
   }
 
-  private void showOffer(FindingFixReview.Row row, String reviewedElement, String previewContext) {
+  private void showOffer(
+      FindingFixReview.Row row, @Nullable String reviewedElement, @Nullable String previewContext) {
     var title =
         Prose.of(
             row.applicable() ? FindingCopy.plain(row.title()) : "Fix unavailable", "text-primary");
@@ -160,7 +163,7 @@ final class FindingFixComparison extends StudioPanel {
     for (var snippet : row.snippets()) body.add(change(snippet));
   }
 
-  private void showPreviewContext(String text) {
+  private void showPreviewContext(@Nullable String text) {
     if (text == null) return;
     var context = note(text);
     context.setName("findingFixPreviewContext");
@@ -233,12 +236,12 @@ final class FindingFixComparison extends StudioPanel {
   }
 
   private record Display(
-      Finding finding,
-      FindingFixReview.Row row,
+      @Nullable Finding finding,
+      FindingFixReview.@Nullable Row row,
       boolean checking,
-      String message,
-      String reviewedElement,
-      String previewContext) {}
+      @Nullable String message,
+      @Nullable String reviewedElement,
+      @Nullable String previewContext) {}
 
   private static final class Content extends StudioPanel implements Scrollable {
     private int textWidth;

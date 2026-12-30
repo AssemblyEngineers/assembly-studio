@@ -13,6 +13,7 @@ import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.preview.SceneMarks;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// What the window shows once a jump to a finding has its answer from the editor.
 ///
@@ -72,7 +73,7 @@ public final class FindingArrival {
   /// Shows the editor's answer to a jump to `finding`, which is null for a bare diagnostic.
   void arrived(
       EditorPanel.DiagnosticNavigation result,
-      Findings.Finding finding,
+      Findings.@Nullable Finding finding,
       Presentation presentation) {
     switch (result) {
       case INVALID -> status.message("This finding has no usable location.");
@@ -82,14 +83,16 @@ public final class FindingArrival {
     }
   }
 
-  private void opened(Findings.Finding finding, Presentation presentation) {
+  private void opened(Findings.@Nullable Finding finding, Presentation presentation) {
     status.message(null);
     if (finding != null) marks.sourceOpened(finding);
     dock.revealEditor();
     var holder = window.get();
     if (holder != null) holder.validate();
     var card =
-        presentation == Presentation.INLINE && lsp.diagnostics().contains(finding.diagnostic())
+        presentation == Presentation.INLINE
+                && finding != null
+                && lsp.diagnostics().contains(finding.diagnostic())
             ? inline.show(finding)
             : null;
     var focus = card == null ? revealCaret.get() : card;

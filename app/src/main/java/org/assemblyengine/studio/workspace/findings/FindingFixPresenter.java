@@ -27,6 +27,7 @@ import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
 import org.assemblyengine.studio.workspace.inspector.DeclarationAttribution;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Findings owns selection and filtering. This presenter holds the editor comparison and the
 /// published row objects for one invocation. FindingFixReview owns every request and decision.
@@ -43,7 +44,7 @@ public final class FindingFixPresenter implements AutoCloseable {
   private final DockHost dock;
   private final ActionContext actions;
   private final Consumer<Finding> openSource;
-  private final Supplier<Finding> inlineFinding;
+  private final Supplier<@Nullable Finding> inlineFinding;
   private final LanguageServer server;
   private final FindingFixReview review;
   private final FindingFixComparison comparison;
@@ -51,7 +52,7 @@ public final class FindingFixPresenter implements AutoCloseable {
   private final Runnable unsubscribe;
   private final Runnable unsubscribeSelection;
   private final Timer focusWait = new Timer(FOCUS_WAIT_MILLIS, event -> focusTimedOut());
-  private Session session;
+  private @Nullable Session session;
 
   /// @param inlineFinding the finding whose card is open in the editor, or null, which Next and
   ///   Previous finding step from
@@ -63,7 +64,7 @@ public final class FindingFixPresenter implements AutoCloseable {
       DockHost dock,
       ActionContext actions,
       Consumer<Finding> openSource,
-      Supplier<Finding> inlineFinding) {
+      Supplier<@Nullable Finding> inlineFinding) {
     this.findings = findings;
     this.editor = editor;
     this.selection = selection;
@@ -96,7 +97,7 @@ public final class FindingFixPresenter implements AutoCloseable {
     refreshControls();
   }
 
-  private String navigationReason() {
+  private @Nullable String navigationReason() {
     var busy = editor.busyReason();
     if (busy != null) return busy;
     if (findings.canNavigateFinding()) return null;
@@ -105,7 +106,7 @@ public final class FindingFixPresenter implements AutoCloseable {
         : "No findings match the filter " + findings.filterText() + ".";
   }
 
-  private String startReason() {
+  private @Nullable String startReason() {
     if (demo) return "Recorded findings have no live fixes.";
     // Choosing the Live source still leaves every live finding in the site in scope.
     if (findings.filter().words().isEmpty()) return "Enter a filter to narrow the live findings.";
@@ -185,7 +186,9 @@ public final class FindingFixPresenter implements AutoCloseable {
   }
 
   private List<Diagnostic> eligible() {
-    if (!placementCurrent() || !session.filter.equals(findings.filter())) return List.of();
+    var session = this.session;
+    if (session == null || !placementCurrent() || !session.filter.equals(findings.filter()))
+      return List.of();
     // Once accepted, the model can mount the target file as part of that decision.
     if (!session.deciding && !session.source.equals(editor.sourceRevision())) return List.of();
     return findings.navigable().stream().map(Finding::diagnostic).toList();
@@ -237,7 +240,8 @@ public final class FindingFixPresenter implements AutoCloseable {
     }
     session.update = update;
     if (session.deciding) {
-      if (update.busy()) actions.status(update.message());
+      // A busy update always says what it is doing.
+      if (update.busy()) actions.status(Objects.requireNonNull(update.message()));
       else end(update.message());
     } else showSelection();
     refreshControls();
@@ -247,10 +251,13 @@ public final class FindingFixPresenter implements AutoCloseable {
     var finding = findings.selectedLiveFinding();
     var row = selectedRow();
     var elements = server.elements();
+    // Every caller has found a review open.
+    var session = Objects.requireNonNull(this.session);
     var declaration =
         finding == null
             ? null
-            : DeclarationAttribution.declarationFor(elements, finding.diagnostic());
+            : DeclarationAttribution.declarationFor(
+                elements, Objects.requireNonNull(finding.diagnostic()));
     comparison.show(
         finding,
         row,
@@ -262,7 +269,8 @@ public final class FindingFixPresenter implements AutoCloseable {
   }
 
   /// A name describes the proposed edit only if every replacement is within that declaration.
-  private String reviewedElement(FindingFixReview.Row row, Element declaration) {
+  private @Nullable String reviewedElement(
+      FindingFixReview.@Nullable Row row, @Nullable Element declaration) {
     if (row == null || !row.applicable() || row.snippets().isEmpty() || declaration == null)
       return null;
     var retained =
@@ -275,7 +283,7 @@ public final class FindingFixPresenter implements AutoCloseable {
   }
 
   /// The comparison reviews a source edit without taking over the preview's working selection.
-  private String previewContext(List<Element> elements, Element declaration) {
+  private @Nullable String previewContext(List<Element> elements, @Nullable Element declaration) {
     var name = selection.current();
     if (name == null) return null;
     var selected = DeclarationAttribution.selectedDeclaration(elements, name, selection.file());
@@ -286,7 +294,7 @@ public final class FindingFixPresenter implements AutoCloseable {
     return "Preview selection stays on " + subject + ".";
   }
 
-  private FindingFixReview.Row selectedRow() {
+  private FindingFixReview.@Nullable Row selectedRow() {
     var selected = findings.selectedLiveFinding();
     if (session == null || selected == null) return null;
     return session.update.rows().stream()
@@ -295,11 +303,11 @@ public final class FindingFixPresenter implements AutoCloseable {
         .orElse(null);
   }
 
-  private String closedReason() {
+  private @Nullable String closedReason() {
     return session == null ? "Open a fix review first." : null;
   }
 
-  private String applyReason() {
+  private @Nullable String applyReason() {
     if (session == null) return closedReason();
     if (session.update.busy() || session.deciding) return "Wait for the fix check to finish.";
     if (eligible().isEmpty()) return "The findings or design text changed. Review fixes again.";
@@ -309,7 +317,7 @@ public final class FindingFixPresenter implements AutoCloseable {
     return row == null ? "Select a finding with a proposed fix." : row.reason();
   }
 
-  private String sourceReason() {
+  private @Nullable String sourceReason() {
     if (session == null || session.deciding) return "Open a fix comparison first.";
     var busy = editor.busyReason();
     if (busy != null) return busy;
@@ -325,13 +333,14 @@ public final class FindingFixPresenter implements AutoCloseable {
     afterComparisonFocus(() -> apply(row));
   }
 
-  private void apply(FindingFixReview.Row row) {
+  private void apply(FindingFixReview.@Nullable Row row) {
     var reason = applyReason();
     if (reason != null || selectedRow() != row) {
       actions.status(reason == null ? "The selected fix changed. Review it again." : reason);
       return;
     }
-    var accepted = session;
+    // No reason against applying means that a review is open.
+    var accepted = Objects.requireNonNull(session);
     // A decision that needs an unopened file returns through the normal source workflow.
     // Keep the decision in Findings while that workflow owns the editor.
     editor.closeFindingComparison(comparison);
@@ -351,7 +360,8 @@ public final class FindingFixPresenter implements AutoCloseable {
         return;
       }
       end(null);
-      openSource.accept(selected);
+      // With no reason against it, a finding is selected, and it is the one asked about.
+      openSource.accept(Objects.requireNonNull(selected));
     });
   }
 
@@ -366,7 +376,8 @@ public final class FindingFixPresenter implements AutoCloseable {
       action.run();
       return;
     }
-    var current = session;
+    // The comparison only holds focus while a review is open.
+    var current = Objects.requireNonNull(session);
     var handoff =
         new Handoff(
             findings.listFocusTarget(),
@@ -443,7 +454,7 @@ public final class FindingFixPresenter implements AutoCloseable {
     if (focused && !reviewSelected()) editor.focusText();
   }
 
-  public void navigate(int direction, Finding current) {
+  public void navigate(int direction, @Nullable Finding current) {
     if (comparingFixes()) {
       findings.step(direction, findings.selectedLiveFinding());
       return;
@@ -457,7 +468,7 @@ public final class FindingFixPresenter implements AutoCloseable {
     return session != null && !session.deciding;
   }
 
-  private void end(String message) {
+  private void end(@Nullable String message) {
     retireHandoff();
     if (session != null) {
       session = null;
@@ -488,7 +499,7 @@ public final class FindingFixPresenter implements AutoCloseable {
     private final EditorPanel.SourceRevision source;
     private final boolean fromReview;
     private FindingFixReview.Update update = new FindingFixReview.Update(List.of(), true, null);
-    private Handoff handoff;
+    private @Nullable Handoff handoff;
     private boolean deciding;
 
     Session(AllFindings.Filter filter, EditorPanel.SourceRevision source, boolean fromReview) {
@@ -504,8 +515,8 @@ public final class FindingFixPresenter implements AutoCloseable {
 
   private record Handoff(
       JComponent target,
-      Component paletteOrigin,
-      Finding finding,
+      @Nullable Component paletteOrigin,
+      @Nullable Finding finding,
       EditorPanel.SourceRevision source,
       long deadline,
       Runnable action) {
