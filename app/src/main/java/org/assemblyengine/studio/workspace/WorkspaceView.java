@@ -1012,6 +1012,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var plan =
         new PlanForm(
             slots, site.root(), localCommandRuns, engines, this, this, this::commandResultAction);
+    plan.settlement(this::settlementReason);
     var planning =
         new PlanWorkflow(
             lsp,
@@ -1031,7 +1032,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             plans.confirmed(),
             plans.finished(),
             localCommandRuns,
-            site.root(),
+            scope(),
             this,
             planning::submitted);
     var worldChanges =
@@ -1539,7 +1540,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var extensionReceipts =
         new ExtensionReceipts(
             site.root(), engines, memory, preferences, savedArtifacts, display::openReceipt);
-    var targets = new CommandTargetCapture(site.root(), display, standing, receiptSummary);
+    var targets = new CommandTargetCapture(scope(), display, standing, receiptSummary);
     return new Plans(
         standing,
         display,
@@ -4310,7 +4311,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void openComparedPlan(CommandForm form, PlanComparisonBrowser.PlanRead plan) {
-    openPlanCommand(form, new CommandTarget(site.root(), plan.id(), plan.result().version()));
+    openPlanCommand(form, new CommandTarget(scope(), plan.id(), plan.result().version()));
   }
 
   private void openPlanCommand(CommandForm form, @Nullable CommandTarget target) {

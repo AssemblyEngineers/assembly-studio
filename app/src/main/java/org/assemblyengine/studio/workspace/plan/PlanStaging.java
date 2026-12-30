@@ -1,6 +1,5 @@
 package org.assemblyengine.studio.workspace.plan;
 
-import java.nio.file.Path;
 import java.util.Objects;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.settings.SiteState;
@@ -9,6 +8,7 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Changing the stage limit of the plan on stage: reading that plan, saying why it can't change,
@@ -22,7 +22,7 @@ public final class PlanStaging implements AutoCloseable {
   private final ConfirmedPlan confirmed;
   private final FinishedPlans finished;
   private final LocalCommandRuns runs;
-  private final Path root;
+  private final SiteScope scope;
   private final ActionContext actions;
   private final PlanForm.Submitted submitted;
   private boolean closed;
@@ -39,7 +39,7 @@ public final class PlanStaging implements AutoCloseable {
       ConfirmedPlan confirmed,
       FinishedPlans finished,
       LocalCommandRuns runs,
-      Path root,
+      SiteScope scope,
       ActionContext actions,
       PlanForm.Submitted submitted) {
     this.form = form;
@@ -47,7 +47,7 @@ public final class PlanStaging implements AutoCloseable {
     this.confirmed = confirmed;
     this.finished = finished;
     this.runs = runs;
-    this.root = root;
+    this.scope = scope;
     this.actions = actions;
     this.submitted = submitted;
   }
@@ -58,7 +58,7 @@ public final class PlanStaging implements AutoCloseable {
     var id = freshness.stagingPlan();
     if (id == null) return;
     // Staging takes its plan from the catalog, never from an inspection on display.
-    var target = new CommandTarget(root, id, freshness.planVersion(id));
+    var target = new CommandTarget(scope, id, freshness.planVersion(id));
     if (target.version() == null) {
       // A staging plan is one the catalog lists with the design inputs it was made from.
       var saved = Objects.requireNonNull(freshness.plan(id));
@@ -99,7 +99,7 @@ public final class PlanStaging implements AutoCloseable {
     var refusal = actions.unavailableReason(CommandFlow.STAGING);
     if (refusal != null) return refusal;
     if (!options.stillAvailable(standing.freshness())) return PlanOptions.CHANGED;
-    return runs.blocked(root)
+    return runs.blocked(scope.root())
         ? "A command is still using this site. Check its result before trying again."
         : null;
   }

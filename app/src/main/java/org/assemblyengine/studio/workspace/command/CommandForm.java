@@ -18,6 +18,7 @@ public enum CommandForm {
   CHECK,
   ROLLBACK;
 
+  private static final String WORLD_UNAVAILABLE = "This command is unavailable for this world.";
   public static final String PLAN_MISSING = "The selected plan is no longer available.";
   private static final String RECEIPT_MISSING =
       "The selected applied change is no longer available. Choose another.";
@@ -49,6 +50,18 @@ public enum CommandForm {
   /// Read under the site lease, immediately before the worker starts the frozen command. Only a
   /// deliberate new choice may replace the version passed in by another surface.
   public @Nullable String recheck(CommandTarget target) {
+    if (target.scope().world() != null) {
+      try {
+        target.scope().checkCurrent();
+      } catch (java.io.IOException | SecurityException unavailable) {
+        return selectionChangedReason();
+      }
+      if (this != PLAN) return WORLD_UNAVAILABLE;
+      var plan = inspectPlan(target);
+      if (plan.manifest() == null || plan.manifest().historical() || target.changed(plan.version()))
+        return selectionChangedReason();
+      return null;
+    }
     if (this == CHECK) {
       // Picker choices may have no inspected version, but still need a fresh receipt and request.
       var result = ReceiptInspection.inspect(target.site(), target.id());
@@ -96,8 +109,10 @@ public enum CommandForm {
   /// Runs after the picker read. The requested ID must still denote an eligible artifact in this
   /// site, and a surface that showed a version must still be looking at the same saved bytes.
   Selection readTarget(@Nullable CommandTarget target, CommandDefaults available) {
+    if (available.scope().world() != null && this != PLAN)
+      return new Selection(available, WORLD_UNAVAILABLE);
     if (target == null) return new Selection(available, null);
-    if (!target.site().equals(available.site())) {
+    if (!target.scope().sameScope(available.scope())) {
       var reason =
           readsPlanTarget()
               ? "This plan belongs to another site."
@@ -111,11 +126,20 @@ public enum CommandForm {
     return readsPlanTarget() ? readPlan(target, available) : readReceipt(target, available);
   }
 
+  private static PlanInspection.Result inspectPlan(CommandTarget target) {
+    var world = target.scope().world();
+    return world == null
+        ? PlanInspection.inspect(target.site(), target.id())
+        : PlanInspection.inspect(world, target.id());
+  }
+
   private Selection readPlan(CommandTarget target, CommandDefaults available) {
-    var plan = PlanInspection.inspect(target.site(), target.id());
+    var plan = inspectPlan(target);
     if (plan.status() == PlanInspection.Status.ABSENT)
       return new Selection(available, PLAN_MISSING);
     if (plan.manifest() == null) return new Selection(available, PlanEvidence.readReason(plan));
+    if (plan.manifest().historical())
+      return new Selection(available, "Create a new plan before changing the stage limit.");
     if (target.changed(plan.version()))
       return new Selection(
           available, "This plan changed. Read it again before opening the command.");

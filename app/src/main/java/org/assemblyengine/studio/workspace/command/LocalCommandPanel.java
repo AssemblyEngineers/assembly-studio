@@ -48,6 +48,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.jspecify.annotations.Nullable;
 
@@ -538,6 +539,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
       List<Invocation> frozen, @Nullable Supplier<@Nullable String> check) {
     if (frozen.size() != 1) throw new IllegalArgumentException("Expected one command.");
     var invocation = frozen.getFirst();
+    if (choices != null && choices.scope().world() != null && operation.equals("planGeneration"))
+      return owner.submitPlan(choices.scope(), invocation, runs, deadlineMillis, check);
     return check == null
         ? owner.submit(operation, invocation, runs.get(), deadlineMillis)
         : owner.submitChecked(operation, invocation, runs, deadlineMillis, check);
@@ -638,6 +641,10 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     field.setName(name);
     registerInput(field);
     return field;
+  }
+
+  protected final SiteScope scope() {
+    return choices == null ? SiteScope.legacy(site) : choices.scope();
   }
 
   protected final Path site() {

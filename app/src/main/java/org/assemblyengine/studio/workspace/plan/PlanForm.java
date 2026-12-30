@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandForm;
@@ -29,6 +30,7 @@ public final class PlanForm {
   private final Component parent;
   private final ActionContext actions;
   private final Consumer<LocalCommandRuns.Entry> results;
+  private @Nullable Supplier<@Nullable String> settlement;
   private @Nullable BiConsumer<CommandForm, CommandDefaults> openerForTest;
   private @Nullable Function<Path, PlanGenerationPanel> panelForTest;
 
@@ -50,6 +52,10 @@ public final class PlanForm {
     this.parent = parent;
     this.actions = actions;
     this.results = results;
+  }
+
+  public void settlement(Supplier<@Nullable String> reason) {
+    settlement = reason;
   }
 
   /// Brings an open plan form forward, and says whether there was one.
@@ -102,9 +108,12 @@ public final class PlanForm {
       Consumer<PlanGenerationPanel> staging,
       Submitted submitted) {
     var panel =
-        panelForTest == null ? new PlanGenerationPanel(root, () -> {}) : panelForTest.apply(root);
+        panelForTest == null
+            ? new PlanGenerationPanel(defaults.scope(), () -> {})
+            : panelForTest.apply(root);
     LocalCommandPanel.withOwner(panel, runs);
     LocalCommandPanel.withEngine(panel, engines);
+    if (settlement != null) panel.settlement(settlement);
     staging.accept(panel);
     LocalCommandPanel.withDefaults(panel, defaults);
     panel.attachActions(actions);

@@ -42,14 +42,10 @@ public final class CommandFlowFacts {
       SiteState.@Nullable Planned confirmed)
       throws IOException {
     var stored = StoredInputs.list(scope);
-    // A legacy fingerprint omits world.lock and the assembly header. Until the plan workflow
-    // has a world fingerprint, leave freshness unknown instead of confirming a partial match.
     var designMatches =
         scope.world() == null
             ? PlanDesignMatches.read(scope.root(), designs, artifacts.plans(), confirmed)
-            : new PlanDesignMatches(
-                artifacts.plans().isEmpty() ? null : artifacts.plans().getFirst(),
-                java.util.Map.of());
+            : PlanDesignMatches.readWorld(scope, artifacts.plans(), confirmed);
     var plan = designMatches.preferred();
     var snapshots =
         stored.snapshots().stream()
@@ -68,8 +64,10 @@ public final class CommandFlowFacts {
             applied,
             madeFrom,
             designMatches.matches());
-    if (plan == null || !applied || facts.design(plan.id()) != PlanDesignMatch.CONFIRMED)
-      return facts;
+    if (scope.world() != null
+        || plan == null
+        || !applied
+        || facts.design(plan.id()) != PlanDesignMatch.CONFIRMED) return facts;
     return facts.withBuiltSnapshot(built(scope.root(), plan.id(), madeFrom.snapshot(), snapshots));
   }
 

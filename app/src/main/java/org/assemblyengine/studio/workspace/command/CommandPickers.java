@@ -130,6 +130,8 @@ public final class CommandPickers {
     var id = field.getText();
     if (field.getClientProperty(INSPECTED_TARGET) instanceof CommandTarget target
         && target.id().equals(id)) return target;
+    if (field.getClientProperty(IDENTITY_DEFAULTS) instanceof CommandDefaults defaults
+        && defaults.site().equals(site)) return new CommandTarget(defaults.scope(), id, null);
     return new CommandTarget(site, id, null);
   }
 

@@ -36,12 +36,39 @@ public record CommandDefaults(
     ServerChoices serverChoices,
     Regions regions,
     LocalFiles files,
-    Map<String, String> labels) {
+    Map<String, String> labels,
+    SiteScope scope) {
+  public CommandDefaults(
+      Path site,
+      Choices snapshots,
+      Choices registries,
+      Choices plans,
+      PlanDetails planDetails,
+      ReceiptChoices receipts,
+      ServerChoices serverChoices,
+      Regions regions,
+      LocalFiles files,
+      Map<String, String> labels) {
+    this(
+        site,
+        snapshots,
+        registries,
+        plans,
+        planDetails,
+        receipts,
+        serverChoices,
+        regions,
+        files,
+        labels,
+        SiteScope.legacy(site));
+  }
+
   public static final String APPLY_RECORDED = "Apply recorded";
   public static final String NO_COMPLETED_APPLY = "No completed Apply recorded";
   private static final Pattern PREFIXED_DIGEST = Pattern.compile("sha256:([0-9a-f]{1,64})");
 
   public CommandDefaults {
+    if (!site.equals(scope.root())) throw new IllegalArgumentException("Site scope mismatch");
     labels = Map.copyOf(labels);
   }
 
@@ -115,7 +142,8 @@ public record CommandDefaults(
         serverChoices,
         regions,
         files,
-        labels);
+        labels,
+        scope);
   }
 
   /// Call off the event thread, with the session's accepted context and current selections.
@@ -228,7 +256,8 @@ public record CommandDefaults(
         ServerChoices.initial(site, preferences, state),
         new Regions(region, state.regions()),
         LocalFiles.read(scope, preferences, readArchive),
-        labels(catalog.entries(), stored, receipts));
+        labels(catalog.entries(), stored, receipts),
+        scope);
   }
 
   private record Catalog(List<String> plans, List<String> receipts, Path entries) {}
@@ -346,7 +375,8 @@ public record CommandDefaults(
         serverChoices,
         regions,
         files,
-        labels);
+        labels,
+        scope);
   }
 
   private static Map<String, String> labels(

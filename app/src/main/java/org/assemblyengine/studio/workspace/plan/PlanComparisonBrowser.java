@@ -43,6 +43,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.ArtifactDate;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.PlanPickerLabel;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Compares two explicitly selected local plan manifests.
@@ -108,14 +109,23 @@ public final class PlanComparisonBrowser extends DialogScaffold {
   private @Nullable JComboBox<String> recoveryPicker;
 
   static PlanComparisonBrowser local(Path site, Supplier<List<SiteArtifacts.Plan>> catalog) {
+    return local(SiteScope.legacy(site), catalog);
+  }
+
+  static PlanComparisonBrowser local(SiteScope scope, Supplier<List<SiteArtifacts.Plan>> catalog) {
+    var world = scope.world();
     return new PlanComparisonBrowser(
         new Backend() {
           public PlanInspection.Discovery discover() {
-            return PlanInspection.discover(site);
+            return world == null
+                ? PlanInspection.discover(scope.root())
+                : PlanInspection.discover(world);
           }
 
           public PlanInspection.Result inspect(String id) {
-            return PlanInspection.inspect(site, id);
+            return world == null
+                ? PlanInspection.inspect(scope.root(), id)
+                : PlanInspection.inspect(world, id);
           }
 
           @Override
@@ -126,7 +136,7 @@ public final class PlanComparisonBrowser extends DialogScaffold {
           @Override
           public String cells(
               String from, String to, PlanInspection.Result first, PlanInspection.Result second) {
-            return PlanCellComparison.describe(site, from, to, first, second);
+            return PlanCellComparison.describe(scope, from, to, first, second);
           }
         });
   }

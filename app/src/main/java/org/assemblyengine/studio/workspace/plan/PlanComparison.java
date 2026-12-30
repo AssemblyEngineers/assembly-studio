@@ -8,6 +8,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// The window comparing two saved plans, of which a site has at most one open.
@@ -69,7 +70,7 @@ public final class PlanComparison {
     comparison =
         site.isDemo()
             ? new PlanComparisonBrowser(null)
-            : PlanComparisonBrowser.local(site.root(), () -> saved.artifacts().plans());
+            : PlanComparisonBrowser.local(new SiteScope(site), () -> saved.artifacts().plans());
     comparison.seed(null, plan);
     comparison.attachActions(actions);
     comparison.route(open, reason);

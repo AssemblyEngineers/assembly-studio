@@ -5,7 +5,6 @@ import java.io.UncheckedIOException;
 import java.util.Objects;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.PlanInspection;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
@@ -49,7 +48,8 @@ record PlanOptions(
     for (var alternative : Objects.requireNonNull(freshness.confirmed()).alternatives()) {
       if (!stage.equals(PlanConfirmations.stageArgument(alternative.stageLimit()))) continue;
       var candidate =
-          new CommandTarget(target.site(), alternative.planId(), alternative.manifestFingerprint());
+          new CommandTarget(
+              target.scope(), alternative.planId(), alternative.manifestFingerprint());
       var evidence = freshness.exactConfirmation(candidate);
       if (evidence != null) return new Match(candidate, evidence, stage);
     }
@@ -78,16 +78,21 @@ record PlanOptions(
     SiteArtifactReads.@Nullable PlanDisplay inspect(CommandTarget origin) {
       var site = target.site();
       try {
-        if (!site.equals(origin.site()) || !site.equals(site.toRealPath())) return null;
+        if (!target.scope().sameScope(origin.scope()) || !site.equals(site.toRealPath()))
+          return null;
         if (!origin.equals(target) && CommandForm.PLAN.recheck(origin) != null) return null;
-        var manifest = PlanDesignInputs.read(site, target.id());
+        var world = target.scope().world();
+        var manifest =
+            world == null
+                ? PlanDesignInputs.read(site, target.id())
+                : PlanDesignInputs.read(world, target.id());
         var fingerprint = confirmation.designFingerprint();
         if (fingerprint == null
             || target.changed(manifest.manifestFingerprint())
-            || !PlanDesignMatches.matchesBytes(
-                site, DemoSite.scanFiles(site), manifest, fingerprint)) return null;
-        var display = SiteArtifactReads.PlanDisplay.read(site, target.id());
+            || !PlanDesignMatches.matchesBytes(target.scope(), manifest, fingerprint)) return null;
+        var display = SiteArtifactReads.PlanDisplay.read(target.scope(), target.id());
         return display.plan().manifest() != null
+                && !display.plan().manifest().historical()
                 && !target.changed(display.plan().version())
                 && stage.equals(stageOf(display.plan().manifest()))
             ? display

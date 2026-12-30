@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
@@ -149,6 +150,11 @@ public final class PlanEvents {
 
   /** Validates complete LF-terminated stdout, exit status, and the requested digest prefixes. */
   public static Result parse(String stdout, int exitCode, String snapshot, String registry) {
+    return parse(stdout, exitCode, snapshot, registry, null);
+  }
+
+  public static Result parse(
+      String stdout, int exitCode, String snapshot, String registry, @Nullable WorldFormat world) {
     try {
       String expectedSnapshot = digest(snapshot, true);
       String expectedRegistry = digest(registry, true);
@@ -169,16 +175,17 @@ public final class PlanEvents {
           if (exitCode != 0) throw bad("finished exit mismatch");
           String id = string(terminal, "plan_id");
           String path = string(terminal, "path");
-          if (!id.matches("p-[0-9a-f]{16}") || !path.equals(".ae/plans/" + id))
+          if (!id.matches("p-[0-9a-f]{16}")
+              || !path.equals((world == null ? ".ae/plans/" : ".ae-world/plans/") + id))
             throw bad("invalid plan identity or path");
-          yield new Finished(id, path, findings(terminal, false));
+          yield new Finished(id, path, findings(terminal, false, world));
         }
         case "refused" -> {
           keys(terminal, Set.of("event", "findings"), Set.of("reason"));
           if (exitCode != 1) throw bad("refused exit mismatch");
           boolean needsSolve =
               terminal.containsKey("reason") && "needs_solve".equals(string(terminal, "reason"));
-          yield new Refused(findings(terminal, needsSolve), needsSolve);
+          yield new Refused(findings(terminal, needsSolve, world), needsSolve);
         }
         case "failed" -> {
           keys(terminal, Set.of("event", "fault"), Set.of());
@@ -212,7 +219,7 @@ public final class PlanEvents {
   }
 
   private static List<EngineFinding> findings(
-      Map<String, @Nullable Object> event, boolean needsSolve) {
+      Map<String, @Nullable Object> event, boolean needsSolve, @Nullable WorldFormat world) {
     if (!(event.get("findings") instanceof List<?> values)) throw bad("invalid findings");
     var findings = new ArrayList<EngineFinding>();
     for (Object value : values) {
@@ -220,7 +227,13 @@ public final class PlanEvents {
       if (needsSolve
           && finding.containsKey("standing")
           && !"pending".equals(finding.remove("standing"))) throw bad("invalid solve standing");
-      findings.add(EngineFinding.parse(finding));
+      var parsed = EngineFinding.parse(finding);
+      if (world != null
+          && parsed.name() != null
+          && (parsed.alreadyInPlace() || needsSolve && parsed.code().equals("AE3005"))
+          && !parsed.name().matches(world.assembly() + "\\.[a-z][a-z0-9_]*"))
+        throw bad("invalid element identity");
+      findings.add(parsed);
     }
     return findings;
   }

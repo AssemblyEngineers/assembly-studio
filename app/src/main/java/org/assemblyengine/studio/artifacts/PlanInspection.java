@@ -387,6 +387,19 @@ public final class PlanInspection {
     }
   }
 
+  /// Position comparison needs the dimension from the same manifest as the inspected cells.
+  public static @Nullable String dimension(WorldFormat world, String id, @Nullable String version) {
+    try {
+      var metadata = WorldPlan.metadata(world, id);
+      return metadata.fingerprint().equals(version)
+              && metadata.fields().get("dimension") instanceof String name
+          ? name
+          : null;
+    } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+      return null;
+    }
+  }
+
   public static @Nullable Boolean releases(WorldFormat world, String planId) {
     try {
       return WorldPlan.metadata(world, planId).fields().containsKey("releases");

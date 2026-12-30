@@ -41,6 +41,16 @@ public final class SiteArtifactReads implements AutoCloseable {
 
   public record PlanDisplay(
       PlanInspection.Result plan, Instant modified, InspectionRecordInspection.Result record) {
+    public static PlanDisplay read(SiteScope scope, String id) {
+      var world = scope.world();
+      return world == null
+          ? read(scope.root(), id)
+          : new PlanDisplay(
+              PlanInspection.inspect(world, id),
+              SiteArtifacts.planModified(world, id),
+              InspectionRecordInspection.inspect(world, id));
+    }
+
     public static PlanDisplay read(Path site, String id) {
       var modified = SiteArtifacts.planModified(site, id);
       var plan = PlanInspection.inspect(site, id);
@@ -163,7 +173,7 @@ public final class SiteArtifactReads implements AutoCloseable {
         artifacts,
         dates,
         facts,
-        new PlanInputScope(designs.files(), artifacts.plans()),
+        new PlanInputScope(world, designs.files(), artifacts.plans()),
         designs,
         SiteComponents.read(scope),
         SnapshotExtent.readSiteBounds(scope),
@@ -173,18 +183,7 @@ public final class SiteArtifactReads implements AutoCloseable {
 
   public void plan(String id, Consumer<PlanDisplay> publish, Consumer<Throwable> failed) {
     readingPlan = true;
-    details.start(
-        () -> {
-          var world = scope.world();
-          return world == null
-              ? PlanDisplay.read(site.root(), id)
-              : new PlanDisplay(
-                  PlanInspection.inspect(world, id),
-                  SiteArtifacts.planModified(world, id),
-                  InspectionRecordInspection.inspect(world, id));
-        },
-        publish,
-        failed);
+    details.start(() -> PlanDisplay.read(scope, id), publish, failed);
   }
 
   public void receipt(String id, Consumer<ReceiptDisplay> publish, Consumer<Throwable> failed) {

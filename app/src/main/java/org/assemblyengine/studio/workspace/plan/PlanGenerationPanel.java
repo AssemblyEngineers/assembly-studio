@@ -27,6 +27,7 @@ import org.assemblyengine.studio.workspace.command.LatestRead;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 public final class PlanGenerationPanel extends LocalCommandPanel {
@@ -51,7 +52,9 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
     static Settings from(Invocation plan) {
       var arguments = plan.arguments();
       return new Settings(
-          arguments.get(3), arguments.get(5), arguments.size() == 8 ? arguments.get(7) : "");
+          arguments.get(3),
+          arguments.get(5),
+          arguments.contains("--stage") ? arguments.getLast() : "");
     }
 
     public boolean matches(CommandDefaults available) {
@@ -69,6 +72,7 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
   private @Nullable Supplier<@Nullable String> stagingRefusal;
   private @Nullable BiConsumer<SiteState.Planned, SiteArtifactReads.PlanDisplay> openPlan;
   private @Nullable BooleanSupplier repeatAdmission;
+  private @Nullable Supplier<@Nullable String> settlement;
 
   // The superclass constructor calls addFields, which sets these.
   @SuppressWarnings("NullAway.Init")
@@ -93,10 +97,14 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
   }
 
   PlanGenerationPanel(Path site, Runnable closeDialog) {
+    this(SiteScope.legacy(site), closeDialog);
+  }
+
+  PlanGenerationPanel(SiteScope scope, Runnable closeDialog) {
     this(
-        site,
+        scope.root(),
         () -> {
-          var plan = new PlanGeneration();
+          var plan = new PlanGeneration(scope.inspection());
           return new Run() {
             public CommandReport run(Invocation invocation) {
               return plan.run(invocation);
@@ -149,12 +157,15 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
   protected String effect(List<Invocation> frozen) {
     var text =
         "Studio will create a plan of the saved design in "
-            + siteName()
+            + (scope().world() == null ? siteName() : scope().label())
             + ", using world snapshot "
             + shortSelector(snapshot.getText())
             + " and block list "
             + shortSelector(registry.getText())
-            + ". The plan is saved in this site. No server is contacted and the world is not"
+            + (scope().world() == null
+                ? ". The plan is saved in this site."
+                : ". The plan is saved under .ae-world/plans.")
+            + " No server is contacted and the world is not"
             + " changed.";
     return stage.getText().isBlank()
         ? text
@@ -231,6 +242,10 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
   }
 
   /// Calls `listener` with the inputs of each plan this form starts and its run.
+  void settlement(Supplier<@Nullable String> reason) {
+    settlement = reason;
+  }
+
   void onSubmitted(BiConsumer<Settings, LocalCommandRuns.Entry> listener) {
     submitted = listener;
   }
@@ -337,7 +352,8 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
       done.accept(null, null);
       return;
     }
-    var refusal = stagingRefusal == null ? null : stagingRefusal.get();
+    var refusal = settlement == null ? null : settlement.get();
+    if (refusal == null && stagingRefusal != null) refusal = stagingRefusal.get();
     if (refusal == null) super.prepareSubmission(frozen, done);
     else done.accept(null, new PreparationProblem(refusal, null));
   }
@@ -352,7 +368,12 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
   protected Invocation invocation() {
     var choices = settings();
     return PlanGeneration.invocation(
-        executablePath(), site(), choices.snapshot(), choices.registry(), choices.stage());
+        executablePath(),
+        site(),
+        choices.snapshot(),
+        choices.registry(),
+        choices.stage(),
+        scope().world());
   }
 
   @Override

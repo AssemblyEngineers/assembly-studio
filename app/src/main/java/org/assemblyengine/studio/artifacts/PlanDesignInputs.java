@@ -95,7 +95,11 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
     return readManifest(file, planId, PlanDesignInputs::fromManifest);
   }
 
-  public record Observation(PlanDesignInputs inputs, boolean coversElements) {}
+  public record Observation(PlanDesignInputs inputs, boolean coversElements, boolean historical) {
+    public Observation(PlanDesignInputs inputs, boolean coversElements) {
+      this(inputs, coversElements, false);
+    }
+  }
 
   /// Checks coverage against the validated manifest in the same read that identifies its inputs.
   public static Observation observe(Path site, String planId, Set<String> names)
@@ -118,7 +122,8 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
         !names.isEmpty()
             && names.size() == elements.size()
             && elements.stream().allMatch(name -> names.contains(prefix + name));
-    return new Observation(inputs(metadata.fingerprint(), metadata.fields()), covers);
+    return new Observation(
+        inputs(metadata.fingerprint(), metadata.fields()), covers, metadata.plan().historical());
   }
 
   private static SitePath.@Nullable Observation manifestFile(Path site, String planId)

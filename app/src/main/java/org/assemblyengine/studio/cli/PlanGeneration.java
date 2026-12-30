@@ -1,10 +1,15 @@
 package org.assemblyengine.studio.cli;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.jspecify.annotations.Nullable;
 
 /** Runs the requested local plan command through the bounded process adapter. */
@@ -13,13 +18,38 @@ public final class PlanGeneration {
       "Local plan files or protections may have been partially changed. Inspect them before retrying.";
   private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
 
+  private final WorldInspection.@Nullable World inspection;
+
+  public PlanGeneration() {
+    this(null);
+  }
+
+  public PlanGeneration(WorldInspection.@Nullable World inspection) {
+    this.inspection = inspection;
+  }
+
   public static Invocation invocation(
       Path executable, Path site, String snapshot, String registry, String stage) {
+    return invocation(executable, site, snapshot, registry, stage, null);
+  }
+
+  public static Invocation invocation(
+      Path executable,
+      Path site,
+      String snapshot,
+      String registry,
+      String stage,
+      @Nullable WorldFormat world) {
     validateDigest(snapshot);
     validateDigest(registry);
     validateStage(stage);
     var args =
         new ArrayList<>(List.of("--json", "plan", "--snapshot", snapshot, "--registry", registry));
+    if (world != null) {
+      if (!world.root().equals(site)) throw new IllegalArgumentException("World root mismatch");
+      args.add("--assembly");
+      args.add(world.assembly());
+    }
     if (!stage.isBlank()) {
       args.add("--stage");
       args.add(stage);
@@ -36,27 +66,44 @@ public final class PlanGeneration {
       return invalid("run must not execute on the event dispatch thread.");
     if (invocation == null) return invalid("Choose a command before running.");
     List<String> args = invocation.arguments();
-    if ((args.size() != 6 && args.size() != 8)
-        || !args.get(0).equals("--json")
-        || !args.get(1).equals("plan")
-        || !args.get(2).equals("--snapshot")
-        || !args.get(4).equals("--registry")
-        || (args.size() == 8 && !args.get(6).equals("--stage")))
+    var world = inspection == null ? null : inspection.format();
+    int stage = world == null ? 6 : 8;
+    if (!matches(invocation, world, stage))
       return invalid("arguments must match the fixed plan command.");
     try {
       validateDigest(args.get(3));
       validateDigest(args.get(5));
-      if (args.size() == 8) {
-        validateStage(args.get(7));
-        if (args.get(7).isBlank()) throw new IllegalArgumentException("stage is blank");
+      if (args.size() == stage + 2) {
+        validateStage(args.get(stage + 1));
+        if (args.get(stage + 1).isBlank()) throw new IllegalArgumentException("stage is blank");
       }
     } catch (IllegalArgumentException e) {
       return invalid(e.getMessage());
     }
     String invalid = CommandSupport.validatePaths(invocation);
     if (invalid != null) return invalid(invalid);
+    try {
+      if (inspection == null) NewerWorld.requireOlderForm(invocation.directory());
+      else inspection.checkCurrent();
+    } catch (IOException | SecurityException failure) {
+      return invalid(CommandSupport.message(failure));
+    }
     var result = runner.run(invocation);
-    return report(result, args.get(3), args.get(5), invocation.directory());
+    return report(result, args.get(3), args.get(5), invocation.directory(), world);
+  }
+
+  private static boolean matches(Invocation invocation, @Nullable WorldFormat world, int stage) {
+    var args = invocation.arguments();
+    if (args.size() != stage && args.size() != stage + 2) return false;
+    if (!args.get(0).equals("--json")
+        || !args.get(1).equals("plan")
+        || !args.get(2).equals("--snapshot")
+        || !args.get(4).equals("--registry")) return false;
+    if (world != null
+        && (!world.root().equals(invocation.directory())
+            || !args.get(6).equals("--assembly")
+            || !args.get(7).equals(world.assembly()))) return false;
+    return args.size() == stage || args.get(stage).equals("--stage");
   }
 
   static CommandReport report(ProcessRunner.Result result, String snapshot, String registry) {
@@ -70,9 +117,18 @@ public final class PlanGeneration {
       String snapshot,
       String registry,
       java.nio.file.@Nullable Path site) {
+    return report(result, snapshot, registry, site, null);
+  }
+
+  private static CommandReport report(
+      ProcessRunner.Result result,
+      String snapshot,
+      String registry,
+      @Nullable Path site,
+      @Nullable WorldFormat world) {
     var report =
         CommandSupport.report(
-            result, (stdout, exit) -> fromEvents(stdout, exit, snapshot, registry, site));
+            result, (stdout, exit) -> fromEvents(stdout, exit, snapshot, registry, site, world));
     return !result.lifecycle().releaseBlocked()
             && (result instanceof ProcessRunner.Completed
                 || result instanceof ProcessRunner.Nonzero)
@@ -85,14 +141,17 @@ public final class PlanGeneration {
       int exit,
       String snapshot,
       String registry,
-      java.nio.file.@Nullable Path site) {
-    var parsed = PlanEvents.parse(stdout, exit, snapshot, registry);
+      @Nullable Path site,
+      @Nullable WorldFormat world) {
+    var parsed = PlanEvents.parse(stdout, exit, snapshot, registry, world);
     // Whether an element already in the world is a result or a warning to read depends on whether
     // the plan releases an element, which only its manifest says.
     if (parsed instanceof PlanEvents.Finished finished && site != null)
       parsed =
           finished.released(
-              org.assemblyengine.studio.artifacts.PlanInspection.releases(site, finished.planId()));
+              world == null
+                  ? PlanInspection.releases(site, finished.planId())
+                  : PlanInspection.releases(world, finished.planId()));
     String summary;
     if (parsed instanceof PlanEvents.Finished finished) {
       var text =

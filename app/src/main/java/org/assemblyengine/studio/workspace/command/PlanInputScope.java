@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.jspecify.annotations.Nullable;
@@ -19,16 +20,30 @@ import org.jspecify.annotations.Nullable;
 public final class PlanInputScope {
   public static final PlanInputScope EMPTY = new PlanInputScope(List.of(), List.of());
 
+  private final @Nullable String assembly;
   private final NavigableSet<String> sources = new TreeSet<>();
   private final Set<String> plans = new HashSet<>();
   private final NavigableMap<String, Set<String>> byDependency = new TreeMap<>();
 
   PlanInputScope(List<Path> designs, List<SiteArtifacts.Plan> saved) {
-    sources.add("ae.lock");
+    this(null, designs, saved);
+  }
+
+  PlanInputScope(@Nullable WorldFormat world, List<Path> designs, List<SiteArtifacts.Plan> saved) {
+    assembly = world == null ? null : world.assembly();
+    if (assembly == null) sources.add("ae.lock");
+    else {
+      sources.add("world.ae");
+      sources.add(assembly + "/assembly.ae");
+      sources.add("world.lock");
+      sources.add(".ae-world/format.json");
+      sources.add(".ae-world/bindings/" + assembly + ".json");
+      sources.add(assembly + "/data/solved");
+    }
     for (var design : designs) sources.add(SitePath.slashed(design));
     for (var plan : saved) {
       var inputs = plan.designInputs();
-      if (inputs == null) continue;
+      if (inputs == null || plan.historical()) continue;
       plans.add(plan.id());
       for (var data : inputs.dataFiles())
         byDependency.computeIfAbsent(data, ignored -> new HashSet<>()).add(plan.id());
@@ -45,14 +60,21 @@ public final class PlanInputScope {
       if (!path.startsWith(root)) continue;
       var relative = root.relativize(path);
       var name = SitePath.slashed(relative);
-      if (name.isEmpty() || DemoSite.isDesignFilePath(relative) || touchesSource(name))
-        return Set.copyOf(plans);
+      if (name.isEmpty() || isDesign(relative) || touchesSource(name)) return Set.copyOf(plans);
       collectDependencies(name, affected);
     }
     return affected;
   }
 
+  private boolean isDesign(Path relative) {
+    if (assembly == null) return DemoSite.isDesignFilePath(relative);
+    return relative.startsWith(assembly)
+        && relative.getNameCount() > 1
+        && DemoSite.isDesignFilePath(relative.subpath(1, relative.getNameCount()));
+  }
+
   private boolean touchesSource(String name) {
+    if (assembly != null && name.startsWith(assembly + "/data/solved/")) return true;
     if (sources.contains(name)) return true;
     var prefix = name + "/";
     var first = sources.ceiling(prefix);

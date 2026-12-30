@@ -31,6 +31,13 @@ public record SiteScope(Path root, WorldInspection.@Nullable World inspection) {
     return inspection == null ? null : inspection.format();
   }
 
+  public boolean sameScope(SiteScope other) {
+    return root.equals(other.root)
+        && (inspection == null
+            ? other.inspection == null
+            : other.inspection != null && inspection.sameScope(other.inspection));
+  }
+
   public String label() {
     if (inspection == null) return root.getFileName().toString();
     return inspection.format().world() + " · " + inspection.assembly().name();

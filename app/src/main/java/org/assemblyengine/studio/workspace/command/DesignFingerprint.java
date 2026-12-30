@@ -14,6 +14,7 @@ import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -21,9 +22,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
+import org.assemblyengine.studio.artifacts.WorldPlanInputs;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Content identity of the local files used by a plan. The design listing supplies the source
@@ -42,32 +45,45 @@ final class DesignFingerprint {
   }
 
   record Prepared(
+      SiteScope scope,
       Source source,
       Instant beforeCommand,
       Map<String, FileDigest> knownData,
       @Nullable ChangeTime changeTime) {
     @Nullable String settle(Path site, PlanDesignInputs manifest) throws IOException {
-      var inputs = new Inputs(site, changeTime);
-      var after = inputs.source(designFiles(site), beforeCommand);
+      if (!scope.root().equals(site)) return null;
+      var inputs = new Inputs(scope, changeTime);
+      var after = inputs.source(designFiles(scope), beforeCommand);
       if (!source.equals(after)) return null;
       return inputs.fingerprint(after, manifest, this);
     }
   }
 
   static Prepared prepare(Path site, SiteState.@Nullable Planned previous) throws IOException {
-    return prepare(site, previous, changeTime(site));
+    return prepare(SiteScope.legacy(site), previous);
+  }
+
+  static Prepared prepare(SiteScope scope, SiteState.@Nullable Planned previous)
+      throws IOException {
+    return prepare(scope, previous, changeTime(scope.root()));
   }
 
   static Prepared prepare(
       Path site, SiteState.@Nullable Planned previous, @Nullable ChangeTime changeTime)
       throws IOException {
+    return prepare(SiteScope.legacy(site), previous, changeTime);
+  }
+
+  private static Prepared prepare(
+      SiteScope scope, SiteState.@Nullable Planned previous, @Nullable ChangeTime changeTime)
+      throws IOException {
     var before = Instant.now();
-    var inputs = new Inputs(site, changeTime);
-    var source = inputs.source(designFiles(site));
+    var inputs = new Inputs(scope, changeTime);
+    var source = inputs.source(designFiles(scope));
     boolean needsPrevious =
         changeTime == null || previous != null && previous.designFingerprint() == null;
     var known = needsPrevious ? inputs.previouslyNamed(previous) : Map.<String, FileDigest>of();
-    return new Prepared(source, before, known, changeTime);
+    return new Prepared(scope, source, before, known, changeTime);
   }
 
   static Source source(Path site, List<Path> designs) throws IOException {
@@ -89,9 +105,24 @@ final class DesignFingerprint {
     return Objects.requireNonNull(fingerprint);
   }
 
+  static String read(SiteScope scope, PlanDesignInputs manifest) throws IOException {
+    var inputs = new Inputs(scope, changeTime(scope.root()));
+    var source = inputs.source(designFiles(scope));
+    return Objects.requireNonNull(inputs.fingerprint(source, manifest, null));
+  }
+
   private static List<Path> designFiles(Path site) throws IOException {
+    return designFiles(SiteScope.legacy(site));
+  }
+
+  private static List<Path> designFiles(SiteScope scope) throws IOException {
     try {
-      return DemoSite.scanFiles(site);
+      var inspection = scope.inspection();
+      if (inspection == null) return DemoSite.scanFiles(scope.root());
+      var files = new ArrayList<>(DemoSite.scanFiles(inspection));
+      files.add(Path.of("world.ae"));
+      files.add(Path.of(inspection.assembly().name(), "assembly.ae"));
+      return files;
     } catch (UncheckedIOException failure) {
       throw failure.getCause();
     }
@@ -150,12 +181,18 @@ final class DesignFingerprint {
   }
 
   private static final class Inputs {
+    private final SiteScope scope;
     private final Path site;
     private final @Nullable ChangeTime changeTime;
     private final byte[] buffer = new byte[8192];
 
     Inputs(Path site, @Nullable ChangeTime changeTime) {
-      this.site = site;
+      this(SiteScope.legacy(site), changeTime);
+    }
+
+    Inputs(SiteScope scope, @Nullable ChangeTime changeTime) {
+      this.scope = scope;
+      this.site = scope.root();
       this.changeTime = changeTime;
     }
 
@@ -165,9 +202,12 @@ final class DesignFingerprint {
 
     Source source(List<Path> designs, @Nullable Instant beforeCommand) throws IOException {
       String fingerprint = designs(designs, beforeCommand);
-      var lock = observe(site, LOCK);
+      var world = scope.world();
+      var path = world == null ? LOCK : Path.of("world.lock");
+      var lock = observe(site, path);
+      if (world != null && lock != null) WorldPlanInputs.requireLocalLock(lock);
       return new Source(
-          fingerprint, lock == null ? null : hex(sourceDigest(LOCK, lock, beforeCommand)));
+          fingerprint, lock == null ? null : hex(sourceDigest(path, lock, beforeCommand)));
     }
 
     String designs(List<Path> designs) throws IOException {
@@ -199,15 +239,38 @@ final class DesignFingerprint {
     @Nullable String fingerprint(
         Source source, PlanDesignInputs manifest, @Nullable Prepared prepared) throws IOException {
       var aggregate = sha256();
+      // These bytes establish continuity with the run, not the Engine's canonical model hash.
+      var world = scope.world();
+      if (world != null) {
+        include(aggregate, "world format 2", world.world().getBytes(StandardCharsets.UTF_8));
+        include(aggregate, "assembly", world.assembly().getBytes(StandardCharsets.UTF_8));
+      }
       // Separate this format from the legacy digest and distinguish an absent lock from any file.
       include(aggregate, "design files", HexFormat.of().parseHex(source.designs()));
       if (source.lock() != null)
-        include(aggregate, "ae.lock", HexFormat.of().parseHex(source.lock()));
+        include(
+            aggregate,
+            world == null ? "ae.lock" : "world.lock",
+            HexFormat.of().parseHex(source.lock()));
+      var dataHashes = new HashMap<String, String>();
       for (var path : manifest.dataFiles()) {
+        if (world != null && !path.startsWith(world.assembly() + "/data/"))
+          throw new IOException("Cannot establish the library inputs for this plan.");
         var relative = dataPath(site, path);
         var data = digest(relative, required(site, relative));
         if (prepared != null && !settled(path, data, prepared)) return null;
         include(aggregate, path, data.bytes());
+        if (world != null) dataHashes.put(path, "sha256:" + hex(data.bytes()));
+      }
+      if (world != null) {
+        var path = Path.of(".ae-world", "bindings", world.assembly() + ".json");
+        var table = observe(site, path);
+        if (prepared != null
+            && table != null
+            && !settled(SitePath.slashed(path), digest(path, table), prepared)) return null;
+        var projection = WorldPlanInputs.bindings(world, table, dataHashes);
+        if (projection != null) include(aggregate, SitePath.slashed(path), projection);
+        scope.checkCurrent();
       }
       return hex(aggregate.digest());
     }
@@ -221,10 +284,21 @@ final class DesignFingerprint {
 
     Map<String, FileDigest> previouslyNamed(SiteState.@Nullable Planned previous) {
       var known = new HashMap<String, FileDigest>();
-      String id = previous == null ? PlanDesignInputs.newestPlan(site) : previous.planId();
+      var world = scope.world();
+      String id =
+          previous == null
+              ? (world == null
+                  ? PlanDesignInputs.newestPlan(site)
+                  : PlanDesignInputs.newestPlan(world))
+              : previous.planId();
       if (id == null) return Map.of();
       try {
-        for (var name : PlanDesignInputs.read(site, id).dataFiles()) remember(known, name);
+        var manifest =
+            world == null ? PlanDesignInputs.read(site, id) : PlanDesignInputs.read(world, id);
+        for (var name : manifest.dataFiles()) {
+          if (world == null || name.startsWith(world.assembly() + "/data/")) remember(known, name);
+        }
+        if (world != null) remember(known, ".ae-world/bindings/" + world.assembly() + ".json");
       } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
         // The next manifest may have removed the unreadable dependency.
       }

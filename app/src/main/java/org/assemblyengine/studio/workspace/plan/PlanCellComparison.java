@@ -24,6 +24,7 @@ import org.assemblyengine.studio.artifacts.PlanCells.Kind;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Describes two saved plans using bounded local reads. Call off the event thread.
@@ -46,6 +47,15 @@ final class PlanCellComparison {
 
   static String describe(
       Path site, String from, String to, PlanInspection.Result left, PlanInspection.Result right) {
+    return describe(SiteScope.legacy(site), from, to, left, right);
+  }
+
+  static String describe(
+      SiteScope scope,
+      String from,
+      String to,
+      PlanInspection.Result left,
+      PlanInspection.Result right) {
     var problem = pairProblem(from, to);
     if (problem != null) return problem;
     cancelled();
@@ -71,7 +81,7 @@ final class PlanCellComparison {
     text.append("Engine build: ")
         .append(match(before.engineBuild(), after.engineBuild()))
         .append('\n');
-    boolean align = compatible(site, from, to, before, after, text);
+    boolean align = compatible(scope, from, to, left, right, before, after, text);
 
     var kinds = new EnumMap<Kind, Counts>(Kind.class);
     var roles = new TreeMap<String, Counts>();
@@ -120,9 +130,11 @@ final class PlanCellComparison {
   }
 
   private static boolean compatible(
-      Path site,
+      SiteScope scope,
       String from,
       String to,
+      PlanInspection.Result left,
+      PlanInspection.Result right,
       PlanInspection.Provenance before,
       PlanInspection.Provenance after,
       StringBuilder text) {
@@ -134,9 +146,16 @@ final class PlanCellComparison {
       return false;
     }
 
-    var a = dimension(site, from, before);
+    var world = scope.world();
+    var a =
+        world == null
+            ? dimension(scope.root(), from, before)
+            : PlanInspection.dimension(world, from, left.version());
     cancelled();
-    var b = dimension(site, to, after);
+    var b =
+        world == null
+            ? dimension(scope.root(), to, after)
+            : PlanInspection.dimension(world, to, right.version());
     cancelled();
     if (a == null || b == null) {
       text.append("Studio couldn’t confirm the saved inputs for a position comparison.\n");

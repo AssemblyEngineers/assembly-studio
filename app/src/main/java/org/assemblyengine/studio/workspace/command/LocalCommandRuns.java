@@ -35,6 +35,7 @@ import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.cli.SiteListeners;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /** Session-only ownership of local command observations, independent of their dialogs. */
@@ -106,6 +107,7 @@ public final class LocalCommandRuns {
     public final String operation;
     public final Invocation invocation;
     public final List<Invocation> invocations;
+    private final SiteScope scope;
     private final long startedAt = System.nanoTime();
     private LocalCommandPanel.@Nullable Run command;
     private @Nullable BatchRun batch;
@@ -158,7 +160,7 @@ public final class LocalCommandRuns {
           || !(report.observation() instanceof CommandReport.Plan plan)
           || !(plan.result() instanceof PlanEvents.Finished finished)
           || !id.equals(finished.planId())
-          || !(".ae/plans/" + id).equals(finished.path())) return null;
+          || !planPath(id).equals(finished.path())) return null;
       return finished;
     }
 
@@ -167,6 +169,16 @@ public final class LocalCommandRuns {
         Invocation invocation,
         Supplier<? extends LocalCommandPanel.Run> single,
         @Nullable Supplier<@Nullable String> preflight) {
+      this(operation, invocation, single, preflight, SiteScope.legacy(invocation.directory()));
+    }
+
+    private Entry(
+        String operation,
+        Invocation invocation,
+        Supplier<? extends LocalCommandPanel.Run> single,
+        @Nullable Supplier<@Nullable String> preflight,
+        SiteScope scope) {
+      this.scope = scope;
       this.id = ++nextId;
       this.operation = operation;
       this.invocation = invocation;
@@ -188,6 +200,7 @@ public final class LocalCommandRuns {
       this.operation = operation;
       this.invocations = List.copyOf(invocations);
       this.invocation = this.invocations.get(0);
+      this.scope = SiteScope.legacy(invocation.directory());
       this.batch = batch;
       this.batchCommand = true;
       this.followThroughFetch = followThroughFetch;
@@ -684,6 +697,11 @@ public final class LocalCommandRuns {
     private void prepareLaunch(Path canonical) throws IOException {
       if (!canonical.equals(ownership.resolve(invocation.directory())))
         throw new IOException("Site location changed.");
+      if (operation.equals("planGeneration")) {
+        if (scope.world() != null && !canonical.equals(scope.root()))
+          throw new IOException("World location changed.");
+        scope.checkCurrent();
+      }
       if (preflight != null) {
         synchronized (this) {
           if (cancellation)
@@ -719,6 +737,10 @@ public final class LocalCommandRuns {
       return result;
     }
 
+    private String planPath(String id) {
+      return scope.store() + "/plans/" + id;
+    }
+
     private DesignFingerprint.@Nullable Prepared preparePlan(Path site) {
       try {
         var previous =
@@ -728,8 +750,9 @@ public final class LocalCommandRuns {
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);
-        return DesignFingerprint.prepare(site, previous);
-      } catch (IOException | SecurityException unreadable) {
+        return DesignFingerprint.prepare(
+            scope.world() == null ? SiteScope.legacy(site) : scope, previous);
+      } catch (IOException | SecurityException | IllegalArgumentException unreadable) {
         // Engine can still diagnose unreadable inputs, but Studio cannot confirm their identity.
         return null;
       }
@@ -769,13 +792,20 @@ public final class LocalCommandRuns {
           || !(value.observation() instanceof CommandReport.Plan plan)
           || !(plan.result() instanceof PlanEvents.Finished finished)) return null;
       var site = invocation.directory();
+      if (!planPath(finished.planId()).equals(finished.path())) return null;
+      var world = scope.world();
       PlanDesignInputs.Observation manifest;
       try {
         manifest =
-            PlanDesignInputs.observe(site, finished.planId(), finished.alreadyInPlaceElements());
+            world == null
+                ? PlanDesignInputs.observe(
+                    site, finished.planId(), finished.alreadyInPlaceElements())
+                : PlanDesignInputs.observe(
+                    world, finished.planId(), finished.alreadyInPlaceElements());
       } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
         return null;
       }
+      if (manifest.historical()) return null;
       String fingerprint = settlePlan(site, plannedDesign, manifest.inputs());
       var snapshot = optionValue(invocation.arguments(), "--snapshot");
       var registry = optionValue(invocation.arguments(), "--registry");
@@ -796,15 +826,20 @@ public final class LocalCommandRuns {
     private ConfirmedPlan confirmInspectedPlan(
         PlanEvents.Finished finished, SiteState.Planned confirmation, boolean coversElements) {
       var unverified = confirmation.withStage(SiteState.StageChoice.UNKNOWN, List.of());
-      if (!confirmation.hasExactInputs()
-          || !(".ae/plans/" + finished.planId()).equals(finished.path()))
+      if (!confirmation.hasExactInputs() || !planPath(finished.planId()).equals(finished.path()))
         return new ConfirmedPlan(unverified, false);
-      var inspected = PlanInspection.inspect(invocation.directory(), finished.planId());
+      var world = scope.world();
+      var inspected =
+          world == null
+              ? PlanInspection.inspect(invocation.directory(), finished.planId())
+              : PlanInspection.inspect(world, finished.planId());
       // hasExactInputs has established the fingerprint.
       if (!Objects.requireNonNull(confirmation.manifestFingerprint()).equals(inspected.version()))
         return new ConfirmedPlan(unverified, false);
       // Only a readable manifest has a version to match.
-      var stage = inspectedStage(confirmation, Objects.requireNonNull(inspected.manifest()));
+      var manifest = Objects.requireNonNull(inspected.manifest());
+      if (manifest.historical()) return new ConfirmedPlan(unverified, false);
+      var stage = inspectedStage(confirmation, manifest);
       return new ConfirmedPlan(
           confirmation.withStage(stage, List.of()),
           coversElements && alreadyInPlace(confirmation, inspected));
@@ -836,7 +871,8 @@ public final class LocalCommandRuns {
               invocation.directory(),
               Objects.requireNonNull(optionValue(invocation.arguments(), "--snapshot")),
               Objects.requireNonNull(optionValue(invocation.arguments(), "--registry")),
-              PlanConfirmations.stageArgument(Objects.requireNonNull(observed.limit())));
+              PlanConfirmations.stageArgument(Objects.requireNonNull(observed.limit())),
+              scope.world());
       return invocation.arguments().equals(expected.arguments())
           ? observed
           : SiteState.StageChoice.UNKNOWN;
@@ -847,7 +883,7 @@ public final class LocalCommandRuns {
       if (prepared == null) return null;
       try {
         return prepared.settle(site, manifest);
-      } catch (IOException | SecurityException unreadable) {
+      } catch (IOException | SecurityException | IllegalArgumentException unreadable) {
         // A finished command still gives a saved plan. Its date cannot stand in for input identity.
         return null;
       }
@@ -996,6 +1032,18 @@ public final class LocalCommandRuns {
     Objects.requireNonNull(invocation);
     Objects.requireNonNull(command);
     return submitEntry(new Entry(operation, invocation, () -> command, null), timeoutMillis);
+  }
+
+  synchronized Entry submitPlan(
+      SiteScope scope,
+      Invocation invocation,
+      Supplier<? extends LocalCommandPanel.Run> command,
+      int timeoutMillis,
+      @Nullable Supplier<@Nullable String> preflight) {
+    if (scope.world() == null || !scope.root().equals(invocation.directory()))
+      throw new IllegalArgumentException("World plan scope mismatch");
+    return submitEntry(
+        new Entry("planGeneration", invocation, command, preflight, scope), timeoutMillis);
   }
 
   public synchronized Entry submitChecked(

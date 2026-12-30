@@ -299,6 +299,10 @@ public final class DemoSite {
     inventory = inventory(List.copyOf(designs), textFiles);
   }
 
+  public static List<Path> scanFiles(WorldInspection.World world) {
+    return new WorldDocuments(world).scan(0, false).files();
+  }
+
   public static List<Path> scanFiles(Path root) {
     return scan(root, 0, false).files();
   }

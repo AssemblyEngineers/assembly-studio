@@ -12,6 +12,7 @@ import java.util.Optional;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// One background read supplies all design match decisions for an artifact refresh.
@@ -22,6 +23,46 @@ public record PlanDesignMatches(
       throws IOException {
     var source = DesignFingerprint.source(site, designs);
     return fingerprint.equals(DesignFingerprint.read(site, source, manifest));
+  }
+
+  public static boolean matchesBytes(SiteScope scope, PlanDesignInputs manifest, String fingerprint)
+      throws IOException {
+    return fingerprint.equals(DesignFingerprint.read(scope, manifest));
+  }
+
+  /// Only a run in this assembly can establish local byte continuity. A historical plan's model
+  /// uses the archived site header and logical paths. File dates cannot establish either model.
+  static PlanDesignMatches readWorld(
+      SiteScope scope, List<SiteArtifacts.Plan> plans, SiteState.@Nullable Planned saved) {
+    SiteArtifacts.@Nullable Plan preferred = null;
+    var matches = new HashMap<String, PlanDesignMatch>();
+    for (var plan : plans) {
+      if (plan.historical() || plan.designInputs() == null) continue;
+      if (preferred == null) preferred = plan;
+      var confirmation = CommandFlowFacts.confirmation(plan, saved);
+      if (confirmation == null || confirmation.manifestFingerprint() == null) continue;
+      var fingerprint = confirmation.designFingerprint();
+      var match =
+          fingerprint == null
+              ? PlanDesignMatch.UNCONFIRMED
+              : worldMatch(scope, plan.designInputs(), fingerprint);
+      matches.put(plan.id(), match);
+      if (match.confirmed() && saved != null && saved.planId().equals(plan.id())) preferred = plan;
+    }
+    return new PlanDesignMatches(preferred, Map.copyOf(matches));
+  }
+
+  private static PlanDesignMatch worldMatch(
+      SiteScope scope, PlanDesignInputs inputs, String fingerprint) {
+    try {
+      return matchesBytes(scope, inputs, fingerprint)
+          ? PlanDesignMatch.CONFIRMED
+          : PlanDesignMatch.CHANGED;
+    } catch (NoSuchFileException deleted) {
+      return PlanDesignMatch.CHANGED;
+    } catch (IOException | SecurityException | IllegalArgumentException unreadable) {
+      return PlanDesignMatch.UNREADABLE;
+    }
   }
 
   static PlanDesignMatches read(
