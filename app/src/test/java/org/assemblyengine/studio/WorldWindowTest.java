@@ -110,10 +110,9 @@ final class WorldWindowTest {
     var root = create();
     var first = workspace("file.undo-conversion");
     // The opening check temporarily blocks writes before the action's own refusal applies.
-    awaitOnEdt(
-        () ->
-            "Studio can’t format an assembly in a world yet."
-                .equals(first.unavailableReason("edit.format")));
+    awaitOnEdt(() ->
+        "Studio can’t format an assembly in a world yet."
+            .equals(first.unavailableReason("edit.format")));
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("World", first.actionName(Actions.get("view.site")));
       assertEquals("Format assembly…", first.paletteActionName(Actions.get("edit.format")));
