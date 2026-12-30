@@ -430,6 +430,11 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   @Override
+  public Optional<Refusal> refusal() {
+    return Optional.ofNullable(notices.refusal());
+  }
+
+  @Override
   public Optional<CheckStop> checkStop() {
     var stopped = notices.compile();
     return stopped == null
@@ -591,6 +596,17 @@ public final class LiveLanguageServer implements LanguageServer {
     return notices.slowStart() && state == State.RELOADING;
   }
 
+  /// The engine's own reason for not starting, or null when `failure` isn't a refusal it explained.
+  private @Nullable Refusal refusalIn(@Nullable Throwable failure) {
+    var cause = failure instanceof CompletionException ? failure.getCause() : failure;
+    if (!(cause instanceof ServeRefusal refusal)) return null;
+    // A folder in the newer form stays one however often the engine starts.
+    return refusal
+        .messageForPeople()
+        .map(said -> new Refusal(said, refusal.codeAndData(), !NewerWorld.at(site)))
+        .orElse(null);
+  }
+
   private void startupFailed(ServeTransport target, String reason, @Nullable Throwable failure) {
     synchronized (this) {
       if (closed || target != transport || target.terminal() || initialized) return;
@@ -598,9 +614,12 @@ public final class LiveLanguageServer implements LanguageServer {
       siteWatch.release();
       process = null;
       var details = new ArrayList<>(output.snapshot());
-      if (failure != null) details.add(failure.toString());
+      var refusal = refusalIn(failure);
+      if (refusal != null) details.add(refusal.details());
+      else if (failure != null) details.add(failure.toString());
       exit = new Exit(String.join(" ", argv), cwd.toString(), -1, List.copyOf(details));
-      notices.startupFailed(reason);
+      if (refusal != null) notices.startupRefused(reason, refusal);
+      else notices.startupFailed(reason);
       state = State.STOPPED;
       StudioDiagnostics.record(
           "engine startup failed generation="

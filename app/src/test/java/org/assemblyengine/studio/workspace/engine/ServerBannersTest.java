@@ -33,6 +33,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Html;
 import org.junit.jupiter.api.Test;
 
 final class ServerBannersTest {
@@ -397,6 +398,60 @@ final class ServerBannersTest {
     });
   }
 
+  /// An engine's own reason is shown whole, without the advice a crash gets. Restart is offered
+  /// only where starting again could change the answer.
+  @Test
+  void aRefusalToStartShowsTheEnginesMessageInFull() throws Exception {
+    var said =
+        "This folder can’t be served by this engine & the app that opened it <here>. "
+            + "Update the app. ".repeat(12)
+            + "Your files are unchanged.";
+    var exit =
+        new LanguageServer.Exit(
+            "ae serve", "/site", -1, List.of("stderr line", "Error code -32602"));
+    SwingUtilities.invokeAndWait(() -> {
+      for (var restartCanHelp : new boolean[] {false, true}) {
+        var banner =
+            refused(exit, new LanguageServer.Refusal(said, "Error code -32602", restartCanHelp));
+        var shown = text(banner);
+        assertTrue(shown.contains("The engine didn’t start."), shown);
+        assertTrue(shown.contains(Html.escape(said)), shown);
+        assertTrue(shown.contains("stderr line\nError code -32602"), shown);
+        assertFalse(shown.contains("until you restart the engine"), shown);
+        assertEquals(restartCanHelp, findButton(banner, "Restart engine") != null);
+      }
+      var crashed =
+          banner(
+              LanguageServer.State.STOPPED,
+              List.of(),
+              Optional.of(new LanguageServer.Exit("ae serve", "/site", -1, List.of())),
+              new AtomicReference<>());
+      assertTrue(text(crashed).contains("until you restart the engine"), text(crashed));
+      assertNotNull(findButton(crashed, "Restart engine"));
+    });
+  }
+
+  private static Banner refused(LanguageServer.Exit exit, LanguageServer.Refusal refusal) {
+    var server =
+        (LanguageServer)
+            Proxy.newProxyInstance(
+                LanguageServer.class.getClassLoader(),
+                new Class<?>[] {LanguageServer.class},
+                (proxy, method, args) ->
+                    switch (method.getName()) {
+                      case "state" -> LanguageServer.State.STOPPED;
+                      case "diagnostics", "reloads" -> List.of();
+                      case "exit" -> Optional.of(exit);
+                      case "notice" -> Optional.of("The engine didn’t start.");
+                      case "refusal" -> Optional.of(refusal);
+                      default -> throw new UnsupportedOperationException(method.getName());
+                    });
+    var banner =
+        (Banner) new ServerBanners(server, diagnostic -> {}, false).bannerFor(Path.of("site.ae"));
+    assertNotNull(banner);
+    return banner;
+  }
+
   /// All the text a banner shows, from its labels and text components.
   private static String text(java.awt.Container root) {
     var out = new StringBuilder();
@@ -462,6 +517,7 @@ final class ServerBannersTest {
                   case "exit" -> exit;
                   case "reloads" -> List.of();
                   case "notice" -> notice;
+                  case "refusal" -> Optional.empty();
                   case "restart" -> {
                     restart.run();
                     yield null;

@@ -20,6 +20,7 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
@@ -260,7 +261,10 @@ public final class ServerBanners {
           restart);
     }
     var exit = lsp.exit().get();
-    var startFailure = !recordedDemo && exit.status() < 0 ? lsp.notice().orElse(null) : null;
+    var failedStart = !recordedDemo && exit.status() < 0;
+    var refusal = failedStart ? lsp.refusal().orElse(null) : null;
+    if (refusal != null) return refused(exit, refusal, restart);
+    var startFailure = failedStart ? lsp.notice().orElse(null) : null;
 
     return new Banner(
         Banner.Kind.ERROR,
@@ -271,6 +275,19 @@ public final class ServerBanners {
             : "Design checks and the preview will not update until you restart the engine.",
         stoppedDetails(exit, startFailure == null),
         restart);
+  }
+
+  /// The engine's own reason, in full above the details, without advice to restart. The command to
+  /// restart stays where starting again could change the answer.
+  private Banner refused(
+      LanguageServer.Exit exit, LanguageServer.Refusal refusal, JButton restart) {
+    return new Banner(
+        Banner.Kind.ERROR,
+        "The engine didn’t start.",
+        Html.escape(refusal.message()),
+        "Design checks and the preview will not update.",
+        stoppedDetails(exit, false),
+        refusal.restartCanHelp() ? new JComponent[] {restart} : new JComponent[0]);
   }
 
   private JScrollPane stoppedDetails(LanguageServer.Exit exit, boolean withNotice) {

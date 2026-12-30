@@ -383,6 +383,11 @@ public final class LanguageServerSession implements LanguageServer {
   }
 
   @Override
+  public Optional<Refusal> refusal() {
+    return delegate.refusal();
+  }
+
+  @Override
   public Optional<CheckStop> checkStop() {
     return delegate.checkStop();
   }

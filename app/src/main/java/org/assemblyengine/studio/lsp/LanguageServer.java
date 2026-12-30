@@ -172,6 +172,16 @@ public interface LanguageServer extends AutoCloseable {
     return Optional.empty();
   }
 
+  /// Why the engine refused to start, when it said so in a message for people. Empty when it
+  /// started, and when it failed without one, as an engine that crashed does.
+  default Optional<Refusal> refusal() {
+    return Optional.empty();
+  }
+
+  /// An engine's own reason for not starting. `details` is the error's code and data, as the exit
+  /// output keeps them.
+  record Refusal(String message, String details, boolean restartCanHelp) {}
+
   /// A stop of the design checks, as `ae/compile/stopped` or a `Compile stopped` refusal reports
   /// it.
   ///

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
@@ -86,9 +87,24 @@ public final class ServeRefusal extends IOException {
     };
   }
 
+  /// The message of an error written for people, such as why the engine won't serve this folder. A
+  /// fault in the protocol or inside the engine has none.
+  Optional<String> messageForPeople() {
+    if (code == 0 || code == -32700 || code == -32600 || code == -32601 || code == -32603) {
+      return Optional.empty();
+    }
+    return Optional.of(message()).filter(said -> !said.isBlank() && !said.equals("Unknown error"));
+  }
+
   /// Verbatim engine reason and structured data, for copyable Details only.
   public String details() {
     var text = getMessage() + " (code " + code + ")";
+    return data.isEmpty() ? text : text + "\n" + Json.encode(data);
+  }
+
+  /// What Details keep where the message is already shown in full.
+  String codeAndData() {
+    var text = "Error code " + code;
     return data.isEmpty() ? text : text + "\n" + Json.encode(data);
   }
 

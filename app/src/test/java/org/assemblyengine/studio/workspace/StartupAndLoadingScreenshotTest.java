@@ -31,6 +31,7 @@ class StartupAndLoadingScreenshotTest {
                   case "state" -> state;
                   case "exit" -> exit;
                   case "notice" -> notice;
+                  case "refusal" -> Optional.empty();
                   case "reloads" -> List.of();
                   case "startingSlowly" -> slow;
                   case "connectionGeneration" -> 1L;

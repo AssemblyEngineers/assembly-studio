@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /// The refusals of serve contract section 16 are shown by code and message, never as a generic
@@ -119,5 +120,18 @@ class ServeRefusalTest {
     assertFalse(unknown.describe().contains("Something new"));
     assertEquals("Something new (code -32000)", unknown.details());
     assertEquals("0", String.valueOf(ServeRefusal.of("not an object").code()));
+  }
+
+  @Test
+  void onlyAnErrorWrittenForPeopleHasAMessageForThem() {
+    var said = "This folder can’t be served. Your files are unchanged.";
+    var explained = refusal(-32602L, said, Map.of());
+    assertEquals(Optional.of(said), explained.messageForPeople());
+    assertEquals("Error code -32602", explained.codeAndData());
+    for (var code : List.of(-32700L, -32600L, -32601L, -32603L)) {
+      assertEquals(Optional.empty(), refusal(code, said, Map.of()).messageForPeople());
+    }
+    assertEquals(Optional.empty(), refusal(-32602L, " ", Map.of()).messageForPeople());
+    assertEquals(Optional.empty(), ServeRefusal.of("broken").messageForPeople());
   }
 }

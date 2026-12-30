@@ -17,6 +17,7 @@ final class EngineNotices {
   private volatile @Nullable EngineNotice compile;
   private volatile @Nullable EngineNotice worker;
   private volatile @Nullable String startup;
+  private volatile LanguageServer.@Nullable Refusal refusal;
   private volatile boolean slowStart;
 
   /// Clears every notice for a new connection.
@@ -24,12 +25,24 @@ final class EngineNotices {
     compile = null;
     worker = null;
     startup = null;
+    refusal = null;
     slowStart = false;
   }
 
   /// Records why the engine did not start, or why Studio won't start it again by itself.
   void startupFailed(String reason) {
     startup = reason;
+    refusal = null;
+  }
+
+  /// Records a failed start that the engine explained itself.
+  void startupRefused(String reason, LanguageServer.Refusal said) {
+    startup = reason;
+    refusal = said;
+  }
+
+  LanguageServer.@Nullable Refusal refusal() {
+    return refusal;
   }
 
   void markSlow() {

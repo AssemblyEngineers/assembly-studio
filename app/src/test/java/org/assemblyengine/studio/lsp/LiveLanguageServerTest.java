@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.ConvertedWorld;
@@ -1406,6 +1407,62 @@ class LiveLanguageServerTest {
         DocumentLifecycle.touched(history, 1, 4, 10));
     // Edits that do not lead from the checked version to the current one say nothing.
     assertNull(DocumentLifecycle.touched(history.subList(1, 3), 1, 4, 10));
+  }
+
+  /// An engine that answers `initialize` with an error written for people and keeps running.
+  private LiveLanguageServer refusingServer(Path site) throws Exception {
+    Path script = dir.resolve("refusing.py");
+    Files.writeString(
+        script,
+        """
+        import sys,json
+        def send(v):
+          b=json.dumps(v).encode(); sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b); sys.stdout.buffer.flush()
+        def recv():
+          headers={}
+          while True:
+            line=sys.stdin.buffer.readline()
+            if not line: sys.exit(0)
+            if line in (b'\\r\\n',b'\\n'): break
+            k,v=line.decode().split(':',1); headers[k.lower()]=v.strip()
+          return json.loads(sys.stdin.buffer.read(int(headers['content-length'])))
+        while True:
+          m=recv(); method=m.get('method'); i=m.get('id')
+          if method=='initialize':
+            send({'jsonrpc':'2.0','id':i,'error':{'code':-32602,'message':'This folder cannot be served. Your files are unchanged.'}})
+          elif method=='shutdown': send({'jsonrpc':'2.0','id':i,'result':None})
+          elif method=='exit': sys.exit(0)
+        """);
+    return servers.track(new LiveLanguageServer(List.of("python3", script.toString()), site));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void anEngineThatRefusesToStartSaysWhyWithoutAnExceptionName(boolean converted) throws Exception {
+    var site = converted ? ConvertedWorld.convert(dir.resolve("hall")) : dir;
+    try (var server = refusingServer(site)) {
+      server.openDocument(Path.of("test.ae"), "one");
+      await(() -> server.refusal().isPresent());
+      var refusal = server.refusal().orElseThrow();
+      assertEquals("This folder cannot be served. Your files are unchanged.", refusal.message());
+      // Starting again can't change what a folder in the newer form is.
+      assertEquals(!converted, refusal.restartCanHelp());
+      var output = String.join("\n", server.exit().orElseThrow().stderr());
+      assertTrue(output.contains("Error code -32602"), output);
+      assertFalse(output.contains("ServeRefusal"), output);
+    }
+  }
+
+  @Test
+  void anEngineThatCrashedHasNoRefusal() throws Exception {
+    Path script = dir.resolve("crash.py");
+    Files.writeString(script, "import sys\nsys.exit(3)\n");
+    try (var server =
+        servers.track(new LiveLanguageServer(List.of("python3", script.toString()), dir))) {
+      server.openDocument(Path.of("test.ae"), "one");
+      await(() -> server.exit().isPresent());
+      assertEquals(Optional.empty(), server.refusal());
+    }
   }
 
   @Test
