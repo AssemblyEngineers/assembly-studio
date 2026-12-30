@@ -225,7 +225,8 @@ final class WorldWindowTest {
         boolean loading = false;
         for (var window : Window.getWindows()) {
           if (!(window instanceof JDialog dialog) || !dialog.isShowing()) continue;
-          if ("Studio is opening this site.".equals(heading(dialog))) {
+          var title = heading(dialog);
+          if (title.equals("Creating world") || title.equals("Studio is opening this site.")) {
             loading = true;
             continue;
           }
