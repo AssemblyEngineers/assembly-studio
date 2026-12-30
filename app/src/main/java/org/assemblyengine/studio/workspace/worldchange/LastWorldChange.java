@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.worldchange;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.cli.MutationRuns.Run;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.jspecify.annotations.Nullable;
 
 /// Follows the site's last Apply or Roll back from its end through its check, and says each time
 /// how it stands. Runs on the event thread.
@@ -12,12 +13,13 @@ import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.St
 /// until a command ends in this one.
 public final class LastWorldChange {
   private final OperationVerificationCommand check;
-  private final Consumer<WorldChangeResult> show;
-  private Run run;
+  private final Consumer<@Nullable WorldChangeResult> show;
+  private @Nullable Run run;
   private boolean running;
 
   /// @param show takes the result, or null while there is none to tell
-  public LastWorldChange(OperationVerificationCommand check, Consumer<WorldChangeResult> show) {
+  public LastWorldChange(
+      OperationVerificationCommand check, Consumer<@Nullable WorldChangeResult> show) {
     this.check = check;
     this.show = show;
   }

@@ -18,13 +18,14 @@ import org.assemblyengine.studio.cli.CheckEvidence;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.FetchWorld;
 import org.assemblyengine.studio.cli.Invocation;
-import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationReview.ReadTarget;
 import org.assemblyengine.studio.cli.MutationReview.ReadTarget.Validation;
 import org.assemblyengine.studio.serve.RollbackComparison;
 import org.assemblyengine.studio.serve.RollbackComparison.Query;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 import org.assemblyengine.studio.serve.RollbackComparison.Unavailable;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.jspecify.annotations.Nullable;
 
 /// Advances the reviewed reads, then checks Apply receipts or compares a completed rollback against
 /// the saved snapshot. Once both reads finish, retries use those same saved inputs.
@@ -52,6 +53,9 @@ public final class OperationFollowThrough {
   /// @param receipts the receipts the command reported, in stage order
   /// @param executable the engine that ran the command, which runs the checks
   /// @param site the site's folder
+  /// @param plan the plan the command applied or rolled back, or null in a record that names none
+  /// @param baseline the snapshot the command was reviewed against, or null when it had none
+  /// @param target what the review fingerprinted, or null in a record without it
   /// @param reversals every recorded rollback pair, in execution order, or empty without a binding
   public record Operation(
       boolean apply,
@@ -60,9 +64,12 @@ public final class OperationFollowThrough {
       List<String> receipts,
       Path executable,
       Path site,
-      String plan,
-      String baseline,
-      MutationReview.ReadTarget target,
+      @Nullable String plan,
+      @Nullable String baseline,
+      // javac drops a qualified annotation from a compact constructor's parameter, and an
+      // incremental compile then reads target as non-null. So ReadTarget is imported and written
+      // plain.
+      @Nullable ReadTarget target,
       List<Receipt> reversals) {
     Operation(
         boolean apply,
@@ -71,9 +78,9 @@ public final class OperationFollowThrough {
         List<String> receipts,
         Path executable,
         Path site,
-        String plan,
-        String baseline,
-        MutationReview.ReadTarget target) {
+        @Nullable String plan,
+        @Nullable String baseline,
+        @Nullable ReadTarget target) {
       this(apply, server, reads, receipts, executable, site, plan, baseline, target, List.of());
     }
 
@@ -135,7 +142,7 @@ public final class OperationFollowThrough {
   public record State(
       Operation operation,
       Phase phase,
-      String snapshot,
+      @Nullable String snapshot,
       List<String> unchecked,
       List<String> differences,
       String text,
@@ -144,7 +151,7 @@ public final class OperationFollowThrough {
     public State(
         Operation operation,
         Phase phase,
-        String snapshot,
+        @Nullable String snapshot,
         List<String> unchecked,
         List<String> differences,
         String text,
@@ -163,14 +170,19 @@ public final class OperationFollowThrough {
     State(
         Operation operation,
         Phase phase,
-        String snapshot,
+        @Nullable String snapshot,
         List<String> unchecked,
         List<String> differences,
         String text) {
       this(operation, phase, snapshot, unchecked, differences, text, Optional.empty());
     }
 
-    State(Operation operation, Phase phase, String snapshot, List<String> unchecked, String text) {
+    State(
+        Operation operation,
+        Phase phase,
+        @Nullable String snapshot,
+        List<String> unchecked,
+        String text) {
       this(operation, phase, snapshot, unchecked, List.of(), text);
     }
 
@@ -197,8 +209,8 @@ public final class OperationFollowThrough {
     }
   }
 
-  record ReadResult(String snapshot, boolean complete, String registry) {
-    ReadResult(String snapshot, boolean complete) {
+  record ReadResult(@Nullable String snapshot, boolean complete, @Nullable String registry) {
+    ReadResult(@Nullable String snapshot, boolean complete) {
       this(snapshot, complete, null);
     }
   }
@@ -213,21 +225,21 @@ public final class OperationFollowThrough {
   /// Runs the follow-up and answers on the event thread.
   interface Runner {
     /// A staged snapshot keeps the original pair for validation. Only its block list may run.
-    void read(List<Invocation> reads, String staged, Consumer<ReadResult> done);
+    void read(List<Invocation> reads, @Nullable String staged, Consumer<ReadResult> done);
 
     /// Publishes the refreshed inputs only after the current operation accepts the pair.
     default void publishRead(ReadResult result) {}
 
     /// @param done what the check reported, or null when it did not report a result
-    void check(Invocation check, Consumer<CheckEvents.Result> done);
+    void check(Invocation check, Consumer<CheckEvents.@Nullable Result> done);
 
     /// The query uses the observation this follow-through accepted. The operation may be superseded
-    /// while the reviewed target is checked.
+    /// while the reviewed target is checked. The answer carries a comparison or why there is none.
     default void compare(
         Operation operation,
         Query query,
         BooleanSupplier current,
-        BiConsumer<RollbackComparison, ComparisonFailure> done) {
+        BiConsumer<@Nullable RollbackComparison, @Nullable ComparisonFailure> done) {
       done.accept(null, ComparisonFailure.CONNECTION);
     }
   }
@@ -235,7 +247,7 @@ public final class OperationFollowThrough {
   private final Runner runner;
   private final BooleanSupplier open;
   private final Consumer<State> changed;
-  private State state;
+  private @Nullable State state;
   // The cells each check of this operation found different, by applied change. A check from an
   // earlier session left only its verdict, so a total needs every one of them.
   private final Map<String, Long> differing = new HashMap<>();
@@ -250,7 +262,7 @@ public final class OperationFollowThrough {
     this.changed = Objects.requireNonNull(changed);
   }
 
-  State state() {
+  @Nullable State state() {
     return state;
   }
 
@@ -280,7 +292,7 @@ public final class OperationFollowThrough {
   }
 
   /// Why [#resume] cannot run now, or null.
-  String unavailableReason() {
+  @Nullable String unavailableReason() {
     if (!open.getAsBoolean()) return "This site is closed.";
     if (state == null) return "No completed operation is waiting to be checked.";
     return switch (state.phase()) {
@@ -296,7 +308,8 @@ public final class OperationFollowThrough {
     };
   }
 
-  private String incompleteReason() {
+  private @Nullable String incompleteReason() {
+    var state = Objects.requireNonNull(this.state); // Read only for an operation that is held.
     if (state.unchecked().isEmpty()) return "Nothing more can be checked for this operation.";
     return needsNewReceiptCheck(state) ? OperationStatusText.checkNeedsReview(state) : null;
   }
@@ -304,6 +317,7 @@ public final class OperationFollowThrough {
   /// Resumes the outstanding reads or the work against the already saved snapshot.
   void resume() {
     if (unavailableReason() != null) return;
+    var state = Objects.requireNonNull(this.state); // Having none is one of the reasons above.
     var operation = state.operation();
     if (state.phase() == Phase.COMPARISON_FAILED) compare(operation, state.snapshot());
     else if (state.snapshot() == null || state.waitingForRegistry())
@@ -321,7 +335,7 @@ public final class OperationFollowThrough {
     return operation.apply() ? operation.receipts() : List.of();
   }
 
-  private void refresh(Operation operation, String staged) {
+  private void refresh(Operation operation, @Nullable String staged) {
     var refreshing =
         set(
             operation,
@@ -416,14 +430,21 @@ public final class OperationFollowThrough {
     }
     runner.publishRead(result);
     if (!active(refreshing)) return;
+    Objects.requireNonNull(snapshot); // A read without a digest was refused above.
     if (operation.apply()) verify(operation, snapshot, operation.receipts(), List.of());
     else compare(operation, snapshot);
   }
 
-  private void compare(Operation operation, String snapshot) {
+  private void compare(Operation operation, @Nullable String snapshot) {
     Query query;
     try {
-      query = new Query(operation.plan(), operation.server(), snapshot, operation.reversals());
+      // A record without a plan or a snapshot can't be compared, which the catch below handles.
+      query =
+          new Query(
+              Objects.requireNonNull(operation.plan()),
+              operation.server(),
+              Objects.requireNonNull(snapshot),
+              operation.reversals());
     } catch (IllegalArgumentException | NullPointerException invalid) {
       missingReversals(operation, snapshot);
       return;
@@ -436,11 +457,11 @@ public final class OperationFollowThrough {
         set(
             operation,
             Phase.VERIFYING,
-            snapshot,
+            query.snapshot(),
             List.of(),
             List.of(),
             "Comparing the rollback with saved snapshot "
-                + CommandDefaults.shortId(snapshot)
+                + CommandDefaults.shortId(query.snapshot())
                 + ".");
     if (!active(comparing)) return;
     runner.compare(
@@ -451,7 +472,7 @@ public final class OperationFollowThrough {
   }
 
   private void comparisonFinished(
-      State comparing, RollbackComparison result, ComparisonFailure failure) {
+      State comparing, @Nullable RollbackComparison result, @Nullable ComparisonFailure failure) {
     if (!active(comparing)) return;
     var operation = comparing.operation();
     var snapshot = comparing.snapshot();
@@ -469,19 +490,23 @@ public final class OperationFollowThrough {
           Optional.of(result),
           OperationStatusText.comparisonUnreadable(operation));
     } else {
+      var compared = Objects.requireNonNull(result); // The runner had no failure to give.
       rollbackResult(
-          operation, snapshot, result, OperationStatusText.comparison(operation, result));
+          operation, snapshot, compared, OperationStatusText.comparison(operation, compared));
     }
   }
 
   private void comparisonRetry(
-      Operation operation, String snapshot, Optional<RollbackComparison> outcome, String text) {
+      Operation operation,
+      @Nullable String snapshot,
+      Optional<RollbackComparison> outcome,
+      String text) {
     set(
         new State(
             operation, Phase.COMPARISON_FAILED, snapshot, List.of(), List.of(), text, outcome));
   }
 
-  private void missingReversals(Operation operation, String snapshot) {
+  private void missingReversals(Operation operation, @Nullable String snapshot) {
     rollbackResult(
         operation,
         snapshot,
@@ -490,7 +515,7 @@ public final class OperationFollowThrough {
   }
 
   private void rollbackResult(
-      Operation operation, String snapshot, RollbackComparison result, String text) {
+      Operation operation, @Nullable String snapshot, RollbackComparison result, String text) {
     set(
         new State(
             operation,
@@ -574,7 +599,7 @@ public final class OperationFollowThrough {
         });
   }
 
-  private static boolean matchesPlan(Operation operation, String reported) {
+  private static boolean matchesPlan(Operation operation, @Nullable String reported) {
     return operation.plan() == null || operation.plan().equals(reported);
   }
 
@@ -704,14 +729,14 @@ public final class OperationFollowThrough {
     return PendingOperationCodec.encode(state);
   }
 
-  static State decode(String text, Path site) {
+  static @Nullable State decode(String text, Path site) {
     return PendingOperationCodec.decode(text, site);
   }
 
   private State set(
       Operation operation,
       Phase phase,
-      String snapshot,
+      @Nullable String snapshot,
       List<String> unchecked,
       List<String> differences,
       String text) {

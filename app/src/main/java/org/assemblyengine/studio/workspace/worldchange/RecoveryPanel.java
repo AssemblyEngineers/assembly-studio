@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.worldchange;
 import java.awt.Component;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -25,6 +26,7 @@ import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
+import org.jspecify.annotations.Nullable;
 
 /** Read-only observations owned by the application and explicit local inspection. */
 public final class RecoveryPanel extends DialogScaffold {
@@ -49,7 +51,7 @@ public final class RecoveryPanel extends DialogScaffold {
   private final JTextArea savedCommands = details("recoverySavedCommands");
   private final JTextArea records = details("recoveryRecords");
   private final JButton refresh = primary("Inspect local records");
-  private SwingWorker<RecoveryInspection.Result, Void> worker;
+  private @Nullable SwingWorker<RecoveryInspection.Result, Void> worker;
   private long generation;
   private boolean closed;
 
@@ -84,10 +86,11 @@ public final class RecoveryPanel extends DialogScaffold {
                     + " Select Inspect local records to look for what the engine reported.")
             .field("Local records", scroll(records));
     // Each label belongs to the text a person reads, not to the scroll pane around it.
-    form.labelAt(0, 0).setLabelFor(list);
-    form.labelAt(1, 0).setLabelFor(runDetails);
-    form.labelAt(2, 0).setLabelFor(savedCommands);
-    form.labelAt(3, 0).setLabelFor(records);
+    // The four fields above each have a label.
+    Objects.requireNonNull(form.labelAt(0, 0)).setLabelFor(list);
+    Objects.requireNonNull(form.labelAt(1, 0)).setLabelFor(runDetails);
+    Objects.requireNonNull(form.labelAt(2, 0)).setLabelFor(savedCommands);
+    Objects.requireNonNull(form.labelAt(3, 0)).setLabelFor(records);
     body(form);
     closeLabel("Close");
     refresh.setName("recoveryInspect");

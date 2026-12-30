@@ -1110,7 +1110,9 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     private JComponent[] step(WorldChangeResult shown, @Nullable ActionContext actions) {
       if (shown.action() == null || actions == null) return new JComponent[0];
       var id = shown.action();
-      var button = Buttons.secondary(shown.actionLabel(), Buttons.Height.COMPACT);
+      // A result with an action has its label.
+      var button =
+          Buttons.secondary(Objects.requireNonNull(shown.actionLabel()), Buttons.Height.COMPACT);
       button.setName("selectedPlanResultStep");
       button.putClientProperty("studio.actionId", id);
       button.addActionListener(event -> MenuBars.dispatch(actions, id));

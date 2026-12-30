@@ -10,21 +10,22 @@ import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.worldchange.MutationAdmission.Activity;
 import org.assemblyengine.studio.workspace.worldchange.MutationAdmission.ReviewInputs;
+import org.jspecify.annotations.Nullable;
 
 /// Event-thread ownership of a capture and the review it can publish. Worker results carry the
 /// identity of their own preparation or check, so they cannot update a replacement review.
 final class MutationReviewLifetime {
-  private Preparation preparation;
-  private Reviewed current;
+  private @Nullable Preparation preparation;
+  private @Nullable Reviewed current;
 
   static final class Preparation {
     private final Path executable;
-    private final SiteState.Region region;
+    private final SiteState.@Nullable Region region;
     private final Set<Path> announced = new HashSet<>();
     private boolean unknownChange;
     private boolean discarded;
 
-    private Preparation(Path executable, SiteState.Region region) {
+    private Preparation(Path executable, SiteState.@Nullable Region region) {
       this.executable = executable;
       this.region = region;
     }
@@ -35,7 +36,7 @@ final class MutationReviewLifetime {
       return new ReviewInputs(command.executable(), region, workspace.siteUses());
     }
 
-    private void notice(List<Path> paths) {
+    private void notice(@Nullable List<Path> paths) {
       if (discarded || unknownChange) return;
       if (paths == null || paths.isEmpty()) {
         unknownChange = true;
@@ -53,7 +54,7 @@ final class MutationReviewLifetime {
     private final ReviewInputs inputs;
     private final List<Invocation> followReads;
     private boolean acknowledged;
-    private Check check;
+    private @Nullable Check check;
 
     private Reviewed(MutationReview command, ReviewInputs inputs, List<Invocation> followReads) {
       this.command = command;
@@ -73,7 +74,7 @@ final class MutationReviewLifetime {
       return followReads;
     }
 
-    Check check() {
+    @Nullable Check check() {
       return check;
     }
 
@@ -90,7 +91,7 @@ final class MutationReviewLifetime {
           command, inputs.changedTo(workspace), check != null, activity, acknowledged);
     }
 
-    private Check requestCheck() {
+    private @Nullable Check requestCheck() {
       // A read can have passed the changed path, even if its result is still on the event queue.
       if (check != null) {
         check.repeat = true;
@@ -118,13 +119,13 @@ final class MutationReviewLifetime {
     return preparation != null;
   }
 
-  boolean preparationUsesAnotherEngine(Path executable) {
+  boolean preparationUsesAnotherEngine(@Nullable Path executable) {
     return preparation != null
         && !preparation.discarded
         && !Objects.equals(preparation.executable, executable);
   }
 
-  Reviewed current() {
+  @Nullable Reviewed current() {
     return current;
   }
 
@@ -132,7 +133,7 @@ final class MutationReviewLifetime {
     return current == null && preparation == null;
   }
 
-  Preparation begin(Path executable, SiteState.Region region) {
+  Preparation begin(Path executable, SiteState.@Nullable Region region) {
     if (!idle()) throw new IllegalStateException("A review is already open");
     preparation = new Preparation(executable, region);
     return preparation;
@@ -146,7 +147,7 @@ final class MutationReviewLifetime {
     if (preparation == attempt) preparation = null;
   }
 
-  Reviewed publish(
+  @Nullable Reviewed publish(
       Preparation attempt, MutationReview command, ReviewInputs inputs, List<Invocation> reads) {
     if (!accepts(attempt)) return null;
     var reviewed = new Reviewed(command, inputs, reads);
@@ -172,7 +173,7 @@ final class MutationReviewLifetime {
     return current != null && paths.stream().anyMatch(path -> !current.command.leavesOut(path));
   }
 
-  Check possibleChange(List<Path> paths) {
+  @Nullable Check possibleChange(@Nullable List<Path> paths) {
     if (preparation != null) preparation.notice(paths);
     if (current == null) return null;
     if (paths != null && !paths.isEmpty() && paths.stream().allMatch(current.command::leavesOut))
@@ -184,8 +185,9 @@ final class MutationReviewLifetime {
     return current != null && current.check == completed;
   }
 
-  Check checkPassed(Check completed) {
+  @Nullable Check checkPassed(Check completed) {
     if (!checking(completed)) return null;
+    var current = Objects.requireNonNull(this.current); // checking() found its check here.
     current.check = completed.repeat ? new Check(completed.command) : null;
     return current.check;
   }

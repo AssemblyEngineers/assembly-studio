@@ -15,19 +15,21 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 public final class ApplyDryRunPanel extends LocalCommandPanel {
   interface Run extends LocalCommandPanel.Run {}
 
-  private JTextField configuration;
-  private JTextField server;
-  private JTextField plan;
+  // The superclass constructor calls addFields, which sets these.
+  @SuppressWarnings("NullAway.Init")
+  private JTextField configuration, server, plan;
+
   private boolean noPlans;
 
   public static JDialog show(
       Component parent,
       Path site,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       LocalCommandRuns owner,
       WorkspaceEngine engines,
       CommandForm.Selection selection) {
@@ -40,7 +42,7 @@ public final class ApplyDryRunPanel extends LocalCommandPanel {
             engines));
   }
 
-  ApplyDryRunPanel(Path site, StudioPreferences preferences, Runnable closeDialog) {
+  ApplyDryRunPanel(Path site, @Nullable StudioPreferences preferences, Runnable closeDialog) {
     this(
         site,
         () -> {
@@ -92,7 +94,7 @@ public final class ApplyDryRunPanel extends LocalCommandPanel {
   /// A plan that is not chosen is said plainly, and a site with none to choose says that: the
   /// command cannot be built without one, which would otherwise be reported as unusable inputs.
   @Override
-  protected String inputProblem() {
+  protected @Nullable String inputProblem() {
     if (plan == null || !plan.getText().isBlank()) return null;
     return noPlans ? CommandDefaults.NO_PLAN : "Choose a saved plan.";
   }

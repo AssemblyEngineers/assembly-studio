@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,6 +34,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.ComparisonFailure;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.ReadResult;
+import org.jspecify.annotations.Nullable;
 
 /// Routes post-write reads through the same queue as manual commands so they share the site's
 /// scheduling and cancellation rules. A stored snapshot may survive a failed registry read. Only a
@@ -64,7 +66,7 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
   }
 
   @Override
-  public void read(List<Invocation> reads, String staged, Consumer<ReadResult> done) {
+  public void read(List<Invocation> reads, @Nullable String staged, Consumer<ReadResult> done) {
     try {
       var fetch = new FetchWorld(reads);
       if (staged == null) fetchPair(fetch, done);
@@ -121,16 +123,16 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
         () -> {
           var batch = entry.batchReport();
           var children = batch == null ? List.<RenderBatch.Child>of() : batch.children();
-          String snapshot =
+          var snapshot =
               children.isEmpty() ? null : storedDigest(children.getFirst().report(), false);
-          String registry =
+          var registry =
               children.size() == 2 ? storedDigest(children.getLast().report(), true) : null;
           done.accept(readResult(entry, snapshot, registry));
         });
   }
 
   private static ReadResult readResult(
-      LocalCommandRuns.Entry entry, String snapshot, String registry) {
+      LocalCommandRuns.Entry entry, @Nullable String snapshot, @Nullable String registry) {
     return entry.succeeded() && snapshot != null && registry != null
         ? new ReadResult(snapshot, true, registry)
         : new ReadResult(snapshot, false);
@@ -146,7 +148,7 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
       Operation operation,
       Query query,
       BooleanSupplier current,
-      BiConsumer<RollbackComparison, ComparisonFailure> done) {
+      BiConsumer<@Nullable RollbackComparison, @Nullable ComparisonFailure> done) {
     var connection =
         server instanceof LanguageServerSession session ? session.connection().orElse(null) : null;
     if (connection == null
@@ -192,7 +194,8 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
             SwingUtilities::invokeLater);
   }
 
-  private static ComparisonFailure comparisonTarget(Operation operation, Path connectedSite) {
+  private static @Nullable ComparisonFailure comparisonTarget(
+      Operation operation, Path connectedSite) {
     try {
       if (!operation.site().toRealPath().equals(connectedSite)) return ComparisonFailure.CONNECTION;
     } catch (IOException | SecurityException unavailable) {
@@ -219,7 +222,7 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
   }
 
   @Override
-  public void check(Invocation check, Consumer<CheckEvents.Result> done) {
+  public void check(Invocation check, Consumer<CheckEvents.@Nullable Result> done) {
     LocalCommandRuns.Entry entry;
     try {
       // The queue checks identity under the site lease, before it creates the process adapter.
@@ -244,7 +247,7 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
                     : null));
   }
 
-  private static String receiptCheckRefusal(Invocation check) {
+  private static @Nullable String receiptCheckRefusal(Invocation check) {
     var target = check.readTarget();
     if (target == null)
       return "The saved check has no reviewed engine. Open Check applied change against world to review a new check.";
@@ -271,13 +274,14 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
     };
   }
 
-  private static String storedDigest(CommandReport report, boolean registry) {
+  private static @Nullable String storedDigest(@Nullable CommandReport report, boolean registry) {
     if (report == null
         || report.lifecycle().releaseBlocked()
         || !(report.observation() instanceof CommandReport.Fetch fetch)
-        || !fetch.stored()
-        || fetch.path().startsWith(".ae/registry/") != registry) return null;
-    return FetchTiles.digest(fetch.path());
+        || !fetch.stored()) return null;
+    var path = Objects.requireNonNull(fetch.path()); // A stored fetch has its path.
+    if (path.startsWith(".ae/registry/") != registry) return null;
+    return FetchTiles.digest(path);
   }
 
   private static void whenFinished(LocalCommandRuns.Entry entry, Runnable then) {

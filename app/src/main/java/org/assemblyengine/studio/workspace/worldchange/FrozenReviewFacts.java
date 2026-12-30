@@ -23,6 +23,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.PlanEvidence;
+import org.jspecify.annotations.Nullable;
 
 /// What a reviewed command will do, where, and what to weigh before running it. Paths, full IDs and
 /// what each stage holds are in [#details()], which the form keeps behind its Details toggle with
@@ -39,14 +40,14 @@ final class FrozenReviewFacts extends StudioPanel {
   /// @param rolledBackApply how an earlier Apply of this plan was undone, or empty
   /// @param serverNotice what changed about the server since it was chosen, or null
   record Said(
-      PlanEvidence.CellCounts counts,
+      PlanEvidence.@Nullable CellCounts counts,
       String snapshotAge,
       String confirmation,
       String outOfDate,
       String recordDate,
       String previousApply,
       String rolledBackApply,
-      String serverNotice) {}
+      @Nullable String serverNotice) {}
 
   private final Prose designNotice = prose("mutationPlanOutOfDate", "", "warning-text");
   private final JPanel details = new StudioPanel(new BorderLayout());
@@ -260,7 +261,7 @@ final class FrozenReviewFacts extends StudioPanel {
   }
 
   /// What the command does to the world and to the site's own files.
-  static String effect(MutationReview review, PlanEvidence.CellCounts counts) {
+  static String effect(MutationReview review, PlanEvidence.@Nullable CellCounts counts) {
     return switch (review.mode()) {
       case APPLY -> {
         var plan = review.planMetadata().orElseThrow();

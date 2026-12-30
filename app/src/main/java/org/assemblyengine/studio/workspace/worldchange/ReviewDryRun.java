@@ -25,6 +25,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.worldchange.MutationAdmission.Refusal;
 import org.assemblyengine.studio.workspace.worldchange.MutationReviewLifetime.Reviewed;
+import org.jspecify.annotations.Nullable;
 
 /// The optional Apply rehearsal of a frozen review, and its result.
 ///
@@ -46,7 +47,7 @@ final class ReviewDryRun {
   private final JPanel details = new StudioPanel(new BorderLayout());
   private final Progress progress = Progress.strip("Apply dry run");
   private LocalCommandRuns runs;
-  private LocalCommandRuns.Entry rehearsal;
+  private LocalCommandRuns.@Nullable Entry rehearsal;
   private boolean closed;
 
   /// @param changed refreshes the form once a dry run's answer has been taken
@@ -124,9 +125,10 @@ final class ReviewDryRun {
                     frozen.checkInputs();
                   } catch (MutationReview.ReviewException ex) {
                     return new CommandReport(
+                        // A review failure is always made with its words.
                         ex.reason() == MutationReview.Failure.LINK
                                 || ex.reason() == MutationReview.Failure.LIMIT
-                            ? ex.getMessage()
+                            ? Objects.requireNonNull(ex.getMessage())
                             : INPUTS_CHANGED,
                         "",
                         "");
@@ -173,7 +175,7 @@ final class ReviewDryRun {
 
   /// @param visible whether a frozen Apply review is on show
   /// @param refusal why a dry run cannot start now, or null
-  void update(boolean visible, Refusal refusal) {
+  void update(boolean visible, @Nullable Refusal refusal) {
     command.setVisible(visible);
     effect.setVisible(visible);
     button.setVisible(visible);

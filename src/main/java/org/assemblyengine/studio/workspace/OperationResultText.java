@@ -6,6 +6,7 @@ import org.assemblyengine.studio.serve.RollbackComparison.Compared;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.jspecify.annotations.Nullable;
 
 /// Explains the saved observation and its receipts without inferring a world outcome.
 final class OperationResultText {
@@ -55,7 +56,8 @@ final class OperationResultText {
     return report.toString();
   }
 
-  private static void appendComparison(StringBuilder report, String snapshot, Compared result) {
+  private static void appendComparison(
+      StringBuilder report, @Nullable String snapshot, Compared result) {
     report
         .append("World snapshot\n")
         .append(snapshot)

@@ -6,6 +6,7 @@ import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
 import org.assemblyengine.studio.cli.StagePresentation;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.jspecify.annotations.Nullable;
 
 /** Presents reviewed choices and bounded engine reports for command history. */
 final class MutationEventDisplay {
@@ -50,7 +51,7 @@ final class MutationEventDisplay {
     appendTerminal(text, events.reportedTerminal());
   }
 
-  static void appendTerminal(StringBuilder text, MutationEvents.Terminal terminal) {
+  static void appendTerminal(StringBuilder text, MutationEvents.@Nullable Terminal terminal) {
     if (terminal == null) return;
     text.append("\nFinal engine event: ").append(terminal.event());
     if (terminal.receiptId() != null) text.append("; record ").append(terminal.receiptId());

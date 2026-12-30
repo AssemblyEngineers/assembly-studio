@@ -56,6 +56,7 @@ import org.assemblyengine.studio.workspace.worldchange.MutationAdmission.ReviewI
 import org.assemblyengine.studio.workspace.worldchange.MutationReviewLifetime.Check;
 import org.assemblyengine.studio.workspace.worldchange.MutationReviewLifetime.Preparation;
 import org.assemblyengine.studio.workspace.worldchange.MutationReviewLifetime.Reviewed;
+import org.jspecify.annotations.Nullable;
 
 /// A review window; submitted operations belong to the application, not this panel.
 ///
@@ -94,18 +95,18 @@ public final class MutationPanel extends DialogScaffold {
   private final Progress progress = Progress.bar("Sending cells to the server");
   private final JLabel stageProgress = new JLabel();
   private final Timer progressTimer = new Timer(250, e -> updateStage());
-  private Consumer<String> openReceipt;
+  private @Nullable Consumer<String> openReceipt;
   private Function<CommandTarget, String> planConfirmation = plan -> "";
   private Function<CommandTarget, String> planNotice = plan -> "";
   private Supplier<CommandFlow.Inputs> siteUses = () -> CommandFlow.Inputs.UNKNOWN;
   private final MutationReviewLifetime lifetime = new MutationReviewLifetime();
-  private String reportedReceipt;
+  private @Nullable String reportedReceipt;
   // One way into the view for each finding of the result on show that has cells.
   private final JPanel cellActions = Ui.column(StudioTheme.px("space-4"));
-  private Consumer<EngineFinding> showFinding;
+  private @Nullable Consumer<EngineFinding> showFinding;
   private List<EngineFinding> findingsWithCells = List.of();
 
-  private BiFunction<String, Instant, String> receiptDate =
+  private BiFunction<String, @Nullable Instant, String> receiptDate =
       (receipt, modified) -> ArtifactDate.fileTime(modified);
   private final CommandBlock commandBlock = new CommandBlock("mutation");
   // The reads that follow a finished command. They are shown with the review, so the one
@@ -121,7 +122,7 @@ public final class MutationPanel extends DialogScaffold {
   private Completed completed = (operation, refresh, settlement) -> {};
   // Unrelated availability changes can skip parsing engine output when this suffix stays the same.
   private Optional<String> displayedVerification = Optional.empty();
-  private OperationFollowThrough.State displayedState;
+  private OperationFollowThrough.@Nullable State displayedState;
   private Runnable unsubscribeAvailability = () -> {};
   // Exact IDs, paths and commands stay one click away in every step of the form.
   private final Disclosure details;
@@ -138,16 +139,16 @@ public final class MutationPanel extends DialogScaffold {
       submit = Buttons.primary("Run Apply"),
       cancel = Buttons.secondary("Cancel");
   private final JButton keepRunning = Buttons.secondary("Keep running");
-  private MutationRuns.Run stopping;
-  private ActionContext actions;
+  private MutationRuns.@Nullable Run stopping;
+  private @Nullable ActionContext actions;
   private final JButton next = Buttons.secondary("Plan");
   // The one thing to do after the result on show, or null.
-  private RunOutcome.Step step;
+  private RunOutcome.@Nullable Step step;
   // How the result on show ended, which heads the dialog, or null while there is no result.
-  private RunOutcome outcome;
+  private @Nullable RunOutcome outcome;
   private String nextAction = "plan.again";
   private boolean inspectionNeeded;
-  private MutationRuns.Run shown;
+  private MutationRuns.@Nullable Run shown;
   private boolean followingRun;
   private boolean closed;
 
@@ -169,7 +170,7 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   /// How the site names a receipt's date: when Studio saw it recorded, or its file date.
-  public void receiptDate(BiFunction<String, Instant, String> date) {
+  public void receiptDate(BiFunction<String, @Nullable Instant, String> date) {
     receiptDate = Objects.requireNonNull(date);
   }
 
@@ -213,7 +214,7 @@ public final class MutationPanel extends DialogScaffold {
             this::selectHistory,
             this::expandHistory,
             new MutationHistory.Loaded() {
-              public void loaded(List<MutationRuns.Run> all, MutationRuns.Run preferred) {
+              public void loaded(List<MutationRuns.Run> all, MutationRuns.@Nullable Run preferred) {
                 showHistory(all, preferred);
               }
 
@@ -362,7 +363,8 @@ public final class MutationPanel extends DialogScaffold {
     next.addActionListener(e -> {
       // The Run pane is behind this window.
       if (RunOutcome.Step.RUN.action().equals(nextAction)) dismiss();
-      MenuBars.dispatch(actions, nextAction);
+      // The button is only shown once actions are attached.
+      MenuBars.dispatch(Objects.requireNonNull(actions), nextAction);
     });
   }
 
@@ -411,7 +413,7 @@ public final class MutationPanel extends DialogScaffold {
     if (shown != null && (expanded || shown.running())) showRun(shown);
   }
 
-  private void selectHistory(MutationRuns.Run run) {
+  private void selectHistory(MutationRuns.@Nullable Run run) {
     if (closed || run == null) return;
     invalidateReview();
     followingRun = true;
@@ -480,7 +482,8 @@ public final class MutationPanel extends DialogScaffold {
       button.addActionListener(event -> {
         if (closed) return;
         dismiss();
-        showFinding.accept(finding);
+        // Set before these buttons were made, and never cleared.
+        Objects.requireNonNull(showFinding).accept(finding);
       });
       cellActions.add(button);
     }
@@ -498,7 +501,8 @@ public final class MutationPanel extends DialogScaffold {
     attachActions(actions, null);
   }
 
-  public void attachActions(ActionContext actions, OperationVerificationCommand verification) {
+  public void attachActions(
+      ActionContext actions, @Nullable OperationVerificationCommand verification) {
     if (closed) return;
     unsubscribeAvailability.run();
     this.actions = Objects.requireNonNull(actions);
@@ -556,7 +560,7 @@ public final class MutationPanel extends DialogScaffold {
 
   /// The button of this panel with a name, whether or not it is in the button row now. The review
   /// and the run button take turns as the primary, so only one of them is in the row at a time.
-  JButton button(String name) {
+  @Nullable JButton button(String name) {
     for (var button :
         List.of(chooseEngine, next, edit, history.refreshButton(), cancel, review, submit))
       if (name.equals(button.getName())) return button;
@@ -578,7 +582,7 @@ public final class MutationPanel extends DialogScaffold {
 
   // Said once a review has been ended by a fetch or a block list choice. No file changed, and
   // ReviewInputCheck.SITE_CHANGED would send the builder looking for an edit nobody made.
-  static final String INPUTS_MOVED = Refusal.SITE_INPUTS_CHANGED.reason();
+  static final String INPUTS_MOVED = Objects.requireNonNull(Refusal.SITE_INPUTS_CHANGED.reason());
 
   void inputCheckForTest(ReviewInputCheck.InputCheck check) {
     inputCheck.use(check);
@@ -599,7 +603,7 @@ public final class MutationPanel extends DialogScaffold {
   ///
   /// @param paths what changed, or null or empty when that is not known, as after a command
   ///   finishes
-  public void siteFilesMayHaveChanged(List<Path> paths) {
+  public void siteFilesMayHaveChanged(@Nullable List<Path> paths) {
     if (closed || endChangedReview()) return;
     var check = lifetime.possibleChange(paths);
     if (check == null) return;
@@ -608,7 +612,7 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   /// Decides what a finished check means for the review on show, which may have changed since.
-  private void finishCheck(Check check, String reason) {
+  private void finishCheck(Check check, @Nullable String reason) {
     if (!lifetime.checking(check)) return;
     if (reason != null) {
       endReview(reason);
@@ -632,22 +636,24 @@ public final class MutationPanel extends DialogScaffold {
     if (reviewed == null) return false;
     var changed = reviewed.inputs().changedTo(currentReviewInputs());
     if (changed == null) return false;
-    endReview(changed.reason());
+    // Every change the inputs can report has its words.
+    endReview(Objects.requireNonNull(changed.reason()));
     return true;
   }
 
-  private MutationAdmission admission(Reviewed reviewed, Activity activity) {
+  private MutationAdmission admission(@Nullable Reviewed reviewed, Activity activity) {
     if (closed || reviewed == null) return MutationAdmission.unavailable();
     return reviewed.admission(currentReviewInputs(), activity);
   }
 
   /// A queued event can outlive the enabled state painted by the previous EDT update.
-  private Reviewed admit(Function<MutationAdmission, Refusal> command) {
+  private @Nullable Reviewed admit(Function<MutationAdmission, @Nullable Refusal> command) {
     var reviewed = lifetime.current();
     var decision = admission(reviewed, currentActivity());
     var refusal = command.apply(decision);
     if (refusal == null) return reviewed;
-    if (decision.expired()) endReview(refusal.reason());
+    // Only a refusal that names a change, which has words, expires a review.
+    if (decision.expired()) endReview(Objects.requireNonNull(refusal.reason()));
     else updateButtons();
     return null;
   }
@@ -727,19 +733,24 @@ public final class MutationPanel extends DialogScaffold {
 
   private String reviewHeading(Step step) {
     return switch (step) {
-      case CONFIRM -> FrozenReviewFacts.heading(lifetime.current().command());
+      // This step is the one with a review frozen.
+      case CONFIRM ->
+          FrozenReviewFacts.heading(Objects.requireNonNull(lifetime.current()).command());
       case INPUTS ->
           mode == MutationReview.Mode.APPLY
               ? "Choose the plan and the server, then review the change."
               : "Choose the applied change and the server, then review the rollback.";
-      case HISTORY ->
-          outcome == null
-              ? MutationRunText.runningHeading(shown.review())
-              : outcome.headline(RunOutcome.Subject.of(shown));
+      case HISTORY -> {
+        // And this one has a run on show.
+        var run = Objects.requireNonNull(shown);
+        yield outcome == null
+            ? MutationRunText.runningHeading(run.review())
+            : outcome.headline(RunOutcome.Subject.of(run));
+      }
     };
   }
 
-  private String reviewReason(Engine engine, Activity activity) {
+  private @Nullable String reviewReason(@Nullable Engine engine, Activity activity) {
     if (lifetime.preparing()) return "Preparing the review…";
     var storeProblem = inputs.storeProblem();
     if (storeProblem != null) return storeProblem;
@@ -751,7 +762,7 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   private void updatePrimary(Step step, Activity activity, MutationAdmission admission) {
-    String blocker =
+    @Nullable String blocker =
         switch (step) {
           case INPUTS -> reviewReason(engines.current().orElse(null), activity);
           case CONFIRM -> reason(admission.write());
@@ -775,19 +786,19 @@ public final class MutationPanel extends DialogScaffold {
     if (step != Step.HISTORY) usePrimary(confirming ? submit : review);
   }
 
-  private void usePrimary(JButton button) {
-    if (primaryButton() != button) primary(button);
+  private void usePrimary(@Nullable JButton button) {
+    if (primaryButton() == button) return;
+    if (button == null) removePrimary();
+    else primary(button);
   }
 
   /// Puts the one next step of a result where a dialog's main action goes, at the end of the row.
   private void placeNextStep() {
     boolean result = currentStep() == Step.HISTORY;
     Buttons.main(next, result);
-    if (result)
-      usePrimary(
-          next.isVisible()
-              ? next
-              : runCheck.button() != null ? runCheck.button() : fetch.isVisible() ? fetch : null);
+    if (!result) return;
+    var check = runCheck.button();
+    usePrimary(next.isVisible() ? next : check != null ? check : fetch.isVisible() ? fetch : null);
   }
 
   private void updateAcknowledgement(MutationAdmission admission) {
@@ -840,7 +851,8 @@ public final class MutationPanel extends DialogScaffold {
     boolean confirmStop = active && shown == stopping;
     keepRunning.setVisible(confirmStop);
     String stop =
-        active && shown.review().mode() != MutationReview.Mode.APPLY
+        // A command is only active as the run on show.
+        active && Objects.requireNonNull(shown).review().mode() != MutationReview.Mode.APPLY
             ? "Stop roll back"
             : "Stop apply";
     cancel.setText(stop + (confirmStop ? "" : "…"));
@@ -856,7 +868,8 @@ public final class MutationPanel extends DialogScaffold {
       nextAction = "server.recovery";
       next.setText("Inspect records");
     } else if (openRun) {
-      nextAction = step.action();
+      // openRun is only true with that step.
+      nextAction = Objects.requireNonNull(step).action();
       next.setText(step.label());
     } else if (missingPlans) {
       nextAction = "plan.again";
@@ -880,9 +893,11 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   private void updateResult(boolean result) {
-    runCheck.present(result && !closed && hasReviewedReads(shown) ? shown : null);
+    // A result is a run on show, so there is one.
+    var run = result ? Objects.requireNonNull(shown) : null;
+    runCheck.present(run != null && !closed && hasReviewedReads(run) ? run : null);
     fetch.setVisible(result && actions != null && step == RunOutcome.Step.FETCH);
-    output.setVisible(result && shown.terminationWasUnconfirmed());
+    output.setVisible(run != null && run.terminationWasUnconfirmed());
     receiptButton.setVisible(result && reportedReceipt != null && openReceipt != null);
     cellActions.setVisible(result && !findingsWithCells.isEmpty());
   }
@@ -899,7 +914,7 @@ public final class MutationPanel extends DialogScaffold {
     closeButton().setVisible(!running);
   }
 
-  private static String reason(Refusal refusal) {
+  private static @Nullable String reason(@Nullable Refusal refusal) {
     return refusal == null ? null : refusal.reason();
   }
 
@@ -929,6 +944,7 @@ public final class MutationPanel extends DialogScaffold {
       updateButtons();
       return;
     }
+    Objects.requireNonNull(engine); // Having no engine is one of the reasons above.
     followUp.setSelected(true);
     var inputsNow = inputs.request(engine);
     var request = lifetime.begin(engine.executable(), inputs.region());
@@ -959,7 +975,7 @@ public final class MutationPanel extends DialogScaffold {
     if (reviewed != null) focusReviewCancel(reviewed);
   }
 
-  private Reviewed showPreparedReview(
+  private @Nullable Reviewed showPreparedReview(
       Preparation request, ReviewPreparation.PreparedReview review) {
     var current = currentReviewInputs();
     var command = review.command();
@@ -967,7 +983,8 @@ public final class MutationPanel extends DialogScaffold {
     var changed = frozenInputs.changedTo(current);
     if (changed != null) {
       lifetime.finishPreparation(request);
-      endReview(changed.reason());
+      // Every change the inputs can report has its words.
+      endReview(Objects.requireNonNull(changed.reason()));
       return null;
     }
     var reads = FollowUpReads.planned(command, engines.current(), frozenInputs.region());
@@ -1024,7 +1041,7 @@ public final class MutationPanel extends DialogScaffold {
 
   /// The follow-through of a finished run, or null when the engine did not report it done or Studio
   /// lost track of it: then what changed is for recovery, not for a check.
-  private static OperationFollowThrough.Operation followThrough(
+  private static OperationFollowThrough.@Nullable Operation followThrough(
       MutationRuns.Run run, List<Invocation> reads) {
     var evidence = CompletionEvidence.of(run);
     if (evidence.ownershipUnresolved()
@@ -1046,7 +1063,7 @@ public final class MutationPanel extends DialogScaffold {
         evidence.saved().orElseThrow().reversals());
   }
 
-  private static boolean needsRecovery(MutationRuns.Run run) {
+  private static boolean needsRecovery(MutationRuns.@Nullable Run run) {
     return RecoveryEligibility.of(run).available();
   }
 
@@ -1111,7 +1128,7 @@ public final class MutationPanel extends DialogScaffold {
     var run = shown;
     int last = run == null ? 0 : run.lastReportedStage();
     stageProgress.setVisible(last > 0);
-    if (last == 0) {
+    if (run == null || last == 0) {
       progress.setCount(0, OptionalLong.empty(), "stages", false);
       return;
     }
@@ -1181,13 +1198,13 @@ public final class MutationPanel extends DialogScaffold {
           operation, run.readChoice() == ReadChoice.AFTER_COMMAND, run.settlementOrder());
   }
 
-  private void showHistory(List<MutationRuns.Run> all, MutationRuns.Run preferred) {
+  private void showHistory(List<MutationRuns.Run> all, MutationRuns.@Nullable Run preferred) {
     shown = history.replace(all, shown, preferred);
     if (lifetime.idle()) showHistorySelection(preferred);
     updateButtons();
   }
 
-  private void showHistorySelection(MutationRuns.Run preferred) {
+  private void showHistorySelection(MutationRuns.@Nullable Run preferred) {
     if (shown == null) {
       if (history.selectionEvicted())
         setDetails("The selected result is no longer listed. Review a command to start again.");
@@ -1256,10 +1273,11 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   private void verificationAvailabilityChanged() {
-    if (closed || !showingRun() || shown.running()) return;
-    var live = liveVerificationGuidance(shown);
-    var state = runCheck.verification(shown);
-    boolean changed = runCheck.present(hasReviewedReads(shown) ? shown : null);
+    var run = shown;
+    if (closed || run == null || !showingRun() || run.running()) return;
+    var live = liveVerificationGuidance(run);
+    var state = runCheck.verification(run);
+    boolean changed = runCheck.present(hasReviewedReads(run) ? run : null);
     if (live.equals(displayedVerification) && state == displayedState) {
       if (changed) {
         placeNextStep();
@@ -1267,7 +1285,7 @@ public final class MutationPanel extends DialogScaffold {
       }
       return;
     }
-    showCompletedRun(shown);
+    showCompletedRun(run);
     updateButtons();
   }
 

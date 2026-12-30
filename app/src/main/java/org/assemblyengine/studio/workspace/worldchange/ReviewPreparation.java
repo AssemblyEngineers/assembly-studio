@@ -23,6 +23,7 @@ import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.command.ServerChoices;
 import org.assemblyengine.studio.workspace.command.ServerFileLocation;
 import org.assemblyengine.studio.workspace.command.SnapshotAge;
+import org.jspecify.annotations.Nullable;
 
 /// Captures a review and reads the facts the form shows beside it, on a worker.
 ///
@@ -48,18 +49,18 @@ final class ReviewPreparation {
       Path configuration,
       String server,
       CommandTarget target,
-      SiteState remembered) {}
+      @Nullable SiteState remembered) {}
 
   /// This plan's earlier Apply on the server, which a roll back undid.
   ///
   /// @param rollback the receipt of the finished roll back, or null when none is on record
   /// @param modified that receipt file's date, or null
-  record RolledBack(String apply, String rollback, Instant modified) {
+  record RolledBack(String apply, @Nullable String rollback, @Nullable Instant modified) {
     /// Names the earlier Apply a roll back undid, and which receipt did and when, as the Plan
     /// pane's own history does.
     ///
     /// @param date how the site names a receipt's date
-    String describe(BiFunction<String, Instant, String> date) {
+    String describe(BiFunction<String, @Nullable Instant, String> date) {
       String text = "Apply " + CommandDefaults.shortId(apply) + " was rolled back";
       if (rollback == null) return text + ".";
       var when = date.apply(rollback, modified);
@@ -73,7 +74,7 @@ final class ReviewPreparation {
     }
   }
 
-  record PriorApply(String activeReceipt, RolledBack reversed) {
+  record PriorApply(String activeReceipt, @Nullable RolledBack reversed) {
     private static final PriorApply NONE = new PriorApply("", null);
   }
 
@@ -82,8 +83,8 @@ final class ReviewPreparation {
   /// @param counts what the plan of an Apply changes, or null when its cells can't be read
   record PreparedReview(
       MutationReview command,
-      PlanEvidence.CellCounts counts,
-      String serverNotice,
+      PlanEvidence.@Nullable CellCounts counts,
+      @Nullable String serverNotice,
       String snapshotAge,
       String recordDate,
       PriorApply priorApply) {}
@@ -94,7 +95,7 @@ final class ReviewPreparation {
   record Prepared(PreparedReview review) implements Outcome {}
 
   /// @param reason the review's own failure, or null when the problem was not one
-  record Failed(String text, MutationReview.Failure reason) implements Outcome {}
+  record Failed(String text, MutationReview.@Nullable Failure reason) implements Outcome {}
 
   /// The chosen servers file is in the site, where no review reads one.
   private static final class SiteRefusal extends Exception {
@@ -107,7 +108,7 @@ final class ReviewPreparation {
 
   private final Path site;
   private final MutationPanel.Capture capture;
-  private SwingWorker<PreparedReview, Void> worker;
+  private @Nullable SwingWorker<PreparedReview, Void> worker;
 
   ReviewPreparation(Path site, MutationPanel.Capture capture) {
     this.site = site;
@@ -153,16 +154,19 @@ final class ReviewPreparation {
     }
   }
 
-  private static Failed failure(Throwable problem, MutationReview.Mode mode) {
-    if (problem instanceof SiteRefusal refused) return new Failed(refused.getMessage(), null);
+  private static Failed failure(@Nullable Throwable problem, MutationReview.Mode mode) {
+    // A refusal and a review failure are always made with their words.
+    if (problem instanceof SiteRefusal refused)
+      return new Failed(Objects.requireNonNull(refused.getMessage()), null);
     String general = "Review could not be prepared. Check the inputs and local files.";
     if (!(problem instanceof MutationReview.ReviewException failure))
       return new Failed(general, null);
+    var words = Objects.requireNonNull(failure.getMessage());
     return new Failed(
         switch (failure.reason()) {
-          case LINK -> failure.getMessage();
-          case LIMIT -> failure.getMessage() + "\n\n" + LIMIT_LEFT_OUT;
-          case TOO_LARGE_FOR_SERVER -> failure.getMessage();
+          case LINK -> words;
+          case LIMIT -> words + "\n\n" + LIMIT_LEFT_OUT;
+          case TOO_LARGE_FOR_SERVER -> words;
           case CHANGED ->
               "A file changed while Studio was preparing the review. Review the command again.";
           case INVALID_CONFIGURATION ->
@@ -171,7 +175,7 @@ final class ReviewPreparation {
               mode == MutationReview.Mode.APPLY
                   ? "The selected plan or applied change could not be read. Choose another and review the"
                       + " command again."
-                  : failure.getMessage();
+                  : words;
           case LATER_STAGE ->
               "A later stage is still applied. Choose that stage or roll back all completed"
                   + " stages.";
@@ -267,7 +271,7 @@ final class ReviewPreparation {
         : new PriorApply("", new RolledBack(apply, null, null));
   }
 
-  private static Instant modified(Path file) {
+  private static @Nullable Instant modified(Path file) {
     try {
       return Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toInstant();
     } catch (IOException unavailable) {

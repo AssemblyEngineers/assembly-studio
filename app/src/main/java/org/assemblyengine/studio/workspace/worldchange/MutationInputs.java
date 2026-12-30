@@ -25,6 +25,7 @@ import org.assemblyengine.studio.workspace.command.CommandPickers;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.ServerInputs;
+import org.jspecify.annotations.Nullable;
 
 /// The form before a review: the servers file, the server, the plan or receipt, and the site's
 /// choices for them.
@@ -58,8 +59,8 @@ final class MutationInputs {
   // newer than what the site offered before they typed it.
   private final Set<JTextField> edited = new HashSet<>();
   private boolean choosing;
-  private CommandDefaults defaults;
-  private CommandDefaults waitingDefaults;
+  private @Nullable CommandDefaults defaults;
+  private @Nullable CommandDefaults waitingDefaults;
 
   /// @param canChoose whether the form can take the site's choices now
   /// @param changed told when the person changes an input
@@ -95,7 +96,8 @@ final class MutationInputs {
         mode == MutationReview.Mode.APPLY ? "Plan" : "Applied change",
         FormLayout.slot(artifact),
         "");
-    artifactHint = form.hintAt(ServerInputs.ROWS, 0);
+    // The row added above has a hint line.
+    artifactHint = Objects.requireNonNull(form.hintAt(ServerInputs.ROWS, 0));
     artifactHint.setName("mutationArtifactHint");
     if (mode == MutationReview.Mode.APPLY) {
       selectedPlanNotice.setName("mutationSelectedPlanNotice");
@@ -237,7 +239,7 @@ final class MutationInputs {
 
   /// Picker reads can be behind the region already remembered by another form on this EDT. The
   /// latest picker region still supplies the site's declared bounds when none is remembered.
-  SiteState.Region region() {
+  SiteState.@Nullable Region region() {
     var state = serverInputs.remembered();
     if (state != null && state.region() != null) return state.region();
     var choices = waitingDefaults == null ? defaults : waitingDefaults;
@@ -276,7 +278,7 @@ final class MutationInputs {
   }
 
   /// Why the inputs cannot be reviewed, or null.
-  String problem() {
+  @Nullable String problem() {
     try {
       if (!Path.of(config.getText()).isAbsolute())
         return "Choose an absolute path to a servers file.";
@@ -287,7 +289,7 @@ final class MutationInputs {
     return artifactProblem();
   }
 
-  private String artifactProblem() {
+  private @Nullable String artifactProblem() {
     boolean apply = mode == MutationReview.Mode.APPLY;
     var text = artifact.getText();
     if (text.isBlank()) {
@@ -313,7 +315,7 @@ final class MutationInputs {
   }
 
   /// Why a Roll back form cannot read the site's receipts, or null.
-  String storeProblem() {
+  @Nullable String storeProblem() {
     return mode == MutationReview.Mode.APPLY || defaults == null
         ? null
         : defaults.receipts().rollbackStoreProblem();
@@ -326,7 +328,7 @@ final class MutationInputs {
   /// Says under the plan or receipt field what is wrong with it.
   ///
   /// @param shownReason the sentence already beside the buttons, or null
-  void updateArtifactHint(String shownReason) {
+  void updateArtifactHint(@Nullable String shownReason) {
     // With no plan or receipt to choose, the line beside the buttons says so, next to the button
     // for the step before. Saying it under the empty field as well would be the same sentence
     // twice.

@@ -1,11 +1,13 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the latest completed operation for one open site. Transitions and callbacks run on the
 /// event thread. A newer operation takes over the site's single pending record, even if an earlier
@@ -13,7 +15,7 @@ import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.St
 public final class SiteOperationVerification {
   interface Progress {
     /// Null means the record is absent. An unreadable record fails the load.
-    CompletableFuture<State> load();
+    CompletableFuture<@Nullable State> load();
 
     CompletableFuture<Void> save(State state);
   }
@@ -33,7 +35,7 @@ public final class SiteOperationVerification {
       return state;
     }
 
-    public boolean sameRevision(Checkpoint other) {
+    public boolean sameRevision(@Nullable Checkpoint other) {
       return other != null && state == other.state;
     }
 
@@ -56,11 +58,11 @@ public final class SiteOperationVerification {
 
   private final Path site;
   private final OperationFollowThrough followThrough;
-  private final Progress progress;
+  private final @Nullable Progress progress;
   private final Consumer<State> changed;
   private final Consumer<Checkpoint> saveNotice;
   private final Runnable reportUnreadable;
-  private Checkpoint checkpoint;
+  private @Nullable Checkpoint checkpoint;
   private boolean unreadable;
   private boolean closed;
   private long latestSettlement;
@@ -68,7 +70,7 @@ public final class SiteOperationVerification {
   public SiteOperationVerification(
       Path site,
       OperationFollowThrough.Runner runner,
-      Progress progress,
+      @Nullable Progress progress,
       Consumer<State> changed,
       Consumer<Checkpoint> saveNotice,
       Runnable reportUnreadable) {
@@ -80,26 +82,26 @@ public final class SiteOperationVerification {
     this.reportUnreadable = reportUnreadable;
   }
 
-  State state() {
+  @Nullable State state() {
     return followThrough.state();
   }
 
   /// A snapshot held for its block list is unavailable to automatic input discovery.
-  public String stagedSnapshot() {
+  public @Nullable String stagedSnapshot() {
     var current = state();
     return current != null && current.waitingForRegistry() ? current.snapshot() : null;
   }
 
-  public Checkpoint checkpoint() {
+  public @Nullable Checkpoint checkpoint() {
     return checkpoint;
   }
 
-  String unavailableReason() {
+  @Nullable String unavailableReason() {
     if (!closed && unreadable) return "Studio couldn’t read saved verification progress.";
     return followThrough.unavailableReason();
   }
 
-  public boolean isCurrent(State expected) {
+  public boolean isCurrent(@Nullable State expected) {
     return !closed && state() == expected;
   }
 
@@ -136,7 +138,7 @@ public final class SiteOperationVerification {
   }
 
   /// A saved operation must never displace work that this window has already accepted.
-  private void restoreLoaded(State saved, Throwable failure) {
+  private void restoreLoaded(@Nullable State saved, @Nullable Throwable failure) {
     if (failure != null) {
       unreadable = true;
       reportUnreadable.run();
@@ -152,7 +154,7 @@ public final class SiteOperationVerification {
   }
 
   /// Saves the same frozen state without resuming a read, check or comparison.
-  public Checkpoint retrySave(Checkpoint failed) {
+  public @Nullable Checkpoint retrySave(@Nullable Checkpoint failed) {
     if (closed || failed == null || checkpoint != failed || !failed.failed()) return null;
     return saveCheckpoint(failed.state(), true);
   }
@@ -166,7 +168,8 @@ public final class SiteOperationVerification {
   }
 
   private Checkpoint saveCheckpoint(State state, boolean retry) {
-    var attempt = new Checkpoint(state, progress.save(state));
+    var store = Objects.requireNonNull(progress); // A checkpoint is made only where there is one.
+    var attempt = new Checkpoint(state, store.save(state));
     checkpoint = attempt;
     // Initial success needs no message. A retry also clears the previous failure on success.
     attempt.whenFinished(() -> {

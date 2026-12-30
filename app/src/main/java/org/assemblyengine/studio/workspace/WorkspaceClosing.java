@@ -272,7 +272,7 @@ final class WorkspaceClosing implements AutoCloseable {
   private void awaitRetry(CloseRequest request, WorkspaceCloseSnapshot files, Checkpoint reviewed) {
     if (!stillApproved(request, files)) return;
     var current = verification.checkpoint();
-    if (!reviewed.sameRevision(current)) {
+    if (current == null || !reviewed.sameRevision(current)) {
       showVerificationChange("Verification progress changed. Review it before closing.");
       request.finish(null);
     } else if (current.pending()) {
@@ -335,7 +335,8 @@ final class WorkspaceClosing implements AutoCloseable {
       var current = verification.checkpoint();
       var reviewed = approved.checkpoint();
       if (current == reviewed) return true;
-      if (reviewed != null && reviewed.sameRevision(current) && current.saved()) return true;
+      if (reviewed != null && current != null && reviewed.sameRevision(current) && current.saved())
+        return true;
       showVerificationChange("Verification progress changed. Review it before quitting.");
       return false;
     }

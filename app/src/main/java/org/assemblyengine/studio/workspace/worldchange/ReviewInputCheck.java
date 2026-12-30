@@ -11,6 +11,7 @@ import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.workspace.command.ReceiptEligibility;
 import org.assemblyengine.studio.workspace.worldchange.MutationAdmission.Refusal;
 import org.assemblyengine.studio.workspace.worldchange.MutationReviewLifetime.Check;
+import org.jspecify.annotations.Nullable;
 
 /// Compares a frozen review with the disk, off the event thread, and says why it no longer holds.
 ///
@@ -21,7 +22,8 @@ final class ReviewInputCheck {
   // Said once a review has been ended. The form is back on its inputs, and Review is the button.
   static final String SITE_CHANGED =
       "A file in this site changed after the review. Review the command again.";
-  static final String OUTSIDE_CHANGED = Refusal.ENGINE_CHANGED.reason();
+  static final String OUTSIDE_CHANGED =
+      Objects.requireNonNull(Refusal.ENGINE_CHANGED.reason()); // Only a waiting refusal is silent.
 
   static final String ENGINE_UNREADABLE =
       "Studio can no longer read the engine this review used. Review the command again.";
@@ -34,16 +36,17 @@ final class ReviewInputCheck {
 
   /// How a frozen review is compared with the disk, which a test replaces to count the checks.
   interface InputCheck {
-    MutationReview.Part changed(MutationReview frozen) throws MutationReview.ReviewException;
+    MutationReview.@Nullable Part changed(MutationReview frozen)
+        throws MutationReview.ReviewException;
   }
 
-  private final BiConsumer<Check, String> finished;
+  private final BiConsumer<Check, @Nullable String> finished;
   private InputCheck reader = MutationReview::changed;
   private boolean closed;
 
   /// @param finished takes each check with the reason its review no longer holds, or null when
   ///   nothing differs; called on the event thread, and never after [#close()]
-  ReviewInputCheck(BiConsumer<Check, String> finished) {
+  ReviewInputCheck(BiConsumer<Check, @Nullable String> finished) {
     this.finished = Objects.requireNonNull(finished);
   }
 
@@ -87,7 +90,7 @@ final class ReviewInputCheck {
     return REVIEWED_UNREADABLE;
   }
 
-  private static String checkInputs(InputCheck check, MutationReview frozen) {
+  private static @Nullable String checkInputs(InputCheck check, MutationReview frozen) {
     try {
       var part = check.changed(frozen);
       if (part == null) return null;
@@ -95,7 +98,8 @@ final class ReviewInputCheck {
     } catch (MutationReview.ReviewException ex) {
       return ex.reason() == MutationReview.Failure.LINK
               || ex.reason() == MutationReview.Failure.LIMIT
-          ? ex.getMessage()
+          // A review failure is always made with its words.
+          ? Objects.requireNonNull(ex.getMessage())
           : unreadable(frozen);
     } catch (RuntimeException ex) {
       return unreadable(frozen);
@@ -105,7 +109,9 @@ final class ReviewInputCheck {
   private static String siteChangeReason(MutationReview frozen) {
     if (frozen.mode() == MutationReview.Mode.APPLY) return SITE_CHANGED;
     var selected = ReceiptInspection.inspect(frozen.site(), frozen.artifact());
-    if (selected.receipt() == null) return ReceiptEligibility.readReason(selected);
+    // A result without its record is never unverified, so it has a reason.
+    if (selected.receipt() == null)
+      return Objects.requireNonNull(ReceiptEligibility.readReason(selected));
     var problem = ReceiptStoreInspection.inspect(frozen.site()).rollbackStoreProblem();
     return problem == null ? SITE_CHANGED : problem;
   }

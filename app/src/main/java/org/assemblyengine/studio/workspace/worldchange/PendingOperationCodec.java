@@ -24,6 +24,7 @@ import org.assemblyengine.studio.serve.RollbackComparison.Unavailable;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Phase;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.jspecify.annotations.Nullable;
 
 /// Persists the frozen inputs still needed for a retry. Earlier records have no reversal pairs.
 final class PendingOperationCodec {
@@ -82,17 +83,19 @@ final class PendingOperationCodec {
     return fields;
   }
 
-  static State decode(String text, Path site) {
+  static @Nullable State decode(String text, Path site) {
     try {
-      var root = Json.object(Json.parse(text));
+      // A record that lacks a required member throws here and is reported as unreadable.
+      var root = Json.object(Objects.requireNonNull(Json.parse(text)));
       if (!Long.valueOf(1).equals(root.get("version")) || !site.equals(path(root, "site")))
         return null;
       var operation = decodeOperation(root, site);
-      var phase = Phase.valueOf((String) root.get("phase"));
+      var phase = Phase.valueOf(text(root, "phase"));
       var snapshot = (String) root.get("snapshot");
       if (snapshot != null && !snapshot.matches("[0-9a-f]{64}")) return null;
-      var unchecked = strings(root.get("unchecked"));
-      var differences = strings(root.getOrDefault("differences", List.of()));
+      var unchecked = strings(Objects.requireNonNull(root.get("unchecked")));
+      var differences =
+          strings(Objects.requireNonNull(root.getOrDefault("differences", List.of())));
       if (!validProgress(operation, phase, snapshot, unchecked, differences)) return null;
       var state =
           new State(
@@ -103,7 +106,7 @@ final class PendingOperationCodec {
     }
   }
 
-  private static State restoreSnapshot(Map<String, Object> root, State state) {
+  private static State restoreSnapshot(Map<String, @Nullable Object> root, State state) {
     if (state.operation().apply() || state.snapshot() == null) return state;
     if (canBindSnapshot(state)
         && snapshotBinding(fields(state)).equals(root.get("snapshot_binding"))) return state;
@@ -139,7 +142,8 @@ final class PendingOperationCodec {
     }
   }
 
-  private static Optional<RollbackComparison> retryOutcome(Map<String, Object> root, Phase phase) {
+  private static Optional<RollbackComparison> retryOutcome(
+      Map<String, @Nullable Object> root, Phase phase) {
     if (!root.containsKey("comparison_unavailable")) return Optional.empty();
     if (phase != Phase.COMPARISON_FAILED
         || !"unreadable".equals(root.get("comparison_unavailable")))
@@ -147,25 +151,25 @@ final class PendingOperationCodec {
     return Optional.of(new Unavailable(Reason.UNREADABLE));
   }
 
-  private static Operation decodeOperation(Map<String, Object> root, Path site) {
+  private static Operation decodeOperation(Map<String, @Nullable Object> root, Path site) {
     var target =
         root.containsKey("engine_digest")
             ? new MutationReview.ReadTarget(
-                (String) root.get("engine_digest"), (String) root.get("servers_digest"))
+                text(root, "engine_digest"), text(root, "servers_digest"))
             : null;
-    var reads = decodeReads(root.get("reads"), target != null);
+    var reads = decodeReads(Objects.requireNonNull(root.get("reads")), target != null);
     var operation =
         new Operation(
-            (Boolean) root.get("apply"),
-            (String) root.get("server"),
+            (Boolean) Objects.requireNonNull(root.get("apply")),
+            text(root, "server"),
             reads,
-            strings(root.get("receipts")),
+            strings(Objects.requireNonNull(root.get("receipts"))),
             path(root, "executable"),
             site,
             (String) root.get("plan"),
             (String) root.get("baseline"),
             target,
-            Json.array(root.getOrDefault("reversals", List.of())).stream()
+            Json.array(Objects.requireNonNull(root.getOrDefault("reversals", List.of()))).stream()
                 .map(PendingOperationCodec::decodeReceipt)
                 .toList());
     if (!reads.isEmpty()) operation.readConfiguration();
@@ -176,18 +180,18 @@ final class PendingOperationCodec {
     return Json.array(value).stream().map(item -> decodeRead(item, reviewedTarget)).toList();
   }
 
-  private static Invocation decodeRead(Object item, boolean reviewedTarget) {
-    var fields = Json.object(item);
+  private static Invocation decodeRead(@Nullable Object item, boolean reviewedTarget) {
+    var fields = Json.object(Objects.requireNonNull(item));
     var executable = path(fields, "executable");
     return new Invocation(
         executable,
         path(fields, "directory"),
-        strings(fields.get("arguments")),
+        strings(Objects.requireNonNull(fields.get("arguments"))),
         reviewedTarget ? new Engine(executable) : null);
   }
 
-  private static Receipt decodeReceipt(Object item) {
-    var fields = Json.object(item);
+  private static Receipt decodeReceipt(@Nullable Object item) {
+    var fields = Json.object(Objects.requireNonNull(item));
     boolean hasRequest = fields.containsKey("request");
     var expected =
         hasRequest
@@ -195,15 +199,15 @@ final class PendingOperationCodec {
             : Set.of("receipt_id", "rolls_back");
     if (!fields.keySet().equals(expected)) throw new IllegalArgumentException("Invalid reversal");
     return new Receipt(
-        (String) fields.get("receipt_id"),
-        (String) fields.get("rolls_back"),
-        hasRequest ? Optional.of((String) fields.get("request")) : Optional.empty());
+        text(fields, "receipt_id"),
+        text(fields, "rolls_back"),
+        hasRequest ? Optional.of(text(fields, "request")) : Optional.empty());
   }
 
   private static boolean validProgress(
       Operation operation,
       Phase phase,
-      String snapshot,
+      @Nullable String snapshot,
       List<String> unchecked,
       List<String> differences) {
     if (operation.apply()) {
@@ -215,12 +219,20 @@ final class PendingOperationCodec {
     if (!unchecked.isEmpty() || !differences.isEmpty()) return false;
     if (phase == Phase.COMPARISON_FAILED && snapshot == null) return false;
     if (snapshot != null && !operation.reversals().isEmpty())
-      new Query(operation.plan(), operation.server(), snapshot, operation.reversals());
+      new Query(
+          Objects.requireNonNull(operation.plan()),
+          operation.server(),
+          snapshot,
+          operation.reversals());
     return true;
   }
 
-  private static Path path(Map<String, Object> fields, String key) {
-    return Path.of((String) fields.get(key));
+  private static Path path(Map<String, @Nullable Object> fields, String key) {
+    return Path.of(text(fields, key));
+  }
+
+  private static String text(Map<String, @Nullable Object> fields, String key) {
+    return (String) Objects.requireNonNull(fields.get(key));
   }
 
   private static List<String> strings(Object value) {

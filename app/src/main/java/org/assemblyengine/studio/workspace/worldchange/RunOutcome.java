@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.Blocked;
@@ -10,6 +11,7 @@ import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
 import org.assemblyengine.studio.cli.MutationRuns.Run;
 import org.assemblyengine.studio.serve.RollbackComparison;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.jspecify.annotations.Nullable;
 
 /// How a settled world command ended, in the only terms Studio can stand behind.
 ///
@@ -86,7 +88,9 @@ sealed interface RunOutcome {
   record EarlierCellsLeft(Optional<String> server, boolean lostTarget, boolean staged)
       implements RunOutcome {
     private static EarlierCellsLeft of(CompletionEvidence evidence, MutationReview review) {
-      var settled = evidence.reported().reportedEvents().reportedTerminal().findings();
+      // Only reached when the report names only earlier cells, which its terminal line says.
+      var events = Objects.requireNonNull(evidence.reported().reportedEvents());
+      var settled = Objects.requireNonNull(events.reportedTerminal()).findings();
       var servers = settled.stream().map(f -> evidence.sentTo(f.name())).distinct().toList();
       boolean rollback = review.mode() != MutationReview.Mode.APPLY;
       return new EarlierCellsLeft(
@@ -191,7 +195,7 @@ sealed interface RunOutcome {
 
   /// @param run a run that has settled
   /// @param verification the follow-through of this run, or null when it is not known here
-  static RunOutcome of(Run run, State verification) {
+  static RunOutcome of(Run run, @Nullable State verification) {
     var evidence = CompletionEvidence.of(run);
     if (evidence.canceledBeforeStart()) return new CanceledBeforeStart();
     if (evidence.refusedBeforeLaunch()) return new FailedNothingChanged();
@@ -226,7 +230,7 @@ sealed interface RunOutcome {
     };
   }
 
-  private static RunOutcome completed(ReadChoice choice, State verification) {
+  private static RunOutcome completed(ReadChoice choice, @Nullable State verification) {
     if (verification == null)
       return new VerificationPending(
           switch (choice) {
@@ -316,7 +320,7 @@ sealed interface RunOutcome {
   /// again.
   ///
   /// @param live why a check cannot run right now, or empty
-  default Step step(Optional<String> live) {
+  default @Nullable Step step(Optional<String> live) {
     return switch (this) {
       case Verified _, CanceledBeforeStart _, FailedNothingChanged _, EarlierCellsLeft _ -> null;
       case DoneWithDifferences _ -> Step.RUN;

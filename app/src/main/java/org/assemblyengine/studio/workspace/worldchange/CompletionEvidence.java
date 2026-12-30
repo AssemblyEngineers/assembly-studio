@@ -3,12 +3,14 @@ package org.assemblyengine.studio.workspace.worldchange;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.cli.MutationEvidence;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationRuns.Run;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.jspecify.annotations.Nullable;
 
 /// What a settled run's evidence shows, before anyone decides what to tell the person.
 ///
@@ -66,12 +68,13 @@ record CompletionEvidence(
   boolean onlyEarlierCellsLeft() {
     var events = reported.reportedEvents();
     return reported.status() == MutationOutcome.Status.REPORTED_REFUSAL
-        && events.onlyEarlierCellsLeft();
+        // A refusal is only ever read from the report's events.
+        && Objects.requireNonNull(events).onlyEarlierCellsLeft();
   }
 
   /// The server that the saved records say the change with the ID `receipt` was sent to, or empty
   /// when they do not say. The command that reports a change may have named another server.
-  Optional<String> sentTo(String receipt) {
+  Optional<String> sentTo(@Nullable String receipt) {
     return saved.map(MutationEvidence.Result::store).stream()
         .flatMap(store -> store.receipts().stream())
         .filter(entry -> entry.id().equals(receipt))

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.worldchange;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.Locale;
+import java.util.Objects;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.cli.MutationEvents;
 import org.assemblyengine.studio.cli.MutationOutcome;
@@ -35,7 +36,8 @@ public final class RollbackReport {
   }
 
   public static String recordedRequest(ReceiptInspection.Result result) {
-    var receipt = result.receipt();
+    // The one caller has already required the receipt of the record it shows.
+    var receipt = Objects.requireNonNull(result.receipt());
     // Only a full read checks that a receipt without a request fingerprint has no request file.
     if (result.version() != null && receipt.requestFingerprint() == null) return requested(0);
     return receipt.cells() == null ? "Reversal request count unknown" : requested(receipt.cells());
@@ -61,7 +63,9 @@ public final class RollbackReport {
       left.add(stage.left(), "stage " + StagePresentation.number(stage.stage()) + " ");
     if (complete) {
       var terminal = events.reportedTerminal();
-      text.append("\nThe engine reported ").append(requested(terminal.cells())).append('.');
+      // Success is only read from a finished line, which always counts its cells.
+      var cells = Objects.requireNonNull(Objects.requireNonNull(terminal).cells());
+      text.append("\nThe engine reported ").append(requested(cells)).append('.');
       left.add(terminal.left(), "");
     }
     left.append(text, leftSource(complete, !events.reportedStages().isEmpty()), details);

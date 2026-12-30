@@ -27,6 +27,7 @@ import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.jspecify.annotations.Nullable;
 
 /// Presents the retained runs without deriving identity from their mutable position or status.
 final class MutationHistory {
@@ -76,14 +77,14 @@ final class MutationHistory {
   private boolean replacing;
   private boolean evicted;
   private long generation;
-  private SwingWorker<List<Run>, Void> worker;
+  private @Nullable SwingWorker<List<Run>, Void> worker;
   private boolean closed;
 
   /// What a history read found, given on the event thread.
   interface Loaded {
     /// @param all every run kept for the site, oldest first
     /// @param preferred the run to select when it is listed, or null
-    void loaded(List<Run> all, Run preferred);
+    void loaded(List<Run> all, @Nullable Run preferred);
 
     /// The site could not be resolved, or the list could not be shown.
     void unreadable();
@@ -94,7 +95,7 @@ final class MutationHistory {
   MutationHistory(
       MutationRuns runs,
       Path site,
-      Consumer<Run> selected,
+      Consumer<@Nullable Run> selected,
       Consumer<Boolean> expanded,
       Loaded loaded) {
     this.runs = Objects.requireNonNull(runs);
@@ -120,7 +121,7 @@ final class MutationHistory {
   /// and none answers after [#close()]. A run still going reloads the list once it finishes.
   ///
   /// @param preferred the run to select when the read lists it, or null
-  void reload(Run preferred) {
+  void reload(@Nullable Run preferred) {
     if (closed) return;
     long ticket = ++generation;
     if (worker != null) worker.cancel(true);
@@ -182,7 +183,7 @@ final class MutationHistory {
   }
 
   /// @param showing the run on show, or null
-  void updateControls(Run showing) {
+  void updateControls(@Nullable Run showing) {
     if (showing != null) describe(showing);
     caption.setVisible(showing != null && !caption.getText().isEmpty());
     refresh.setVisible(disclosure.isVisible() && picker.isVisible());
@@ -190,7 +191,7 @@ final class MutationHistory {
 
   /// Keeps numbers for runs still in the list, so retries in the same minute stay distinguishable
   /// and an eviction does not rename the other rows. The numbers belong only to this dialog.
-  Run replace(List<Run> all, Run shown, Run preferred) {
+  @Nullable Run replace(List<Run> all, @Nullable Run shown, @Nullable Run preferred) {
     var retained = new IdentityHashMap<Run, Entry>();
     for (var run : all) {
       var previous = entries.get(run);

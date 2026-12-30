@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
 import org.assemblyengine.studio.cli.MutationRuns.Run;
+import org.jspecify.annotations.Nullable;
 
 /// Whether a settled command leaves the person something to inspect before another world command.
 ///
@@ -15,7 +16,7 @@ enum RecoveryEligibility {
   /// Stages finished and the command did not, so the world holds part of a staged change.
   PARTIAL_STAGES;
 
-  static RecoveryEligibility of(Run run) {
+  static RecoveryEligibility of(@Nullable Run run) {
     return run == null || run.running() ? NOT_NEEDED : of(CompletionEvidence.of(run));
   }
 

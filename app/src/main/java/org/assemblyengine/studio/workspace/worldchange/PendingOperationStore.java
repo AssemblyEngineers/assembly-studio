@@ -15,6 +15,7 @@ import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps pending verification in Studio's preferences so it can be shown when the site reopens.
 public final class PendingOperationStore implements SiteOperationVerification.Progress {
@@ -30,7 +31,7 @@ public final class PendingOperationStore implements SiteOperationVerification.Pr
   }
 
   @Override
-  public CompletableFuture<State> load() {
+  public CompletableFuture<@Nullable State> load() {
     return load(file, site);
   }
 
@@ -48,7 +49,7 @@ public final class PendingOperationStore implements SiteOperationVerification.Pr
         .resolve(LayoutStore.stem(site, siteName) + ".json");
   }
 
-  static CompletableFuture<State> load(Path file, Path site) {
+  static CompletableFuture<@Nullable State> load(Path file, Path site) {
     var record = file.toAbsolutePath().normalize();
     var root = site.toAbsolutePath().normalize();
     // Capture the barrier at open, before dispatching the read. Atomic replacement makes the
@@ -60,7 +61,7 @@ public final class PendingOperationStore implements SiteOperationVerification.Pr
             task -> Thread.ofVirtual().name("studio-operation-read").start(task));
   }
 
-  private static State read(Path file, Path root) {
+  private static @Nullable State read(Path file, Path root) {
     try {
       var attributes =
           Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -87,7 +88,7 @@ public final class PendingOperationStore implements SiteOperationVerification.Pr
     return WRITES.enqueue(record, () -> write(record, payload(state)));
   }
 
-  private static byte[] payload(State state) throws IOException {
+  private static byte @Nullable [] payload(State state) throws IOException {
     if (!OperationFollowThrough.pending(state)) return null;
     var text = OperationFollowThrough.encode(state);
     if (!StandardCharsets.UTF_8.newEncoder().canEncode(text))
@@ -108,7 +109,7 @@ public final class PendingOperationStore implements SiteOperationVerification.Pr
     return WRITES.flush();
   }
 
-  private static void write(Path file, byte[] bytes) throws IOException {
+  private static void write(Path file, byte @Nullable [] bytes) throws IOException {
     if (bytes == null) {
       Files.deleteIfExists(file);
       return;

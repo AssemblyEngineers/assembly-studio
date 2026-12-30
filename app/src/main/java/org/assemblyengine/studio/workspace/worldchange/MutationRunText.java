@@ -10,6 +10,7 @@ import org.assemblyengine.studio.cli.StagePresentation;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.FindingReport;
+import org.jspecify.annotations.Nullable;
 
 /// The words for a frozen command and for a saved run of one.
 ///
@@ -94,14 +95,14 @@ final class MutationRunText {
   }
 
   /// Process output can identify a receipt even when its local evidence still needs recovery.
-  record ReportedResult(String receipt, String text, List<EngineFinding> findings) {}
+  record ReportedResult(@Nullable String receipt, String text, List<EngineFinding> findings) {}
 
   /// What the engine reported of a finished run: the receipt it named, if any, and its words.
   static ReportedResult reported(MutationOutcome.Result result, MutationReview review) {
     var events = result.reportedEvents();
     if (events == null) return new ReportedResult(null, "", List.of());
     var terminal = events.reportedTerminal();
-    String receipt = terminal == null ? null : terminal.receiptId();
+    var receipt = terminal == null ? null : terminal.receiptId();
     var text = new StringBuilder(warningText(events.warnings()));
     text.append(terminalText(terminal, result.status()));
     if (events.omittedFindings() > 0)
@@ -131,7 +132,7 @@ final class MutationRunText {
   }
 
   private static String terminalText(
-      MutationEvents.Terminal terminal, MutationOutcome.Status status) {
+      MutationEvents.@Nullable Terminal terminal, MutationOutcome.Status status) {
     if (terminal == null) return "";
     if (!terminal.findings().isEmpty())
       return "\nEngine output: " + FindingReport.text(terminal.findings());

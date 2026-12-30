@@ -3,13 +3,15 @@ package org.assemblyengine.studio.workspace.worldchange;
 import java.nio.file.Path;
 import java.util.Objects;
 import org.assemblyengine.studio.cli.MutationReview;
-import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.SiteState.Region;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.jspecify.annotations.Nullable;
 
 /// Admission to a command from a displayed review. A null refusal permits the action. A refusal for
 /// the review itself bars both actions and acknowledgement. File checks and site ownership still
 /// govern launch after admission.
-record MutationAdmission(Refusal review, Refusal dryRun, Refusal write) {
+record MutationAdmission(
+    @Nullable Refusal review, @Nullable Refusal dryRun, @Nullable Refusal write) {
   enum Activity {
     IDLE,
     COMMAND,
@@ -37,25 +39,28 @@ record MutationAdmission(Refusal review, Refusal dryRun, Refusal write) {
         "Studio can’t name every stage this would roll back. Roll back one applied change instead."),
     ACKNOWLEDGEMENT("Acknowledge the change before running.");
 
-    private final String reason;
+    private final @Nullable String reason;
 
-    Refusal(String reason) {
+    Refusal(@Nullable String reason) {
       this.reason = reason;
     }
 
-    String reason() {
+    @Nullable String reason() {
       return reason;
     }
   }
 
   /// The Engine selection and region belong to both commands. The block list and snapshot describe
   /// the Apply review, so Roll back keeps them unknown on both sides.
-  record ReviewInputs(Path executable, SiteState.Region region, CommandFlow.Inputs siteUses) {
+  record ReviewInputs(
+      // javac drops a qualified annotation from a compact constructor's parameter, and an
+      // incremental compile then reads region as non-null. So Region is imported and written plain.
+      @Nullable Path executable, @Nullable Region region, CommandFlow.Inputs siteUses) {
     ReviewInputs {
       Objects.requireNonNull(siteUses);
     }
 
-    Refusal changedTo(ReviewInputs current) {
+    @Nullable Refusal changedTo(ReviewInputs current) {
       if (!Objects.equals(executable, current.executable)) return Refusal.ENGINE_CHANGED;
       if (!Objects.equals(region, current.region)) return Refusal.REGION_CHANGED;
       return siteUses.equals(current.siteUses) ? null : Refusal.SITE_INPUTS_CHANGED;
@@ -68,7 +73,7 @@ record MutationAdmission(Refusal review, Refusal dryRun, Refusal write) {
 
   static MutationAdmission assess(
       MutationReview command,
-      Refusal changed,
+      @Nullable Refusal changed,
       boolean checking,
       Activity activity,
       boolean acknowledged) {
@@ -88,12 +93,12 @@ record MutationAdmission(Refusal review, Refusal dryRun, Refusal write) {
     return new MutationAdmission(refusal, refusal, refusal);
   }
 
-  private static Refusal dryRunRefusal(MutationReview command, Activity activity) {
+  private static @Nullable Refusal dryRunRefusal(MutationReview command, Activity activity) {
     if (command.mode() != MutationReview.Mode.APPLY) return Refusal.UNAVAILABLE;
     return activity == Activity.IDLE ? null : Refusal.WAIT_FOR_COMMAND;
   }
 
-  private static Refusal writeRefusal(
+  private static @Nullable Refusal writeRefusal(
       MutationReview command, Activity activity, boolean acknowledged) {
     if (activity == Activity.DRY_RUN) return Refusal.WAIT_FOR_DRY_RUN;
     // A staged rollback may only be confirmed when the review names every stage it reverses.

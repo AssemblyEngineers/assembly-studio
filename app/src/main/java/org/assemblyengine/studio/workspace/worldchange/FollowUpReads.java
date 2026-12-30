@@ -10,6 +10,7 @@ import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.contracts.TileGrid;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.jspecify.annotations.Nullable;
 
 /// The reads that follow a world command: which ones the review offers, and which are still owed.
 ///
@@ -31,7 +32,7 @@ record FollowUpReads(List<Invocation> invocations, String note) {
   /// @param current the engine chosen now, which must be the one the review froze
   /// @param region the site's saved region, or null
   static FollowUpReads planned(
-      MutationReview frozen, Optional<Engine> current, SiteState.Region region) {
+      MutationReview frozen, Optional<Engine> current, SiteState.@Nullable Region region) {
     var engine = current.filter(e -> e.executable().equals(frozen.executable()));
     if (engine.isEmpty())
       return none(
@@ -82,7 +83,7 @@ record FollowUpReads(List<Invocation> invocations, String note) {
     }
 
     /// @param state where the verification stands, or null when this window cannot see it
-    static Outstanding of(State state) {
+    static Outstanding of(@Nullable State state) {
       if (state == null) return NONE;
       return new Outstanding(state.outstandingReads(), state.waitingForRegistry());
     }
@@ -93,7 +94,7 @@ record FollowUpReads(List<Invocation> invocations, String note) {
   }
 
   /// The dimension the reviewed plan or receipt names, or null when neither says.
-  private static String dimension(MutationReview frozen) {
+  private static @Nullable String dimension(MutationReview frozen) {
     return frozen
         .planMetadata()
         .map(MutationArtifactInspection.Plan::dimension)
@@ -101,7 +102,7 @@ record FollowUpReads(List<Invocation> invocations, String note) {
         .orElse(null);
   }
 
-  private static boolean sameDimension(String region, String command) {
+  private static boolean sameDimension(String region, @Nullable String command) {
     if (command == null) return true;
     return region.replaceFirst("^minecraft:", "").equals(command.replaceFirst("^minecraft:", ""));
   }

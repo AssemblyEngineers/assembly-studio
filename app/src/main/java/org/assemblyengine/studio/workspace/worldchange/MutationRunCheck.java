@@ -6,39 +6,42 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.cli.MutationRuns.Run;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.worldchange.OperationVerificationCommand.Offer;
+import org.jspecify.annotations.Nullable;
 
 /// Holds the action offered by one displayed verification revision.
 final class MutationRunCheck {
   private final Predicate<Run> displaying;
-  private OperationVerificationCommand command;
-  private Offer offered;
-  private JButton button;
+  private @Nullable OperationVerificationCommand command;
+  private @Nullable Offer offered;
+  private @Nullable JButton button;
 
   MutationRunCheck(Predicate<Run> displaying) {
     this.displaying = displaying;
   }
 
-  void use(OperationVerificationCommand command) {
+  void use(@Nullable OperationVerificationCommand command) {
     if (this.command != command) clear();
     this.command = command;
   }
 
-  String unavailableReason(Run run) {
+  @Nullable String unavailableReason(Run run) {
     return command == null ? null : command.unavailableReason(run);
   }
 
   /// Where this run's check stands, or null when a later command replaced it.
-  OperationFollowThrough.State verification(Run run) {
+  OperationFollowThrough.@Nullable State verification(@Nullable Run run) {
     return command == null || run == null ? null : command.state(run);
   }
 
   /// The button for the check on offer, or null when none is.
-  JButton button() {
+  @Nullable JButton button() {
     return button;
   }
 
-  boolean present(Run run) {
-    var offer = command == null || run == null ? null : command.offer(run);
+  boolean present(@Nullable Run run) {
+    var command = this.command;
+    if (command == null || run == null) return clear();
+    var offer = command.offer(run);
     return offer == null ? clear() : showOffer(command, offer);
   }
 

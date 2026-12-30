@@ -10,6 +10,7 @@ import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.jspecify.annotations.Nullable;
 
 /// The registered check and its confirmation, shared by the workspace and command review on the
 /// event thread.
@@ -25,7 +26,9 @@ public final class OperationVerificationCommand {
 
   /// @param answer a test's answer to whether the owed reads should run, or null to ask in a dialog
   public OperationVerificationCommand(
-      SiteOperationVerification verification, boolean localSite, Predicate<String> answer) {
+      SiteOperationVerification verification,
+      boolean localSite,
+      @Nullable Predicate<String> answer) {
     this.verification = verification;
     this.localSite = localSite;
     confirm =
@@ -39,22 +42,22 @@ public final class OperationVerificationCommand {
     commands.bind(ID, () -> run(parent), this::unavailableReason);
   }
 
-  String unavailableReason() {
+  @Nullable String unavailableReason() {
     return localSite
         ? verification.unavailableReason()
         : "Open a local site to check a completed operation.";
   }
 
-  String unavailableReason(Run run) {
+  @Nullable String unavailableReason(Run run) {
     return owns(run) ? unavailableReason() : null;
   }
 
   /// Where this run's check stands, finished or not, or null when a later command replaced it.
-  State state(Run run) {
+  @Nullable State state(Run run) {
     return owns(run) ? verification.state() : null;
   }
 
-  Offer offer(Run run) {
+  @Nullable Offer offer(Run run) {
     var state = state(run);
     return state != null && unavailableReason() == null ? new Offer(run, state) : null;
   }
@@ -73,14 +76,11 @@ public final class OperationVerificationCommand {
   }
 
   private boolean eligible(State state, BooleanSupplier target) {
-    return state != null
-        && target.getAsBoolean()
-        && verification.isCurrent(state)
-        && unavailableReason() == null;
+    return target.getAsBoolean() && verification.isCurrent(state) && unavailableReason() == null;
   }
 
-  private void run(State state, Component parent, BooleanSupplier target) {
-    if (!eligible(state, target)) return;
+  private void run(@Nullable State state, Component parent, BooleanSupplier target) {
+    if (state == null || !eligible(state, target)) return;
     var owed = FollowUpReads.Outstanding.of(state);
     var reads = owed.reads();
     if (owed.any()

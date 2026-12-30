@@ -6,6 +6,7 @@ import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
 import org.assemblyengine.studio.cli.MutationRuns.Run;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.jspecify.annotations.Nullable;
 
 /// How the last Apply or Roll back of a plan ended, in the words its own window uses, for the pane
 /// that shows the plan.
@@ -19,13 +20,13 @@ public record WorldChangeResult(
     Banner.Kind kind,
     String headline,
     String detail,
-    String action,
-    String actionLabel) {
+    @Nullable String action,
+    @Nullable String actionLabel) {
 
   /// The result of a settled run, or null while it runs.
   ///
   /// @param check the check of the site's last operation, which knows whether it is this run's
-  public static WorldChangeResult of(Run run, OperationVerificationCommand check) {
+  public static @Nullable WorldChangeResult of(Run run, OperationVerificationCommand check) {
     if (run.running()) return null;
     var review = run.review();
     var plan =
@@ -46,7 +47,7 @@ public record WorldChangeResult(
   /// its record does not name a plan.
   ///
   /// @param check the check of the site's last operation, which is `state`
-  public static WorldChangeResult of(State state, OperationVerificationCommand check) {
+  public static @Nullable WorldChangeResult of(State state, OperationVerificationCommand check) {
     var operation = state.operation();
     if (operation.plan() == null) return null;
     return result(
