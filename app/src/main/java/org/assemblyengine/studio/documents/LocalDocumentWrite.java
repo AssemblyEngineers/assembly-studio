@@ -9,7 +9,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
@@ -54,8 +53,8 @@ final class LocalDocumentWrite {
     }
   }
 
-  @Nullable SiteWriteLock dataLock() {
-    return designs != null && designs.rawData(file) ? designs.lock() : null;
+  @Nullable WorldDesigns dataScope() {
+    return designs != null && designs.rawData(file) ? designs : null;
   }
 
   void write(@Nullable String expected, @Nullable String text, DiskWrites diskWrites)

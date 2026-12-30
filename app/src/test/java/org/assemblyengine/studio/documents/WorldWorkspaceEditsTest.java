@@ -83,6 +83,23 @@ class WorldWorkspaceEditsTest {
   }
 
   @Test
+  void redoRefusesToCreateDataAfterAnotherDesignDropsTheLastReference() throws IOException {
+    var reference = root.resolve("bay/other.ae");
+    Files.writeString(reference, "door { shape = \"shape.bin\" }");
+    var edit =
+        new WorkspaceEdit(
+            List.of(
+                local("bay/door.ae", "old", "changed"), local("bay/data/shape.bin", null, "new")));
+    var applied = assertInstanceOf(Applied.class, applier.apply(edit));
+    assertEquals("new", Files.readString(root.resolve("bay/data/shape.bin")));
+    assertTrue(applied.undo().isEmpty());
+    Files.writeString(reference, "door {}");
+    assertTrue(applied.redo().isPresent());
+    assertFalse(Files.exists(root.resolve("bay/data/shape.bin")));
+    assertEquals("old", Files.readString(root.resolve("bay/door.ae")));
+  }
+
+  @Test
   void cancellingAMixedDraftRollsBackBothFilesUnderTheWorldLock() throws IOException {
     var data = Files.createDirectory(root.resolve("bay/data")).resolve("shape.bin");
     var edit =

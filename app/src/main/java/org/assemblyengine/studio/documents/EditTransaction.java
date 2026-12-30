@@ -3,12 +3,14 @@ package org.assemblyengine.studio.documents;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
+import org.assemblyengine.studio.serve.WorkspaceEdit.LocalFile;
 import org.jspecify.annotations.Nullable;
 
 /// A failed multi-file edit reverses only the writes it completed, in reverse order. Each operation
@@ -19,9 +21,11 @@ final class EditTransaction {
   /// One reversible change. Apply and revert leave nothing behind when they fail.
   interface Write {
     /// A raw input and its referring designs must share the world lock through rollback.
-    default @Nullable SiteWriteLock dataLock() {
+    default @Nullable WorldDesigns dataScope() {
       return null;
     }
+
+    default void collectLocal(Map<Path, LocalFile> files) {}
 
     void apply(DiskWrites diskWrites) throws IOException;
 
@@ -51,14 +55,34 @@ final class EditTransaction {
   /// `forward` false runs [Write#revert] and puts back with [Write#apply].
   static Result run(List<? extends Write> order, boolean forward) {
     for (var step : order) {
-      var lock = step.dataLock();
-      if (lock == null) continue;
+      var scope = step.dataScope();
+      if (scope == null) continue;
       try {
-        return lock.locked(() -> runSteps(order, forward));
+        return scope.lock().locked(() -> runChecked(scope, order, forward));
       } catch (IOException failure) {
         return new Result(
             Optional.of(
                 new Refused("Studio couldn’t lock this world for the edit.", failure.toString())),
+            List.of());
+      }
+    }
+    return runSteps(order, forward);
+  }
+
+  /// Redo is another publication. A design outside the edit may have lost the last reference while
+  /// the edit was undone. Undo itself restores the previous state without this check.
+  private static Result runChecked(
+      WorldDesigns scope, List<? extends Write> order, boolean forward) {
+    if (forward) {
+      var files = new LinkedHashMap<Path, LocalFile>();
+      for (var step : order) step.collectLocal(files);
+      try {
+        scope.checkCoverage(files);
+      } catch (IOException failure) {
+        return new Result(
+            Optional.of(
+                new Refused(
+                    "Studio couldn’t verify the proposed data files.", failure.getMessage())),
             List.of());
       }
     }

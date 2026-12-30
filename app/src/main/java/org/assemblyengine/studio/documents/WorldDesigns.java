@@ -71,7 +71,7 @@ final class WorldDesigns {
   }
 
   void checkCoverage(Map<Path, LocalFile> files) throws IOException {
-    if (files.keySet().stream().noneMatch(this::rawData)) return;
+    world.checkCurrent();
     var changes = new LinkedHashMap<String, @Nullable String>();
     for (var entry : files.entrySet())
       changes.put(SitePath.slashed(assembly.relativize(entry.getKey())), entry.getValue().text());

@@ -24,7 +24,6 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
-import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SourceLines;
 import org.assemblyengine.studio.diff.TextPatch;
@@ -378,7 +377,6 @@ public final class WorkspaceEditApplier {
           throw new Refusal(name(file) + " is named twice by the edit.");
       }
       checkSet(files.keySet());
-      checkCoverage(files);
       return ReviewDraft.save(root, designs, files, open, active);
     } catch (Refusal refusal) {
       // Every Refusal is made with a message.
@@ -487,30 +485,19 @@ public final class WorkspaceEditApplier {
   }
 
   private Set<Path> localFiles(Path root, WorkspaceEdit edit, boolean printed) throws Refusal {
-    var local = new LinkedHashMap<Path, WorkspaceEdit.LocalFile>();
+    var local = new HashSet<Path>();
     var named = new LinkedHashSet<Path>();
     for (var change : edit.changes()) {
       if (change instanceof WorkspaceEdit.LocalFile file) {
         var path = relative(root, file.uri(), !printed);
-        if (local.putIfAbsent(path, file) != null)
-          throw new Refusal(name(path) + " is named twice by the edit.");
+        if (!local.add(path)) throw new Refusal(name(path) + " is named twice by the edit.");
         named.add(path);
       } else if (designs != null && change instanceof WorkspaceEdit.FileEdit file) {
         named.add(relative(root, file.uri()));
       }
     }
     checkSet(named);
-    checkCoverage(local);
-    return local.keySet();
-  }
-
-  private void checkCoverage(Map<Path, WorkspaceEdit.LocalFile> files) throws Refusal {
-    if (designs == null) return;
-    try {
-      designs.checkCoverage(files);
-    } catch (IOException failure) {
-      throw new Refusal("Studio couldn’t verify the proposed data files.", failure.getMessage());
-    }
+    return local;
   }
 
   private void checkSet(Collection<Path> files) throws Refusal {
@@ -873,8 +860,13 @@ public final class WorkspaceEditApplier {
     }
 
     @Override
-    public @Nullable SiteWriteLock dataLock() {
-      return diskWrite.dataLock();
+    public @Nullable WorldDesigns dataScope() {
+      return diskWrite.dataScope();
+    }
+
+    @Override
+    public void collectLocal(Map<Path, WorkspaceEdit.LocalFile> files) {
+      files.put(file, change);
     }
 
     @Override
