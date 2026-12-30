@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.BackupFailed;
@@ -228,6 +229,28 @@ class ProposalTest {
     proposal.keepReviewedFiles(first, gate, false);
     proposal.applyInvalidations(older.invalidations());
     assertEquals(Map.of("gate.ae", Proposal.FileDecision.KEPT), open().decidedFiles());
+  }
+
+  @Test
+  void firstOpenKeepsALegacyConflictReportWhenRecoveryCreatesTheLock() throws IOException {
+    var proposal = open();
+    var checkpoint = proposal.start(Optional.empty());
+    write("gate.ae", "saved later");
+    var record = CheckpointStore.open(cache, site).directory().resolve("restore.json");
+    var report =
+        """
+        {"checkpoint":%d,"write":["gate.ae"],"delete":[],
+         "conflict":{"path":"gate.ae","completed":{"write":[],"delete":[]}}}
+        """
+            .formatted(checkpoint.id());
+    Files.writeString(record, report);
+    assertFalse(Files.exists(site.resolve(SiteWriteLock.LOCK)));
+    var reopened = open();
+    assertTrue(reopened.isOpen());
+    assertEquals("gate.ae", reopened.interruptedRestore().orElseThrow().path());
+    assertEquals("saved later", read("gate.ae"));
+    assertEquals(report, Files.readString(record));
+    assertTrue(Files.isRegularFile(site.resolve(SiteWriteLock.LOCK)));
   }
 
   @Test

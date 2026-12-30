@@ -73,10 +73,15 @@ final class RestoreRecord {
     Files.deleteIfExists(file);
   }
 
-  private void requireRecord(RestoreJournal expected) throws IOException {
+  boolean unchanged(@Nullable RestoreJournal expected) throws IOException {
+    if (expected == null) return absent();
     // A conflict reloaded from disk has no live recovery callback. Compare the recorded evidence.
     var current = read();
-    if (current == null || !expected.text().equals(current.text()))
+    return current != null && expected.text().equals(current.text());
+  }
+
+  private void requireRecord(RestoreJournal expected) throws IOException {
+    if (!unchanged(expected))
       throw new IOException("The pending restore changed before Studio could record progress.");
   }
 }

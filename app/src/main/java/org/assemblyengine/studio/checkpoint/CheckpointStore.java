@@ -198,6 +198,7 @@ public final class CheckpointStore {
   private boolean reopenedWithSavedRecovery;
   private boolean staleRestore;
   private @Nullable RestoreConflict interruptedRestore;
+  private @Nullable RestoreJournal openingReport;
   private boolean staleHistory;
   // Why the last try to put a kit back could not write it, for as long as the store is open.
   private final Map<String, String> unwritten = new HashMap<>();
@@ -1854,6 +1855,9 @@ public final class CheckpointStore {
       interruptedRestore = conflict;
     }
     if (world != null && interruptedRestore != null) throw interruptedRestore;
+    // A stopped legacy restore leaves a report. Remember its full evidence before releasing
+    // the lock so that finishing the open can distinguish it from a new restore.
+    openingReport = interruptedRestore == null ? null : readJournal();
     sweep();
   }
 
@@ -1892,7 +1896,7 @@ public final class CheckpointStore {
         readState();
         var pending = world == null ? SiteWriteLock.PENDING : SiteWriteLock.WORLD_PENDING;
         if (!state.equals(opened)
-            || !restoreRecord.absent()
+            || !restoreRecord.unchanged(openingReport)
             || !Files.notExists(site.resolve(pending), LinkOption.NOFOLLOW_LINKS))
           throw new IOException("The checkpoint changed while opening. Reopen the site.");
       } else layout.checkOpening();
