@@ -341,13 +341,22 @@ public final class ProcessRunner {
     return run(invocation, null, Objects.requireNonNull(input), world, null);
   }
 
-  private record Inspection(@Nullable Map<String, String> environment) {}
+  private record Inspection(
+      @Nullable Map<String, String> environment, WorldConversion.@Nullable Command conversion) {}
 
   /// Construct the entire argument list here so the read permission cannot carry over to another
   /// invocation.
   Result inspect(Path executable, Path root, @Nullable Map<String, String> environment) {
     var invocation = new Invocation(executable, root, List.of("world", "inspect", "--json"));
-    return run(invocation, null, null, null, new Inspection(environment));
+    return run(invocation, null, null, null, new Inspection(environment, null));
+  }
+
+  /// Only a reviewed conversion can supply the command. Ordinary invocations still require the
+  /// original layout, including when their arguments resemble a conversion.
+  Result conversion(WorldConversion.Command command) {
+    var invocation = command.invocation();
+    return run(
+        invocation, null, null, null, new Inspection(command.engine().environment(), command));
   }
 
   private static void verifyLayout(
@@ -355,7 +364,9 @@ public final class ProcessRunner {
       throws IOException {
     var root = invocation.directory();
     if (inspection != null) {
-      if (!NewerWorld.inspectionRoot(root).equals(Optional.of(root)))
+      if (inspection.conversion() != null) {
+        inspection.conversion().checkRoot();
+      } else if (!WorldInspect.isRoot(root))
         throw new IOException("The world folder changed: " + root);
       return;
     }

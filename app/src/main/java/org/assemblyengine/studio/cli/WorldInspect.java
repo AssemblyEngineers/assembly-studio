@@ -2,12 +2,15 @@ package org.assemblyengine.studio.cli;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.contracts.SiteFile;
 import org.jspecify.annotations.Nullable;
 
 /// One bounded, read-only inspection. The selected folder can be the assembly, but the command
@@ -31,6 +34,28 @@ public final class WorldInspect {
     var root =
         NewerWorld.inspectionRoot(selected)
             .orElseThrow(() -> new IOException("No world found at " + selected));
+    return read(executable, selected, root, environment, false);
+  }
+
+  /// Conversion explicitly inspects an original site as well as a world or interruption.
+  WorldInspection.Result readRoot(Engine engine, Path root) throws IOException {
+    return read(engine.executable(), root, root, engine.environment(), true);
+  }
+
+  static boolean isRoot(Path root) {
+    var candidate = NewerWorld.inspectionRoot(root);
+    return candidate.equals(Optional.of(root))
+        || candidate.isEmpty()
+            && Files.isRegularFile(root.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS);
+  }
+
+  private WorldInspection.Result read(
+      Path executable,
+      Path selected,
+      Path root,
+      @Nullable Map<String, String> environment,
+      boolean originalAllowed)
+      throws IOException {
     var deadline = Thread.ofVirtual().start(this::cancelAfterTimeout);
     try {
       var result = runner.inspect(executable, root, environment);
@@ -38,7 +63,9 @@ public final class WorldInspect {
           || !completed.stderr().isEmpty()
           || !completed.lifecycle().terminationConfirmed())
         throw new IOException("The inspection did not finish with a clean reply.");
-      if (!NewerWorld.inspectionRoot(selected).equals(Optional.of(root)))
+      if (!(originalAllowed
+          ? isRoot(root)
+          : NewerWorld.inspectionRoot(selected).equals(Optional.of(root))))
         throw new IOException("The selected folder changed during inspection.");
       return WorldInspection.read(selected, completed.stdout().getBytes(StandardCharsets.UTF_8));
     } catch (IOException failure) {
