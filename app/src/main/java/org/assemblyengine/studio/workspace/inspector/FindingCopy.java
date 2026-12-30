@@ -4,6 +4,7 @@ import java.util.regex.Pattern;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.jspecify.annotations.Nullable;
 
 public final class FindingCopy {
   static final String MISSING_BLOCK = "Block is missing from the block list";
@@ -19,8 +20,9 @@ public final class FindingCopy {
   /// and leave the engine's full explanation to Details. Where Studio has no title of its own, it
   /// is the first clause of the engine's message.
   public static String headline(Finding f) {
-    if (unlistedBlock(f.diagnostic())) {
-      var name = f.diagnostic().namedPart();
+    var diagnostic = f.diagnostic();
+    if (diagnostic != null && unlistedBlock(diagnostic)) {
+      var name = diagnostic.namedPart();
       return name == null || name.isBlank() ? "Unlisted block" : name + " · Unlisted block";
     }
     String title = title(f);
@@ -72,7 +74,7 @@ public final class FindingCopy {
 
   /// This source finding already has the offending value in the editor and the Inspector. Keep its
   /// full explanation available while those surfaces name the problem briefly.
-  public static boolean unlistedBlock(Diagnostic diagnostic) {
+  public static boolean unlistedBlock(@Nullable Diagnostic diagnostic) {
     return diagnostic != null
         && "AE5001".equals(diagnostic.code())
         && "unlisted_block".equals(diagnostic.cause());
@@ -119,7 +121,7 @@ public final class FindingCopy {
     return first;
   }
 
-  private static String fallback(String cause) {
+  private static String fallback(@Nullable String cause) {
     return switch (cause == null ? "" : cause) {
       case "unexpected_character" -> "Unexpected character";
       case "unexpected_end" -> "The file ends too soon";

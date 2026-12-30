@@ -14,6 +14,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Where the Inspector shows a design message, a state note and the selection strip.
 ///
@@ -29,7 +30,7 @@ final class MessageSlots {
   private final JPanel repairMessage = new StudioPanel();
   private final JPanel selectedRegion = new StudioPanel(new BorderLayout());
   private final JPanel emptyProblem = new StudioPanel(new BorderLayout());
-  private String stateNoteText;
+  private @Nullable String stateNoteText;
 
   MessageSlots() {
     stateLine.setOpaque(false);
@@ -91,7 +92,7 @@ final class MessageSlots {
   ///
   /// @param inStrip whether the message belongs to the selected address
   /// @param empty whether no element is shown, so the empty state is what shows
-  void show(JComponent message, boolean inStrip, boolean empty) {
+  void show(@Nullable JComponent message, boolean inStrip, boolean empty) {
     if (message == null
         && addressMessage.getComponentCount() == 0
         && findingMessage.getComponentCount() == 0
@@ -119,7 +120,7 @@ final class MessageSlots {
   }
 
   /// A quiet sentence under the state line for an outcome that needs no change; null clears it.
-  void stateNote(String text) {
+  void stateNote(@Nullable String text) {
     if (Objects.equals(text, stateNoteText)) return;
     stateNoteText = text;
     stateNote.setText(text == null ? "" : Html.literal(text));
@@ -129,7 +130,7 @@ final class MessageSlots {
   }
 
   /// Shows a form's selection strip above the address message, or removes it for null.
-  void mountSelectionStrip(JComponent strip) {
+  void mountSelectionStrip(@Nullable JComponent strip) {
     selectionStrip.setVisible(strip != null);
     replace(selectionStrip, strip);
     updateSelectedRegion();

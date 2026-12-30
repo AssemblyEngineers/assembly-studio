@@ -140,7 +140,7 @@ public final class MemberForm extends StudioPanel {
         List<String> elements,
         Map<String, ReferenceList.Reference> details,
         SettingPictures pictures,
-        BiFunction<Consumer<String>, Runnable, Registration> picker) {
+        @Nullable BiFunction<Consumer<String>, Runnable, Registration> picker) {
       this(elements, details, pictures, picker, null);
     }
   }
@@ -352,9 +352,9 @@ public final class MemberForm extends StudioPanel {
       MemberPresentation.Provider presentation,
       @Nullable ElementShapes shapes,
       @Nullable ShapeDrawing drawing,
-      Consumer<JComponent> requestFocus,
+      @Nullable Consumer<JComponent> requestFocus,
       ElementControls controls,
-      MemberForm previous) {
+      @Nullable MemberForm previous) {
     var form =
         new MemberForm(
             members,
@@ -444,7 +444,7 @@ public final class MemberForm extends StudioPanel {
   public record ChoiceRepair(String member, String message, Consumer<String> choose) {}
 
   /// Repairs one exact invalid source value without enabling edits to the retained settings.
-  public void choiceRepair(ChoiceRepair repair) {
+  public void choiceRepair(@Nullable ChoiceRepair repair) {
     if (Objects.equals(choiceRepair, repair)) return;
     choiceRepair = repair;
     render();

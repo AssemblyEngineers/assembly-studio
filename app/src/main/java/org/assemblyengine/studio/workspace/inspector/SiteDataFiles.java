@@ -22,6 +22,7 @@ import org.assemblyengine.studio.kits.EngineKits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.ui.FilePickers;
+import org.jspecify.annotations.Nullable;
 
 /// The data files of a local site, for the settings of one design file. Files and the lock are read
 /// off the event thread. A kit's name comes from the engine, since Studio reads no kit, and its
@@ -39,10 +40,10 @@ public final class SiteDataFiles implements DataFiles {
   private final LanguageServer lsp;
   private final Consumer<Path> opening;
   private final Executor files;
-  private final BiFunction<Component, Boolean, Optional<Path>> chooser;
+  private final BiFunction<@Nullable Component, Boolean, Optional<Path>> chooser;
   // The lock as it was last read, or null before the first read. What runs on the event thread uses
   // this, and each listing and look reads the lock again.
-  private volatile Map<String, Path> libraries;
+  private volatile @Nullable Map<String, Path> libraries;
 
   /// @param root the site's folder
   /// @param design the design file whose settings are shown, relative to the site
@@ -69,7 +70,7 @@ public final class SiteDataFiles implements DataFiles {
       LanguageServer lsp,
       Consumer<Path> opening,
       Executor files,
-      BiFunction<Component, Boolean, Optional<Path>> chooser) {
+      BiFunction<@Nullable Component, Boolean, Optional<Path>> chooser) {
     this.root = root;
     this.design = design;
     this.lsp = lsp;
@@ -168,8 +169,10 @@ public final class SiteDataFiles implements DataFiles {
   private static Read reading(Object reply) {
     var result = Json.object(reply);
     if (result.get("kit") == null)
-      return new Read(Optional.empty(), Json.array(result.get("findings")).size());
-    return new Read(Optional.of((String) Json.object(result.get("kit")).get("name")), 0);
+      return new Read(
+          Optional.empty(), Json.array(Objects.requireNonNull(result.get("findings"))).size());
+    var name = Json.object(result.get("kit")).get("name");
+    return new Read(Optional.of((String) Objects.requireNonNull(name)), 0);
   }
 
   @Override
@@ -193,7 +196,7 @@ public final class SiteDataFiles implements DataFiles {
   }
 
   @Override
-  public Optional<Browsed> browse(Component parent, boolean kit) {
+  public Optional<Browsed> browse(@Nullable Component parent, boolean kit) {
     return chooser
         .apply(parent, kit)
         .map(chosen -> {
@@ -210,13 +213,17 @@ public final class SiteDataFiles implements DataFiles {
     private final String value;
     private final boolean kit;
     private final Consumer<State> shown;
+
+    // watch sets this before it hands the watch out.
+    @SuppressWarnings("NullAway.Init")
     private Runnable stop;
+
     private boolean closed;
     private boolean queued;
     private int looks;
-    private String text;
+    private @Nullable String text;
     private long connection;
-    private Read read;
+    private @Nullable Read read;
 
     private Followed(String value, boolean kit, Consumer<State> shown) {
       this.value = value;
@@ -266,7 +273,7 @@ public final class SiteDataFiles implements DataFiles {
     }
 
     /// Asks the engine to read the kit, unless it has read this very text on this connection.
-    private void ask(int look, Path file, String now) {
+    private void ask(int look, Path file, @Nullable String now) {
       if (closed || look != looks) return;
       long generation = lsp.connectionGeneration();
       if (now == null || now.equals(text) && generation == connection) {
@@ -287,7 +294,7 @@ public final class SiteDataFiles implements DataFiles {
               }));
     }
 
-    private void tell(Path file, Read answer) {
+    private void tell(Path file, @Nullable Read answer) {
       var path = file.toString().replace('\\', '/');
       int findings =
           (int) lsp.diagnostics().stream().filter(finding -> finding.file().equals(path)).count();

@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.event.FocusListener;
+import java.util.Objects;
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -20,6 +21,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
+import org.jspecify.annotations.Nullable;
 
 /// The same compact message can sit in the Inspector, the preview notice or the source card.
 public final class DesignMessagePanel extends StudioPanel {
@@ -30,10 +32,11 @@ public final class DesignMessagePanel extends StudioPanel {
   private final JLabel icon;
   private final WrapRow controls;
   private final JToggleButton details;
-  private final JButton primary;
-  private final AbstractButton secondary, copy;
-  private DesignMessage.Action primaryAction;
-  private final String stopActionId;
+  private final @Nullable JButton primary;
+  private final @Nullable AbstractButton secondary;
+  private final AbstractButton copy;
+  private DesignMessage.@Nullable Action primaryAction;
+  private final @Nullable String stopActionId;
   private final int gap = StudioTheme.px("space-6");
   private int widthHint;
 
@@ -142,14 +145,15 @@ public final class DesignMessagePanel extends StudioPanel {
   private JButton primaryButton(DesignMessage.Action action) {
     var button = Buttons.secondary(action.label(), Buttons.Height.COMPACT);
     button.setName("designMessageAction");
-    button.addActionListener(e -> primaryAction.invoke());
+    button.addActionListener(e -> Objects.requireNonNull(primaryAction).invoke());
     updatePrimary(button, action);
     return button;
   }
 
   /// An inline finding stays open across checks. Keep its button and keyboard focus in place.
-  public void refreshMove(DesignMessage.Action action) {
-    if (primaryAction != null
+  public void refreshMove(DesignMessage.@Nullable Action action) {
+    if (primary != null
+        && primaryAction != null
         && DesignMessages.MOVE_BLOCK.equals(primaryAction.id())
         && action != null
         && DesignMessages.MOVE_BLOCK.equals(action.id())) updatePrimary(primary, action);
@@ -214,7 +218,7 @@ public final class DesignMessagePanel extends StudioPanel {
     title.setToolTipText(Html.literal(address));
   }
 
-  String stopActionId() {
+  @Nullable String stopActionId() {
     return stopActionId;
   }
 
@@ -284,7 +288,7 @@ public final class DesignMessagePanel extends StudioPanel {
   }
 
   /// Shows `component` alone in `area`, or empties it for null.
-  static void replace(JPanel area, Component component) {
+  static void replace(JPanel area, @Nullable Component component) {
     area.removeAll();
     if (component != null) area.add(component, BorderLayout.CENTER);
     area.revalidate();
@@ -292,7 +296,7 @@ public final class DesignMessagePanel extends StudioPanel {
   }
 
   /// The message in `area` when it has details to show, or null.
-  static DesignMessagePanel detailsOf(JPanel area) {
+  static @Nullable DesignMessagePanel detailsOf(JPanel area) {
     return area.getComponentCount() > 0
             && area.getComponent(0) instanceof DesignMessagePanel panel
             && panel.hasDetails()

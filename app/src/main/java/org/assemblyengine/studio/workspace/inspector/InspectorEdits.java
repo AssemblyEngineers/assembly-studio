@@ -20,6 +20,7 @@ import org.assemblyengine.studio.serve.WorkspaceClient.PrintResult;
 import org.assemblyengine.studio.ui.EditSaveProgress;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector.NamedEdit;
 import org.assemblyengine.studio.workspace.site.SaveClock;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the Inspector's one save on the event thread, from printing through editor completion. The
 /// request belongs to its original source and input until it is handed to the editor. After that
@@ -54,20 +55,20 @@ final class InspectorEdits {
   record Request(
       EditSource source,
       BooleanSupplier inputCurrent,
-      String readOnly,
+      @Nullable String readOnly,
       String label,
       String historyName,
-      String success,
+      @Nullable String success,
       Supplier<CompletableFuture<PrintResult>> print,
-      Waiting waiting) {
+      @Nullable Waiting waiting) {
     /// A save that is refused if the design changes under it.
     Request(
         EditSource source,
         BooleanSupplier inputCurrent,
-        String readOnly,
+        @Nullable String readOnly,
         String label,
         String historyName,
-        String success,
+        @Nullable String success,
         Supplier<CompletableFuture<PrintResult>> print) {
       this(source, inputCurrent, readOnly, label, historyName, success, print, null);
     }
@@ -77,7 +78,7 @@ final class InspectorEdits {
     }
   }
 
-  record Failure(String message, String details, Retry retry) {
+  record Failure(String message, String details, @Nullable Retry retry) {
     Failure(String message) {
       this(message, "", null);
     }
@@ -90,8 +91,8 @@ final class InspectorEdits {
   }
 
   private final Predicate<EditSource> editable;
-  private NamedEdit editor;
-  private Attempt active;
+  private @Nullable NamedEdit editor;
+  private @Nullable Attempt active;
   private final ArrayDeque<Attempt> queued = new ArrayDeque<>();
   private boolean closed;
   private SaveClock clock = SaveClock.WALL;
@@ -137,7 +138,7 @@ final class InspectorEdits {
 
   void cancel() {
     if (!canCancel()) return;
-    var attempt = active;
+    var attempt = Objects.requireNonNull(active);
     finish(
         attempt,
         new Failure(
@@ -171,7 +172,8 @@ final class InspectorEdits {
     feedback = clock.alarm(this::showProgress);
   }
 
-  void start(Request request, Consumer<EditSaveProgress> progress, Consumer<Failure> done) {
+  void start(
+      Request request, Consumer<EditSaveProgress> progress, Consumer<@Nullable Failure> done) {
     var refusal = refusal(request);
     if (refusal != null) {
       done.accept(refusal);
@@ -190,7 +192,7 @@ final class InspectorEdits {
     if (validatePrint(attempt)) send(attempt);
   }
 
-  private Failure refusal(Request request) {
+  private @Nullable Failure refusal(Request request) {
     if (request.readOnly() != null) return new Failure(request.readOnly());
     if (busy()) {
       var waiting = request.waiting();
@@ -208,7 +210,7 @@ final class InspectorEdits {
 
   /// A held save is checked against the design when it is printed, not against the form that made
   /// it, which the check retires.
-  private Failure changedTarget(Request request) {
+  private @Nullable Failure changedTarget(Request request) {
     if (closed || !request.held() && !editable.test(request.source()))
       return changedDesign(request.label());
     if (!request.inputCurrent().getAsBoolean())
@@ -227,14 +229,18 @@ final class InspectorEdits {
   /// A newer edit of the same setting that waits behind this one says what the person wants now.
   private boolean replaced(Attempt attempt) {
     var waiting = attempt.request.waiting();
+    // Only an edit that can wait is queued, so each one behind this has its wait.
     return waiting != null
         && !attempt.request.inputCurrent().getAsBoolean()
-        && queued.stream().anyMatch(next -> next.request.waiting().input().equals(waiting.input()));
+        && queued.stream()
+            .anyMatch(next ->
+                Objects.requireNonNull(next.request.waiting()).input().equals(waiting.input()));
   }
 
   /// Whether the design moved after this save was printed, so the print says nothing about it.
   private boolean overtaken(Attempt attempt) {
-    return attempt.request.held() && !attempt.request.waiting().fresh();
+    var waiting = attempt.request.waiting();
+    return waiting != null && waiting.held() && !waiting.fresh();
   }
 
   private void send(Attempt attempt) {
@@ -255,7 +261,7 @@ final class InspectorEdits {
         (result, failure) -> SwingUtilities.invokeLater(() -> printed(attempt, result, failure)));
   }
 
-  private void printed(Attempt attempt, PrintResult result, Throwable failure) {
+  private void printed(Attempt attempt, @Nullable PrintResult result, @Nullable Throwable failure) {
     if (!validatePrint(attempt)) return;
     if (failure != null) {
       if (unwrap(failure) instanceof ServeError.ContentModified && overtaken(attempt))
@@ -277,8 +283,12 @@ final class InspectorEdits {
       return;
     }
     attempt.phase = Phase.WRITING;
-    editor.apply(
-        result.edit(), attempt.request.historyName(), outcome -> written(attempt, outcome));
+    // Every inspector that saves has named its writer.
+    Objects.requireNonNull(editor)
+        .apply(
+            Objects.requireNonNull(result).edit(),
+            attempt.request.historyName(),
+            outcome -> written(attempt, outcome));
   }
 
   private void written(Attempt attempt, WorkspaceEditApplier.Outcome outcome) {
@@ -310,7 +320,7 @@ final class InspectorEdits {
             : slow ? EditSaveProgress.SLOW_ENGINE : EditSaveProgress.WAITING);
   }
 
-  private void finish(Attempt attempt, Failure failure) {
+  private void finish(Attempt attempt, @Nullable Failure failure) {
     if (active != attempt || attempt.phase == Phase.FINISHING) return;
     var reply = attempt.phase == Phase.PRINTING ? attempt.reply : null;
     attempt.reply = null;
@@ -327,12 +337,13 @@ final class InspectorEdits {
   private final class Attempt {
     final Request request;
     final Consumer<EditSaveProgress> progress;
-    final Consumer<Failure> done;
+    final Consumer<@Nullable Failure> done;
     long started;
     Phase phase = Phase.PRINTING;
-    CompletableFuture<PrintResult> reply;
+    @Nullable CompletableFuture<PrintResult> reply;
 
-    Attempt(Request request, Consumer<EditSaveProgress> progress, Consumer<Failure> done) {
+    Attempt(
+        Request request, Consumer<EditSaveProgress> progress, Consumer<@Nullable Failure> done) {
       this.request = request;
       this.progress = progress;
       this.done = done;
@@ -376,7 +387,8 @@ final class InspectorEdits {
   private Failure printFailure(Attempt attempt, Throwable failure) {
     var label = attempt.request.label();
     var cause = unwrap(failure);
-    if (cause instanceof WaitingPrint.Refused) return new Failure(cause.getMessage());
+    if (cause instanceof WaitingPrint.Refused)
+      return new Failure(Objects.requireNonNull(cause.getMessage()));
     return cause instanceof ServeError.ContentModified
         ? changedDesign(label)
         : new Failure(
@@ -411,7 +423,7 @@ final class InspectorEdits {
       case ServeError.ResponseTooLarge ignored ->
           " The engine sent more data than Studio could load.";
       case ServeError.Rejected error ->
-          switch (error.getMessage()) {
+          switch (Objects.requireNonNull(error.getMessage())) {
             case "Invalid value" -> " The engine couldn’t use that value.";
             case "Required member" -> " This setting needs a value.";
             default -> "";

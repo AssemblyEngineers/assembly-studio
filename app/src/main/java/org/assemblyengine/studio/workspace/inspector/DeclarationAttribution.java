@@ -9,23 +9,25 @@ import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
+import org.jspecify.annotations.Nullable;
 
 /// Resolves findings and selections against one list of declarations. A refresh shares the file
 /// lookup across its findings and outcomes, and discards it when it finishes.
 public final class DeclarationAttribution {
   private final List<Element> elements;
-  private Map<String, List<Element>> byFile;
+  private @Nullable Map<String, List<Element>> byFile;
 
   DeclarationAttribution(List<Element> elements) {
     this.elements = elements;
   }
 
-  Element selectedDeclaration(String name, Path file) {
+  @Nullable Element selectedDeclaration(@Nullable String name, @Nullable Path file) {
     return selectedDeclaration(elements, name, file);
   }
 
   /// A selection identifies a declaration only when its name and optional file are unique.
-  public static Element selectedDeclaration(List<Element> elements, String name, Path file) {
+  public static @Nullable Element selectedDeclaration(
+      List<Element> elements, @Nullable String name, @Nullable Path file) {
     if (name == null) return null;
     var path = file == null ? null : SitePath.slashed(file);
     Element selected = null;
@@ -46,14 +48,15 @@ public final class DeclarationAttribution {
     return declaration.equals(resolve(declarationsIn(diagnostic.file()), diagnostic, name));
   }
 
-  Element declarationFor(Diagnostic diagnostic) {
+  @Nullable Element declarationFor(Diagnostic diagnostic) {
     var name = anchorName(diagnostic);
     if (!diagnostic.positioned() && name == null) return null;
     return resolve(declarationsIn(diagnostic.file()), diagnostic, name);
   }
 
   /// A single finding can be resolved without preparing a file lookup.
-  public static Element declarationFor(List<Element> elements, Diagnostic diagnostic) {
+  public static @Nullable Element declarationFor(
+      List<Element> elements, @Nullable Diagnostic diagnostic) {
     if (diagnostic == null) return null;
     var name = anchorName(diagnostic);
     if (!diagnostic.positioned() && name == null) return null;
@@ -72,7 +75,8 @@ public final class DeclarationAttribution {
 
   /// A unique primary range wins even if the anchor disagrees. An ambiguous range cannot fall back
   /// to an anchor because it already names more than one declaration.
-  private static Element resolve(List<Element> candidates, Diagnostic diagnostic, String name) {
+  private static @Nullable Element resolve(
+      List<Element> candidates, Diagnostic diagnostic, @Nullable String name) {
     Element exact = null;
     Element anchor = null;
     boolean ambiguousAnchor = false;
@@ -89,14 +93,15 @@ public final class DeclarationAttribution {
     return exact != null ? exact : ambiguousAnchor ? null : anchor;
   }
 
-  private static String anchorName(Diagnostic diagnostic) {
+  private static @Nullable String anchorName(Diagnostic diagnostic) {
     var name = diagnostic.namedPart();
     return name == null || name.isBlank() ? null : name;
   }
 
   /// The engine can anchor a finding outside the declaration on its first line. A supplied name
   /// must agree with that anchor. Without a position, only a unique name in the file can match.
-  private static boolean matchesAnchor(Element element, Diagnostic diagnostic, String name) {
+  private static boolean matchesAnchor(
+      Element element, Diagnostic diagnostic, @Nullable String name) {
     if (!diagnostic.positioned()) return name != null && name.equals(element.name());
     return element.first() == diagnostic.line() && (name == null || name.equals(element.name()));
   }

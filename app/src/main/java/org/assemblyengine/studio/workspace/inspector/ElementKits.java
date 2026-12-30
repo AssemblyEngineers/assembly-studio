@@ -22,6 +22,7 @@ import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.jspecify.annotations.Nullable;
 
 /// Which kit files elements use: the ones their settings name, written or taken by default, as the
 /// engine's member reply reports them.
@@ -133,7 +134,7 @@ public final class ElementKits {
   }
 
   // The engine reads any `.aekit` as a kit, and refuses a kit setting any other file.
-  private static void addKit(Set<String> values, MemberValue value) {
+  private static void addKit(Set<String> values, @Nullable MemberValue value) {
     if (value instanceof MemberValue.TextValue text && text.text().endsWith(".aekit"))
       values.add(text.text());
   }

@@ -360,7 +360,8 @@ final class CellEditor implements MemberForm.CellControls {
             field,
             source,
             field.input().getText(),
-            owner.elementInspector().currentMembers(),
+            // A field is browsable only while the Inspector has members.
+            Objects.requireNonNull(owner.elementInspector().currentMembers()),
             owner.editorPanel().designEditGeneration());
     if (target.equals(activeBrowse) && (loading != null || verifying != null)) return;
     invalidateBrowse();

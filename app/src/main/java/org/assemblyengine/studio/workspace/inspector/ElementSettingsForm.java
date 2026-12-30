@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.inspector;
 import java.awt.BorderLayout;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
@@ -29,6 +30,7 @@ import org.assemblyengine.studio.ui.EditSaveProgress;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.inspector.ElementFormState.Form;
+import org.jspecify.annotations.Nullable;
 
 /// The Element tab's live settings form, and what each new one is built with.
 ///
@@ -49,7 +51,7 @@ final class ElementSettingsForm {
         Consumer<MemberForm.Submission> done);
 
     /// The button that opens the finding blocking the element's settings, or null.
-    JButton blockingFindingAction(Retained retained);
+    @Nullable JButton blockingFindingAction(Retained retained);
 
     /// Listens to a new form before it is shown.
     void observe(MemberForm form);
@@ -65,19 +67,19 @@ final class ElementSettingsForm {
   private final ElementFacts facts;
   private final MessageSlots slots;
   private final Parts parts;
-  private MemberForm live;
-  private MemberForm retired;
-  private MemberForm.CellControls cellControls;
-  private MemberForm.ChoiceRepair choiceRepair;
-  private Span siteBounds;
-  private Supplier<String> gripFocusReason;
-  private BiFunction<Consumer<String>, Runnable, Registration> pickReference;
+  private @Nullable MemberForm live;
+  private @Nullable MemberForm retired;
+  private MemberForm.@Nullable CellControls cellControls;
+  private MemberForm.@Nullable ChoiceRepair choiceRepair;
+  private @Nullable Span siteBounds;
+  private @Nullable Supplier<String> gripFocusReason;
+  private @Nullable BiFunction<Consumer<String>, Runnable, Registration> pickReference;
   private Function<Form, MemberForm.SettingPictures> pictures =
       form -> MemberForm.SettingPictures.NONE;
-  private Consumer<JComponent> focusRequest;
-  private Function<Path, DataFiles> dataFiles;
-  private ElementShapes shapes;
-  private ShapeDrawing drawing;
+  private @Nullable Consumer<JComponent> focusRequest;
+  private @Nullable Function<Path, DataFiles> dataFiles;
+  private @Nullable ElementShapes shapes;
+  private @Nullable ShapeDrawing drawing;
 
   ElementSettingsForm(
       LanguageServer lsp, JPanel memberArea, ElementFacts facts, MessageSlots slots, Parts parts) {
@@ -89,12 +91,12 @@ final class ElementSettingsForm {
   }
 
   /// The form showing now, or null.
-  MemberForm live() {
+  @Nullable MemberForm live() {
     return live;
   }
 
   /// The form a successor restores from: the live one, or else the retired one.
-  MemberForm predecessor() {
+  @Nullable MemberForm predecessor() {
     return live == null ? retired : live;
   }
 
@@ -110,7 +112,7 @@ final class ElementSettingsForm {
   void replace(
       Form owner,
       boolean repairable,
-      MemberForm previous,
+      @Nullable MemberForm previous,
       MemberPresentation.Provider presentations,
       Consumer<String> actions) {
     var binding = owner.binding();
@@ -157,7 +159,7 @@ final class ElementSettingsForm {
         member,
         value,
         inputCurrent,
-        progress -> inputForm.saveProgress(member, progress),
+        progress -> Objects.requireNonNull(inputForm).saveProgress(member, progress),
         done);
   }
 
@@ -192,7 +194,7 @@ final class ElementSettingsForm {
     cellControls = controls;
   }
 
-  MemberForm.CellControls cellControls() {
+  MemberForm.@Nullable CellControls cellControls() {
     return cellControls;
   }
 
@@ -225,7 +227,7 @@ final class ElementSettingsForm {
   }
 
   /// @param current the installed form's state, or null when none is installed
-  void pictures(Function<Form, MemberForm.SettingPictures> source, Form current) {
+  void pictures(Function<Form, MemberForm.SettingPictures> source, @Nullable Form current) {
     pictures = source;
     if (live != null && current != null) live.pictures(source.apply(current));
   }
@@ -235,7 +237,7 @@ final class ElementSettingsForm {
     if (live != null) live.refreshPictures();
   }
 
-  void choiceRepair(MemberForm.ChoiceRepair repair) {
+  void choiceRepair(MemberForm.@Nullable ChoiceRepair repair) {
     choiceRepair = repair;
     if (live != null) live.choiceRepair(repair);
   }

@@ -7,6 +7,7 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector.MemberSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Whether settings read from the engine can be edited now, and the sentence that says why not.
 ///
@@ -31,7 +32,7 @@ final class SettingsAccess {
 
   /// The first error in a file the reply was not bound from, which the builder fixes before these
   /// settings can be edited, or null.
-  Diagnostic blockingFinding(Retained retained) {
+  @Nullable Diagnostic blockingFinding(Retained retained) {
     var versions = lsp.fileVersions();
     return lsp.diagnostics().stream()
         .filter(Diagnostic::error)
@@ -44,14 +45,14 @@ final class SettingsAccess {
         .orElse(null);
   }
 
-  String readOnlyReason(Diagnostic blocking) {
+  String readOnlyReason(@Nullable Diagnostic blocking) {
     return blocking != null
         ? OUTDATED_SETTINGS
         : "These settings are from an earlier version of the design and can’t be edited yet.";
   }
 
   /// Why an element's retained settings cannot be edited, or null when they can.
-  String readOnly(MemberSelection selected) {
+  @Nullable String readOnly(MemberSelection selected) {
     var path = selected.target().path();
     if (locked(path)) return lockedReason(path);
     var retained = selected.members().retained();

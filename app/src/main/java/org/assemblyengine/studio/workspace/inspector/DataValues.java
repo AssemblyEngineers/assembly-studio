@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.contracts.LibraryStore;
+import org.jspecify.annotations.Nullable;
 
 /// How a data file is written in a design and where that leads, as the engine reads it: a path is
 /// under `data/` of the site, or of the library that holds the design file, and `library:path` is
@@ -79,7 +80,7 @@ final class DataValues {
         new SimpleFileVisitor<>() {
           @Override
           public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) {
-            return dir.getParent().equals(data) && reserved(dir.getFileName().toString())
+            return data.equals(dir.getParent()) && reserved(dir.getFileName().toString())
                 ? FileVisitResult.SKIP_SUBTREE
                 : FileVisitResult.CONTINUE;
           }
@@ -179,7 +180,7 @@ final class DataValues {
         : new Named(Optional.of(value), Optional.empty());
   }
 
-  private static String value(Path folder, String prefix, Path real) {
+  private static @Nullable String value(Path folder, String prefix, Path real) {
     try {
       var data = folder.toRealPath().resolve("data");
       return real.startsWith(data) && !real.equals(data)

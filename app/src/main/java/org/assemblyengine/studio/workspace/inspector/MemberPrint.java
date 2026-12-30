@@ -35,8 +35,9 @@ final class MemberPrint {
           if (replacement.newText().equals(print.text().orElseThrow())) return print;
           var block = replacement.range();
           var value = written.range();
-          if (before(value.start(), block.start()) || before(block.end(), value.end()))
-            return print;
+          if (value == null
+              || before(value.start(), block.start())
+              || before(block.end(), value.end())) return print;
           return new WorkspaceClient.PrintResult(
               print.retained(),
               print.text(),

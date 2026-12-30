@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import javax.swing.JComponent;
@@ -27,26 +28,31 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /** Read-only counts from the complete selected historical plan, independent of canvas filters. */
 public final class MaterialPanel extends StudioPanel {
   private final JTextArea text = new JTextArea();
   private final JTable blocks = new JTable();
+
+  // createCountsView, which the constructor calls, sets this.
+  @SuppressWarnings("NullAway.Init")
   private InspectorGroup blocksCard;
+
   private final JPanel diagnostic = new StudioPanel(new BorderLayout());
   private final Prose caveat =
       Prose.small(
           "These totals describe the saved plan, grouped by block ID. Block properties are ignored. Counts are cells, not item requirements or current world state. Preview filters do not change these totals.",
           "text-secondary");
   private final Function<PlanCells.Result, PlanMaterials.Summary> summarize;
-  private SwingWorker<PlanMaterials.Summary, Void> pending;
-  private PlanCells.Result selectedCells;
+  private @Nullable SwingWorker<PlanMaterials.Summary, Void> pending;
+  private PlanCells.@Nullable Result selectedCells;
   private Runnable stateChanged = () -> {};
-  private org.assemblyengine.studio.actions.ActionContext actions;
+  private org.assemblyengine.studio.actions.@Nullable ActionContext actions;
   private final javax.swing.JButton plan =
       Buttons.secondary("Create plan…", Buttons.Height.COMPACT);
   private final javax.swing.JButton countAction = Buttons.secondary("", Buttons.Height.COMPACT);
-  private String countActionId;
+  private @Nullable String countActionId;
   private final java.awt.CardLayout cards = new java.awt.CardLayout();
   private final JPanel content = new StudioPanel(cards);
   private boolean needsSelection = true;
@@ -209,7 +215,10 @@ public final class MaterialPanel extends StudioPanel {
     plan.setName("materialCreatePlan");
     plan.setVisible(false);
     plan.addActionListener(
-        e -> org.assemblyengine.studio.actions.MenuBars.dispatch(actions, "plan.again"));
+        // The button shows only once actions are attached.
+        e ->
+            org.assemblyengine.studio.actions.MenuBars.dispatch(
+                Objects.requireNonNull(actions), "plan.again"));
     countAction.setName("materialCountAction");
     countAction.addActionListener(event -> {
       if (countActionId == null) return;
@@ -275,7 +284,8 @@ public final class MaterialPanel extends StudioPanel {
   }
 
   private CompletableFuture<Void> count() {
-    var cells = selectedCells;
+    // A count starts only for a plan that is selected.
+    var cells = Objects.requireNonNull(selectedCells);
     setText("Counting cells in the saved plan");
     countAction("plan.cancel-materials", "Cancel");
     var completed = new CompletableFuture<Void>();
@@ -292,7 +302,7 @@ public final class MaterialPanel extends StudioPanel {
               countAction(null, "");
             } catch (java.util.concurrent.ExecutionException e) {
               setText("Studio couldn’t count the cells in this plan.");
-              showDetails(e.getCause().toString());
+              showDetails(Objects.requireNonNull(e.getCause()).toString());
               countAction("plan.retry-materials", "Retry");
             } catch (InterruptedException e) {
               Thread.currentThread().interrupt();
@@ -332,7 +342,7 @@ public final class MaterialPanel extends StudioPanel {
     if (canRetry()) count();
   }
 
-  private void countAction(String id, String label) {
+  private void countAction(@Nullable String id, String label) {
     countActionId = id;
     countAction.setVisible(id != null);
     countAction.setActionCommand(id);

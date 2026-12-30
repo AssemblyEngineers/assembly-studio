@@ -43,6 +43,7 @@ import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.run.JobReport;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Resolves current findings and solver stops to the same design addresses as the form and view.
 public final class DesignMessages {
@@ -69,41 +70,41 @@ public final class DesignMessages {
   }
 
   private final ElementInspector inspector;
-  private final Consumer<JComponent> viewport;
+  private final Consumer<@Nullable JComponent> viewport;
   private final LanguageServer lsp;
   private final Editing editor;
   private final ElementSelection selection;
   private final BiConsumer<DesignAddress, String> runAt;
   private final Function<String, List<ReportedStop>> stops;
-  private final BiConsumer<Span, Span> showStop;
+  private final BiConsumer<@Nullable Span, @Nullable Span> showStop;
   private final Consumer<Findings.Finding> openFinding;
-  private Consumer<Findings.Finding> showFinding;
-  private BiConsumer<String, Diagnostic> newDesignFile;
-  private Predicate<Path> designFileListed;
-  private BiConsumer<Path, Diagnostic> moveToDesignFile;
-  private Key shown;
-  private AddressedMessage selectedMessage;
+  private @Nullable Consumer<Findings.Finding> showFinding;
+  private @Nullable BiConsumer<String, Diagnostic> newDesignFile;
+  private @Nullable Predicate<Path> designFileListed;
+  private @Nullable BiConsumer<Path, Diagnostic> moveToDesignFile;
+  private @Nullable Key shown;
+  private @Nullable AddressedMessage selectedMessage;
   private boolean selectingAddress;
-  private DesignMessage.Action primary;
-  private DesignMessage.Action secondary;
-  private DesignMessagePanel inspectorPanel;
-  private DesignAddress markedElement;
-  private JobClient.Stop markedStop;
-  private Refusal refusal;
-  private java.util.function.Supplier<PlanHistory.World> snapshotWorld =
+  private DesignMessage.@Nullable Action primary;
+  private DesignMessage.@Nullable Action secondary;
+  private @Nullable DesignMessagePanel inspectorPanel;
+  private @Nullable DesignAddress markedElement;
+  private JobClient.@Nullable Stop markedStop;
+  private @Nullable Refusal refusal;
+  private java.util.function.Supplier<PlanHistory.@Nullable World> snapshotWorld =
       () -> PlanHistory.World.UNKNOWN;
   private java.util.function.BooleanSupplier canFetch = () -> false;
   private Runnable fetch = () -> {};
 
   public DesignMessages(
       ElementInspector inspector,
-      Consumer<JComponent> viewport,
+      Consumer<@Nullable JComponent> viewport,
       LanguageServer lsp,
       Editing editor,
       ElementSelection selection,
       BiConsumer<DesignAddress, String> runAt,
       Function<String, List<ReportedStop>> stops,
-      BiConsumer<Span, Span> showStop,
+      BiConsumer<@Nullable Span, @Nullable Span> showStop,
       Consumer<Findings.Finding> openFinding) {
     this.inspector = inspector;
     this.viewport = viewport;
@@ -123,7 +124,7 @@ public final class DesignMessages {
   /// @param canFetch whether Fetch world… can open now
   /// @param fetch opens Fetch world…, which shows its command before it runs
   public void onSnapshotWorld(
-      java.util.function.Supplier<PlanHistory.World> world,
+      java.util.function.Supplier<PlanHistory.@Nullable World> world,
       java.util.function.BooleanSupplier canFetch,
       Runnable fetch) {
     snapshotWorld = Objects.requireNonNull(world);
@@ -155,16 +156,17 @@ public final class DesignMessages {
       DesignMessage.Kind kind,
       String text,
       String details,
-      DesignAddress address,
+      @Nullable DesignAddress address,
       boolean currentShape,
-      Object source,
-      String actionId,
-      String actionLabel,
-      String unavailable) {}
+      @Nullable Object source,
+      @Nullable String actionId,
+      @Nullable String actionLabel,
+      @Nullable String unavailable) {}
 
-  private record AddressedMessage(DesignAddress address, Object source) {}
+  private record AddressedMessage(DesignAddress address, @Nullable Object source) {}
 
-  private record ElementFindings(Diagnostic error, Diagnostic planError, Diagnostic warning) {}
+  private record ElementFindings(
+      @Nullable Diagnostic error, @Nullable Diagnostic planError, @Nullable Diagnostic warning) {}
 
   /// Keeps transient feedback ahead of findings for the current selection.
   public void refresh() {
@@ -245,7 +247,7 @@ public final class DesignMessages {
         || publishSnapshotOutcome(element, attribution);
   }
 
-  private boolean publishElementFinding(Diagnostic diagnostic, Element element) {
+  private boolean publishElementFinding(@Nullable Diagnostic diagnostic, Element element) {
     if (diagnostic == null) return false;
     inspector.stateNote(null);
     publishFinding(diagnostic, element);
@@ -314,7 +316,7 @@ public final class DesignMessages {
 
   /// The first source error without a resolved declaration, preferring the file the builder is
   /// looking at.
-  private Diagnostic outsideError(DeclarationAttribution attribution) {
+  private @Nullable Diagnostic outsideError(DeclarationAttribution attribution) {
     var current = selection.file();
     Diagnostic any = null;
     for (var diagnostic : lsp.diagnostics()) {
@@ -361,7 +363,7 @@ public final class DesignMessages {
     refresh();
   }
 
-  private record Refusal(String text, Map<String, Integer> versions, String element) {}
+  private record Refusal(String text, Map<String, Integer> versions, @Nullable String element) {}
 
   private void publishFinding(Diagnostic diagnostic, Element element) {
     var finding = Findings.fromDiagnostic(diagnostic);
@@ -369,7 +371,7 @@ public final class DesignMessages {
     publish(finding(finding, address), address, diagnostic);
   }
 
-  private boolean inSelectionStrip(DesignAddress address) {
+  private boolean inSelectionStrip(@Nullable DesignAddress address) {
     return address != null && inspector.messageInSelectionStrip(address.part());
   }
 
@@ -387,14 +389,18 @@ public final class DesignMessages {
     return new DesignMessage(DesignMessage.Kind.STATE, text, "", action);
   }
 
-  private void publish(DesignMessage message, DesignAddress address, Object source) {
+  private void publish(
+      @Nullable DesignMessage message, @Nullable DesignAddress address, @Nullable Object source) {
     publish(message, address, source, true);
   }
 
   /// @param inView whether the 3D view shows it as well: not a word on the world snapshot, which
   ///   the view draws as it is
   private void publish(
-      DesignMessage message, DesignAddress address, Object source, boolean inView) {
+      @Nullable DesignMessage message,
+      @Nullable DesignAddress address,
+      @Nullable Object source,
+      boolean inView) {
     selectMessageAddress(message, address, source);
     var action = message == null ? null : message.action();
     boolean inStrip = inSelectionStrip(address);
@@ -426,7 +432,7 @@ public final class DesignMessages {
   }
 
   private static DesignMessagePanel inspectorNotice(
-      DesignMessage message, DesignAddress address, Object source) {
+      DesignMessage message, @Nullable DesignAddress address, @Nullable Object source) {
     if (address == null
         || !(source instanceof Diagnostic diagnostic)
         || !FindingCopy.unlistedBlock(diagnostic)) return new DesignMessagePanel(message);
@@ -440,11 +446,12 @@ public final class DesignMessages {
   }
 
   /// A builder-facing stop reason gets a separate hint naming the affected setting.
-  private DesignMessagePanel viewportNotice(
-      DesignMessage message, DesignAddress address, Object source) {
+  private @Nullable DesignMessagePanel viewportNotice(
+      @Nullable DesignMessage message, @Nullable DesignAddress address, @Nullable Object source) {
     if (message == null) return null;
     var notice = new DesignMessagePanel(message);
     if (source instanceof ReportedStop stop
+        && address != null
         && stop.builderReason()
         && !stop.value().reason().isBlank()) {
       notice.addressHint(name(members(address.element()), address));
@@ -454,7 +461,8 @@ public final class DesignMessages {
     return notice;
   }
 
-  private void selectMessageAddress(DesignMessage message, DesignAddress address, Object source) {
+  private void selectMessageAddress(
+      @Nullable DesignMessage message, @Nullable DesignAddress address, @Nullable Object source) {
     if (message == null || address == null || address.part() == null) {
       selectedMessage = null;
       return;
@@ -477,8 +485,9 @@ public final class DesignMessages {
 
   /// Names the element or setting when the problem needs it for context.
   private static String titled(String name, Findings.Finding finding) {
-    if (FindingCopy.unlistedBlock(finding.diagnostic())) {
-      var element = finding.diagnostic().namedPart();
+    var diagnostic = finding.diagnostic();
+    if (diagnostic != null && FindingCopy.unlistedBlock(diagnostic)) {
+      var element = diagnostic.namedPart();
       return element == null || element.isBlank()
           ? "Unlisted block"
           : "Unlisted block in " + element;
@@ -493,7 +502,7 @@ public final class DesignMessages {
     return finding(finding, address(finding.diagnostic()));
   }
 
-  private DesignMessage finding(Findings.Finding finding, DesignAddress address) {
+  private DesignMessage finding(Findings.Finding finding, @Nullable DesignAddress address) {
     var members = address == null ? null : members(address.element());
     String name = name(members, address);
     boolean pending =
@@ -518,16 +527,18 @@ public final class DesignMessages {
         kind, titled(name, finding), FindingCopy.details(finding), action, spatial);
   }
 
-  private DesignMessage.Action findingPreview(Findings.Finding finding) {
+  private DesignMessage.@Nullable Action findingPreview(Findings.Finding finding) {
     if (showFinding == null
         || finding.cells().isEmpty() && !PreviewData.isConflict(finding.diagnostic())) return null;
     return new DesignMessage.Action(
-        "scene.show-finding", "Show in view", () -> showFinding.accept(finding));
+        "scene.show-finding",
+        "Show in view",
+        () -> Objects.requireNonNull(showFinding).accept(finding));
   }
 
   /// Syntax findings lead to the text, and a stale choice falls back to the text if still stale.
-  private DesignMessage.Action findingNavigation(
-      Findings.Finding finding, DesignAddress address, Members members) {
+  private DesignMessage.@Nullable Action findingNavigation(
+      Findings.Finding finding, @Nullable DesignAddress address, @Nullable Members members) {
     var diagnostic = finding.diagnostic();
     if (FindingCopy.syntax(finding) || address == null || address.part() == null) {
       return DiagnosticLocation.from(diagnostic).isPresent()
@@ -539,12 +550,12 @@ public final class DesignMessages {
         || diagnostic.choiceSource() == null
         || !staleChoiceSource(members, diagnostic))
       return action(address, GO_TO_SETTING, "Go to setting");
+    var member = address.part().member();
     return new DesignMessage.Action(
         GO_TO_SETTING,
         "Go to setting",
         () -> {
-          if (currentChoice(diagnostic, address.part().member()))
-            runAt.accept(address, GO_TO_SETTING);
+          if (currentChoice(diagnostic, member)) runAt.accept(address, GO_TO_SETTING);
           else openFinding.accept(finding);
         });
   }
@@ -552,30 +563,30 @@ public final class DesignMessages {
   /// The repair for a block that `site.ae` cannot hold, or null when the finding is another one or
   /// this window creates no files. The engine's step is to move the block to a design file, and the
   /// repair does that move. A repair that only made an empty file left the block where it was.
-  private DesignMessage.Action designFileRepair(Findings.Finding finding) {
-    if (newDesignFile == null || !belongsInDesignFile(finding)) return null;
-    String suggested = suggestedDesignFile(finding.diagnostic());
+  private DesignMessage.@Nullable Action designFileRepair(Findings.Finding finding) {
+    var diagnostic = finding.diagnostic();
+    if (newDesignFile == null || diagnostic == null || !belongsInDesignFile(finding)) return null;
+    String suggested = suggestedDesignFile(diagnostic);
     // A name the site already has would only be refused by the dialog, so the block's new home
     // is opened instead.
     var existing =
         NewDesignFile.spelled(suggested) instanceof NewDesignFile.Accepted named
-                && designFileListed.test(named.file())
+                && Objects.requireNonNull(designFileListed).test(named.file())
             ? named.file()
             : null;
-    var diagnostic = finding.diagnostic();
     var unavailable = moveUnavailable();
     // The label stays short, since the card can be narrow, and the tooltip names the file.
     return existing != null
         ? new DesignMessage.Action(
             MOVE_BLOCK,
             "Move block",
-            () -> moveToDesignFile.accept(existing, diagnostic),
+            () -> Objects.requireNonNull(moveToDesignFile).accept(existing, diagnostic),
             "Move this block to " + suggested,
             unavailable)
         : new DesignMessage.Action(
             MOVE_BLOCK,
             "Move block…",
-            () -> newDesignFile.accept(suggested, diagnostic),
+            () -> Objects.requireNonNull(newDesignFile).accept(suggested, diagnostic),
             suggested.isEmpty()
                 ? "Move this block to a new design file"
                 : "Move this block to a new design file, " + suggested,
@@ -583,7 +594,7 @@ public final class DesignMessages {
   }
 
   // Diagnostics can arrive before the engine finishes checking the buffer version they name.
-  private String moveUnavailable() {
+  private @Nullable String moveUnavailable() {
     return lsp.checkingDesign()
         ? "Wait for the design check to finish before moving the block."
         : null;
@@ -614,9 +625,9 @@ public final class DesignMessages {
     return "";
   }
 
-  private DesignAddress address(Diagnostic diagnostic) {
+  private @Nullable DesignAddress address(@Nullable Diagnostic diagnostic) {
     var element = DeclarationAttribution.declarationFor(lsp.elements(), diagnostic);
-    return element == null ? null : address(element, diagnostic);
+    return element == null || diagnostic == null ? null : address(element, diagnostic);
   }
 
   private DesignAddress address(Element element, Diagnostic diagnostic) {
@@ -642,7 +653,7 @@ public final class DesignMessages {
         members, range, editor.openText().apply(Path.of(element.path())).orElse(""));
   }
 
-  private boolean staleChoiceSource(Members members, Diagnostic diagnostic) {
+  private boolean staleChoiceSource(@Nullable Members members, Diagnostic diagnostic) {
     return members != null
         && members.retained().stale()
         && !Objects.equals(
@@ -662,10 +673,13 @@ public final class DesignMessages {
             .orElse(false);
   }
 
-  private Member staleChoiceMember(Members members, Diagnostic diagnostic, Position start) {
+  private @Nullable Member staleChoiceMember(
+      Members members, Diagnostic diagnostic, Position start) {
     var key = diagnostic.namedPart();
+    var current = inspector.currentMembers();
     if (key == null
-        || !inspector.currentMembers().target().path().equals(diagnostic.file())
+        || current == null
+        || !current.target().path().equals(diagnostic.file())
         || !currentChoice(diagnostic, key)) return null;
     Member match = null;
     for (var member : members.members()) {
@@ -675,13 +689,15 @@ public final class DesignMessages {
           || member.type() != MemberType.CHOICE
           || written == null
           || member.words().isEmpty()
+          || written.range() == null
           || !start.equals(written.range().start())) return null;
       match = member;
     }
     return match;
   }
 
-  private MemberForm.ChoiceRepair choiceRepair(Object source, DesignAddress address) {
+  private MemberForm.@Nullable ChoiceRepair choiceRepair(
+      @Nullable Object source, @Nullable DesignAddress address) {
     if (!(source instanceof Diagnostic diagnostic)
         || diagnostic.choiceSource() == null
         || address == null
@@ -711,14 +727,14 @@ public final class DesignMessages {
         });
   }
 
-  private Members members(String element) {
+  private @Nullable Members members(String element) {
     var current = inspector.currentMembers();
     return current != null && current.members().element().name().equals(element)
         ? current.members()
         : null;
   }
 
-  static DesignAddress stopAddress(String element, Members members, JobClient.Stop stop) {
+  static DesignAddress stopAddress(String element, @Nullable Members members, JobClient.Stop stop) {
     var subject = stop.subject().orElse(null);
     if (subject != null && members != null && element.equals(subject.element())) {
       for (var member : members.members()) {
@@ -744,7 +760,7 @@ public final class DesignMessages {
     return new DesignAddress(element, null);
   }
 
-  private static int rows(MemberValue value) {
+  private static int rows(@Nullable MemberValue value) {
     return switch (value) {
       case RecordsValue records -> records.rows().size();
       case PositionsValue positions -> positions.points().size();
@@ -754,7 +770,7 @@ public final class DesignMessages {
     };
   }
 
-  private DesignMessage stop(Members members, DesignAddress address, ReportedStop stop) {
+  private DesignMessage stop(@Nullable Members members, DesignAddress address, ReportedStop stop) {
     boolean addressed = address.part() != null;
     String name = name(members, address);
     var show =
@@ -762,14 +778,17 @@ public final class DesignMessages {
             SHOW_STOP,
             org.assemblyengine.studio.actions.Actions.get(SHOW_STOP).name(),
             () -> locate(address, stop));
-    var repair = addressed ? repair(members, address) : null;
+    var repair = addressed && members != null ? repair(members, address) : null;
     return repair == null
         ? stopMessage(name, stop, show, null)
         : stopMessage(name, stop, repair, stop.earlierDesign() ? null : show);
   }
 
   private static DesignMessage stopMessage(
-      String name, ReportedStop stop, DesignMessage.Action action, DesignMessage.Action secondary) {
+      String name,
+      ReportedStop stop,
+      DesignMessage.Action action,
+      DesignMessage.@Nullable Action secondary) {
     String text = JobReport.stopSummary(name, stop.value(), stop.builderReason());
     return new DesignMessage(
         stop.earlierDesign() ? DesignMessage.Kind.EARLIER_STOP : DesignMessage.Kind.STOP,
@@ -787,14 +806,14 @@ public final class DesignMessages {
 
   /// The box the named setting fills: its own box, or the boxes of its row, so the view can frame
   /// the stop and what to change together. Null when the stop names no box.
-  private Span settingSpan(DesignAddress address) {
+  private @Nullable Span settingSpan(DesignAddress address) {
     var part = address.part();
     var members = members(address.element());
     if (part == null || members == null) return null;
     for (var member : members.members()) {
       if (!member.name().equals(part.member())) continue;
       var value = member.written().map(Member.Written::value).orElse(null);
-      var found = new Span[1];
+      var found = new @Nullable Span[1];
       if (part.row() >= 0 && value instanceof RecordsValue records && part.row() < rows(value)) {
         for (var field : records.rows().get(part.row()).values())
           found[0] = union(found[0], box(field));
@@ -804,11 +823,11 @@ public final class DesignMessages {
     return null;
   }
 
-  private static Span box(MemberValue value) {
+  private static @Nullable Span box(@Nullable MemberValue value) {
     return switch (value) {
       case MemberValue.BoxValue box -> box.span();
       case PositionsValue positions when !positions.points().isEmpty() -> {
-        Span span = null;
+        @Nullable Span span = null;
         for (var point : positions.points()) span = union(span, new Span(point, point));
         yield span;
       }
@@ -816,7 +835,7 @@ public final class DesignMessages {
     };
   }
 
-  private static Span union(Span first, Span second) {
+  private static @Nullable Span union(@Nullable Span first, @Nullable Span second) {
     if (first == null) return second;
     if (second == null) return first;
     return new Span(
@@ -831,7 +850,7 @@ public final class DesignMessages {
   }
 
   DesignMessage.Action repair(Members members, DesignAddress address) {
-    var part = address.part();
+    var part = Objects.requireNonNull(address.part());
     var facts = members.presentation().get(part.member());
     if (facts != null && part.field() != null) facts = facts.fields().get(part.field());
     if (facts != null && facts.coordinate().filter("y"::equals).isPresent()) {
@@ -876,7 +895,7 @@ public final class DesignMessages {
     return new DesignMessage.Action(id, label, () -> runAt.accept(address, id));
   }
 
-  private String name(Members members, DesignAddress address) {
+  private String name(@Nullable Members members, @Nullable DesignAddress address) {
     if (address == null) return "";
     if (members == null || address.part() == null) return address.element();
     return MemberNames.address(
@@ -894,7 +913,7 @@ public final class DesignMessages {
     if (panel != null) panel.toggleDetails();
   }
 
-  private DesignMessagePanel detailsPanel() {
+  private @Nullable DesignMessagePanel detailsPanel() {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     var panel =
         focus == null ? null : SwingUtilities.getAncestorOfClass(DesignMessagePanel.class, focus);
@@ -904,7 +923,7 @@ public final class DesignMessages {
     return inspectorPanel != null && inspectorPanel.hasDetails() ? inspectorPanel : null;
   }
 
-  public String unavailable(String id) {
+  public @Nullable String unavailable(String id) {
     if (DesignMessagePanel.DETAILS.equals(id) && detailsPanel() != null) return null;
     if (primary != null && id.equals(primary.id()))
       return MOVE_BLOCK.equals(id) ? moveUnavailable() : primary.unavailable();

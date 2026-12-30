@@ -6,14 +6,15 @@ import static org.assemblyengine.studio.workspace.inspector.InspectorEdits.unwra
 
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.serve.ServeError;
+import org.jspecify.annotations.Nullable;
 
 /// Builder-facing explanation and one repair, with verbatim details kept out of the main line.
 ///
 /// A stop that names a setting offers that setting's own action first, and may also offer to show
 /// where it stopped as a quieter `secondary` link.
 public record DesignMessage(
-    Kind kind, String text, String details, Action action, Action secondary) {
-  public DesignMessage(Kind kind, String text, String details, Action action) {
+    Kind kind, String text, String details, @Nullable Action action, @Nullable Action secondary) {
+  public DesignMessage(Kind kind, String text, String details, @Nullable Action action) {
     this(kind, text, details, action, null);
   }
 
@@ -42,8 +43,12 @@ public record DesignMessage(
   ///   it, or null
   /// @param unavailable why the action cannot run yet, or null when it can
   public record Action(
-      String id, String label, Runnable run, String description, String unavailable) {
-    public Action(String id, String label, Runnable run, String description) {
+      String id,
+      String label,
+      Runnable run,
+      @Nullable String description,
+      @Nullable String unavailable) {
+    public Action(String id, String label, Runnable run, @Nullable String description) {
       this(id, label, run, description, null);
     }
 
@@ -68,7 +73,7 @@ public record DesignMessage(
     }
 
     /// `action` when it has the id `id`, or null.
-    static Action matching(Action action, String id) {
+    static @Nullable Action matching(@Nullable Action action, String id) {
       return action != null && action.id().equals(id) ? action : null;
     }
   }
@@ -78,7 +83,7 @@ public record DesignMessage(
 
   /// Says why settings could not be read, or null for a superseded reply that a request for the
   /// next snapshot will replace.
-  static DesignMessage loadProblem(Throwable failure, String headline, Runnable retry) {
+  static @Nullable DesignMessage loadProblem(Throwable failure, String headline, Runnable retry) {
     var cause = unwrap(failure);
     if (cause instanceof ServeError.ContentModified) return null;
     if (cause instanceof RecordedServe.MissingRecording missing) {

@@ -6,6 +6,7 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.workspace.inspector.InspectorEdits.Failure;
 import org.assemblyengine.studio.workspace.inspector.InspectorEdits.Request;
+import org.jspecify.annotations.Nullable;
 
 /// The recovery shown for one settings edit that failed: its request, its action and the update
 /// that rebuilds the action when the edit's retry stops or starts matching the form.
@@ -13,9 +14,9 @@ final class EditNotice extends StudioPanel {
   private static final String RETRY_EDIT = "inspector.retry-edit";
   private static final String RECOVER_SETTING = "inspector.recover-setting";
 
-  private Request request;
-  private DesignMessage.Action action;
-  private Runnable update;
+  private @Nullable Request request;
+  private DesignMessage.@Nullable Action action;
+  private @Nullable Runnable update;
 
   EditNotice() {
     super(new BorderLayout());
@@ -23,7 +24,7 @@ final class EditNotice extends StudioPanel {
     FocusReturn.install(this);
   }
 
-  DesignMessage.Action action(String id) {
+  DesignMessage.@Nullable Action action(String id) {
     return DesignMessage.Action.matching(action, id);
   }
 

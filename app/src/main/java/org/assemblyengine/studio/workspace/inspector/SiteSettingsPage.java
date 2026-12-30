@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
@@ -48,13 +49,14 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the site's settings reply and its optional Swing presentation on the event thread.
 /// Extensions can read the accepted reply before any settings controls have been built.
 final class SiteSettingsPage extends StudioPanel {
   private final LanguageServer lsp;
   private final SettingsAccess access;
-  private final WorkspaceClient workspace;
+  private final @Nullable WorkspaceClient workspace;
   private final Consumer<String> actions;
   private final Consumer<Edit> edit;
   private final Runnable levelSettingsChanged;
@@ -65,21 +67,21 @@ final class SiteSettingsPage extends StudioPanel {
   private final JLabel saving = Ui.small("", "text-secondary");
   private final JButton cancelSave = Buttons.link("Cancel", Buttons.Height.COMPACT);
   private final JPanel setupProgress = Ui.row(StudioTheme.px("space-6"), saving, cancelSave);
-  private ReadState requested;
-  private ReadState acceptedRead;
-  private CompletableFuture<Settings> inFlight;
+  private @Nullable ReadState requested;
+  private @Nullable ReadState acceptedRead;
+  private @Nullable CompletableFuture<Settings> inFlight;
   private long requestNumber;
   private long acceptedRequest;
-  private Reply accepted;
+  private @Nullable Reply accepted;
   private boolean loading;
-  private DesignMessage loadFailure;
-  private List<GroupKey> layoutGroups;
+  private @Nullable DesignMessage loadFailure;
+  private @Nullable List<GroupKey> layoutGroups;
   private boolean selected;
   private boolean dirty = true;
   private boolean disposed;
-  private BiFunction<Consumer<String>, Runnable, Registration> picker;
+  private @Nullable BiFunction<Consumer<String>, Runnable, Registration> picker;
   private RecoveryNavigation navigation = RecoveryNavigation.NONE;
-  private Address pending;
+  private @Nullable Address pending;
   private long revealAfter;
   private BooleanSupplier holding = () -> false;
   private BooleanSupplier queues = () -> false;
@@ -98,7 +100,7 @@ final class SiteSettingsPage extends StudioPanel {
   record Edit(
       WaitingPrint print,
       EditSource source,
-      String readOnly,
+      @Nullable String readOnly,
       String historyName,
       String label,
       String success,
@@ -108,14 +110,17 @@ final class SiteSettingsPage extends StudioPanel {
       Consumer<MemberForm.Submission> done) {}
 
   private record Access(
-      String reason, Diagnostic finding, Consumer<Diagnostic> openFinding, Runnable openFile) {
+      @Nullable String reason,
+      @Nullable Diagnostic finding,
+      @Nullable Consumer<Diagnostic> openFinding,
+      @Nullable Runnable openFile) {
     static final Access EDITABLE = new Access(null, null, null, null);
 
     Access(String reason) {
       this(reason, null, null, null);
     }
 
-    JButton button() {
+    @Nullable JButton button() {
       if (openFinding != null && finding != null)
         return recoveryButton(
             OPEN_BLOCKING_FINDING, "Open finding", () -> openFinding.accept(finding));
@@ -130,7 +135,7 @@ final class SiteSettingsPage extends StudioPanel {
   SiteSettingsPage(
       LanguageServer lsp,
       SettingsAccess access,
-      WorkspaceClient workspace,
+      @Nullable WorkspaceClient workspace,
       Consumer<String> actions,
       Consumer<Edit> edit,
       Runnable levelSettingsChanged) {
@@ -242,18 +247,22 @@ final class SiteSettingsPage extends StudioPanel {
         SwingUtilities.invokeLater(() -> deliver(ticket, source, reply, failure)));
   }
 
-  private void deliver(long ticket, EditSource source, Settings settings, Throwable failure) {
+  private void deliver(
+      long ticket, EditSource source, @Nullable Settings settings, @Nullable Throwable failure) {
     if (disposed || requestNumber != ticket) return;
     inFlight = null;
-    if (holds(requested)) {
+    // Only defer drops the request, and it retires the ticket as it does.
+    var read = Objects.requireNonNull(requested);
+    if (holds(read)) {
       defer();
       return;
     }
     // A new check of a closed file can precede both a new snapshot and its EDT notification.
-    if (!source.current(lsp) || requested.designCheckRevision() != lsp.designCheckRevision())
-      return;
+    if (!source.current(lsp) || read.designCheckRevision() != lsp.designCheckRevision()) return;
     loading = false;
-    if (failure != null || settings.retained().stale() && lsp.checkingDesign()) {
+    // A read that did not fail has its settings.
+    if (failure != null
+        || Objects.requireNonNull(settings).retained().stale() && lsp.checkingDesign()) {
       clearReply();
       loadFailure =
           failure == null
@@ -261,14 +270,14 @@ final class SiteSettingsPage extends StudioPanel {
               : DesignMessage.loadProblem(
                   failure,
                   "Studio couldn’t load site settings.",
-                  () -> request(ReadState.capture(lsp, requested.trusted()), true));
+                  () -> request(ReadState.capture(lsp, read.trusted()), true));
       presentationChanged();
     } else {
       acceptedRequest = ticket;
       var reply = new Reply(settings, source);
       boolean changed = !reply.equals(accepted);
-      boolean readChanged = !requested.equals(acceptedRead);
-      acceptedRead = requested;
+      boolean readChanged = !read.equals(acceptedRead);
+      acceptedRead = read;
       if (changed) {
         accepted = reply;
         retireSupersededForms(settings);
@@ -314,8 +323,9 @@ final class SiteSettingsPage extends StudioPanel {
 
   private boolean protectionsCurrent(Settings settings) {
     // A check of a closed file can overtake this read before status publishes a new compile.
+    // An accepted reply keeps the read it answered.
     return settings.protections().isPresent()
-        && acceptedRead.designCheckRevision() == lsp.designCheckRevision()
+        && Objects.requireNonNull(acceptedRead).designCheckRevision() == lsp.designCheckRevision()
         && lsp.designCurrent()
         && lsp.completedDesignCheck()
             .map(check -> check.compile() == settings.retained().compile())
@@ -342,12 +352,12 @@ final class SiteSettingsPage extends StudioPanel {
       pending = null;
   }
 
-  MemberForm activeForm() {
+  @Nullable MemberForm activeForm() {
     return findForm(content);
   }
 
   /// The form that holds focus under `parent`, or else the one used most recently.
-  private static MemberForm findForm(Container parent) {
+  private static @Nullable MemberForm findForm(Container parent) {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     MemberForm latest = null;
     for (var child : parent.getComponents()) {
@@ -363,14 +373,14 @@ final class SiteSettingsPage extends StudioPanel {
     return latest;
   }
 
-  DesignMessage.Action recovery(String id) {
+  DesignMessage.@Nullable Action recovery(String id) {
     var action = notice.action(id);
     return action == null && loadFailure != null
         ? DesignMessage.Action.matching(loadFailure.action(), id)
         : action;
   }
 
-  DesignMessagePanel recoveryDetails() {
+  @Nullable DesignMessagePanel recoveryDetails() {
     var details = detailsOf(notice);
     return details == null ? detailsOf(content) : details;
   }
@@ -445,7 +455,8 @@ final class SiteSettingsPage extends StudioPanel {
       }
       if (!name.equals(key.group()))
         section.add(Ui.small(Html.literal(MemberNames.label(key.group())), "text-secondary"));
-      section.add(forms.get(key).slot);
+      // reconcileForms gave each listed group its form.
+      section.add(Objects.requireNonNull(forms.get(key)).slot);
     }
     var sections = new ArrayList<JComponent>();
     for (var section : components.values())
@@ -496,6 +507,11 @@ final class SiteSettingsPage extends StudioPanel {
     clearReply();
   }
 
+  /// A form comes from a reply, which only a workspace gives.
+  private WorkspaceClient client() {
+    return Objects.requireNonNull(workspace);
+  }
+
   /// A reused control may submit against its new binding. A submission already in flight keeps the
   /// exact reply it started from, even if it came from a control that still looks the same.
   private final class GroupForm {
@@ -518,7 +534,7 @@ final class SiteSettingsPage extends StudioPanel {
         Access access,
         MemberForm.References references,
         Reply reply,
-        GroupForm before) {
+        @Nullable GroupForm before) {
       this.key = key;
       this.group = group;
       this.access = access;
@@ -611,13 +627,13 @@ final class SiteSettingsPage extends StudioPanel {
               label,
               address,
               reply.source(),
-              () -> MemberPrint.print(workspace, request, declarations),
+              () -> MemberPrint.print(client(), request, declarations),
               reprint(
                   Map.of(member, shown(member)),
                   label,
                   (now, snapshot) ->
                       MemberPrint.print(
-                          workspace,
+                          client(),
                           new WorkspaceClient.PrintRequest(
                               target, member, value, Optional.of(snapshot)),
                           now.members())));
@@ -655,14 +671,14 @@ final class SiteSettingsPage extends StudioPanel {
               "Site settings",
               key,
               reply.source(),
-              () -> workspace.printInitialSettings(target, values, snapshot),
+              () -> client().printInitialSettings(target, values, snapshot),
               reprint(
                   shown,
                   "Site settings",
                   // The settings block this would add may have been added meanwhile.
                   (now, latest) ->
                       now.block().isPresent() == hadBlock
-                          ? workspace.printInitialSettings(target, values, latest)
+                          ? client().printInitialSettings(target, values, latest)
                           : WaitingPrint.refused(
                               "Site settings wasn’t updated because the design changed.")));
       edit.accept(
@@ -690,7 +706,7 @@ final class SiteSettingsPage extends StudioPanel {
         String label,
         BiFunction<SettingsGroup, String, CompletableFuture<WorkspaceClient.PrintResult>> print) {
       return new SiteReprint(
-          workspace,
+          client(),
           group,
           shown,
           (now, retained) -> SiteSettingsPage.this.access(now, retained).reason(),

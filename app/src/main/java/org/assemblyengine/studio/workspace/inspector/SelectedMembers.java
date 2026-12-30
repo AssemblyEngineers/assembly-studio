@@ -12,6 +12,7 @@ import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// What the selected element's members say that the selection hands on: how its solve stands, and
 /// the data files the members name.
@@ -41,10 +42,10 @@ final class SelectedMembers {
   private final Runnable publish;
   private final MemberReads reads;
   private Consumer<Boolean> readEnded = failed -> {};
-  private Asked asked;
-  private ElementFormState.Read pending;
+  private @Nullable Asked asked;
+  private ElementFormState.@Nullable Read pending;
   // What the read made here found, or null while it has nothing that still holds.
-  private ElementInspector.SelectedReply apart;
+  private ElementInspector.@Nullable SelectedReply apart;
   // The last read brought no reply, so the next ask or change reads again.
   private boolean unanswered;
   // The selected element's members could not be read, whoever read them.
@@ -105,18 +106,18 @@ final class SelectedMembers {
 
   /// The Inspector shows the selected element. `reply` is its members reply, or null while it has
   /// none. The Inspector withdraws a reply about other text, so this one's solve states hold.
-  void shown(WorkspaceClient.Members reply) {
+  void shown(WorkspaceClient.@Nullable Members reply) {
     asked = null;
     pending = null;
     apart = null;
     unanswered = false;
     var name = selection.current();
     if (name == null) return;
-    boolean answers = reply != null && reply.element().name().equals(name);
-    selection.dataFiles(name, answers ? files(reply) : Map.of());
+    var answer = reply != null && reply.element().name().equals(name) ? reply : null;
+    selection.dataFiles(name, answer == null ? Map.of() : files(answer));
     // A caret back on the held element starts with no states, which no new read brings. Without a
     // reply nothing is said, so states of the same text outlast a form that is being rebuilt.
-    if (answers) selection.solved(reply.solved());
+    if (answer != null) selection.solved(answer.solved());
   }
 
   /// The Inspector started to read the element it shows, which is the selected one.
@@ -140,7 +141,7 @@ final class SelectedMembers {
   }
 
   /// The reply read here, while the Inspector holds another element and it still holds.
-  ElementInspector.SelectedReply apart() {
+  ElementInspector.@Nullable SelectedReply apart() {
     return apart;
   }
 
@@ -211,7 +212,7 @@ final class SelectedMembers {
       }
 
       @Override
-      public void failed(ElementFormState.Read read, DesignMessage problem) {
+      public void failed(ElementFormState.Read read, @Nullable DesignMessage problem) {
         // It is read again when a module next asks or the text changes. Nothing is published, so
         // what was read of the same text stays, and an engine that keeps failing is not asked in a
         // loop. No problem means the check moved on under the read, which is not a failure.

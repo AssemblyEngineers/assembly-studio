@@ -13,6 +13,7 @@ import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceClient.PrintResult;
 import org.assemblyengine.studio.serve.WorkspaceClient.SettingsGroup;
+import org.jspecify.annotations.Nullable;
 
 /// Prints a held site settings edit from the settings as they are after the check, only while what
 /// the person saw of each setting it writes still stands.
@@ -25,7 +26,7 @@ record SiteReprint(
     WorkspaceClient workspace,
     SettingsGroup seen,
     Map<String, Supplier<Optional<MemberValue>>> shown,
-    BiFunction<SettingsGroup, Retained, String> readOnly,
+    BiFunction<SettingsGroup, Retained, @Nullable String> readOnly,
     String label,
     BiFunction<SettingsGroup, String, CompletableFuture<PrintResult>> print)
     implements Function<EditSource, CompletableFuture<PrintResult>> {

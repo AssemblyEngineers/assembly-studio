@@ -8,6 +8,7 @@ import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceClient.PrintRequest;
+import org.jspecify.annotations.Nullable;
 
 /// Which of an element's settings the host cannot print a value for, or cannot remove.
 ///
@@ -48,7 +49,7 @@ record MemberPrints(Set<String> cannotSet, Set<String> cannotRemove) {
     return workspace.canPrintSet(target, member.name(), snapshot);
   }
 
-  String unavailable(String member, boolean remove) {
+  @Nullable String unavailable(String member, boolean remove) {
     return (remove ? cannotRemove : cannotSet).contains(member) ? DEMO_CELLS_READ_ONLY : null;
   }
 

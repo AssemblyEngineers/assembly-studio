@@ -17,6 +17,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Whether the Inspector holds an element of its own, and the bar that says so.
 ///
@@ -32,7 +33,7 @@ final class HeldElement {
   /// @param element the element to show, or null for none
   /// @param subjectChanged whether the host should hear that the held subject became another
   ///   element
-  record Change(String element, boolean subjectChanged) {}
+  record Change(@Nullable String element, boolean subjectChanged) {}
 
   private final ElementSelection selection;
   private InspectorHold hold = InspectorHold.FOLLOWING;
@@ -97,17 +98,17 @@ final class HeldElement {
     return Optional.ofNullable(held()).map(ElementSelection.Pick::element);
   }
 
-  private ElementSelection.Pick held() {
+  private ElementSelection.@Nullable Pick held() {
     return hold instanceof InspectorHold.Holding holding ? holding.element() : null;
   }
 
   /// The element the pane should show: the held one, or else the selection.
-  String subject() {
+  @Nullable String subject() {
     var held = held();
     return held == null ? selection.current() : held.element();
   }
 
-  Path subjectFile() {
+  @Nullable Path subjectFile() {
     var held = held();
     return held == null ? selection.file() : held.file();
   }
@@ -144,7 +145,7 @@ final class HeldElement {
   }
 
   /// A pane pinned with nothing shown holds the first element the selection then names.
-  void adoptIfWaiting(String name) {
+  void adoptIfWaiting(@Nullable String name) {
     if (hold instanceof InspectorHold.Waiting && name != null) {
       hold = new InspectorHold.Holding(new ElementSelection.Pick(name, selection.file()));
       showHold();
@@ -153,7 +154,7 @@ final class HeldElement {
 
   /// A deliberate pick replaces what a pinned pane holds. A following pane already shows it, and a
   /// pick of the held element changes nothing; both answer null.
-  Change picked(ElementSelection.Pick pick) {
+  @Nullable Change picked(ElementSelection.Pick pick) {
     if (following()) return null;
     var before = held();
     if (pick.equals(before)) return null;
@@ -163,7 +164,7 @@ final class HeldElement {
 
   /// Keeps `shown` through caret moves, a cleared selection and background reads. With nothing
   /// shown, the pane holds the first element it shows.
-  void hold(String shown, Path shownFile) {
+  void hold(@Nullable String shown, @Nullable Path shownFile) {
     if (!following()) return;
     hold =
         shown == null
@@ -173,7 +174,7 @@ final class HeldElement {
   }
 
   /// Returns to the selection, or answers null when the pane already follows it.
-  Change follow() {
+  @Nullable Change follow() {
     if (following()) return null;
     var before = held();
     hold = InspectorHold.FOLLOWING;
@@ -184,7 +185,7 @@ final class HeldElement {
 
   /// Says whether a held element has left the design. Its form stays on show, with any draft in it,
   /// until the builder follows the selection or picks another element.
-  boolean keepsMissing(String element, Element found, String shown) {
+  boolean keepsMissing(String element, @Nullable Element found, @Nullable String shown) {
     if (!(hold instanceof InspectorHold.Holding holding)) return false;
     boolean missing = found == null;
     if (missing != holding.missing()) {

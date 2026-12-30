@@ -11,6 +11,7 @@ import org.assemblyengine.studio.serve.WorkspaceClient.Members;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector.MemberSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the Inspector's element form on the event thread. A selection and its resolved declaration
 /// identify a session. A read can supersede an earlier read, and controls can keep their state
@@ -35,7 +36,7 @@ final class ElementFormState {
     }
   }
 
-  record Resolution(Element element, boolean ambiguous) {}
+  record Resolution(@Nullable Element element, boolean ambiguous) {}
 
   /// A drawing may finish its print across equivalent observations of the same settings. A
   /// withdrawal ends that binding even if a retry later returns those same settings.
@@ -69,9 +70,9 @@ final class ElementFormState {
   record Binding(
       MemberSelection selected,
       EditSource source,
-      String readOnly,
+      @Nullable String readOnly,
       List<String> elements,
-      MemberPresentation.Provider override) {
+      MemberPresentation.@Nullable Provider override) {
     Binding {
       elements = List.copyOf(elements);
     }
@@ -144,20 +145,20 @@ final class ElementFormState {
     RESTORE
   }
 
-  private String selectedName;
-  private Path selectedFile;
+  private @Nullable String selectedName;
+  private @Nullable Path selectedFile;
   private long session;
-  private Declaration declaration;
-  private Read read;
-  private Publication publication;
-  private Form form;
+  private @Nullable Declaration declaration;
+  private @Nullable Read read;
+  private @Nullable Publication publication;
+  private @Nullable Form form;
   private boolean retired;
-  private Binding draft;
-  private ReadBeforeWrite accepted;
-  private ShapeId pendingShape;
-  private ShapeId pendingSetting;
+  private @Nullable Binding draft;
+  private @Nullable ReadBeforeWrite accepted;
+  private @Nullable ShapeId pendingShape;
+  private @Nullable ShapeId pendingSetting;
 
-  boolean select(String name, Path file) {
+  boolean select(@Nullable String name, @Nullable Path file) {
     if (Objects.equals(selectedName, name) && Objects.equals(selectedFile, file)) return false;
     selectedName = name;
     selectedFile = file;
@@ -171,7 +172,8 @@ final class ElementFormState {
   }
 
   /// The one element called `name`, in `selectedFile` when that is known.
-  static Resolution resolve(List<Element> elements, String name, Path selectedFile) {
+  static Resolution resolve(
+      List<Element> elements, @Nullable String name, @Nullable Path selectedFile) {
     var file = selectedFile == null ? null : selectedFile.toString().replace('\\', '/');
     var matches =
         elements.stream()
@@ -220,7 +222,8 @@ final class ElementFormState {
 
   Read beginRead(EditSource source) {
     accepted = null;
-    read = new Read(declaration, source);
+    // A read starts only once the element is followed, and a new selection drops earlier reads.
+    read = new Read(Objects.requireNonNull(declaration), source);
     return read;
   }
 
@@ -228,7 +231,7 @@ final class ElementFormState {
     return read == candidate;
   }
 
-  Publication publication() {
+  @Nullable Publication publication() {
     // The host still needs a withdrawal notification when a session ends.
     return publication != null && owns(publication.source()) ? publication : null;
   }
@@ -249,7 +252,7 @@ final class ElementFormState {
     return publication() == input;
   }
 
-  Form form() {
+  @Nullable Form form() {
     return retired ? null : form;
   }
 
@@ -297,38 +300,40 @@ final class ElementFormState {
   FormChange install(Binding next, boolean displays) {
     accepted = null;
     if (canKeep(next, displays)) {
-      form.binding = next;
-      form.seen.clear();
+      var kept = Objects.requireNonNull(form);
+      kept.binding = next;
+      kept.seen.clear();
       return FormChange.KEEP;
     }
     var change = form == null ? FormChange.REPLACE : FormChange.RESTORE;
-    form = new Form(declaration, next);
+    form = new Form(Objects.requireNonNull(declaration), next);
     retired = false;
     draft = null;
     return change;
   }
 
   private boolean canKeep(Binding next, boolean displays) {
-    if (form() == null || pendingSetting != null) return false;
-    var previous = form.binding;
+    var current = form();
+    if (current == null || pendingSetting != null) return false;
+    var previous = current.binding;
     if (previous.readOnly() != null) return false;
     return displays && previous.sameControls(next)
         || draft != null && draft.source().equals(next.source()) && draft.sameSettings(next);
   }
 
-  ShapeId pendingShape() {
+  @Nullable ShapeId pendingShape() {
     return pendingShape;
   }
 
-  void pendingShape(ShapeId address) {
+  void pendingShape(@Nullable ShapeId address) {
     pendingShape = address;
   }
 
-  ShapeId pendingSetting() {
+  @Nullable ShapeId pendingSetting() {
     return pendingSetting;
   }
 
-  void pendingSetting(ShapeId address) {
+  void pendingSetting(@Nullable ShapeId address) {
     pendingSetting = address;
   }
 }

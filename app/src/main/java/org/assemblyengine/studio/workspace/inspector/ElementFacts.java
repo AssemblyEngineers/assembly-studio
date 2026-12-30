@@ -25,6 +25,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
+import org.jspecify.annotations.Nullable;
 
 /// The header line of the shown element: its name, its kind and source, the form's setting action,
 /// and the facts behind the name's tooltip.
@@ -41,7 +42,7 @@ final class ElementFacts {
   private final Prose takenNote = Prose.small("", "text-secondary");
   private final JPanel settingAction = new StudioPanel(new BorderLayout());
   private final JComponent header;
-  private Diagnostic firstFinding;
+  private @Nullable Diagnostic firstFinding;
 
   /// The height the header keeps for Add setting between two forms, or zero while one is shown.
   private int loadingActionHeight;
@@ -69,7 +70,7 @@ final class ElementFacts {
   }
 
   /// The most severe finding on the element shown, or null.
-  Diagnostic firstFinding() {
+  @Nullable Diagnostic firstFinding() {
     return firstFinding;
   }
 

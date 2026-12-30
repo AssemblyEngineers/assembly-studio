@@ -80,6 +80,7 @@ import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.SaveClock;
+import org.jspecify.annotations.Nullable;
 
 /// The selected element's facts, findings and editable members.
 ///
@@ -101,7 +102,7 @@ public final class ElementInspector extends ToolWindow {
   private final Runnable unsubscribeView;
   private final HeldElement held;
   private final ElementFacts facts;
-  private Path shownFile;
+  private @Nullable Path shownFile;
   private final Runnable unsubscribeTheme;
   private final JPanel content = new StudioPanel(new BorderLayout());
   private final InspectorPage elementPage = new InspectorPage(content);
@@ -117,10 +118,10 @@ public final class ElementInspector extends ToolWindow {
   private final JPanel emptyPage = new StudioPanel(new BorderLayout());
   private final PaneContent emptyContent = PaneContent.fill(emptyPage);
   private String emptyActionId = "go.element";
-  private String shown;
+  private @Nullable String shown;
   private boolean disposed;
   private boolean deferredReading;
-  private WorkspaceClient workspace;
+  private @Nullable WorkspaceClient workspace;
 
   @FunctionalInterface
   public interface NamedEdit {
@@ -129,37 +130,38 @@ public final class ElementInspector extends ToolWindow {
   }
 
   public record MemberChange(
-      String element, String member, MemberValue before, MemberValue after) {}
+      String element, String member, @Nullable MemberValue before, @Nullable MemberValue after) {}
 
-  private Consumer<String> actions;
+  private @Nullable Consumer<String> actions;
   private BooleanSupplier trusted = () -> true;
   private final JPanel memberArea = new StudioPanel(new BorderLayout());
   private Runnable unsubscribeShapes = () -> {};
   private Runnable addressChanged = () -> {};
-  private ShapeId currentAddress;
-  private ElementShapes shapes;
+  private @Nullable ShapeId currentAddress;
+  private @Nullable ElementShapes shapes;
   private MemberPresentation.Provider presentations = MemberPresentation::fallback;
-  private MemberPresentation.Provider presentationOverride;
+  private MemberPresentation.@Nullable Provider presentationOverride;
   private final ElementFormState formState = new ElementFormState();
   private final ElementSettingsForm settingsForm;
   private final Prose settingHelp = Prose.small("", "text-secondary");
 
   private final ElementEdits elementEdits;
-  private DesignMessage.Action memberLoadRecovery;
-  private SiteSettingsPage siteSettings;
+  private DesignMessage.@Nullable Action memberLoadRecovery;
+  private @Nullable SiteSettingsPage siteSettings;
   private RecoveryNavigation navigation = RecoveryNavigation.NONE;
 
   private final JTabbedPane tabs = Tabs.create();
   private final ExtensionSections sections = new ExtensionSections(slots);
   private final InspectorEdits edits = new InspectorEdits(this::editable);
 
-  private Consumer<MemberSelection> membersChanged = value -> {};
+  private Consumer<@Nullable MemberSelection> membersChanged = value -> {};
   private Runnable levelSettingsListener = () -> {};
-  private SolveSource solveSource;
+  private @Nullable SolveSource solveSource;
 
-  private record SolveSource(String element, Optional<String> snapshot, long connection) {}
+  private record SolveSource(
+      @Nullable String element, Optional<String> snapshot, long connection) {}
 
-  private ReadState lastRead;
+  private @Nullable ReadState lastRead;
   private final MemberReads reads;
   private final SelectedMembers selectedMembers;
 
@@ -191,7 +193,7 @@ public final class ElementInspector extends ToolWindow {
       this(target, members, readOnly, MemberPrints.ALL);
     }
 
-    String printUnavailable(String member, boolean remove) {
+    @Nullable String printUnavailable(String member, boolean remove) {
       return prints.unavailable(member, remove);
     }
 
@@ -204,7 +206,7 @@ public final class ElementInspector extends ToolWindow {
       LanguageServer lsp,
       SchematicView view,
       ElementSelection selection,
-      WorkspaceClient workspace,
+      @Nullable WorkspaceClient workspace,
       BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> apply,
       Consumer<String> actions) {
     this(lsp, view, selection, workspace, apply, actions, true);
@@ -214,7 +216,7 @@ public final class ElementInspector extends ToolWindow {
       LanguageServer lsp,
       SchematicView view,
       ElementSelection selection,
-      WorkspaceClient workspace,
+      @Nullable WorkspaceClient workspace,
       BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> apply,
       Consumer<String> actions,
       boolean hasSiteSettings) {
@@ -228,7 +230,7 @@ public final class ElementInspector extends ToolWindow {
     tabs.setName("inspectorTabs");
     tabs.addTab("Element", elementTab);
     body().add(tabs, BorderLayout.CENTER);
-    if (hasSiteSettings) mountSiteSettings();
+    if (hasSiteSettings) mountSiteSettings(actions);
     settingHelp.setName("inspectorSettingHelp");
     // A setting's help wraps under the scroll area instead of being cut at the dock's edge, and
     // the strip keeps room for the form's longest help, so hovering a row never moves the form.
@@ -280,7 +282,7 @@ public final class ElementInspector extends ToolWindow {
     refresh();
   }
 
-  private void mountSiteSettings() {
+  private void mountSiteSettings(Consumer<String> actions) {
     siteSettings =
         new SiteSettingsPage(
             lsp, access, workspace, actions, this::editSiteSetting, this::levelSettingsChanged);
@@ -290,7 +292,8 @@ public final class ElementInspector extends ToolWindow {
     tabs.addTab("Site settings", siteSettings);
     body().add(siteSettings.setupProgress(this::cancelSave), BorderLayout.NORTH);
     // The model changes before Swing transfers focus into the newly selected tab.
-    tabs.getModel().addChangeListener(e -> siteSettings.selected(siteTabSelected()));
+    tabs.getModel()
+        .addChangeListener(e -> Objects.requireNonNull(siteSettings).selected(siteTabSelected()));
   }
 
   /// Gives the forms of cells elements the desk's cell controls. Forms built before this call keep
@@ -300,7 +303,7 @@ public final class ElementInspector extends ToolWindow {
   }
 
   /// The cell controls the desk gave, or null before it did.
-  public MemberForm.CellControls cellControls() {
+  public MemberForm.@Nullable CellControls cellControls() {
     return settingsForm.cellControls();
   }
 
@@ -322,7 +325,7 @@ public final class ElementInspector extends ToolWindow {
     elementEdits.onPreviewSaving(show);
   }
 
-  public String cancelSaveUnavailable() {
+  public @Nullable String cancelSaveUnavailable() {
     return elementEdits.cancelUnavailable();
   }
 
@@ -343,20 +346,21 @@ public final class ElementInspector extends ToolWindow {
     if (action != null) action.run().run();
   }
 
-  public String recoveryUnavailable(String id) {
+  public @Nullable String recoveryUnavailable(String id) {
     return recovery(id) == null ? "No Inspector message offers this action." : null;
   }
 
-  DesignMessagePanel recoveryDetails() {
+  @Nullable DesignMessagePanel recoveryDetails() {
     if (disposed) return null;
-    if (siteTabSelected()) return siteSettings.recoveryDetails();
+    if (siteTabSelected()) return Objects.requireNonNull(siteSettings).recoveryDetails();
     var notice = detailsOf(elementEdits.notice());
     return notice == null ? detailsOf(memberArea) : notice;
   }
 
-  private DesignMessage.Action recovery(String id) {
+  private DesignMessage.@Nullable Action recovery(String id) {
     if (disposed) return null;
-    var recovery = siteTabSelected() ? siteSettings.recovery(id) : memberRecovery(id);
+    var recovery =
+        siteTabSelected() ? Objects.requireNonNull(siteSettings).recovery(id) : memberRecovery(id);
     if (recovery != null) return recovery;
     if (id.equals(RecoveryNavigation.OPEN_BLOCKING_FINDING)
         || id.equals(RecoveryNavigation.OPEN_SETTINGS_FILE)) {
@@ -367,18 +371,21 @@ public final class ElementInspector extends ToolWindow {
     return null;
   }
 
-  private DesignMessage.Action memberRecovery(String id) {
+  private DesignMessage.@Nullable Action memberRecovery(String id) {
     var notice = elementEdits.notice().action(id);
     return notice == null ? DesignMessage.Action.matching(memberLoadRecovery, id) : notice;
   }
 
-  public void onMembers(Consumer<MemberSelection> listener) {
+  public void onMembers(Consumer<@Nullable MemberSelection> listener) {
     membersChanged = listener;
     listener.accept(currentMembers());
   }
 
   public void commit(
-      ShapeId address, MemberValue value, BooleanSupplier unchanged, Consumer<String> done) {
+      ShapeId address,
+      MemberValue value,
+      BooleanSupplier unchanged,
+      Consumer<@Nullable String> done) {
     elementEdits.commit(address, value, unchanged, done);
   }
 
@@ -387,7 +394,7 @@ public final class ElementInspector extends ToolWindow {
       MemberValue value,
       String act,
       BooleanSupplier unchanged,
-      Consumer<String> done) {
+      Consumer<@Nullable String> done) {
     elementEdits.commit(address, value, act, unchanged, done);
   }
 
@@ -448,18 +455,18 @@ public final class ElementInspector extends ToolWindow {
     return siteSettings.levelSettings(component, element, members.members());
   }
 
-  public MemberSelection currentMembers() {
+  public @Nullable MemberSelection currentMembers() {
     var publication = formState.publication();
     return publication == null ? null : publication.members();
   }
 
   /// The controls can rebuild while a check has temporarily withdrawn the latest selection.
-  public MemberSelection formMembers() {
+  public @Nullable MemberSelection formMembers() {
     var form = formState.form();
     return form == null ? null : form.binding().selected();
   }
 
-  public String shapePrintUnavailable() {
+  public @Nullable String shapePrintUnavailable() {
     var address = currentAddress();
     var members = currentMembers();
     return members == null || address == null
@@ -471,7 +478,7 @@ public final class ElementInspector extends ToolWindow {
     return elementEdits.canChooseBlock(selected, id);
   }
 
-  public ShapeId currentAddress() {
+  public @Nullable ShapeId currentAddress() {
     return currentAddress;
   }
 
@@ -481,7 +488,7 @@ public final class ElementInspector extends ToolWindow {
     return true;
   }
 
-  boolean messageInSelectionStrip(ShapeId part) {
+  boolean messageInSelectionStrip(@Nullable ShapeId part) {
     if (shapes == null || part == null) return false;
     if (part.equals(currentAddress) && shapes.currentLevel().isPresent()) return true;
     var shape = shapes.currentShape().orElse(null);
@@ -513,7 +520,7 @@ public final class ElementInspector extends ToolWindow {
     elementEdits.onMemberWritten(listener);
   }
 
-  void showDesignMessage(JComponent message, boolean inStrip) {
+  void showDesignMessage(@Nullable JComponent message, boolean inStrip) {
     slots.show(message, inStrip, shown == null);
   }
 
@@ -523,11 +530,11 @@ public final class ElementInspector extends ToolWindow {
   }
 
   /// A quiet sentence under the state line for an outcome that needs no change; null clears it.
-  void stateNote(String text) {
+  void stateNote(@Nullable String text) {
     slots.stateNote(text);
   }
 
-  void choiceRepair(MemberForm.ChoiceRepair repair) {
+  void choiceRepair(MemberForm.@Nullable ChoiceRepair repair) {
     settingsForm.choiceRepair(repair);
   }
 
@@ -580,7 +587,7 @@ public final class ElementInspector extends ToolWindow {
     return form != null && form.canRunAction(id);
   }
 
-  public String formActionUnavailable(String id) {
+  public @Nullable String formActionUnavailable(String id) {
     if (canRunFormAction(id)) return null;
     var members = currentMembers();
     if (!siteTabSelected() && members != null) {
@@ -595,7 +602,7 @@ public final class ElementInspector extends ToolWindow {
     return "Select a matching setting in the Inspector first.";
   }
 
-  public String formActionName(String id) {
+  public @Nullable String formActionName(String id) {
     var form = activeForm();
     return form == null ? null : form.actionName(id);
   }
@@ -605,8 +612,10 @@ public final class ElementInspector extends ToolWindow {
     if (form != null) form.runAction(id);
   }
 
-  private MemberForm activeForm() {
-    return siteTabSelected() ? siteSettings.activeForm() : settingsForm.live();
+  private @Nullable MemberForm activeForm() {
+    return siteTabSelected()
+        ? Objects.requireNonNull(siteSettings).activeForm()
+        : settingsForm.live();
   }
 
   private boolean siteTabSelected() {
@@ -617,7 +626,7 @@ public final class ElementInspector extends ToolWindow {
   private ElementEdits.Place place() {
     return new ElementEdits.Place() {
       @Override
-      public ShapeId address() {
+      public @Nullable ShapeId address() {
         return currentAddress;
       }
 
@@ -653,7 +662,7 @@ public final class ElementInspector extends ToolWindow {
       }
 
       @Override
-      public void failed(Read read, DesignMessage problem) {
+      public void failed(Read read, @Nullable DesignMessage problem) {
         memberReadFailed(read, problem);
       }
 
@@ -699,7 +708,8 @@ public final class ElementInspector extends ToolWindow {
     emptyPage.add(slots.emptyProblem(), BorderLayout.NORTH);
     emptyPage.add(
         new EmptyState("inspect", emptyTitle, emptyText, emptyAction), BorderLayout.CENTER);
-    emptyAction.addActionListener(event -> actions.accept(emptyActionId));
+    // The button shows only once the actions are set.
+    emptyAction.addActionListener(event -> Objects.requireNonNull(actions).accept(emptyActionId));
     emptyAction.setVisible(false);
     content.setOpaque(false);
     body().add(elementTab, BorderLayout.CENTER);
@@ -816,7 +826,7 @@ public final class ElementInspector extends ToolWindow {
   }
 
   /// The most severe finding on the element shown, or null.
-  public Diagnostic firstFinding() {
+  public @Nullable Diagnostic firstFinding() {
     return facts.firstFinding();
   }
 
@@ -893,11 +903,11 @@ public final class ElementInspector extends ToolWindow {
   }
 
   /// Shows an element's facts, or says why there is nothing to show.
-  void show(String element) {
+  void show(@Nullable String element) {
     show(element, readState(), false);
   }
 
-  private void show(String element, ReadState read, boolean force) {
+  private void show(@Nullable String element, ReadState read, boolean force) {
     if (disposed) return;
     lastRead = read;
     reads.invalidate(read, force);
@@ -992,7 +1002,7 @@ public final class ElementInspector extends ToolWindow {
   }
 
   /// Reports why details cannot be shown before treating an absent element as missing.
-  private Element elementForDisplay(String element, ReadState read) {
+  private @Nullable Element elementForDisplay(@Nullable String element, ReadState read) {
     var engine = LocalScene.Gate.engine(lsp, read.trusted());
     if (engine != null) {
       showEmpty(
@@ -1055,7 +1065,7 @@ public final class ElementInspector extends ToolWindow {
   }
 
   /// The element's file for a later hold, or null when the engine names one no path can hold.
-  private static Path sourcePath(Element element) {
+  private static @Nullable Path sourcePath(Element element) {
     try {
       return Path.of(element.path());
     } catch (InvalidPathException unusable) {
@@ -1064,7 +1074,7 @@ public final class ElementInspector extends ToolWindow {
   }
 
   /// The name of the element whose facts are showing, or null while the empty state is.
-  String shownElement() {
+  @Nullable String shownElement() {
     return shown;
   }
 
@@ -1141,7 +1151,7 @@ public final class ElementInspector extends ToolWindow {
     reads.load(formState.beginRead(source), workspace);
   }
 
-  private void memberReadFailed(Read read, DesignMessage problem) {
+  private void memberReadFailed(Read read, @Nullable DesignMessage problem) {
     clearSolved();
     if (!current(read)) return;
     clearMemberForm(true);
@@ -1153,12 +1163,14 @@ public final class ElementInspector extends ToolWindow {
   }
 
   private void installMembers(Read read, WorkspaceClient.Members reply) {
+    // A reply answers a read, and a read is sent only through a workspace.
+    var client = Objects.requireNonNull(workspace);
     var target = read.declaration().target();
     boolean locked = SettingsAccess.locked(target.path());
     boolean outdated = access.outdated(reply.retained());
     var next =
         new MemberSelection(
-            target, reply, locked || outdated, MemberPrints.read(workspace, target, reply));
+            target, reply, locked || outdated, MemberPrints.read(client, target, reply));
     var binding =
         new Binding(
             next,
@@ -1182,12 +1194,18 @@ public final class ElementInspector extends ToolWindow {
     var change = formState.install(binding, displays);
     if (change != FormChange.KEEP) {
       var previous = change == FormChange.RESTORE ? settingsForm.predecessor() : null;
-      settingsForm.replace(formState.form(), outdated && !locked, previous, presentations, actions);
+      settingsForm.replace(
+          Objects.requireNonNull(formState.form()),
+          outdated && !locked,
+          previous,
+          presentations,
+          // The actions are set before the first read.
+          Objects.requireNonNull(actions));
     }
     finishMembers(read, next, changed, precedingShapes);
   }
 
-  private String formReadOnly(MemberSelection selected) {
+  private @Nullable String formReadOnly(MemberSelection selected) {
     var reason = access.readOnly(selected);
     if (reason != null) return reason;
     return selected.prints().readOnly(selected.members().members())
@@ -1210,7 +1228,7 @@ public final class ElementInspector extends ToolWindow {
       }
 
       @Override
-      public JButton blockingFindingAction(Retained retained) {
+      public @Nullable JButton blockingFindingAction(Retained retained) {
         return ElementInspector.this.blockingFindingAction(retained);
       }
 
@@ -1261,18 +1279,18 @@ public final class ElementInspector extends ToolWindow {
     });
   }
 
-  private JButton blockingFindingAction(Retained retained) {
+  private @Nullable JButton blockingFindingAction(Retained retained) {
     var blocking = access.blockingFinding(retained);
     return blocking == null || navigation.openFinding() == null
         ? null
         : recoveryButton(
             RecoveryNavigation.OPEN_BLOCKING_FINDING,
             "Open finding",
-            () -> navigation.openFinding().accept(blocking));
+            () -> Objects.requireNonNull(navigation.openFinding()).accept(blocking));
   }
 
   private void finishMembers(
-      Read read, MemberSelection selected, boolean changed, List<Shape> precedingShapes) {
+      Read read, MemberSelection selected, boolean changed, @Nullable List<Shape> precedingShapes) {
     if (precedingShapes != null) revealSingleAddedShape(precedingShapes);
     revealPendingShape();
     var pendingSetting = formState.pendingSetting();
@@ -1302,7 +1320,8 @@ public final class ElementInspector extends ToolWindow {
 
   private void revealSingleAddedShape(List<Shape> preceding) {
     if (formState.pendingShape() != null) return;
-    var current = shapes.shapes();
+    var model = Objects.requireNonNull(shapes);
+    var current = model.shapes();
     if (current.size() != preceding.size() + 1) return;
     ShapeId added = null;
     int index = 0;
@@ -1312,7 +1331,7 @@ public final class ElementInspector extends ToolWindow {
       else return;
     }
     // History can restore a row without involving a drawing. Reveal it without moving focus.
-    shapes.select(added, this);
+    model.select(added, this);
   }
 
   private void clearSolved() {
@@ -1321,8 +1340,9 @@ public final class ElementInspector extends ToolWindow {
   }
 
   private void editSiteSetting(SiteSettingsPage.Edit edit) {
+    var page = Objects.requireNonNull(siteSettings);
     elementEdits.edit(
-        siteSettings.notice(),
+        page.notice(),
         new Request(
             edit.source(),
             edit.inputCurrent(),
@@ -1334,8 +1354,8 @@ public final class ElementInspector extends ToolWindow {
             edit.print()),
         edit.progress(),
         () -> {
-          siteSettings.revealAfterRefresh(edit.address());
-          tabs.setSelectedComponent(siteSettings);
+          page.revealAfterRefresh(edit.address());
+          tabs.setSelectedComponent(page);
           refresh();
         },
         "Site settings",

@@ -1,12 +1,14 @@
 package org.assemblyengine.studio.workspace.inspector;
 
 import java.util.LinkedHashMap;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.workspace.inspector.ElementFormState.Read;
+import org.jspecify.annotations.Nullable;
 
 /// Reads an element's settings from the engine, keeps recent replies, and hands each reply back on
 /// the event thread only while its read is still current.
@@ -22,7 +24,7 @@ final class MemberReads {
     void loaded(Read read, WorkspaceClient.Members reply);
 
     /// The read failed or cannot be used; `problem` is null when there is nothing to say yet.
-    void failed(Read read, DesignMessage problem);
+    void failed(Read read, @Nullable DesignMessage problem);
 
     /// The builder asked to read the settings again after a failure.
     void retry(Read read);
@@ -33,7 +35,7 @@ final class MemberReads {
   private final Replies replies;
   private final LinkedHashMap<WorkspaceClient.ElementTarget, WorkspaceClient.Members> cache =
       new LinkedHashMap<>();
-  private ReadState cachedAt;
+  private @Nullable ReadState cachedAt;
   private boolean closed;
 
   /// @param current whether a read still belongs to the shown declaration and its source
@@ -70,7 +72,8 @@ final class MemberReads {
   }
 
   /// Checks freshness on the event thread before a reply can be cached or replace a live form.
-  private void deliver(Read read, WorkspaceClient.Members reply, Throwable failure) {
+  private void deliver(
+      Read read, WorkspaceClient.@Nullable Members reply, @Nullable Throwable failure) {
     if (closed || !current.test(read)) return;
     if (failure != null) {
       replies.failed(
@@ -81,7 +84,9 @@ final class MemberReads {
               () -> replies.retry(read)));
       return;
     }
-    if (!read.matches(reply)) {
+    // A read that did not fail has its reply.
+    var answered = Objects.requireNonNull(reply);
+    if (!read.matches(answered)) {
       replies.failed(
           read,
           new DesignMessage(
@@ -92,11 +97,11 @@ final class MemberReads {
                   DesignMessage.RETRY_SETTINGS, "Retry", () -> replies.retry(read))));
       return;
     }
-    if (reply.retained().stale() && lsp.checkingDesign()) {
+    if (answered.retained().stale() && lsp.checkingDesign()) {
       replies.failed(read, null);
       return;
     }
-    replies.loaded(read, reply);
+    replies.loaded(read, answered);
   }
 
   /// Keeps `reply` for the next read of its declaration, when it can be reused.

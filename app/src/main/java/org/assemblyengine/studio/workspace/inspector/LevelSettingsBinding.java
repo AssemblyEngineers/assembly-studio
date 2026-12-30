@@ -9,13 +9,14 @@ import org.assemblyengine.studio.api.Jobs.Box;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.WorkspaceClient.Members;
 import org.assemblyengine.studio.serve.WorkspaceClient.Settings;
+import org.jspecify.annotations.Nullable;
 
 /// Projects the two independently loaded inspector replies for one component. A level picker can
 /// ask on each pointer move, so reuse the projection while the inspector keeps the same replies.
 final class LevelSettingsBinding {
-  private Members selection;
-  private Settings site;
-  private LevelSettings projection;
+  private @Nullable Members selection;
+  private @Nullable Settings site;
+  private @Nullable LevelSettings projection;
 
   Optional<LevelSettings> resolve(
       String component,
@@ -29,7 +30,10 @@ final class LevelSettingsBinding {
     // The opt-in list certifies known protections for its binding. A finding can mark that same
     // binding stale, and an overtaken binding can still supply scalars from its retained text.
     Optional<List<Box>> protections = bindingCurrent ? settings.protections() : Optional.empty();
-    if (members != selection || settings != site || !projection.protections().equals(protections)) {
+    if (members != selection
+        || settings != site
+        || projection == null
+        || !projection.protections().equals(protections)) {
       var source = members.retained();
       var groupSource = settings.retained();
       if (source.compile() != groupSource.compile()

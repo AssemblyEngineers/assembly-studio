@@ -22,6 +22,7 @@ import org.assemblyengine.studio.workspace.inspector.ElementInspector.MemberChan
 import org.assemblyengine.studio.workspace.inspector.ElementInspector.MemberSelection;
 import org.assemblyengine.studio.workspace.inspector.InspectorEdits.Failure;
 import org.assemblyengine.studio.workspace.inspector.InspectorEdits.Request;
+import org.jspecify.annotations.Nullable;
 
 /// Turns the element form's submissions and the 3D grips' commits into edits, and keeps the notice
 /// that offers to retry or recover a failed one.
@@ -37,7 +38,7 @@ final class ElementEdits {
   /// What the Inspector knows about the element shown, which an edit reads when it starts.
   interface Place {
     /// The selected address, or null.
-    ShapeId address();
+    @Nullable ShapeId address();
 
     /// Whether the form's declaration is still the one the language server lists.
     boolean currentDeclaration();
@@ -57,11 +58,11 @@ final class ElementEdits {
   private final SettingsAccess access;
   private final Place place;
   private final EditNotice notice = new EditNotice();
-  private WorkspaceClient workspace;
-  private EditSource completingShapeWrite;
+  private @Nullable WorkspaceClient workspace;
+  private @Nullable EditSource completingShapeWrite;
   private Consumer<String> designEdited = text -> {};
   private Consumer<String> withdrawn = text -> {};
-  private String announced;
+  private @Nullable String announced;
   private Consumer<MemberChange> memberWritten = edit -> {};
   private Consumer<EditSaveProgress> previewSaving = progress -> {};
   private boolean closed;
@@ -80,7 +81,7 @@ final class ElementEdits {
   }
 
   /// The client that prints values. The pane is built before it has one.
-  void useWorkspace(WorkspaceClient workspace) {
+  void useWorkspace(@Nullable WorkspaceClient workspace) {
     this.workspace = workspace;
   }
 
@@ -111,7 +112,7 @@ final class ElementEdits {
     designEdited.accept(text);
   }
 
-  String cancelUnavailable() {
+  @Nullable String cancelUnavailable() {
     return edits.canCancel() ? null : "No edit is waiting for the engine.";
   }
 
@@ -127,7 +128,10 @@ final class ElementEdits {
 
   /// Commits a grip's move or resize of `address`, telling the host what changed.
   void commit(
-      ShapeId address, MemberValue value, BooleanSupplier unchanged, Consumer<String> done) {
+      ShapeId address,
+      MemberValue value,
+      BooleanSupplier unchanged,
+      Consumer<@Nullable String> done) {
     var publication = forms.publication();
     if (publication == null) {
       done.accept("No element selected");
@@ -151,7 +155,7 @@ final class ElementEdits {
         });
   }
 
-  private static String gripAct(ShapeId address, MemberValue prior, MemberValue value) {
+  private static String gripAct(ShapeId address, @Nullable MemberValue prior, MemberValue value) {
     if (!(gripValue(address, prior) instanceof MemberValue.BoxValue before)
         || !(gripValue(address, value) instanceof MemberValue.BoxValue after)) return "Move";
     var a = before.span();
@@ -163,7 +167,7 @@ final class ElementEdits {
         : "Resize";
   }
 
-  private static MemberValue gripValue(ShapeId address, MemberValue member) {
+  private static @Nullable MemberValue gripValue(ShapeId address, @Nullable MemberValue member) {
     if (address.field() == null) return member;
     if (!(member instanceof MemberValue.RecordsValue rows)
         || address.row() < 0
@@ -177,7 +181,7 @@ final class ElementEdits {
       MemberValue value,
       String act,
       BooleanSupplier unchanged,
-      Consumer<String> done) {
+      Consumer<@Nullable String> done) {
     var publication = forms.publication();
     if (publication == null) {
       done.accept("No element selected");
@@ -195,7 +199,7 @@ final class ElementEdits {
             label,
             act + " " + label,
             null,
-            () -> MemberPrint.print(workspace, request, selected.members().members())),
+            () -> MemberPrint.print(client(), request, selected.members().members())),
         previewSaving,
         failure -> {
           if (failure == null) memberWritten(selected.members(), member, value);
@@ -203,7 +207,8 @@ final class ElementEdits {
         });
   }
 
-  private void finishShapeWrite(EditSource source, Consumer<String> done, Failure failure) {
+  private void finishShapeWrite(
+      EditSource source, Consumer<@Nullable String> done, @Nullable Failure failure) {
     // The drawing can reveal a bare address synchronously from its completion callback. Scope
     // that address to the declaration that owned the edit, even if the write outlives selection.
     var previous = completingShapeWrite;
@@ -254,8 +259,8 @@ final class ElementEdits {
             label,
             List.of(owner, member),
             binding.source(),
-            () -> MemberPrint.print(workspace, request, reply.members()),
-            new ElementReprint(lsp, workspace, access, selected, member, shown, value, label));
+            () -> MemberPrint.print(client(), request, reply.members()),
+            new ElementReprint(lsp, client(), access, selected, member, shown, value, label));
     edit(
         notice,
         new Request(
@@ -357,17 +362,19 @@ final class ElementEdits {
 
   /// Whether the host could print block `id` for the selected element.
   boolean canChooseBlock(MemberSelection selected, String id) {
-    return workspace.canPrint(
-        memberRequest(selected, "block", Optional.of(new MemberValue.TextValue(id))));
+    return client()
+        .canPrint(memberRequest(selected, "block", Optional.of(new MemberValue.TextValue(id))));
   }
 
-  private void memberWritten(WorkspaceClient.Members input, String name, MemberValue next) {
+  private void memberWritten(
+      WorkspaceClient.Members input, String name, @Nullable MemberValue next) {
     var prior = writtenMemberValue(input, name);
     if (!Objects.equals(prior, next))
       memberWritten.accept(new MemberChange(input.element().name(), name, prior, next));
   }
 
-  private static MemberValue writtenMemberValue(WorkspaceClient.Members input, String name) {
+  private static @Nullable MemberValue writtenMemberValue(
+      WorkspaceClient.Members input, String name) {
     return input.members().stream()
         .filter(member -> member.name().equals(name))
         .findFirst()
@@ -382,15 +389,20 @@ final class ElementEdits {
         selected.target(), member, value, Optional.of(selected.members().retained().snapshot()));
   }
 
-  private String editUnavailable(MemberSelection selected, PrintRequest request) {
+  private @Nullable String editUnavailable(MemberSelection selected, PrintRequest request) {
     var reason = access.readOnly(selected);
     if (reason != null) return reason;
     var unavailable = selected.printUnavailable(request.member(), request.value().isEmpty());
     return unavailable == null ? recordedValueUnavailable(request) : unavailable;
   }
 
-  private String recordedValueUnavailable(PrintRequest request) {
-    return !workspace.canPrint(request) ? DEMO_VALUE_UNAVAILABLE : null;
+  /// Members are read through the workspace, so anything that acts on them has one.
+  private WorkspaceClient client() {
+    return Objects.requireNonNull(workspace);
+  }
+
+  private @Nullable String recordedValueUnavailable(PrintRequest request) {
+    return !client().canPrint(request) ? DEMO_VALUE_UNAVAILABLE : null;
   }
 
   private String memberEditName(WorkspaceClient.Members reply, String member) {

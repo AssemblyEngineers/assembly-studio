@@ -9,6 +9,7 @@ import java.util.function.Supplier;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.WorkspaceClient.MemberFacts;
+import org.jspecify.annotations.Nullable;
 
 /// What the person sees each setting of one form hold: the reading that filled the form, overtaken
 /// by what the form itself has saved since. A held edit is made only if the design still says so.
@@ -35,16 +36,16 @@ final class SeenValues {
   /// inherits or defaults to, so that has to stand too.
   static boolean stands(
       Member saw,
-      MemberFacts sawFacts,
+      @Nullable MemberFacts sawFacts,
       Optional<MemberValue> value,
       Member now,
-      MemberFacts nowFacts) {
+      @Nullable MemberFacts nowFacts) {
     return now.sameDeclarationAs(saw)
         && now.written().map(Member.Written::value).equals(value)
         && (value.isPresent() || Objects.equals(unset(sawFacts), unset(nowFacts)));
   }
 
-  private static Object unset(MemberFacts facts) {
+  private static @Nullable Object unset(@Nullable MemberFacts facts) {
     return facts == null ? null : List.of(facts.inheritedValue(), facts.defaultValue());
   }
 }

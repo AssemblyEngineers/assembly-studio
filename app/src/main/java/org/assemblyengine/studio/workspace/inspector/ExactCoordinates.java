@@ -5,6 +5,7 @@ import javax.swing.JTextField;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
+import org.jspecify.annotations.Nullable;
 
 /// Reads and writes the exact coordinates a person types for a tool point. Blocks are written with
 /// up to three decimals and held as thousandths, so a value that would lose precision is refused
@@ -18,7 +19,7 @@ public final class ExactCoordinates {
     return refusal;
   }
 
-  public static Point read(DialogScaffold dialog, JTextField field, Prose refusal) {
+  public static @Nullable Point read(DialogScaffold dialog, JTextField field, Prose refusal) {
     try {
       var point = parse(field.getText());
       if (refusal.isVisible()) {
