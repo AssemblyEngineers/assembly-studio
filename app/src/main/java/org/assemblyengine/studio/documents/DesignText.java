@@ -1,10 +1,12 @@
 package org.assemblyengine.studio.documents;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.serve.ExactNumber;
@@ -12,12 +14,52 @@ import org.jspecify.annotations.Nullable;
 
 /// Projects an engine-printed value or block onto its existing source. The engine decides the
 /// contents; matching entries keep their source spelling, comments and layout.
-final class DesignText {
+public final class DesignText {
   private static final Pattern LEXEME =
       Pattern.compile(
           "(?<layout>[ \\t\\r\\n]+)|(?<comment>#[^\\r\\n]*)|\"(?:[^\"\\\\]|\\\\.)*\"|[a-z][a-z0-9_]*|-?[0-9]+(?:[./][0-9]+)?|[=,{}\\[\\]]");
 
   private DesignText() {}
+
+  /// Combine just the header fields understood by published modules. Keep the spelling of values
+  /// (including quoted IDs and comments inside records) without copying comments as members.
+  public static String siteHeader(
+      String world, String assembly, String worldText, String assemblyText) throws IOException {
+    var shared = header(worldText, "world", world);
+    var local = header(assemblyText, "assembly", assembly);
+    if (!shared.keySet().equals(Set.of("format", "language"))
+        && !shared.keySet().equals(Set.of("format", "language", "uses"))) throw invalidHeader();
+    if (!"2".equals(shared.get("format"))
+        || !"1".equals(shared.get("language"))
+        || !local.keySet().equals(Set.of("dimension", "bounds"))) throw invalidHeader();
+    return "site "
+        + world
+        + " {\n  language = 1\n"
+        + (shared.containsKey("uses") ? "  uses = " + shared.get("uses") + "\n" : "")
+        + "  dimension = "
+        + local.get("dimension")
+        + "\n  bounds = "
+        + local.get("bounds")
+        + "\n}\n";
+  }
+
+  private static Map<String, String> header(String text, String kind, String name)
+      throws IOException {
+    var root = parse(text, 4);
+    if (root == null
+        || !root.header().equals(List.of(kind, name))
+        || !(root.value() instanceof Entries entries)) throw invalidHeader();
+    var fields = new LinkedHashMap<String, String>();
+    entries
+        .fields()
+        .forEach((key, entry) ->
+            fields.put(key, text.substring(entry.value().start(), entry.value().end())));
+    return fields;
+  }
+
+  private static IOException invalidHeader() {
+    return new IOException("Invalid site.ae header.");
+  }
 
   static String rewrite(String source, String printed) {
     if (source.equals(printed)) return source;
@@ -49,6 +91,10 @@ final class DesignText {
   private record Token(int start, int end, String text) {}
 
   private static @Nullable Root parse(String text) {
+    return parse(text, Integer.MAX_VALUE);
+  }
+
+  private static @Nullable Root parse(String text, int maxDepth) {
     var tokens = new ArrayList<Token>();
     var lex = LEXEME.matcher(text);
     int at = 0;
@@ -65,7 +111,7 @@ final class DesignText {
           tokens.size() >= 3 && "{".equals(tokens.get(2).text())
               ? List.of(parser.take().text(), parser.take().text())
               : List.<String>of();
-      var value = parser.value();
+      var value = parser.value(maxDepth);
       return parser.index == tokens.size() ? new Root(header, value) : null;
     } catch (IllegalArgumentException invalid) {
       return null;
@@ -94,34 +140,35 @@ final class DesignText {
       return take();
     }
 
-    private Value value() {
+    private Value value(int depth) {
+      if (depth == 0) throw new IllegalArgumentException();
       var token = take();
       return switch (token.text()) {
-        case "{" -> record(token.start());
-        case "[" -> list(token.start());
+        case "{" -> record(token.start(), depth - 1);
+        case "[" -> list(token.start(), depth - 1);
         case "}", "]", "=", "," -> throw new IllegalArgumentException();
         default -> new Scalar(token.start(), token.end(), token.text());
       };
     }
 
-    private Value record(int start) {
+    private Value record(int start, int depth) {
       var fields = new LinkedHashMap<String, Entry>();
       while (!at("}")) {
         var name = take();
         expect("=");
-        if (fields.put(name.text(), new Entry(name.start(), value())) != null)
+        if (fields.put(name.text(), new Entry(name.start(), value(depth))) != null)
           throw new IllegalArgumentException();
       }
       return new Entries(start, take().end(), fields);
     }
 
-    private Value list(int start) {
+    private Value list(int start, int depth) {
       var items = new ArrayList<Value>();
       if (!at("]")) {
-        items.add(value());
+        items.add(value(depth));
         while (at(",")) {
           take();
-          items.add(value());
+          items.add(value(depth));
         }
       }
       return new Items(start, expect("]").end(), items);

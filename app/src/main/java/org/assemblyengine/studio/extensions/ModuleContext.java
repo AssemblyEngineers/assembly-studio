@@ -50,6 +50,7 @@ import org.assemblyengine.studio.api.StudioContext;
 import org.assemblyengine.studio.api.Tokens;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -92,6 +93,7 @@ public final class ModuleContext implements StudioContext {
   private final Set<String> ids = new LinkedHashSet<>();
   private final Set<OwnedRegistration> owned = new LinkedHashSet<>();
   private final Path siteRoot;
+  private final @Nullable WorldModuleFiles worldFiles;
   private @Nullable Path resolvedRoot;
   private final ExecutorService executor;
   private Workspace.@Nullable Selection selectionSource;
@@ -272,6 +274,11 @@ public final class ModuleContext implements StudioContext {
         public List<String> list(String directory) throws IOException {
           var root = readRoot();
           var path = relativePath(directory);
+          if (worldFiles != null) {
+            var entries = worldFiles.list(path);
+            requireOpen();
+            return entries;
+          }
           try {
             return listDirectory(root, path);
           } catch (AccessDeniedException denied) {
@@ -307,6 +314,11 @@ public final class ModuleContext implements StudioContext {
         @Override
         public String readText(String file) throws IOException {
           var root = readRoot();
+          if (worldFiles != null) {
+            var text = worldFiles.text(relativePath(file), Integer.MAX_VALUE, null);
+            requireOpen();
+            return text;
+          }
           try {
             var data = readableData(root, file);
             if (data == null) return readUtf8(readablePath(root, file), file, Integer.MAX_VALUE);
@@ -322,6 +334,11 @@ public final class ModuleContext implements StudioContext {
         @Override
         public byte[] readBytes(String file, int maxBytes) throws IOException {
           var root = readRoot();
+          if (worldFiles != null) {
+            var bytes = worldFiles.bytes(relativePath(file), maxBytes);
+            requireOpen();
+            return bytes;
+          }
           try {
             var data = readableData(root, file);
             var bytes =
@@ -351,6 +368,11 @@ public final class ModuleContext implements StudioContext {
           var root = readRoot();
           var host = Objects.requireNonNull(held);
           var path = relativePath(file);
+          if (worldFiles != null) {
+            var text = worldFiles.text(path, maxChars, host.openDesignText());
+            requireOpen();
+            return text;
+          }
           if (dataPath(path)) throw new IllegalArgumentException("A design file is required.");
           Path target;
           try {
@@ -426,6 +448,7 @@ public final class ModuleContext implements StudioContext {
         }
 
         private @Nullable Path legacyEntry(Path root) {
+          if (worldFiles != null) return null;
           var hidden = root.resolve(".ae");
           var stores = hidden.resolve("stores");
           if (!Files.isDirectory(hidden, LinkOption.NOFOLLOW_LINKS)
@@ -539,6 +562,23 @@ public final class ModuleContext implements StudioContext {
         Executors.newVirtualThreadPerTaskExecutor());
   }
 
+  /// The host supplies world-relative editor keys. Modules keep their original site-relative paths.
+  public ModuleContext(
+      WorldInspection.World world,
+      Workspace.Selection selection,
+      Workspace.Camera camera,
+      Services services,
+      Consumer<Notice> reportFailure) {
+    this(
+        world.format().root(),
+        selection,
+        camera,
+        services,
+        reportFailure,
+        Executors.newVirtualThreadPerTaskExecutor(),
+        new WorldModuleFiles(world, services.componentId()));
+  }
+
   ModuleContext(
       Path siteRoot,
       Workspace.Selection selection,
@@ -546,7 +586,19 @@ public final class ModuleContext implements StudioContext {
       Services services,
       Consumer<Notice> reportFailure,
       ExecutorService executor) {
+    this(siteRoot, selection, camera, services, reportFailure, executor, null);
+  }
+
+  private ModuleContext(
+      Path siteRoot,
+      Workspace.Selection selection,
+      Workspace.Camera camera,
+      Services services,
+      Consumer<Notice> reportFailure,
+      ExecutorService executor,
+      @Nullable WorldModuleFiles worldFiles) {
     requireEdt();
+    this.worldFiles = worldFiles;
     this.selectionSource = Objects.requireNonNull(selection);
     this.cameraSource = Objects.requireNonNull(camera);
     this.services = Objects.requireNonNull(services);
@@ -804,6 +856,7 @@ public final class ModuleContext implements StudioContext {
   public Registration checkpointStore(String directory) {
     requireActiveEdt();
     String path = org.assemblyengine.studio.checkpoint.SiteFiles.checkpointStorePath(directory);
+    if (worldFiles != null) path = worldFiles.checkpointPath(path);
     var registration = services().checkpointStores().apply(path);
     return new CleanupRegistration(registration::close);
   }
@@ -1417,6 +1470,10 @@ public final class ModuleContext implements StudioContext {
   }
 
   private void checkPrivateDirectory(Path path) {
+    checkPrivateDirectory(path, componentId);
+  }
+
+  static void checkPrivateDirectory(Path path, String componentId) {
     if (path.getNameCount() < 2) return;
     var root = path.getName(0).toString();
     var directory = path.getName(1).toString();
@@ -1432,13 +1489,13 @@ public final class ModuleContext implements StudioContext {
     }
   }
 
-  private static boolean solverStore(Path path) {
+  static boolean solverStore(Path path) {
     return path.getNameCount() >= 2
         && "data".equalsIgnoreCase(path.getName(0).toString())
         && "stores".equalsIgnoreCase(path.getName(1).toString());
   }
 
-  private static IOException storeAccessFailure(Path path, AccessDeniedException denied) {
+  static IOException storeAccessFailure(Path path, AccessDeniedException denied) {
     if (!solverStore(path)) return denied;
     String relative = path.toString().replace(path.getFileSystem().getSeparator(), "/");
     return new IOException("Studio can’t read " + relative + ". Check the folder’s permissions.");
@@ -1455,7 +1512,7 @@ public final class ModuleContext implements StudioContext {
     }
   }
 
-  private static String decodeUtf8(ReadableByteChannel channel, String file, int maxChars)
+  static String decodeUtf8(ReadableByteChannel channel, String file, int maxChars)
       throws IOException {
     var decoder = StandardCharsets.UTF_8.newDecoder();
     var bytes = ByteBuffer.allocate(8192);
@@ -1488,7 +1545,7 @@ public final class ModuleContext implements StudioContext {
     }
   }
 
-  private static IOException exceedsDisplayLimit(String file, int maxChars) {
+  static IOException exceedsDisplayLimit(String file, int maxChars) {
     return new IOException(file + " exceeds the display limit of " + maxChars + " characters.");
   }
 

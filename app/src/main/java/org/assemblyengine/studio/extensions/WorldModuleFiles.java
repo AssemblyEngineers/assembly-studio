@@ -1,0 +1,275 @@
+package org.assemblyengine.studio.extensions;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.TreeSet;
+import java.util.function.Function;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.documents.DesignText;
+import org.jspecify.annotations.Nullable;
+
+/// A module sees only its assembly, the shared lock and libraries, and its own opaque store. All
+/// names passed to the editor and to filesystem operations are relative to the world.
+final class WorldModuleFiles {
+  private static final Path SITE = Path.of("site.ae");
+  private static final Path LOCK = Path.of("ae.lock");
+  private static final Path HEADER = Path.of("assembly.ae");
+  private static final Path HIDDEN = Path.of(".ae");
+  private static final Path SHARED = Path.of(".ae-world");
+  private static final List<Path> RESERVED = List.of(SITE, LOCK, HIDDEN, SHARED);
+  private static final Path LIBRARIES = HIDDEN.resolve("libraries");
+
+  private final WorldInspection.World world;
+  private final String component;
+  private final Path root;
+  private final Path assembly;
+  private final Path store;
+  private final @Nullable String renamed;
+
+  WorldModuleFiles(WorldInspection.World world, String component) {
+    this.world = world;
+    this.component = component;
+    root = world.format().root();
+    assembly = Path.of(world.format().assembly());
+    store = HIDDEN.resolve(component);
+    renamed = world.format().renamedDesign();
+    if (!component.matches("[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*")
+        || List.of("libraries", "components", "jobs", "stores", "scene", "studio")
+            .contains(component)) throw new IllegalArgumentException("Invalid module store name.");
+  }
+
+  String checkpointPath(String directory) {
+    var logical = Path.of(directory);
+    if (!logical.startsWith(store) && !logical.equals(Path.of("data", "stores", component)))
+      throw outside();
+    return SitePath.slashed(
+        logical.startsWith(store) ? privateStore(logical) : assembly.resolve(logical));
+  }
+
+  List<String> list(Path logical) throws IOException {
+    return read(
+        logical,
+        () -> {
+          var names = new TreeSet<String>();
+          if (logical.equals(HIDDEN)) {
+            addIfPresent(names, LIBRARIES);
+            addIfPresent(names, store);
+          } else {
+            if (logical.equals(SITE)) throw new NotDirectoryException(SITE.toString());
+            var target = physical(logical);
+            var directory = required(logical, target);
+            if (!directory.attributes().isDirectory())
+              throw new NotDirectoryException(logical.toString());
+            try (var stream = ConfinedFiles.openDirectory(root.resolve(target))) {
+              for (var child : stream) {
+                var name = child.getFileName().toString();
+                if (logical.toString().isEmpty()) {
+                  if (name.equals(HEADER.toString())) continue;
+                  if (name.equals(renamed)) name = HEADER.toString();
+                }
+                var entry = logical.resolve(name);
+                if (visible(entry)) names.add(SitePath.slashed(entry));
+              }
+            }
+            directory.verify();
+            if (logical.toString().isEmpty()) {
+              names.add(SITE.toString());
+              names.add(HIDDEN.toString());
+              addIfPresent(names, LOCK);
+            }
+          }
+          return List.copyOf(names);
+        });
+  }
+
+  private void addIfPresent(TreeSet<String> names, Path logical) throws IOException {
+    if (observe(logical, physical(logical)) != null) names.add(SitePath.slashed(logical));
+  }
+
+  private boolean visible(Path logical) throws IOException {
+    if (logical.toString().contains("\\") || SitePath.caseVariant(logical)) return false;
+    try {
+      return observe(logical, physical(logical)) != null;
+    } catch (IllegalArgumentException outside) {
+      return false;
+    }
+  }
+
+  byte[] bytes(Path logical, int limit) throws IOException {
+    return read(
+        logical,
+        () -> {
+          if (logical.equals(SITE)) {
+            var bytes = header(null).getBytes(StandardCharsets.UTF_8);
+            if (limit < 0) throw new IllegalArgumentException("Negative read limit");
+            if (bytes.length > limit) throw new IOException("site.ae exceeds the byte limit.");
+            return bytes;
+          }
+          var target = physical(logical);
+          var file = required(logical, target);
+          if (!file.attributes().isRegularFile())
+            throw new IOException("A regular site file is required");
+          if (limit < 0) throw new IllegalArgumentException("Negative read limit");
+          if (file.attributes().size() > limit)
+            throw new IOException(logical + " exceeds the byte limit.");
+          var bytes = ConfinedFiles.readBytes(root.resolve(target), limit);
+          file.verify();
+          return bytes;
+        });
+  }
+
+  String text(Path logical, int limit, @Nullable Function<Path, Optional<String>> editor)
+      throws IOException {
+    return read(
+        logical,
+        () -> {
+          if (editor != null
+              && (!logical.toString().endsWith(".ae")
+                  || logical.startsWith("data")
+                  || logical.startsWith(store)))
+            throw new IllegalArgumentException("A design file is required.");
+          var text =
+              logical.equals(SITE)
+                  ? header(editor)
+                  : content(logical, physical(logical), limit, editor);
+          if (text.length() > limit)
+            throw ModuleContext.exceedsDisplayLimit(SitePath.slashed(logical), limit);
+          return text;
+        });
+  }
+
+  private String header(@Nullable Function<Path, Optional<String>> editor) throws IOException {
+    return DesignText.siteHeader(
+        world.format().world(),
+        world.format().assembly(),
+        content(SITE, Path.of("world.ae"), Integer.MAX_VALUE, editor),
+        content(SITE, assembly.resolve(HEADER), Integer.MAX_VALUE, editor));
+  }
+
+  private String content(
+      Path logical, Path target, int limit, @Nullable Function<Path, Optional<String>> editor)
+      throws IOException {
+    var file = observe(logical, target);
+    if (file == null) {
+      // Only an ordinary open design can outlive its file. Never substitute the new header.
+      if (editor == null
+          || logical.equals(HEADER)
+          || logical.equals(SITE)
+          || !Files.notExists(root.resolve(target), LinkOption.NOFOLLOW_LINKS)
+          || SitePath.observe(root, Objects.requireNonNull(target.getParent())) == null)
+        throw missing(logical);
+      return editor.apply(target).orElseThrow(() -> missing(logical));
+    }
+    if (!file.attributes().isRegularFile())
+      throw new IOException("A regular site file is required");
+    var buffer = editor == null ? Optional.<String>empty() : editor.apply(target);
+    if (buffer.isPresent()) {
+      file.verify();
+      return buffer.get();
+    }
+    try (var directory =
+            ConfinedFiles.openDirectory(Objects.requireNonNull(root.resolve(target).getParent()));
+        var channel = ConfinedFiles.openFile(directory, target)) {
+      var text = ModuleContext.decodeUtf8(channel, SitePath.slashed(logical), limit);
+      file.verify();
+      return text;
+    }
+  }
+
+  private Path physical(Path path) throws IOException {
+    ModuleContext.checkPrivateDirectory(path, component);
+    if (path.equals(LOCK)) return Path.of("world.lock");
+    if (path.startsWith(LOCK) || path.startsWith(SITE))
+      throw new NotDirectoryException(path.toString());
+    if (path.equals(HEADER)) {
+      if (renamed == null) throw missing(path);
+      return assembly.resolve(renamed);
+    }
+    if (path.startsWith(HEADER)) throw new NotDirectoryException(path.toString());
+    if (path.startsWith(LIBRARIES)) return SHARED.resolve(HIDDEN.relativize(path));
+    if (path.startsWith(store)) return privateStore(path);
+    if (path.startsWith(HIDDEN)
+        || path.startsWith(SHARED)
+        || path.startsWith("world.ae")
+        || path.startsWith("world.lock")
+        || path.getName(0).toString().equals(renamed)) throw outside();
+    return assembly.resolve(path);
+  }
+
+  private Path privateStore(Path path) {
+    return SHARED.resolve("studio").resolve(assembly).resolve(HIDDEN.relativize(path));
+  }
+
+  private SitePath.Observation required(Path logical, Path target) throws IOException {
+    var file = observe(logical, target);
+    if (file == null) throw missing(logical);
+    return file;
+  }
+
+  private SitePath.@Nullable Observation observe(Path logical, Path target) throws IOException {
+    if (SitePath.caseVariant(logical)) return null;
+    Path prefix = root;
+    var absolute = root.resolve(target);
+    for (var segment : target) {
+      prefix = prefix.resolve(segment);
+      if (Files.isSymbolicLink(prefix)) throw outside();
+      if (!prefix.equals(absolute) && Files.isRegularFile(prefix, LinkOption.NOFOLLOW_LINKS))
+        throw new NotDirectoryException(SitePath.slashed(logical));
+    }
+    var file = SitePath.observe(root, target);
+    if (file == null) return null;
+    if (!absolute.toRealPath(LinkOption.NOFOLLOW_LINKS).endsWith(target)) throw outside();
+    if (ModuleContext.solverStore(logical)
+        && logical.getNameCount() == 5
+        && file.attributes().isDirectory()) throw outside();
+    return file;
+  }
+
+  private interface Read<T> {
+    T get() throws IOException;
+  }
+
+  private <T> T read(Path logical, Read<T> operation) throws IOException {
+    try {
+      world.checkCurrent();
+      for (var reserved : RESERVED) {
+        if (!Files.notExists(root.resolve(assembly).resolve(reserved), LinkOption.NOFOLLOW_LINKS))
+          throw conflict(reserved);
+      }
+      var result = operation.get();
+      world.checkCurrent();
+      return result;
+    } catch (NoSuchFileException missing) {
+      throw missing(logical);
+    } catch (NotDirectoryException file) {
+      throw new NotDirectoryException(SitePath.slashed(logical));
+    } catch (AccessDeniedException denied) {
+      throw ModuleContext.storeAccessFailure(
+          logical, new AccessDeniedException(SitePath.slashed(logical)));
+    } catch (SitePath.ReadFailure failure) {
+      throw new IOException("Studio can’t read " + SitePath.slashed(logical) + ".");
+    }
+  }
+
+  private static NoSuchFileException missing(Path logical) {
+    return new NoSuchFileException(SitePath.slashed(logical));
+  }
+
+  private static IOException conflict(Path logical) {
+    return new IOException("Conflicting site path: " + logical);
+  }
+
+  private static IllegalArgumentException outside() {
+    return new IllegalArgumentException("This site path is not readable.");
+  }
+}

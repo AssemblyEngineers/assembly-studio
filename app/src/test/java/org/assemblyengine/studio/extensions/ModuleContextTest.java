@@ -54,6 +54,8 @@ import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Tokens;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -1204,6 +1206,160 @@ class ModuleContextTest {
         context.close();
         return null;
       });
+    }
+  }
+
+  private ModuleContext worldContext(
+      LanguageServer server, TestModuleServices services, boolean mapped) throws Exception {
+    root = root.toRealPath();
+    var shared = Files.createDirectory(root.resolve(".ae-world"));
+    var bay = Files.createDirectory(root.resolve("bay"));
+    Files.writeString(
+        root.resolve("world.ae"),
+        "world hall { # uses = [\"decoy\"]\n format = 2 language = 1 uses = [\"test.module\"] }");
+    Files.writeString(
+        bay.resolve("assembly.ae"),
+        "assembly bay { dimension = \"minecraft:overworld\" bounds = { min = [0,0,0] max = [1,2,3] } }");
+    var legacy =
+        mapped
+            ? ",\"legacy\":{\"acceptances\":0,\"archive\":\"sha256:"
+                + "a".repeat(64)
+                + "\",\"assembly\":\"bay\",\"design_paths\":{\"assembly.ae\":\"assembly_design_2.ae\"},"
+                + "\"manifest\":null,\"plans\":{},\"receipts\":0}"
+            : "";
+    Files.writeString(
+        shared.resolve("format.json"),
+        "{\"features\":[],\"format\":2" + legacy + ",\"world\":\"hall\"}");
+    var point = new WorldInspection.Point(0, 0, 0);
+    var scope =
+        new WorldInspection.Assembly(
+            "bay", "minecraft:overworld", point, new WorldInspection.Point(1, 2, 3));
+    var world = new WorldInspection.World(WorldFormat.read(root, "hall", "bay"), scope, null);
+    var host = new Host();
+    return edt(() ->
+        new ModuleContext(
+            world, host.selection, host.camera, services.bindings(server), ignored -> {}));
+  }
+
+  @Test
+  void worldModuleReadsLiveHeadersAndMappedDesignWithoutMaterializingASite() throws Exception {
+    try (var server = new LanguageServerSession()) {
+      var context = worldContext(server, new TestModuleServices(), true);
+      try {
+        var files = edt(context::siteFiles);
+        var design = Path.of("bay/assembly_design_2.ae");
+        Files.writeString(root.resolve(design), "saved");
+        Files.writeString(root.resolve("bay/assembly_design.ae"), "other");
+        Files.writeString(root.resolve("world.lock"), "locked");
+        var header =
+            "site hall {\n  language = 1\n  uses = [\"test.module\"]\n"
+                + "  dimension = \"minecraft:overworld\"\n  bounds = { min = [0,0,0] max = [1,2,3] }\n}\n";
+        assertEquals(header, files.readText("site.ae"));
+        var bytes = header.getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(bytes, files.readBytes("site.ae", bytes.length));
+        assertThrows(IOException.class, () -> files.readBytes("site.ae", bytes.length - 1));
+        assertEquals(
+            List.of(".ae", "ae.lock", "assembly.ae", "assembly_design.ae", "site.ae"),
+            files.list("."));
+        assertEquals("locked", files.readText("ae.lock"));
+        assertEquals(
+            "assembly.ae",
+            assertThrows(NotDirectoryException.class, () -> files.list("assembly.ae")).getFile());
+        assertEquals(
+            "site.ae",
+            assertThrows(NotDirectoryException.class, () -> files.list("site.ae")).getFile());
+        assertThrows(IllegalArgumentException.class, () -> files.readText("assembly_design_2.ae"));
+        server.openDocument(design, "unsaved");
+        assertEquals("saved", files.readText("assembly.ae"));
+        assertEquals("unsaved", files.readDesignText("assembly.ae", 7));
+        assertThrows(IOException.class, () -> files.readDesignText("assembly.ae", 6));
+        server.openDocument(Path.of("world.ae"), "world hall { format = 2 language = 1 }");
+        assertEquals(
+            header.replace("  uses = [\"test.module\"]\n", ""), files.readDesignText("site.ae"));
+        assertEquals(header, files.readText("site.ae"));
+        server.closeDocument(design);
+        Files.writeString(root.resolve(design), "updated");
+        assertEquals("updated", files.readDesignText("assembly.ae"));
+        Files.delete(root.resolve(design));
+        assertEquals(
+            "assembly.ae",
+            assertThrows(NoSuchFileException.class, () -> files.readDesignText("assembly.ae"))
+                .getFile());
+        assertFalse(files.list(".").contains("assembly.ae"));
+        assertFalse(Files.exists(root.resolve("site.ae")));
+        assertFalse(Files.exists(root.resolve("bay/site.ae")));
+      } finally {
+        edt(() -> {
+          context.close();
+          return null;
+        });
+      }
+    }
+  }
+
+  @Test
+  void worldModuleKeepsLibrariesKitsAndPrivateStoresWithinTheLogicalBoundary() throws Exception {
+    try (var server = new LanguageServerSession()) {
+      var services = new TestModuleServices();
+      var context = worldContext(server, services, false);
+      try {
+        var files = edt(context::siteFiles);
+        var digest = "a".repeat(64);
+        var library = Files.createDirectories(root.resolve(".ae-world/libraries/" + digest));
+        Files.writeString(library.resolve("site.ae"), "library");
+        var kit = Files.createDirectories(root.resolve("bay/data")).resolve("panels.aekit");
+        Files.writeString(kit, "kit");
+        var own = Files.createDirectories(root.resolve(".ae-world/studio/bay/test.module"));
+        Files.writeString(own.resolve("state"), "private");
+        Files.createDirectories(own.resolveSibling("other"));
+        Files.createSymbolicLink(own.resolve("link"), kit);
+        Files.createSymbolicLink(root.resolve("bay/alias"), own);
+        assertEquals(List.of(".ae/libraries", ".ae/test.module"), files.list(".ae"));
+        assertEquals(
+            List.of(".ae/libraries/" + digest + "/site.ae"), files.list(".ae/libraries/" + digest));
+        assertEquals("library", files.readText(".ae/libraries/" + digest + "/site.ae"));
+        assertEquals(List.of("data/panels.aekit"), files.list("data"));
+        assertEquals("kit", files.readText("data/panels.aekit"));
+        assertEquals(List.of(".ae/test.module/state"), files.list(".ae/test.module"));
+        assertEquals("private", files.readText(".ae/test.module/state"));
+        for (var path :
+            List.of(
+                ".ae/other",
+                ".ae/components",
+                ".ae/jobs",
+                ".ae-world/undo.pack",
+                "world.ae",
+                "world.lock",
+                "alias/state",
+                ".ae/test.module/link",
+                "data/stores/other",
+                "../world.ae"))
+          assertThrows(IllegalArgumentException.class, () -> files.readText(path), path);
+        for (var path :
+            List.of("assembly.ae", "ae.lock", "data/missing.aekit", ".ae/test.module/missing"))
+          assertEquals(
+              path, assertThrows(NoSuchFileException.class, () -> files.readText(path)).getFile());
+        assertEquals(
+            "data/panels.aekit",
+            assertThrows(NotDirectoryException.class, () -> files.list("data/panels.aekit"))
+                .getFile());
+        edt(() -> {
+          context.checkpointStore(".ae/test.module");
+          context.checkpointStore("data/stores/test.module");
+          assertThrows(IllegalArgumentException.class, () -> context.checkpointStore(".ae/other"));
+          return null;
+        });
+        assertEquals(
+            List.of(".ae-world/studio/bay/test.module", "bay/data/stores/test.module"),
+            services.checkpointStores);
+        Files.writeString(root.resolve(".ae-world/format.json"), "{}");
+        assertThrows(IOException.class, () -> files.readText("data/panels.aekit"));
+      } finally {
+        edt(() -> {
+          context.close();
+          return null;
+        });
+      }
     }
   }
 

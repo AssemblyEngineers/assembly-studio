@@ -205,6 +205,11 @@ public final class WorldFormat {
     return assembly;
   }
 
+  /// The former assembly.ae design has one physical spelling, distinct from the header.
+  public @Nullable String renamedDesign() {
+    return legacy == null ? null : legacy.renamedDesign();
+  }
+
   @Nullable Legacy legacy() {
     return legacy;
   }
