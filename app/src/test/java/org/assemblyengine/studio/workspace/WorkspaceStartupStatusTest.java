@@ -307,7 +307,8 @@ class WorkspaceStartupStatusTest {
     var root = Files.createDirectory(temp.resolve("project")).toRealPath();
     Files.writeString(root.resolve("world.ae"), "world hall { format = 2 language = 1 }");
     Files.writeString(
-        Files.createDirectory(root.resolve("bay")).resolve("assembly.ae"), "assembly bay {}");
+        Files.createDirectory(root.resolve("bay")).resolve("assembly.ae"),
+        "assembly bay { dimension = \"minecraft:overworld\" bounds = { min = [0,0,0] max = [0,0,0] } }");
     Files.writeString(
         Files.createDirectory(root.resolve(".ae-world")).resolve("format.json"),
         "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
@@ -318,6 +319,53 @@ class WorkspaceStartupStatusTest {
             new WorldInspection.Assembly("bay", "minecraft:overworld", origin, origin),
             new WorldInspection.Pending(
                 ".ae-world/ownership/pending.json", "index", "ae world settle")));
+  }
+
+  @Test
+  void invalidHeadersNeverReachDiskEvenAfterAnApprovedOverwrite() throws Exception {
+    var site = world();
+    var root = site.root();
+    var header = Path.of("world.ae");
+    var document = StudioDocument.openWorld(site, header);
+    var original = document.text();
+    for (var candidate :
+        java.util.List.of(
+            "world other { format = 2 language = 1 }",
+            "world hall { format = 3 language = 1 }",
+            "world hall { format = 2 language = 1 uses = [\"a\",\"a\"] }",
+            "world hall { format = 2 language = 1 } world hall {}")) {
+      document.setText(candidate);
+      assertThrows(IOException.class, document::save);
+      assertEquals(original, Files.readString(root.resolve(header)));
+    }
+    Files.writeString(root.resolve(header), original + "\n");
+    document.setText(original + "# valid candidate\n");
+    var approved = document.trySave().orElseThrow();
+    document.setText("world other { format = 2 language = 1 }");
+    assertThrows(IOException.class, () -> document.tryOverwrite(approved));
+    assertEquals(original + "\n", Files.readString(root.resolve(header)));
+    var assembly = Path.of("bay", "assembly.ae");
+    var local = StudioDocument.openWorld(site, assembly);
+    var before = local.text();
+    for (var candidate :
+        java.util.List.of(
+            before.replace("assembly bay", "assembly other"),
+            before.replace("minecraft:overworld", "invalid"),
+            before.replace("min = [0,0,0]", "min = [1,0,0]"),
+            before.replace("max = [0,0,0]", "max = [0,0]"))) {
+      local.setText(candidate);
+      assertThrows(IOException.class, local::save);
+      assertEquals(before, Files.readString(root.resolve(assembly)));
+    }
+    var changed = before.replace("minecraft:overworld", "minecraft:the_nether");
+    local.setText(changed);
+    assertEquals(StudioDocument.SaveResult.SAVED, local.save());
+    Files.createDirectories(root.resolve(".ae-world/history/entries/r-000000000001"));
+    local.setText(before);
+    assertThrows(IOException.class, local::save);
+    assertEquals(changed, Files.readString(root.resolve(assembly)));
+    local.setText(changed + "\n");
+    assertEquals(StudioDocument.SaveResult.SAVED, local.save());
   }
 
   @Test

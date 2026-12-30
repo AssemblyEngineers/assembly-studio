@@ -16,6 +16,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
+import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
@@ -369,6 +370,7 @@ public final class StudioDocument {
     // Refused here, at the write, so that no route to a save reaches the library store.
     var locked = readOnlyReason();
     if (locked != null) throw new SiteFileFailure(locked);
+    if (world != null) checkHeader(world);
     byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
     Path temporary = DesignFiles.temporaryBeside(path, ".studio-");
     try {
@@ -387,6 +389,30 @@ public final class StudioDocument {
     diskBaseline = DiskVersion.ofBytes(bytes);
     savedText = text;
     return Optional.empty();
+  }
+
+  /// The world lock is held here for both saves and approved overwrites. Only the exact header
+  /// paths have these rules. An ordinary design can use the same block names.
+  private void checkHeader(DemoSite site) throws IOException {
+    var scope = site.world().orElseThrow();
+    var relative = site.root().relativize(path);
+    if (relative.equals(site.initialFile())) {
+      DesignText.checkWorldHeader(text, scope.format().world());
+      return;
+    }
+    var name = scope.assembly().name();
+    if (!relative.equals(Path.of(name, "assembly.ae"))) return;
+    var dimension = DesignText.assemblyDimension(text, name);
+    var current = DesignText.assemblyDimension(decode(readWorld(site, relative)), name);
+    if (dimension.equals(current)) return;
+    var history = ReceiptInspection.discover(scope.format());
+    if (history.status() != ReceiptInspection.DiscoveryStatus.ABSENT
+            && (history.status() != ReceiptInspection.DiscoveryStatus.AVAILABLE
+                || !history.receiptIds().isEmpty())
+        || !Files.notExists(
+            site.root().resolve(".ae-world/history/legacy"), LinkOption.NOFOLLOW_LINKS))
+      throw new SiteFileFailure(
+          "Changing the dimension of a world with history requires a migration.");
   }
 
   private DiskVersion readDiskVersion() throws IOException {

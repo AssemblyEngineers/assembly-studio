@@ -3598,6 +3598,43 @@ class ProposalWorkspaceTest {
   }
 
   @Test
+  void aLegacyTabCannotBecomeDirtyBeforeTheWorkerFindsABusyRestore() throws Exception {
+    interruptRestore();
+    var release = new CompletableFuture<Void>();
+    var opened = new AtomicInteger();
+    var lockFile = site.resolve(".ae/solver-store-accept.lock");
+    try (var channel = FileChannel.open(lockFile, StandardOpenOption.WRITE);
+        var lock = channel.lock()) {
+      assertTrue(lock.isValid());
+      SwingUtilities.invokeAndWait(() -> {
+        view = WorkspaceView.of(DemoSite.openLocal(site)).preferences(preferences).build();
+        proposals(view.proposals()).holdWorkerForTest(release);
+        view.onCheckpointsOpenedForTest(opened::incrementAndGet);
+        view.stopWatchingSiteForTest();
+      });
+      var editor = openForDecision("gate.ae");
+      SwingUtilities.invokeAndWait(() -> {
+        var area = editor.selectedEditor().area();
+        assertFalse(area.isEditable());
+        area.getActionMap()
+            .get(javax.swing.text.DefaultEditorKit.defaultKeyTypedAction)
+            .actionPerformed(new ActionEvent(area, ActionEvent.ACTION_PERFORMED, "x"));
+        assertFalse(editor.currentDirty());
+      });
+      release.complete(null);
+      until(() -> ui(() -> view.proposals().restoreReason() != null));
+      assertFalse(ui(() -> editor.selectedEditor().area().isEditable()));
+      assertEquals(0, opened.get());
+    } finally {
+      release.complete(null);
+    }
+    until(() -> ui(() -> opened.get() == 1 && view.proposals().restoreReason() == null));
+    assertTrue(ui(() -> view.editorPanel().selectedEditor().area().isEditable()));
+    assertFalse(Files.exists(site.resolve("plots/west.ae")));
+    assertEquals(GATE, read("gate.ae"));
+  }
+
+  @Test
   void aBusyRestoreAllowsReadingAndRetriesBeforeEnablingWrites() throws Exception {
     interruptRestore();
     var opened = new AtomicInteger();

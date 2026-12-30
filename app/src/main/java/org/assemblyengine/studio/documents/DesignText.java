@@ -2,6 +2,7 @@ package org.assemblyengine.studio.documents;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,6 +10,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.diff.TextPatch;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.ExactNumber;
 import org.jspecify.annotations.Nullable;
 
@@ -25,40 +27,106 @@ public final class DesignText {
   /// (including quoted IDs and comments inside records) without copying comments as members.
   public static String siteHeader(
       String world, String assembly, String worldText, String assemblyText) throws IOException {
-    var shared = header(worldText, "world", world);
-    var local = header(assemblyText, "assembly", assembly);
-    if (!shared.keySet().equals(Set.of("format", "language"))
-        && !shared.keySet().equals(Set.of("format", "language", "uses"))) throw invalidHeader();
-    if (!"2".equals(shared.get("format"))
-        || !"1".equals(shared.get("language"))
-        || !local.keySet().equals(Set.of("dimension", "bounds"))) throw invalidHeader();
+    var shared = worldHeader(worldText, world);
+    var local = assemblyHeader(assemblyText, assembly);
     return "site "
         + world
         + " {\n  language = 1\n"
-        + (shared.containsKey("uses") ? "  uses = " + shared.get("uses") + "\n" : "")
+        + (shared.containsKey("uses")
+            ? "  uses = " + spelling(worldText, shared.get("uses")) + "\n"
+            : "")
         + "  dimension = "
-        + local.get("dimension")
+        + spelling(assemblyText, local.get("dimension"))
         + "\n  bounds = "
-        + local.get("bounds")
+        + spelling(assemblyText, local.get("bounds"))
         + "\n}\n";
   }
 
-  private static Map<String, String> header(String text, String kind, String name)
+  private static String spelling(String text, @Nullable Entry entry) {
+    var value = Objects.requireNonNull(entry).value();
+    return text.substring(value.start(), value.end());
+  }
+
+  private static Value value(Map<String, Entry> fields, String name) {
+    return Objects.requireNonNull(fields.get(name)).value();
+  }
+
+  static void checkWorldHeader(String text, String name) throws IOException {
+    worldHeader(text, name);
+  }
+
+  private static Map<String, Entry> worldHeader(String text, String name) throws IOException {
+    var fields = header(text, "world", name);
+    if (!fields.keySet().equals(Set.of("format", "language"))
+        && !fields.keySet().equals(Set.of("format", "language", "uses"))) throw invalidHeader();
+    if (!"2".equals(spelling(text, fields.get("format")))
+        || !"1".equals(spelling(text, fields.get("language")))) throw invalidHeader();
+    if (fields.containsKey("uses")) checkUses(value(fields, "uses"));
+    return fields;
+  }
+
+  private static void checkUses(Value value) throws IOException {
+    if (!(value instanceof Items list)) throw invalidHeader();
+    var seen = new HashSet<String>();
+    for (var item : list.values()) {
+      var id = string(item);
+      if (!id.matches("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*") || !seen.add(id))
+        throw invalidHeader();
+    }
+  }
+
+  static String assemblyDimension(String text, String name) throws IOException {
+    return string(value(assemblyHeader(text, name), "dimension"));
+  }
+
+  private static Map<String, Entry> assemblyHeader(String text, String name) throws IOException {
+    var fields = header(text, "assembly", name);
+    if (!fields.keySet().equals(Set.of("dimension", "bounds"))
+        || !string(value(fields, "dimension")).matches("[a-z0-9_.-]+:[a-z0-9_./-]+")
+        || !(value(fields, "bounds") instanceof Entries bounds)
+        || !bounds.fields().keySet().equals(Set.of("min", "max"))) throw invalidHeader();
+    var min = corner(value(bounds.fields(), "min"));
+    var max = corner(value(bounds.fields(), "max"));
+    for (int i = 0; i < min.length; i++) if (min[i] > max[i]) throw invalidHeader();
+    return fields;
+  }
+
+  private static long[] corner(Value value) throws IOException {
+    if (!(value instanceof Items list) || list.values().size() != 3) throw invalidHeader();
+    var coordinates = new long[3];
+    for (int i = 0; i < coordinates.length; i++) {
+      if (!(list.values().get(i) instanceof Scalar scalar)) throw invalidHeader();
+      try {
+        coordinates[i] = Long.parseLong(scalar.text());
+      } catch (NumberFormatException invalid) {
+        throw invalidHeader();
+      }
+    }
+    return coordinates;
+  }
+
+  private static String string(Value value) throws IOException {
+    if (value instanceof Scalar scalar && scalar.text().startsWith("\"")) {
+      try {
+        if (Json.parse(scalar.text()) instanceof String text) return text;
+      } catch (IllegalArgumentException invalid) {
+        throw invalidHeader();
+      }
+    }
+    throw invalidHeader();
+  }
+
+  private static Map<String, Entry> header(String text, String kind, String name)
       throws IOException {
     var root = parse(text, 4);
     if (root == null
         || !root.header().equals(List.of(kind, name))
         || !(root.value() instanceof Entries entries)) throw invalidHeader();
-    var fields = new LinkedHashMap<String, String>();
-    entries
-        .fields()
-        .forEach((key, entry) ->
-            fields.put(key, text.substring(entry.value().start(), entry.value().end())));
-    return fields;
+    return entries.fields();
   }
 
   private static IOException invalidHeader() {
-    return new IOException("Invalid site.ae header.");
+    return new IOException("Invalid world or assembly header. Check its name and required fields.");
   }
 
   static String rewrite(String source, String printed) {

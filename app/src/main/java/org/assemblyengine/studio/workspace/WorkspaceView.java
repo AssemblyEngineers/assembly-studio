@@ -2039,8 +2039,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             scene,
             reviewSite,
             new ProposalLinks());
-    editor.restoreReason(review.restoreReason());
+    updateEditorRestoreReason(review);
     return review;
+  }
+
+  private boolean checkpointsPublished;
+
+  private void updateEditorRestoreReason(ProposalController review) {
+    var reason = review.restoreReason();
+    // Even a legacy site may have an unfinished restore. A draft made before the worker
+    // finds it would prevent retries, and a paused restore cannot save that draft.
+    if (reason == null && !checkpointsPublished && preferences != null && !site.isDemo())
+      reason = "Studio is checking this site for unfinished changes.";
+    editor.restoreReason(reason);
   }
 
   private FindingFixPresenter createFindingFixes() {
@@ -2185,6 +2196,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void checkpointsOpened() {
     if (disposed) return;
+    checkpointsPublished = true;
+    updateEditorRestoreReason(proposals);
     if (scope().inspection() != null) {
       var reason = proposals.restoreReason();
       if (reason != null) {
@@ -2756,7 +2769,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public void changed() {
       if (disposed) return;
-      editor.restoreReason(proposals.restoreReason());
+      updateEditorRestoreReason(proposals);
       inspector.refreshDrawingAvailability();
       fillStatus();
       notifyCommandAvailability();
