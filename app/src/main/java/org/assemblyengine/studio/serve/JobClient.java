@@ -285,6 +285,18 @@ public final class JobClient {
               .findFirst());
     }
 
+    public Optional<WorkspaceEdit.SurveyGuard> surveyGuard() {
+      return edit.flatMap(e ->
+          e.changes().stream()
+              .filter(WorkspaceEdit.SurveyGuard.class::isInstance)
+              .map(WorkspaceEdit.SurveyGuard.class::cast)
+              .findFirst());
+    }
+
+    public boolean guarded() {
+      return guard().isPresent() || surveyGuard().isPresent();
+    }
+
     static Result of(Object json) {
       return of(json, false);
     }
@@ -322,6 +334,22 @@ public final class JobClient {
           guarded ? Json.encode(json) : null);
     }
 
+    private static void checkSurveyGuard(
+        String job,
+        List<WorkspaceEdit.Change> changes,
+        WorkspaceEdit.SurveyGuard guard,
+        boolean world) {
+      if (!world
+          || !guard.job().equals(job)
+          || guard != changes.getLast()
+          || changes.size() < 2
+          || changes.stream()
+              .limit(changes.size() - 1)
+              .anyMatch(c ->
+                  !(c instanceof WorkspaceEdit.DataFile || c instanceof WorkspaceEdit.DesignFile)))
+        throw new IllegalArgumentException("The survey condition does not match this result.");
+    }
+
     private static boolean checkGuard(String job, WorkspaceEdit edit, List<String> files) {
       var changes = edit.changes();
       boolean world = files.stream().anyMatch(file -> file.startsWith(".ae-world/jobs/"));
@@ -332,6 +360,10 @@ public final class JobClient {
             throw new IllegalArgumentException("The solution bindings are out of order.");
           table = true;
         }
+        if (change instanceof WorkspaceEdit.SurveyGuard guard) {
+          checkSurveyGuard(job, changes, guard, world);
+          return true;
+        }
         if (change instanceof WorkspaceEdit.SolveGuard guard) {
           if (!guard.job().equals(job) || change != changes.getLast() || world != table)
             throw new IllegalArgumentException(
@@ -339,9 +371,8 @@ public final class JobClient {
           return true;
         }
       }
-      if (table
-          || world && !changes.isEmpty() && changes.getFirst() instanceof WorkspaceEdit.SolvedFile)
-        throw new IllegalArgumentException("The world solve is missing its conditions.");
+      if (table || world)
+        throw new IllegalArgumentException("The world offer is missing its conditions.");
       return false;
     }
   }
@@ -394,9 +425,20 @@ public final class JobClient {
   /// @param path the design file for new elements, relative to the site
   public CompletableFuture<Started> startSurvey(
       String component, String survey, Cells box, Map<String, Object> settings, String path) {
+    return startSurvey(component, survey, box, settings, path, null);
+  }
+
+  public CompletableFuture<Started> startSurvey(
+      String component,
+      String survey,
+      Cells box,
+      Map<String, Object> settings,
+      String path,
+      @Nullable String assembly) {
     var params = new LinkedHashMap<String, Object>();
     params.put("component", component);
     params.put("survey", survey);
+    if (assembly != null) params.put("assembly", assembly);
     params.put("boxes", List.of(box.toJson()));
     params.put("settings", settings);
     params.put("path", path);

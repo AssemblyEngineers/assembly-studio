@@ -13,6 +13,7 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.ui.StatusBar;
@@ -229,10 +230,16 @@ final class SolveAcceptPress {
 
   private void showRefusal(SolveReviews.Offer review, WorkspaceEditApplier.Refused problem) {
     end(review);
-    solves.requireRerun(review);
-    if (review instanceof SolveReviews.Single single)
-      previews.revokeData(single.offer().job(), single.origin(), "discarded");
-    else pane.solveOutOfDate(problem.message());
+    // A refused world survey stays open until the builder decides it. The same exact
+    // result can be checked again, for instance after a conflicting file is moved away.
+    if (!(review instanceof SolveReviews.Single single
+        && single.survey()
+        && Objects.requireNonNull(single.request().result()).surveyGuard().isPresent())) {
+      solves.requireRerun(review);
+      if (review instanceof SolveReviews.Single single)
+        previews.revokeData(single.offer().job(), single.origin(), "discarded");
+      else pane.solveOutOfDate(problem.message());
+    }
     if (open.closed()) return;
     steps.problem(problem.message(), problem.details(), null, null, null);
     refreshActions(review);
@@ -357,12 +364,16 @@ final class SolveAcceptPress {
             .orElse(null);
       }
 
+      public Proposal worldProposal() {
+        return owner;
+      }
+
       public boolean solvedSavedFiles() {
         return review instanceof SolveReviews.Batch;
       }
 
       public org.assemblyengine.studio.cli.@Nullable Invocation checkInvocation() {
-        return results.check();
+        return results.check(review instanceof SolveReviews.Single single && single.survey());
       }
 
       public java.util.Map<String, SolverAcceptance.Buffer> openBuffers() {

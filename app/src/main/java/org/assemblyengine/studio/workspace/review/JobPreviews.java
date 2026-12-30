@@ -123,6 +123,7 @@ public final class JobPreviews {
       return null;
     var changes = result.edit().get().changes();
     if (changes.isEmpty()
+        || origin.survey() != null && (scope.world() != null) != result.surveyGuard().isPresent()
         || origin.survey() == null && !(changes.getFirst() instanceof WorkspaceEdit.SolvedFile))
       return null;
     offered = new Data(origin, result);
@@ -274,6 +275,8 @@ public final class JobPreviews {
       var observed = SitePath.observe(root, artifact.from());
       if (observed == null)
         throw new IOException("The proposed file is missing. " + origin.again());
+      if (scope.world() != null)
+        SitePath.requireSingleLink(root.resolve(artifact.from()), artifact.from());
       var bytes = ConfinedFiles.readBytes(root.resolve(artifact.from()), maxBytes);
       observed.verify();
       try {
@@ -358,10 +361,18 @@ public final class JobPreviews {
       try {
         if (presentation != null) presentation.run();
       } finally {
-        for (var listener : List.copyOf(listeners)) {
-          if (listeners.remove(listener))
-            ExtensionCalls.run(component, "job review decision", () -> listener.accept(decision));
-        }
+        // The editor still owns its write reservation here. Let the review close and the
+        // editor publish the new files before a module can propose a second edit.
+        if ("accepted".equals(decision) && scope.world() != null && origin.survey() != null)
+          EventQueue.invokeLater(() -> notifyDecision(decision));
+        else notifyDecision(decision);
+      }
+    }
+
+    private void notifyDecision(String decision) {
+      for (var listener : List.copyOf(listeners)) {
+        if (listeners.remove(listener))
+          ExtensionCalls.run(component, "job review decision", () -> listener.accept(decision));
       }
     }
   }

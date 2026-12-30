@@ -16,6 +16,15 @@ public final class GuardedReview {
   /// Requires the same guard on every member and never drops a member of a mixed set.
   public static String fingerprint(List<JobClient.Result> results) {
     if (results.isEmpty()) throw invalid();
+    var survey = results.getFirst().surveyGuard();
+    if (survey.isPresent()) {
+      var result = results.getFirst();
+      var guard = survey.orElseThrow();
+      if (results.size() != 1
+          || !guard.job().equals(result.job())
+          || result.guardedResult() == null) throw invalid();
+      return guard.fingerprint();
+    }
     var first = results.getFirst().guard().orElseThrow(GuardedReview::invalid);
     var table = bindings(results.getFirst());
     var jobs = new HashSet<String>();
@@ -87,6 +96,6 @@ public final class GuardedReview {
   }
 
   private static IllegalArgumentException invalid() {
-    return new IllegalArgumentException("The solve conditions do not match this review.");
+    return new IllegalArgumentException("The conditions do not match this review.");
   }
 }

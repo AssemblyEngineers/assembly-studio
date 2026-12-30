@@ -239,12 +239,14 @@ final class SolveResults {
 
   /// Selectors are captured with the review. The Engine also verifies them against its evidence.
   private @Nullable Invocation checkFor(JobClient.@Nullable Result result) {
-    return result == null || result.guard().isEmpty() ? null : check();
+    return result == null || !result.guarded() ? null : check(result.surveyGuard().isPresent());
   }
 
-  @Nullable Invocation check() {
+  @Nullable Invocation check(boolean survey) {
     var engine = engines.get();
     if (engine == null) return null;
+    // The survey's capture is retained by the job. A different current selection is allowed.
+    if (survey) return CheckSolve.invocation(engine, scope.root(), null, null);
     var context = lsp.context().orElse(null);
     var snapshot =
         context == null || context.snapshot() == null ? null : context.snapshot().selector();

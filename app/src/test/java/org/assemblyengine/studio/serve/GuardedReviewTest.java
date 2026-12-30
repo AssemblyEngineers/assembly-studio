@@ -43,6 +43,45 @@ class GuardedReviewTest {
   }
 
   @Test
+  void theWorldSurveyReaderKeepsTheFullOfferAndAnOlderReaderRefusesIt() throws Exception {
+    var folder = ".ae-world/jobs/" + JOB + "/";
+    var data =
+        Map.of(
+            "kind",
+            "dataFile",
+            "oldUri",
+            "file:///hall/" + folder + "data-0",
+            "newUri",
+            "file:///hall/bay/data/sample.bin",
+            "fingerprint",
+            FINGERPRINT);
+    var guard =
+        Map.of("kind", "surveyGuard", "job", JOB, "version", 1L, "fingerprint", FINGERPRINT);
+    var raw = new LinkedHashMap<String, Object>();
+    raw.put("job", JOB);
+    raw.put("outcome", "done");
+    raw.put("files", List.of(folder + "data-0", folder + "survey.json"));
+    raw.put("report", Map.of("summary", "Surveyed", "stops", List.of()));
+    raw.put("edit", Map.of("documentChanges", List.of(data, guard)));
+    var result = new JobClient(StubChannel.answering(raw)).result(JOB).get(5, TimeUnit.SECONDS);
+    assertEquals(FINGERPRINT, result.surveyGuard().orElseThrow().fingerprint());
+    assertEquals(
+        List.of(raw),
+        Json.object(Json.parse(GuardedReview.request(List.of(result), Map.of()))).get("offers"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> GuardedReview.request(List.of(result, result), Map.of()));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ContractSchema.named("serve-job").validate(raw, "result"));
+    raw.put("edit", Map.of("documentChanges", List.of(data)));
+    var stripped = new JobClient(StubChannel.answering(raw)).result(JOB);
+    assertInstanceOf(
+        MalformedReply.class,
+        assertThrows(ExecutionException.class, () -> stripped.get(5, TimeUnit.SECONDS)).getCause());
+  }
+
+  @Test
   void qualifiedStopSubjectsSurviveServeAndCheckSolve() throws Exception {
     var raw = StubChannel.recorded("job.jsonl", "ae/job/result", Map.of("job", JOB));
     for (var name : List.of("front", "bay.front")) {

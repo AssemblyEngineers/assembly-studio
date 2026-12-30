@@ -314,7 +314,6 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   @Override
   public OwnedJob startSurvey(SurveyRequest request) {
     admit();
-    if (world != null) throw refuse("The engine doesn’t offer surveys for this world.", null);
     Objects.requireNonNull(request);
     var box = request.area() == SurveyArea.SELECTION ? selectionBounds() : null;
     var typed = window.typing();
@@ -766,7 +765,13 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         handle.send(() ->
             handle
                 .ownedClient
-                .startSurvey(componentId, survey.name(), cells, settings, request.path())
+                .startSurvey(
+                    componentId,
+                    survey.name(),
+                    cells,
+                    settings,
+                    request.path(),
+                    world == null ? null : world.assembly())
                 .thenApply(started ->
                     new Begun(
                         started.job(),

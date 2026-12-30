@@ -1794,7 +1794,14 @@ public final class EditorPanel extends ToolWindow
         new SolveAcceptanceRun.Tabs(
             openFiles, designHistory, tab -> showRestored(tab, true), this::followDisk);
     new SolveAcceptanceRun(
-            site.root(), fileQueue, disk, lsp, solveAcceptanceDelivery, release, tabs)
+            site.root(),
+            site.world().map(w -> w.format()).orElse(null),
+            fileQueue,
+            disk,
+            lsp,
+            solveAcceptanceDelivery,
+            release,
+            tabs)
         .start(requests, host, done);
     return SolveAdmission.READY;
   }

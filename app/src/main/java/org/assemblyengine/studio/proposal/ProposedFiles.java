@@ -69,7 +69,7 @@ final class ProposedFiles {
     for (var file : files) {
       var from = paths.relative(file.oldUri());
       var to = paths.relative(file.newUri());
-      var name = SitePath.slashed(to);
+      var name = SitePath.slashed(paths.local(to));
       keeps(
           dataPath(name) && name.compareTo(last) > 0,
           "The result proposes a data file outside data, or lists them out of order.");
@@ -89,6 +89,8 @@ final class ProposedFiles {
     var below = path.substring("data/".length());
     return below.getBytes(StandardCharsets.UTF_8).length <= MAX_PATH_BYTES
         && DATA_MEMBER.matcher(below).matches()
+        && !below.equals("solved")
+        && !below.equals("stores")
         && !below.startsWith("solved/")
         && !below.startsWith("stores/")
         && shortNames(Path.of(path));
@@ -107,6 +109,10 @@ final class ProposedFiles {
     int count = 0;
     if (result.guard().isPresent()) {
       sources.add(directory.resolve("evidence.json").toString());
+      count++;
+    }
+    if (result.surveyGuard().isPresent()) {
+      sources.add(directory.resolve("survey.json").toString());
       count++;
     }
     if (offer.bindings() != null) {

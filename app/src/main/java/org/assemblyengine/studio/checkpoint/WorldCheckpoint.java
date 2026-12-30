@@ -78,6 +78,11 @@ record WorldCheckpoint(WorldFormat world) {
     return !SitePath.caseVariant(Path.of(path.substring(prefix("").length())));
   }
 
+  boolean surveyData(String path) {
+    return path.startsWith(prefix("data/"))
+        && SiteFiles.rawDataPath(path.substring(prefix("").length()));
+  }
+
   boolean kit(String path) {
     return path.startsWith(prefix("")) && SiteFiles.kitPath(path.substring(prefix("").length()));
   }

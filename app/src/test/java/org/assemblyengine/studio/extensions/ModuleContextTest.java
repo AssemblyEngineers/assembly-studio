@@ -1279,6 +1279,19 @@ class ModuleContextTest {
                 IllegalArgumentException.class,
                 () -> jobs.start(new Jobs.Request("build", Map.of("path", path))));
           assertEquals(2, services.requests.size());
+          for (var file : List.of("world.ae", "assembly.ae", "new.ae")) {
+            jobs.startSurvey(
+                new Jobs.SurveyRequest("sample", Jobs.SurveyArea.DRAWN_BOX, Map.of(), file));
+          }
+          assertEquals(
+              List.of("bay/world.ae", "bay/assembly_design_2.ae", "bay/new.ae"),
+              services.surveys.stream().map(Jobs.SurveyRequest::path).toList());
+          assertThrows(
+              IllegalArgumentException.class,
+              () ->
+                  jobs.startSurvey(
+                      new Jobs.SurveyRequest(
+                          "sample", Jobs.SurveyArea.DRAWN_BOX, Map.of(), "assembly_design_2.ae")));
           return null;
         });
       } finally {

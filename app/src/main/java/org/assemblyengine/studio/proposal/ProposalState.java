@@ -200,6 +200,8 @@ record ProposalState(
     return SolverOffer.DATA.matcher(path).matches()
         || path.matches("[a-z][a-z0-9_]*/data/solved/[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*")
         || ProposedFiles.dataPath(path)
+        || path.matches("[a-z][a-z0-9_]*/data/.+")
+            && ProposedFiles.dataPath(path.substring(path.indexOf('/') + 1))
         || !path.isEmpty() && SolverOffer.designPath(Path.of(path));
   }
 

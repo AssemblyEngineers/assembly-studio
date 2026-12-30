@@ -458,6 +458,10 @@ public final class SolverAcceptance {
   private List<SolverOffer> acceptLocked(
       List<SolverOffer.Request> requests, Host host, Progress progress) throws IOException {
     var proposal = world == null ? null : host.worldProposal();
+    if (world != null && requests.size() > 1)
+      require(
+          requests.stream().noneMatch(r -> r.survey() != null),
+          "A survey must be reviewed on its own.");
     if (world != null) {
       require(proposal != null && proposal.covers(world), "Studio needs the assembly checkpoint.");
     }
@@ -513,23 +517,15 @@ public final class SolverAcceptance {
   private @Nullable GuardSeal checkConditions(
       List<SolverOffer.Request> requests, List<SolverOffer> offers, Host host) throws IOException {
     // Every request has passed supported(), which refuses a missing result.
-    if (requests.stream().noneMatch(r -> Objects.requireNonNull(r.result()).guard().isPresent()))
-      return null;
-    var invocation = requests.getFirst().check();
-    if (invocation == null
-        || !invocation.directory().equals(siteAlias)
-        || world != null
-            && (invocation.engine() == null
-                || invocation.arguments().size() < 2
-                || !invocation.arguments().subList(0, 2).equals(List.of("--json", "check-solve")))
-        || !invocation.equals(host.checkInvocation())
-        || requests.stream().anyMatch(r -> !invocation.equals(r.check())))
-      throw new Refusal(
-          Check.CONFLICT,
-          new Told(
-              "Studio can’t verify the conditions with this engine and selection. Solve again. No files changed."));
+    if (requests.stream().noneMatch(r -> Objects.requireNonNull(r.result()).guarded())) return null;
+    var invocation = checkInvocation(requests, host);
     var open = openBuffers(host);
-    var seal = new GuardSeal(invocation, open, ReviewedDesigns.capture(disk, world));
+    var survey = world != null && requests.getFirst().survey() != null;
+    var designs =
+        survey
+            ? ReviewedDesigns.survey(disk, Objects.requireNonNull(world), offers.getFirst())
+            : ReviewedDesigns.capture(disk, world);
+    var seal = new GuardSeal(invocation, designs.checkedBuffers(open, offers), designs, offers);
     if (world != null) recheck(requests, offers, host);
     var results = requests.stream().map(r -> Objects.requireNonNull(r.result())).toList();
     var buffers = new TreeMap<String, Object>();
@@ -543,28 +539,58 @@ public final class SolverAcceptance {
     }
     var reason = CheckSolve.refusal(invocation, results, buffers, world);
     if (reason != null)
-      throw new Refusal(Check.CONFLICT, new Told(reason + " Solve again. No files changed."));
+      throw new Refusal(
+          Check.CONFLICT,
+          new Told(reason + (survey ? "" : " Solve again.") + " No files changed."));
     seal.verify(host, List.of());
     recheck(requests, offers, host);
     return seal;
   }
 
+  private Invocation checkInvocation(List<SolverOffer.Request> requests, Host host)
+      throws IOException {
+    var invocation = requests.getFirst().check();
+    if (invocation == null
+        || !invocation.directory().equals(siteAlias)
+        || world != null
+            && (invocation.engine() == null
+                || invocation.arguments().size() < 2
+                || !invocation.arguments().subList(0, 2).equals(List.of("--json", "check-solve")))
+        || !invocation.equals(host.checkInvocation())
+        || requests.stream().anyMatch(r -> !invocation.equals(r.check())))
+      throw new Refusal(
+          Check.CONFLICT,
+          new Told(
+              "Studio can’t verify the conditions with this engine and selection. "
+                  + (requests.getFirst().survey() == null
+                      ? "Solve again."
+                      : "Run the survey again.")
+                  + " No files changed."));
+    return invocation;
+  }
+
   /// The lock excludes other acceptances. Check the effective inputs again around the Engine call
   /// and publication, including files another editor can add outside Studio's lock.
   private record GuardSeal(
-      Invocation invocation, Map<String, Buffer> open, ReviewedDesigns designs) {
+      Invocation invocation,
+      Map<String, Buffer> open,
+      ReviewedDesigns designs,
+      List<SolverOffer> offers) {
+    private boolean unchanged(Host host) throws IOException {
+      return invocation.equals(host.checkInvocation())
+          && open.equals(designs.checkedBuffers(openBuffers(host), offers));
+    }
+
     void verify(Host host, List<Original> published) throws IOException {
       Check.RETIRED.require(host.current());
-      Check.CONFLICT.require(
-          invocation.equals(host.checkInvocation()) && open.equals(openBuffers(host)));
+      Check.CONFLICT.require(unchanged(host));
       var expected = new TreeMap<>(designs.files());
       for (var entry : published) {
         expected.put(entry.path(), entry.written());
       }
       designs.verify(expected);
       Check.RETIRED.require(host.current());
-      Check.CONFLICT.require(
-          invocation.equals(host.checkInvocation()) && open.equals(openBuffers(host)));
+      Check.CONFLICT.require(unchanged(host));
     }
   }
 
@@ -594,6 +620,7 @@ public final class SolverAcceptance {
       try {
         var offer = offers.get(i);
         now.apply(offer, host);
+        if (world != null) for (var file : offer.data()) verified(file, null, MAX_FILE);
         if (offer.bindings() != null) {
           ProposedFiles.verifyBindings(disk, offer.bindings());
           for (var file : offer.solved()) verified(file.file(), null, Long.MAX_VALUE);
@@ -623,7 +650,7 @@ public final class SolverAcceptance {
     try {
       disk.move(work, pending);
       progress.durable("staged");
-      if (world != null) checkTable(journal.entries().getFirst());
+      if (journal.entries().getFirst().table()) checkTable(journal.entries().getFirst());
       if (seal != null) seal.verify(host, List.of());
       for (var dir : journal.dirs()) disk.mkdir(dir);
       int i = 0;
@@ -945,6 +972,12 @@ public final class SolverAcceptance {
   }
 
   private void checkPaths(SolverOffer offer) throws IOException {
+    if (world != null && offer.solved().isEmpty()) {
+      var proof = Path.of(".ae-world/jobs", offer.job(), "survey.json");
+      require(disk.size(proof) != null, "The retained survey is missing. Run the survey again.");
+      SitePath.requireSingleLink(disk.site.resolve(proof), proof);
+      for (var file : offer.destinations()) checkSurveyPath(file);
+    }
     if (offer.bindings() != null) {
       var table = offer.bindings().file();
       SitePath.requireWritable(disk.site, table.to());
@@ -972,11 +1005,23 @@ public final class SolverAcceptance {
     for (var file : offer.data()) {
       SitePath.requireWritable(disk.site, file.to());
       plain(file.from());
+      if (world != null) SitePath.requireSingleLink(disk.site.resolve(file.from()), file.from());
     }
     for (var edit : offer.edits()) {
       SitePath.requireWritable(disk.site, edit.file());
       if (!edit.creates()) plain(edit.file());
     }
+  }
+
+  private void checkSurveyPath(Path path) throws IOException {
+    var assembly = Path.of(Objects.requireNonNull(world).assembly());
+    var local = assembly.relativize(path);
+    var root = disk.site.resolve(assembly);
+    SitePath.requireWritable(root, local);
+    var observed = SitePath.observe(root, local);
+    if (observed != null) SitePath.requireSingleLink(root.resolve(local), path);
+    for (var folder = path.getParent(); folder != null; folder = folder.getParent())
+      SitePath.checkAssemblyDirectory(disk.site.resolve(folder), folder);
   }
 
   private void plain(Path path) throws IOException {
@@ -1090,7 +1135,8 @@ public final class SolverAcceptance {
   /// files, each followed by its store files, and every store the set writes. Version 4 records a
   /// transaction that also writes design or data files, with the digest of what it writes. Version
   /// 5 protects every destination, including solved files and store entries. Version 6 binds those
-  /// destinations and one table to the inspected world and assembly.
+  /// destinations and one table to the inspected world and assembly. Version 7 binds a world
+  /// survey's ordinary design and new data files to that same scope.
   private record Journal(
       String checkpoint,
       List<Path> stores,
@@ -1120,7 +1166,8 @@ public final class SolverAcceptance {
     byte[] bytes() {
       var json = new LinkedHashMap<String, Object>();
       boolean records = recordsWrites();
-      json.put("version", world != null ? 6L : guarded ? 5L : records ? 4L : set ? 3L : 2L);
+      if (world != null) json.put("version", entries.getFirst().table() ? 6L : 7L);
+      else json.put("version", guarded ? 5L : records ? 4L : set ? 3L : 2L);
       if (world != null) {
         json.put("world", world.world());
         json.put("assembly", world.assembly());
@@ -1148,10 +1195,11 @@ public final class SolverAcceptance {
         Map<String, @Nullable Object> object =
             new LinkedHashMap<>(
                 Json.object(Objects.requireNonNull(Json.parse(new String(bytes, UTF_8)))));
+        boolean survey = world != null && Long.valueOf(7).equals(object.get("version"));
         if (world != null) {
           world.checkCurrent();
           require(
-              Long.valueOf(6).equals(object.get("version"))
+              (survey || Long.valueOf(6).equals(object.get("version")))
                   && world.world().equals(object.remove("world"))
                   && world.assembly().equals(object.remove("assembly")),
               "Invalid world journal.");
@@ -1163,14 +1211,17 @@ public final class SolverAcceptance {
         var checkpoint = Objects.requireNonNull((String) object.get("checkpoint"));
         require(SolverOffer.HASH.matcher(checkpoint).matches(), "Invalid checkpoint identifier.");
         var stores = readStores(object, set, world);
+        var rows = Json.array(Objects.requireNonNull(object.get("files")));
         var files =
-            JournalFiles.read(
-                Json.array(Objects.requireNonNull(object.get("files"))), set, records, world);
+            survey
+                ? JournalFiles.survey(rows, Objects.requireNonNull(world))
+                : JournalFiles.read(rows, set, records, world);
         if (guarded)
           require(
               files.entries().stream().allMatch(entry -> entry.written() != null),
               "A guarded journal must identify every published file.");
-        files.checkDestinations(stores, set, records);
+        if (survey) require(stores.isEmpty(), "A survey journal cannot contain stores.");
+        else files.checkDestinations(stores, set, records);
         var dirs =
             files.readDirectories(
                 Json.array(Objects.requireNonNull(object.get("directories"))), stores);
@@ -1257,6 +1308,25 @@ public final class SolverAcceptance {
       return new JournalFiles(List.copyOf(entries), paths, owners, world);
     }
 
+    private static JournalFiles survey(List<@Nullable Object> rows, WorldFormat world)
+        throws IOException {
+      require(!rows.isEmpty() && rows.size() <= 1025, "Invalid survey journal file count.");
+      var paths = new HashSet<Path>();
+      var entries = new ArrayList<Original>();
+      boolean design = false;
+      for (var row : rows) {
+        var entry = readOriginal(row, paths, true);
+        var name = local(entry.path(), world);
+        if (SolverOffer.worldDesign(Path.of(name))) design = true;
+        else
+          require(
+              !design && entry.hash() == null && ProposedFiles.dataPath(name),
+              "Invalid survey journal destination.");
+        entries.add(entry);
+      }
+      return new JournalFiles(List.copyOf(entries), paths, Set.of(), world);
+    }
+
     private static Original readOriginal(@Nullable Object row, Set<Path> paths, boolean records)
         throws IOException {
       var pair = Json.array(Objects.requireNonNull(row));
@@ -1311,14 +1381,26 @@ public final class SolverAcceptance {
       return List.copyOf(dirs);
     }
 
+    private boolean surveyDirectory(Path dir, Path assembly) {
+      return dir.startsWith(assembly)
+          && !dir.equals(assembly)
+          && dir.normalize().equals(dir)
+          && paths.stream().anyMatch(p -> !p.equals(dir) && p.startsWith(dir));
+    }
+
     private boolean knownDirectory(Path dir, List<Path> stores) {
       if (world != null) {
         var assembly = Path.of(world.assembly());
+        if (!entries.getFirst().table()) return surveyDirectory(dir, assembly);
         if (dir.equals(Path.of(".ae-world/bindings"))
             || dir.equals(assembly.resolve("data"))
             || dir.equals(assembly.resolve("data/solved"))) return true;
         if (!dir.startsWith(assembly) || dir.equals(assembly)) return false;
       }
+      return knownSolveDirectory(dir, stores);
+    }
+
+    private boolean knownSolveDirectory(Path dir, List<Path> stores) {
       if (dir.equals(Path.of("data")) || dir.equals(Path.of("data/solved"))) return true;
       if (entries.stream().anyMatch(e -> e.guarded() && e.path().startsWith(dir))) return true;
       for (var store : stores) {
@@ -1334,19 +1416,7 @@ public final class SolverAcceptance {
     try {
       if (disk.stat(pending) == null) return;
       var bytes = disk.read(pending.resolve("manifest"), MAX_MANIFEST);
-      if (world != null) {
-        var fields = Json.object(Objects.requireNonNull(Json.parse(new String(bytes, UTF_8))));
-        if (Long.valueOf(6).equals(fields.get("version"))
-            && world.world().equals(fields.get("world"))
-            && fields.get("assembly") instanceof String assembly
-            && !world.assembly().equals(assembly)) {
-          WorldFormat.read(world.root(), world.world(), assembly);
-          throw new Told(
-              "An accept is unfinished in assembly "
-                  + assembly
-                  + ". Open that assembly to finish it.");
-        }
-      }
+      if (world != null) checkAssembly(bytes, world);
       var j = Journal.parse(bytes, world);
       requireJournalEntries(j);
       if (disk.stat(pending.resolve("committed")) != null) {
@@ -1366,6 +1436,19 @@ public final class SolverAcceptance {
           "Studio couldn’t restore the earlier solve. "
               + "Keep the pending files and check their permissions.",
           invalid);
+    }
+  }
+
+  private static void checkAssembly(byte[] bytes, WorldFormat world) throws IOException {
+    var fields = Json.object(Objects.requireNonNull(Json.parse(new String(bytes, UTF_8))));
+    if ((Long.valueOf(6).equals(fields.get("version"))
+            || Long.valueOf(7).equals(fields.get("version")))
+        && world.world().equals(fields.get("world"))
+        && fields.get("assembly") instanceof String assembly
+        && !world.assembly().equals(assembly)) {
+      WorldFormat.read(world.root(), world.world(), assembly);
+      throw new Told(
+          "An accept is unfinished in assembly " + assembly + ". Open that assembly to finish it.");
     }
   }
 

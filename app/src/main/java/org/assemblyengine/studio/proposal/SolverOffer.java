@@ -141,6 +141,19 @@ public record SolverOffer(
     return true;
   }
 
+  static boolean worldDesign(Path local) {
+    return designPath(local)
+        && !local.getName(0).toString().equalsIgnoreCase("assembly.ae")
+        && !local.getName(0).toString().equalsIgnoreCase("site.ae")
+        && !local.startsWith("ae.lock")
+        && java.text.Normalizer.isNormalized(local.toString(), java.text.Normalizer.Form.NFC)
+        && java.util.stream.StreamSupport.stream(local.spliterator(), false)
+            .noneMatch(part -> part.toString().startsWith("."))
+        && !local.toString().contains("\\")
+        && !local.toString().contains(":")
+        && local.toString().chars().noneMatch(Character::isISOControl);
+  }
+
   /// Keep the wire offer until acceptance: recovering the journal and checking its shape must
   /// precede looking up the retained declaration or resolving any of its URIs.
   ///
@@ -187,6 +200,15 @@ public record SolverOffer(
         throw new Unsupported(
             "The result lists its changes in an order the engine doesn’t allow, so Studio refused"
                 + " all of it. No files changed.");
+      if (result.surveyGuard().isPresent()) {
+        var guard = result.surveyGuard().orElseThrow();
+        require(
+            job.equals(guard.job())
+                && result.guardedResult() != null
+                && HASH.matcher(guard.fingerprint()).matches()
+                && edit.changes().size() > 1,
+            "Studio can’t verify this survey condition. Run the survey again.");
+      }
       if (result.guard().isPresent()) {
         var guard = result.guard().orElseThrow();
         require(
@@ -205,7 +227,7 @@ public record SolverOffer(
   }
 
   /// A solve offers its solved files, then its store if it has one, then design files. A survey
-  /// offers its data files and then design files. A world ends with its table and guard.
+  /// offers its data files and then design files. Only a world solve includes a binding table.
   private static boolean ordered(List<WorkspaceEdit.Change> changes, boolean survey) {
     int last = 0, stores = 0;
     for (var change : changes) {
@@ -217,6 +239,7 @@ public record SolverOffer(
             case WorkspaceEdit.DesignFile ignored -> 2;
             case WorkspaceEdit.SolutionBindings ignored -> survey || last == 3 ? -1 : 3;
             case WorkspaceEdit.SolveGuard ignored -> survey || last == 4 ? -1 : 4;
+            case WorkspaceEdit.SurveyGuard ignored -> !survey || last == 4 ? -1 : 4;
             default -> -1;
           };
       if (rank < last) return false;
@@ -252,17 +275,19 @@ public record SolverOffer(
     var disk = new StoreDisk(world.root());
     for (var request : requests) {
       request.supported();
-      require(request.survey() == null, "Expected a world solve.");
+      require(
+          request.survey() == null || requests.size() == 1,
+          "A survey must be reviewed on its own.");
       var paths = JobPaths.at(world.root(), request.job(), Path.of(world.assembly()));
       var offer = bound(paths, request);
-      ProposedFiles.verifyBindings(disk, Objects.requireNonNull(offer.bindings()));
+      if (offer.bindings() != null) ProposedFiles.verifyBindings(disk, offer.bindings());
       results.add(Objects.requireNonNull(request.result()));
       offers.add(offer);
     }
     try {
       GuardedReview.fingerprint(results);
     } catch (IllegalArgumentException invalid) {
-      throw new Invalid("The solve conditions do not match this review. Solve again.");
+      throw new Invalid("The conditions do not match this review.");
     }
     world.checkCurrent();
     return List.copyOf(offers);
@@ -273,14 +298,22 @@ public record SolverOffer(
     var result = Objects.requireNonNull(request.result());
     var job = request.job();
     var kind = request.survey() == null ? "solve" : "survey";
-    require(job.equals(result.job()), "The files belong to a different " + kind + ". Solve again.");
+    require(job.equals(result.job()), "The files belong to a different " + kind + ".");
     var changes = result.edit().orElseThrow().changes();
-    var tables = of(changes, WorkspaceEdit.SolutionBindings.class);
-    require(
-        paths.assembly() == null
-            ? tables.isEmpty()
-            : tables.size() == 1 && result.guard().isPresent(),
-        "The solution bindings do not match the open site. Solve again.");
+    if (request.survey() != null) {
+      require(
+          request.component() != null
+              && request.binding() == null
+              && (paths.assembly() != null) == result.surveyGuard().isPresent(),
+          "The survey conditions do not match the open site. Run the survey again.");
+    } else {
+      var tables = of(changes, WorkspaceEdit.SolutionBindings.class);
+      require(
+          paths.assembly() == null
+              ? tables.isEmpty()
+              : tables.size() == 1 && result.guard().isPresent(),
+          "The solution bindings do not match the open site. Solve again.");
+    }
     var edits = ProposedFiles.designEdits(paths, of(changes, WorkspaceEdit.DesignFile.class));
     var offer =
         request.survey() == null
@@ -466,7 +499,7 @@ public record SolverOffer(
 
     boolean design(Path path) throws IOException {
       var name = local(path);
-      return designPath(name) && (assembly == null || !name.equals(Path.of("assembly.ae")));
+      return designPath(name) && (assembly == null || worldDesign(name));
     }
 
     String element(String name) {

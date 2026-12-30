@@ -20,7 +20,6 @@
         "field": {"$ref": "#/$defs/designName"}
       }
     },
-    "elementName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?(?![\\s\\S])"},
     "designName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
     "solvedFile": {
       "type": "object", "additionalProperties": false,
@@ -65,17 +64,30 @@
         "fingerprint": {"$ref": "#/$defs/storeFingerprint"}
       }
     },
+    "worldChanges": {
+      "description": "A solved file staged in a world job requires one binding table and one guard. The reader checks their order and job identity.",
+      "if": {"contains": {
+        "required": ["oldUri"],
+        "properties": {"oldUri": {"pattern": "/[.]ae-world/jobs/[0-9a-f]{64}/[^/]+(?![\\s\\S])"}}
+      }},
+      "then": {"allOf": [
+        {"contains": {"$ref": "#/$defs/solutionBindings"}},
+        {"contains": {"$ref": "#/$defs/solveGuard"}}
+      ]},
+      "else": {"not": {"contains": {"$ref": "#/$defs/solutionBindings"}}}
+    },
     "solutionBindings": {
       "type": "object", "additionalProperties": false,
       "required": ["kind", "oldUri", "newUri", "previousFingerprint", "fingerprint"],
       "properties": {
         "kind": {"const": "solutionBindings"},
-        "oldUri": {"$ref": "#/$defs/localFileUri"},
-        "newUri": {"$ref": "#/$defs/localFileUri"},
+        "oldUri": {"$ref": "#/$defs/localFileUri", "pattern": "/[.]ae-world/jobs/[0-9a-f]{64}/bindings[.]json$"},
+        "newUri": {"$ref": "#/$defs/localFileUri", "pattern": "/[.]ae-world/bindings/[a-z][a-z0-9_]*[.]json$"},
         "previousFingerprint": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/storeFingerprint"}]},
         "fingerprint": {"$ref": "#/$defs/storeFingerprint"}
       }
     },
+    "elementName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)?(?![\\s\\S])"},
     "solveGuard": {
       "type": "object", "additionalProperties": false,
       "required": ["kind", "version", "job", "fingerprint"],
@@ -87,20 +99,37 @@
       }
     },
     "solveChanges": {
-      "description": "A solved file for each member, the optional solver store, the edited designs, the binding table in a world and, for a guarded offer, a required final solveGuard for the entire review set.",
+      "description": "A solved file for each member, the optional solver store, the edited designs and, for a guarded offer, a required final solveGuard for the entire review set.",
       "type": "array", "minItems": 1,
       "prefixItems": [{"$ref": "#/$defs/solvedFile"}],
       "items": {"oneOf": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}, {"$ref": "#/$defs/solutionBindings"}, {"$ref": "#/$defs/solveGuard"}]},
       "allOf": [
-        {"contains": {"$ref": "#/$defs/solverStore"}, "minContains": 0, "maxContains": 1},
+        {"$ref": "#/$defs/worldChanges"},
         {"contains": {"$ref": "#/$defs/solutionBindings"}, "minContains": 0, "maxContains": 1},
+        {"contains": {"$ref": "#/$defs/solverStore"}, "minContains": 0, "maxContains": 1},
         {"contains": {"$ref": "#/$defs/solveGuard"}, "minContains": 0, "maxContains": 1}
       ]
     },
+    "surveyGuard": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "version", "job", "fingerprint"],
+      "properties": {
+        "kind": {"const": "surveyGuard"},
+        "version": {"const": 1},
+        "job": {"$ref": "#/$defs/job"},
+        "fingerprint": {"$ref": "#/$defs/storeFingerprint"}
+      }
+    },
     "surveyChanges": {
-      "description": "What a survey offers: its new data files in code point order of path, then the design files it edits.",
+      "description": "New data files in code point order of path, then the design files. A world survey requires one final surveyGuard. The reader checks its position, job and fingerprint.",
       "type": "array", "minItems": 1,
-      "items": {"oneOf": [{"$ref": "#/$defs/dataFile"}, {"$ref": "#/$defs/designFile"}]}
+      "items": {"oneOf": [{"$ref": "#/$defs/dataFile"}, {"$ref": "#/$defs/designFile"}, {"$ref": "#/$defs/surveyGuard"}]},
+      "if": {"contains": {
+        "required": ["oldUri"],
+        "properties": {"oldUri": {"pattern": "/[.]ae-world/jobs/[0-9a-f]{64}/[^/]+(?![\\s\\S])"}}
+      }},
+      "then": {"contains": {"$ref": "#/$defs/surveyGuard"}, "maxContains": 1},
+      "else": {"contains": {"$ref": "#/$defs/surveyGuard"}, "minContains": 0, "maxContains": 1}
     },
     "designFile": {
       "description": "Text edits to one design file, which apply to the text with the fingerprint. A null fingerprint is a file to create, and its one edit inserts the whole text.",
@@ -158,7 +187,14 @@
       "required": ["job", "outcome", "files", "report", "edit"],
       "additionalProperties": false,
       "if": {"properties": {"outcome": {"const": "done"}}},
-      "then": {"oneOf": [{"required": ["refused"]}, {"properties": {"edit": {"type": "object"}}}]},
+      "then": {
+        "oneOf": [{"required": ["refused"]}, {"properties": {"edit": {"type": "object"}}}],
+        "if": {"properties": {"files": {"contains": {"pattern": "^[.]ae-world/jobs/[0-9a-f]{64}/"}}}},
+        "then": {"properties": {"edit": {"properties": {"documentChanges": {
+          "if": {"$ref": "#/$defs/surveyChanges"},
+          "then": {"contains": {"$ref": "#/$defs/surveyGuard"}}
+        }}}}}
+      },
       "else": {"not": {"required": ["refused"]}, "properties": {"edit": {"type": "null"}}},
       "properties": {
         "job": {"$ref": "#/$defs/job"},
@@ -192,6 +228,7 @@
           }
         },
         "edit": {
+          "description": "A world survey lists its retained survey.json even for a design-only offer.",
           "oneOf": [
             {"type": "null"},
             {

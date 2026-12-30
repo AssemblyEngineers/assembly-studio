@@ -18,8 +18,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -114,6 +117,56 @@ class JobPreviewsTest {
       assertTrue(data.pending());
       return null;
     });
+  }
+
+  @Test
+  void aWorldSurveyOffersOnlyAssemblyLocalDataAndRevokesItOnDecision() throws Exception {
+    var root = Files.createTempDirectory(site, "world").toRealPath();
+    var folder = ".ae-world/jobs/" + JOB + "/";
+    Files.createDirectories(root.resolve(folder));
+    Files.writeString(root.resolve(WorldFormat.FORMAT), WorldFormat.newDeclaration("hall", "bay"));
+    var point = new WorldInspection.Point(0, 0, 0);
+    var world =
+        new WorldInspection.World(
+            WorldFormat.read(root, "hall", "bay"),
+            new WorldInspection.Assembly("bay", "minecraft:overworld", point, point),
+            null);
+    var scoped = new JobPreviews(new SiteScope(root, world));
+    var staged = Files.write(root.resolve(folder + "data-0"), SOLVED);
+    var file =
+        new WorkspaceEdit.DataFile(
+            staged.toUri().toString(),
+            root.resolve("bay/data/sample.bin").toUri().toString(),
+            "sha256:740e24b3f14ab43807d4608a08f03f82a611abed85d4f692d8a557cddc1f66a9");
+    var guard = new WorkspaceEdit.SurveyGuard(JOB, "sha256:" + "b".repeat(64));
+    var result =
+        new JobClient.Result(
+            JOB,
+            JobClient.Outcome.DONE,
+            List.of(folder + "data-0", folder + "survey.json"),
+            new JobClient.Report("Surveyed.", List.of()),
+            Optional.of(new WorkspaceEdit(List.of(file, guard))),
+            Optional.empty(),
+            "{}");
+    var data =
+        ui(() -> {
+          scoped.surveyStarted(JOB, "test.module", 0, "sample");
+          return scoped.offer("test.module", result, 0);
+        });
+    assertEquals(List.of("data/sample.bin"), data.files());
+    assertArrayEquals(SOLVED, data.read("data/sample.bin", 3));
+    assertThrows(IllegalArgumentException.class, () -> data.read("bay/data/sample.bin", 3));
+    Files.writeString(staged, "changed");
+    assertThrows(IOException.class, () -> data.read("data/sample.bin", 3));
+    var events = new ArrayList<String>();
+    ui(() -> {
+      data.onDecision(events::add);
+      scoped.decide(JOB, scoped.origin(JOB, 0), "accepted");
+      assertFalse(data.pending());
+      events.add("published");
+      return null;
+    });
+    assertEquals(List.of("published", "accepted"), ui(() -> List.copyOf(events)));
   }
 
   @Test

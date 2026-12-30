@@ -50,11 +50,15 @@ public record WorkspaceEdit(List<Change> changes) {
           DataFile,
           SolutionBindings,
           SolveGuard,
+          SurveyGuard,
           LocalFile,
           Unsupported {}
 
   /// The last operation of every guarded solve binds the whole review, in solve order.
   public record SolveGuard(String job, String fingerprint) implements Change {}
+
+  /// A world survey binds one job and its retained survey.json.
+  public record SurveyGuard(String job, String fingerprint) implements Change {}
 
   /// The complete staged table for the open assembly. Only an absent table has a null prior hash.
   public record SolutionBindings(
@@ -184,6 +188,11 @@ public record WorkspaceEdit(List<Change> changes) {
       case "designFile" -> designFile(change);
       case "solutionBindings" -> solutionBindings(change);
       case "solveGuard" -> guard(change);
+      case "surveyGuard" -> {
+        ContractSchema.named("guarded/serve-job").validate(change, "surveyGuard");
+        var condition = guard(change);
+        yield new SurveyGuard(condition.job(), condition.fingerprint());
+      }
       case "dataFile" ->
           new DataFile(
               Wire.string(change, "oldUri"),

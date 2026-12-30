@@ -1065,10 +1065,10 @@ class ExtensionJobsTest {
     channel.next("ae/job/cancel");
   }
 
-  // Plant: a selection with a part left out surveys less than the builder selected, without saying.
   @Test
-  void worldSurveyIsRefusedBeforeAnyJobRequest() throws Exception {
-    open(new JobClient(channel));
+  void worldSurveyNamesTheOpenAssemblyAndThePhysicalDesign() throws Exception {
+    elements.add(placed("bay.east", new LanguageServer.Box(0, 0, 0, 1, 1, 1)));
+    openOnSelection(List.of("bay.east"));
     var root = directory.toRealPath();
     Files.delete(root.resolve("site.ae"));
     Files.createDirectory(root.resolve("bay"));
@@ -1087,12 +1087,15 @@ class ExtensionJobsTest {
             null);
     ui(() -> {
       jobs.world(new WorldModuleFiles(world, COMPONENT));
-      var request = survey(Jobs.SurveyArea.SELECTION, Map.of());
-      var refused = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.startSurvey(request));
-      assertEquals("The engine doesn’t offer surveys for this world.", refused.getMessage());
-      assertTrue(channel.calls.isEmpty());
       return null;
     });
+    startSurvey(
+        new Jobs.SurveyRequest(
+            "ridge", Jobs.SurveyArea.SELECTION, Map.of("width", "3"), "bay/world.ae"));
+    answerSurveyList();
+    var start = channel.next("ae/job/start");
+    assertEquals("bay", start.params().get("assembly"));
+    assertEquals("bay/world.ae", start.params().get("path"));
   }
 
   @Test

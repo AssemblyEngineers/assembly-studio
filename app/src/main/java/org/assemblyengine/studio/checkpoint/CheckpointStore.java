@@ -976,7 +976,7 @@ public final class CheckpointStore {
     if (previous == null || current == null)
       throw new IOException("There is no solve checkpoint to restore.");
     requireNoUnfinishedRestore();
-    if (world != null && !paths.contains(world.table()))
+    if (world != null && !paths.contains(world.table()) && paths.stream().anyMatch(world::solve))
       throw new IOException("The solve checkpoint is missing its solution bindings.");
     checkTable(current);
     var write = new ArrayList<String>();
@@ -1005,7 +1005,7 @@ public final class CheckpointStore {
   }
 
   private boolean resultFile(String path) {
-    if (world != null) return world.solve(path) || world.design(path);
+    if (world != null) return world.solve(path) || world.design(path) || world.surveyData(path);
     return SiteFiles.solveData(path) || SiteFiles.designPath(path) || SiteFiles.namedDataPath(path);
   }
 

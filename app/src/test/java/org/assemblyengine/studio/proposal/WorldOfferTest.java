@@ -56,6 +56,7 @@ class WorldOfferTest implements SolverAcceptance.Host {
   private Path solution;
   private Path pending;
   private Runnable onCurrent = () -> {};
+  private Map<String, SolverAcceptance.Buffer> buffers = Map.of();
   private final Map<String, Object> table = new LinkedHashMap<>();
   private final Map<String, Object> solved = new LinkedHashMap<>();
   private final List<Object> changes = new ArrayList<>();
@@ -159,12 +160,12 @@ class WorldOfferTest implements SolverAcceptance.Host {
 
   @Override
   public Map<String, SolverAcceptance.Buffer> openBuffers() {
-    return Map.of();
+    return buffers;
   }
 
   @Override
   public SolverAcceptance.Buffer buffer(Path design) {
-    return null;
+    return buffers.get(design.toString());
   }
 
   @Override
@@ -1063,6 +1064,246 @@ class WorldOfferTest implements SolverAcceptance.Host {
     solved.put("newUri", uri("bay/data/solved/front.shape"));
     solved.put("designUri", uri("bay/assembly.ae"));
     assertThrows(IOException.class, this::decode);
+  }
+
+  private SolverOffer.Request surveyRequest() {
+    var result = JobClient.Result.ofStandalone(wire());
+    return new SolverOffer.Request(JOB, "test.component", null, result, "sample", check);
+  }
+
+  private void survey(String path) throws IOException {
+    publisher(false);
+    var folder = JOBS + JOB + "/";
+    files.clear();
+    files.addAll(List.of(folder + "data-0", folder + "survey.json"));
+    Files.writeString(site.resolve(files.getLast()), "{}");
+    var bytes = new byte[] {0, -1, 5};
+    Files.write(site.resolve(files.getFirst()), bytes);
+    changes.clear();
+    changes.add(
+        Map.of(
+            "kind",
+            "dataFile",
+            "oldUri",
+            uri(files.getFirst()),
+            "newUri",
+            uri("bay/data/sample.bin"),
+            "fingerprint",
+            StoreDisk.hash(bytes)));
+    var pos = Map.of("line", 0L, "character", 0L);
+    var design = new LinkedHashMap<String, Object>();
+    design.put("kind", "designFile");
+    design.put("uri", uri(path));
+    design.put("version", null);
+    design.put("fingerprint", null);
+    design.put(
+        "edits", List.of(Map.of("range", Map.of("start", pos, "end", pos), "newText", "sample")));
+    changes.add(design);
+    changes.add(Map.of("kind", "surveyGuard", "job", JOB, "version", 1L, "fingerprint", GUARD));
+  }
+
+  @Test
+  void aWorldSurveyChecksTheWholeResultAndUndoesBothNewFilesAfterReopening() throws IOException {
+    survey("bay/world.ae");
+    var request = surveyRequest();
+    var data = site.resolve("bay/data/sample.bin");
+    var design = site.resolve("bay/world.ae");
+    Files.writeString(site.resolve("bay/front.ae"), "unrelated");
+    var offer = acceptance.accept(request, this);
+    assertEquals(List.of(site.relativize(data), site.relativize(design)), offer.destinations());
+    assertNull(offer.bindings());
+    assertFalse(Files.exists(target));
+    assertEquals("sample", Files.readString(design));
+    assertTrue(Files.mismatch(data, site.resolve(files.getFirst())) == -1);
+    assertEquals(
+        List.of(wire()),
+        Json.object(Json.parse(Files.readString(site.resolve("request")))).get("offers"));
+    var reopened = Proposal.open(root, world);
+    assertTrue(reopened.view().lastAcceptedSolve().orElseThrow().survey());
+    reopened.undoSolve();
+    assertFalse(Files.exists(data));
+    assertFalse(Files.exists(design));
+    assertEquals("unrelated", Files.readString(site.resolve("bay/front.ae")));
+  }
+
+  @Test
+  void aStoppedSurveyPublicationRecoversWithoutABindingTable() throws IOException {
+    survey("bay/new.ae");
+    assertThrows(
+        InterruptedPublication.class,
+        () ->
+            acceptance.accept(
+                surveyRequest(),
+                this,
+                step -> {
+                  if (step.equals("bay/data/sample.bin")) throw new InterruptedPublication();
+                }));
+    assertTrue(Files.exists(pending));
+    Proposal.open(root, world);
+    assertFalse(Files.exists(pending));
+    assertFalse(Files.exists(site.resolve("bay/data/sample.bin")));
+    assertFalse(Files.exists(site.resolve("bay/new.ae")));
+  }
+
+  private static final class InterruptedPublication extends Error {}
+
+  @Test
+  void designOnlySurveyChecksTheOpenTextAndUndoRedoPreserveTheOtherDesign() throws IOException {
+    survey("bay/front.ae");
+    changes.removeFirst();
+    files.removeFirst();
+    var edited = new LinkedHashMap<>(Json.object(changes.getFirst()));
+    edited.put("version", 7L);
+    edited.put("fingerprint", HASH);
+    changes.set(0, edited);
+    var request = surveyRequest();
+    var front = site.resolve("bay/front.ae");
+    buffers = Map.of("bay/front.ae", new SolverAcceptance.Buffer("{}", 8L));
+    assertThrows(IOException.class, () -> acceptance.accept(request, this));
+    assertEquals("{}", Files.readString(front));
+    buffers = Map.of("bay/front.ae", new SolverAcceptance.Buffer("{}", 7L));
+    var other = Files.writeString(site.resolve("bay/other.ae"), "before");
+    acceptance.accept(
+        request,
+        this,
+        step -> {
+          if (step.equals("staged")) {
+            Files.writeString(other, "unrelated");
+            buffers =
+                Map.of(
+                    "bay/front.ae",
+                    new SolverAcceptance.Buffer("{}", 7L),
+                    "bay/other.ae",
+                    new SolverAcceptance.Buffer("unrelated", 2L));
+          }
+        });
+    assertEquals("sample{}", Files.readString(front));
+    var decision = proposal.keepAcceptedSolve();
+    proposal.replayAcceptance(decision, false);
+    assertEquals("{}", Files.readString(front));
+    proposal.replayAcceptance(decision, true);
+    assertEquals("sample{}", Files.readString(front));
+    assertEquals("unrelated", Files.readString(other));
+  }
+
+  @Test
+  void aChangedProofAfterTheEngineCheckStopsPublication() throws IOException {
+    survey("bay/new.ae");
+    var request = surveyRequest();
+    assertThrows(
+        IOException.class,
+        () ->
+            acceptance.accept(
+                request,
+                this,
+                step -> {
+                  if (step.equals("staged"))
+                    Files.writeString(site.resolve(files.getLast()), "changed");
+                }));
+    assertFalse(Files.exists(site.resolve("bay/new.ae")));
+    assertFalse(Files.exists(site.resolve("bay/data/sample.bin")));
+    assertFalse(Files.exists(pending));
+    assertFalse(proposal.canUndoSolve());
+  }
+
+  @Test
+  void theSurveyGuardIsRequiredExactlyOnceAndLast() throws IOException {
+    survey("bay/new.ae");
+    var guard = changes.removeLast();
+    assertThrows(IllegalArgumentException.class, this::surveyRequest);
+    changes.addFirst(guard);
+    assertThrows(IllegalArgumentException.class, this::surveyRequest);
+    changes.add(guard);
+    assertThrows(IllegalArgumentException.class, this::surveyRequest);
+    changes.removeFirst();
+    changes.addFirst(table);
+    assertThrows(IllegalArgumentException.class, this::surveyRequest);
+    changes.removeFirst();
+    changes.set(
+        2,
+        Map.of("kind", "surveyGuard", "job", "c".repeat(64), "version", 1L, "fingerprint", GUARD));
+    assertThrows(IllegalArgumentException.class, this::surveyRequest);
+    changes.set(2, Map.of("kind", "unknown"));
+    assertThrows(IllegalArgumentException.class, this::surveyRequest);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"world.ae", "bay/assembly.ae", "other/new.ae", "bay/data/new.ae", "bay/site.ae"})
+  void aWorldSurveyCannotWriteHeadersOrForeignDesigns(String path) throws IOException {
+    survey(path);
+    assertThrows(IOException.class, () -> SolverOffer.decode(world, surveyRequest()));
+  }
+
+  @Test
+  void theSurveyCannotMixWithSolvesOrNameAnotherJobOrPrivateData() throws IOException {
+    var solve = request();
+    survey("bay/new.ae");
+    var survey = surveyRequest();
+    assertThrows(IOException.class, () -> SolverOffer.decodeSet(world, List.of(solve, survey)));
+    assertThrows(IOException.class, () -> SolverOffer.decode(site, survey));
+    var data = new LinkedHashMap<>(Json.object(changes.getFirst()));
+    changes.set(0, data);
+    for (var destination :
+        List.of(
+            "other/data/sample.bin",
+            "bay/data/solved/front.shape",
+            "bay/data/stores/notes/a",
+            "bay/data/solved",
+            "bay/data/stores",
+            ".ae-world/sample.bin")) {
+      data.put("newUri", uri(destination));
+      assertThrows(IOException.class, () -> SolverOffer.decode(world, surveyRequest()));
+    }
+    data.put("newUri", uri("bay/data/sample.bin"));
+    data.put("oldUri", uri(JOBS + "c".repeat(64) + "/data-0"));
+    assertThrows(IOException.class, () -> SolverOffer.decode(world, surveyRequest()));
+    data.put("oldUri", uri(files.getFirst()));
+    changes.addFirst(data);
+    assertThrows(IOException.class, () -> SolverOffer.decode(world, surveyRequest()));
+  }
+
+  @Test
+  void aRefusedSurveyKeepsItsOfferAndWritesNothing() throws IOException {
+    survey("bay/new.ae");
+    var request = surveyRequest();
+    var engine = site.resolve("ae");
+    var approval = Files.readString(engine);
+    Files.writeString(
+        engine,
+        """
+        #!/bin/sh
+        cat > request
+        printf '%s\\n' '{"event":"refused","reason":"The survey changed."}'
+        exit 1
+        """);
+    assertThrows(IOException.class, () -> acceptance.accept(request, this));
+    assertFalse(Files.exists(site.resolve("bay/data/sample.bin")));
+    assertFalse(Files.exists(site.resolve("bay/new.ae")));
+    assertFalse(proposal.canUndoSolve());
+    Files.writeString(engine, approval);
+    acceptance.accept(request, this);
+    assertTrue(proposal.canUndoSolve());
+  }
+
+  @Test
+  void changedStagedBytesAndOutsideEditsRefuseTheWholeSurvey() throws IOException {
+    survey("bay/new.ae");
+    var request = surveyRequest();
+    var staged = site.resolve(files.getFirst());
+    var original = Files.readAllBytes(staged);
+    Files.writeString(staged, "changed");
+    assertThrows(IOException.class, () -> acceptance.accept(request, this));
+    var design = site.resolve("bay/new.ae");
+    var data = site.resolve("bay/data/sample.bin");
+    assertFalse(Files.exists(design));
+    assertFalse(Files.exists(data));
+    Files.write(staged, original);
+    acceptance.accept(request, this);
+    Files.writeString(design, "outside edit");
+    assertThrows(IOException.class, proposal::undoSolve);
+    assertTrue(Files.exists(data));
+    assertEquals("outside edit", Files.readString(design));
   }
 
   private StaleSolveEvents.Outcome review(String second) {

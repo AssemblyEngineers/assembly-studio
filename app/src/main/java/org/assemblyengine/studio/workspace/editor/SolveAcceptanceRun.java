@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -35,6 +36,7 @@ final class SolveAcceptanceRun {
   record Tabs(OpenFiles files, DesignHistory history, Consumer<Tab> show, Runnable follow) {}
 
   private final Path siteRoot;
+  private final @Nullable WorldFormat world;
   private final EditorFileQueue queue;
   private final DiskActivity disk;
   private final LanguageServer lsp;
@@ -46,6 +48,7 @@ final class SolveAcceptanceRun {
   /// @param release ends the editor's reservation, on the event thread, after the answer
   SolveAcceptanceRun(
       Path siteRoot,
+      @Nullable WorldFormat world,
       EditorFileQueue queue,
       DiskActivity disk,
       LanguageServer lsp,
@@ -53,6 +56,7 @@ final class SolveAcceptanceRun {
       Runnable release,
       Tabs tabs) {
     this.siteRoot = siteRoot;
+    this.world = world;
     this.queue = queue;
     this.disk = disk;
     this.lsp = lsp;
@@ -73,7 +77,8 @@ final class SolveAcceptanceRun {
       WorkspaceEditApplier.Refused problem = null;
       List<SolverOffer> accepted = null;
       try {
-        var acceptance = new SolverAcceptance(siteRoot);
+        var acceptance =
+            world == null ? new SolverAcceptance(siteRoot) : new SolverAcceptance(world);
         accepted =
             requests.size() == 1
                 ? List.of(acceptance.accept(requests.getFirst(), host))

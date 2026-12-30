@@ -147,6 +147,10 @@ public final class WorldModuleFiles {
         });
   }
 
+  public String assembly() {
+    return world.format().assembly();
+  }
+
   String assemblyHeader() {
     return SitePath.slashed(assembly.resolve(HEADER));
   }
@@ -168,7 +172,7 @@ public final class WorldModuleFiles {
                 request.jobId(),
                 request.area(),
                 request.settings(),
-                SitePath.slashed(designPath(request.path(), false))));
+                SitePath.slashed(designPath(request.path(), true))));
       }
 
       @Override
