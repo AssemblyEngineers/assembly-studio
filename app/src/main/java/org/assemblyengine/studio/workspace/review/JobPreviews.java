@@ -6,7 +6,6 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -260,10 +259,13 @@ public final class JobPreviews {
           : SolverOffer.decode(world, request);
     }
 
-    private static String sitePath(Path file) {
-      var names = new ArrayList<String>();
-      file.forEach(name -> names.add(name.toString()));
-      return String.join("/", names);
+    private String sitePath(Path file) {
+      var world = scope.world();
+      if (world == null) return SitePath.slashed(file);
+      var assembly = Path.of(world.assembly());
+      if (!file.startsWith(assembly.resolve("data")))
+        throw new IllegalArgumentException("Data outside the open assembly.");
+      return SitePath.slashed(assembly.relativize(file));
     }
 
     /// The bytes of one staged file, as long as they are the ones the engine offered.

@@ -35,6 +35,7 @@ import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.extensions.ExtensionSession.LoadedModule;
 import org.assemblyengine.studio.extensions.ModuleContext;
+import org.assemblyengine.studio.extensions.WorldModuleFiles;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.JobClient.Solver;
@@ -62,6 +63,7 @@ import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.ReportedStop;
 import org.assemblyengine.studio.workspace.run.StopRows;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Keeps extension navigation on the same selection and camera as the workspace's built-in UI.
@@ -150,6 +152,26 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       ElementPick pick,
       BooleanSupplier trusted,
       Runnable refreshAvailability) {
+    this(
+        SiteScope.legacy(site),
+        preferencesDirectory,
+        selection,
+        lsp,
+        camera,
+        pick,
+        trusted,
+        refreshAvailability);
+  }
+
+  ExtensionWorkspace(
+      SiteScope scope,
+      Path preferencesDirectory,
+      ElementSelection selection,
+      LanguageServer lsp,
+      ExtensionCamera camera,
+      ElementPick pick,
+      BooleanSupplier trusted,
+      Runnable refreshAvailability) {
     this.trusted = trusted;
     this.language = lsp;
     this.selection = selection;
@@ -158,10 +180,11 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     this.refreshAvailability = refreshAvailability;
     solvers = new WorkspaceSolverCatalog(lsp, refreshAvailability);
     var selected = selection.forExtension(lsp);
-    moduleHost = new ModuleHost(site, selected);
+    moduleHost = new ModuleHost(scope, selected);
     session =
         new ExtensionSession(
-            site,
+            scope.root(),
+            scope.inspection(),
             preferencesDirectory,
             (name, fingerprint, reply) -> host().loadsModule(name, fingerprint, reply),
             this::report,
@@ -179,16 +202,18 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
   /// Each context owns the jobs, edits and registrations for its component.
   private final class ModuleHost implements ExtensionSession.Host {
-    private final Path site;
+    private final SiteScope scope;
     private final Workspace.Selection selected;
 
-    private ModuleHost(Path site, Workspace.Selection selected) {
-      this.site = site;
+    private ModuleHost(SiteScope scope, Workspace.Selection selected) {
+      this.scope = scope;
       this.selected = selected;
     }
 
     @Override
     public ModuleContext createContext(String componentId) {
+      var world =
+          scope.inspection() == null ? null : new WorldModuleFiles(scope.inspection(), componentId);
       var job =
           new ExtensionJobs(
               componentId,
@@ -200,13 +225,14 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               problem -> jobNotice(componentId, problem),
               host().review()::offerJob,
               refreshAvailability);
+      if (world != null) job.world(world);
       job.window(host().solveWindow());
       job.selection(
           () -> selected.current().elements().stream().map(Workspace.Element::id).toList());
       var edit =
           new ExtensionEdits(
               componentId,
-              site,
+              scope,
               language,
               host().editor(),
               host().review(),
@@ -225,13 +251,17 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               host().review()::registerCheckpointStore,
               host()::appliedReceipt,
               host()::openReceipt,
-              ExtensionWorkspace.this::pickElement,
+              request -> pickElement(request, world),
               shapeServices(host(), componentId, selected, language),
               hostActions(host()),
               host()::showQuestion,
               () -> closeServices(componentId, job, edit));
       var context =
-          new ModuleContext(site, selected, camera, services, ExtensionWorkspace.this::report);
+          scope.inspection() == null
+              ? new ModuleContext(
+                  scope.root(), selected, camera, services, ExtensionWorkspace.this::report)
+              : new ModuleContext(
+                  scope.inspection(), selected, camera, services, ExtensionWorkspace.this::report);
       context.onPicturesChanged(ExtensionWorkspace.this::picturesMayHaveChanged);
       return context;
     }
@@ -328,12 +358,30 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     throw new ExtensionCalls.Refusal(sentence);
   }
 
-  private Registration pickElement(Controls.PickRequest request) {
+  private Optional<Controls.Reference> reference(String name, @Nullable WorldModuleFiles world) {
+    var reference = referenceByName(name, language);
+    if (world == null || reference.isEmpty()) return reference;
+    var element = reference.orElseThrow();
+    var path =
+        language.elements().stream()
+            .filter(candidate -> name.equals(candidate.name()))
+            .findFirst()
+            .orElseThrow()
+            .path();
+    return Optional.of(
+        new Controls.Reference(
+            world.localName(name),
+            element.kind(),
+            element.kind() + " in " + world.localPath(path),
+            false));
+  }
+
+  private Registration pickElement(Controls.PickRequest request, @Nullable WorldModuleFiles world) {
     return pick.start(
         pickPromptLead(request.prompt()),
-        name -> referenceByName(name, language).map(request.accepts()::test).orElse(false),
+        name -> reference(name, world).map(request.accepts()::test).orElse(false),
         name ->
-            referenceByName(name, language)
+            reference(name, world)
                 .filter(request.accepts())
                 .ifPresentOrElse(request.picked(), request.cancelled()),
         request.cancelled());

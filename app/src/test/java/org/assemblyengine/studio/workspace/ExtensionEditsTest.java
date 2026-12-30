@@ -31,6 +31,8 @@ import org.assemblyengine.studio.api.ProposedEdits.Delete;
 import org.assemblyengine.studio.api.ProposedEdits.Proposal;
 import org.assemblyengine.studio.api.ProposedEdits.Rename;
 import org.assemblyengine.studio.api.ProposedEdits.Replace;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -48,6 +50,7 @@ import org.assemblyengine.studio.workspace.extension.ExtensionEdits;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -357,6 +360,73 @@ class ExtensionEditsTest {
     assertEquals(
         reviewed.stream().map(Path::of).toList(),
         ui(() -> proposals(view.proposals()).lastAcceptanceForTest().files));
+  }
+
+  @Test
+  void worldEditsTargetTheMappedDesignAndRefuseTheHeaderAndForeignPaths() throws Exception {
+    Files.delete(site.resolve("site.ae"));
+    write("world.ae", "world hall { format = 2 language = 1 }");
+    write(
+        "bay/assembly.ae",
+        "assembly bay { dimension = \"minecraft:overworld\" bounds = { min = [0,0,0] max = [1,2,3] } }");
+    write("bay/assembly_design.ae", "old");
+    write(
+        ".ae-world/format.json",
+        "{\"features\":[],\"format\":2,"
+            + "\"legacy\":{\"acceptances\":0,\"archive\":\"sha256:"
+            + "a".repeat(64)
+            + "\",\"assembly\":\"bay\",\"design_paths\":{\"assembly.ae\":\"assembly_design.ae\"},"
+            + "\"manifest\":null,\"plans\":{},\"receipts\":0},\"world\":\"hall\"}");
+    var world =
+        new WorldInspection.World(
+            WorldFormat.read(site, "hall", "bay"),
+            new WorldInspection.Assembly(
+                "bay",
+                "minecraft:overworld",
+                new WorldInspection.Point(0, 0, 0),
+                new WorldInspection.Point(1, 2, 3)),
+            null);
+    var requested = new CompletableFuture<WorkspaceEdit>();
+    try (var server = new org.assemblyengine.studio.lsp.LanguageServerSession()) {
+      SwingUtilities.invokeAndWait(() -> {
+        edits.close();
+        edits =
+            new ExtensionEdits(
+                "example.component",
+                new SiteScope(site, world),
+                server,
+                view.editorPanel(),
+                view.proposals(),
+                (edit, done) -> {
+                  requested.complete(edit);
+                  done.accept(new WorkspaceEditApplier.Refused("Test host"));
+                },
+                tool -> OptionalLong.of(1),
+                notices::add);
+        for (var file :
+            List.of(
+                "site.ae",
+                "assembly.ae",
+                "assembly_design.ae",
+                "../other/front.ae",
+                ".ae/jobs/other.ae",
+                "data/shape.ae"))
+          edits.oneUndoStep(
+              "example.tool", new Proposal("Create", List.of(new Create(file, "new"))));
+        assertEquals(6, notices.size());
+        edits.oneUndoStep(
+            "example.tool",
+            new Proposal("Replace", List.of(new Replace("assembly.ae", "old", "new"))));
+      });
+      var change =
+          assertInstanceOf(
+              WorkspaceEdit.LocalFile.class,
+              requested.get(20, TimeUnit.SECONDS).changes().getFirst());
+      assertEquals(site.resolve("bay/assembly_design.ae").toUri().toString(), change.uri());
+      assertEquals("old", change.diskText());
+      assertEquals("new", change.text());
+      assertTrue(read("bay/assembly.ae").startsWith("assembly bay"));
+    }
   }
 
   @Test

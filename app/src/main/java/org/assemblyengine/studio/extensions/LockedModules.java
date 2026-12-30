@@ -31,6 +31,8 @@ import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 import java.util.zip.ZipEntry;
 import org.assemblyengine.studio.api.StudioModule;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
@@ -77,11 +79,16 @@ final class LockedModules {
   }
 
   static Snapshot read(Path site, Path cache) throws IOException {
-    Path lock = site.resolve("ae.lock");
-    if (!Files.exists(lock, LinkOption.NOFOLLOW_LINKS)) {
+    return read(site, cache, null);
+  }
+
+  static Snapshot read(Path site, Path cache, WorldInspection.@Nullable World world)
+      throws IOException {
+    var lock = lockBytes(site, world);
+    if (lock.isEmpty()) {
       return new Snapshot(Optional.empty(), List.of(), List.of());
     }
-    byte[] lockBytes = bytes(lock, MAX_LOCK);
+    byte[] lockBytes = lock.orElseThrow();
     Map<String, Object> object = object(Json.parse(utf8(lockBytes)), "ae.lock");
     exact(object, Set.of("components", "libraries"), Set.of("components", "libraries"), "ae.lock");
     Map<String, Object> components = pins(object.get("components"));
@@ -94,8 +101,16 @@ final class LockedModules {
       // pins() admits only strings as fingerprints.
       String fingerprint = (String) Objects.requireNonNull(pin.getValue());
       try {
-        Path component = site.resolve(".ae/components/" + fingerprint.substring(7) + ".jar");
-        byte[] jar = bytes(component, MAX_JAR);
+        var component =
+            Path.of(
+                world == null ? ".ae" : ".ae-world",
+                "components",
+                fingerprint.substring(7) + ".jar");
+        byte[] jar =
+            world == null
+                ? bytes(site.resolve(component), MAX_JAR)
+                : checkedBytes(site, component, MAX_JAR)
+                    .orElseThrow(() -> new IOException("Missing component: " + component));
         String actual = "sha256:" + digest(jar);
         if (!fingerprint.equals(actual)) {
           throw new IOException(
@@ -194,10 +209,32 @@ final class LockedModules {
   }
 
   static Optional<String> lockFingerprint(Path site) throws IOException {
+    return lockFingerprint(site, null);
+  }
+
+  static Optional<String> lockFingerprint(Path site, WorldInspection.@Nullable World world)
+      throws IOException {
+    return lockBytes(site, world).map(LockedModules::digest);
+  }
+
+  private static Optional<byte[]> lockBytes(Path site, WorldInspection.@Nullable World world)
+      throws IOException {
+    if (world != null) {
+      world.checkCurrent();
+      return checkedBytes(site, Path.of("world.lock"), MAX_LOCK);
+    }
     Path lock = site.resolve("ae.lock");
     return Files.exists(lock, LinkOption.NOFOLLOW_LINKS)
-        ? Optional.of(digest(bytes(lock, MAX_LOCK)))
+        ? Optional.of(bytes(lock, MAX_LOCK))
         : Optional.empty();
+  }
+
+  private static Optional<byte[]> checkedBytes(Path root, Path relative, int limit)
+      throws IOException {
+    var file = SitePath.observe(root, relative);
+    if (file == null) return Optional.empty();
+    SitePath.requireSingleLink(root.resolve(relative), relative);
+    return Optional.of(file.readBytes(limit));
   }
 
   private static Path extract(Path cache, String digest, byte[] nested) throws IOException {

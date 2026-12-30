@@ -8,11 +8,13 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeSet;
 import java.util.function.Function;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.documents.DesignText;
@@ -20,7 +22,7 @@ import org.jspecify.annotations.Nullable;
 
 /// A module sees only its assembly, the shared lock and libraries, and its own opaque store. All
 /// names passed to the editor and to filesystem operations are relative to the world.
-final class WorldModuleFiles {
+public final class WorldModuleFiles {
   private static final Path SITE = Path.of("site.ae");
   private static final Path LOCK = Path.of("ae.lock");
   private static final Path HEADER = Path.of("assembly.ae");
@@ -36,7 +38,7 @@ final class WorldModuleFiles {
   private final Path store;
   private final @Nullable String renamed;
 
-  WorldModuleFiles(WorldInspection.World world, String component) {
+  public WorldModuleFiles(WorldInspection.World world, String component) {
     this.world = world;
     this.component = component;
     root = world.format().root();
@@ -46,6 +48,124 @@ final class WorldModuleFiles {
     if (!component.matches("[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*")
         || List.of("libraries", "components", "jobs", "stores", "scene", "studio")
             .contains(component)) throw new IllegalArgumentException("Invalid module store name.");
+  }
+
+  /// Only element positions are qualified. Component IDs, settings and text are opaque.
+  public String qualified(String element) {
+    var prefix = assembly + ".";
+    var local = element.startsWith(prefix) ? element.substring(prefix.length()) : element;
+    if (!local.matches("[a-z][a-z0-9_]*")) throw outside();
+    return prefix + local;
+  }
+
+  public String localName(String element) {
+    var prefix = assembly + ".";
+    if (!element.startsWith(prefix)) throw outside();
+    return qualified(element).substring(prefix.length());
+  }
+
+  public Jobs.Subject localSubject(Jobs.Subject subject) {
+    return new Jobs.Subject(
+        localName(subject.element()), subject.member(), subject.row(), subject.field());
+  }
+
+  String dataPath(String value) {
+    // The member's effective text is already assembly-relative. Only a world-relative
+    // data path from the host needs its assembly prefix removed.
+    var path = Path.of(value);
+    if (path.startsWith(assembly.resolve("data"))) return localPath(value);
+    if (!path.startsWith("data")
+        || !path.normalize().equals(path)
+        || !SitePath.slashed(path).equals(value)
+        || value.contains("\\")) throw outside();
+    return value;
+  }
+
+  public String localPath(String physical) {
+    var path = Path.of(physical);
+    if (!path.startsWith(assembly) || path.equals(assembly) || !path.normalize().equals(path))
+      throw outside();
+    var local = assembly.relativize(path);
+    if (local.equals(HEADER)) throw outside();
+    return local.toString().equals(renamed) ? HEADER.toString() : SitePath.slashed(local);
+  }
+
+  /// A design destination must round-trip. The only writable interpretation of assembly.ae is the
+  /// existing, relocated design. Creation and moves cannot allocate that name.
+  public Path designPath(String name, boolean replacing) {
+    var logical = designName(name);
+    if (logical.equals(HEADER)) {
+      if (!replacing || renamed == null) throw outside();
+      return assembly.resolve(renamed);
+    }
+    return assembly.resolve(logical);
+  }
+
+  private Path designName(String name) {
+    var logical = Path.of(name);
+    if (logical.isAbsolute()
+        || !SitePath.slashed(logical).equals(name)
+        || name.indexOf('\\') >= 0
+        || name.indexOf(':') >= 0
+        || name.chars().anyMatch(Character::isISOControl)
+        || !name.endsWith(".ae")
+        || logical.getName(0).toString().equalsIgnoreCase("data")
+        || logical.startsWith(SITE)
+        || logical.startsWith(LOCK)
+        || logical.startsWith(HEADER) && !logical.equals(HEADER)
+        || logical.getName(0).toString().equals(renamed)) throw outside();
+    for (var part : logical) if (part.toString().startsWith(".")) throw outside();
+    return logical;
+  }
+
+  /// On the worker, recheck the declaration and every existing ancestor, including links.
+  public void checkDesign(String logical, Path target) throws IOException {
+    read(
+        Path.of(logical),
+        () -> {
+          var file = observe(Path.of(logical), target);
+          if (file == null && logical.equals(HEADER.toString())) throw missing(HEADER);
+          if (file != null && !file.attributes().isRegularFile()) throw outside();
+          if (file == null && !Files.notExists(root.resolve(target), LinkOption.NOFOLLOW_LINKS))
+            throw outside();
+          return Boolean.TRUE;
+        });
+  }
+
+  String assemblyHeader() {
+    return SitePath.slashed(assembly.resolve(HEADER));
+  }
+
+  Jobs jobs(Jobs host) {
+    return new Jobs() {
+      @Override
+      public OwnedJob start(Request request) {
+        var args = new LinkedHashMap<>(request.arguments());
+        args.computeIfPresent("element", (key, value) -> qualified(value));
+        args.computeIfPresent("path", (key, value) -> SitePath.slashed(designPath(value, true)));
+        return host.start(new Request(request.jobId(), args, request.stopReasonsForBuilders()));
+      }
+
+      @Override
+      public OwnedJob startSurvey(SurveyRequest request) {
+        return host.startSurvey(
+            new SurveyRequest(
+                request.jobId(),
+                request.area(),
+                request.settings(),
+                SitePath.slashed(designPath(request.path(), false))));
+      }
+
+      @Override
+      public void solveOutOfDate() {
+        host.solveOutOfDate();
+      }
+
+      @Override
+      public Optional<StopAge> latestStop(String element) {
+        return host.latestStop(qualified(element));
+      }
+    };
   }
 
   String checkpointPath(String directory) {

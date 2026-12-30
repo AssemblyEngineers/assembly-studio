@@ -119,21 +119,47 @@ public final class ModuleContext implements StudioContext {
         @Override
         public Workspace.Selected current() {
           requireActiveEdt();
-          return selectionSource().current();
+          return localSelection(selectionSource().current());
         }
 
         @Override
         public Registration listen(Consumer<Workspace.Selected> listener) {
           requireActiveEdt();
-          return follow(listener, selectionSource()::listen);
+          return follow(
+              listener,
+              callback ->
+                  selectionSource().listen(selected -> callback.accept(localSelection(selected))));
         }
 
         @Override
         public Optional<String> dataFile(String element, String member) {
           requireActiveEdt();
-          return selectionSource().dataFile(element, member);
+          var file = selectionSource().dataFile(qualified(element), member);
+          return worldFiles == null ? file : file.map(worldFiles::dataPath);
         }
       };
+
+  private String qualified(String element) {
+    return worldFiles == null ? element : worldFiles.qualified(element);
+  }
+
+  private String localName(String element) {
+    return worldFiles == null ? element : worldFiles.localName(element);
+  }
+
+  private String localPath(String path) {
+    return worldFiles == null ? path : worldFiles.localPath(path);
+  }
+
+  private Workspace.Selected localSelection(Workspace.Selected selected) {
+    if (worldFiles == null) return selected;
+    return new Workspace.Selected(
+        selected.elements().stream()
+            .map(element ->
+                new Workspace.Element(
+                    localName(element.id()), element.file().map(this::localPath), element.solved()))
+            .toList());
+  }
 
   private final Workspace.Findings findings =
       new Workspace.Findings() {
@@ -142,7 +168,8 @@ public final class ModuleContext implements StudioContext {
           requireActiveEdt();
           Objects.requireNonNull(element);
           var server = services().language();
-          var bound = server.elements().stream().filter(e -> element.equals(e.name())).toList();
+          var name = qualified(element);
+          var bound = server.elements().stream().filter(e -> name.equals(e.name())).toList();
           if (bound.size() != 1) return List.of();
           var source = bound.getFirst();
           boolean fresh = server.designCurrent();
@@ -150,9 +177,13 @@ public final class ModuleContext implements StudioContext {
               .filter(d ->
                   d.positioned() && fresh
                       ? source.contains(d)
-                      : element.equals(d.namedPart())
+                      : name.equals(d.namedPart())
                           && (source.path().equals(d.file())
-                              || (!d.positioned() && "site.ae".equals(d.file()))))
+                              || (!d.positioned()
+                                  && (worldFiles == null
+                                      ? "site.ae".equals(d.file())
+                                      : "world.ae".equals(d.file())
+                                          || (worldFiles.assemblyHeader().equals(d.file()))))))
               .map(d ->
                   new Workspace.Finding(
                       d.code(),
@@ -162,10 +193,11 @@ public final class ModuleContext implements StudioContext {
                         default -> "info";
                       },
                       d.message(),
-                      element,
+                      localName(name),
                       d.positioned()
                           ? Optional.of(
-                              new Workspace.Range(d.file(), d.line(), d.start(), d.line(), d.end()))
+                              new Workspace.Range(
+                                  localPath(d.file()), d.line(), d.start(), d.line(), d.end()))
                           : Optional.empty(),
                       SolveStanding.of(d).needed()))
               .toList();
@@ -207,8 +239,8 @@ public final class ModuleContext implements StudioContext {
           Objects.requireNonNull(element);
           var request =
               cameraSource() instanceof AttributedCamera source
-                  ? source.seeThrough(element, componentId)
-                  : cameraSource().seeThrough(element);
+                  ? source.seeThrough(qualified(element), componentId)
+                  : cameraSource().seeThrough(qualified(element));
           // Owned here, so that unloading the module withdraws it.
           return new CleanupRegistration(request::close);
         }
@@ -864,6 +896,15 @@ public final class ModuleContext implements StudioContext {
   @Override
   public void publishSolveStatus(Optional<Contributions.SolveStatus> status) {
     requireActiveEdt();
+    if (worldFiles != null)
+      status =
+          status.map(report ->
+              new Contributions.SolveStatus(
+                  qualified(report.element()),
+                  report.state(),
+                  report.solveAction(),
+                  report.detailAction(),
+                  report.undoAction()));
     var binding = Objects.requireNonNull(status).map(this::bindSolve).orElse(null);
     solveStatus = status;
     solveBinding = binding;
@@ -964,8 +1005,8 @@ public final class ModuleContext implements StudioContext {
       if (closed || source == null) return Optional.empty();
       var range =
           settings.isPresent()
-              ? source.levelRange(address, footprint, settings.orElseThrow())
-              : source.levelRange(address, footprint);
+              ? source.levelRange(localSubject(address), footprint, settings.orElseThrow())
+              : source.levelRange(localSubject(address), footprint);
       if (closed || publication.value == null || range == null || range.isEmpty())
         return Optional.empty();
       // The Engine can withdraw the binding on its reader thread while the provider answers.
@@ -974,6 +1015,10 @@ public final class ModuleContext implements StudioContext {
       report(failure);
       return Optional.empty();
     }
+  }
+
+  private Jobs.Subject localSubject(Jobs.Subject address) {
+    return worldFiles == null ? address : worldFiles.localSubject(address);
   }
 
   public void cancelLevelRange(Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
@@ -987,7 +1032,7 @@ public final class ModuleContext implements StudioContext {
     requireEdt();
     if (closed || publication == null || publication.value == null) return;
     try {
-      publication.value.cancelLevelRange(address, footprint);
+      publication.value.cancelLevelRange(localSubject(address), footprint);
     } catch (RuntimeException | LinkageError failure) {
       report(failure);
     }
@@ -1148,7 +1193,8 @@ public final class ModuleContext implements StudioContext {
   @Override
   public Jobs jobs() {
     requireActiveEdt();
-    return services().jobs();
+    var jobs = services().jobs();
+    return worldFiles == null ? jobs : worldFiles.jobs(jobs);
   }
 
   @Override

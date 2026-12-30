@@ -17,6 +17,7 @@ public final class TestModuleServices implements Jobs, ProposedEdits, Registrati
   final List<ProposedEdits.Proposal> reviews = new ArrayList<>();
   final List<ProposedEdits.Proposal> undoSteps = new ArrayList<>();
   final List<Job> jobs = new ArrayList<>();
+  final List<Request> requests = new ArrayList<>();
   final List<Tool> tools = new ArrayList<>();
   final List<String> checkpointStores = new ArrayList<>();
   final List<Controls.PickRequest> picks = new ArrayList<>();
@@ -121,6 +122,7 @@ public final class TestModuleServices implements Jobs, ProposedEdits, Registrati
 
   public OwnedJob start(Request request) {
     requireOpen();
+    requests.add(request);
     var job = new Job();
     jobs.add(job);
     return job;

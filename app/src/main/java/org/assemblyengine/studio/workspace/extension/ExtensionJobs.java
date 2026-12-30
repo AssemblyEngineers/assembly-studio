@@ -22,6 +22,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
+import org.assemblyengine.studio.extensions.WorldModuleFiles;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.serve.JobClient;
@@ -59,6 +60,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       "Start or cancel the solve that is waiting for you first.";
 
   private final String componentId;
+  private @Nullable WorldModuleFiles world;
   private final @Nullable LanguageServer lsp;
   private final DesignDocuments editor;
   private final @Nullable JobClient client;
@@ -242,6 +244,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   }
 
   /// Sets the window that shows each solve before it starts.
+  public void world(WorldModuleFiles files) {
+    requireEdt();
+    world = files;
+  }
+
   public void window(Window shownIn) {
     window = Objects.requireNonNull(shownIn);
   }
@@ -307,6 +314,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   @Override
   public OwnedJob startSurvey(SurveyRequest request) {
     admit();
+    if (world != null) throw refuse("Studio can’t yet review a survey in this world.", null);
     Objects.requireNonNull(request);
     var box = request.area() == SurveyArea.SELECTION ? selectionBounds() : null;
     var typed = window.typing();
@@ -1092,7 +1100,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return ExtensionCalls.details(failure);
   }
 
-  private static Report asReport(JobClient.Report report) {
+  private Jobs.Subject localSubject(Jobs.Subject subject) {
+    return world == null ? subject : world.localSubject(subject);
+  }
+
+  private Report asReport(JobClient.Report report) {
     return new Report(
         report.summary(),
         report.stops().stream()
@@ -1100,7 +1112,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                 new Stop(
                     stop.reason(),
                     new Box(cell(stop.box().min()), cell(stop.box().max())),
-                    stop.subject()))
+                    stop.subject().map(this::localSubject)))
             .toList());
   }
 
@@ -1502,6 +1514,13 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         return;
       }
       var result = Objects.requireNonNull(reply);
+      Report local;
+      try {
+        local = asReport(result.report());
+      } catch (IllegalArgumentException foreign) {
+        finish("failed", JobClient.UnreadableResult.MESSAGE, 1);
+        return;
+      }
       var report =
           survey == null
               ? JobReport.of(result, Instant.now())
@@ -1510,9 +1529,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       String message = resultMessage(result, preview);
       if (!released) recordRun(report, result);
       boolean reportAvailable = showResultReport(result, report, message, preview);
-      finish(
-          new Update(report.outcome(), message, 1, Optional.of(asReport(result.report()))),
-          !reportAvailable);
+      finish(new Update(report.outcome(), message, 1, Optional.of(local)), !reportAvailable);
       // Publish the terminal update first so any notice from opening the result stays visible.
       if (preview) completedJob.accept(id);
     }

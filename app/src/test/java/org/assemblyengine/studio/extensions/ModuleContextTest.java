@@ -1236,9 +1236,57 @@ class ModuleContextTest {
             "bay", "minecraft:overworld", point, new WorldInspection.Point(1, 2, 3));
     var world = new WorldInspection.World(WorldFormat.read(root, "hall", "bay"), scope, null);
     var host = new Host();
+    host.selected =
+        new Workspace.Selected(
+            List.of(new Workspace.Element("bay.gate", Optional.of("bay/assembly_design_2.ae"))));
     return edt(() ->
         new ModuleContext(
             world, host.selection, host.camera, services.bindings(server), ignored -> {}));
+  }
+
+  @Test
+  void worldModuleBindsLocalSelectionAndJobsToTheInspectedAssembly() throws Exception {
+    try (var server = new LanguageServerSession()) {
+      var services = new TestModuleServices();
+      var context = worldContext(server, services, true);
+      try {
+        edt(() -> {
+          var selected = context.selection().current().elements().getFirst();
+          assertEquals("gate", selected.id());
+          assertEquals(Optional.of("assembly.ae"), selected.file());
+          var jobs = context.jobs();
+          jobs.start(new Jobs.Request("build", Map.of("element", "gate")));
+          jobs.start(
+              new Jobs.Request(
+                  "build", Map.of("path", "assembly.ae", "line", "0", "character", "2")));
+          assertEquals(Map.of("element", "bay.gate"), services.requests.getFirst().arguments());
+          assertEquals(
+              Map.of("path", "bay/assembly_design_2.ae", "line", "0", "character", "2"),
+              services.requests.getLast().arguments());
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> jobs.start(new Jobs.Request("build", Map.of("element", "other.gate"))));
+          for (var path :
+              List.of(
+                  "../other/gate.ae",
+                  "site.ae",
+                  "assembly_design_2.ae",
+                  "data/shape.ae",
+                  "hidden//gate.ae",
+                  ".ae/jobs/gate.ae"))
+            assertThrows(
+                IllegalArgumentException.class,
+                () -> jobs.start(new Jobs.Request("build", Map.of("path", path))));
+          assertEquals(2, services.requests.size());
+          return null;
+        });
+      } finally {
+        edt(() -> {
+          context.close();
+          return null;
+        });
+      }
+    }
   }
 
   @Test
@@ -1721,7 +1769,7 @@ class ModuleContextTest {
   }
 
   private static final class Host {
-    private final Workspace.Selected selected =
+    private Workspace.Selected selected =
         new Workspace.Selected(List.of(new Workspace.Element("element", Optional.of("site.ae"))));
     private final Workspace.CameraPlace place =
         new Workspace.CameraPlace(new Workspace.Point(0, 0, 0), new Workspace.Point(1, 1, 1));

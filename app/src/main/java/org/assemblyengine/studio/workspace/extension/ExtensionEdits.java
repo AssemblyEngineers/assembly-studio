@@ -20,6 +20,7 @@ import org.assemblyengine.studio.checkpoint.SiteFiles;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
+import org.assemblyengine.studio.extensions.WorldModuleFiles;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -28,6 +29,7 @@ import org.assemblyengine.studio.workspace.editor.ExtensionEditing;
 import org.assemblyengine.studio.workspace.review.JobPreviews;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.review.ReviewIntake;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// One module's confined local edit requests. Disk snapshots are prepared away from Swing, then
@@ -35,6 +37,7 @@ import org.jspecify.annotations.Nullable;
 public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   private final String componentId;
   private final Path siteRoot;
+  private final @Nullable WorldModuleFiles world;
   private final LanguageServer lsp;
   private final ExtensionEditing editor;
   private final ReviewIntake proposals;
@@ -59,8 +62,30 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
       BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> applyDesignEdit,
       Function<String, OptionalLong> activeToolOwnership,
       Consumer<Notice> notice) {
+    this(
+        componentId,
+        SiteScope.legacy(siteRoot),
+        lsp,
+        editor,
+        proposals,
+        applyDesignEdit,
+        activeToolOwnership,
+        notice);
+  }
+
+  public ExtensionEdits(
+      String componentId,
+      SiteScope scope,
+      LanguageServer lsp,
+      ExtensionEditing editor,
+      ReviewIntake proposals,
+      BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> applyDesignEdit,
+      Function<String, OptionalLong> activeToolOwnership,
+      Consumer<Notice> notice) {
     this.componentId = Objects.requireNonNull(componentId);
-    this.siteRoot = siteRoot.toAbsolutePath().normalize();
+    this.world =
+        scope.inspection() == null ? null : new WorldModuleFiles(scope.inspection(), componentId);
+    this.siteRoot = scope.root().toAbsolutePath().normalize();
     this.lsp = Objects.requireNonNull(lsp);
     this.editor = Objects.requireNonNull(editor);
     this.proposals = Objects.requireNonNull(proposals);
@@ -137,12 +162,12 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     var paths = new LinkedHashMap<String, Path>();
     for (var change : proposal.changes()) {
       switch (change) {
-        case Replace replace -> capture(replace.file(), paths, buffers);
-        case Create create -> capture(create.file(), paths, buffers);
-        case Delete delete -> capture(delete.file(), paths, buffers);
+        case Replace replace -> capture(replace.file(), paths, buffers, true);
+        case Create create -> capture(create.file(), paths, buffers, false);
+        case Delete delete -> capture(delete.file(), paths, buffers, false);
         case Rename rename -> {
-          capture(rename.from(), paths, buffers);
-          capture(rename.to(), paths, buffers);
+          capture(rename.from(), paths, buffers, false);
+          capture(rename.to(), paths, buffers, false);
         }
       }
     }
@@ -220,8 +245,11 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   }
 
   private void capture(
-      String value, Map<String, Path> paths, Map<Path, EditorPanel.EditBuffer> buffers) {
-    var path = relative(value);
+      String value,
+      Map<String, Path> paths,
+      Map<Path, EditorPanel.EditBuffer> buffers,
+      boolean replacing) {
+    var path = world == null ? relative(value) : world.designPath(value, replacing);
     paths.put(value, path);
     if (!buffers.containsKey(path))
       editor.editBuffer(path).ifPresent(buffer -> buffers.put(path, buffer));
@@ -257,6 +285,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   private WorkspaceEdit prepare(
       Proposal proposal, Map<String, Path> paths, Map<Path, EditorPanel.EditBuffer> buffers)
       throws IOException {
+    checkWorldPaths(paths);
     var root = siteRoot.toRealPath();
     var states = new LinkedHashMap<Path, FileState>();
     for (var path : paths.values()) {
@@ -308,10 +337,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
         }
       }
     }
-    var after = new LinkedHashMap<String, @Nullable String>();
-    for (var entry : states.entrySet())
-      after.put(entry.getKey().toString().replace('\\', '/'), entry.getValue().text);
-    SiteFiles.requireCheckpointCoverage(root, after);
+    checkCoverage(root, paths, states);
     var changes = new ArrayList<WorkspaceEdit.Change>();
     for (var entry : states.entrySet()) {
       var state = entry.getValue();
@@ -326,6 +352,23 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     }
     if (changes.isEmpty()) throw new IOException("The proposal has no document changes.");
     return new WorkspaceEdit(changes);
+  }
+
+  private void checkWorldPaths(Map<String, Path> paths) throws IOException {
+    if (world == null) return;
+    for (var entry : paths.entrySet()) world.checkDesign(entry.getKey(), entry.getValue());
+  }
+
+  private void checkCoverage(Path root, Map<String, Path> paths, Map<Path, FileState> states)
+      throws IOException {
+    if (world != null) {
+      checkWorldPaths(paths);
+      return;
+    }
+    var after = new LinkedHashMap<String, @Nullable String>();
+    for (var entry : states.entrySet())
+      after.put(entry.getKey().toString().replace('\\', '/'), entry.getValue().text);
+    SiteFiles.requireCheckpointCoverage(root, after);
   }
 
   /// There is one for every path the proposal named when its documents were captured.

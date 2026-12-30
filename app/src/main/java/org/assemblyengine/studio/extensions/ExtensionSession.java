@@ -21,6 +21,7 @@ import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.StudioModule;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.extensions.ExtensionConsent.LoadDecision;
 import org.jspecify.annotations.Nullable;
@@ -32,6 +33,7 @@ import org.jspecify.annotations.Nullable;
 /// different code.
 public final class ExtensionSession implements AutoCloseable {
   private final Path site;
+  private final WorldInspection.@Nullable World world;
   private final Path cache;
   private final ExtensionConsent consent;
   private final Path stateDirectory;
@@ -77,8 +79,19 @@ public final class ExtensionSession implements AutoCloseable {
       LoadPrompt prompt,
       Consumer<Notice> notice,
       Consumer<Notice> invalidated) {
+    this(site, null, stateDirectory, prompt, notice, invalidated);
+  }
+
+  public ExtensionSession(
+      Path site,
+      WorldInspection.@Nullable World world,
+      Path stateDirectory,
+      LoadPrompt prompt,
+      Consumer<Notice> notice,
+      Consumer<Notice> invalidated) {
     this(
         site,
+        world,
         stateDirectory,
         null,
         prompt,
@@ -124,7 +137,22 @@ public final class ExtensionSession implements AutoCloseable {
       Consumer<Notice> notice,
       Consumer<Notice> invalidated,
       ExtensionConsent consent) {
+    this(site, null, stateDirectory, host, prompt, notice, invalidated, consent);
+  }
+
+  private ExtensionSession(
+      Path site,
+      WorldInspection.@Nullable World world,
+      Path stateDirectory,
+      @Nullable Host host,
+      LoadPrompt prompt,
+      Consumer<Notice> notice,
+      Consumer<Notice> invalidated,
+      ExtensionConsent consent) {
     this.site = site.toAbsolutePath().normalize();
+    this.world = world;
+    if (world != null && !world.format().root().equals(this.site))
+      throw new IllegalArgumentException("Inspection belongs to another root.");
     this.stateDirectory = stateDirectory;
     this.recovery = new ExtensionRecovery(stateDirectory, List::of);
     this.cache = stateDirectory.resolve("cache/studio-modules");
@@ -317,8 +345,8 @@ public final class ExtensionSession implements AutoCloseable {
           StandardWatchEventKinds.ENTRY_CREATE,
           StandardWatchEventKinds.ENTRY_DELETE,
           StandardWatchEventKinds.ENTRY_MODIFY);
-      LockedModules.Snapshot snapshot = LockedModules.read(site, cache);
-      if (!snapshot.lockFingerprint().equals(LockedModules.lockFingerprint(site))) {
+      LockedModules.Snapshot snapshot = LockedModules.read(site, cache, world);
+      if (!snapshot.lockFingerprint().equals(LockedModules.lockFingerprint(site, world))) {
         SwingUtilities.invokeLater(this::lockChanged);
         return;
       }
@@ -330,9 +358,11 @@ public final class ExtensionSession implements AutoCloseable {
             key.pollEvents().stream()
                 .anyMatch(event ->
                     event.kind() == StandardWatchEventKinds.OVERFLOW
-                        || Path.of("ae.lock").equals(event.context()));
+                        || Path.of(world == null ? "ae.lock" : "world.lock")
+                            .equals(event.context()));
         if (!key.reset()) throw new IOException("The site directory is no longer watched");
-        if (relevant && !snapshot.lockFingerprint().equals(LockedModules.lockFingerprint(site))) {
+        if (relevant
+            && !snapshot.lockFingerprint().equals(LockedModules.lockFingerprint(site, world))) {
           SwingUtilities.invokeLater(this::lockChanged);
           return;
         }
@@ -539,7 +569,9 @@ public final class ExtensionSession implements AutoCloseable {
   private void lockChanged() {
     invalidate(
         new Notice(
-            "The site’s ae.lock changed, so Studio turned off its extensions. Close and reopen the site to load the current extensions.",
+            "The site’s "
+                + (world == null ? "ae.lock" : "world.lock")
+                + " changed, so Studio turned off its extensions. Close and reopen the site to load the current extensions.",
             null));
   }
 

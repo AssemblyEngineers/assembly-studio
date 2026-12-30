@@ -2228,7 +2228,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private WorkspaceExtensions createLocalExtensions() {
     return preferences != null && !site.isDemo()
         ? new ExtensionWorkspace(
-            site.root(),
+            scope(),
             preferences.directory(),
             selection,
             lsp,
