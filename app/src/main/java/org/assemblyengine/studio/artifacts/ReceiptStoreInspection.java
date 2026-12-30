@@ -56,7 +56,58 @@ public final class ReceiptStoreInspection {
       boolean hasRequest,
       boolean hasIndex,
       @Nullable String rollsBack,
-      @Nullable String tooLarge) {
+      @Nullable String tooLarge,
+      @Nullable String assembly,
+      @Nullable String aeVersion) {
+    public Receipt(
+        String id,
+        String kind,
+        String state,
+        String planId,
+        String server,
+        String dimension,
+        OptionalLong stage,
+        boolean liveReviewPresent,
+        boolean hasRequest,
+        boolean hasIndex,
+        @Nullable String rollsBack,
+        @Nullable String tooLarge) {
+      this(
+          id,
+          kind,
+          state,
+          planId,
+          server,
+          dimension,
+          stage,
+          liveReviewPresent,
+          hasRequest,
+          hasIndex,
+          rollsBack,
+          tooLarge,
+          null,
+          null);
+    }
+
+    /// A world rollback can reverse a completed apply without rewriting its saved record.
+    Receipt reversed() {
+      return new Receipt(
+          id,
+          kind,
+          "rolled_back",
+          planId,
+          server,
+          dimension,
+          stage,
+          liveReviewPresent,
+          hasRequest,
+          hasIndex,
+          rollsBack,
+          tooLarge,
+          assembly,
+          aeVersion);
+    }
+
     /// A record that was read whole.
     public Receipt(
         String id,
@@ -94,16 +145,20 @@ public final class ReceiptStoreInspection {
 
   /// Evidence from a complete bounded inspection, not an assertion about the index or freshness.
   public static final class AcceptedReceipts {
-    private final Path site;
+    private final ArtifactScope scope;
     private final Map<String, IndexReceipt> receipts;
 
-    private AcceptedReceipts(Path site, Map<String, IndexReceipt> receipts) {
-      this.site = site;
+    private AcceptedReceipts(ArtifactScope scope, Map<String, IndexReceipt> receipts) {
+      this.scope = scope;
       this.receipts = Map.copyOf(receipts);
     }
 
     public Path site() {
-      return site;
+      return scope.root();
+    }
+
+    ArtifactScope scope() {
+      return scope;
     }
 
     public Map<String, IndexReceipt> receipts() {
@@ -226,7 +281,7 @@ public final class ReceiptStoreInspection {
   /// Background only. A plan can list an element without changing it, and a staged apply may have
   /// written only some of its cells. Join the verified request to the validated plan.
   public static AppliedLookup appliedReceipt(Path site, String element) {
-    var inspection = inspectStore(site, RecordLimits.DEFAULT);
+    var inspection = inspectStore(ArtifactScope.site(site), RecordLimits.DEFAULT);
     if (inspection.relationships() == null || inspection.result().pendingIndex())
       return new AppliedLookup(null, false);
     try {
@@ -240,20 +295,32 @@ public final class ReceiptStoreInspection {
     return inspect(site, RecordLimits.DEFAULT);
   }
 
-  static Result inspect(@Nullable Path site, RecordLimits limits) {
-    return inspectStore(site, limits).result();
+  public static Result inspect(WorldFormat world) {
+    return inspectStore(ArtifactScope.world(world), RecordLimits.DEFAULT).result();
   }
 
-  private static Inspection inspectStore(@Nullable Path site, RecordLimits limits) {
-    if (site == null) return failure(Status.REFUSED, "Invalid site");
-    Path root = site.toAbsolutePath().normalize();
-    Path dir = root.resolve("receipts");
+  static Result inspect(@Nullable Path site, RecordLimits limits) {
+    if (site == null) return failure(Status.REFUSED, "Invalid site").result();
+    return inspectStore(ArtifactScope.site(site), limits).result();
+  }
+
+  private static Inspection inspectStore(ArtifactScope scope, RecordLimits limits) {
+    Path dir = scope.receipts();
     try {
-      ReceiptStoreFiles.checkStorePath(root, dir);
-      boolean pending = ReceiptStoreFiles.pendingIndex(root);
-      if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) return absent(root, pending);
-      var entries = decodeEntries(ReceiptStoreFiles.receiptDirectories(dir), limits);
-      return recorded(root, pending, ReceiptStoreRelationships.validate(entries));
+      scope.checkCurrent();
+      ReceiptStoreFiles.checkStorePath(scope.root(), dir);
+      boolean pending = ReceiptStoreFiles.pendingIndex(scope);
+      if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS) && scope.importedReceipts() == 0)
+        return absent(scope, pending);
+      var directories =
+          Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)
+              ? List.<Path>of()
+              : ReceiptStoreFiles.receiptDirectories(dir);
+      if (directories.size() < scope.importedReceipts())
+        throw new Failure(Status.MALFORMED, "Missing imported receipts");
+      var entries = decodeEntries(directories, limits, scope.format());
+      scope.checkCurrent();
+      return recorded(scope, pending, ReceiptStoreRelationships.validate(entries));
     } catch (Failure e) {
       // A Failure is always raised with its reason.
       return failure(e.status, Objects.requireNonNull(e.getMessage()));
@@ -269,13 +336,14 @@ public final class ReceiptStoreInspection {
   }
 
   private static NavigableMap<String, ReceiptStoreEntry> decodeEntries(
-      List<Path> directories, RecordLimits limits) throws IOException, Failure {
+      List<Path> directories, RecordLimits limits, @Nullable WorldFormat format)
+      throws IOException, Failure {
     var entries = new TreeMap<String, ReceiptStoreEntry>();
     // Cells of rolled back Applies, for the rollback that comes after each of them.
     var held = new HeldCells(limits);
     int sequence = 0;
     // Check publication and identity in sequence so a later gap cannot hide an earlier fault.
-    try (var reads = new ReadAhead(directories, limits)) {
+    try (var reads = new ReadAhead(directories, limits, format)) {
       for (Path directory : directories) {
         String id = directory.getFileName().toString();
         if (!id.equals(String.format(Locale.ROOT, "r-%012d", ++sequence)))
@@ -338,13 +406,15 @@ public final class ReceiptStoreInspection {
         Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 1, 4);
 
     private final Iterator<Path> remaining;
+    private final @Nullable WorldFormat format;
     private final RecordLimits limits;
     private final Deque<Future<Decoded>> reading = new ArrayDeque<>();
     private final ExecutorService readers =
         Executors.newFixedThreadPool(
             THREADS, Thread.ofPlatform().name(READER, 0).daemon().factory());
 
-    ReadAhead(List<Path> directories, RecordLimits limits) {
+    ReadAhead(List<Path> directories, RecordLimits limits, @Nullable WorldFormat format) {
+      this.format = format;
       remaining = directories.iterator();
       this.limits = limits;
     }
@@ -379,7 +449,8 @@ public final class ReceiptStoreInspection {
               directory.getFileName().toString(),
               ReceiptStoreFiles.entryFiles(directory),
               limits,
-              kept);
+              kept,
+              format);
       return new Decoded(entry, kept.cells);
     }
 
@@ -391,11 +462,11 @@ public final class ReceiptStoreInspection {
   }
 
   private static Inspection recorded(
-      Path root, boolean pending, ReceiptStoreRelationships relationships) {
+      ArtifactScope scope, boolean pending, ReceiptStoreRelationships relationships) {
     var summaries = new ArrayList<Receipt>();
     var indexReceipts = new TreeMap<String, IndexReceipt>();
     for (var entry : relationships.entries()) {
-      var receipt = entry.receipt();
+      var receipt = relationships.effectiveReceipt(entry.receipt());
       summaries.add(receipt);
       indexReceipts.put(receipt.id(), entry.indexReceipt());
     }
@@ -405,18 +476,18 @@ public final class ReceiptStoreInspection {
             "Receipt links checked. This does not confirm the ownership index or what changed in the world.",
             summaries,
             pending,
-            new AcceptedReceipts(root, indexReceipts)),
+            new AcceptedReceipts(scope, indexReceipts)),
         relationships);
   }
 
-  private static Inspection absent(Path root, boolean pending) {
+  private static Inspection absent(ArtifactScope scope, boolean pending) {
     return new Inspection(
         new Result(
             Status.ABSENT,
             "Receipts folder absent",
             List.of(),
             pending,
-            new AcceptedReceipts(root, Map.of())),
+            new AcceptedReceipts(scope, Map.of())),
         null);
   }
 

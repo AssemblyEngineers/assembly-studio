@@ -91,6 +91,12 @@ final class ReceiptStoreRelationships {
         && rollback.dimension().equals(target.dimension());
   }
 
+  Receipt effectiveReceipt(Receipt receipt) {
+    if (receipt.assembly() != null && "done".equals(activeRollbacks.get(receipt.id())))
+      return receipt.reversed();
+    return receipt;
+  }
+
   List<ReceiptStoreEntry> entries() {
     return entries;
   }

@@ -24,15 +24,14 @@ final class ReceiptStoreFiles {
     for (Path part = site; part != null; part = part.getParent()) {
       if (Files.isSymbolicLink(part)) throw new Failure(Status.REFUSED, "Linked site path");
     }
-    if (Files.isSymbolicLink(store)) throw new Failure(Status.REFUSED, "Linked receipts folder");
+    for (Path part = store; part != null && !part.equals(site); part = part.getParent())
+      if (Files.isSymbolicLink(part)) throw new Failure(Status.REFUSED, "Linked receipts folder");
   }
 
-  static boolean pendingIndex(Path root) throws IOException {
-    Path ae = root.resolve(".ae");
-    Path index = ae.resolve("index");
-    Path pending = index.resolve("pending.json");
-    if (Files.isSymbolicLink(ae) || Files.isSymbolicLink(index) || Files.isSymbolicLink(pending))
-      throw new IOException();
+  static boolean pendingIndex(ArtifactScope scope) throws IOException {
+    Path pending = scope.pendingIndex();
+    for (Path part = pending; part != null && !part.equals(scope.root()); part = part.getParent())
+      if (Files.isSymbolicLink(part)) throw new IOException();
     return Files.exists(pending, NOFOLLOW);
   }
 

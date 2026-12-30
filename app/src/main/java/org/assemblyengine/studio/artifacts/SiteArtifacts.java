@@ -448,7 +448,6 @@ public final class SiteArtifacts {
         return new Receipt(id, "", "", "unavailable", "", modified);
       // The list says nothing of the cells, so only the receipt is read, an entry at a time.
       var map = RecordReader.header(file, RecordLimits.DEFAULT).members();
-      ReceiptSchema.validate(map);
       if (!id.equals(map.get("receipt_id")))
         return new Receipt(id, "", "", "unavailable", "", modified);
       return new Receipt(

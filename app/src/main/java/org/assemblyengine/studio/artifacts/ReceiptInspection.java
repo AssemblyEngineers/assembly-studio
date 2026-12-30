@@ -61,9 +61,39 @@ public final class ReceiptInspection {
       @Nullable Long written,
       @Nullable Long cells,
       @Nullable Long clears,
-      RollbackLeft left) {
+      RollbackLeft left,
+      @Nullable String assembly,
+      @Nullable String aeVersion) {
     public Receipt {
       Objects.requireNonNull(left);
+    }
+
+    public Receipt(
+        String receiptId,
+        String planId,
+        String kind,
+        String server,
+        String state,
+        @Nullable String requestFingerprint,
+        @Nullable String rollsBack,
+        @Nullable Long written,
+        @Nullable Long cells,
+        @Nullable Long clears,
+        RollbackLeft left) {
+      this(
+          receiptId,
+          planId,
+          kind,
+          server,
+          state,
+          requestFingerprint,
+          rollsBack,
+          written,
+          cells,
+          clears,
+          left,
+          null,
+          null);
     }
 
     public Receipt(
@@ -140,7 +170,15 @@ public final class ReceiptInspection {
   /// Where a change that failed with `expectation_failed` stopped. Empty unless the saved record
   /// and its request both say it. The server does not report what it found there.
   public static Optional<Blocked> blocked(Path site, String receiptId) {
-    var read = read(site, receiptId, true, RecordLimits.DEFAULT);
+    return blocked(ArtifactScope.site(site), receiptId);
+  }
+
+  public static Optional<Blocked> blocked(WorldFormat world, String receiptId) {
+    return blocked(ArtifactScope.world(world), receiptId);
+  }
+
+  private static Optional<Blocked> blocked(ArtifactScope scope, String receiptId) {
+    var read = read(scope, receiptId, true, RecordLimits.DEFAULT);
     var header = read.header();
     if (header == null
         || read.request() == null
@@ -158,15 +196,19 @@ public final class ReceiptInspection {
     var first = (List<?>) places.getFirst();
     var expected = new @Nullable String[1];
     try {
-      RecordReader.request(
-          site.resolve("receipts").resolve(receiptId).resolve("request.json"),
-          RecordLimits.DEFAULT,
-          cell -> {
-            if (first.equals(cell.get("at")))
-              expected[0] = state((Map<?, ?>) Objects.requireNonNull(cell.get("expect")));
-          },
-          header.originalTransaction(),
-          header.runningWater());
+      scope.checkReceiptPath();
+      var request =
+          RecordReader.request(
+              scope.receipts().resolve(receiptId).resolve("request.json"),
+              RecordLimits.DEFAULT,
+              cell -> {
+                if (first.equals(cell.get("at")))
+                  expected[0] = state((Map<?, ?>) Objects.requireNonNull(cell.get("expect")));
+              },
+              header.originalTransaction(),
+              header.runningWater());
+      if (!request.fingerprint().equals(read.request().fingerprint())) return Optional.empty();
+      scope.checkCurrent();
     } catch (IOException | IllegalArgumentException | SecurityException e) {
       return Optional.empty();
     }
@@ -194,12 +236,23 @@ public final class ReceiptInspection {
   }
 
   public static Discovery discover(Path site) {
-    Path dir = site.toAbsolutePath().normalize().resolve("receipts");
+    return discover(ArtifactScope.site(site));
+  }
+
+  public static Discovery discover(WorldFormat world) {
+    return discover(ArtifactScope.world(world));
+  }
+
+  private static Discovery discover(ArtifactScope scope) {
+    Path dir = scope.receipts();
     try {
+      if (scope.format() != null) scope.checkReceiptPath();
       if (Files.isSymbolicLink(dir))
         return discovery(DiscoveryStatus.REFUSED, "Symbolic link in receipts path");
       if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS))
-        return discovery(DiscoveryStatus.ABSENT, "Receipts directory is absent");
+        return scope.importedReceipts() > 0
+            ? discovery(DiscoveryStatus.REFUSED, "Missing imported receipts")
+            : discovery(DiscoveryStatus.ABSENT, "Receipts directory is absent");
       if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS))
         return discovery(DiscoveryStatus.UNREADABLE, "Receipts path is not a directory");
       var ids = new ArrayList<String>();
@@ -216,6 +269,9 @@ public final class ReceiptInspection {
         }
       }
       ids.sort(String::compareTo);
+      if (scope.importedReceipts() > ids.size())
+        return discovery(DiscoveryStatus.REFUSED, "Missing imported receipts");
+      scope.checkCurrent();
       return new Discovery(
           DiscoveryStatus.AVAILABLE, "Saved receipts found. Select one to read its result.", ids);
     } catch (IOException | SecurityException | java.nio.file.DirectoryIteratorException e) {
@@ -239,6 +295,10 @@ public final class ReceiptInspection {
     return inspect(site, receiptId, RecordLimits.DEFAULT);
   }
 
+  public static Result inspect(WorldFormat world, String receiptId) {
+    return read(ArtifactScope.world(world), receiptId, true, RecordLimits.DEFAULT).result();
+  }
+
   static Result inspect(Path site, String receiptId, RecordLimits limits) {
     return read(site, receiptId, true, limits).result();
   }
@@ -252,27 +312,44 @@ public final class ReceiptInspection {
   /// Reads the validated header for a picker. A command targeting the receipt still inspects its
   /// request. The header has no dependency on the sequence or contents of other receipts.
   public static @Nullable RecordedStatus recordedStatus(Path site, String receiptId) {
-    var header = read(site, receiptId, false, RecordLimits.DEFAULT).result().receipt();
+    return recordedStatus(ArtifactScope.site(site), receiptId);
+  }
+
+  public static @Nullable RecordedStatus recordedStatus(WorldFormat world, String receiptId) {
+    return recordedStatus(ArtifactScope.world(world), receiptId);
+  }
+
+  private static @Nullable RecordedStatus recordedStatus(ArtifactScope scope, String receiptId) {
+    var header = read(scope, receiptId, false, RecordLimits.DEFAULT).result().receipt();
     return header == null ? null : header.recordedStatus();
   }
 
   static Read read(Path site, String receiptId, boolean withRequest, RecordLimits limits) {
+    return read(ArtifactScope.site(site), receiptId, withRequest, limits);
+  }
+
+  static Read read(
+      ArtifactScope scope, String receiptId, boolean withRequest, RecordLimits limits) {
     if (receiptId == null || !receiptId.matches("r-[0-9]{12}"))
       return Read.refused(result(Status.REFUSED, "Invalid receipt ID"));
-    Path current = site.toAbsolutePath().normalize();
+    Path current = scope.root();
     try {
-      for (String part : List.of("receipts", receiptId, "receipt.json")) {
+      scope.checkCurrent();
+      Path file = scope.receipts().resolve(receiptId).resolve("receipt.json");
+      for (Path part : scope.root().relativize(file)) {
         current = current.resolve(part);
         if (Files.isSymbolicLink(current))
           return Read.refused(result(Status.REFUSED, "Symbolic link in receipt path"));
         if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS))
           return Read.refused(result(Status.ABSENT, "Receipt or receipt.json is absent"));
-        if (!part.equals("receipt.json") && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS))
+        if (!current.equals(file) && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS))
           return Read.refused(result(Status.UNREADABLE, "Receipt path is not a directory"));
       }
       if (!Files.isRegularFile(current, LinkOption.NOFOLLOW_LINKS))
         return Read.refused(result(Status.UNREADABLE, "Receipt is not a regular file"));
-      return parse(current, receiptId, withRequest, limits);
+      var result = parse(current, receiptId, withRequest, limits, scope.format());
+      scope.checkCurrent();
+      return result;
     } catch (IOException | IllegalArgumentException | SecurityException e) {
       return Read.refused(failure(e));
     } catch (java.nio.file.DirectoryIteratorException e) {
@@ -300,10 +377,14 @@ public final class ReceiptInspection {
     };
   }
 
-  private static Read parse(Path file, String receiptId, boolean withRequest, RecordLimits limits)
+  private static Read parse(
+      Path file,
+      String receiptId,
+      boolean withRequest,
+      RecordLimits limits,
+      @Nullable WorldFormat format)
       throws IOException {
-    var header = RecordReader.header(file, limits);
-    ReceiptSchema.validate(header.members());
+    var header = RecordReader.header(file, limits, format);
     if (!receiptId.equals(header.members().get("receipt_id")))
       return Read.refused(result(Status.MALFORMED, "Receipt ID does not match directory"));
     if (!withRequest) return new Read(readable(header, null), header, null);
@@ -418,7 +499,9 @@ public final class ReceiptInspection {
             transaction == null ? null : (Long) transaction.get("written"),
             transaction == null ? null : (Long) transaction.get("cells"),
             clears,
-            header.left());
+            header.left(),
+            header.assembly(),
+            (String) map.get("ae_version"));
     return new Result(
         Status.UNVERIFIED,
         "Receipt and request read. They do not prove the receipt store is complete or what changed in the world.",

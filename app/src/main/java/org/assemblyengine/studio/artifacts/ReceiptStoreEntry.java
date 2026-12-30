@@ -30,7 +30,13 @@ record ReceiptStoreEntry(
   /// @param cells where the cells go as they are read, for a check against another receipt
   static ReceiptStoreEntry decode(String id, EntryFiles files, RecordLimits limits, Kept cells)
       throws IOException, Failure {
-    var header = header(files, limits, id);
+    return decode(id, files, limits, cells, null);
+  }
+
+  static ReceiptStoreEntry decode(
+      String id, EntryFiles files, RecordLimits limits, Kept cells, @Nullable WorldFormat format)
+      throws IOException, Failure {
+    var header = header(files, limits, id, format);
     Map<?, ?> receipt = header.members();
     if (!id.equals(receipt.get("receipt_id"))) throw malformed("Receipt identity mismatch");
     var file = requestFile(id, receipt, files.request());
@@ -67,7 +73,7 @@ record ReceiptStoreEntry(
     cells.cells = kept;
     return new ReceiptStoreEntry(
         // A receipt with no request file has to state its dimension.
-        summary(id, receipt, Objects.requireNonNull(dimension), files.reviewPresent(), tooLarge),
+        summary(id, header, Objects.requireNonNull(dimension), files.reviewPresent(), tooLarge),
         request,
         indexAfter,
         header.left());
@@ -84,12 +90,11 @@ record ReceiptStoreEntry(
     return "rollback".equals(receipt.get("kind")) || "rolled_back".equals(receipt.get("state"));
   }
 
-  private static RecordReader.Header header(EntryFiles files, RecordLimits limits, String id)
+  private static RecordReader.Header header(
+      EntryFiles files, RecordLimits limits, String id, @Nullable WorldFormat format)
       throws IOException, Failure {
     try {
-      var header = RecordReader.header(files.receipt(), limits);
-      ReceiptSchema.validate(header.members());
-      return header;
+      return RecordReader.header(files.receipt(), limits, format);
     } catch (ArtifactJson.LimitException past) {
       throw new Failure(Status.REFUSED, id + ": " + past.getMessage());
     } catch (RecordReader.Malformed wrong) {
@@ -122,10 +127,11 @@ record ReceiptStoreEntry(
 
   private static Receipt summary(
       String id,
-      Map<?, ?> receipt,
+      RecordReader.Header header,
       String dimension,
       boolean hasReview,
       @Nullable String tooLarge) {
+    var receipt = header.members();
     return new Receipt(
         id,
         ReceiptSchema.required(receipt, "kind"),
@@ -138,7 +144,9 @@ record ReceiptStoreEntry(
         receipt.containsKey("request"),
         receipt.containsKey("index"),
         (String) receipt.get("rolls_back"),
-        tooLarge);
+        tooLarge,
+        header.assembly(),
+        (String) receipt.get("ae_version"));
   }
 
   IndexReceipt indexReceipt() {

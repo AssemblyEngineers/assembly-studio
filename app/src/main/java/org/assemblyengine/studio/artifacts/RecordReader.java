@@ -48,7 +48,8 @@ final class RecordReader {
       RollbackLeft left,
       int @Nullable [] rollbackOrder,
       BitSet runningWater,
-      String fingerprint) {
+      String fingerprint,
+      @Nullable String assembly) {
     /// The store also checks that this names an earlier completed Apply and reverses its cells.
     @Nullable String originalTransaction() {
       if (!"rollback".equals(members.get("kind"))) return null;
@@ -85,6 +86,11 @@ final class RecordReader {
   private RecordReader() {}
 
   static Header header(Path file, RecordLimits limits) throws IOException {
+    return header(file, limits, null);
+  }
+
+  static Header header(Path file, RecordLimits limits, @Nullable WorldFormat format)
+      throws IOException {
     var digest = sha256();
     try (var input = open(file, "receipt.json", limits.receiptBytes())) {
       var stream = stream(input, digest, "receipt.json", limits.receiptBytes(), limits);
@@ -92,12 +98,14 @@ final class RecordReader {
       var header = new HeaderRead(stream);
       stream.object(header::member);
       stream.end();
+      ReceiptSchema.validate(header.members, format);
       return new Header(
           header.members,
           header.left.isEmpty() ? RollbackLeft.NONE : new RollbackLeft(header.left),
           header.order,
           header.runningWater,
-          hex(digest));
+          hex(digest),
+          format == null ? null : format.assembly());
     }
   }
 

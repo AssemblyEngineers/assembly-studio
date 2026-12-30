@@ -1,0 +1,158 @@
+package org.assemblyengine.studio.artifacts;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import org.jspecify.annotations.Nullable;
+
+/// The record boundary for a world already identified by the Engine's inspection. An artifact
+/// reader must never infer a legacy scope from a directory or a local name.
+public final class WorldFormat {
+  private static final String NAME = "[a-z][a-z0-9_]*";
+  private static final String FORMAT = ".ae-world/format.json";
+  private final Path root;
+  private final String world;
+  private final String assembly;
+  private final String declaration;
+  private final @Nullable Legacy legacy;
+
+  record Legacy(
+      long receipts,
+      long acceptances,
+      @Nullable String manifest,
+      Map<String, Optional<String>> plans,
+      @Nullable String renamedDesign) {}
+
+  private WorldFormat(
+      Path root, String world, String assembly, String declaration, @Nullable Legacy legacy) {
+    this.root = root;
+    this.world = world;
+    this.assembly = assembly;
+    this.declaration = declaration;
+    this.legacy = legacy;
+  }
+
+  /// Checks the on-disk declaration against the inspected identity. The opener checks the headers.
+  public static WorldFormat read(Path root, String world, String assembly) throws IOException {
+    Path directory = root.toAbsolutePath().normalize();
+    Path file = directory.resolve(FORMAT);
+    String text = declaration(directory);
+    try {
+      if (!(ArtifactJson.parse(text) instanceof Map<?, ?> members)
+          || !members
+              .keySet()
+              .equals(
+                  members.containsKey("legacy")
+                      ? Set.of("features", "format", "world", "legacy")
+                      : Set.of("features", "format", "world")))
+        throw new IllegalArgumentException("Invalid world declaration");
+      if (!Long.valueOf(2).equals(members.get("format"))
+          || !List.of().equals(members.get("features")))
+        throw new IllegalArgumentException("This world needs a newer Studio");
+      if (!world.matches(NAME) || !assembly.matches(NAME) || !world.equals(members.get("world")))
+        throw new IllegalArgumentException("World identity mismatch");
+      Legacy legacy =
+          members.containsKey("legacy") ? legacy(members.get("legacy"), assembly) : null;
+      return new WorldFormat(directory, world, assembly, text, legacy);
+    } catch (IllegalArgumentException invalid) {
+      throw new IOException(file + ": " + invalid.getMessage(), invalid);
+    }
+  }
+
+  private static String declaration(Path root) throws IOException {
+    Path file = root.resolve(FORMAT);
+    for (Path part = file; part != null; part = part.getParent())
+      if (Files.isSymbolicLink(part)) throw new IOException("Linked world path: " + part);
+    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+      throw new IOException("Missing world declaration: " + file);
+    return ArtifactJson.read(file);
+  }
+
+  /// A read must not straddle conversion or take its scope from an earlier declaration.
+  void checkCurrent() throws IOException {
+    if (!declaration.equals(declaration(root)))
+      throw new IOException("World declaration changed: " + root.resolve(FORMAT));
+  }
+
+  private static Legacy legacy(@Nullable Object value, String assembly) {
+    if (!(value instanceof Map<?, ?> fields)
+        || !fields
+            .keySet()
+            .equals(
+                fields.containsKey("design_paths")
+                    ? Set.of(
+                        "acceptances",
+                        "archive",
+                        "assembly",
+                        "design_paths",
+                        "manifest",
+                        "plans",
+                        "receipts")
+                    : Set.of("acceptances", "archive", "assembly", "manifest", "plans", "receipts"))
+        || !assembly.equals(fields.get("assembly"))
+        || !(fields.get("plans") instanceof Map<?, ?> plans)
+        || fingerprint(fields.get("archive")) == null) throw invalidLegacy();
+    var fingerprints = new HashMap<String, Optional<String>>();
+    for (var entry : plans.entrySet()) {
+      if (!(entry.getKey() instanceof String id) || !id.matches("p-[0-9a-f]{16}"))
+        throw invalidLegacy();
+      fingerprints.put(id, Optional.ofNullable(fingerprint(entry.getValue())));
+    }
+    String renamed = null;
+    if (fields.containsKey("design_paths")) {
+      if (!(fields.get("design_paths") instanceof Map<?, ?> paths)
+          || paths.size() != 1
+          || !(paths.get("assembly.ae") instanceof String name)
+          || !name.matches("assembly_design(?:_(?:[2-9]|[1-9][0-9]+))?\\.ae"))
+        throw invalidLegacy();
+      renamed = name;
+    }
+    return new Legacy(
+        sequence(fields.get("receipts")),
+        sequence(fields.get("acceptances")),
+        fingerprint(fields.get("manifest")),
+        Map.copyOf(fingerprints),
+        renamed);
+  }
+
+  private static long sequence(@Nullable Object value) {
+    if (value instanceof Long number && number >= 0 && number <= 999_999_999_999L) return number;
+    throw invalidLegacy();
+  }
+
+  private static @Nullable String fingerprint(@Nullable Object value) {
+    if (value == null) return null;
+    if (value instanceof String hash && ArtifactSha256.isFingerprint(hash)) return hash;
+    throw invalidLegacy();
+  }
+
+  private static IllegalArgumentException invalidLegacy() {
+    return new IllegalArgumentException("Invalid legacy boundary");
+  }
+
+  public Path root() {
+    return root;
+  }
+
+  public String world() {
+    return world;
+  }
+
+  public String assembly() {
+    return assembly;
+  }
+
+  @Nullable Legacy legacy() {
+    return legacy;
+  }
+
+  boolean importedReceipt(String id) {
+    return legacy != null && Long.parseLong(id.substring(2)) <= legacy.receipts();
+  }
+}

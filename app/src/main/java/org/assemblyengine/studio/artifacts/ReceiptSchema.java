@@ -84,28 +84,41 @@ final class ReceiptSchema {
   /// Checks the members of a receipt, whose long arrays are either whole or the [Listed] count of
   /// entries a [RecordReader] checked.
   static void validate(Map<?, ?> receipt) {
-    object(
-        receipt,
-        Set.of("kind", "plan_id", "receipt_id", "server", "state"),
-        Set.of(
-            "dimension",
-            "receipt_id",
-            "kind",
-            "plan_id",
-            "rolls_back",
-            "request",
-            "server",
-            "state",
-            "result",
-            "confirm_chunks",
-            "release_chunks",
-            "stage",
-            "supports",
-            "left",
-            "rollback_order",
-            "running_water",
-            "index"));
+    validate(receipt, null);
+  }
+
+  /// Only the declared sequence boundary can authorize a local receipt inside a world.
+  static void validate(Map<?, ?> receipt, @Nullable WorldFormat format) {
+    var allowed =
+        new HashSet<>(
+            Set.of(
+                "dimension",
+                "receipt_id",
+                "kind",
+                "plan_id",
+                "rolls_back",
+                "request",
+                "server",
+                "state",
+                "result",
+                "confirm_chunks",
+                "release_chunks",
+                "stage",
+                "supports",
+                "left",
+                "rollback_order",
+                "running_water",
+                "index"));
+    require(receipt.containsKey("receipt_id"));
     validateIdentity(receipt);
+    if (format != null && !format.importedReceipt(required(receipt, "receipt_id"))) {
+      require(Long.valueOf(2).equals(receipt.get("format")));
+      require(format.world().equals(receipt.get("world")));
+      require(format.assembly().equals(receipt.get("assembly")));
+      if (receipt.containsKey("ae_version")) require(!string(receipt.get("ae_version")).isBlank());
+      allowed.addAll(Set.of("format", "world", "assembly", "ae_version"));
+    }
+    object(receipt, Set.of("kind", "plan_id", "receipt_id", "server", "state"), allowed);
     validateCoordinates(receipt);
     validateResultAndIndex(receipt);
     validateKind(receipt);
