@@ -62,9 +62,14 @@ final class ServerEditPanel extends DialogScaffold {
   enum Mode {
     ADD_SERVER("Add server"),
     EDIT_SERVER("Edit server"),
-    ADD_SITE("Add site to server");
+    ADD_SITE("Add site to server"),
+    ADD_WORLD("Add world to server");
 
     private final String title;
+
+    boolean addsFolder() {
+      return this == ADD_SITE || this == ADD_WORLD;
+    }
 
     Mode(String title) {
       this.title = title;
@@ -179,7 +184,7 @@ final class ServerEditPanel extends DialogScaffold {
     // The wizard has asked for the site's folder already. Asking for it again here, before the
     // change, was a second question with the same answer, so the change is shown at once. A form
     // with a problem still opens on the form, where it can be put right.
-    if (mode == Mode.ADD_SITE && newSite != null) {
+    if (mode.addsFolder() && newSite != null) {
       review();
       formSkipped = plan != null;
       back.setVisible(!formSkipped);
@@ -231,16 +236,18 @@ final class ServerEditPanel extends DialogScaffold {
     sites.getAccessibleContext().setAccessibleName("Sites");
 
     var form = FormLayout.form();
-    if (mode == Mode.ADD_SITE) {
+    if (mode.addsFolder()) {
       if (newSite != null) site.setText(newSite);
       var choose = Buttons.secondary("Choose folder…");
       choose.addActionListener(e -> chooseFolder(path -> site.setText(path.toString())));
       form.full(Prose.of("Server: " + selected().name(), "text-primary"));
-      site.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "e.g. /sites/harbor");
+      site.putClientProperty(
+          FlatClientProperties.PLACEHOLDER_TEXT,
+          mode == Mode.ADD_WORLD ? "e.g. /worlds/harbor" : "e.g. /sites/harbor");
       field(
           form,
           Field.SITES,
-          "Site folder (absolute path)",
+          mode == Mode.ADD_WORLD ? "World folder (absolute path)" : "Site folder (absolute path)",
           FormLayout.inline(site, choose),
           site,
           null);
@@ -354,6 +361,7 @@ final class ServerEditPanel extends DialogScaffold {
       case ADD_SERVER -> "Enter the new server’s details.";
       case EDIT_SERVER -> "Update the saved details for " + selected().name() + ".";
       case ADD_SITE -> "Choose a site to list under " + selected().name() + ".";
+      case ADD_WORLD -> "Choose a world to list under " + selected().name() + ".";
     };
   }
 
@@ -420,7 +428,12 @@ final class ServerEditPanel extends DialogScaffold {
 
   private void chooseFolder(Consumer<Path> accept) {
     // Keep the link path so the confirmation can show how the site will be listed.
-    FilePickers.folder(this, "Choose site folder", "Use site folder", null).ifPresent(accept);
+    FilePickers.folder(
+            this,
+            mode == Mode.ADD_WORLD ? "Choose world folder" : "Choose site folder",
+            mode == Mode.ADD_WORLD ? "Use world folder" : "Use site folder",
+            null)
+        .ifPresent(accept);
   }
 
   /// Builds the plan from the form and, when it is valid, shows the change for confirmation.
@@ -492,10 +505,13 @@ final class ServerEditPanel extends DialogScaffold {
   }
 
   private ServersFile.@Nullable Plan planFromForm(List<Problem> found) {
-    if (mode == Mode.ADD_SITE) {
+    if (mode.addsFolder()) {
       var path = site.getText().strip();
       if (path.isEmpty()) {
-        found.add(new Problem(Field.SITES, "Enter the site’s folder."));
+        found.add(
+            new Problem(
+                Field.SITES,
+                mode == Mode.ADD_WORLD ? "Enter the world’s folder." : "Enter the site’s folder."));
         return null;
       }
       return file.addSite(selected().name(), path);

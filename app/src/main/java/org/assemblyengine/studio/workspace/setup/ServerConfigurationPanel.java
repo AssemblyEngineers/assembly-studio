@@ -126,6 +126,7 @@ public final class ServerConfigurationPanel extends DialogScaffold {
   private final JButton addServer = Buttons.secondary("Add server…");
   private final JButton editServer = Buttons.secondary("Edit server…");
   private final JButton addSite = Buttons.secondary("Add site…");
+  private boolean world;
   private @Nullable Path openSite;
   private @Nullable SiteServer siteServer;
   private @Nullable Adopting adopting;
@@ -146,9 +147,13 @@ public final class ServerConfigurationPanel extends DialogScaffold {
   /// @param site the folder of the open site
   /// @param siteServer the open site, which is told the server chosen or put right for it
   static JDialog show(
-      Component parent, @Nullable StudioPreferences preferences, Path site, SiteServer siteServer) {
+      Component parent,
+      @Nullable StudioPreferences preferences,
+      Path site,
+      boolean world,
+      SiteServer siteServer) {
     var panel = new ServerConfigurationPanel(preferences);
-    panel.onUsed(site, siteServer);
+    panel.onUsed(site, siteServer, world);
     return panel.show(parent, "Servers");
   }
 
@@ -157,8 +162,18 @@ public final class ServerConfigurationPanel extends DialogScaffold {
   }
 
   void onUsed(Path site, SiteServer siteServer) {
+    onUsed(site, siteServer, false);
+  }
+
+  void onUsed(Path site, SiteServer siteServer, boolean world) {
+    this.world = world;
+    addSite.setText(world ? "Add world…" : "Add site…");
     this.openSite = site;
     this.siteServer = siteServer;
+  }
+
+  private ServerEditPanel.Mode addMode() {
+    return world ? ServerEditPanel.Mode.ADD_WORLD : ServerEditPanel.Mode.ADD_SITE;
   }
 
   /// Whether the open site may be offered a server: only one whose entry lists it. The Engine
@@ -305,7 +320,7 @@ public final class ServerConfigurationPanel extends DialogScaffold {
     remember.addActionListener(e -> remember());
     addServer.addActionListener(e -> edit(ServerEditPanel.Mode.ADD_SERVER));
     editServer.addActionListener(e -> edit(ServerEditPanel.Mode.EDIT_SERVER));
-    addSite.addActionListener(e -> edit(ServerEditPanel.Mode.ADD_SITE));
+    addSite.addActionListener(e -> edit(addMode()));
   }
 
   private boolean isCurrent(long request) {
@@ -383,8 +398,7 @@ public final class ServerConfigurationPanel extends DialogScaffold {
     // A file that can't be read, or that lists no server for the site, is a file that was named.
     switch (request.trouble()) {
       case UNREADABLE -> inspect(Objects.requireNonNull(configuration));
-      case NOT_LISTED ->
-          recover(Objects.requireNonNull(configuration), site, ServerEditPanel.Mode.ADD_SITE);
+      case NOT_LISTED -> recover(Objects.requireNonNull(configuration), site, addMode());
       case NO_FILE, FILE_GONE, SERVER_GONE, IN_SITE -> {
         if (configuration == null) addServer(null, site, folder);
         else placeThenAddServer(configuration, site, folder);
@@ -573,7 +587,9 @@ public final class ServerConfigurationPanel extends DialogScaffold {
           adopted,
           outcome ->
               outcome == SiteServerChoice.Outcome.USED
-                  ? "This site now uses " + adopted.name() + ". Open the command again to continue."
+                  ? (world ? "This world now uses " : "This site now uses ")
+                      + adopted.name()
+                      + ". Open the command again to continue."
                   : null);
     }
     if (!model.isEmpty() && dialog() != null && dialog().isFocused())
@@ -585,7 +601,10 @@ public final class ServerConfigurationPanel extends DialogScaffold {
       edit(ServerEditPanel.Mode.ADD_SERVER);
       return;
     }
-    status.setText("Select a server, then choose Add site.");
+    status.setText(
+        world
+            ? "Select a server, then choose Add world."
+            : "Select a server, then choose Add site.");
     if (model.size() == 1) servers.setSelectedIndex(0);
     servers.requestFocusInWindow();
   }
@@ -598,7 +617,9 @@ public final class ServerConfigurationPanel extends DialogScaffold {
       return "Selection restored from the reloaded configuration. Server readiness is not checked.";
     return store == null
         ? "Loaded for inspection only. Preferences are unavailable."
-        : "Select a server to use with this site.";
+        : world
+            ? "Select a server to use with this world."
+            : "Select a server to use with this site.";
   }
 
   private void updateSelection() {
@@ -717,10 +738,7 @@ public final class ServerConfigurationPanel extends DialogScaffold {
       // Adding a site starts from a selected server that the file still has.
       adopting =
           Adopting.afterEdit(
-              file,
-              mode == ServerEditPanel.Mode.ADD_SITE
-                  ? Objects.requireNonNull(current).name()
-                  : null);
+              file, mode.addsFolder() ? Objects.requireNonNull(current).name() : null);
     }
     load();
   }
@@ -822,37 +840,49 @@ public final class ServerConfigurationPanel extends DialogScaffold {
     } else if (!selectedPath.equals(loadedPath) || !offered(server)) {
       status.setText(
           isDefault
-              + " This site’s server is unchanged, because "
+              + (world
+                  ? " This world’s server is unchanged, because "
+                  : " This site’s server is unchanged, because ")
               + name
-              + " does not list it. Choose Add site to use it here.");
+              + (world
+                  ? " does not list it. Choose Add world to use it here."
+                  : " does not list it. Choose Add site to use it here."));
     } else {
       // Saving the default precedes the site's own check of the file.
-      status.setText(isDefault + " Checking it for this site…");
+      status.setText(
+          isDefault + (world ? " Checking it for this world…" : " Checking it for this site…"));
       offer(server, outcome -> siteUseStatus(outcome, selectedPath, name, isDefault));
     }
   }
 
-  private static @Nullable String siteUseStatus(
+  private @Nullable String siteUseStatus(
       SiteServerChoice.Outcome outcome, Path selectedPath, String name, String isDefault) {
     return switch (outcome) {
       case USED ->
-          "This site now uses "
+          (world ? "This world now uses " : "This site now uses ")
               + name
               + ". It is also the default for sites that remember no server."
               + " Server readiness is not checked.";
       case IN_SITE ->
           isDefault
-              + " This site’s server is unchanged, because "
+              + (world
+                  ? " This world’s server is unchanged, because "
+                  : " This site’s server is unchanged, because ")
               + selectedPath
-              + " is in this site’s folder. A servers file holds keys and must"
-              + " not be in a site folder.";
+              + (world
+                  ? " is in this world’s folder. A servers file holds keys and must not be in a world folder."
+                  : " is in this site’s folder. A servers file holds keys and must not be in a site folder.");
       case NOT_KEPT ->
           isDefault
-              + " This site’s server is unchanged, because Studio’s"
+              + (world
+                  ? " This world’s server is unchanged, because Studio’s"
+                  : " This site’s server is unchanged, because Studio’s")
               + " preferences are unavailable.";
       case NOT_CHECKED ->
           isDefault
-              + " This site’s server is unchanged, because Studio couldn’t"
+              + (world
+                  ? " This world’s server is unchanged, because Studio couldn’t"
+                  : " This site’s server is unchanged, because Studio couldn’t")
               + " check where "
               + selectedPath
               + " is. Choose Use this server to try again.";

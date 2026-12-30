@@ -315,7 +315,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
 
   protected final void serverPickers(CommandDefaults defaults) {
     // A form that asks for a server has called serverFields before it shows choices for one.
-    Objects.requireNonNull(serverInputs).show(defaults.serverChoices());
+    Objects.requireNonNull(serverInputs)
+        .show(defaults.serverChoices(), defaults.scope().world() != null);
   }
 
   private void loadDefaults() {

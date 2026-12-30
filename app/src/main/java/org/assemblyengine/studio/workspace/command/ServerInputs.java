@@ -41,10 +41,10 @@ public final class ServerInputs {
   /// @param configuration the file to act on, or null for the one Studio makes by default
   /// @param trouble what is wrong, which decides what the window does
   public record Recovery(@Nullable Path configuration, ServerChoices.Trouble trouble) {
-    String label() {
+    String label(boolean world) {
       return switch (trouble) {
         case NO_FILE, FILE_GONE, SERVER_GONE, IN_SITE -> "Add server…";
-        case NOT_LISTED -> "Add this site to a server…";
+        case NOT_LISTED -> world ? "Add this world to a server…" : "Add this site to a server…";
         case UNREADABLE -> "Open Servers…";
       };
     }
@@ -54,6 +54,7 @@ public final class ServerInputs {
   public static final int ROWS = 4;
 
   private final Path site;
+  private boolean world;
   private final JTextField path;
   private final JTextField server;
   private final FormLayout.Inline pathRow;
@@ -193,6 +194,11 @@ public final class ServerInputs {
     return loading || request != null;
   }
 
+  public void show(ServerChoices choices, boolean world) {
+    this.world = world;
+    show(choices);
+  }
+
   public void show(ServerChoices choices) {
     generation++;
     loading = false;
@@ -233,8 +239,11 @@ public final class ServerInputs {
 
   private void showRecovery(Recovery recoveryRequest, String explanation) {
     server.setText("");
-    message.setText(explanation);
-    recover.setText(recoveryRequest.label());
+    message.setText(
+        world && recoveryRequest.trouble() == ServerChoices.Trouble.NOT_LISTED
+            ? "No server in " + recoveryRequest.configuration() + " lists this world."
+            : explanation);
+    recover.setText(recoveryRequest.label(world));
     recover.setEnabled(recovery != null);
     // Choosing a file comes first, since a person who has one should not be asked to describe a
     // server again. A file that only lacks this site is the exception: adding the site fixes it.

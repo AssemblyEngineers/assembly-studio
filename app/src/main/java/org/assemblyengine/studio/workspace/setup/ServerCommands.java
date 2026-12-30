@@ -66,7 +66,10 @@ public final class ServerCommands {
         () -> sample ? "Server settings require a local site." : null);
     bindEditor(commands, "servers.add-server", ServerEditPanel.Mode.ADD_SERVER);
     bindEditor(commands, "servers.edit-server", ServerEditPanel.Mode.EDIT_SERVER);
-    bindEditor(commands, "servers.add-site", ServerEditPanel.Mode.ADD_SITE);
+    bindEditor(
+        commands,
+        "servers.add-site",
+        site.world().isPresent() ? ServerEditPanel.Mode.ADD_WORLD : ServerEditPanel.Mode.ADD_SITE);
   }
 
   private void bindEditor(CommandBindings commands, String id, ServerEditPanel.Mode mode) {
@@ -81,7 +84,9 @@ public final class ServerCommands {
 
   private @Nullable JDialog open() {
     return window.show(
-        () -> ServerConfigurationPanel.show(parent, preferences, site.root(), this::use),
+        () ->
+            ServerConfigurationPanel.show(
+                parent, preferences, site.root(), site.world().isPresent(), this::use),
         dialog -> {});
   }
 

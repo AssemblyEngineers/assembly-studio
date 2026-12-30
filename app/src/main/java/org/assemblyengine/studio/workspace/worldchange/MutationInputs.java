@@ -190,7 +190,7 @@ final class MutationInputs {
     this.defaults = choices;
     choosing = true;
     try {
-      if (servers) serverInputs.show(choices.serverChoices());
+      if (servers) serverInputs.show(choices.serverChoices(), choices.scope().world() != null);
       if (artifacts) updateArtifactChoices();
     } finally {
       choosing = false;

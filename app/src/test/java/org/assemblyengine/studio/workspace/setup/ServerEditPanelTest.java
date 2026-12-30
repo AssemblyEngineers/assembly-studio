@@ -146,6 +146,18 @@ class ServerEditPanelTest {
     });
   }
 
+  @Test
+  void addingAWorldNamesItsFolderAndWritesTheExistingSitesField() throws Exception {
+    var panel = panel(ServerEditPanel.Mode.ADD_WORLD, "sandbox-1", new AtomicBoolean());
+    onEdt(() -> {
+      assertTrue(treeText(panel).contains("World folder (absolute path)"));
+      assertTrue(treeText(panel).contains("Choose a world to list under sandbox-1."));
+      field(panel, "serverEditSite").setText("/worlds/depot");
+      ((JButton) find(panel, "serverEditReview")).doClick();
+      assertTrue(treeText(panel).contains("/worlds/depot"));
+    });
+  }
+
   private static void fill(
       ServerEditPanel panel, String name, String port, String key, String sites) throws Exception {
     onEdt(() -> {
