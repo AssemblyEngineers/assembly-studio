@@ -3,7 +3,7 @@ package org.assemblyengine.studio.workspace.inspector;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
-import org.assemblyengine.studio.forms.MemberPresentation;
+import org.assemblyengine.studio.forms.MemberPresentation.Provider;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.serve.WorkspaceClient.ElementRef;
 import org.assemblyengine.studio.serve.WorkspaceClient.ElementTarget;
@@ -67,12 +67,14 @@ final class ElementFormState {
 
   private record ReadBeforeWrite(Read read, Binding input) {}
 
+  // javac drops a qualified annotation from a compact constructor's parameter, and an incremental
+  // compile then reads override as non-null. So Provider is imported and written plain.
   record Binding(
       MemberSelection selected,
       EditSource source,
       @Nullable String readOnly,
       List<String> elements,
-      MemberPresentation.@Nullable Provider override) {
+      @Nullable Provider override) {
     Binding {
       elements = List.copyOf(elements);
     }
