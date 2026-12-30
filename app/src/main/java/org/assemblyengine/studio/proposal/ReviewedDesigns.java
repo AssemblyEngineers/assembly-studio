@@ -27,12 +27,8 @@ record ReviewedDesigns(StoreDisk disk, Map<Path, String> files, @Nullable WorldF
             if (dir.equals(disk.site)) return FileVisitResult.CONTINUE;
             var path = disk.site.relativize(dir);
             var name = dir.getFileName().toString();
-            if (world != null && path.startsWith(".ae-world")) {
-              if (path.getNameCount() == 1
-                  || path.startsWith(".ae-world/jobs")
-                  || path.startsWith(".ae-world/bindings")) return FileVisitResult.CONTINUE;
-              return FileVisitResult.SKIP_SUBTREE;
-            }
+            if (world != null && path.startsWith(".ae-world"))
+              return worldDirectory(path) ? FileVisitResult.CONTINUE : FileVisitResult.SKIP_SUBTREE;
             if (path.equals(Path.of(".ae"))) return FileVisitResult.CONTINUE;
             if (path.startsWith(".ae")) {
               var folder = path.getName(1).toString();
@@ -51,9 +47,23 @@ record ReviewedDesigns(StoreDisk disk, Map<Path, String> files, @Nullable WorldF
             return FileVisitResult.CONTINUE;
           }
 
+          private boolean worldDirectory(Path path) {
+            return path.getNameCount() == 1
+                || java.util.Set.of(
+                        "jobs",
+                        "bindings",
+                        "components",
+                        "libraries",
+                        "registry",
+                        "snapshots",
+                        "manifests")
+                    .contains(path.getName(1).toString());
+          }
+
           private boolean worldInput(Path path, WorldFormat world) {
-            return path.startsWith(".ae-world/jobs")
-                || path.startsWith(".ae-world/bindings")
+            return path.equals(Path.of("world.ae"))
+                || path.equals(Path.of("world.lock"))
+                || path.startsWith(".ae-world") && path.getNameCount() > 2 && worldDirectory(path)
                 || path.startsWith(Path.of(world.assembly(), "data"))
                 || path.startsWith(world.assembly()) && SolverOffer.designPath(path);
           }

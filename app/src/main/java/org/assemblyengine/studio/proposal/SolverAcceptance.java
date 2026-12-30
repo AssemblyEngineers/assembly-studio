@@ -4,14 +4,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assemblyengine.studio.proposal.SolverOffer.require;
 
 import java.io.IOException;
-import java.nio.channels.FileChannel;
-import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryIteratorException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,8 +21,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.cli.CheckSolve;
 import org.assemblyengine.studio.cli.Invocation;
@@ -40,15 +35,15 @@ import org.jspecify.annotations.Nullable;
 /// Store-aware jobs are never previewed by writing into the site. The journal becomes visible with
 /// a single rename; its backups outlive the job and are never consumed by rollback.
 public final class SolverAcceptance {
-  static final Path PENDING = Path.of(".ae/solver-store-accept.pending");
-  static final Path LOCK = Path.of(".ae/solver-store-accept.lock");
+  static final Path PENDING = SiteWriteLock.PENDING;
+  static final Path LOCK = SiteWriteLock.LOCK;
   private static final int MAX_FILE = 67_108_864, MAX_TOTAL = 268_435_456;
   private static final int MAX_MANIFEST = 16_777_216;
   private final StoreDisk disk;
   private final Path siteAlias;
   private final @Nullable WorldFormat world;
   private final Path pending;
-  private final Path lockFile;
+  private final SiteWriteLock lock;
 
   public SolverAcceptance(Path site) throws IOException {
     this(site, null);
@@ -61,10 +56,10 @@ public final class SolverAcceptance {
   private SolverAcceptance(Path site, @Nullable WorldFormat world) throws IOException {
     this.world = world;
     pending = world == null ? PENDING : Path.of(".ae-world").resolve(PENDING.getFileName());
-    lockFile = world == null ? LOCK : Path.of(".ae-world").resolve(LOCK.getFileName());
     siteAlias = site.toAbsolutePath().normalize();
     try {
       disk = new StoreDisk(siteAlias);
+      lock = new SiteWriteLock(disk.site, world);
     } catch (IOException failure) {
       throw new Refusal(
           Check.INVALID_SOURCE, new SitePath.ReadFailure(StoreDisk.ROOT, true, failure));
@@ -121,60 +116,12 @@ public final class SolverAcceptance {
     T run() throws IOException;
   }
 
-  // On POSIX, closing a second descriptor for the same inode can release process-owned locks.
-  private static final Set<Path> activeSites = ConcurrentHashMap.newKeySet();
-
   private <T extends @Nullable Object> T locked(Locked<T> call) throws IOException {
-    checkLayout();
-    require(activeSites.add(disk.site), "Another window is accepting a result for this site.");
     try {
-      return withFileLock(call);
-    } finally {
-      activeSites.remove(disk.site);
-    }
-  }
-
-  // Conversion can replace the site's layout while a caller waits for the lock. An old
-  // journal only has meaning in its old layout, even if its manifest is readable.
-  private void checkLayout() throws IOException {
-    if (!Files.notExists(disk.site.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS)) {
-      require(
-          Files.notExists(disk.site.resolve(PENDING), LinkOption.NOFOLLOW_LINKS),
-          "This world still has " + PENDING + " from the earlier site. Keep the pending files.");
-      require(world != null, "Studio needs the open assembly.");
-    }
-    if (world != null) world.checkCurrent();
-    else WorldFormat.checkConversion(disk.site);
-  }
-
-  private <T> T withFileLock(Locked<T> call) throws IOException {
-    try (var ch = lockChannel();
-        var lock = ch.tryLock()) {
-      require(
-          lock != null,
-          "Another program is accepting a result for this site. Try again when it finishes.");
-      checkLayout();
-      return call.run();
-    } catch (OverlappingFileLockException busy) {
-      throw new IOException("Another window is accepting a result for this site.", busy);
-    }
-  }
-
-  private FileChannel lockChannel() throws IOException {
-    try {
-      var attrs = SitePath.checkReadable(disk.site, lockFile);
-      require(
-          attrs == null || attrs.isRegularFile(),
-          "The solver acceptance lock is not a regular file.");
-      return disk.channel(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+      return lock.locked(call::run);
     } catch (SitePath.ReadFailure failure) {
       if (failure.siteRoot()) throw new Refusal(Check.INVALID_SOURCE, failure);
       throw new IOException(failure.getMessage() + " " + failure.permissions() + ".", failure);
-    } catch (SolverOffer.Invalid | NewerWorld.Refused said) {
-      throw said;
-    } catch (IOException failure) {
-      throw new IOException(
-          "Studio can’t open " + lockFile + ". Check the file’s permissions.", failure);
     }
   }
 
@@ -197,7 +144,7 @@ public final class SolverAcceptance {
   }
 
   void recover(Rollback rollback) throws IOException {
-    checkLayout();
+    lock.checkLayout();
     if (disk.stat(pending) != null) withRecoveredLock(rollback, () -> {});
   }
 

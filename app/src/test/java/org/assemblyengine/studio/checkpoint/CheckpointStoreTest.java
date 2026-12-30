@@ -13,11 +13,13 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -32,6 +34,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.ConvertedWorld;
 import org.assemblyengine.studio.TreeSnapshot;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.contracts.DiskOrder;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -83,6 +86,8 @@ class CheckpointStoreTest {
     write(site.resolve("data/loose.txt"), "named by nothing\n");
     write(site.resolve(".hidden/skipped.ae"), "skipped\n");
     write(site.resolve(".ae/snapshots/one.json"), "{}\n");
+    // The first restore can create the shared lock. Start tree comparisons with it present.
+    write(site.resolve(SiteWriteLock.LOCK), "");
     write(site.resolve("ae.lock"), "{}\n");
     write(site.resolve("data/not_design.ae"), "under data, so a data file\n");
     write(site.resolve(CELLS_PATH), CELLS);
@@ -111,6 +116,38 @@ class CheckpointStoreTest {
             root.relativize(file).toString(), Files.readString(file, StandardCharsets.ISO_8859_1));
     }
     return all;
+  }
+
+  @Test
+  void anOpenLegacyStoreCannotRestoreAcrossConversion() throws IOException {
+    var store = open();
+    store.create(Optional.empty());
+    Files.delete(site.resolve("site.ae"));
+    write(site.resolve("world.ae"), "world");
+    write(site.resolve("bay/assembly.ae"), "assembly");
+    write(site.resolve(".ae-world/format.json"), "{}");
+    var before = tree(site);
+    assertThrows(IOException.class, store::restore);
+    assertThrows(IOException.class, store::pendingRestore);
+    assertThrows(IOException.class, this::open);
+    assertEquals(before, tree(site));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void aLegacyRestoreWaitsForTheConversionLockBeforePublishingItsJournal() throws IOException {
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "other");
+    try (var channel =
+            FileChannel.open(site.resolve(SiteWriteLock.LOCK), StandardOpenOption.WRITE);
+        var lock = channel.lock()) {
+      assertTrue(lock.isValid());
+      assertThrows(IOException.class, store::restore);
+      assertEquals("other", read("floor.ae"));
+      assertFalse(Files.exists(store.directory().resolve("restore.json")));
+    }
+    assertEquals(List.of("floor.ae"), store.restore().written());
   }
 
   @Test

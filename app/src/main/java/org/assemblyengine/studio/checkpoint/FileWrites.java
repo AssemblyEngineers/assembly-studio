@@ -71,6 +71,12 @@ public interface FileWrites {
     for (var folder : folders) DurableFiles.forceFolder(folder);
   }
 
+  /// A world restore publishes durable progress per file, including deletions. If a folder cannot
+  /// be forced the journal must remain at the last confirmed step.
+  default void forceStep(Path folder) throws IOException {
+    DurableFiles.forceFolderRequired(folder);
+  }
+
   /// Gives the file or folder at `from` the name `to`, which differs only in a way the disk
   /// ignores, such as case.
   ///

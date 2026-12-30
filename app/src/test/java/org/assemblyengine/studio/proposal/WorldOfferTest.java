@@ -319,6 +319,134 @@ class WorldOfferTest implements SolverAcceptance.Host {
   }
 
   @Test
+  void aFailedDirectorySyncCannotConfirmTheTableMutation() throws IOException {
+    publisher(false);
+    acceptance.accept(request(), this);
+    var writes =
+        new FileWrites() {
+          @Override
+          public void put(SitePath.Observation source, Path path) throws IOException {
+            FileWrites.ATOMIC.put(source, path);
+          }
+
+          @Override
+          public void delete(Path path) throws IOException {
+            FileWrites.ATOMIC.delete(path);
+          }
+
+          @Override
+          public void forceStep(Path folder) throws IOException {
+            if (folder.equals(target.getParent())) throw new IOException("sync failed");
+          }
+        };
+    var store = CheckpointStore.open(root, world, writes);
+    assertThrows(
+        IOException.class,
+        () -> store.restorePreviousSolve(List.of(TABLE, "bay/data/solved/front.shape")));
+    assertFalse(Files.exists(target));
+    assertEquals("{}", Files.readString(solution));
+    var record = Json.object(Json.read(store.directory().resolve("restore.json")));
+    assertEquals(Map.of(), record.get("confirmed"));
+    proposal = Proposal.open(root, world);
+    assertFalse(Files.exists(solution));
+    assertFalse(proposal.canUndoSolve());
+  }
+
+  @Test
+  void worldRestoreRefusesAChangedConfirmedTableAfterAnInterruption() throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    interruptBeforeSecondMutation();
+    Files.writeString(target, "outside");
+    assertThrows(IOException.class, () -> Proposal.open(root, world));
+    assertEquals("outside", Files.readString(target));
+    assertEquals("{}", Files.readString(solution));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aCrashBeforeTheSecondMutationCanFinishTheRemainingPutOrDelete(boolean present)
+      throws IOException {
+    publisher(present);
+    acceptance.accept(request(), this);
+    interruptBeforeSecondMutation();
+    assertEquals("{}", Files.readString(solution));
+    proposal = Proposal.open(root, world);
+    assertFalse(proposal.canUndoSolve());
+    if (present) {
+      assertEquals("before", Files.readString(target));
+      assertEquals("before", Files.readString(solution));
+    } else {
+      assertFalse(Files.exists(target));
+      assertFalse(Files.exists(solution));
+    }
+  }
+
+  private void interruptBeforeSecondMutation() throws IOException {
+    var forced = new ArrayList<Path>();
+    var writes =
+        new FileWrites() {
+          @Override
+          public void put(SitePath.Observation source, Path path) throws IOException {
+            if (path.equals(solution)) throw new AssertionError("before put");
+            FileWrites.ATOMIC.put(source, path);
+          }
+
+          @Override
+          public void delete(Path path) throws IOException {
+            if (path.equals(solution)) throw new AssertionError("before delete");
+            FileWrites.ATOMIC.delete(path);
+          }
+
+          @Override
+          public void forceStep(Path folder) throws IOException {
+            FileWrites.super.forceStep(folder);
+            forced.add(folder);
+          }
+        };
+    var store = CheckpointStore.open(root, world, writes);
+    assertThrows(
+        AssertionError.class,
+        () -> store.restorePreviousSolve(List.of(TABLE, "bay/data/solved/front.shape")));
+    assertTrue(forced.contains(target.getParent()));
+    var record = Json.object(Json.read(store.directory().resolve("restore.json")));
+    assertEquals(Set.of(TABLE), Json.object(record.get("confirmed")).keySet());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "world.ae",
+        "world.lock",
+        ".ae-world/components/locked.jar",
+        ".ae-world/libraries/locked/data/input",
+        ".ae-world/registry/blocks.json",
+        ".ae-world/snapshots/ground.json",
+        ".ae-world/manifests/ground.json"
+      })
+  void aChangedWorldInputAtTheStagedBoundaryRefusesPublication(String input) throws IOException {
+    publisher(false);
+    var path = site.resolve(input);
+    Files.createDirectories(path.getParent());
+    Files.writeString(path, "before");
+    var failure =
+        assertThrows(
+            IOException.class,
+            () ->
+                acceptance.accept(
+                    request(),
+                    this,
+                    step -> {
+                      if (step.equals("staged")) Files.writeString(path, "outside");
+                    }));
+    assertTrue(failure.getMessage().contains(input));
+    assertEquals("outside", Files.readString(path));
+    assertFalse(Files.exists(target));
+    assertFalse(Files.exists(solution));
+    assertFalse(Files.exists(pending));
+  }
+
+  @Test
   void aCrashBetweenRestoringTheTableAndTheSolvedFileFinishesOnReopen() throws IOException {
     publisher(true);
     acceptance.accept(request(), this);

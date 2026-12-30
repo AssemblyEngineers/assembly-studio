@@ -97,21 +97,17 @@ final class SiteRestore {
       for (var path : plan.written()) {
         if (put(from, path, approved.get(path), resumed, folders)) written.add(path);
         folders.add(site.resolve(path).getParent());
-        progress.completed(new Restoration(List.of(path), List.of()));
+        confirm(path, new Restoration(List.of(path), List.of()), progress);
       }
       for (var path : plan.deleted()) {
         if (!inTheWay.contains(path) && delete(from, path, approved.get(path), resumed))
           deleted.add(path);
-        progress.completed(new Restoration(List.of(), List.of(path)));
+        confirm(path, new Restoration(List.of(), List.of(path)), progress);
       }
-      for (var path : plan.removeFolders()) {
-        unconverted();
-        if (checkFolderTarget(path)) removeFolder(path);
-        removed.add(path);
-      }
+      removeFolders(plan, removed);
       // Before the journal that records this restore is cleared, so the restore is redone after
       // a power cut that lost a rename.
-      writes.forceFolders(folders);
+      if (world == null) writes.forceFolders(folders);
     } catch (IOException failure) {
       var completed = new Restoration(written, deleted, created, removed);
       if (failure instanceof TargetChanged conflict)
@@ -121,6 +117,28 @@ final class SiteRestore {
     }
     if (!NewerWorld.at(site)) removeTemporaries(from, folders);
     return new Restoration(written, deleted, created, removed);
+  }
+
+  private void removeFolders(Restoration plan, List<String> removed) throws IOException {
+    for (var path : plan.removeFolders()) {
+      if (checkFolderTarget(path)) removeFolder(path);
+      removed.add(path);
+      if (world != null) forceParents(path);
+    }
+  }
+
+  private void confirm(String path, Restoration step, Progress progress) throws IOException {
+    if (world == null) return;
+    forceParents(path);
+    progress.completed(step);
+  }
+
+  // A restored file can require new directories. Force the child before the name of its parent.
+  private void forceParents(String path) throws IOException {
+    for (var dir = site.resolve(path).getParent();
+        dir != null && dir.startsWith(site);
+        dir = dir.getParent())
+      if (!Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) writes.forceStep(dir);
   }
 
   /// The deletions that must come before the writes: what stands at or under a written path or

@@ -105,6 +105,11 @@ public final class DurableFiles {
     }
   }
 
+  /// A progress record that depends on this rename must wait for the folder sync to succeed.
+  public static void forceFolderRequired(Path folder) throws IOException {
+    steps().forceFolder(folder);
+  }
+
   /// Renames a `staged` folder, whose contents and subfolders are already forced, to `target`
   /// atomically, then forces the folder that holds the new name. A target folder that is not empty
   /// is never replaced.
