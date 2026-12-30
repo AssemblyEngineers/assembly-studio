@@ -88,6 +88,7 @@ import org.assemblyengine.studio.workspace.review.ReviewDecisions.Rejection;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Target;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.UndoKeep;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// The proposal of one workspace window: starting a turn, reviewing what it changed, and ending the
 /// review by accepting, sending back or rejecting.
@@ -205,7 +206,7 @@ public final class ProposalController
   private final SolveAcceptPress acceptPress;
 
   /// Answers `ae solve --stale` in place of the engine.
-  void staleSolveForTest(Function<Invocation, StaleSolveEvents.Outcome> runner) {
+  void staleSolveForTest(Function<@Nullable Invocation, StaleSolveEvents.Outcome> runner) {
     results.staleSolveForTest(runner);
   }
 
@@ -224,7 +225,7 @@ public final class ProposalController
       "Save the open files first. A checkpoint copies the files on disk.";
   private static final int REFRESH_DELAY_MILLIS = 300;
   private final DemoSite site;
-  private final StudioPreferences preferences;
+  private final @Nullable StudioPreferences preferences;
   private final LanguageServer lsp;
   private final EditorPanel editor;
   private final StatusBar status;
@@ -247,7 +248,7 @@ public final class ProposalController
   private final OpenReview open;
   private final ProposalHistory history;
   private final LinkedHashSet<String> checkpointStores = new LinkedHashSet<>();
-  private String failure;
+  private @Nullable String failure;
   private boolean loaded;
   private final AgentReviewTurn agent = new AgentReviewTurn();
   private Supplier<AgentHandoff> handoff = () -> AgentHandoff.NONE;
@@ -265,7 +266,7 @@ public final class ProposalController
 
   public ProposalController(
       DemoSite site,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       LanguageServer lsp,
       EditorPanel editor,
       StatusBar status,
@@ -319,7 +320,7 @@ public final class ProposalController
             reviewSession,
             links,
             open::closed,
-            () -> proposal().reopened(),
+            () -> openedProposal().reopened(),
             () -> reviewCommandReason(RETURN_TO_CHAT),
             this::updateSourceCellNotice);
     this.displayed = displayedReview();
@@ -579,7 +580,7 @@ public final class ProposalController
         });
   }
 
-  private void opened(Proposal result, String reason, DemoSite.Listing files) {
+  private void opened(@Nullable Proposal result, @Nullable String reason, DemoSite.Listing files) {
     open.opened(result);
     if (isOpen()) checkpoints.openCells();
     updateCheckpointStores();
@@ -615,18 +616,24 @@ public final class ProposalController
   }
 
   /// The proposal, or null while it is being opened or when the site has none.
-  Proposal proposal() {
+  @Nullable Proposal proposal() {
     return open.proposal();
   }
 
+  /// The proposal, for a command or step that runs only once it has opened. Commands are refused
+  /// until then, and a site's proposal stays once set.
+  private Proposal openedProposal() {
+    return Objects.requireNonNull(proposal());
+  }
+
   /// The review last shown, or null.
-  Review review() {
+  @Nullable Review review() {
     return reviewSession.review();
   }
 
   // ---- commands ----
 
-  public String previewUnavailable() {
+  public @Nullable String previewUnavailable() {
     if (!solveView.canSwitchPreview())
       return "Open a job result with a before and proposed preview first.";
     return busy() ? "Wait for the current proposal step to finish." : null;
@@ -638,7 +645,7 @@ public final class ProposalController
 
   /// Why the command with this id cannot run now, or null when it can.
   @Override
-  public String unavailableReason(String id) {
+  public @Nullable String unavailableReason(String id) {
     if (id.startsWith("review.")) return reviewCommandReason(id);
     if (id.equals(RECOVER)) {
       var general = generalReason(id);
@@ -674,7 +681,7 @@ public final class ProposalController
   }
 
   /// Opens the proposed kit that accepting would write at `destination`, or all of them when null.
-  private void openProposedKits(Path destination) {
+  private void openProposedKits(@Nullable Path destination) {
     var review = solves.single();
     var chosen =
         proposedKits().stream()
@@ -706,7 +713,7 @@ public final class ProposalController
   }
 
   /// Why Accept cannot take the open review set now, or null when it can or no set is open.
-  SetBlock acceptBlock() {
+  @Nullable SetBlock acceptBlock() {
     if (solves.batch() == null) return null;
     var general = generalReason(ACCEPT);
     return general != null ? new SetBlock(SetBlock.Kind.WAIT, general) : setAcceptBlock();
@@ -716,7 +723,7 @@ public final class ProposalController
   /// change-level command cannot run. The native host verifies an agent's work a file at a time, so
   /// the smallest unit it can decide alone is the file that holds the selected change; a solve or a
   /// checkpoint comparison is decided whole.
-  private String reviewCommandReason(String id) {
+  private @Nullable String reviewCommandReason(String id) {
     var general = generalReason(id);
     if (general != null) return general;
     boolean open = isOpen();
@@ -738,7 +745,7 @@ public final class ProposalController
               ? "Select a change to show it in the preview."
               : null;
       case RETURN_TO_CHAT ->
-          isOpen() && proposal().agentProposal()
+          isOpen() && openedProposal().agentProposal()
               ? null
               : "Only changes from the agent have a conversation to return to.";
       default -> "This action is unavailable in this workspace.";
@@ -777,7 +784,7 @@ public final class ProposalController
     }
   }
 
-  private String generalReason(String id) {
+  private @Nullable String generalReason(String id) {
     if (site.isDemo())
       return id.equals(PREVIEW_JOB)
           ? "A job’s result is applied to the site’s files, which requires a local site. The demo"
@@ -791,7 +798,7 @@ public final class ProposalController
   }
 
   /// Whether the controller can take any proposal command at all, apart from the demo.
-  private String setupReason() {
+  private @Nullable String setupReason() {
     if (preferences == null) return "Studio has no folder for checkpoints here.";
     if (failure != null) return failure;
     if (!loaded) return "Studio is still checking for an open proposal.";
@@ -799,7 +806,7 @@ public final class ProposalController
     return null;
   }
 
-  private String proposalReason(String id) {
+  private @Nullable String proposalReason(String id) {
     var single = solves.single();
     if (single != null)
       return switch (id) {
@@ -811,14 +818,14 @@ public final class ProposalController
         case ACCEPT -> acceptPress.reason(single);
         default -> "Accept or discard the open job result first.";
       };
-    boolean open = proposal().isOpen();
+    boolean open = openedProposal().isOpen();
     return switch (id) {
       case PREVIEW_JOB -> open ? "Decide the changes in Review first." : editorReason(false);
       case SAVE_CHECKPOINT ->
           open
               ? "A proposal is already open. Accept it, send it back or reject it first."
               : editorReason(true);
-      case REVIEW -> open || proposal().manualCheckpoint() ? null : NO_PROPOSAL;
+      case REVIEW -> open || openedProposal().manualCheckpoint() ? null : NO_PROPOSAL;
       case REFRESH, REVIEW_FILES -> open ? null : NO_PROPOSAL;
       case "proposal.open-conflicting-file" ->
           displayed.decisions().conflict(editor.dirtyFiles()) == null
@@ -829,9 +836,9 @@ public final class ProposalController
       case SEND_BACK ->
           !open
               ? NO_PROPOSAL
-              : proposal().reopened()
+              : openedProposal().reopened()
                   ? "These changes are not in your files now. Keep them or undo them first."
-                  : !proposal().agentProposal()
+                  : !openedProposal().agentProposal()
                       ? "Only changes from the agent can be sent back."
                       : null;
       case UNDO_ACCEPT ->
@@ -839,7 +846,7 @@ public final class ProposalController
               ? "A proposal is open, so there is no accept to undo."
               : history.last() != null
                   ? editor.historyReason(history.last(), false)
-                  : proposal().canUndoAccept() ? null : "There is no accept to undo.";
+                  : openedProposal().canUndoAccept() ? null : "There is no accept to undo.";
       default -> "This action is unavailable in this workspace.";
     };
   }
@@ -854,7 +861,7 @@ public final class ProposalController
     };
   }
 
-  private String decisionReason(Command command) {
+  private @Nullable String decisionReason(Command command) {
     return switch (displayed
         .decisions()
         .admit(command, pane.proposalFiles.selectedPath(), editor.dirtyFiles())) {
@@ -863,13 +870,13 @@ public final class ProposalController
     };
   }
 
-  private String closeUnchangedReason() {
+  private @Nullable String closeUnchangedReason() {
     if (solves.open() || !pane.showingAgent()) return "Open the agent’s changes in Review.";
     var block = displayed.decisions().closeUnchangedBlock();
     return block == null ? agentFinishReason() : block.reason();
   }
 
-  private String saveCopiesReason() {
+  private @Nullable String saveCopiesReason() {
     var shown = review();
     if (solves.open() || shown == null || shown.compared().unrestored().isEmpty())
       return "No kit is holding this review open.";
@@ -878,13 +885,13 @@ public final class ProposalController
     return saveCopiesAdmission() instanceof Block block ? block.reason() : editorReason(true);
   }
 
-  private String agentFinishReason() {
+  private @Nullable String agentFinishReason() {
     if (agentOwnsDisk()) return "Wait for Studio to finish opening the agent’s changes.";
     if (displayed.needsRefresh()) return "Refresh Review before finishing this review.";
     return editorReason(false);
   }
 
-  private String keepChangeReason(boolean redo) {
+  private @Nullable String keepChangeReason(boolean redo) {
     if (solves.open() || !pane.showingAgent() || !comparison.reviewSelected())
       return "Open the agent’s changed files in Review.";
     if (agentOwnsDisk()) return "Wait for Studio to finish opening the agent’s changes.";
@@ -916,7 +923,7 @@ public final class ProposalController
     return displayed.captureTargets();
   }
 
-  private String decisionEditorReason(Decision decision) {
+  private @Nullable String decisionEditorReason(Decision decision) {
     if (decision.target() == Target.KEPT_FILES) return agentFinishReason();
     if (!decision.command().keeps() || decision.target() != Target.HELD_REVIEW)
       return editorReason(decision.command().keeps() && decision.target() == Target.CHECKPOINT);
@@ -925,14 +932,14 @@ public final class ProposalController
         : editor.historyReason(history.reopened(), true);
   }
 
-  private String editorReason(boolean needsSaved) {
+  private @Nullable String editorReason(boolean needsSaved) {
     if (editor.opening()) return "Opening design files.";
     if (editor.isBusy()) return "Updating design files.";
     return needsSaved && editor.dirty() ? SAVE_FIRST : null;
   }
 
   /// Why a new prompt cannot reserve a checkpoint now. Called on the event thread after saving.
-  String agentTurnUnavailableReason() {
+  @Nullable String agentTurnUnavailableReason() {
     if (open.closed()) return "The workspace is closed.";
     if (site.isDemo()) return "Agent turns require a local site.";
     if (preferences == null) return "Studio has no folder for checkpoints here.";
@@ -968,7 +975,7 @@ public final class ProposalController
     var boundaries = editor.historyBoundaries();
     var prepared = agent.<AgentTurn>begin();
     steps.siteWrite(
-        () -> checkpoints.prepareTurn(proposal()),
+        () -> checkpoints.prepareTurn(openedProposal()),
         this::agentStepStarted,
         agentResult(
             prepared,
@@ -1000,7 +1007,7 @@ public final class ProposalController
           new IllegalStateException("This agent turn does not own the proposal checkpoint."));
     var result = agent.<CheckpointReview.FinishedTurn>begin();
     steps.siteStep(
-        () -> checkpoints.finishTurn(proposal(), turn),
+        () -> checkpoints.finishTurn(openedProposal(), turn),
         this::agentStepStarted,
         agentResult(result, finished -> publishFinishedTurn(turn, finished, openComparison), true));
     return result.thenApply(CheckpointReview.FinishedTurn::message);
@@ -1021,7 +1028,7 @@ public final class ProposalController
             refreshSoon();
             if (review() != null) displayed.requests().load(review());
           });
-      show(finished.review(), finished.compile(), proposal().view());
+      show(finished.review(), finished.compile(), openedProposal().view());
       if (openNow) reviewReturn.showReview(false);
       comparison.show();
     } else if (turn.created()) closeReview();
@@ -1043,7 +1050,7 @@ public final class ProposalController
   }
 
   private void updateAgentReviewNotice() {
-    if (review() == null && !agent.reserved() && isOpen() && proposal().agentReview()) {
+    if (review() == null && !agent.reserved() && isOpen() && openedProposal().agentReview()) {
       agentReviewNotice.accept("Agent edits are ready to review.");
       return;
     }
@@ -1086,7 +1093,7 @@ public final class ProposalController
       return;
     }
     steps.background(
-        () -> proposal().pendingRecovery(id),
+        () -> openedProposal().pendingRecovery(id),
         recovery -> restores.confirmRecovery(recovery, this::recoveryRestored));
   }
 
@@ -1097,7 +1104,7 @@ public final class ProposalController
   }
 
   /// Why no restore can start now: the one question of a restore only Review's commands answer.
-  private String restoreBlocked() {
+  private @Nullable String restoreBlocked() {
     if (agentOwnsDisk())
       return "Wait for the agent to finish, then review the changes before restoring.";
     return busy() || solves.open() ? CheckpointRestore.CHANGED : null;
@@ -1120,7 +1127,7 @@ public final class ProposalController
     present(open::changed);
   }
 
-  private <T> BiConsumer<T, Throwable> agentResult(
+  private <T> BiConsumer<T, @Nullable Throwable> agentResult(
       CompletableFuture<T> future, Consumer<T> done, boolean finishing) {
     return (value, problem) -> {
       if (open.closed() || !agent.finished(future, finishing || problem != null)) return;
@@ -1184,7 +1191,9 @@ public final class ProposalController
   private void runSetCommand(String id) {
     switch (id) {
       case REVIEW -> reviewReturn.showReview(true);
-      case ACCEPT -> acceptPress.accept(solves.batch(), editor.designEditGeneration());
+      // Only a set on screen comes here.
+      case ACCEPT ->
+          acceptPress.accept(Objects.requireNonNull(solves.batch()), editor.designEditGeneration());
       case REJECT -> staleRun.decline("Solves rejected. No files changed.");
       default -> {}
     }
@@ -1237,7 +1246,7 @@ public final class ProposalController
     var tabs = TabRevisions.capture(editor.openTabs());
     long observed = designChanges;
     steps.checkpointStep(
-        () -> checkpoints.save(proposal()),
+        () -> checkpoints.save(openedProposal()),
         idSaved -> {
           history.markDraft(idSaved, boundaries);
           addresses
@@ -1258,10 +1267,10 @@ public final class ProposalController
   }
 
   private void openCheckpointReview() {
-    if (!isOpen() && proposal().manualCheckpoint())
+    if (!isOpen() && openedProposal().manualCheckpoint())
       steps.checkpointStep(
           () -> {
-            proposal().compareCheckpoint();
+            openedProposal().compareCheckpoint();
             return true;
           },
           opened -> openReview());
@@ -1314,9 +1323,9 @@ public final class ProposalController
     steps.beginFileChange();
     var boundaries = editor.historyBoundaries();
     steps.checkpointStep(
-        () -> checkpoints.startNamed(proposal(), source),
+        () -> checkpoints.startNamed(openedProposal(), source),
         note -> {
-          long checkpoint = proposal().checkpoint().orElseThrow().id();
+          long checkpoint = openedProposal().checkpoint().orElseThrow().id();
           addresses.capture(checkpoint);
           var draft = new ExtensionDraft(checkpoint, source, note, done);
           editor.saveReviewDraft(
@@ -1347,7 +1356,7 @@ public final class ProposalController
     reviewReturn.remember();
     steps.checkpointStep(
         () -> {
-          proposal().publishDraft(draft.checkpoint());
+          openedProposal().publishDraft(draft.checkpoint());
           return site.discoverDesignFiles();
         },
         files -> {
@@ -1384,7 +1393,7 @@ public final class ProposalController
   private void abandonExtension(ExtensionDraft draft, WorkspaceEditApplier.Refused refusal) {
     steps.checkpointStep(
         () -> {
-          proposal().abandonDraft(draft.checkpoint());
+          openedProposal().abandonDraft(draft.checkpoint());
           return refusal;
         },
         result -> {
@@ -1410,14 +1419,16 @@ public final class ProposalController
   private void showJobReview(SolveResults.PreviewResult prepared, JobPreviews.Data data) {
     StudioDiagnostics.interaction(Interaction.SOLVE_REVIEW);
     var fetched = prepared.fetched();
-    var review = fetched.store();
+    // Only a result with a solve to review is shown.
+    var review = Objects.requireNonNull(fetched.store());
     solveView.clearAccepted();
     solves.show(review, () -> putOnScreen(prepared, data), this::takeDownUnshown);
   }
 
   private void putOnScreen(SolveResults.PreviewResult prepared, JobPreviews.Data data) {
     var fetched = prepared.fetched();
-    var review = fetched.store();
+    // Only a result with a solve to review is shown.
+    var review = Objects.requireNonNull(fetched.store());
     scene.clear();
     steps.retireRefresh();
     var preview = solveView.attachPreview(review, data, prepared.preview());
@@ -1453,7 +1464,7 @@ public final class ProposalController
 
   /// Why Solve everything out of date cannot run now, or null when it can.
   @Override
-  public String solveOutOfDateReason(boolean engineReady) {
+  public @Nullable String solveOutOfDateReason(boolean engineReady) {
     if (site.isDemo()) return "Solving requires a local site. The demo changes no files.";
     if (!results.canRun(engineReady)) return "The engine is not ready.";
     var setup = setupReason();
@@ -1464,7 +1475,7 @@ public final class ProposalController
     if (solves.single() != null) return "Accept or discard the open job result first.";
     if (agent.reserved()) return "Wait for the current agent turn to finish.";
     if (steps.busy()) return ReviewSteps.WAIT;
-    if (proposal().isOpen()) return "Decide the changes in Review first.";
+    if (openedProposal().isOpen()) return "Decide the changes in Review first.";
     // The engine solves the saved design files.
     return editorReason(true);
   }
@@ -1472,7 +1483,7 @@ public final class ProposalController
   /// Runs `ae solve --stale` and opens its review set. A set that can no longer be accepted is
   /// replaced; nothing is written until Accept.
   @Override
-  public void solveOutOfDate(Invocation invocation) {
+  public void solveOutOfDate(@Nullable Invocation invocation) {
     var why = solveOutOfDateReason(invocation != null);
     if (why != null) {
       status.message(why);
@@ -1493,7 +1504,7 @@ public final class ProposalController
     staleRun.cancel();
   }
 
-  private SetBlock setAcceptBlock() {
+  private @Nullable SetBlock setAcceptBlock() {
     var block =
         solves.batchBlock(
             editor.designEditGeneration(),
@@ -1576,7 +1587,11 @@ public final class ProposalController
   private static List<Review.FileDiff> subjectFiles(Decision decision) {
     return switch (decision.target()) {
       case FILES, KEPT_FILES -> decision.files();
-      case CHECKPOINT -> decision.command().keeps() ? decision.comparison().files() : List.of();
+      // Keep waits for the comparison.
+      case CHECKPOINT ->
+          decision.command().keeps()
+              ? Objects.requireNonNull(decision.comparison()).files()
+              : List.of();
       case HELD_REVIEW -> List.of();
     };
   }
@@ -1594,7 +1609,7 @@ public final class ProposalController
   }
 
   private void closeUnchangedReview() {
-    var owner = proposal();
+    var owner = openedProposal();
     var shown = displayed.agentPublication();
     beginReviewDecision();
     steps.checkpointStep(
@@ -1628,10 +1643,14 @@ public final class ProposalController
   }
 
   private void closeWithCopies(Decision decision) {
-    var owner = proposal();
+    var owner = openedProposal();
     var view = decision.view();
     boolean agent = view.agentReview();
-    var shown = view.reopened() ? List.<Review.FileDiff>of() : decision.comparison().files();
+    // Keep waits for the comparison.
+    var shown =
+        view.reopened()
+            ? List.<Review.FileDiff>of()
+            : Objects.requireNonNull(decision.comparison()).files();
     var subject = DecisionSubject.capture(Outcome.KEEP, shown, displayed.revision(), editor);
     // The accept also takes in the files kept one by one, and a held review's own changes.
     var historyFiles = new LinkedHashSet<>(subject.paths());
@@ -1639,8 +1658,12 @@ public final class ProposalController
         .forEach((file, state) -> {
           if (state == FileDecision.KEPT) historyFiles.add(Path.of(file));
         });
+    // A reopened review holds the acceptance it reopened.
     if (view.reopened())
-      view.held().files().changes().forEach(change -> historyFiles.add(Path.of(change.path())));
+      Objects.requireNonNull(view.held())
+          .files()
+          .changes()
+          .forEach(change -> historyFiles.add(Path.of(change.path())));
     beginReviewDecision();
     keepWithEditorApproval(
         subject,
@@ -1654,7 +1677,8 @@ public final class ProposalController
           if (view.reopened()) history.dropReopened();
           history.remember(owner, closed.value().accepted(), List.of(), closed.admission());
           closeReview();
-          var keptBefore = view.reopened() ? view.held().files().changes().size() : 0;
+          var keptBefore =
+              view.reopened() ? Objects.requireNonNull(view.held()).files().changes().size() : 0;
           var says = copiesMessage(closed.value(), keptBefore, owner.closedRespelled());
           // Kept until dismissed, since it is the one place that says where the copies are.
           status.result(says);
@@ -1711,7 +1735,7 @@ public final class ProposalController
   }
 
   private void finishKeptReview(Decision decision, DecisionSubject subject) {
-    var owner = proposal();
+    var owner = openedProposal();
     keepFileStep(
         decision,
         subject,
@@ -1719,8 +1743,9 @@ public final class ProposalController
           if (owner.view() != decision.view())
             throw new CheckpointStore.StaleReview(
                 "The review changed. Review the kept files again.");
-          return approval ->
-              owner.finishKeptReview(decision.view(), decision.comparison(), approval);
+          // Kept files come from a comparison.
+          var comparison = Objects.requireNonNull(decision.comparison());
+          return approval -> owner.finishKeptReview(decision.view(), comparison, approval);
         },
         problem -> finishAgentReviewFailed(problem, "Studio couldn’t finish keeping the changes."));
   }
@@ -1741,8 +1766,9 @@ public final class ProposalController
   }
 
   private void keepCheckpoint(Decision decision, DecisionSubject subject) {
-    var owner = proposal();
-    var published = decision.comparison();
+    var owner = openedProposal();
+    // Keep waits for the comparison.
+    var published = Objects.requireNonNull(decision.comparison());
     boolean agent = decision.view().agentReview();
     // The check can become usable between publishing Review and pressing Keep. Give history the
     // address request while the accepted files still describe that check.
@@ -1788,7 +1814,7 @@ public final class ProposalController
     var message = comment.orElseThrow();
     var conversation = handoff.get();
     steps.checkpointStep(
-        () -> proposal().sendBack(List.of(message)),
+        () -> openedProposal().sendBack(List.of(message)),
         kept -> {
           pane.clearComment();
           status.message("Saved " + count(kept.size(), "comment") + " for the agent.");
@@ -1799,7 +1825,7 @@ public final class ProposalController
   }
 
   private void keepFiles(Decision decision, DecisionSubject subject) {
-    var owner = proposal();
+    var owner = openedProposal();
     keepFileStep(
         decision, subject, () -> checkpoints.prepareFileKeep(owner, decision), this::keepFailed);
   }
@@ -1807,9 +1833,9 @@ public final class ProposalController
   private void keepFileStep(
       Decision decision,
       DecisionSubject subject,
-      ProposalWork.Operation<PreparedKeep<Proposal.Acceptance>> prepare,
+      ProposalWork.Operation<PreparedKeep<Proposal.@Nullable Acceptance>> prepare,
       Consumer<Throwable> failed) {
-    var owner = proposal();
+    var owner = openedProposal();
     var historyFiles = new LinkedHashSet<>(subject.paths());
     // Ordinary Keep approves the pending selection. If it finishes the review, its history
     // also covers files that were kept by an earlier decision.
@@ -1819,7 +1845,9 @@ public final class ProposalController
         .forEach((file, state) -> {
           if (state == FileDecision.KEPT) historyFiles.add(Path.of(file));
         });
-    for (var file : decision.comparison().compared().referencedData().keySet())
+    // Files are kept only from a comparison.
+    var comparison = Objects.requireNonNull(decision.comparison());
+    for (var file : comparison.compared().referencedData().keySet())
       historyFiles.add(Path.of(file));
     keepWithEditorApproval(
         subject,
@@ -1830,7 +1858,7 @@ public final class ProposalController
   }
 
   private void finishKeepingFiles(
-      Proposal owner, Decision decision, EditorCommit<Proposal.Acceptance> kept) {
+      Proposal owner, Decision decision, EditorCommit<Proposal.@Nullable Acceptance> kept) {
     if (isOpen()) {
       endReviewDecision();
       refresh();
@@ -1847,11 +1875,11 @@ public final class ProposalController
 
   private void changeKeep(boolean redo) {
     if (!(keepChange(redo) instanceof KeepDecision decision)) return;
-    var owner = proposal();
+    var owner = openedProposal();
     var subject =
         DecisionSubject.capture(
             Outcome.CHANGE_KEEP, List.of(decision.file()), displayed.revision(), editor);
-    keepWithEditorApproval(
+    this.<@Nullable RedoKeep>keepWithEditorApproval(
         subject,
         Set.of(),
         () -> prepareKeepChange(owner, decision)::commit,
@@ -1863,7 +1891,7 @@ public final class ProposalController
   /// started before pressing. The editor admits the comparison and its revision together with the
   /// history boundary in one event-thread turn, then the proposal checks the saved bytes under its
   /// lock.
-  private <T> void keepWithEditorApproval(
+  private <T extends @Nullable Object> void keepWithEditorApproval(
       DecisionSubject subject,
       Set<Path> historyFiles,
       ProposalWork.Operation<PreparedKeep<T>> prepare,
@@ -1904,7 +1932,7 @@ public final class ProposalController
     };
   }
 
-  private void finishKeepChange(KeepDecision decision, RedoKeep token) {
+  private void finishKeepChange(KeepDecision decision, @Nullable RedoKeep token) {
     displayed.offerRedo(token);
     // The old rows stay mounted until a fresh comparison can publish with the committed decisions.
     refresh();
@@ -1939,7 +1967,7 @@ public final class ProposalController
   }
 
   private void undo(Decision decision, DecisionSubject subject) {
-    var owner = proposal();
+    var owner = openedProposal();
     if (decision.target() == Target.FILES)
       confirmUndo(checkpoints.prepareFileUndo(owner, decision), subject);
     else
@@ -2053,7 +2081,7 @@ public final class ProposalController
     } else {
       history.dropReopened();
       closeReview();
-      var without = proposal().closedWithout();
+      var without = openedProposal().closedWithout();
       var lost =
           without.isEmpty()
               ? ""
@@ -2070,7 +2098,7 @@ public final class ProposalController
   /// Which kits a review that has just closed leaves under another spelling, or nothing while it is
   /// still open.
   private String closingSpellings() {
-    return isOpen() ? "" : ProposalHistory.respelledNote(proposal().closedRespelled());
+    return isOpen() ? "" : ProposalHistory.respelledNote(openedProposal().closedRespelled());
   }
 
   private static String restoreMessage(Rejection rejection, CheckpointReview.Restored result) {
@@ -2098,7 +2126,7 @@ public final class ProposalController
   }
 
   private void undoAccept() {
-    history.adoptLast(proposal());
+    history.adoptLast(openedProposal());
     if (history.last() == null) {
       status.message("This acceptance did not change any files.");
       return;
@@ -2116,13 +2144,14 @@ public final class ProposalController
     }
 
     @Override
-    public void replayFinished(Proposal.Acceptance decision, boolean redo, String problem) {
+    public void replayFinished(
+        Proposal.Acceptance decision, boolean redo, @Nullable String problem) {
       completeAcceptanceReplay(decision, redo, problem);
     }
   }
 
   private void completeAcceptanceReplay(
-      Proposal.Acceptance decision, boolean redo, String problem) {
+      Proposal.Acceptance decision, boolean redo, @Nullable String problem) {
     steps.endFileChange();
     if (problem != null) endReviewDecision();
     if (problem == null && !open.closed()) {
@@ -2177,12 +2206,13 @@ public final class ProposalController
   }
 
   private void showIdleReview() {
-    if (proposal() == null) pane.showNone(false);
+    var proposal = proposal();
+    if (proposal == null) pane.showNone(false);
     else
-      proposal()
+      proposal
           .lastAcceptedSolve()
           .ifPresentOrElse(
-              pane::showAcceptedSolve, () -> pane.showNone(proposal().manualCheckpoint()));
+              pane::showAcceptedSolve, () -> pane.showNone(proposal.manualCheckpoint()));
   }
 
   /// The proposal ended, so the pane, the 3D view and the findings stop showing it.
@@ -2227,7 +2257,7 @@ public final class ProposalController
       return;
     }
     reviewSession.retryFailedSaved();
-    var owner = proposal();
+    var owner = openedProposal();
     steps.refresh(
         () -> {
           var compared = owner.view();
@@ -2250,7 +2280,7 @@ public final class ProposalController
             .orElse(result));
   }
 
-  private void publishRefresh(ReviewRead result, Throwable problem) {
+  private void publishRefresh(ReviewRead result, @Nullable Throwable problem) {
     if (problem != null) {
       displayed.refreshFailed();
       steps.problem(
@@ -2260,7 +2290,7 @@ public final class ProposalController
           REFRESH,
           this::refresh);
       open.changed();
-    } else if (proposal().view() != result.view()) refresh();
+    } else if (openedProposal().view() != result.view()) refresh();
     else show(result.comparison().review(), result.comparison().compile(), result.view());
   }
 
@@ -2274,7 +2304,8 @@ public final class ProposalController
     previews.languageChanged(lsp);
     displayed.requests().languageChanged();
     displayed.invalidateSavedEvidence();
-    if (isOpen() && (proposal().reopened() || comparison.reviewSelected() || pane.showingAgent()))
+    if (isOpen()
+        && (openedProposal().reopened() || comparison.reviewSelected() || pane.showingAgent()))
       refreshSoon();
     displayed.requests().askAgainIfStale(review());
   }
@@ -2290,7 +2321,7 @@ public final class ProposalController
 
   private final class PaneHost implements ReviewPane.Host {
     @Override
-    public String openText(Path file) {
+    public @Nullable String openText(Path file) {
       return editor.openDesignText(file).orElse(null);
     }
 
@@ -2300,7 +2331,7 @@ public final class ProposalController
     }
 
     @Override
-    public String setAcceptNotice() {
+    public @Nullable String setAcceptNotice() {
       var block = acceptBlock();
       return block != null && block.kind() == SetBlock.Kind.UNSAVED_FILE ? block.text() : null;
     }
@@ -2438,7 +2469,7 @@ public final class ProposalController
   }
 
   private String reviewStatusText() {
-    if (proposal().reopened() && proposal().agentReview())
+    if (openedProposal().reopened() && openedProposal().agentReview())
       return "Saved review · Keep or undo changes";
     if (pane.showingAgent())
       return "Agent changes · " + count(pane.proposalFiles.pending().size(), "file") + " to decide";
@@ -2447,9 +2478,9 @@ public final class ProposalController
 
   private boolean checkpointReviewOpen() {
     return !solves.open()
-        && proposal().isOpen()
-        && !proposal().agentReview()
-        && proposal().namedSource().isEmpty();
+        && openedProposal().isOpen()
+        && !openedProposal().agentReview()
+        && openedProposal().namedSource().isEmpty();
   }
 
   /// Whether a focused component is where a decision is made (Review, the agent or the comparison)
@@ -2502,12 +2533,12 @@ public final class ProposalController
   }
 
   /// The decision Undo would undo next, or null.
-  DesignHistory.Step lastAcceptanceForTest() {
+  DesignHistory.@Nullable Step lastAcceptanceForTest() {
     return history.last();
   }
 
   /// What an Undo of `step` lists by address, or null when nothing is kept for it.
-  List<AddressChanges.Change> acceptedChangesForTest(DesignHistory.Step step) {
+  @Nullable List<AddressChanges.Change> acceptedChangesForTest(DesignHistory.Step step) {
     return reviewSession.keptChanges(step);
   }
 

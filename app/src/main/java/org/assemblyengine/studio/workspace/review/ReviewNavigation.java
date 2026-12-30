@@ -12,12 +12,14 @@ import org.assemblyengine.studio.actions.CommandPalette;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Review can temporarily move the source or selection it interrupted. The saved location is valid
 /// only while each intervening move belongs to Review. Finishing a decision takes a second, exact
 /// revision because even another Review interaction can supersede that return.
 final class ReviewNavigation {
-  record Location(long sourceIntent, long authoringCaret, long elementSelection, String taskPane) {
+  record Location(
+      long sourceIntent, long authoringCaret, long elementSelection, @Nullable String taskPane) {
     boolean sameWork(Location other) {
       return sourceIntent == other.sourceIntent
           && authoringCaret == other.authoringCaret
@@ -34,21 +36,22 @@ final class ReviewNavigation {
 
   private final EditorPanel editor;
   private final ElementSelection selection;
-  private final Supplier<String> taskPane;
+  private final Supplier<@Nullable String> taskPane;
   private final PropertyChangeListener focusListener =
       event -> {
         if (event.getNewValue() instanceof Component target) noteFocus(target);
       };
-  private Location reviewLocation;
+  private @Nullable Location reviewLocation;
   private boolean reviewing;
   private boolean revealing;
   private boolean confirming;
   private long visit;
-  private KeyboardFocusManager keys;
+  private @Nullable KeyboardFocusManager keys;
   private WeakReference<Component> lastFocus = new WeakReference<>(null);
   private long focusRevision;
 
-  ReviewNavigation(EditorPanel editor, ElementSelection selection, Supplier<String> taskPane) {
+  ReviewNavigation(
+      EditorPanel editor, ElementSelection selection, Supplier<@Nullable String> taskPane) {
     this.editor = editor;
     this.selection = selection;
     this.taskPane = taskPane;
@@ -109,7 +112,7 @@ final class ReviewNavigation {
 
   private final class SourceReveal {
     private final long owner;
-    private Location origin;
+    private @Nullable Location origin;
 
     private SourceReveal(long owner) {
       this.owner = owner;

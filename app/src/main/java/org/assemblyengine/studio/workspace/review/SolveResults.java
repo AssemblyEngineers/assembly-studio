@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -29,6 +30,7 @@ import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.run.JobReport;
+import org.jspecify.annotations.Nullable;
 
 /// Reads, checks and retires job results. Each fetch keeps its original connection and job owner
 /// through preparation on the worker and publication on the event thread.
@@ -40,14 +42,15 @@ final class SolveResults {
   record JobQuery(
       String id,
       long connection,
-      JobPreviews.Origin origin,
-      Instant received,
-      JobPreviews.Data data,
-      Callable<Jobs.Preview> preparation) {}
+      JobPreviews.@Nullable Origin origin,
+      @Nullable Instant received,
+      JobPreviews.@Nullable Data data,
+      @Nullable Callable<Jobs.Preview> preparation) {}
 
-  record Fetched(JobReport report, WorkspaceEdit edit, SolveReviews.Single store) {}
+  record Fetched(
+      JobReport report, @Nullable WorkspaceEdit edit, SolveReviews.@Nullable Single store) {}
 
-  record PreviewResult(Fetched fetched, Jobs.Preview preview, boolean previewFailed) {}
+  record PreviewResult(Fetched fetched, Jobs.@Nullable Preview preview, boolean previewFailed) {}
 
   record Run(StaleSolve command, long designGeneration) {}
 
@@ -71,15 +74,15 @@ final class SolveResults {
   private final LanguageServer lsp;
   private final java.util.function.Supplier<Engine> engines;
   private final JobPreviews previews;
-  private JobClient jobs;
+  private @Nullable JobClient jobs;
   private Runnable unsubscribeProgress = () -> {};
 
   private record Suggestion(String job, long connection) {}
 
-  private volatile Suggestion lastJob;
-  private Run running;
-  private Function<Invocation, StaleSolveEvents.Outcome> staleRunner;
-  private Function<String, JobClient.Binding> setBindings;
+  private volatile @Nullable Suggestion lastJob;
+  private @Nullable Run running;
+  private @Nullable Function<@Nullable Invocation, StaleSolveEvents.Outcome> staleRunner;
+  private @Nullable Function<String, JobClient.Binding> setBindings;
 
   Path site() {
     return site;
@@ -209,20 +212,23 @@ final class SolveResults {
     var offer =
         acceptance.inspect(
             request, () -> origin != null && current(query), proposal::checkpointRolledBack);
+    // Inspect refuses a result that was not read whole, or whose job Studio no longer has.
+    var read = Objects.requireNonNull(result);
+    var owner = Objects.requireNonNull(origin);
     var files = acceptance.preview(offer);
     var designs = acceptance.designTexts(List.of(offer)).getFirst();
     return new Fetched(
-        JobReport.of(result, at),
-        result.edit().orElseThrow(),
-        new SolveReviews.Single(request, offer, origin, files, designs));
+        JobReport.of(read, at),
+        read.edit().orElseThrow(),
+        new SolveReviews.Single(request, offer, owner, files, designs));
   }
 
   /// Selectors are captured with the review. The Engine also verifies them against its evidence.
-  private Invocation checkFor(JobClient.Result result) {
+  private @Nullable Invocation checkFor(JobClient.@Nullable Result result) {
     return result == null || result.guard().isEmpty() ? null : check();
   }
 
-  Invocation check() {
+  @Nullable Invocation check() {
     var engine = engines.get();
     if (engine == null) return null;
     var context = lsp.context().orElse(null);
@@ -238,7 +244,7 @@ final class SolveResults {
     return running;
   }
 
-  Run running() {
+  @Nullable Run running() {
     return running;
   }
 
@@ -255,7 +261,7 @@ final class SolveResults {
   PreparedSet prepareSet(
       Proposal proposal,
       Run run,
-      Invocation invocation,
+      @Nullable Invocation invocation,
       Consumer<StaleSolveEvents.Progress> progress)
       throws IOException, InterruptedException {
     lsp.dateDesigns().join();
@@ -263,7 +269,8 @@ final class SolveResults {
     var outcome =
         staleRunner != null
             ? staleRunner.apply(invocation)
-            : run.command().run(invocation, progress);
+            // canRun: without a runner of its own, a run starts only when an engine built this.
+            : run.command().run(Objects.requireNonNull(invocation), progress);
     return prepareSet(proposal, run, outcome, invocation, started);
   }
 
@@ -274,7 +281,7 @@ final class SolveResults {
       Proposal proposal,
       Run run,
       StaleSolveEvents.Outcome outcome,
-      Invocation invocation,
+      @Nullable Invocation invocation,
       long started)
       throws IOException, InterruptedException {
     if (!(outcome instanceof StaleSolveEvents.ReviewSet set) || set.jobs().isEmpty())
@@ -381,7 +388,7 @@ final class SolveResults {
     jobs = client;
   }
 
-  void staleSolveForTest(Function<Invocation, StaleSolveEvents.Outcome> runner) {
+  void staleSolveForTest(Function<@Nullable Invocation, StaleSolveEvents.Outcome> runner) {
     staleRunner = runner;
   }
 

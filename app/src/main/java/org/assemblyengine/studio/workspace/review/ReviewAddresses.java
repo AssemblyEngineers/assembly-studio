@@ -22,6 +22,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.SecondEngine;
+import org.jspecify.annotations.Nullable;
 
 /// What a review says about the design, by element and address: the members of the elements before
 /// a checkpoint's changes, kept in memory when the checkpoint is taken, against the members after,
@@ -114,16 +115,18 @@ final class ReviewAddresses {
       long checkpoint, BooleanSupplier stillSaved, CompletableFuture<Void> completion) {}
 
   private final boolean available;
-  private final Function<LanguageContext, LanguageServer> openSavedEngine;
-  private Source savedSourceForTest;
+  private final Function<@Nullable LanguageContext, @Nullable LanguageServer> openSavedEngine;
+  private @Nullable Source savedSourceForTest;
   private Source source;
   private final Map<Long, Answers> before = new LinkedHashMap<>();
-  private Capture pending;
-  private Optional<String> readingBefore;
+  private @Nullable Capture pending;
+  private @Nullable Optional<String> readingBefore;
   private final Timer captureDeadline = new Timer(CAPTURE_MILLIS, event -> finish(UNREAD));
 
   ReviewAddresses(
-      Source source, boolean available, Function<LanguageContext, LanguageServer> openSavedEngine) {
+      Source source,
+      boolean available,
+      Function<@Nullable LanguageContext, @Nullable LanguageServer> openSavedEngine) {
     this.source = source;
     this.available = available;
     this.openSavedEngine = openSavedEngine;
@@ -253,7 +256,7 @@ final class ReviewAddresses {
 
   /// Checks the agent's saved text separately, so an open builder edit never appears as After.
   CompletableFuture<List<AddressChanges.Change>> savedChanges(
-      Review review, LanguageContext expectedContext) {
+      Review review, @Nullable LanguageContext expectedContext) {
     if (savedSourceForTest != null)
       return changes(savedSourceForTest, review, savedSourceForTest.snapshot());
     var engine = openSavedEngine.apply(expectedContext);
@@ -318,7 +321,7 @@ final class ReviewAddresses {
   }
 
   private static CompletableFuture<Answers> ask(
-      Source source, Set<String> paths, Optional<String> snapshot) {
+      Source source, @Nullable Set<String> paths, Optional<String> snapshot) {
     var none = CompletableFuture.completedFuture(new Answers(Map.of(), false));
     if (snapshot.isEmpty()) return none;
     var elements = source.elements();

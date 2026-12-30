@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.review;
 
 import java.io.IOException;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -13,6 +14,7 @@ import java.util.function.Function;
 import org.assemblyengine.studio.proposal.Proposal.KeepApproval;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.jspecify.annotations.Nullable;
 
 /// Serializes disk work for one proposal. The publishing executor owns admission and delivery. A
 /// refresh can propose a write, but only its current revision can reserve it. An admitted write
@@ -30,7 +32,7 @@ final class ProposalWork implements AutoCloseable {
 
   /// An editor approval can wait for the event thread, so commit takes it before any proposal lock.
   @FunctionalInterface
-  interface PreparedKeep<T> {
+  interface PreparedKeep<T extends @Nullable Object> {
     T commit(KeepApproval approval) throws IOException, InterruptedException;
   }
 
@@ -39,26 +41,27 @@ final class ProposalWork implements AutoCloseable {
     DesignHistory.KeepAdmission reserve() throws IOException;
   }
 
-  record EditorCommit<T>(T value, DesignHistory.KeepAdmission admission) {}
+  record EditorCommit<T extends @Nullable Object>(
+      T value, DesignHistory.@Nullable KeepAdmission admission) {}
 
   @FunctionalInterface
   private interface WriteSubmission<P, T> {
-    void submit(P write, BiConsumer<T, Throwable> completed);
+    void submit(P write, BiConsumer<T, @Nullable Throwable> completed);
   }
 
   private record Refresh<T>(
       Operation<T> read,
       Function<T, Optional<Operation<T>>> write,
-      Reservation reservation,
-      BiConsumer<T, Throwable> completed) {}
+      @Nullable Reservation reservation,
+      BiConsumer<T, @Nullable Throwable> completed) {}
 
   private final ExecutorService worker;
   private final Executor publish;
 
-  private Future<?> preparation;
-  private Runnable afterNextEditorCommit;
+  private @Nullable Future<?> preparation;
+  private @Nullable Runnable afterNextEditorCommit;
   private boolean refreshing;
-  private Runnable pendingRefresh;
+  private @Nullable Runnable pendingRefresh;
   private long revision;
   private boolean busy;
   private boolean closed;
@@ -84,15 +87,15 @@ final class ProposalWork implements AutoCloseable {
 
   /// The event thread keeps just the latest request behind an active read. A decision can discard
   /// that request before it reaches the worker, even if the active read has already returned.
-  <T> void refresh(Operation<T> read, BiConsumer<T, Throwable> completed) {
+  <T> void refresh(Operation<T> read, BiConsumer<T, @Nullable Throwable> completed) {
     refresh(read, ignored -> Optional.empty(), null, completed);
   }
 
   <T> void refresh(
       Operation<T> read,
       Function<T, Optional<Operation<T>>> write,
-      Reservation reservation,
-      BiConsumer<T, Throwable> completed) {
+      @Nullable Reservation reservation,
+      BiConsumer<T, @Nullable Throwable> completed) {
     if (closed) return;
     long current = ++revision;
     var refresh = new Refresh<>(read, write, reservation, completed);
@@ -105,12 +108,13 @@ final class ProposalWork implements AutoCloseable {
     refreshNext();
   }
 
-  private <T> void refreshRead(long current, Refresh<T> refresh, T result, Throwable problem) {
+  private <T> void refreshRead(
+      long current, Refresh<T> refresh, T result, @Nullable Throwable problem) {
     if (revision == current && problem == null) {
       var write = refresh.write().apply(result);
       if (write.isPresent()) {
-        refresh
-            .reservation()
+        // Only a refresh with a reservation gets a write.
+        Objects.requireNonNull(refresh.reservation())
             .acquire(token -> admitRefreshWrite(current, refresh, write.orElseThrow(), token));
         return;
       }
@@ -119,7 +123,10 @@ final class ProposalWork implements AutoCloseable {
   }
 
   private <T> void admitRefreshWrite(
-      long current, Refresh<T> refresh, Operation<T> write, SessionOperations.Token token) {
+      long current,
+      Refresh<T> refresh,
+      Operation<T> write,
+      SessionOperations.@Nullable Token token) {
     if (closed || revision != current) {
       release(token);
       if (!closed) finishRefresh(current, refresh, null, null);
@@ -128,7 +135,8 @@ final class ProposalWork implements AutoCloseable {
     submit(write, token, (result, problem) -> finishRefresh(current, refresh, result, problem));
   }
 
-  private <T> void finishRefresh(long current, Refresh<T> refresh, T result, Throwable problem) {
+  private <T> void finishRefresh(
+      long current, Refresh<T> refresh, @Nullable T result, @Nullable Throwable problem) {
     refreshing = false;
     try {
       if (revision == current) refresh.completed().accept(result, problem);
@@ -145,7 +153,8 @@ final class ProposalWork implements AutoCloseable {
     next.run();
   }
 
-  <T> void step(Operation<T> operation, Runnable started, BiConsumer<T, Throwable> completed) {
+  <T> void step(
+      Operation<T> operation, Runnable started, BiConsumer<T, @Nullable Throwable> completed) {
     step(operation, null, started, completed);
   }
 
@@ -155,27 +164,28 @@ final class ProposalWork implements AutoCloseable {
       Operation<Operation<T>> prepare,
       Reservation reservation,
       Runnable started,
-      BiConsumer<T, Throwable> completed) {
+      BiConsumer<T, @Nullable Throwable> completed) {
     prepareWrite(
         prepare,
-        (write, done) -> reservation.acquire(token -> runStep(write, token, done)),
+        (Operation<T> write, BiConsumer<T, @Nullable Throwable> done) ->
+            reservation.acquire(token -> runStep(write, token, done)),
         started,
         completed);
   }
 
   /// A prepared Keep takes its editor approval at the front of the file queue. The proposal owns
   /// the step through delivery, so an intervening refresh cannot observe an incomplete decision.
-  <T> void prepareEditorWrite(
+  <T extends @Nullable Object> void prepareEditorWrite(
       Operation<PreparedKeep<T>> prepare,
       EditorApproval approval,
       Executor editorWrites,
       Runnable started,
-      BiConsumer<EditorCommit<T>, Throwable> completed) {
+      BiConsumer<EditorCommit<T>, @Nullable Throwable> completed) {
     var afterCommit = afterNextEditorCommit;
     afterNextEditorCommit = null;
     prepareWrite(
         prepare,
-        (write, done) ->
+        (PreparedKeep<T> write, BiConsumer<EditorCommit<T>, @Nullable Throwable> done) ->
             editorWrites.execute(() -> {
               Operation<EditorCommit<T>> commit =
                   () -> {
@@ -189,12 +199,12 @@ final class ProposalWork implements AutoCloseable {
         completed);
   }
 
-  private static <T> EditorCommit<T> commitEditorWrite(
+  private static <T extends @Nullable Object> EditorCommit<T> commitEditorWrite(
       PreparedKeep<T> write, EditorApproval approval) throws IOException, InterruptedException {
     // The commit chooses when to ask for approval. Carry the history marks from that same
     // admission with its successful result rather than recapturing them on publication.
     class Admission implements KeepApproval {
-      private DesignHistory.KeepAdmission history;
+      private DesignHistory.@Nullable KeepAdmission history;
 
       @Override
       public void reserve() throws IOException {
@@ -210,10 +220,10 @@ final class ProposalWork implements AutoCloseable {
       Operation<P> prepare,
       WriteSubmission<P, T> submitWrite,
       Runnable started,
-      BiConsumer<T, Throwable> completed) {
+      BiConsumer<T, @Nullable Throwable> completed) {
     if (!startStep(started)) return;
     try {
-      BiConsumer<P, Throwable> prepared =
+      BiConsumer<P, @Nullable Throwable> prepared =
           (write, failure) -> admitPreparedWrite(submitWrite, completed, write, failure);
       preparation = worker.submit(() -> run(prepare, null, prepared));
     } catch (RejectedExecutionException refused) {
@@ -223,9 +233,9 @@ final class ProposalWork implements AutoCloseable {
 
   private <P, T> void admitPreparedWrite(
       WriteSubmission<P, T> submitWrite,
-      BiConsumer<T, Throwable> completed,
+      BiConsumer<T, @Nullable Throwable> completed,
       P write,
-      Throwable failure) {
+      @Nullable Throwable failure) {
     preparation = null;
     if (failure != null) {
       finishStep(completed, null, failure);
@@ -242,9 +252,9 @@ final class ProposalWork implements AutoCloseable {
   /// reconciled the result or transferred the remaining work to the editor's tracked file queue.
   <T> void step(
       Operation<T> operation,
-      Reservation reservation,
+      @Nullable Reservation reservation,
       Runnable started,
-      BiConsumer<T, Throwable> completed) {
+      BiConsumer<T, @Nullable Throwable> completed) {
     if (!startStep(started)) return;
     try {
       if (reservation == null) runStep(operation, null, completed);
@@ -269,7 +279,9 @@ final class ProposalWork implements AutoCloseable {
   }
 
   private <T> void runStep(
-      Operation<T> operation, SessionOperations.Token write, BiConsumer<T, Throwable> completed) {
+      Operation<T> operation,
+      SessionOperations.@Nullable Token write,
+      BiConsumer<T, @Nullable Throwable> completed) {
     if (closed) {
       release(write);
       return;
@@ -277,7 +289,10 @@ final class ProposalWork implements AutoCloseable {
     submit(operation, write, (result, problem) -> finishStep(completed, result, problem));
   }
 
-  private <T> void finishStep(BiConsumer<T, Throwable> completed, T result, Throwable problem) {
+  private <T> void finishStep(
+      BiConsumer<T, @Nullable Throwable> completed,
+      @Nullable T result,
+      @Nullable Throwable problem) {
     // A successful step may start the next step while it publishes its result.
     busy = false;
     try {
@@ -288,7 +303,9 @@ final class ProposalWork implements AutoCloseable {
   }
 
   private <T> void submit(
-      Operation<T> operation, SessionOperations.Token write, BiConsumer<T, Throwable> completed) {
+      Operation<T> operation,
+      SessionOperations.@Nullable Token write,
+      BiConsumer<T, @Nullable Throwable> completed) {
     try {
       worker.execute(() -> run(operation, write, completed));
     } catch (RejectedExecutionException refused) {
@@ -297,9 +314,11 @@ final class ProposalWork implements AutoCloseable {
   }
 
   private <T> void run(
-      Operation<T> read, SessionOperations.Token write, BiConsumer<T, Throwable> completed) {
-    T value = null;
-    Throwable failure = null;
+      Operation<T> read,
+      SessionOperations.@Nullable Token write,
+      BiConsumer<T, @Nullable Throwable> completed) {
+    @Nullable T value = null;
+    @Nullable Throwable failure = null;
     try {
       value = read.run();
     } catch (IOException | RuntimeException problem) {
@@ -313,7 +332,7 @@ final class ProposalWork implements AutoCloseable {
     publish.execute(() -> deliver(write, () -> completed.accept(result, problem)));
   }
 
-  private void deliver(SessionOperations.Token write, Runnable completed) {
+  private void deliver(SessionOperations.@Nullable Token write, Runnable completed) {
     try {
       if (!closed) completed.run();
     } finally {
@@ -321,7 +340,7 @@ final class ProposalWork implements AutoCloseable {
     }
   }
 
-  private static void release(SessionOperations.Token write) {
+  private static void release(SessionOperations.@Nullable Token write) {
     if (write == null) return;
     write.workerExited();
     write.published();

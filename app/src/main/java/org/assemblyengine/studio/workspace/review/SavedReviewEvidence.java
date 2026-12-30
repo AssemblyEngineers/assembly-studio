@@ -8,6 +8,7 @@ import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.workspace.review.ProposedFileCheck.Publication;
 import org.assemblyengine.studio.workspace.review.ProposedFileCheck.SavedText;
 import org.assemblyengine.studio.workspace.review.ProposedFileCheck.Standing;
+import org.jspecify.annotations.Nullable;
 
 /// Admits live evidence to a comparison of saved files on the event thread. The checkpoint supplies
 /// the files and Before. Only a check of the saved inputs can supply findings, and only its current
@@ -24,7 +25,7 @@ final class SavedReviewEvidence {
       Review review, Optional<List<Finding>> findings, boolean unsaved, boolean retireAddresses) {}
 
   private final LanguageServer server;
-  private Publication published;
+  private @Nullable Publication published;
   private boolean unsaved;
 
   SavedReviewEvidence(LanguageServer server) {

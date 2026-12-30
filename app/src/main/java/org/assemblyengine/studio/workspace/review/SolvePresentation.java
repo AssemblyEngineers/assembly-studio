@@ -20,6 +20,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.View3dPane.ProposalSlices;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The event thread's presentation of a solve. A comparison belongs to both the admitted review and
 /// the exact proposed data the extension prepared it from. Either lifetime can end first.
@@ -44,9 +45,9 @@ final class SolvePresentation {
     private final SolveReviews.Single owner;
     private final JobPreviews.Data data;
     private final Jobs.Preview preview;
-    private Jobs.PreviewSide side;
-    private Registration overlay;
-    private Registration onEnd;
+    private Jobs.@Nullable PreviewSide side;
+    private @Nullable Registration overlay;
+    private @Nullable Registration onEnd;
 
     private Comparison(SolveReviews.Single owner, JobPreviews.Data data, Jobs.Preview preview) {
       this.owner = owner;
@@ -61,7 +62,7 @@ final class SolvePresentation {
 
   /// @param unchanged whether what was accepted is still what the files hold
   private record Accepted(
-      DesignHistory.Step step,
+      DesignHistory.@Nullable Step step,
       long designGeneration,
       long publishedAt,
       JButton undo,
@@ -72,10 +73,10 @@ final class SolvePresentation {
   private final ReviewPane pane;
   private final StatusBar status;
   private final Surface surface;
-  private Comparison comparison;
-  private Notice notice;
-  private Viewport.Overlay boxes;
-  private Registration boxesShown;
+  private @Nullable Comparison comparison;
+  private @Nullable Notice notice;
+  private Viewport.@Nullable Overlay boxes;
+  private @Nullable Registration boxesShown;
   private final List<Registration> kits = new ArrayList<>();
 
   SolvePresentation(SolveReviews reviews, ReviewPane pane, StatusBar status, Surface surface) {
@@ -85,8 +86,8 @@ final class SolvePresentation {
     this.surface = surface;
   }
 
-  Jobs.Preview attachPreview(
-      SolveReviews.Single owner, JobPreviews.Data data, Jobs.Preview preview) {
+  Jobs.@Nullable Preview attachPreview(
+      SolveReviews.Single owner, JobPreviews.@Nullable Data data, Jobs.@Nullable Preview preview) {
     clearPreview();
     if (data == null || preview == null || !data.pending() || reviews.single() != owner)
       return null;
@@ -96,7 +97,7 @@ final class SolvePresentation {
     return preview;
   }
 
-  private boolean current(Comparison expected) {
+  private boolean current(@Nullable Comparison expected) {
     return expected != null
         && comparison == expected
         && reviews.single() == expected.owner
@@ -104,12 +105,12 @@ final class SolvePresentation {
   }
 
   boolean canSwitchPreview() {
-    return current(comparison) && comparison.side != null;
+    return comparison != null && current(comparison) && comparison.side != null;
   }
 
   void togglePreview() {
     var current = comparison;
-    if (!canSwitchPreview()) return;
+    if (current == null || !canSwitchPreview()) return;
     showSide(
         current,
         current.side == Jobs.PreviewSide.PROPOSED
@@ -119,7 +120,7 @@ final class SolvePresentation {
 
   void reveal(SolveReviews.Single owner) {
     var next = comparison;
-    if (!current(next) || next.owner != owner) return;
+    if (next == null || !current(next) || next.owner != owner) return;
     showSide(next, Jobs.PreviewSide.PROPOSED);
     // The extension can release its job or close the workspace inside the shown callback.
     if (current(next))
@@ -153,7 +154,7 @@ final class SolvePresentation {
     var old = comparison;
     if (old == null) return;
     comparison = null;
-    old.onEnd.close();
+    if (old.onEnd != null) old.onEnd.close();
     pane.clearSolvePreview();
     if (old.overlay != null) old.overlay.close();
   }
@@ -209,7 +210,10 @@ final class SolvePresentation {
   }
 
   void accepted(
-      DesignHistory.Step step, long designGeneration, boolean survey, BooleanSupplier unchanged) {
+      DesignHistory.@Nullable Step step,
+      long designGeneration,
+      boolean survey,
+      BooleanSupplier unchanged) {
     var saved = Ui.small(survey ? "Survey accepted." : "Solve accepted.", "text-secondary");
     saved.setName("solveAcceptanceComplete");
     var undo =
@@ -225,11 +229,11 @@ final class SolvePresentation {
     status.setSolveConfirmation(Ui.row(StudioTheme.px("space-4"), saved, undo));
   }
 
-  boolean confirms(DesignHistory.Step step) {
+  boolean confirms(DesignHistory.@Nullable Step step) {
     return notice instanceof Accepted accepted && accepted.step() == step;
   }
 
-  void refreshUndo(DesignHistory.Step step, boolean acceptedSolve) {
+  void refreshUndo(DesignHistory.@Nullable Step step, boolean acceptedSolve) {
     if (!(notice instanceof Accepted accepted)) return;
     if (!acceptedSolve || accepted.step() != step) {
       clearNotice();

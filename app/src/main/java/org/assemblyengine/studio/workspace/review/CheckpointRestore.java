@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -18,6 +19,7 @@ import org.assemblyengine.studio.workspace.editor.RestoreApproval;
 import org.assemblyengine.studio.workspace.editor.RestoreSummary;
 import org.assemblyengine.studio.workspace.editor.RestoredFiles;
 import org.assemblyengine.studio.workspace.editor.RestoredTabs;
+import org.jspecify.annotations.Nullable;
 
 /// Putting a checkpoint's files back, from the editor's agreement to reserve its tabs until the
 /// tabs are reconciled with the restored files, recovering a saved copy, which is such a restore,
@@ -105,16 +107,17 @@ final class CheckpointRestore {
   /// @param moved whether a failure is the decision's subject moving, which Review has already
   ///   reported
   void restore(
-      DecisionSubject subject,
+      @Nullable DecisionSubject subject,
       RestoreApproval approval,
       ProposalWork.Operation<CheckpointReview.Restored> operation,
       BiConsumer<CheckpointReview.Restored, RestoredTabs> complete,
       Predicate<Throwable> moved) {
     if (review.closed()) return;
     var why = blocked.get();
+    // Every restore comes from a review or a saved copy of the site's proposal, so it is open.
     if (why == null
-        && (!approval.covers(review.proposal().checkpoint()) || !editor.beginRestore(approval)))
-      why = CHANGED;
+        && (!approval.covers(Objects.requireNonNull(review.proposal()).checkpoint())
+            || !editor.beginRestore(approval))) why = CHANGED;
     if (why != null) {
       decisions.endDecision();
       status.message(why);
@@ -153,7 +156,8 @@ final class CheckpointRestore {
       steps.problem(
           "Studio couldn’t save a local backup. No site files changed.",
           "Check disk space and write access to the backup folder, then try again.",
-          backup.getCause(),
+          // Made only from the write that failed.
+          Objects.requireNonNull(backup.getCause()),
           null,
           null,
           null);
@@ -181,7 +185,8 @@ final class CheckpointRestore {
   /// Lists the saved copies, lets the builder choose and confirm one, then puts it back after
   /// saving today's files as a copy of their own. It changes only local files.
   void recover(Recovered told) {
-    var owner = review.proposal();
+    // The command is refused until the site's proposal is open.
+    var owner = Objects.requireNonNull(review.proposal());
     steps.background(
         owner::savedCheckpoints,
         saved -> {
@@ -193,7 +198,7 @@ final class CheckpointRestore {
           var chosen = recoveryChoice.choose(saved);
           if (chosen.isEmpty()) return;
           steps.background(
-              () -> review.proposal().pendingRecovery(chosen.get()),
+              () -> owner.pendingRecovery(chosen.get()),
               recovery -> confirmRecovery(recovery, told));
         });
   }
@@ -205,7 +210,9 @@ final class CheckpointRestore {
       status.message("Your files already match checkpoint " + recovery.id() + ".");
       return;
     }
-    var approval = new RestoreApproval(editor.openTabs(), plan, review.proposal().checkpoint());
+    // A recovery is read from the site's proposal, so it is open.
+    var proposal = Objects.requireNonNull(review.proposal());
+    var approval = new RestoreApproval(editor.openTabs(), plan, proposal.checkpoint());
     var unsaved = approval.unsaved();
     if (!unsaved.isEmpty()) {
       status.message(
@@ -216,11 +223,11 @@ final class CheckpointRestore {
               + ".");
       return;
     }
-    if (!recoveryConfirmation.confirm(recovery, review.proposal().nextNumber())) return;
+    if (!recoveryConfirmation.confirm(recovery, proposal.nextNumber())) return;
     restore(
         null,
         approval,
-        () -> checkpoints.recover(review.proposal(), recovery),
+        () -> checkpoints.recover(proposal, recovery),
         (result, tabs) ->
             told.recovered(
                 "Checkpoint "

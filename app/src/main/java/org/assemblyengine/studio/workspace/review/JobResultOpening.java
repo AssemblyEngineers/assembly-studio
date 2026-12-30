@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.awt.Component;
 import java.awt.GraphicsEnvironment;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
@@ -14,6 +15,7 @@ import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.jspecify.annotations.Nullable;
 
 /// Opens a job's result in Review: one query at a time, and a result that finished while Review was
 /// busy, once Review is free.
@@ -44,7 +46,7 @@ final class JobResultOpening {
   private final ReviewReturn tabs;
   private final Supplier<String> unavailable;
   private final BiConsumer<SolveResults.PreviewResult, JobPreviews.Data> show;
-  private SolveResults.JobQuery opening;
+  private SolveResults.@Nullable JobQuery opening;
   private boolean waitingQueued;
   private Choice choice = this::ask;
 
@@ -135,7 +137,7 @@ final class JobResultOpening {
 
   /// The chooser runs a nested event loop. A module can offer the same result, or another proposal
   /// can take Review, before the builder confirms the job id.
-  private String preview(String id) {
+  private @Nullable String preview(String id) {
     if (opening != null
         && opening.id().equals(id)
         && results.current(opening)
@@ -152,7 +154,8 @@ final class JobResultOpening {
     var query = results.query(id);
     opening = query;
     steps.background(
-        () -> results.prepare(review.proposal(), query),
+        // Preview is refused until the site's proposal is open.
+        () -> results.prepare(Objects.requireNonNull(review.proposal()), query),
         prepared -> {
           if (finishOpening(query)) show(prepared, query);
         },
@@ -220,9 +223,10 @@ final class JobResultOpening {
     var fetched = prepared.fetched();
     var report = fetched.report();
     previews.received(report.job(), query.connection(), report.received());
-    if (fetched.store() != null && fetched.store().changesNothing()) {
+    var store = fetched.store();
+    if (store != null && store.changesNothing()) {
       steps.background(
-          () -> results.discard(fetched.store()).join(),
+          () -> results.discard(store).join(),
           ignored -> finishUnchanged(query, null),
           failure -> finishUnchanged(query, failure));
       return;
@@ -254,7 +258,7 @@ final class JobResultOpening {
     }
   }
 
-  private void finishUnchanged(SolveResults.JobQuery query, Throwable failure) {
+  private void finishUnchanged(SolveResults.JobQuery query, @Nullable Throwable failure) {
     if (retired(query)) return;
     previews.decide(query.id(), query.origin(), "discarded");
     if (review.closed() || opening != null || review.isOpen()) return;
@@ -286,7 +290,8 @@ final class JobResultOpening {
   /// of Accept that waits for the editor is cancelled first.
   void decline(String outcome) {
     if (solves.deferred()) solveView.cancelWaiting();
-    var open = solves.single();
+    // Reject is offered only while a job result is open.
+    var open = Objects.requireNonNull(solves.single());
     if (retiredOffer(open)) return;
     steps.background(
         () -> results.discard(open).join(),

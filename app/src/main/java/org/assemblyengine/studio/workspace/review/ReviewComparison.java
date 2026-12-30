@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.awt.GraphicsEnvironment;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
@@ -9,6 +10,7 @@ import java.util.function.Supplier;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.jspecify.annotations.Nullable;
 
 /// Where the open review's comparison is shown: in the editor and the 3D view while Review is the
 /// selected pane, or paused while the builder works in a file's source.
@@ -29,7 +31,7 @@ final class ReviewComparison {
   private final Consumer<Boolean> cellNotice;
   private boolean paused;
   // The cells the 3D view compares for an agent's review, or null for any other review.
-  private Review cells;
+  private @Nullable Review cells;
 
   ReviewComparison(
       ReviewPane pane,
@@ -93,7 +95,7 @@ final class ReviewComparison {
   }
 
   /// The cells of an agent's review for the 3D view, or null to compare none.
-  void compareCells(Review next) {
+  void compareCells(@Nullable Review next) {
     cells = next;
   }
 
@@ -115,7 +117,7 @@ final class ReviewComparison {
   }
 
   /// Why the selected file's source cannot be opened, or null when it can.
-  String sourceReason() {
+  @Nullable String sourceReason() {
     var file = file();
     if (file == null) return "Select a file that needs review.";
     if (!file.text() || pane.showingAgent() && file.data())
@@ -128,7 +130,8 @@ final class ReviewComparison {
 
   void openSource() {
     if (sourceReason() != null) return;
-    var file = file();
+    // It gives a reason when no file is selected.
+    var file = Objects.requireNonNull(file());
     openFile(file, () -> ReviewPane.firstChangedLine(file));
   }
 
@@ -152,15 +155,15 @@ final class ReviewComparison {
     } else editor.open(path, line, 1);
   }
 
-  private JComponent source() {
+  private @Nullable JComponent source() {
     return pane.showingAgent() ? pane.proposalFiles.diff() : pane.checkpointComparison();
   }
 
-  private boolean hasPaused(JComponent source) {
+  private boolean hasPaused(@Nullable JComponent source) {
     return paused && source != null;
   }
 
-  private Review.FileDiff file() {
+  private Review.@Nullable FileDiff file() {
     return pane.showingAgent() ? pane.proposalFiles.selectedFile() : pane.checkpointFile();
   }
 }

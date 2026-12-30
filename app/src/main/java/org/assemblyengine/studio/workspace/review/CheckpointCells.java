@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -21,6 +22,7 @@ import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.workspace.site.SecondEngine;
+import org.jspecify.annotations.Nullable;
 
 /// The design cells of a checkpoint that kept none, read again from the checkpoint's own files.
 ///
@@ -58,15 +60,15 @@ final class CheckpointCells {
       "Data files changed too, so the checkpoint’s cells can’t be rebuilt from its files.";
 
   private final Path site;
-  private final Function<LanguageContext, LanguageServer> openEngine;
-  private Key asked;
-  private CompletableFuture<DesignCellsFile> reading;
+  private final Function<LanguageContext, @Nullable LanguageServer> openEngine;
+  private @Nullable Key asked;
+  private @Nullable CompletableFuture<DesignCellsFile> reading;
   private boolean closed;
   private boolean retrying;
 
   /// @param openEngine starts a second engine with the given inputs, or gives null when none can be
   ///   started
-  CheckpointCells(Path site, Function<LanguageContext, LanguageServer> openEngine) {
+  CheckpointCells(Path site, Function<LanguageContext, @Nullable LanguageServer> openEngine) {
     this.site = site;
     this.openEngine = openEngine;
   }
@@ -78,7 +80,11 @@ final class CheckpointCells {
   synchronized Now cells(Review review, Optional<LanguageContext> context, Runnable done) {
     if (closed) return Now.NONE;
     var inputs = context.orElse(null);
-    if (review.before().isPresent() || review.files().isEmpty() || !canPlaceCells(inputs)) {
+    if (review.before().isPresent()
+        || review.files().isEmpty()
+        || inputs == null
+        || inputs.snapshot() == null
+        || inputs.registry() == null) {
       retireRead();
       return Now.NONE;
     }
@@ -100,11 +106,8 @@ final class CheckpointCells {
             Map.copyOf(texts));
     if (needsRead(key)) startRead(key, texts, inputs, done);
     retrying = false;
-    return readStatus(reading);
-  }
-
-  private static boolean canPlaceCells(LanguageContext inputs) {
-    return inputs != null && inputs.snapshot() != null && inputs.registry() != null;
+    // The first request always starts a read, and a retired one forgets its key with it.
+    return readStatus(Objects.requireNonNull(reading));
   }
 
   private static boolean canSupplyCheckpointText(Review.FileDiff file) {
@@ -135,7 +138,8 @@ final class CheckpointCells {
       return new Now(Optional.empty(), Optional.of(new Review.Again(READING, "", false)));
     if (!read.isCompletedExceptionally())
       return new Now(Optional.of(read.join()), Optional.empty());
-    var failure = failure(read);
+    // Only a read that ended exceptionally gets here.
+    var failure = Objects.requireNonNull(failure(read));
     return new Now(
         Optional.empty(),
         Optional.of(new Review.Again(rebuildProblem(failure), detail(failure), true)));
@@ -169,7 +173,7 @@ final class CheckpointCells {
     asked = null;
   }
 
-  private static Throwable failure(CompletableFuture<?> failed) {
+  private static @Nullable Throwable failure(CompletableFuture<?> failed) {
     try {
       failed.join();
       return null;

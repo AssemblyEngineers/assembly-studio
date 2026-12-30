@@ -719,7 +719,7 @@ public final class Proposal {
   ///
   /// @throws StaleReview if the review or its saved files changed
   /// @throws IOException if the files cannot be checked or the checkpoint cannot be discarded
-  public synchronized void discardUnchanged(ProposalView shown) throws IOException {
+  public synchronized void discardUnchanged(@Nullable ProposalView shown) throws IOException {
     requireActiveAgentReview(shown);
     if (decisions.values().stream().anyMatch(Decision::kept))
       throw new StaleReview("This review still has kept changes. Review the saved files again.");
@@ -734,7 +734,7 @@ public final class Proposal {
     return true;
   }
 
-  private void requireActiveAgentReview(ProposalView shown) throws StaleReview {
+  private void requireActiveAgentReview(@Nullable ProposalView shown) throws StaleReview {
     // A stopped restore is a report. The store still refuses a replayable journal at commit.
     if (view != shown || !isTentativeAgentReview() || reopenedAcceptance != null)
       throw new StaleReview("This agent review changed. Open Review again.");

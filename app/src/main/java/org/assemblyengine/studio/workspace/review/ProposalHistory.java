@@ -6,6 +6,7 @@ import java.text.Normalizer;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.WeakHashMap;
@@ -18,6 +19,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.jspecify.annotations.Nullable;
 
 /// A durable acceptance occupies one shared editor history step across all affected files. The step
 /// owns its checkpoint lease and the review evidence that Undo may reopen.
@@ -28,7 +30,7 @@ final class ProposalHistory {
   interface ReplayPresentation {
     void replayStarted();
 
-    void replayFinished(Proposal.Acceptance decision, boolean redo, String problem);
+    void replayFinished(Proposal.Acceptance decision, boolean redo, @Nullable String problem);
   }
 
   private record Draft(long checkpoint, Map<Path, DraftMark> boundaries) {}
@@ -39,11 +41,11 @@ final class ProposalHistory {
   private final ReviewAddresses addresses;
   private final ReplayPresentation presentation;
   private final Map<DesignHistory.Step, ReviewSolveStanding.Saved> standings = new WeakHashMap<>();
-  private Draft draft;
+  private @Nullable Draft draft;
   // Replay keeps the command's target even while that step is on the redo side of history.
-  private DesignHistory.Step last;
+  private DesignHistory.@Nullable Step last;
   private boolean lastApplied;
-  private DesignHistory.Step reopened;
+  private DesignHistory.@Nullable Step reopened;
   private boolean closed;
 
   ProposalHistory(
@@ -59,19 +61,19 @@ final class ProposalHistory {
     this.presentation = presentation;
   }
 
-  DesignHistory.Step last() {
+  DesignHistory.@Nullable Step last() {
     return last;
   }
 
-  DesignHistory.Step reopened() {
+  DesignHistory.@Nullable Step reopened() {
     return reopened;
   }
 
-  ReviewSolveStanding.Saved reopenedStanding() {
+  ReviewSolveStanding.@Nullable Saved reopenedStanding() {
     return standings.get(reopened);
   }
 
-  String undoableTitle(Proposal owner) {
+  @Nullable String undoableTitle(@Nullable Proposal owner) {
     if (last != null) return lastApplied ? last.name : null;
     return owner == null
         ? null
@@ -163,7 +165,7 @@ final class ProposalHistory {
       Proposal owner,
       Proposal.Acceptance decision,
       List<Path> designFiles,
-      DesignHistory.KeepAdmission admission) {
+      DesignHistory.@Nullable KeepAdmission admission) {
     var files = filesChangedBy(decision, designFiles);
     if (files.isEmpty()) {
       editor.releaseCheckpointHistory(owner, decision);
@@ -210,7 +212,7 @@ final class ProposalHistory {
     private final Proposal owner;
     private final Proposal.Acceptance decision;
     private final Set<Path> files;
-    private DesignHistory.Step step;
+    private DesignHistory.@Nullable Step step;
 
     RetainedAcceptance(Proposal owner, Proposal.Acceptance decision, Set<Path> files) {
       this.owner = owner;
@@ -219,9 +221,11 @@ final class ProposalHistory {
     }
 
     DesignHistory.Step remember(
-        boolean alreadyUndone, Map<Path, DraftMark> draft, DesignHistory.KeepAdmission admission) {
+        boolean alreadyUndone,
+        Map<Path, DraftMark> draft,
+        DesignHistory.@Nullable KeepAdmission admission) {
       // Editor history creates the step before it can replay or release this acceptance.
-      step =
+      var built =
           new DesignHistory.Step(
               DesignHistory.acceptanceTitle(decision),
               files,
@@ -229,19 +233,25 @@ final class ProposalHistory {
               this::release,
               false,
               this::checkDiscard);
+      step = built;
       // Preview history reports its own outcome after the Review callback has run.
       if (!decision.solve() && !decision.agent() && decision.source() == null)
-        step.outcomes(CHECKPOINT_UNDONE, null);
-      if (admission == null) editor.rememberHistory(step, alreadyUndone);
-      else editor.rememberAcceptance(step, draft, admission);
-      return step;
+        built.outcomes(CHECKPOINT_UNDONE, null);
+      if (admission == null) editor.rememberHistory(built, alreadyUndone);
+      else editor.rememberAcceptance(built, draft, admission);
+      return built;
     }
 
     private void checkDiscard(DesignHistory.Discard discard) throws IOException {
-      owner.checkAcceptanceDiscard(decision, checkpointDiscard(files, discard));
+      // History only asks when there is later text to drop.
+      var dropped = Objects.requireNonNull(checkpointDiscard(files, discard));
+      owner.checkAcceptanceDiscard(decision, dropped);
     }
 
-    private void replay(boolean redo, DesignHistory.Discard discard, Consumer<String> done) {
+    private void replay(
+        boolean redo, DesignHistory.@Nullable Discard discard, Consumer<String> done) {
+      // Only the step that remember built calls this.
+      var replayed = Objects.requireNonNull(step);
       presentation.replayStarted();
       editor.replayCheckpoint(
           owner,
@@ -249,14 +259,15 @@ final class ProposalHistory {
           redo,
           checkpointDiscard(files, discard),
           problem -> {
-            finishReplay(step, decision, redo, problem);
+            finishReplay(replayed, decision, redo, problem);
             done.accept(problem);
           });
     }
 
     private void release() {
       editor.releaseCheckpointHistory(owner, decision);
-      forget(step);
+      // Only the step that remember built calls this.
+      forget(Objects.requireNonNull(step));
     }
   }
 
@@ -279,7 +290,10 @@ final class ProposalHistory {
   }
 
   private void finishReplay(
-      DesignHistory.Step step, Proposal.Acceptance decision, boolean redo, String problem) {
+      DesignHistory.Step step,
+      Proposal.Acceptance decision,
+      boolean redo,
+      @Nullable String problem) {
     if (!closed && problem == null) {
       if (redo) last = step;
       if (last == step) lastApplied = redo;
@@ -303,8 +317,8 @@ final class ProposalHistory {
     standings.remove(step);
   }
 
-  private static CheckpointStore.Discard checkpointDiscard(
-      Set<Path> files, DesignHistory.Discard discard) {
+  private static CheckpointStore.@Nullable Discard checkpointDiscard(
+      Set<Path> files, DesignHistory.@Nullable Discard discard) {
     if (discard == null) return null;
     return new CheckpointStore.Discard(
         discard.file().toString().replace('\\', '/'),

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -18,10 +19,12 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Review;
+import org.jspecify.annotations.Nullable;
 
 /// One assessment for the decision, the findings list and the spatial comparison. A successful
 /// compile can describe older inputs or an open buffer instead of the files on disk.
-record ProposedFileCheck(Standing standing, String message, String action, boolean cellsPending) {
+record ProposedFileCheck(
+    Standing standing, String message, @Nullable String action, boolean cellsPending) {
   /// Which files the findings describe.
   enum Standing {
     /// The check is of the proposed files as they are.
@@ -33,7 +36,10 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
   }
 
   record EngineState(
-      boolean running, boolean chosenInputs, boolean current, LanguageServer.CheckStop stop) {}
+      boolean running,
+      boolean chosenInputs,
+      boolean current,
+      LanguageServer.@Nullable CheckStop stop) {}
 
   enum SavedText {
     MATCHES,
@@ -75,7 +81,7 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
   }
 
   /// One observation supplies both the findings and the binding against which cells are judged.
-  record Publication(CheckStamp stamp, List<Finding> findings) {
+  record Publication(@Nullable CheckStamp stamp, List<Finding> findings) {
     EngineState engine() {
       return stamp == null ? new EngineState(true, false, false, null) : stamp.engine();
     }
@@ -120,7 +126,7 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
       return cells.isPresent() && (stamp == null || !cells.equals(stamp.compile()));
     }
 
-    boolean sameCheck(Publication previous) {
+    boolean sameCheck(@Nullable Publication previous) {
       return stamp != null && previous != null && stamp.equals(previous.stamp);
     }
 
@@ -137,7 +143,8 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
       return snapshot.isPresent()
           && hasCurrentBinding()
           && stillCurrent(server)
-          && snapshot.equals(stamp.retained());
+          // A stamp that is still current is there.
+          && snapshot.equals(Objects.requireNonNull(stamp).retained());
     }
 
     Review caution(Review review, Optional<ReviewCompile> cells, boolean reopened) {
@@ -212,7 +219,7 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
   }
 
   static ProposedFileCheck evaluate(
-      EngineState engine, int findings, long solves, String unplaced) {
+      EngineState engine, int findings, long solves, @Nullable String unplaced) {
     if (engine.running()) return stale("Checking the proposed files…");
     if (!engine.chosenInputs()) {
       var stop = engine.stop();
@@ -259,7 +266,7 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
   /// @param unplaced why the engine placed no cells, or null when it could: the findings about
   ///   cells, such as blocks left floating, come only from placed cells, so a clean check without
   ///   them must not read as a pass
-  static String changedFilesCheck(int findings, long solves, String unplaced) {
+  static String changedFilesCheck(int findings, long solves, @Nullable String unplaced) {
     int found = (int) (findings - solves);
     var parts = new ArrayList<String>(2);
     if (found > 0) parts.add(found + (found == 1 ? " finding" : " findings"));
@@ -276,7 +283,7 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
 
   /// Why the engine places no cells with these inputs, or null when it can: placing cells needs
   /// both a world snapshot and a block list.
-  static String unplaced(Optional<LanguageContext> context) {
+  static @Nullable String unplaced(Optional<LanguageContext> context) {
     if (context.isEmpty()) return null;
     if (context.get().snapshot() == null) return "no world snapshot is chosen";
     if (context.get().registry() == null) return "no block list is chosen";

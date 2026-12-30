@@ -11,6 +11,7 @@ import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.run.JobReport;
+import org.jspecify.annotations.Nullable;
 
 /// The solve under review and its acceptance admission. A review set is one offer in solve order,
 /// so no member can be submitted separately. The editor and transaction still check file versions,
@@ -40,7 +41,7 @@ final class SolveReviews {
       return offer.design() == null;
     }
 
-    boolean designChanged(Long openVersion) {
+    boolean designChanged(@Nullable Long openVersion) {
       return !Objects.equals(openVersion, offer.version());
     }
 
@@ -79,7 +80,10 @@ final class SolveReviews {
   }
 
   record AcceptanceFacts(
-      long designGeneration, Long openVersion, boolean ownsJob, SolveAdmission editorAdmission) {}
+      long designGeneration,
+      @Nullable Long openVersion,
+      boolean ownsJob,
+      SolveAdmission editorAdmission) {}
 
   enum Admission {
     READY,
@@ -98,8 +102,8 @@ final class SolveReviews {
 
   // UI transitions run on the event thread. The transaction checks review identity and
   // invalidation together on the editor's I/O thread.
-  private volatile Active active;
-  private Deferred deferred;
+  private volatile @Nullable Active active;
+  private @Nullable Deferred deferred;
   // The latest time a design file is known to have changed, by System.nanoTime.
   private OptionalLong designChanged = OptionalLong.empty();
 
@@ -107,12 +111,12 @@ final class SolveReviews {
     return active != null;
   }
 
-  Single single() {
+  @Nullable Single single() {
     var now = active;
     return now != null && now.offer() instanceof Single single ? single : null;
   }
 
-  Batch batch() {
+  @Nullable Batch batch() {
     var now = active;
     return now != null && now.offer() instanceof Batch batch ? batch : null;
   }
@@ -185,12 +189,14 @@ final class SolveReviews {
     return needsRerun() || designGeneration != batch.generation() || changedSince(batch.started());
   }
 
-  Block batchBlock(
+  @Nullable Block batchBlock(
       long designGeneration, Predicate<Path> unsaved, Supplier<SolveAdmission> editor) {
-    var batch = batch();
+    // Only asked while a set is open.
+    var batch = Objects.requireNonNull(batch());
     if (outOfDate(batch, designGeneration)) return Block.OutOfDate.INSTANCE;
     for (var member : batch.members()) {
-      var design = member.offer().design();
+      // A set holds only solves, and a solve offer names its design.
+      var design = Objects.requireNonNull(member.offer().design());
       // The command line solved the saved file, so an open one may hold only that text.
       if (unsaved.test(design)) return new Block.Unsaved(design);
     }
@@ -229,13 +235,13 @@ final class SolveReviews {
     return deferred;
   }
 
-  Deferred cancelDeferred() {
+  @Nullable Deferred cancelDeferred() {
     var waiting = deferred;
     deferred = null;
     return waiting;
   }
 
-  Deferred pending() {
+  @Nullable Deferred pending() {
     return deferred;
   }
 

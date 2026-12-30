@@ -5,6 +5,8 @@ import java.io.UncheckedIOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /// A file or folder of the site that Studio may not read, said in words. The failure the disk gives
 /// for it names only a path, which says neither what went wrong nor what to do.
@@ -18,11 +20,12 @@ final class UnreadableFiles extends IOException {
   /// The words alone, so that a failure shown with its own text shows no class name before them.
   @Override
   public String toString() {
-    return getMessage();
+    // The constructor gives it one.
+    return Objects.requireNonNull(getMessage());
   }
 
   /// Whether `detail` is the text of such a failure.
-  static boolean says(String detail) {
+  static boolean says(@Nullable String detail) {
     return detail != null && detail.startsWith(START);
   }
 

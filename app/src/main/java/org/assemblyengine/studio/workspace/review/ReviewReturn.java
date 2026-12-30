@@ -18,6 +18,7 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.site.ElementLocation;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Where the builder was when Review opened, and the way back there once a decision closes it.
 ///
@@ -33,13 +34,13 @@ final class ReviewReturn {
     void showPane(String id);
 
     /// The selected right-column tab, without considering keyboard focus.
-    String selectedTaskPane();
+    @Nullable String selectedTaskPane();
 
     /// Brings a pane to the front and puts keyboard focus in it.
     void focusPane(String id);
 
     /// The address inside the selected element that is current, or null.
-    ShapeId currentAddress();
+    @Nullable ShapeId currentAddress();
 
     /// Selects an address in the Inspector and the preview without taking keyboard focus, and keeps
     /// it selected through the reload of the element's members that a decision causes.
@@ -51,16 +52,16 @@ final class ReviewReturn {
 
   /// Where the builder was when Review opened, caret included.
   private record Place(
-      String pane,
-      String element,
-      Path file,
+      @Nullable String pane,
+      @Nullable String element,
+      @Nullable Path file,
       int line,
-      ShapeId address,
+      @Nullable ShapeId address,
       WeakReference<Component> focus,
-      Path caretFile,
+      @Nullable Path caretFile,
       int caretLine,
       int caretColumn) {
-    Place withFocus(Component next) {
+    Place withFocus(@Nullable Component next) {
       return new Place(
           pane,
           element,
@@ -91,8 +92,8 @@ final class ReviewReturn {
   private final BooleanSupplier returnAvailable;
   private final Panes panes;
   private final ReviewComparison comparison;
-  private Place place;
-  private ReviewNavigation.Revision endingAt;
+  private @Nullable Place place;
+  private ReviewNavigation.@Nullable Revision endingAt;
   private boolean closed;
 
   /// @param designFiles the site's design files, to place an element by its declaration
@@ -161,7 +162,7 @@ final class ReviewReturn {
     navigation.opened();
   }
 
-  private ElementLocation reviewElement(String name, Path file) {
+  private @Nullable ElementLocation reviewElement(String name, @Nullable Path file) {
     for (var element : lsp.elements()) {
       if (!element.name().equals(name)) continue;
       var location = ElementLocation.from(element, designFiles.get()).orElse(null);
@@ -172,7 +173,7 @@ final class ReviewReturn {
 
   /// Where the builder was working when Review opened: not Review and not the agent, which are
   /// where the decision is made, but the editor, preview or Inspector it interrupted.
-  private Component workFocus() {
+  private @Nullable Component workFocus() {
     var owner =
         CommandPalette.focusBeforePalette(
             KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner());
@@ -202,14 +203,15 @@ final class ReviewReturn {
     place = null;
     endingAt = null;
     navigation.ended();
-    if (expected == null) return NOTHING;
+    // Nothing is expected back unless a place was remembered.
+    if (expected == null || previous == null) return NOTHING;
     return () -> {
       if (!stillCurrent(expected) || !restoreLocation(previous, expected))
         navigation.stopTracking(expected);
     };
   }
 
-  private ReviewNavigation.Revision prepare() {
+  private ReviewNavigation.@Nullable Revision prepare() {
     if (closed
         || place == null
         || !navigation.ownsLocation()
@@ -262,7 +264,7 @@ final class ReviewReturn {
         || editor.restoreOpenElement(previous.file(), previous.line(), 1);
   }
 
-  private void restoreFocus(Component target, ReviewNavigation.Revision expected) {
+  private void restoreFocus(@Nullable Component target, ReviewNavigation.Revision expected) {
     var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
     if (GraphicsEnvironment.isHeadless() && !(keys instanceof FocusReturn.Grants)) {
       navigation.stopTracking(expected);

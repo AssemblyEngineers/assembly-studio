@@ -59,6 +59,7 @@ import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.review.ProposedFileCheck.Standing;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Finish;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Presentation;
+import org.jspecify.annotations.Nullable;
 
 /// File choices and their status stay together. The editor owns the selected file's diff.
 final class ProposalFiles extends StudioPanel {
@@ -80,7 +81,7 @@ final class ProposalFiles extends StudioPanel {
   private final Prose conflictNote = Prose.of("", "text-primary");
   private final JButton openConflict;
   private final JPanel conflictCard;
-  private Path conflict;
+  private @Nullable Path conflict;
   private final Prose cellResult = Prose.small("Cells pending a solve.", "text-primary");
   // Wraps: at the pane's narrowest the date and the file count do not fit on one line.
   private final Prose when = Prose.small("", "text-secondary");
@@ -95,7 +96,7 @@ final class ProposalFiles extends StudioPanel {
   private final JPanel progressRow = Ui.row(StudioTheme.px("space-8"), progress, decidedCount);
   // The step that has a stopped check run again, beside the line that says it stopped.
   private final JButton checkStep = Buttons.secondary("", Buttons.Height.COMPACT);
-  private String checkStepId;
+  private @Nullable String checkStepId;
   // The line and its step as one row of the footer. The step is in it only while there is one:
   // a column keeps the gap before a hidden child, which would push the footer over the list.
   private final JPanel checkBlock = Ui.column(0, checked);
@@ -134,14 +135,14 @@ final class ProposalFiles extends StudioPanel {
   private final ActionContext actions;
   private Map<String, FileDecision> decisions = Map.of();
   private boolean changing;
-  private Review review;
-  private Review.FileDiff diffFile;
-  private JLabel diffSource;
-  private JComponent diff;
+  private @Nullable Review review;
+  private Review.@Nullable FileDiff diffFile;
+  private @Nullable JLabel diffSource;
+  private @Nullable JComponent diff;
   Runnable selected = () -> {};
   Consumer<AddressChanges.Change> addressSelected = change -> {};
   private boolean reopened;
-  private String redoKeepPath;
+  private @Nullable String redoKeepPath;
   private final AddressList addresses = new AddressList();
   private List<AddressChanges.Change> displayedAddresses = List.of();
 
@@ -503,13 +504,13 @@ final class ProposalFiles extends StudioPanel {
       int saved,
       Presentation shown,
       String check,
-      String checkAction,
+      @Nullable String checkAction,
       boolean cellsPending) {
     boolean newReview = review == null || next.checkpoint() != review.checkpoint();
     var selectedFile = list.getSelectedValue();
     String path = newReview || selectedFile == null ? null : selectedFile.path();
     if (newReview) diffFile = null;
-    boolean filesChanged = newReview || !review.files().equals(next.files());
+    boolean filesChanged = newReview || review == null || !review.files().equals(next.files());
     review = next;
     decisions = shown.files();
     reopened = shown.reopened();
@@ -531,7 +532,7 @@ final class ProposalFiles extends StudioPanel {
     selection();
   }
 
-  private void replaceFileRows(List<Review.FileDiff> files, String selectedPath) {
+  private void replaceFileRows(List<Review.FileDiff> files, @Nullable String selectedPath) {
     rows.clear();
     counts.clear();
     int selectedIndex = 0;
@@ -581,6 +582,8 @@ final class ProposalFiles extends StudioPanel {
   }
 
   private void showDecisionScope(String finishAdvice) {
+    // Only show() comes here, after it has set the review.
+    var review = Objects.requireNonNull(this.review);
     var held = review.compared().unrestored();
     heldKits.show(
         held,
@@ -638,7 +641,7 @@ final class ProposalFiles extends StudioPanel {
     progressRow.setVisible(deciding && total > 1);
   }
 
-  private void showCheck(String check, String checkAction) {
+  private void showCheck(String check, @Nullable String checkAction) {
     checked.setText(check);
     checkBlock.setVisible(!check.isBlank() || checkAction != null);
     checkStepId = checkAction;
@@ -829,8 +832,13 @@ final class ProposalFiles extends StudioPanel {
       diff = file == null ? null : comparison(file);
     }
     if (file != null)
-      diffSource.setText(
-          "Checkpoint " + review.checkpoint() + " compared with " + comparedTo(file));
+      // A selected row comes from the review on screen, and building its diff made the label.
+      Objects.requireNonNull(diffSource)
+          .setText(
+              "Checkpoint "
+                  + Objects.requireNonNull(review).checkpoint()
+                  + " compared with "
+                  + comparedTo(file));
     refreshActions();
     selected.run();
   }
@@ -902,7 +910,7 @@ final class ProposalFiles extends StudioPanel {
     return panel;
   }
 
-  void reviewNotices(Path conflict, boolean beforeUnavailable) {
+  void reviewNotices(@Nullable Path conflict, boolean beforeUnavailable) {
     this.conflict = conflict;
     unreadBefore.setVisible(beforeUnavailable);
     conflictCard.setVisible(conflict != null);
@@ -971,15 +979,15 @@ final class ProposalFiles extends StudioPanel {
     }
   }
 
-  void redoKeepPath(String path) {
+  void redoKeepPath(@Nullable String path) {
     redoKeepPath = path;
   }
 
-  private void refreshFileActions(Review.FileDiff row) {
+  private void refreshFileActions(Review.@Nullable FileDiff row) {
     boolean kept = row != null && !reopened && decisions.get(row.path()) == FileDecision.KEPT;
     boolean pending = !reopened && ReviewDecisions.isPending(row, decisions);
     // Redo can be temporarily unavailable while the file still needs review again.
-    boolean keepUndone = pending && row.path().equals(redoKeepPath);
+    boolean keepUndone = row != null && pending && row.path().equals(redoKeepPath);
     refreshKeepAction(undoKeep, row, kept);
     refreshKeepAction(redoKeep, row, keepUndone);
     accept.setVisible(pending && !redoKeep.isVisible());
@@ -993,7 +1001,7 @@ final class ProposalFiles extends StudioPanel {
     }
   }
 
-  private void refreshKeepAction(JButton button, Review.FileDiff row, boolean applies) {
+  private void refreshKeepAction(JButton button, Review.@Nullable FileDiff row, boolean applies) {
     var why = unavailableReason(button);
     if (why != null || !applies) Buttons.cancelPress(button);
     Buttons.block(button, why);
@@ -1001,11 +1009,12 @@ final class ProposalFiles extends StudioPanel {
     describeFileAction(button, row, why);
   }
 
-  private String unavailableReason(JButton button) {
+  private @Nullable String unavailableReason(JButton button) {
     return Availability.of(actions, (String) button.getClientProperty("studio.actionId")).reason();
   }
 
-  private static void describeFileAction(JButton button, Review.FileDiff row, String why) {
+  private static void describeFileAction(
+      JButton button, Review.@Nullable FileDiff row, @Nullable String why) {
     var name = button.getText();
     var description = why;
     if (row != null) {
@@ -1021,17 +1030,17 @@ final class ProposalFiles extends StudioPanel {
     return ReviewDecisions.pendingFiles(review, decisions);
   }
 
-  String selectedPath() {
+  @Nullable String selectedPath() {
     var file = selectedRow();
     return file == null ? null : file.path();
   }
 
-  Review.FileDiff selectedFile() {
+  Review.@Nullable FileDiff selectedFile() {
     var f = selectedRow();
     return ReviewDecisions.isPending(f, decisions) ? f : null;
   }
 
-  Review.FileDiff selectedRow() {
+  Review.@Nullable FileDiff selectedRow() {
     return list.getSelectedValue();
   }
 
@@ -1039,7 +1048,7 @@ final class ProposalFiles extends StudioPanel {
     return addresses;
   }
 
-  JComponent diff() {
+  @Nullable JComponent diff() {
     return diff;
   }
 }

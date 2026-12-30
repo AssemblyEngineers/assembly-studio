@@ -1,11 +1,13 @@
 package org.assemblyengine.studio.workspace.review;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.shapes.AddressChanges;
+import org.jspecify.annotations.Nullable;
 
 /// The questions Review asks the engine about a review's changes by address, and their answers.
 ///
@@ -77,7 +79,7 @@ final class ReviewAddressRequests {
   }
 
   /// Asks again when `shown` is open and its last question was of an earlier check.
-  void askAgainIfStale(Review shown) {
+  void askAgainIfStale(@Nullable Review shown) {
     if (review.open()
         && shown != null
         && addresses.ready()
@@ -123,7 +125,9 @@ final class ReviewAddressRequests {
         || review.conflicted()
         || review.open()
             && review.reviewingSaved()
-            && !evidence.addressesCurrent(review.savedText(session.review()), request.snapshot())) {
+            // A review of saved files is on screen.
+            && !evidence.addressesCurrent(
+                review.savedText(Objects.requireNonNull(session.review())), request.snapshot())) {
       session.retire(request);
       return;
     }

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.review;
 import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -21,6 +22,7 @@ import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.review.ProposedFileCheck.SavedText;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Finish;
 import org.assemblyengine.studio.workspace.review.ReviewScene.CellNotice;
+import org.jspecify.annotations.Nullable;
 
 /// The review on screen: what the pane, the comparison and the 3D view show of the open review, the
 /// evidence that backs it, the questions asked of the engine about its changes by address, and the
@@ -55,9 +57,9 @@ final class DisplayedReview {
   private long generation;
 
   /// One redo for the current settled review.
-  private RedoKeep redoKeep;
+  private @Nullable RedoKeep redoKeep;
 
-  private ProposalView displayedAgentProposal;
+  private @Nullable ProposalView displayedAgentProposal;
   // Menu items can outlive the comparison. Its revision identifies the displayed files and inputs.
   private long revision;
   // An old comparison can stay visible after a read fails. Finishing needs a successful read.
@@ -105,7 +107,7 @@ final class DisplayedReview {
   }
 
   /// The review last shown, or null.
-  Review current() {
+  @Nullable Review current() {
     return session.review();
   }
 
@@ -114,7 +116,7 @@ final class DisplayedReview {
   /// The decisions the shown review allows, waiting while the agent's changes on screen are not the
   /// publication they were read from.
   ReviewDecisions decisions() {
-    var state = review.proposal().view();
+    var state = proposal().view();
     boolean waiting =
         state.agentProposal() && pane.showingAgent() && displayedAgentProposal != state;
     return new ReviewDecisions(state, current(), waiting);
@@ -131,7 +133,7 @@ final class DisplayedReview {
   }
 
   /// The agent's publication on screen, or null.
-  ProposalView agentPublication() {
+  @Nullable ProposalView agentPublication() {
     return displayedAgentProposal;
   }
 
@@ -146,12 +148,12 @@ final class DisplayedReview {
   }
 
   /// The redo the settled review offers, or null.
-  RedoKeep redoKeep() {
+  @Nullable RedoKeep redoKeep() {
     return redoKeep;
   }
 
   /// Offers `token` as the settled review's redo, or none.
-  void offerRedo(RedoKeep token) {
+  void offerRedo(@Nullable RedoKeep token) {
     redoKeep = token;
   }
 
@@ -218,7 +220,8 @@ final class DisplayedReview {
               savedText(made),
               !state.agentReview()));
     }
-    requests.load(current());
+    // Each branch above has shown a review.
+    requests.load(Objects.requireNonNull(current()));
     comparison.show();
   }
 
@@ -231,27 +234,34 @@ final class DisplayedReview {
         evidence.unsaved() ? CellNotice.UNSAVED : CellNotice.IN_REVIEW);
   }
 
+  /// The site's proposal. Nothing shows or decides a review before the site has opened it, and it
+  /// stays once it is open.
+  private Proposal proposal() {
+    return Objects.requireNonNull(review.proposal());
+  }
+
   /// Whether the saved text of `made`'s files is what the builder sees.
   SavedText savedText(Review made) {
-    return ProposedFileCheck.savedText(
-        made, review.proposal().decidedFiles(), dirtyDesign(), lsp::buffer);
+    return ProposedFileCheck.savedText(made, proposal().decidedFiles(), dirtyDesign(), lsp::buffer);
   }
 
   /// Whether the review compares the site's saved files rather than the agent's.
   boolean reviewingSaved() {
-    return current() != null && !pane.showingAgent() && !review.proposal().reopened();
+    return current() != null && !pane.showingAgent() && !proposal().reopened();
   }
 
   /// Whether what is shown of the saved files still describes them.
   boolean evidenceAvailable() {
-    return !reviewingSaved() || savedEvidence.current(savedText(current()));
+    if (!reviewingSaved()) return true;
+    // Saved files are reviewed only while a review is on screen.
+    return savedEvidence.current(savedText(Objects.requireNonNull(current())));
   }
 
   /// Keep the saved diff and the checkpoint's cells visible while the next check is pending. Retire
   /// the address request as well, so an answer cannot republish spatial evidence.
   void invalidateSavedEvidence() {
     if (!reviewingSaved()) return;
-    var compared = current();
+    var compared = Objects.requireNonNull(current());
     savedEvidence
         .invalidate(compared, savedText(compared))
         .ifPresent(evidence -> {
@@ -312,7 +322,7 @@ final class DisplayedReview {
   private void presentCheckpointReview(
       Review made, Optional<List<Finding>> findings, CellNotice checkpointNotice) {
     comparison.compareCells(null);
-    var proposal = review.proposal();
+    var proposal = proposal();
     var fallback = proposal.agentReview() ? ReviewPane.Source.AGENT : ReviewPane.Source.CHECKPOINT;
     var source = reviewSource(proposal.namedSource().orElse(null), fallback);
     cellNotice =
@@ -340,7 +350,8 @@ final class DisplayedReview {
             && cellNotice == CellNotice.UNSAVED);
   }
 
-  static ReviewPane.Source reviewSource(Proposal.NamedSource source, ReviewPane.Source fallback) {
+  static ReviewPane.Source reviewSource(
+      Proposal.@Nullable NamedSource source, ReviewPane.Source fallback) {
     return source == null ? fallback : new ReviewPane.Source(source.title(), source.extension());
   }
 
@@ -369,8 +380,10 @@ final class DisplayedReview {
   }
 
   private boolean revealCheckpointSide(String name, DiffView.Side side) {
-    var element =
-        addresses.sourceElement(current().checkpoint(), name, side == DiffView.Side.BEFORE);
+    var shown = current();
+    // A published solve drops the review before the pane shows the next one.
+    if (shown == null) return false;
+    var element = addresses.sourceElement(shown.checkpoint(), name, side == DiffView.Side.BEFORE);
     if (element.isEmpty()) return false;
     var target = element.get();
     var diff = pane.selectCheckpointSource(target.path());
@@ -400,11 +413,11 @@ final class DisplayedReview {
 
   /// Whether the open review is a kept decision brought back by Undo.
   boolean reopened() {
-    return review.proposal().reopened();
+    return proposal().reopened();
   }
 
   /// The kept decision an Undo brought back, or null.
-  DesignHistory.Step held() {
+  DesignHistory.@Nullable Step held() {
     return history.reopened();
   }
 
@@ -441,7 +454,7 @@ final class DisplayedReview {
         };
   }
 
-  private BooleanSupplier captureReviewPublication() {
+  private @Nullable BooleanSupplier captureReviewPublication() {
     var owner = review.proposal();
     var publication = owner == null ? null : owner.view();
     if (publication == null || !publication.isOpen()) return null;
@@ -456,7 +469,7 @@ final class DisplayedReview {
             && captured == generation;
   }
 
-  private DisplayedTarget captureSelectedReviewFile(BooleanSupplier sameReview) {
+  private DisplayedTarget captureSelectedReviewFile(@Nullable BooleanSupplier sameReview) {
     // The publication fixes the checkpoint side. The path and digest identify the saved side
     // even when a refresh replaces the row.
     if (sameReview == null || !pane.showingAgent()) return NO_REVIEW_FILE;
@@ -481,7 +494,7 @@ final class DisplayedReview {
         REVIEW_FILE_CHANGED);
   }
 
-  private DisplayedTarget captureWholeReview(BooleanSupplier sameReview) {
+  private DisplayedTarget captureWholeReview(@Nullable BooleanSupplier sameReview) {
     if (sameReview == null || solves.open()) return NO_REVIEW;
     var finish = agentFinish();
     var captured = revision;
@@ -506,18 +519,18 @@ final class DisplayedReview {
         proposalDecision.changedReason());
   }
 
-  private SolveReviews.Offer activeSolveOffer() {
+  private SolveReviews.@Nullable Offer activeSolveOffer() {
     var single = solves.single();
     return single != null ? single : solves.batch();
   }
 
   private record ReviewFileVersion(String path, String digest) {
-    private boolean matches(Review.FileDiff row) {
+    private boolean matches(Review.@Nullable FileDiff row) {
       return row != null && path.equals(row.path()) && digest.equals(row.digest());
     }
   }
 
-  private Finish agentFinish() {
+  private @Nullable Finish agentFinish() {
     return review.proposal() == null ? null : decisions().agentFinish();
   }
 }

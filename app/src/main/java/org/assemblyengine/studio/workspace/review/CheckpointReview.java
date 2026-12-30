@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -38,6 +39,7 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.workspace.editor.RestoreSummary;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Decision;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.jspecify.annotations.Nullable;
 
 /// Builds review evidence from a proposal's checkpoint and the current site. Disk work and the live
 /// cells cache belong to the proposal worker. A checkpoint's second engine can be retired from the
@@ -52,10 +54,10 @@ final class CheckpointReview {
   private static final String NO_SAVED_CHANGE_CELLS =
       "No cells were saved with these changes. Review the file changes.";
 
-  record Opened(Proposal proposal, String reason, DemoSite.Listing files) {}
+  record Opened(@Nullable Proposal proposal, @Nullable String reason, DemoSite.Listing files) {}
 
   record FinishedTurn(
-      Review review,
+      @Nullable Review review,
       List<Review.FileDiff> liveChanges,
       DemoSite.Listing files,
       String message,
@@ -111,8 +113,8 @@ final class CheckpointReview {
   private final LanguageServer lsp;
   private final CheckpointCells checkpointCells;
   private final Runnable cellsRead;
-  private ProposalController.CellsSource testCells;
-  private LiveCells cachedCells;
+  private ProposalController.@Nullable CellsSource testCells;
+  private @Nullable LiveCells cachedCells;
 
   // Only this window knows why a checkpoint kept no cells. The saved checkpoint records absence.
   private final Map<Long, Review.Unread> unreadCheckpoints = new ConcurrentHashMap<>();
@@ -120,7 +122,7 @@ final class CheckpointReview {
   CheckpointReview(
       DemoSite site,
       LanguageServer lsp,
-      Function<LanguageContext, LanguageServer> openEngine,
+      Function<LanguageContext, @Nullable LanguageServer> openEngine,
       Runnable cellsRead) {
     this.site = site;
     this.lsp = lsp;
@@ -308,14 +310,15 @@ final class CheckpointReview {
     return proposal.acceptForHistory(reviewed, cellsPath().path());
   }
 
-  ProposalWork.PreparedKeep<Proposal.Acceptance> prepareFileKeep(
+  ProposalWork.PreparedKeep<Proposal.@Nullable Acceptance> prepareFileKeep(
       Proposal proposal, Decision decision) throws StaleReview {
     if (proposal.view() != decision.view())
       throw new StaleReview("The proposed files changed. Refresh the review and decide again.");
     return approval -> {
       approval.reserve();
-      proposal.keepReviewedFiles(
-          decision.comparison(), decision.files(), !decision.command().singleFile());
+      // Only agent files are decided one by one, and they come from a comparison.
+      var comparison = Objects.requireNonNull(decision.comparison());
+      proposal.keepReviewedFiles(comparison, decision.files(), !decision.command().singleFile());
       return proposal.isOpen() ? null : proposal.keepAcceptedProposal();
     };
   }
@@ -325,7 +328,8 @@ final class CheckpointReview {
     var left =
         decision.command().singleFile()
             ? List.<LeftAlone>of()
-            : decision.comparison().compared().leftAlone();
+            // Only agent files are decided one by one, and they come from a comparison.
+            : Objects.requireNonNull(decision.comparison()).compared().leftAlone();
     return new Undo(
         decision,
         Review.restorationFor(decision.files()),
@@ -343,9 +347,10 @@ final class CheckpointReview {
 
   private Restored rejectFiles(Proposal proposal, Decision decision, List<LeftAlone> left)
       throws IOException {
+    // Only agent files are decided one by one, and they come from a comparison.
+    var comparison = Objects.requireNonNull(decision.comparison());
     var restored =
-        proposal.undoReviewedFiles(
-            decision.comparison(), decision.files(), !decision.command().singleFile());
+        proposal.undoReviewedFiles(comparison, decision.files(), !decision.command().singleFile());
     var applied =
         new AppliedRestore(decision.view().checkpoint().orElseThrow(), restored.restoration());
     return new Restored(
@@ -425,7 +430,7 @@ final class CheckpointReview {
   private record CellsPath(String path, Optional<CellsBinding> binding) {}
 
   private static final class CellsSuperseded extends IOException {
-    CellsSuperseded(Throwable cause) {
+    CellsSuperseded(@Nullable Throwable cause) {
       super(CHECKING, cause);
     }
   }
@@ -519,7 +524,9 @@ final class CheckpointReview {
     if (waiting.isPresent()) {
       // Only agent readbacks can draw retained cells while a newer check is pending or failed.
       // Pass the original binding so publication can qualify the drawing and withhold counts.
-      if (agent && retainedCellsStillMatch()) return liveEvidence(cachedCells);
+      // Cells that still match are there.
+      if (agent && retainedCellsStillMatch())
+        return liveEvidence(Objects.requireNonNull(cachedCells));
       return awaitingCells(waiting.get());
     }
     try {

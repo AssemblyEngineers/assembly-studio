@@ -7,6 +7,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.jspecify.annotations.Nullable;
 
 /// Review as the window's extensions hand work to it: their jobs' results to preview and offer,
 /// their edits to review as a named checkpoint, and the checkpoint folders they keep. Every method
@@ -23,7 +24,7 @@ public interface ReviewIntake {
   Registration registerCheckpointStore(String directory);
 
   /// Why the command with this id cannot run now, or null when it can.
-  String unavailableReason(String id);
+  @Nullable String unavailableReason(String id);
 
   /// Opens an extension's edit for review as a named checkpoint, answering `done` with why it was
   /// refused, if it was.

@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeSet;
 import javax.swing.AbstractAction;
@@ -89,6 +90,7 @@ import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.review.ReviewScene.CellNotice;
 import org.assemblyengine.studio.workspace.run.JobReport;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// The changes waiting for a decision, including the source, files and findings. Only an agent
 /// review has a comment and a way to send the changes back.
@@ -113,7 +115,7 @@ final class ReviewPane extends ToolWindow {
     default void checkpointFileSelected() {}
 
     /// The text of `file` in an open tab, or null when it has none.
-    default String openText(Path file) {
+    default @Nullable String openText(Path file) {
       return null;
     }
 
@@ -128,17 +130,17 @@ final class ReviewPane extends ToolWindow {
 
     /// What the builder has to do before Accept can take the open review set, or null when nothing
     /// is asked of them: Accept is available, or it waits on a step or on the out of date banner.
-    default String setAcceptNotice() {
+    default @Nullable String setAcceptNotice() {
       return null;
     }
 
     /// The action that solves the selected element, or null while it is not offered.
-    default String solveAction() {
+    default @Nullable String solveAction() {
       return null;
     }
 
     /// Why Solve is not offered for the workspace's selection.
-    default String solveUnavailableReason() {
+    default @Nullable String solveUnavailableReason() {
       return ElementSelection.SELECT_TO_SOLVE;
     }
   }
@@ -195,7 +197,7 @@ final class ReviewPane extends ToolWindow {
   private final Prose solveSummary = Prose.of("", "text-primary");
   private final JPanel previewChoice =
       new WrapRow(StudioTheme.px("space-4"), previewBefore, previewProposed);
-  private Jobs.PreviewSide solveSide;
+  private Jobs.@Nullable PreviewSide solveSide;
   private final JLabel reviewTitle = sourceTitle("");
   private final JLabel extension = Ui.small("", "text-secondary");
   private final AddressList changeAddresses = new AddressList();
@@ -241,13 +243,13 @@ final class ReviewPane extends ToolWindow {
   // Wraps: a long file name is read whole, not cut short with the rest on hover.
   private final Prose about = Prose.small("", "text-secondary");
   private final Map<String, JButton> buttons = new LinkedHashMap<>();
-  private Review review;
+  private @Nullable Review review;
   private final ReviewFileComparison fileComparison = new ReviewFileComparison();
   private boolean checkpointSourceRequested;
   // The initial tab is chosen from the first useful evidence or an explicit choice, whichever
   // comes first. A later publication can fill the other tabs without taking the reviewer there.
   private boolean checkpointTabSettled;
-  private Source reviewSource;
+  private @Nullable Source reviewSource;
   private ReviewView view = ReviewView.CHANGES;
   private boolean quiet;
   final ProposalFiles proposalFiles;
@@ -258,7 +260,7 @@ final class ReviewPane extends ToolWindow {
       int saved,
       Map<String, Proposal.FileDecision> decisions,
       String checked,
-      String checkAction,
+      @Nullable String checkAction,
       boolean reopened,
       boolean cellsPending) {
     showAgent(
@@ -275,7 +277,7 @@ final class ReviewPane extends ToolWindow {
       int saved,
       ReviewDecisions.Presentation decisions,
       String checked,
-      String checkAction,
+      @Nullable String checkAction,
       boolean cellsPending) {
     forgetCheckpointSource();
     proposalFiles.showComments(commentBox);
@@ -294,11 +296,11 @@ final class ReviewPane extends ToolWindow {
     return review != null && !agentReview && reviewSource == Source.CHECKPOINT;
   }
 
-  JComponent checkpointComparison() {
+  @Nullable JComponent checkpointComparison() {
     return showingCheckpoint() && checkpointSourceRequested ? fileComparison.body() : null;
   }
 
-  Review.FileDiff checkpointFile() {
+  Review.@Nullable FileDiff checkpointFile() {
     return showingCheckpoint() ? fileList.getSelectedValue() : null;
   }
 
@@ -319,8 +321,9 @@ final class ReviewPane extends ToolWindow {
     if (showingAgent()) return proposalFiles.decisionCaption(actionId);
     if (reviewSource != Source.CHECKPOINT && reviewSource != Source.AGENT) return "";
     // The decision on an empty comparison closes it without restoring files.
-    if (actionId.equals(REJECT) && review.files().isEmpty()) return "";
-    return buttons.get(actionId).getText();
+    // Outside the agent's changes, this is asked for only while a review is shown.
+    if (actionId.equals(REJECT) && Objects.requireNonNull(review).files().isEmpty()) return "";
+    return button(actionId).getText();
   }
 
   ReviewPane(ActionContext context, Host host) {
@@ -754,7 +757,7 @@ final class ReviewPane extends ToolWindow {
       SolverOffer offer,
       List<FileSummary> summaries,
       List<DesignText> designs,
-      Jobs.Preview preview,
+      Jobs.@Nullable Preview preview,
       boolean previewFailed) {
     forgetCheckpointSource();
     showingSet = false;
@@ -820,7 +823,7 @@ final class ReviewPane extends ToolWindow {
       String element,
       Source source,
       JobReport report,
-      Path store,
+      @Nullable Path store,
       List<FileSummary> files,
       List<DesignText> designs) {}
 
@@ -924,7 +927,7 @@ final class ReviewPane extends ToolWindow {
         Ui.column(StudioTheme.px("space-6"), solveDecisionNotice, acceptBlocked, buttons));
   }
 
-  private JPanel solveFiles(Source source, Path store, List<FileSummary> files) {
+  private JPanel solveFiles(Source source, @Nullable Path store, List<FileSummary> files) {
     var grid = new StudioPanel(new GridBagLayout());
     grid.setOpaque(false);
     var c = new GridBagConstraints();
@@ -1282,9 +1285,8 @@ final class ReviewPane extends ToolWindow {
     if (source == Source.AGENT) decisionFooter.add(commentBox, BorderLayout.CENTER);
     boolean checkpoint = source == Source.CHECKPOINT;
     boolean agent = source == Source.AGENT;
-    buttons.get(ACCEPT).setText(checkpoint || agent ? "Keep changes" : "Accept");
-    buttons
-        .get(REJECT)
+    button(ACCEPT).setText(checkpoint || agent ? "Keep changes" : "Accept");
+    button(REJECT)
         .setText(
             (checkpoint ? "Restore checkpoint" : agent ? "Undo changes" : "Reject")
                 + (restores ? "…" : ""));
@@ -1302,7 +1304,7 @@ final class ReviewPane extends ToolWindow {
         unsaved
             ? "Review shows the saved files. Cells and findings are hidden. "
                 + "Save or undo your unsaved edits to use "
-                + buttons.get(ACCEPT).getText()
+                + button(ACCEPT).getText()
                 + "."
             : cellNote;
     var note = withReferences(guidance, next);
@@ -1310,7 +1312,7 @@ final class ReviewPane extends ToolWindow {
     designNote.getAccessibleContext().setAccessibleName(note);
     StudioTheme.fg(designNote, unsaved ? "warning-text" : "text-secondary");
     designNote.setVisible(!note.isEmpty());
-    var undo = buttons.get(REJECT).getText().replace("…", "");
+    var undo = button(REJECT).getText().replace("…", "");
     heldKits.show(next.compared().unrestored(), undo, reopenCommand(), keptBefore(next, reopened));
     tabs.setToolTipTextAt(0, checkpoint && !compared && !cellNote.isBlank() ? cellNote : null);
     changes.setVisible(!checkpoint || compared);
@@ -1329,8 +1331,8 @@ final class ReviewPane extends ToolWindow {
   /// The command that undoes the accept a close by copies records, as the menu names it.
   private String reopenCommand() {
     var kind = Proposal.AcceptanceKind.EXTENSION;
-    if (reviewSource.equals(Source.CHECKPOINT)) kind = Proposal.AcceptanceKind.CHECKPOINT;
-    else if (reviewSource.equals(Source.AGENT)) kind = Proposal.AcceptanceKind.AGENT;
+    if (Source.CHECKPOINT.equals(reviewSource)) kind = Proposal.AcceptanceKind.CHECKPOINT;
+    else if (Source.AGENT.equals(reviewSource)) kind = Proposal.AcceptanceKind.AGENT;
     return "Undo " + DesignHistory.acceptanceTitle(kind);
   }
 
@@ -1346,7 +1348,7 @@ final class ReviewPane extends ToolWindow {
   }
 
   /// The checkpoint header is the single place that presents the published cell reason.
-  private static String checkpointCellNote(Review next, DesignChanges design) {
+  private static String checkpointCellNote(Review next, @Nullable DesignChanges design) {
     if (!next.designNote().isBlank()) return next.designNote();
     if (design == null) return "No cells are available to compare.";
     return switch (design.outcome()) {
@@ -1369,7 +1371,8 @@ final class ReviewPane extends ToolWindow {
     if (tabs.getSelectedIndex() == 1) checkpointSourceRequested = true;
   }
 
-  private void showFiles(List<Review.FileDiff> files, Refresh refresh, String selectedPath) {
+  private void showFiles(
+      List<Review.FileDiff> files, Refresh refresh, @Nullable String selectedPath) {
     if (refresh != Refresh.SAME_FILES) {
       fileModel.clear();
       for (var file : files) fileModel.addElement(file);
@@ -1394,12 +1397,17 @@ final class ReviewPane extends ToolWindow {
         ReviewView.AFTER,
         next.after().isPresent(),
         next.designNote().isEmpty() ? "The engine has not provided cells yet." : next.designNote());
-    if (!viewButtons.get(view).isEnabled()) view = ReviewView.CHANGES;
-    viewButtons.get(view).setSelected(true);
+    if (!viewButton(view).isEnabled()) view = ReviewView.CHANGES;
+    viewButton(view).setSelected(true);
+  }
+
+  private JToggleButton viewButton(ReviewView side) {
+    // There is one for every view.
+    return Objects.requireNonNull(viewButtons.get(side));
   }
 
   private void viewAvailability(ReviewView side, boolean available, String reason) {
-    var button = viewButtons.get(side);
+    var button = viewButton(side);
     button.setEnabled(available);
     button.setToolTipText(available ? null : reason);
     button.getAccessibleContext().setAccessibleDescription(available ? null : reason);
@@ -1485,11 +1493,11 @@ final class ReviewPane extends ToolWindow {
     tabs.setTitleAt(2, counted == 0 ? "Findings" : "Findings " + counted);
   }
 
-  private void activateFinding(Finding finding) {
+  private void activateFinding(@Nullable Finding finding) {
     if (finding != null && findingModel.contains(finding)) host.findingActivated(finding);
   }
 
-  private void showSelectedFinding(Finding finding) {
+  private void showSelectedFinding(@Nullable Finding finding) {
     findingSelection.removeAll();
     findingSelection.setVisible(finding != null);
     if (finding != null) {
@@ -1504,7 +1512,7 @@ final class ReviewPane extends ToolWindow {
     findingSelection.repaint();
   }
 
-  private void showDiff(Review.FileDiff file) {
+  private void showDiff(Review.@Nullable FileDiff file) {
     if (!fileComparison.select(file) && file != null) return;
     diffHolder.removeAll();
     if (file == null) {
@@ -1514,7 +1522,8 @@ final class ReviewPane extends ToolWindow {
           unchanged
               ? "No files changed since the checkpoint."
               : "Select a file to see its changes.";
-      if (unchanged && !review.compared().unrestored().isEmpty()) {
+      // Only a review on screen can be unchanged.
+      if (unchanged && !Objects.requireNonNull(review).compared().unrestored().isEmpty()) {
         heading = "Kits held";
         text = "The kits named above are not back yet.";
       }
@@ -1584,7 +1593,7 @@ final class ReviewPane extends ToolWindow {
   }
 
   /// Keeps the change list in view while selecting the same file in the Files tab.
-  DiffView selectCheckpointSource(String path) {
+  @Nullable DiffView selectCheckpointSource(String path) {
     if (!showingCheckpoint()) return null;
     quiet = true;
     try {
@@ -1723,7 +1732,7 @@ final class ReviewPane extends ToolWindow {
   // ---- for tests and the owner ----
 
   /// The review being shown, or null when none is.
-  Review review() {
+  @Nullable Review review() {
     return review;
   }
 
@@ -1740,7 +1749,7 @@ final class ReviewPane extends ToolWindow {
   }
 
   /// The diff of the selected file, or null when the file has none to show.
-  DiffView diffView() {
+  @Nullable DiffView diffView() {
     return fileComparison.text();
   }
 
@@ -1753,7 +1762,8 @@ final class ReviewPane extends ToolWindow {
   }
 
   JButton button(String actionId) {
-    return buttons.get(actionId);
+    // The constructor adds every button that is asked for.
+    return Objects.requireNonNull(buttons.get(actionId));
   }
 
   // ---- renderers ----

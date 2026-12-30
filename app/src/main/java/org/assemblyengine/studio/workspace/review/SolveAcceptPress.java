@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
@@ -18,6 +19,7 @@ import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.editor.SolveEditing;
+import org.jspecify.annotations.Nullable;
 
 /// Accept on an open solve, or on a review set: whether the editor can take it now, the press that
 /// waits for the editor when it cannot, the acceptance the editor writes, and what Review shows of
@@ -86,7 +88,7 @@ final class SolveAcceptPress {
   }
 
   /// Why Accept on the open solve cannot run now, or null when it can.
-  String reason(SolveReviews.Single review) {
+  @Nullable String reason(SolveReviews.Single review) {
     return singleAcceptReason(review, solves.admission(review, facts(review)));
   }
 
@@ -98,7 +100,7 @@ final class SolveAcceptPress {
         editor.solveAdmission());
   }
 
-  private static String singleAcceptReason(
+  private static @Nullable String singleAcceptReason(
       SolveReviews.Single review, SolveReviews.Admission admission) {
     return switch (admission) {
       case READY -> null;
@@ -241,7 +243,8 @@ final class SolveAcceptPress {
 
   private void publish(SolveReviews.Offer review, List<SolverOffer> accepted) {
     if (review instanceof SolveReviews.Batch) steps.endFileChange();
-    var proposal = open.proposal();
+    // Accept waits for the site's proposal; when there is none, its commands say why.
+    var proposal = Objects.requireNonNull(open.proposal());
     history.remember(
         proposal,
         proposal.keepAcceptedSolve(),
@@ -273,7 +276,8 @@ final class SolveAcceptPress {
         unchangedSince(accepted));
     open.refreshActions();
     open.changed();
-    if (single != null) reportDiscardFailure(single.offer().job(), decision, discard);
+    if (single != null)
+      reportDiscardFailure(single.offer().job(), decision, Objects.requireNonNull(discard));
   }
 
   /// Whether the design and kit files the accept wrote are still as it left them, on disk and in
@@ -299,10 +303,10 @@ final class SolveAcceptPress {
                             bytes(results.site().resolve(file.getKey())), openText(file.getKey())));
   }
 
-  private record Written(byte[] onDisk, String inTab) {
+  private record Written(byte @Nullable [] onDisk, @Nullable String inTab) {
     /// Whether the file holds what it did, and its tab, if it has one now, holds that or what it
     /// held then.
-    boolean stands(byte[] disk, String tab) {
+    boolean stands(byte @Nullable [] disk, @Nullable String tab) {
       return Arrays.equals(onDisk, disk)
           && (tab == null
               || tab.equals(inTab)
@@ -310,12 +314,12 @@ final class SolveAcceptPress {
     }
   }
 
-  private String openText(Path file) {
+  private @Nullable String openText(Path file) {
     return editor.openDesignText(file).orElse(null);
   }
 
   // Null for a file that can't be read, which then counts as changed once it can.
-  private static byte[] bytes(Path file) {
+  private static byte @Nullable [] bytes(Path file) {
     try {
       return Files.readAllBytes(file);
     } catch (IOException unreadable) {
@@ -324,7 +328,7 @@ final class SolveAcceptPress {
   }
 
   private void reportDiscardFailure(
-      String job, DesignHistory.Step decision, CompletableFuture<Void> discard) {
+      String job, DesignHistory.@Nullable Step decision, CompletableFuture<Void> discard) {
     discard.whenComplete((ignored, failure) -> {
       if (failure == null) return;
       SwingUtilities.invokeLater(() -> {
@@ -332,7 +336,7 @@ final class SolveAcceptPress {
             && !open.isOpen()
             && solveView.confirms(decision)
             && history.last() == decision
-            && open.proposal().canUndoSolve())
+            && Objects.requireNonNull(open.proposal()).canUndoSolve())
           status.message(SolveResults.discardFailure(job, failure).strip());
       });
     });
@@ -340,9 +344,10 @@ final class SolveAcceptPress {
 
   /// The host an acceptance reports its checkpoints to, for one solve or a review set.
   private SolverAcceptance.Host host(SolveReviews.Offer review) {
-    var owner = open.proposal();
+    // Accept waits for the site's proposal, as above.
+    var owner = Objects.requireNonNull(open.proposal());
     return new SolverAcceptance.Host() {
-      public SolverAcceptance.Buffer buffer(Path path) {
+      public SolverAcceptance.@Nullable Buffer buffer(Path path) {
         return editor
             .editBuffer(path)
             .map(b -> new SolverAcceptance.Buffer(b.text(), b.version()))
@@ -353,7 +358,7 @@ final class SolveAcceptPress {
         return review instanceof SolveReviews.Batch;
       }
 
-      public org.assemblyengine.studio.cli.Invocation checkInvocation() {
+      public org.assemblyengine.studio.cli.@Nullable Invocation checkInvocation() {
         return results.check();
       }
 

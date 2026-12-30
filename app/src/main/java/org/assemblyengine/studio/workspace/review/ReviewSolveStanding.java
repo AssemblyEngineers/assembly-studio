@@ -14,6 +14,7 @@ import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.assemblyengine.studio.serve.Span;
+import org.jspecify.annotations.Nullable;
 
 /// Projects pending solves into a comparison of placed cells. Undo uses the solve standing at
 /// acceptance so an engine check of the restored design cannot rewrite the held comparison.
@@ -36,7 +37,7 @@ final class ReviewSolveStanding {
     return new Saved(names, pending);
   }
 
-  static Review project(Review made, boolean reopened, Saved saved, LanguageServer lsp) {
+  static Review project(Review made, boolean reopened, @Nullable Saved saved, LanguageServer lsp) {
     var compared =
         made.design().filter(design -> design.outcome() == DesignChanges.Outcome.COMPARED);
     // A check of the restored files cannot complete a held cell comparison.
@@ -119,7 +120,10 @@ final class ReviewSolveStanding {
   }
 
   private static List<DesignChanges.ElementChange> reviewElementsWithPendingSolves(
-      DesignChanges original, List<LanguageServer.Element> live, Saved saved, Set<String> pending) {
+      DesignChanges original,
+      List<LanguageServer.Element> live,
+      @Nullable Saved saved,
+      Set<String> pending) {
     var elements = new ArrayList<DesignChanges.ElementChange>();
     for (var element : original.elements()) {
       if (pending.contains(element.name())) continue;

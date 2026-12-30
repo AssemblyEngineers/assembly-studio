@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.review;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
@@ -10,6 +11,7 @@ import org.assemblyengine.studio.proposal.Proposal.RedoKeep;
 import org.assemblyengine.studio.proposal.ProposalView;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
+import org.jspecify.annotations.Nullable;
 
 /// Admits decisions against the comparison and one settled proposal publication. Retained rows
 /// preserve earlier decisions. Finishing a review with kept files revalidates those versions
@@ -94,7 +96,7 @@ final class ReviewDecisions {
       Command command,
       Target target,
       ProposalView view,
-      Review comparison,
+      @Nullable Review comparison,
       List<FileDiff> files,
       List<FileDiff> pending)
       implements Admission {
@@ -152,16 +154,16 @@ final class ReviewDecisions {
   }
 
   private final ProposalView view;
-  private final Review comparison;
+  private final @Nullable Review comparison;
   private final List<FileDiff> pending;
   private final boolean agentFiles;
   private final boolean awaitingPublication;
 
-  ReviewDecisions(ProposalView view, Review comparison) {
+  ReviewDecisions(ProposalView view, @Nullable Review comparison) {
     this(view, comparison, false);
   }
 
-  ReviewDecisions(ProposalView view, Review comparison, boolean awaitingPublication) {
+  ReviewDecisions(ProposalView view, @Nullable Review comparison, boolean awaitingPublication) {
     this.view = view;
     this.awaitingPublication = awaitingPublication;
     this.comparison =
@@ -187,31 +189,32 @@ final class ReviewDecisions {
     return view;
   }
 
-  static List<FileDiff> pendingFiles(Review comparison, Map<String, FileDecision> decisions) {
+  static List<FileDiff> pendingFiles(
+      @Nullable Review comparison, Map<String, FileDecision> decisions) {
     return comparison == null
         ? List.of()
         : comparison.files().stream().filter(file -> isPending(file, decisions)).toList();
   }
 
-  static boolean isPending(FileDiff file, Map<String, FileDecision> decisions) {
+  static boolean isPending(@Nullable FileDiff file, Map<String, FileDecision> decisions) {
     return file != null && !decisions.containsKey(file.path());
   }
 
   /// Undo rows describe archived bytes. Kept rows still differ on disk.
-  static Finish finish(
+  static @Nullable Finish finish(
       List<FileDiff> pending, Map<String, FileDecision> decisions, boolean unrestored) {
     if (!pending.isEmpty()) return null;
     if (decisions.containsValue(FileDecision.KEPT)) return Finish.KEPT;
     return unrestored ? Finish.UNRESTORED : Finish.UNCHANGED;
   }
 
-  Block closeUnchangedBlock() {
+  @Nullable Block closeUnchangedBlock() {
     if (awaitingPublication) return Block.REFRESHING_COMPARISON;
     if (comparison == null) return Block.WAIT_FOR_COMPARISON;
     return agentFinish() == Finish.UNCHANGED ? null : Block.SAVED_CHANGES;
   }
 
-  Finish agentFinish() {
+  @Nullable Finish agentFinish() {
     return agentFiles && view.agentProposal() && !view.reopened()
         ? finish(
             pending,
@@ -236,18 +239,18 @@ final class ReviewDecisions {
             : "");
   }
 
-  Path conflict(List<Path> dirty) {
+  @Nullable Path conflict(List<Path> dirty) {
     return agentFiles && !view.reopened() ? conflict(pending, dirty) : null;
   }
 
-  private static Path conflict(List<FileDiff> files, List<Path> dirty) {
+  private static @Nullable Path conflict(List<FileDiff> files, List<Path> dirty) {
     for (var path : dirty) {
       if (files.stream().anyMatch(file -> Path.of(file.path()).equals(path))) return path;
     }
     return null;
   }
 
-  Admission admit(Command command, String selectedPath, List<Path> dirty) {
+  Admission admit(Command command, @Nullable String selectedPath, List<Path> dirty) {
     if (!view.isOpen()) return command.singleFile() ? Block.NO_FILE : Block.NO_REVIEW;
     if (awaitingPublication) return Block.REFRESHING_COMPARISON;
     if (command.singleFile() && (!agentFiles || view.reopened())) return Block.NO_FILE;
@@ -262,10 +265,11 @@ final class ReviewDecisions {
     return new Decision(command, target, view, comparison, List.of(), List.of());
   }
 
-  private Admission selectFiles(Command command, String selectedPath, List<Path> dirty) {
+  private Admission selectFiles(Command command, @Nullable String selectedPath, List<Path> dirty) {
     if (command == Command.KEEP_CHANGES && agentFinish() == Finish.KEPT) {
+      // Only agent files can have kept ones to finish with, and they come from a comparison.
       var kept =
-          comparison.files().stream()
+          Objects.requireNonNull(comparison).files().stream()
               .filter(file -> view.decidedFiles().get(file.path()) == FileDecision.KEPT)
               .toList();
       return conflict(kept, dirty) == null
@@ -286,20 +290,25 @@ final class ReviewDecisions {
 
   /// The selected row supplies the version for this command. Source and element selections may
   /// change independently, including while the proposal worker is waiting for its reservation.
-  KeepAdmission admitKeep(boolean redo, FileDiff selected, RedoKeep token, List<Path> dirty) {
+  KeepAdmission admitKeep(
+      boolean redo, @Nullable FileDiff selected, @Nullable RedoKeep token, List<Path> dirty) {
     if (awaitingPublication) return Block.REFRESHING_COMPARISON;
     var missing = redo ? Block.NO_KEEP_TO_REDO : Block.NO_KEPT_FILE;
     if (!agentFiles || !view.agentProposal() || view.reopened() || selected == null) return missing;
-    if (!comparison.files().contains(selected)) return missing;
+    // Agent files come from a comparison.
+    if (!Objects.requireNonNull(comparison).files().contains(selected)) return missing;
     if (redo) {
       var block = redoBlock(selected, token);
       if (block != null) return block;
     } else if (view.decidedFiles().get(selected.path()) != FileDecision.KEPT) return missing;
     if (dirty.contains(Path.of(selected.path()))) return Block.CONFLICT;
-    return redo ? new ReinstateKeep(selected, token) : new UndoKeep(view, selected);
+    // redoBlock refuses a missing token.
+    return redo
+        ? new ReinstateKeep(selected, Objects.requireNonNull(token))
+        : new UndoKeep(view, selected);
   }
 
-  private Block redoBlock(FileDiff selected, RedoKeep token) {
+  private @Nullable Block redoBlock(FileDiff selected, @Nullable RedoKeep token) {
     if (token == null || !token.matches(view, selected) || !pending.contains(selected))
       return Block.NO_KEEP_TO_REDO;
     return pending.size() < 2 ? Block.LAST_FILE : null;

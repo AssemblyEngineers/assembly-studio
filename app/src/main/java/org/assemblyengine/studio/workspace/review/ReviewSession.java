@@ -11,6 +11,7 @@ import java.util.function.Supplier;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
+import org.jspecify.annotations.Nullable;
 
 /// The comparison being reviewed in one workspace. Its live address request is scoped to the
 /// current files and compile. A keep can take ownership of that request for its undo history even
@@ -34,17 +35,17 @@ final class ReviewSession {
     }
   }
 
-  private Review review;
-  private Review adopting;
-  private Contents contents;
+  private @Nullable Review review;
+  private @Nullable Review adopting;
+  private @Nullable Contents contents;
   private List<AddressChanges.Change> changes = List.of();
-  private AddressRequest live;
-  private CompletableFuture<List<AddressChanges.Change>> saved;
+  private @Nullable AddressRequest live;
+  private @Nullable CompletableFuture<List<AddressChanges.Change>> saved;
   private final Map<DesignHistory.Step, List<AddressChanges.Change>> kept = new WeakHashMap<>();
   private final Map<AddressRequest, List<DesignHistory.Step>> awaiting = new HashMap<>();
   private int answersWhileClosing;
 
-  Review review() {
+  @Nullable Review review() {
     return review;
   }
 
@@ -118,7 +119,7 @@ final class ReviewSession {
     return live;
   }
 
-  boolean isCurrent(AddressRequest request) {
+  boolean isCurrent(@Nullable AddressRequest request) {
     return request != null && live == request;
   }
 
@@ -148,14 +149,16 @@ final class ReviewSession {
 
   /// Delivers a late answer to the steps that kept this request, before considering the live view.
   boolean completeKept(
-      AddressRequest request, List<AddressChanges.Change> found, DesignHistory.Step reopened) {
+      AddressRequest request,
+      List<AddressChanges.Change> found,
+      DesignHistory.@Nullable Step reopened) {
     var steps = awaiting.remove(request);
     if (steps == null) return false;
     for (var step : steps) kept.put(step, found);
     return steps.contains(reopened);
   }
 
-  List<AddressChanges.Change> keptChanges(DesignHistory.Step step) {
+  @Nullable List<AddressChanges.Change> keptChanges(DesignHistory.Step step) {
     return kept.get(step);
   }
 

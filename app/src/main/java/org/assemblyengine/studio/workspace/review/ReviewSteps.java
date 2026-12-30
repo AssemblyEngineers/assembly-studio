@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.review;
 import java.awt.Component;
 import java.awt.GraphicsEnvironment;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -19,6 +20,7 @@ import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.review.ProposalWork.EditorApproval;
 import org.assemblyengine.studio.workspace.review.ProposalWork.EditorCommit;
 import org.assemblyengine.studio.workspace.review.ProposalWork.PreparedKeep;
+import org.jspecify.annotations.Nullable;
 
 /// The one lane Review's disk work runs in, one step at a time, and what the window is told of it.
 ///
@@ -42,7 +44,7 @@ final class ReviewSteps implements AutoCloseable {
   private final BooleanSupplier closed;
   private final Runnable started;
   private final Runnable settled;
-  private DecisionSubject inFlight;
+  private @Nullable DecisionSubject inFlight;
   private boolean changingFiles;
 
   /// @param siteWrite reserves the site's files from the editor before a checkpoint step writes
@@ -75,7 +77,7 @@ final class ReviewSteps implements AutoCloseable {
   }
 
   /// What a command waits for while the lane is busy, or null when it is free.
-  String waitReason() {
+  @Nullable String waitReason() {
     if (work.busy() && inFlight != null) return inFlight.waitReason();
     return busy() ? WAIT : null;
   }
@@ -112,14 +114,14 @@ final class ReviewSteps implements AutoCloseable {
   }
 
   /// [#background], after the editor has handed over the site's files.
-  <T> void checkpointStep(
+  <T extends @Nullable Object> void checkpointStep(
       ProposalWork.Operation<T> operation, Consumer<T> done, Consumer<Throwable> failed) {
     run(operation, siteWrite, null, done, failed);
   }
 
   /// [#checkpointStep] carrying out `subject`, which another press waits for by name.
   <T> void checkpointStep(
-      DecisionSubject subject,
+      @Nullable DecisionSubject subject,
       ProposalWork.Operation<T> operation,
       Consumer<T> done,
       Consumer<Throwable> failed) {
@@ -128,8 +130,8 @@ final class ReviewSteps implements AutoCloseable {
 
   private <T> void run(
       ProposalWork.Operation<T> operation,
-      ProposalWork.Reservation write,
-      DecisionSubject subject,
+      ProposalWork.@Nullable Reservation write,
+      @Nullable DecisionSubject subject,
       Consumer<T> done,
       Consumer<Throwable> failed) {
     if (subject != null) inFlight = subject;
@@ -139,7 +141,7 @@ final class ReviewSteps implements AutoCloseable {
 
   /// A Keep whose final check runs at the front of the editor's file queue, after every save the
   /// builder started before pressing.
-  <T> void editorWrite(
+  <T extends @Nullable Object> void editorWrite(
       DecisionSubject subject,
       ProposalWork.Operation<PreparedKeep<T>> prepare,
       EditorApproval approval,
@@ -152,7 +154,9 @@ final class ReviewSteps implements AutoCloseable {
 
   /// A step of an agent turn, or of opening the proposal, whose answer the caller handles whole.
   <T> void siteStep(
-      ProposalWork.Operation<T> operation, Runnable begun, BiConsumer<T, Throwable> completed) {
+      ProposalWork.Operation<T> operation,
+      Runnable begun,
+      BiConsumer<T, @Nullable Throwable> completed) {
     work.step(operation, siteWrite, begun, completed);
   }
 
@@ -160,7 +164,7 @@ final class ReviewSteps implements AutoCloseable {
   <T> void siteWrite(
       ProposalWork.Operation<ProposalWork.Operation<T>> prepare,
       Runnable begun,
-      BiConsumer<T, Throwable> completed) {
+      BiConsumer<T, @Nullable Throwable> completed) {
     work.prepareWrite(prepare, siteWrite, begun, completed);
   }
 
@@ -168,7 +172,7 @@ final class ReviewSteps implements AutoCloseable {
   <T> void refresh(
       ProposalWork.Operation<T> read,
       Function<T, Optional<ProposalWork.Operation<T>>> write,
-      BiConsumer<T, Throwable> completed) {
+      BiConsumer<T, @Nullable Throwable> completed) {
     work.refresh(
         read,
         write,
@@ -181,7 +185,8 @@ final class ReviewSteps implements AutoCloseable {
     work.retireRefresh();
   }
 
-  private <T> BiConsumer<T, Throwable> result(Consumer<T> done, Consumer<Throwable> failed) {
+  private <T> BiConsumer<T, @Nullable Throwable> result(
+      Consumer<T> done, Consumer<Throwable> failed) {
     return (value, problem) -> {
       inFlight = null;
       if (closed.getAsBoolean()) return;
@@ -203,43 +208,60 @@ final class ReviewSteps implements AutoCloseable {
     problem("Studio couldn’t finish this Review action.", failure, null, null, null);
   }
 
-  void problem(String headline, String detail, String label, String actionId, Runnable action) {
+  void problem(
+      String headline,
+      @Nullable String detail,
+      @Nullable String label,
+      @Nullable String actionId,
+      @Nullable Runnable action) {
     problem(headline, null, detail, label, actionId, action);
   }
 
-  void problem(String headline, Throwable failure, String label, String actionId, Runnable action) {
+  void problem(
+      String headline,
+      Throwable failure,
+      @Nullable String label,
+      @Nullable String actionId,
+      @Nullable Runnable action) {
     problem(headline, null, failure, label, actionId, action);
   }
 
   void problem(
       String headline,
-      String guidance,
+      @Nullable String guidance,
       Throwable failure,
-      String label,
-      String actionId,
-      Runnable action) {
+      @Nullable String label,
+      @Nullable String actionId,
+      @Nullable Runnable action) {
     var said = NewerWorld.words(failure, headline, guidance);
     problem(said, failure.toString(), label, actionId, action);
   }
 
   void problem(
       String headline,
-      String guidance,
-      String detail,
-      String label,
-      String actionId,
-      Runnable action) {
+      @Nullable String guidance,
+      @Nullable String detail,
+      @Nullable String label,
+      @Nullable String actionId,
+      @Nullable Runnable action) {
     problem(NewerWorld.words(headline, guidance), detail, label, actionId, action);
   }
 
   /// Shows a problem in the status bar whose Details open a dialog, with one next action when
   /// `action` is given and trying again can help.
   void problem(
-      NewerWorld.Words said, String detail, String label, String actionId, Runnable action) {
+      NewerWorld.Words said,
+      @Nullable String detail,
+      @Nullable String label,
+      @Nullable String actionId,
+      @Nullable Runnable action) {
     status.message(null);
     // What cannot be read and what to do about it belong in the message, not only under Details.
     var unreadable =
-        said.again() && UnreadableFiles.says(detail) && !said.headline().contains(detail);
+        said.again()
+            && detail != null
+            && UnreadableFiles.says(detail)
+            && !said.headline().contains(detail);
     var step = said.again() ? action : null;
     status.problem(
         PROBLEM,
@@ -252,9 +274,12 @@ final class ReviewSteps implements AutoCloseable {
               new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
           dialog.heading(said.headline());
           if (said.reason() != null) dialog.intro(said.reason());
-          dialog.body(ProblemDetails.disclosure("reviewProblemDetails", detail));
+          dialog.body(
+              ProblemDetails.disclosure(
+                  "reviewProblemDetails", Objects.requireNonNullElse(detail, "")));
           if (step != null) {
-            var next = dialog.primary(label);
+            // Every caller that gives a next action names it.
+            var next = dialog.primary(Objects.requireNonNull(label));
             next.setActionCommand(actionId);
             next.addActionListener(event -> {
               dialog.dismiss();

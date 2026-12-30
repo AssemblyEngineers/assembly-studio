@@ -1,13 +1,14 @@
 package org.assemblyengine.studio.workspace.review;
 
 import java.util.concurrent.CompletableFuture;
+import org.jspecify.annotations.Nullable;
 
 /// Reserves the checkpoint before an agent is allowed to write. The event thread owns this
 /// reservation from preparation through inspection, including a failed or cancelled prompt.
 final class AgentReviewTurn {
   private boolean reserved;
-  private ProposalController.AgentTurn checkpoint;
-  private CompletableFuture<?> operation;
+  private ProposalController.@Nullable AgentTurn checkpoint;
+  private @Nullable CompletableFuture<?> operation;
 
   boolean reserved() {
     return reserved;

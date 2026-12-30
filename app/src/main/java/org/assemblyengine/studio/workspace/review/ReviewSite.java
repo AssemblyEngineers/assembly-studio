@@ -6,6 +6,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// The site as Review reaches it outside the window's panes: its design files after a restore, the
 /// findings now listed, and a separate check of the files Review compares.
@@ -17,10 +18,10 @@ public interface ReviewSite {
   List<Finding> liveFindings();
 
   /// A separate check that never sees the builder's open buffers, or null when none can start.
-  LanguageServer openEngine(LanguageContext context);
+  @Nullable LanguageServer openEngine(@Nullable LanguageContext context);
 
   /// The engine available for the acceptance check, or null when none can be used.
-  default Engine solveEngine() {
+  default @Nullable Engine solveEngine() {
     return null;
   }
 }

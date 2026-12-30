@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.jspecify.annotations.Nullable;
 
 /// The review one workspace window has open: the site's proposal, whether a review of it or of a
 /// solve is open, whether the window has closed, and the signals that tell Review's commands and
@@ -18,7 +19,7 @@ final class OpenReview {
   private final List<Runnable> actions = new ArrayList<>();
   private final List<Runnable> stale = new ArrayList<>();
   private final List<Runnable> ended = new ArrayList<>();
-  private Proposal proposal;
+  private @Nullable Proposal proposal;
   private boolean closed;
 
   /// @param solves the solve results open for review, which count as an open review
@@ -29,12 +30,12 @@ final class OpenReview {
   }
 
   /// The site's proposal, or null while it is being opened or when the site has none.
-  Proposal proposal() {
+  @Nullable Proposal proposal() {
     return proposal;
   }
 
   /// The site's proposal has been opened, or could not be (null).
-  void opened(Proposal opened) {
+  void opened(@Nullable Proposal opened) {
     proposal = opened;
   }
 

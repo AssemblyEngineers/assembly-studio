@@ -6,25 +6,26 @@ import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Prose;
+import org.jspecify.annotations.Nullable;
 
 /// The comparison of one published file. Keeping the same component for equal file revisions
 /// preserves the reader's caret and folds when findings or cells arrive independently of the files.
 final class ReviewFileComparison {
-  private FileDiff file;
-  private JComponent body;
+  private @Nullable FileDiff file;
+  private @Nullable JComponent body;
 
-  boolean select(FileDiff next) {
+  boolean select(@Nullable FileDiff next) {
     if (Objects.equals(file, next)) return false;
     body = next == null ? null : create(next);
     file = next;
     return true;
   }
 
-  JComponent body() {
+  @Nullable JComponent body() {
     return body;
   }
 
-  DiffView text() {
+  @Nullable DiffView text() {
     return body instanceof DiffView diff ? diff : null;
   }
 

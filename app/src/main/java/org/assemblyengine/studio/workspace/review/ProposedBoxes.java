@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.proposal.SolverAcceptance.DesignText;
+import org.jspecify.annotations.Nullable;
 
 /// Where the elements and protections that design edits add will be.
 ///
@@ -21,7 +22,7 @@ final class ProposedBoxes {
   ///
   /// @param min the box's lowest cell, or null when the block has no box Studio can read
   /// @param max the box's highest cell, or null with `min`
-  record Added(String kind, String name, List<Integer> min, List<Integer> max) {
+  record Added(String kind, String name, @Nullable List<Integer> min, @Nullable List<Integer> max) {
     boolean placed() {
       return min != null;
     }
@@ -46,7 +47,8 @@ final class ProposedBoxes {
     for (var design : designs) {
       if (!design.shown()) continue;
       var before = design.before() == null ? Map.<String, Added>of() : blocks(design.before());
-      blocks(design.after())
+      // Only a shown design gets here, and that means it has a text after.
+      blocks(Objects.requireNonNull(design.after()))
           .forEach((key, block) -> {
             if (!Objects.equals(before.get(key), block))
               added.put(design.file() + " " + key, block);
@@ -62,8 +64,9 @@ final class ProposedBoxes {
     for (var block : added) {
       if (!block.placed()) continue;
       var color = block.protection() ? "cad-protection" : "cad-selection";
-      var low = block.min();
-      var high = block.max();
+      // A placed block has both corners.
+      var low = Objects.requireNonNull(block.min());
+      var high = Objects.requireNonNull(block.max());
       primitives.add(
           new Viewport.Outline(
               new Workspace.Point(low.get(0), low.get(1), low.get(2)),
@@ -130,7 +133,7 @@ final class ProposedBoxes {
     return new Added(kind, name, null, null);
   }
 
-  private static List<Integer> corner(List<String> tokens, int from, String member) {
+  private static @Nullable List<Integer> corner(List<String> tokens, int from, String member) {
     for (int i = from; i < tokens.size() && !tokens.get(i).equals("}"); i++) {
       if (!tokens.get(i).equals(member) || !matches(tokens, i + 1, "=", "[")) continue;
       if (i + 8 >= tokens.size() || !matches(tokens, i + 4, ",")) return null;

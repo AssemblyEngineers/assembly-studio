@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.ChangeTree;
@@ -16,6 +17,7 @@ import org.assemblyengine.studio.view3d.ReviewMarks;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.preview.SceneMarks;
+import org.jspecify.annotations.Nullable;
 
 /// The review layer of the 3D view, joined to the rest of the workspace: the cells that changed, or
 /// the design as it was or is, a click on those cells, and the camera going to a change.
@@ -48,13 +50,13 @@ public final class ReviewScene {
   private final ReviewLayer layer;
   private final SceneMarks marks;
   private Predicate<ChangeTree.Target> picked = target -> true;
-  private DesignChanges design;
+  private @Nullable DesignChanges design;
   private List<ReviewLayer.Box> changeBoxes = List.of();
   private List<AddressChanges.Change> comparedAddresses = List.of();
   private ReviewMarks comparisonMarks = ReviewMarks.NONE;
   private boolean cellsPending;
   private boolean showingUnsavedNotice;
-  private ReviewView view;
+  private @Nullable ReviewView view;
   private boolean closed;
 
   public ReviewScene(View3dPane pane, LayeredScene layers, SceneMarks marks) {
@@ -70,7 +72,10 @@ public final class ReviewScene {
     picked = selector;
   }
 
-  void compare(Review review, List<AddressChanges.Change> changes, AddressChanges.Change selected) {
+  void compare(
+      @Nullable Review review,
+      List<AddressChanges.Change> changes,
+      AddressChanges.@Nullable Change selected) {
     if (review != null && !comparedAddresses.equals(changes)) {
       comparedAddresses = changes;
       comparisonMarks = marks(changes);
@@ -162,7 +167,7 @@ public final class ReviewScene {
     if (!closed) marks.reviewNote(null);
   }
 
-  private String readout(ReviewView next, Review review, boolean reasonInReview) {
+  private @Nullable String readout(ReviewView next, Review review, boolean reasonInReview) {
     return switch (next) {
       case CHANGES -> {
         if (reasonInReview
@@ -200,7 +205,7 @@ public final class ReviewScene {
     };
   }
 
-  static List<ReviewLayer.Box> boxes(DesignChanges changes) {
+  static List<ReviewLayer.Box> boxes(@Nullable DesignChanges changes) {
     if (changes == null) return List.of();
     var all = new ArrayList<ReviewLayer.Box>();
     for (var element : changes.elements()) {
@@ -239,7 +244,7 @@ public final class ReviewScene {
     int maxZ = Integer.MIN_VALUE;
     boolean any = false;
     for (var box : changeBoxes) {
-      if (!box.element().equals(target.element())) continue;
+      if (!Objects.equals(box.element(), target.element())) continue;
       if (target instanceof ChangeTree.Target.OfCells cells && !sameBox(box, cells)) continue;
       any = true;
       minX = Math.min(minX, box.x());
@@ -278,7 +283,9 @@ public final class ReviewScene {
     var hit = layer.pick(ray, pane.cutRegion());
     if (hit.isEmpty()) return false;
     var box = hit.get();
-    ChangeTree.Target target = new ChangeTree.Target.OfElement(box.element());
+    // Review draws only boxes that belong to an element.
+    ChangeTree.Target target =
+        new ChangeTree.Target.OfElement(Objects.requireNonNull(box.element()));
     if (box.index() >= 0 && design != null) {
       for (var element : design.elements()) {
         if (element.name().equals(box.element()) && box.index() < element.cells().size()) {
@@ -305,7 +312,7 @@ public final class ReviewScene {
   }
 
   /// The view now drawn, or null when none is.
-  ReviewView view() {
+  @Nullable ReviewView view() {
     return view;
   }
 

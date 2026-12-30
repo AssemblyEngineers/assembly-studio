@@ -27,6 +27,7 @@ import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Rejection;
+import org.jspecify.annotations.Nullable;
 
 /// Presents the controller's prepared checkpoint choices on the event dispatch thread. A dialog
 /// records a choice before it dismisses. The controller applies that choice only after the modal
@@ -170,7 +171,7 @@ final class CheckpointDialogs {
         + ". You can recover the saved copy.";
   }
 
-  private static String singleFile(Restoration plan) {
+  private static @Nullable String singleFile(Restoration plan) {
     if (plan.written().size() + plan.deleted().size() != 1
         || !plan.createFolders().isEmpty()
         || !plan.removeFolders().isEmpty()) return null;
@@ -183,7 +184,7 @@ final class CheckpointDialogs {
     return singleFile(rejection.plan()) == null ? "Reject changes?" : "Reject file?";
   }
 
-  private static String undoHeading(Rejection rejection, String file) {
+  private static String undoHeading(Rejection rejection, @Nullable String file) {
     if (rejection.view().agentReview()) {
       if (rejection.wholeCheckpoint()) return "Restore the whole checkpoint?";
       return file == null
@@ -205,7 +206,7 @@ final class CheckpointDialogs {
     return "files and folders";
   }
 
-  private static String undoAction(Rejection rejection, String file) {
+  private static String undoAction(Rejection rejection, @Nullable String file) {
     if (rejection.view().agentReview())
       return file == null ? "Undo changes" : "Undo changes to " + file;
     if (rejection.checkpointComparison()) return "Restore checkpoint";

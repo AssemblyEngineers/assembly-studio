@@ -24,6 +24,7 @@ import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.jspecify.annotations.Nullable;
 
 /// Only the bound job's proposed solution can be read, and only until the review ends.
 public final class JobPreviews {
@@ -36,8 +37,8 @@ public final class JobPreviews {
       String component,
       long generation,
       Proposal.NamedSource source,
-      JobClient.Binding binding,
-      String survey,
+      JobClient.@Nullable Binding binding,
+      @Nullable String survey,
       long since) {
     /// What a sentence about this job's result calls it.
     String kind() {
@@ -78,7 +79,7 @@ public final class JobPreviews {
     origins.put(job, origin);
   }
 
-  Origin origin(String job, long generation) {
+  @Nullable Origin origin(String job, long generation) {
     var origin = origins.get(job);
     return origin != null && origin.generation() == generation ? origin : null;
   }
@@ -93,14 +94,14 @@ public final class JobPreviews {
     return title.toString();
   }
 
-  private Data offered;
-  private Data reviewing;
+  private @Nullable Data offered;
+  private @Nullable Data reviewing;
 
   JobPreviews(Path site) {
     this.site = site.toAbsolutePath().normalize();
   }
 
-  Instant received(String job, long generation) {
+  @Nullable Instant received(String job, long generation) {
     var receipt = receipts.get(job);
     return receipt != null && receipt.generation() == generation ? receipt.received() : null;
   }
@@ -109,7 +110,7 @@ public final class JobPreviews {
     if (received(job, generation) == null) receipts.put(job, new Receipt(generation, at));
   }
 
-  public Data offer(String component, JobClient.Result result, long generation) {
+  public @Nullable Data offer(String component, JobClient.Result result, long generation) {
     if (offered != null) offered.end("discarded");
     if (!result.job().matches("[0-9a-f]{64}")) return null;
     received(result.job(), generation, Instant.now());
@@ -124,9 +125,11 @@ public final class JobPreviews {
     return offered;
   }
 
-  Data reviewing(Data expected, WorkspaceEdit edit) {
+  @Nullable Data reviewing(@Nullable Data expected, @Nullable WorkspaceEdit edit) {
     if (expected == null || offered != expected) return null;
-    if (edit == null || edit.changes().isEmpty() || !expected.result.edit().get().equals(edit)) {
+    if (edit == null
+        || edit.changes().isEmpty()
+        || !expected.result.edit().orElseThrow().equals(edit)) {
       expected.end("discarded");
       return null;
     }
@@ -138,18 +141,18 @@ public final class JobPreviews {
     return reviewing;
   }
 
-  Data offered(String job, Origin owner) {
+  @Nullable Data offered(String job, @Nullable Origin owner) {
     return offered != null && offered.origin == owner && offered.job.equals(job) ? offered : null;
   }
 
   /// The job whose result is still offered but not yet under review, read from the live offer: a
   /// result the module still holds, bound to this connection. Null when none waits.
-  String waiting(long generation) {
+  @Nullable String waiting(long generation) {
     if (offered == null || !offered.pending || offered.generation != generation) return null;
     return origins.get(offered.job) == offered.origin ? offered.job : null;
   }
 
-  void decide(String job, Origin owner, String decision) {
+  void decide(String job, @Nullable Origin owner, String decision) {
     if (owner == null || origins.get(job) != owner) return;
     origins.remove(job);
     receipts.remove(job);
@@ -158,7 +161,7 @@ public final class JobPreviews {
 
   /// A failed guard closes access to the staged bytes. Keep the binding until Reject so Studio can
   /// discard this job without touching a newer run with the same id.
-  void revokeData(String job, Origin owner, String decision) {
+  void revokeData(String job, @Nullable Origin owner, String decision) {
     if (offered != null && offered.origin == owner && offered.job.equals(job))
       offered.end(decision);
     if (reviewing != null && reviewing.origin == owner && reviewing.job.equals(job))
@@ -201,8 +204,8 @@ public final class JobPreviews {
     private final long generation;
     private final Set<Consumer<String>> listeners = new LinkedHashSet<>();
     private volatile boolean pending = true;
-    private Callable<Jobs.Preview> preparation;
-    private Runnable endPresentation;
+    private @Nullable Callable<Jobs.Preview> preparation;
+    private @Nullable Runnable endPresentation;
 
     private Data(Origin origin, JobClient.Result result) {
       this.origin = origin;
@@ -305,7 +308,7 @@ public final class JobPreviews {
       preparation = Objects.requireNonNull(prepare);
     }
 
-    Callable<Jobs.Preview> preparation() {
+    @Nullable Callable<Jobs.Preview> preparation() {
       var prepare = preparation;
       if (prepare == null) return null;
       return () -> {

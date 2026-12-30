@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.Objects;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -11,6 +12,7 @@ import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.DesignDocuments;
 import org.assemblyengine.studio.workspace.run.JobReport;
+import org.jspecify.annotations.Nullable;
 
 /// Solve everything out of date: the running `ae solve --stale` and the review set it opens.
 ///
@@ -65,7 +67,7 @@ final class StaleSolveRun {
   /// The run's progress is reported off the event thread, while the worker runs the command. It
   /// reads whether the window closed without waiting for the event thread, so a late report may
   /// still reach the status bar of a window that is closing.
-  void start(Invocation invocation) {
+  void start(@Nullable Invocation invocation) {
     if (solves.batch() != null) {
       solves.clear();
       review.end();
@@ -77,7 +79,8 @@ final class StaleSolveRun {
     steps.background(
         () ->
             results.prepareSet(
-                review.proposal(),
+                // The command is refused until the site's proposal is open.
+                Objects.requireNonNull(review.proposal()),
                 run,
                 invocation,
                 progress -> {
