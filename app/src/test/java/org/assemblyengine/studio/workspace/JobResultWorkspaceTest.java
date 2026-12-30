@@ -910,6 +910,45 @@ class JobResultWorkspaceTest {
     assertEquals(JobSite.BEFORE, read("decks.ae"));
   }
 
+  // Plant: a change heard after a survey started refuses its result, though a survey answers for
+  // no element.
+  @Test
+  void aSurveyIsNotRefusedByALaterDesignChange() throws Exception {
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    SwingUtilities.invokeAndWait(() -> view.proposals().designFileChanged(System.nanoTime()));
+    preview(JobSite.DONE);
+
+    acceptSolve();
+
+    assertArrayEquals(NOTE, Files.readAllBytes(site.resolve("data/notes/read.txt")));
+  }
+
+  // Plant: a change heard while an undo is writing files is not kept, so a result that was asked
+  // for before the change can still be accepted.
+  @Test
+  void aChangeHeardWhileAStepChangesFilesCountsAgainstAnEarlierSolve() throws Exception {
+    preview(JobSite.DONE);
+    acceptSolve();
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING));
+    var release = ui(() -> EditorTestHooks.holdFileQueue(view.editorPanel()));
+    try {
+      runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+      until("begin the undo", () -> ui(() -> proposals(view.proposals()).changingFiles()));
+      SwingUtilities.invokeAndWait(() -> view.proposals().designFileChanged(System.nanoTime()));
+    } finally {
+      release.run();
+    }
+    until("finish the undo", () -> settled() && !Files.exists(site.resolve(JobSite.DATA)));
+
+    preview(JobSite.DONE);
+
+    var refusal = reason(ProposalController.ACCEPT);
+    assertTrue(refusal != null && refusal.contains("design changed"), () -> "" + refusal);
+  }
+
   // Plant: a module is given a survey's files under other names, past its own limit, or after
   // another writer changed one.
   @Test
