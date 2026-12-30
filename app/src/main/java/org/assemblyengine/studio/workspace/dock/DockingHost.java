@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace.dock;
 
+import static java.util.Objects.requireNonNull;
+
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import io.github.andrewauclair.moderndocking.Dockable;
@@ -78,6 +80,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.jspecify.annotations.Nullable;
 
 /// The ModernDocking host of the default layout, for a window with a display: users can drag panes
 /// into other regions, tab them together and float them.
@@ -91,7 +94,7 @@ import org.assemblyengine.studio.view3d.View3dPane;
 /// with the main one. Layouts are saved and restored through the library's own layout file, which
 /// names panes by their ids.
 public final class DockingHost extends StudioPanel implements DockHost {
-  private static DockingHost owner;
+  private static @Nullable DockingHost owner;
   private static boolean initialized;
   private static final Border NO_BORDER = BorderFactory.createEmptyBorder();
   private static final Object NATIVE_TAB_OPTIONS = new Object();
@@ -116,12 +119,12 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private final DockingListener dockingListener = this::dockingChanged;
   private final MaximizeListener maximizeListener = this::maximizeChanged;
   private final PropertyChangeListener focusListener = event -> noteFocus();
-  private String lastFocused;
-  private JComponent focusedHeader;
-  private Window window;
-  private JComponent root;
-  private DockOverlay overlay;
-  private CollapsedColumn navigationFold;
+  private @Nullable String lastFocused;
+  private @Nullable JComponent focusedHeader;
+  private @Nullable Window window;
+  private @Nullable JComponent root;
+  private @Nullable DockOverlay overlay;
+  private @Nullable CollapsedColumn navigationFold;
   private boolean compact;
   private boolean stacked;
   private boolean shapeSelected;
@@ -152,7 +155,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private boolean released;
   private boolean disposed;
   private boolean unpinned;
-  private Timer refocusing;
+  private @Nullable Timer refocusing;
   private long focusRequest;
   private Runnable arrangementChanged = () -> {};
   private Consumer<String> paneClosed = id -> {};
@@ -160,7 +163,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private boolean namingTabs;
 
   /// A host that has claimed the process's docking instance, or null when a live window holds it.
-  static DockingHost tryCreate(PaneRegistry registry, ActionContext actions) {
+  static @Nullable DockingHost tryCreate(PaneRegistry registry, ActionContext actions) {
     if (owner != null && !owner.isStale()) return null;
     if (owner != null) owner.dispose();
     var host = new DockingHost(registry, actions);
@@ -185,7 +188,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
               public void added(PaneSpec spec) {
                 refreshLayout();
                 if (usable()) {
-                  restoreWindow(window);
+                  restoreWindow(window());
                   registerDockable(spec);
                   if (!bottomDormant || spec.region() != PaneRegion.BOTTOM)
                     dockInto(spec, spec.region());
@@ -259,7 +262,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private void removeDockable(PaneSpec spec) {
     if (!usable()) return;
     var pane = dockable(spec);
-    overlay.dismiss();
+    overlay().dismiss();
     var held = Docking.getSingleInstance().getDockingState().maximizeRestoreLayout;
     for (var entry : List.copyOf(held.entrySet())) {
       var saved = entry.getValue();
@@ -307,6 +310,20 @@ public final class DockingHost extends StudioPanel implements DockHost {
       var ancestor = SwingUtilities.getWindowAncestor(this);
       if (ancestor != null) attach(ancestor);
     }
+  }
+
+  // The window, the dock's root and the overlay are set as the dock is attached, and none is
+  // cleared afterwards. Callers run only once the dock is on screen.
+  private Window window() {
+    return requireNonNull(window, "The dock is not attached to a window");
+  }
+
+  private JComponent root() {
+    return requireNonNull(root, "The dock is not attached to a window");
+  }
+
+  private DockOverlay overlay() {
+    return requireNonNull(overlay, "The dock is not attached to a window");
   }
 
   private void attach(Window ancestor) {
@@ -607,7 +624,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private void refreshChrome() {
     if (!usable()) return;
     updateColumn();
-    nameDockTabs(window);
+    nameDockTabs(window());
     for (var frame : floatingFrames) nameDockTabs(frame);
     noteFocus();
     revalidate();
@@ -645,7 +662,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
             UIScale.scale(StudioTheme.px("control-height-compact"))));
   }
 
-  private static PaneDockable containedPane(Component component) {
+  private static @Nullable PaneDockable containedPane(Component component) {
     if (component instanceof PaneDockable pane) return pane;
     if (component instanceof Container container) {
       for (var child : container.getComponents()) {
@@ -664,7 +681,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   /// and be left undocked. The event comes before the library moves anything, and the panes are
   /// pinned again once the call that fired it is done.
   private void maximizeChanged(Dockable dockable, boolean maximized) {
-    overlay.dismiss();
+    overlay().dismiss();
     unpinned = true;
     long request = ++focusRequest;
     SwingUtilities.invokeLater(() -> unpinned = false);
@@ -687,9 +704,9 @@ public final class DockingHost extends StudioPanel implements DockHost {
   /// recorded before it had sizes, or a share that fitted the window before a resize.
   private void layOutRestoredWindow() {
     columnChanged = true;
-    window.validate();
+    window().validate();
     updateColumn();
-    int splits = splitsIn(window);
+    int splits = splitsIn(window());
     for (var frame : floatingFrames) splits += splitsIn(frame);
     fitAfterTurns(splits);
   }
@@ -775,8 +792,8 @@ public final class DockingHost extends StudioPanel implements DockHost {
     if (header != null) Tabs.focusUnderline(header, true);
   }
 
-  private JComponent focusHeader(Component focus, PaneDockable pane) {
-    if (overlay.paneOf(focus) != null) return overlay.focusHeader();
+  private @Nullable JComponent focusHeader(@Nullable Component focus, @Nullable PaneDockable pane) {
+    if (overlay().paneOf(focus) != null) return overlay().focusHeader();
     if (pane == null) return null;
     var tabs = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, pane);
     if (tabs != null
@@ -789,9 +806,10 @@ public final class DockingHost extends StudioPanel implements DockHost {
     return wrapper != null && wrapper.getHeaderUI() instanceof PaneHeader header ? header : null;
   }
 
-  private PaneDockable paneOf(Component component) {
-    var id = overlay.paneOf(component);
-    if (id != null) return dockable(registry.find(id));
+  private @Nullable PaneDockable paneOf(@Nullable Component component) {
+    var id = overlay().paneOf(component);
+    // The overlay shows only registered panes.
+    if (id != null) return dockable(requireNonNull(registry.find(id)));
     for (var c = component; c != null; c = c.getParent()) {
       if (c instanceof PaneDockable pane && dockables.contains(pane)) return pane;
       if (c instanceof JTabbedPane tabs && tabs.getClientProperty(DockingHost.class) == this) {
@@ -827,7 +845,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   }
 
   @Override
-  public String selectedTaskPane() {
+  public @Nullable String selectedTaskPane() {
     if (!usable()) return null;
     var drawer = overlay == null ? null : overlay.selected();
     if (drawer != null && layout.left().contains(drawer)) return drawer.id();
@@ -840,13 +858,13 @@ public final class DockingHost extends StudioPanel implements DockHost {
     return null;
   }
 
-  private DockedTabbedPanel group(PaneSpec spec) {
+  private @Nullable DockedTabbedPanel group(@Nullable PaneSpec spec) {
     if (spec == null || !inMainWindow(dockable(spec))) return null;
     return (DockedTabbedPanel)
         SwingUtilities.getAncestorOfClass(DockedTabbedPanel.class, dockable(spec));
   }
 
-  private static DockedSplitPanel enclosingSplit(DockingPanel group) {
+  private static @Nullable DockedSplitPanel enclosingSplit(@Nullable DockingPanel group) {
     return group == null
         ? null
         : (DockedSplitPanel) SwingUtilities.getAncestorOfClass(DockedSplitPanel.class, group);
@@ -866,7 +884,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   }
 
   /// Check the live tree, not the registered region: dragging and floating bypass Studio's actions.
-  private DockedSplitPanel previewPair() {
+  private @Nullable DockedSplitPanel previewPair() {
     if (layout.preview() == null) return null;
     var preview = group(layout.preview());
     var editor = group(layout.center().getFirst());
@@ -882,7 +900,8 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private void dockPreview() {
     var anchor = dockable(layout.center().getFirst());
     if (!inMainWindow(anchor)) return;
-    var preview = dockable(layout.preview());
+    // Every caller has found that this layout has a preview pane.
+    var preview = dockable(requireNonNull(layout.preview()));
     if (Docking.isDocked(preview)) Docking.undock(preview);
     Docking.dock(
         preview, anchor, stacked ? DockingRegion.SOUTH : DockingRegion.EAST, 1 - editorShare());
@@ -899,7 +918,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
 
   /// Places the pair's divider for the room at hand: beside the Plan pane while that covers the
   /// editor, and otherwise at the editor's share within both minimum widths.
-  private void setEditorShare(DockedSplitPanel pair) {
+  private void setEditorShare(@Nullable DockedSplitPanel pair) {
     if (pair == null) return;
     var pane = pair.getSplitPane();
     boolean covered = planCovers && !stacked && previewExtent(pane) > 0;
@@ -935,7 +954,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private double shareUnderPlan(JSplitPane pane) {
     int extent = previewExtent(pane);
     int origin = SwingUtilities.convertPoint(pane, 0, 0, overlay).x;
-    int hidden = Math.max(0, overlay.drawerWidth() - origin);
+    int hidden = Math.max(0, overlay().drawerWidth() - origin);
     return Math.min(hidden, extent) / (double) extent;
   }
 
@@ -980,20 +999,20 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private void updateColumnShape() {
     boolean nextCompact = compactColumn();
     boolean nextStacked = stackedColumn();
-    if (compact != nextCompact || stacked != nextStacked) overlay.dismiss();
+    if (compact != nextCompact || stacked != nextStacked) overlay().dismiss();
     compact = nextCompact;
     stacked = nextStacked;
     matchPreviewOrientation(previewPair());
   }
 
-  private void matchPreviewOrientation(DockedSplitPanel pair) {
+  private void matchPreviewOrientation(@Nullable DockedSplitPanel pair) {
     if (pair != null
         && stacked != (pair.getSplitPane().getOrientation() == JSplitPane.VERTICAL_SPLIT))
       dockPreview();
   }
 
-  private DockedSplitPanel foldableNavigation(DockedTabbedPanel site) {
-    if (!compact) return null;
+  private @Nullable DockedSplitPanel foldableNavigation(@Nullable DockedTabbedPanel site) {
+    if (!compact || site == null) return null;
     var split = enclosingSplit(site);
     if (split == null
         || split.getLeft() != site
@@ -1105,9 +1124,10 @@ public final class DockingHost extends StudioPanel implements DockHost {
     grip.whenFree(action);
   }
 
-  private CollapsedColumn fold(CollapsedColumn current, DockedSplitPanel split, boolean first) {
+  private @Nullable CollapsedColumn fold(
+      @Nullable CollapsedColumn current, @Nullable DockedSplitPanel split, boolean first) {
     if (current != null && (split == null || !current.matches(split.getSplitPane()))) {
-      overlay.dismiss();
+      overlay().dismiss();
       current.restore();
       current = null;
     }
@@ -1119,9 +1139,9 @@ public final class DockingHost extends StudioPanel implements DockHost {
   }
 
   private void placeDividers() {
-    layoutTree(root);
-    setShares(root);
-    layoutTree(root);
+    layoutTree(root());
+    setShares(root());
+    layoutTree(root());
   }
 
   private void setShares(Component component) {
@@ -1255,7 +1275,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     propertiesWidth = DockOverlay.px("dock-properties-width");
     bottomShare = PaneLayout.BOTTOM_SHARE;
     restoreMaximized();
-    overlay.dismiss();
+    overlay().dismiss();
     for (var dockable : dockables) {
       if (!Docking.isDocked(dockable)) continue;
       try {
@@ -1402,7 +1422,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     if (!usable() || layout.left().isEmpty()) return;
     var first = dockable(layout.left().getFirst());
     if (navigationFold != null) {
-      if (overlay.selected() == layout.left().getFirst()) overlay.dismiss();
+      if (overlay().selected() == layout.left().getFirst()) overlay().dismiss();
       else focusPane(layout.left().getFirst().id());
       return;
     }
@@ -1420,7 +1440,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   }
 
   @Override
-  public String selectedDrawerPane() {
+  public @Nullable String selectedDrawerPane() {
     if (!usable() || bottomDormant) return null;
     for (var spec : layout.bottom()) {
       var group = group(spec);
@@ -1433,8 +1453,8 @@ public final class DockingHost extends StudioPanel implements DockHost {
   public void hideTaskSlot() {
     if (!usable() || layout.left().isEmpty()) return;
     if (navigationFold != null) {
-      if (overlay.selected() != null && layout.left().contains(overlay.selected()))
-        overlay.dismiss();
+      if (overlay().selected() != null && layout.left().contains(overlay().selected()))
+        overlay().dismiss();
     } else if (Docking.isDocked(dockable(layout.left().getFirst()))) toggleLeft();
   }
 
@@ -1474,18 +1494,18 @@ public final class DockingHost extends StudioPanel implements DockHost {
     }
     if (!Docking.isDocked(dockable)) dockInto(spec, spec.region());
     updateColumn();
+    var group = group(spec);
     if (navigationFold != null
         && spec.region() == PaneRegion.LEFT
-        && group(spec) == group(registry.find("site"))) {
+        && group != null
+        && group == group(registry.find("site"))) {
       var navigation =
-          group(spec).getDockables().stream()
-              .map(w -> ((PaneDockable) w.getDockable()).spec)
-              .toList();
-      overlay.show(navigation, spec);
+          group.getDockables().stream().map(w -> ((PaneDockable) w.getDockable()).spec).toList();
+      overlay().show(navigation, spec);
       lastFocused = id;
       return;
     }
-    overlay.dismiss();
+    overlay().dismiss();
     nameTabsLater();
     Docking.display(dockable);
     if (spec.region() == PaneRegion.LEFT && navigationWidth < PaneLayout.taskMinimum(id))
@@ -1519,8 +1539,8 @@ public final class DockingHost extends StudioPanel implements DockHost {
             // The drawer runs beneath both the editor and the preview. Docked south of the editor
             // alone it would split only the editor's column, so the preview leaves first and docks
             // beside the editor again above the drawer.
-            var preview = dockable(layout.preview());
-            boolean pair = !stacked && inMainWindow(preview);
+            var preview = layout.preview() == null ? null : dockable(layout.preview());
+            boolean pair = !stacked && preview != null && inMainWindow(preview);
             if (pair) Docking.undock(preview);
             Docking.dock(dockable, editor, DockingRegion.SOUTH, 1 - PaneLayout.BOTTOM_SHARE);
             if (pair) dockPreview();
@@ -1570,12 +1590,12 @@ public final class DockingHost extends StudioPanel implements DockHost {
   }
 
   @Override
-  public String arrangeUnavailable() {
+  public @Nullable String arrangeUnavailable() {
     return usable() ? null : "The workspace window is not open.";
   }
 
   @Override
-  public String focusedPane() {
+  public @Nullable String focusedPane() {
     if (!usable()) return null;
     var pane =
         paneContaining(
@@ -1586,7 +1606,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   }
 
   @Override
-  public String paneContaining(Component control) {
+  public @Nullable String paneContaining(@Nullable Component control) {
     var pane = usable() ? paneOf(control) : null;
     return pane == null ? null : pane.spec.id();
   }
@@ -1596,7 +1616,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     var focus =
         paneOf(KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner());
     if (focus != null && id.equals(focus.spec.id())) {
-      if (overlay.selected() == focus.spec) overlay.dismiss();
+      if (overlay().selected() == focus.spec) overlay().dismiss();
       else closePane(id);
       focusPane("editor");
     } else focusPane(id);
@@ -1639,8 +1659,8 @@ public final class DockingHost extends StudioPanel implements DockHost {
     var dockable = dockable(spec);
     showPane(id);
     if (isFloating(id)) Docking.bringToFront(dockable);
-    if (overlay.paneOf(spec.component()) == null && DrawerFocus.restore(spec.component())) return;
-    DockHost.focusIn(overlay.paneOf(spec.component()) == null ? dockable : spec.component());
+    if (overlay().paneOf(spec.component()) == null && DrawerFocus.restore(spec.component())) return;
+    DockHost.focusIn(overlay().paneOf(spec.component()) == null ? dockable : spec.component());
   }
 
   private void supersedeFocusRestore() {
@@ -1665,7 +1685,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   }
 
   @Override
-  public String maximizedPane() {
+  public @Nullable String maximizedPane() {
     var maximized = maximized();
     return maximized == null ? null : maximized.id();
   }
@@ -1678,7 +1698,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   /// window that is showing something else. The library holds a window's layout from before the
   /// maximize in the docking instance's own state, not in the static `DockingState`, which has a
   /// separate and always empty copy.
-  private Maximized maximized() {
+  private @Nullable Maximized maximized() {
     if (!usable()) return null;
     var held = Docking.getSingleInstance().getDockingState().maximizeRestoreLayout;
     var windows = new ArrayList<Window>();
@@ -1710,7 +1730,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     var spec = registry.find(id);
     if (!usable() || spec == null) return;
     var dockable = dockable(spec);
-    overlay.dismiss();
+    overlay().dismiss();
     // A pane that stays open is taken out first, so it docks as a new tab or edge, never beside
     // itself.
     if (Docking.isDocked(dockable)) Docking.undock(dockable);
@@ -1723,7 +1743,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     var spec = registry.find(id);
     if (!usable() || spec == null) return;
     var dockable = dockable(spec);
-    overlay.dismiss();
+    overlay().dismiss();
     if (!Docking.isDocked(dockable)) {
       Docking.newWindow(dockable);
       return;
@@ -1731,7 +1751,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     // Inactive tab pages have no screen location. Their group still occupies the intended bounds.
     var group = group(spec);
     Component anchor =
-        dockable.isShowing() ? dockable : group != null && group.isShowing() ? group : window;
+        dockable.isShowing() ? dockable : group != null && group.isShowing() ? group : window();
     Docking.newWindow(dockable, anchor.getLocationOnScreen(), anchor.getSize());
   }
 
@@ -1746,7 +1766,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   public void closePane(String id) {
     var spec = registry.find(id);
     if (!usable() || spec == null || !Docking.isDocked(dockable(spec))) return;
-    overlay.dismiss();
+    overlay().dismiss();
     Docking.undock(dockable(spec));
     // The room the pane gives up goes to the editor and preview by their fitted share.
     columnChanged = true;
@@ -1801,7 +1821,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
           docking.getLayoutPersistence().loadApplicationLayoutFromInputStream(layout.input());
       saved = DockingKitPlacements.retainUnambiguousPlacements(saved, docking);
       var arrangedShare = ArrangedShare.toApply(layout, saved, this.layout);
-      overlay.dismiss();
+      overlay().dismiss();
       restoreMaximized();
       docking.getDockingState().restoreApplicationLayout(saved);
       bottomDormant = false;
@@ -1962,7 +1982,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     private final PaneSpec spec;
     private final Icon icon;
     private final BooleanSupplier unpinned;
-    private DragGestureRecognizer headerDrag;
+    private @Nullable DragGestureRecognizer headerDrag;
 
     PaneDockable(PaneSpec spec, BooleanSupplier unpinned) {
       super(new BorderLayout());

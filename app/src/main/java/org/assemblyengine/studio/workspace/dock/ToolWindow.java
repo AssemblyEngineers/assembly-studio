@@ -6,6 +6,7 @@ import javax.swing.JPanel;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// A docked panel of the workspace: a 30 px header with its title on `surface-header`, and its
 /// content below.
@@ -15,7 +16,7 @@ import org.assemblyengine.studio.ui.Ui;
 public class ToolWindow extends StudioPanel {
   private final String icon;
   private final JPanel body = new StudioPanel(new BorderLayout());
-  private JPanel header;
+  private @Nullable JPanel header;
   private final int trailingCount;
 
   /// @param id names the window when it has no title
@@ -25,7 +26,7 @@ public class ToolWindow extends StudioPanel {
   /// @param headerTrailing components placed at the end of the header
   // The constructor calls Swing methods on the new panel only; a subclass sees a finished layout.
   @SuppressWarnings("this-escape")
-  public ToolWindow(String id, String title, String icon, JComponent... headerTrailing) {
+  public ToolWindow(String id, @Nullable String title, String icon, JComponent... headerTrailing) {
     super(new BorderLayout());
     this.icon = icon;
     this.trailingCount = headerTrailing.length;

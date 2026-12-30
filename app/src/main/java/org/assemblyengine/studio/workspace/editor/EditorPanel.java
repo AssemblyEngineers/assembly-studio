@@ -289,7 +289,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   @Override
-  public void paneOptions(JComponent options) {
+  public void paneOptions(@Nullable JComponent options) {
     tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, options);
     Tabs.focusUnderline(tabs, false);
   }

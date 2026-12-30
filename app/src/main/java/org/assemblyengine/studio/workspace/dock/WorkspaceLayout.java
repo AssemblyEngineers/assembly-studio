@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the workspace's divider memory and Inspector pin choice on the event thread. The desktop
 /// desk keeps its divider sizes in its own arrangement; other hosts use the shared sizes file.
@@ -29,14 +30,14 @@ public final class WorkspaceLayout {
         }
       };
 
-  private BackgroundRead<PaneLayout.Sizes> sizeRead;
-  private BackgroundRead<Boolean> pinRead;
+  private @Nullable BackgroundRead<PaneLayout.@Nullable Sizes> sizeRead;
+  private @Nullable BackgroundRead<@Nullable Boolean> pinRead;
   private boolean sizesLoaded;
   private boolean closed;
-  private PaneResize resize;
+  private @Nullable PaneResize resize;
   private Runnable afterResize = () -> {};
   // A null choice lets the width decide. A narrow window suspends the pin without changing it.
-  private Boolean inspectorPin;
+  private @Nullable Boolean inspectorPin;
   private Consumer<Boolean> pinChosen = choice -> {};
 
   public WorkspaceLayout(LayoutStore store, PaneRegistry panes, DockHost dock, StatusBar status) {
@@ -74,7 +75,7 @@ public final class WorkspaceLayout {
   }
 
   /// Takes the remembered sizes once no divider is being moved, by the pointer or the keyboard.
-  private void takeRemembered(PaneLayout.Sizes sizes) {
+  private void takeRemembered(PaneLayout.@Nullable Sizes sizes) {
     dock.whenDividersFree(() -> {
       if (closed) return;
       if (resize != null) {
@@ -116,7 +117,7 @@ public final class WorkspaceLayout {
     return spec != null && spec.region() == PaneRegion.RIGHT;
   }
 
-  private void restoreInspectorPin(Boolean pin, Throwable failure) {
+  private void restoreInspectorPin(@Nullable Boolean pin, @Nullable Throwable failure) {
     if (closed || failure != null || inspectorPin != null) return;
     inspectorPin = pin;
     fitInspector();
@@ -125,7 +126,7 @@ public final class WorkspaceLayout {
 
   /// Whether the builder pinned the Inspector, unpinned it, or left the width to decide (null). A
   /// narrow window keeps the choice while the pane waits in the task slot.
-  public Boolean pinChoice() {
+  public @Nullable Boolean pinChoice() {
     return inspectorPin;
   }
 

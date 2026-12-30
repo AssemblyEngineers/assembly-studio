@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.OptionalDouble;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamException;
+import org.jspecify.annotations.Nullable;
 
 /// The editor's share as a saved arrangement holds it: the proportion of the split with the editor
 /// on one side and the preview on the other. An arrangement with no such split holds no share.
@@ -101,7 +102,7 @@ final class ArrangedShare {
         .getBytes(StandardCharsets.ISO_8859_1);
   }
 
-  private static DockingSplitPanelNode pair(DockingLayoutNode node, PaneLayout panes) {
+  private static @Nullable DockingSplitPanelNode pair(DockingLayoutNode node, PaneLayout panes) {
     if (panes.preview() == null || !(node instanceof DockingSplitPanelNode split)) return null;
     if (holds(split.getLeft(), panes.center().getFirst())
         && holds(split.getRight(), panes.preview())) return split;

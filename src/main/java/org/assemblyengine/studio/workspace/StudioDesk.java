@@ -180,7 +180,7 @@ public final class StudioDesk extends StudioPanel
         prefs == null
             ? () -> {}
             : prefs.onSidebarLabelsChanged(() -> applyLabels(prefs.sidebarLabels()));
-    var notes = (AnnotationsPanel) registry.find("annotations").component();
+    var notes = (AnnotationsPanel) Objects.requireNonNull(registry.find("annotations")).component();
     cells = new CellEditor(owner);
     owner.elementInspector().useCellControls(cells);
     explore = new Explore(owner, this::scheduleRefresh);
@@ -195,7 +195,7 @@ public final class StudioDesk extends StudioPanel
             .inMenu("Layout"));
     layoutButton = command(owner, "studio.layouts", "Layout", "chevron-down");
     layoutButton.setHorizontalTextPosition(SwingConstants.LEFT);
-    inspectorButton = inspectorToggle(registry.find("inspector"));
+    inspectorButton = inspectorToggle(Objects.requireNonNull(registry.find("inspector")));
     registerArrangementActions(actions, prefs != null);
     expandPreview = compact(owner, FOCUS_PREVIEW, "Expand preview", "expand");
     restore = command(owner, "studio.restore-work", "Restore work", "collapse");
@@ -527,7 +527,9 @@ public final class StudioDesk extends StudioPanel
             : registry.find(pane.id().equals("run") ? "findings" : "run");
     if (other != null)
       addDockedControl(
-          toolbar, dockedControls, command(owner, other.viewAction(), other.title(), other.icon()));
+          toolbar,
+          dockedControls,
+          command(owner, Objects.requireNonNull(other.viewAction()), other.title(), other.icon()));
     if (pane.component() instanceof RunPane run) {
       var controls = ((BorderLayout) run.body().getLayout()).getLayoutComponent(BorderLayout.NORTH);
       if (controls instanceof JComponent actions) {
@@ -1041,7 +1043,7 @@ public final class StudioDesk extends StudioPanel
   }
 
   @Override
-  public @Nullable String paneContaining(Component focus) {
+  public @Nullable String paneContaining(@Nullable Component focus) {
     if (focus != null) {
       var window = SwingUtilities.getWindowAncestor(focus);
       for (var entry : floating.entrySet())
@@ -1147,8 +1149,10 @@ public final class StudioDesk extends StudioPanel
 
   private void inspect(String id) {
     if (!previewOnly) beforeInspect = snapshot(false);
-    if (isFloating(id) || region(registry.find(id)) == PaneRegion.CENTER) dockPane(id);
-    if (isFloating("view3d") || region(registry.find("view3d")) != PaneRegion.CENTER)
+    if (isFloating(id) || region(Objects.requireNonNull(registry.find(id))) == PaneRegion.CENTER)
+      dockPane(id);
+    if (isFloating("view3d")
+        || region(Objects.requireNonNull(registry.find("view3d"))) != PaneRegion.CENTER)
       dockPane("view3d");
     showPane(id);
     if (id.equals("inspector") && id.equals(pinned)) {
@@ -1160,7 +1164,7 @@ public final class StudioDesk extends StudioPanel
     showPane("view3d");
     previewOnly = true;
     sync();
-    DockHost.focusIn(registry.find(id).component());
+    DockHost.focusIn(Objects.requireNonNull(registry.find(id)).component());
   }
 
   private JPanel home(PaneSpec spec) {
@@ -1569,7 +1573,10 @@ public final class StudioDesk extends StudioPanel
     closed.clear();
     for (var id : List.copyOf(floating.keySet())) unfloat(id);
     for (var pane : registry.panes()) placePage(pane, pane.region());
-    pinned = registry.find("inspector").region() == PaneRegion.RIGHT ? "inspector" : null;
+    pinned =
+        Objects.requireNonNull(registry.find("inspector")).region() == PaneRegion.RIGHT
+            ? "inspector"
+            : null;
     previewOpen = true;
     sync();
   }

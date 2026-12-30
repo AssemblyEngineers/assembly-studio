@@ -15,6 +15,7 @@ import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.ProblemDetails;
+import org.jspecify.annotations.Nullable;
 
 /// The docking commands of one workspace window: focusing, cycling, moving, floating, closing,
 /// maximizing and saving the layout of its panes.
@@ -201,7 +202,11 @@ public final class DockActions {
   }
 
   private void registerFocusedArrangement(
-      String id, String name, String key, Consumer<String> change, Supplier<String> unavailable) {
+      String id,
+      String name,
+      String key,
+      Consumer<String> change,
+      Supplier<@Nullable String> unavailable) {
     layer.register(
         new SiteAction(
             id,
@@ -253,23 +258,23 @@ public final class DockActions {
 
   /// Runs an arrangement on the focused pane, then lets the window follow it. The action's own
   /// availability is read again, so a caller that skipped the check cannot move a pinned pane.
-  private void arrange(Consumer<String> change, Supplier<String> unavailable) {
+  private void arrange(Consumer<String> change, Supplier<@Nullable String> unavailable) {
     var id = dock.focusedPane();
     if (id == null || unavailable.get() != null) return;
     change.accept(id);
     arranged.run();
   }
 
-  private String arrangeReason() {
+  private @Nullable String arrangeReason() {
     return dock.arrangeUnavailable();
   }
 
-  private PaneSpec focusedSpec() {
+  private @Nullable PaneSpec focusedSpec() {
     var id = dock.focusedPane();
     return id == null ? null : registry.find(id);
   }
 
-  private String movable(String verb) {
+  private @Nullable String movable(String verb) {
     var reason = arrangeReason();
     if (reason != null) return reason;
     var spec = focusedSpec();
@@ -278,11 +283,11 @@ public final class DockActions {
     return spec.closable() ? null : "The " + spec.title() + " pane cannot be " + verb + ".";
   }
 
-  private String closable() {
+  private @Nullable String closable() {
     return movable("closed");
   }
 
-  private String floatable() {
+  private @Nullable String floatable() {
     var reason = arrangeReason();
     if (reason != null) return reason;
     var spec = focusedSpec();
@@ -293,7 +298,7 @@ public final class DockActions {
     return dock.isFloating(spec.id()) ? "The " + spec.title() + " pane is already floating." : null;
   }
 
-  private String dockable() {
+  private @Nullable String dockable() {
     var reason = arrangeReason();
     if (reason != null) return reason;
     var spec = focusedSpec();
@@ -303,13 +308,13 @@ public final class DockActions {
         : "The " + spec.title() + " pane is not in a window of its own.";
   }
 
-  private String reopenable() {
+  private @Nullable String reopenable() {
     var reason = arrangeReason();
     if (reason != null) return reason;
     return dock.closedPanes().isEmpty() ? "No closed panes to open." : null;
   }
 
-  private String maximizable() {
+  private @Nullable String maximizable() {
     var reason = arrangeReason();
     if (reason != null) return reason;
     var spec = focusedSpec();
@@ -318,19 +323,19 @@ public final class DockActions {
     return dock.isFloating(spec.id()) ? "This pane is already in its own window." : null;
   }
 
-  private String restorable() {
+  private @Nullable String restorable() {
     var reason = arrangeReason();
     if (reason != null) return reason;
     return dock.maximizedPane() == null ? "No pane is maximized." : null;
   }
 
-  private String savable() {
+  private @Nullable String savable() {
     var reason = arrangeReason();
     if (reason != null) return reason;
     return layouts.file() == null ? "No folder is available for saving layouts." : null;
   }
 
-  private String restorableLayout() {
+  private @Nullable String restorableLayout() {
     var reason = savable();
     if (reason != null) return reason;
     if (restoring) return "Reading this site’s saved layout.";
@@ -432,7 +437,11 @@ public final class DockActions {
   }
 
   private void showLayoutProblem(
-      String title, String message, Throwable failure, String actionId, String actionLabel) {
+      String title,
+      String message,
+      @Nullable Throwable failure,
+      String actionId,
+      String actionLabel) {
     status.accept(message);
     var parent = dock.component();
     if (!parent.isShowing()) return;
@@ -450,7 +459,11 @@ public final class DockActions {
   }
 
   public static DialogScaffold layoutProblem(
-      String message, Throwable failure, String actionId, String actionLabel, Runnable recover) {
+      String message,
+      @Nullable Throwable failure,
+      String actionId,
+      String actionLabel,
+      Runnable recover) {
     var panel =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading(message);

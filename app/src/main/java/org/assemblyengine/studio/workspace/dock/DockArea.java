@@ -17,6 +17,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Splitter;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
+import org.jspecify.annotations.Nullable;
 
 /// The display-free host uses the same groups and preview anchor as the native docking tree.
 public final class DockArea extends StudioPanel implements DockHost {
@@ -360,7 +361,7 @@ public final class DockArea extends StudioPanel implements DockHost {
         new Dimension(stacked || !previewOpen ? 0 : PaneLayout.minimumPreview(shapeSelected), 0));
   }
 
-  private PaneSpec selectedTool() {
+  private @Nullable PaneSpec selectedTool() {
     for (var spec : layout.right()) {
       if (spec.component().getParent() instanceof JTabbedPane tabs
           && tabs.getSelectedComponent() == spec.component()) return spec;
@@ -369,7 +370,7 @@ public final class DockArea extends StudioPanel implements DockHost {
   }
 
   @Override
-  public String selectedTaskPane() {
+  public @Nullable String selectedTaskPane() {
     // A folded task slot shows its pane in the overlay, so the overlay's pane is the task.
     var pane = overlay.selected();
     if (pane != null && layout.left().contains(pane)) return pane.id();
@@ -485,7 +486,7 @@ public final class DockArea extends StudioPanel implements DockHost {
   }
 
   @Override
-  public String selectedDrawerPane() {
+  public @Nullable String selectedDrawerPane() {
     if (!bottom.isVisible()) return null;
     for (var spec : layout.bottom()) {
       if (spec.component().getParent() instanceof JTabbedPane tabs
@@ -538,13 +539,13 @@ public final class DockArea extends StudioPanel implements DockHost {
   }
 
   @Override
-  public String focusedPane() {
+  public @Nullable String focusedPane() {
     var owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     return paneContaining(owner);
   }
 
   @Override
-  public String paneContaining(Component owner) {
+  public @Nullable String paneContaining(@Nullable Component owner) {
     if (owner != null)
       for (var spec : registry.panes()) {
         if (javax.swing.SwingUtilities.isDescendingFrom(owner, spec.component())) return spec.id();

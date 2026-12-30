@@ -16,6 +16,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The rail at the window's left edge: a button for each task pane, then the drawer's tabs at its
 /// foot.
@@ -75,7 +76,7 @@ final class DockStripe extends StudioPanel {
     button.setSelected(selected);
   }
 
-  boolean focus(String actionId) {
+  boolean focus(@Nullable String actionId) {
     var button = buttons.get(actionId);
     return button != null && button.requestFocusInWindow();
   }

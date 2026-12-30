@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.dock;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /// The panes of one workspace window.
 ///
@@ -61,7 +62,7 @@ public final class PaneRegistry {
   }
 
   /// The pane with this id, or null.
-  public PaneSpec find(String id) {
+  public @Nullable PaneSpec find(String id) {
     for (var spec : panes) {
       if (spec.id().equals(id)) return spec;
     }

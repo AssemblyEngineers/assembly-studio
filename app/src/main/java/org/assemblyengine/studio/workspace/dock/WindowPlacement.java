@@ -42,7 +42,8 @@ public final class WindowPlacement {
 
   /// The window as a site saves it, on the screen that holds most of it, or null when no screen
   /// holds any of it.
-  public static SiteState.Window remembered(@Nullable Rectangle window, List<Screen> screens) {
+  public static SiteState.@Nullable Window remembered(
+      @Nullable Rectangle window, List<Screen> screens) {
     if (window == null || window.isEmpty()) return null;
     Screen holding = null;
     long most = 0;
@@ -60,7 +61,8 @@ public final class WindowPlacement {
   /// The bounds a site's window opens at, or null for the default placement: nothing was saved, or
   /// the screen it was on is gone. A window larger than its screen's usable part shrinks to it, and
   /// one partly off it moves onto it.
-  public static Rectangle restored(SiteState.Window saved, List<Screen> screens) {
+  public static @Nullable Rectangle restored(
+      SiteState.@Nullable Window saved, List<Screen> screens) {
     if (saved == null) return null;
     var screen = rectangle(saved.screen());
     for (var candidate : screens)

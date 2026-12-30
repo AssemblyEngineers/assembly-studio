@@ -87,9 +87,13 @@ public interface DockHost {
 
   /// The placement a late source jump would change, and the pane the user was working in.
   record SourceJumpState(
-      PaneFocus focus, String task, String drawer, String maximized, WorkArea workArea) {
+      PaneFocus focus,
+      @Nullable String task,
+      @Nullable String drawer,
+      @Nullable String maximized,
+      WorkArea workArea) {
     /// The pane that had keyboard focus, and whether it was in a window of its own.
-    public record PaneFocus(String pane, boolean floating) {}
+    public record PaneFocus(@Nullable String pane, boolean floating) {}
 
     record WorkArea(boolean sourceOpen, boolean previewOpen, boolean drawerExpanded) {}
   }
@@ -110,7 +114,7 @@ public interface DockHost {
   }
 
   /// The pane that owns a control, including controls in a detached pane.
-  default @Nullable String paneContaining(Component control) {
+  default @Nullable String paneContaining(@Nullable Component control) {
     return null;
   }
 

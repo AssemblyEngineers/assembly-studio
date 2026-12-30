@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.dock;
 import java.util.Objects;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.actions.Actions;
+import org.jspecify.annotations.Nullable;
 
 /// A pane as the registry holds it: what a host needs to place it, label it and offer it in a menu.
 ///
@@ -23,7 +24,7 @@ public record PaneSpec(
     int order,
     boolean closable,
     boolean floatable,
-    String viewAction,
+    @Nullable String viewAction,
     JComponent component) {
   public static final String TITLE_PROPERTY = "studio.paneTitle";
   static final String ICON_PROPERTY = "studio.paneIcon";

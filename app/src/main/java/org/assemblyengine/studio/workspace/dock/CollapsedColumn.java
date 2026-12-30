@@ -21,6 +21,7 @@ final class CollapsedColumn implements LayoutManager {
     int room = extent() - split.getDividerSize();
     int location = split.getDividerLocation();
     share = location > 0 && location < room ? (double) location / room : defaultShare;
+    original = split.getLayout();
     install();
   }
 

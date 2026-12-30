@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace.dock;
 
+import static java.util.Objects.requireNonNull;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,6 +23,7 @@ import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.jspecify.annotations.Nullable;
 
 /// Where one site's saved pane layout lives.
 ///
@@ -29,7 +32,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 /// the same folder name keep separate layouts.
 ///
 /// @param file the layout file, or null when this window has no configuration folder to keep one in
-public record LayoutStore(Path file) {
+public record LayoutStore(@Nullable Path file) {
   private static final int MAX_LAYOUT_BYTES = 1024 * 1024;
   private static final SaveQueue WRITES = new SaveQueue("studio-layout-save-");
 
@@ -57,7 +60,8 @@ public record LayoutStore(Path file) {
   private static final String PREVIOUS_GENERATION = "v5";
 
   /// The store for a site, under the folder that holds the preferences file.
-  public static LayoutStore forSite(StudioPreferences preferences, Path siteRoot, String siteName) {
+  public static LayoutStore forSite(
+      @Nullable StudioPreferences preferences, Path siteRoot, String siteName) {
     if (preferences == null) return NONE;
     return new LayoutStore(
         preferences
@@ -88,13 +92,14 @@ public record LayoutStore(Path file) {
   }
 
   /// Layout generations do not change the per-site key shared with asset archive choices.
-  public static boolean currentGeneration(Path file) {
+  public static boolean currentGeneration(@Nullable Path file) {
     return file != null && file.getParent() != null && file.getParent().endsWith(GENERATION);
   }
 
   /// Whether a layout has been saved.
   public boolean exists() throws IOException {
     if (!currentGeneration(file)) return false;
+    var file = kept();
     awaitWrite(file);
     return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS);
   }
@@ -105,7 +110,7 @@ public record LayoutStore(Path file) {
           "This saved layout belongs to an older workspace layout. Save a new layout first.");
     if (!exists()) throw new IOException("No layout is saved for this site. Save one first.");
     byte[] xml;
-    try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+    try (var input = Files.newInputStream(kept(), LinkOption.NOFOLLOW_LINKS)) {
       xml = input.readNBytes(MAX_LAYOUT_BYTES + 1);
     }
     if (xml.length > MAX_LAYOUT_BYTES) throw new IOException("The saved layout is too large.");
@@ -144,7 +149,13 @@ public record LayoutStore(Path file) {
     }
   }
 
+  /// The layout file, for what runs only once the store is known to have one.
+  private Path kept() {
+    return requireNonNull(file, "This store keeps no layout");
+  }
+
   private Path sizesFile() {
+    var file = kept();
     return file.resolveSibling(file.getFileName() + ".sizes");
   }
 
@@ -154,13 +165,13 @@ public record LayoutStore(Path file) {
   }
 
   /// A missing sizes file leaves the host free to fit its first window.
-  public PaneLayout.Sizes readRememberedSizes() throws IOException {
+  public PaneLayout.@Nullable Sizes readRememberedSizes() throws IOException {
     if (file == null) return null;
     awaitWrite(sizesFile());
     return rememberedSizes();
   }
 
-  private PaneLayout.Sizes rememberedSizes() throws IOException {
+  private PaneLayout.@Nullable Sizes rememberedSizes() throws IOException {
     var current = readSizes(sizesFile());
     if (current != null) return current;
     var previous = previousSizesFile();
@@ -173,7 +184,7 @@ public record LayoutStore(Path file) {
   }
 
   /// Each value is checked on its own, so one bad number does not cost the others.
-  private static PaneLayout.Sizes readSizes(Path path) throws IOException {
+  private static PaneLayout.@Nullable Sizes readSizes(Path path) throws IOException {
     try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
       var words = new String(input.readNBytes(129), StandardCharsets.UTF_8).strip().split(" ");
       if (words.length != 4) return null;
@@ -206,19 +217,21 @@ public record LayoutStore(Path file) {
     }
   }
 
-  private Path previousSizesFile() {
+  private @Nullable Path previousSizesFile() {
+    var file = kept();
     var folder = file.getParent();
     if (folder == null || folder.getParent() == null) return null;
     return folder.resolveSibling(PREVIOUS_GENERATION).resolve(file.getFileName() + ".sizes");
   }
 
   private Path pinFile() {
+    var file = kept();
     return file.resolveSibling(file.getFileName() + ".pin");
   }
 
   /// The builder's choice about the Inspector on the right: true to pin it, false for an explicit
   /// unpin, null when they have made none and the window width decides.
-  public Boolean readInspectorPin() throws IOException {
+  public @Nullable Boolean readInspectorPin() throws IOException {
     if (file == null) return null;
     awaitWrite(pinFile());
     try (var input = Files.newInputStream(pinFile(), LinkOption.NOFOLLOW_LINKS)) {
@@ -261,7 +274,7 @@ public record LayoutStore(Path file) {
   }
 
   public CompletableFuture<Void> save(Layout layout) {
-    return write(file, layout.xml);
+    return write(kept(), layout.xml);
   }
 
   private static CompletableFuture<Void> write(Path file, byte[] bytes) {

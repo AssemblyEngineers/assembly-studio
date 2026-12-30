@@ -57,7 +57,7 @@ final class DeskLayouts {
   }
 
   private String prefix() {
-    return base.file().getFileName() + ".desk-named-";
+    return Objects.requireNonNull(base.file()).getFileName() + ".desk-named-";
   }
 
   private LayoutStore named(String name) {
@@ -65,8 +65,8 @@ final class DeskLayouts {
   }
 
   private List<String> names() throws IOException {
-    // A layout file is in a folder.
-    var dir = Objects.requireNonNull(base.file().getParent());
+    // Named layouts are offered only where the site keeps layouts, in a file that is in a folder.
+    var dir = Objects.requireNonNull(Objects.requireNonNull(base.file()).getParent());
     if (!Files.isDirectory(dir)) return List.of();
     try (var files = Files.list(dir)) {
       var result = new ArrayList<String>();
@@ -123,7 +123,7 @@ final class DeskLayouts {
   private sealed interface Reopening {
     record Arrangement(Map<String, @Nullable Object> fields) implements Reopening {}
 
-    record SharedSizes(PaneLayout.Sizes sizes) implements Reopening {}
+    record SharedSizes(PaneLayout.@Nullable Sizes sizes) implements Reopening {}
   }
 
   private void applyReopening(Reopening saved) {

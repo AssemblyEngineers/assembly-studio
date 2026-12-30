@@ -5,6 +5,7 @@ import static org.assemblyengine.studio.theme.StudioTheme.px;
 import com.formdev.flatlaf.util.UIScale;
 import java.util.List;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /// The three stable columns and the preview which shares the centre with the editor.
 public record PaneLayout(
@@ -12,7 +13,7 @@ public record PaneLayout(
     List<PaneSpec> center,
     List<PaneSpec> bottom,
     List<PaneSpec> right,
-    PaneSpec preview) {
+    @Nullable PaneSpec preview) {
   /// The preview takes the larger share so it remains useful beside a wide Inspector. The share is
   /// independent of selection so selecting a shape does not move the divider.
   static double previewShare(boolean selectedShape) {

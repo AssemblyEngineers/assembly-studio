@@ -6,12 +6,13 @@ import java.awt.event.MouseEvent;
 import java.util.function.Supplier;
 import javax.swing.JSplitPane;
 import javax.swing.plaf.basic.BasicSplitPaneUI;
+import org.jspecify.annotations.Nullable;
 
 /// Follows the pointer's hold on a host's dividers, from a press to its release, so that nothing
 /// places a divider under the pointer.
 final class DividerGrip {
   private final Runnable letGo;
-  private Component held;
+  private @Nullable Component held;
   private Runnable waiting = () -> {};
 
   /// @param letGo runs each time a held divider is let go
@@ -62,7 +63,7 @@ final class DividerGrip {
         new MouseAdapter() {
           private int pressedAt;
           private boolean dragged;
-          private Runnable undo;
+          private Runnable undo = () -> {};
           private boolean taken;
 
           @Override

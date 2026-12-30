@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.dock;
 
 import javax.swing.JComponent;
+import org.jspecify.annotations.Nullable;
 
 /// The rail switches the left task slot among Site, Inspector, Plan, Review, Agent and Annotations,
 /// in that order. Run and Findings share the drawer below the editor and preview. The right starts
@@ -37,7 +38,7 @@ public final class WorkspacePanes {
       JComponent review,
       JComponent planPane,
       JComponent annotations,
-      JComponent findings) {
+      @Nullable JComponent findings) {
     panes.register(
         new PaneSpec("site", "Site", "tree", PaneRegion.LEFT, 0, true, true, "view.site", tree));
     panes.register(

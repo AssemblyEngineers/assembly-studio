@@ -11,6 +11,7 @@ import io.github.andrewauclair.moderndocking.layouts.WindowLayout;
 import java.util.Collection;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 
 /// Removes the old, lossy kit placements from a parsed native arrangement. A legacy key has no
 /// reliable document identity. Leaving it in the tree would make ModernDocking try to construct an
@@ -42,7 +43,7 @@ final class DockingKitPlacements {
   }
 
   /// A copy of a window's layout over another tree.
-  static WindowLayout withRoot(WindowLayout saved, DockingLayoutNode root) {
+  static WindowLayout withRoot(WindowLayout saved, @Nullable DockingLayoutNode root) {
     if (root != null) root.setParent(null);
     var kept =
         saved.hasSizeAndLocationInformation()
@@ -65,7 +66,8 @@ final class DockingKitPlacements {
         .flatMap(Collection::stream);
   }
 
-  private static DockingLayoutNode retainNode(DockingLayoutNode node, DockingAPI docking) {
+  private static @Nullable DockingLayoutNode retainNode(
+      @Nullable DockingLayoutNode node, DockingAPI docking) {
     return switch (node) {
       case DockingSimplePanelNode pane -> legacyKey(pane.getPersistentID()) ? null : pane;
       case DockingAnchorPanelNode pane -> legacyKey(pane.getPersistentID()) ? null : pane;
@@ -75,7 +77,8 @@ final class DockingKitPlacements {
     };
   }
 
-  private static DockingLayoutNode retainSplit(DockingSplitPanelNode split, DockingAPI docking) {
+  private static @Nullable DockingLayoutNode retainSplit(
+      DockingSplitPanelNode split, DockingAPI docking) {
     var left = retainNode(split.getLeft(), docking);
     var right = retainNode(split.getRight(), docking);
     if (left == split.getLeft() && right == split.getRight()) return split;
@@ -86,7 +89,8 @@ final class DockingKitPlacements {
     return split;
   }
 
-  private static DockingTabPanelNode retainTabs(DockingTabPanelNode tabs, DockingAPI docking) {
+  private static @Nullable DockingTabPanelNode retainTabs(
+      DockingTabPanelNode tabs, DockingAPI docking) {
     var original = tabs.getPersistentIDs();
     var kept = original.stream().filter(tab -> !legacyKey(tab.getPersistentID())).toList();
     var selected = tabs.getSelectedTabID();
@@ -114,7 +118,7 @@ final class DockingKitPlacements {
     return group;
   }
 
-  private static boolean legacyKey(String id) {
+  private static boolean legacyKey(@Nullable String id) {
     return id != null && LEGACY_KEY.matcher(id).matches();
   }
 }

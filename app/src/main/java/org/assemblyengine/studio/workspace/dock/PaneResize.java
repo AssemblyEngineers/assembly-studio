@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace.dock;
 
+import static java.util.Objects.requireNonNull;
+
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
@@ -22,6 +24,7 @@ import javax.swing.JSplitPane;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicSplitPaneUI;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.jspecify.annotations.Nullable;
 
 /// Moves the workspace's dividers from the keyboard.
 ///
@@ -81,7 +84,7 @@ public final class PaneResize implements KeyEventDispatcher {
   /// Starts the mode on the dividers showing in `dock`, on the one nearest the focus owner.
   ///
   /// @return the running mode, or null when no divider shows, after saying so
-  public static PaneResize start(DockHost dock, Consumer<String> status, Runnable ended) {
+  public static @Nullable PaneResize start(DockHost dock, Consumer<String> status, Runnable ended) {
     var splits = dividers(dock.component());
     if (splits.isEmpty()) {
       status.accept("No pane dividers are showing.");
@@ -114,33 +117,38 @@ public final class PaneResize implements KeyEventDispatcher {
         && split.getRightComponent() != null
         && split.getLeftComponent().isVisible()
         && split.getRightComponent().isVisible()
-        && divider(split) != null
-        && divider(split).isVisible()
-        && divider(split).getWidth() > 0
-        && divider(split).getHeight() > 0) found.add(split);
+        && divider(split) instanceof Component divider
+        && divider.isVisible()
+        && divider.getWidth() > 0
+        && divider.getHeight() > 0) found.add(split);
     if (component instanceof java.awt.Container container)
       for (var child : container.getComponents()) collect(child, found);
   }
 
-  private static Component divider(JSplitPane split) {
+  private static @Nullable Component divider(JSplitPane split) {
     return split.getUI() instanceof BasicSplitPaneUI ui ? ui.getDivider() : null;
   }
 
+  /// The divider of a split that `dividers` found, which takes only those that have one.
+  private static Component shown(JSplitPane split) {
+    return requireNonNull(divider(split), "The split pane has no divider");
+  }
+
   private static Point origin(JSplitPane split) {
-    var divider = divider(split);
+    var divider = shown(split);
     var at = new Point(0, 0);
     SwingUtilities.convertPointToScreen(at, divider);
     return at;
   }
 
-  private static int nearest(List<JSplitPane> splits, Component owner) {
+  private static int nearest(List<JSplitPane> splits, @Nullable Component owner) {
     if (owner == null || !owner.isShowing()) return 0;
     var center = new Point(owner.getWidth() / 2, owner.getHeight() / 2);
     SwingUtilities.convertPointToScreen(center, owner);
     int best = 0;
     double distance = Double.MAX_VALUE;
     for (int i = 0; i < splits.size(); i++) {
-      var divider = divider(splits.get(i));
+      var divider = shown(splits.get(i));
       var at = origin(splits.get(i));
       var bounds = new Rectangle(at, divider.getSize());
       double dx = Math.max(0, Math.max(bounds.x - center.x, center.x - bounds.getMaxX()));
@@ -231,16 +239,16 @@ public final class PaneResize implements KeyEventDispatcher {
     if (next != split.getDividerLocation()) {
       var stage = stage();
       var step = steps.get(split);
-      boolean again = step != null && step.stage().equals(stage);
+      var kept = step != null && step.stage().equals(stage) ? step : null;
       int before = split.getDividerLocation();
       // Added up step by step, since a step on another divider can bring this one back to its
       // pixel. A drag clears the mark, and the count starts again from there.
-      int moved = again && split.getClientProperty(PENDING) != null ? step.moved() : 0;
+      int moved = kept != null && split.getClientProperty(PENDING) != null ? kept.moved() : 0;
       split.putClientProperty(PENDING, true);
       split.setDividerLocation(next);
       split.validate();
       moved += split.getDividerLocation() - before;
-      steps.put(split, new Step(stage, again ? step.from() : before, moved, read(split)));
+      steps.put(split, new Step(stage, kept != null ? kept.from() : before, moved, read(split)));
     }
     marker.place();
   }
@@ -327,7 +335,7 @@ public final class PaneResize implements KeyEventDispatcher {
 
   /// The ring around the chosen divider, drawn in the window's top layer so no pane covers it.
   private final class Marker extends JComponent {
-    private JLayeredPane layer;
+    private @Nullable JLayeredPane layer;
 
     Marker() {
       setOpaque(false);
@@ -336,19 +344,20 @@ public final class PaneResize implements KeyEventDispatcher {
 
     void place() {
       var split = current();
-      var divider = divider(split);
+      var divider = shown(split);
       var root = SwingUtilities.getRootPane(split);
       if (root == null) return;
-      if (layer != root.getLayeredPane()) {
+      var top = root.getLayeredPane();
+      if (layer != top) {
         remove();
-        layer = root.getLayeredPane();
-        layer.add(this, JLayeredPane.DRAG_LAYER);
+        layer = top;
+        top.add(this, JLayeredPane.DRAG_LAYER);
       }
       int ring = StudioTheme.px("stroke-focus");
-      var bounds = SwingUtilities.convertRectangle(divider.getParent(), divider.getBounds(), layer);
+      var bounds = SwingUtilities.convertRectangle(divider.getParent(), divider.getBounds(), top);
       bounds.grow(ring, ring);
       setBounds(bounds);
-      layer.repaint();
+      top.repaint();
     }
 
     void remove() {

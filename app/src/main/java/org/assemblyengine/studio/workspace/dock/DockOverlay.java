@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace.dock;
 
+import static java.util.Objects.requireNonNull;
+
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.AWTEvent;
 import java.awt.BorderLayout;
@@ -29,6 +31,7 @@ import org.assemblyengine.studio.ui.StudioLayers;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Borrows pane contents without changing their docking registrations or saved layout.
 public final class DockOverlay extends StudioLayers {
@@ -58,8 +61,8 @@ public final class DockOverlay extends StudioLayers {
   private List<PaneSpec> group = List.of();
   private Consumer<Boolean> beside = on -> {};
   private boolean besideShown;
-  private JTabbedPane tabs;
-  private JComponent focusHeader;
+  private @Nullable JTabbedPane tabs;
+  private @Nullable JComponent focusHeader;
 
   DockOverlay(JComponent workspace, Supplier<DockStripe> stripe, Consumer<PaneSpec> select) {
     this.workspace = workspace;
@@ -90,7 +93,7 @@ public final class DockOverlay extends StudioLayers {
 
   /// Plan is read beside the preview it describes, so while it is the folded pane the host makes
   /// the preview the whole width beside it and a press in the preview leaves it open.
-  static boolean besidePreview(PaneSpec pane) {
+  static boolean besidePreview(@Nullable PaneSpec pane) {
     return pane != null && pane.id().equals("plan");
   }
 
@@ -109,7 +112,7 @@ public final class DockOverlay extends StudioLayers {
     beside.accept(on);
   }
 
-  PaneSpec selected() {
+  @Nullable PaneSpec selected() {
     if (group.isEmpty()) return null;
     return tabs == null ? group.getFirst() : group.get(tabs.getSelectedIndex());
   }
@@ -179,15 +182,13 @@ public final class DockOverlay extends StudioLayers {
     }
   }
 
-  String paneOf(Component component) {
-    return component != null
-            && SwingUtilities.isDescendingFrom(component, drawer)
-            && selected() != null
-        ? selected().id()
-        : null;
+  @Nullable String paneOf(@Nullable Component component) {
+    if (component == null || !SwingUtilities.isDescendingFrom(component, drawer)) return null;
+    var selected = selected();
+    return selected == null ? null : selected.id();
   }
 
-  JComponent focusHeader() {
+  @Nullable JComponent focusHeader() {
     return focusHeader;
   }
 
@@ -224,7 +225,8 @@ public final class DockOverlay extends StudioLayers {
 
   void dismiss() {
     if (group.isEmpty()) return;
-    var selected = selected();
+    // The group has panes here, so one of them is selected.
+    var selected = requireNonNull(selected());
     group = List.of();
     Toolkit.getDefaultToolkit().removeAWTEventListener(outside);
     KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(escape);

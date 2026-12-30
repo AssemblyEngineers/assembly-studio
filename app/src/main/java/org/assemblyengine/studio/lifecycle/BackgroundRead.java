@@ -12,9 +12,10 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 
 /// Treats cancellation as abandonment, because some native reads do not observe interruption.
-public final class BackgroundRead<T> {
+public final class BackgroundRead<T extends @Nullable Object> {
   private static final Executor READERS =
       new ThreadPoolExecutor(
           0,
