@@ -43,6 +43,40 @@ class GuardedReviewTest {
   }
 
   @Test
+  void aServedWorldTableSurvivesTheCheckSolveRequest() throws Exception {
+    var raw = StubChannel.recorded("job.jsonl", "ae/job/result", Map.of("job", JOB));
+    var world =
+        Json.object(Json.parse(Json.encode(guard(raw, 1)).replace(".ae/jobs/", ".ae-world/jobs/")));
+    var changes =
+        new ArrayList<>(Json.array(Json.object(world.get("edit")).get("documentChanges")));
+    var files = new ArrayList<>(Json.array(world.get("files")));
+    var folder = ".ae-world/jobs/" + JOB + "/";
+    files.addFirst(folder + "bindings.json");
+    changes.add(
+        changes.size() - 1,
+        Map.of(
+            "kind",
+            "solutionBindings",
+            "oldUri",
+            "file:///hall/" + folder + "bindings.json",
+            "newUri",
+            "file:///hall/.ae-world/bindings/bay.json",
+            "previousFingerprint",
+            FINGERPRINT,
+            "fingerprint",
+            FINGERPRINT));
+    var guarded = new LinkedHashMap<>(world);
+    guarded.put("files", files);
+    guarded.put("edit", Map.of("documentChanges", changes));
+    var result = new JobClient(StubChannel.answering(guarded)).result(JOB).get(5, TimeUnit.SECONDS);
+    assertInstanceOf(
+        WorkspaceEdit.SolutionBindings.class,
+        result.edit().orElseThrow().changes().get(changes.size() - 2));
+    var request = GuardedReview.request(List.of(result), Map.of());
+    assertEquals(List.of(guarded), Json.object(Json.parse(request)).get("offers"));
+  }
+
+  @Test
   void aServedGuardPreservesTheWholeResultAndThePinnedReaderTakesIt() throws Exception {
     var raw = StubChannel.recorded("job.jsonl", "ae/job/result", Map.of("job", JOB));
     var guarded = guard(raw, 1);

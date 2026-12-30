@@ -115,14 +115,26 @@
     "edit": {
       "type": "object", "additionalProperties": false, "required": ["documentChanges"],
       "properties": {"documentChanges": {
-        "description": "A solved file for each member, the optional solver store, the edited designs and, for a guarded offer, a required final solveGuard for the entire review set.",
+        "description": "A solved file for each member, the optional solver store, the edited designs, the binding table in a world and, for a guarded offer, a required final solveGuard for the entire review set.",
         "type": "array", "minItems": 1,
         "prefixItems": [{"$ref": "#/$defs/solvedFile"}],
-        "items": {"oneOf": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}, {"$ref": "#/$defs/solveGuard"}]},
+        "items": {"oneOf": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}, {"$ref": "#/$defs/solutionBindings"}, {"$ref": "#/$defs/solveGuard"}]},
         "allOf": [
           {"contains": {"$ref": "#/$defs/solverStore"}, "minContains": 0, "maxContains": 1},
+          {"contains": {"$ref": "#/$defs/solutionBindings"}, "minContains": 0, "maxContains": 1},
           {"contains": {"$ref": "#/$defs/solveGuard"}, "minContains": 0, "maxContains": 1}
         ]}}
+    },
+    "solutionBindings": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "oldUri", "newUri", "previousFingerprint", "fingerprint"],
+      "properties": {
+        "kind": {"const": "solutionBindings"},
+        "oldUri": {"$ref": "#/$defs/localFileUri"},
+        "newUri": {"$ref": "#/$defs/localFileUri"},
+        "previousFingerprint": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/storeFingerprint"}]},
+        "fingerprint": {"$ref": "#/$defs/storeFingerprint"}
+      }
     },
     "solveGuard": {
       "type": "object", "additionalProperties": false,
@@ -183,7 +195,7 @@
       "required": ["kind", "directory", "fingerprint", "solutionFingerprint", "designFingerprint", "files"],
       "properties": {
         "kind": {"const": "solverStore"},
-        "directory": {"type": "string", "pattern": "^data/stores/[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*(?![\\s\\S])"},
+        "directory": {"type": "string", "pattern": "^([a-z][a-z0-9_]*/)?data/stores/[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*(?![\\s\\S])"},
         "fingerprint": {"$ref": "#/$defs/storeFingerprint"},
         "solutionFingerprint": {"$ref": "#/$defs/storeFingerprint"},
         "designFingerprint": {"$ref": "#/$defs/storeFingerprint"},

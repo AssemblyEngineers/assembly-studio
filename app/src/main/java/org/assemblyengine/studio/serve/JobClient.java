@@ -17,8 +17,8 @@ import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
 
 /// The `ae/job/` namespace of `ae serve`: the solvers a site offers and the long work they do in
-/// the worker. A job's files go to a directory of its own under `.ae/jobs/`, and nothing changes in
-/// the site's data until the builder accepts the solved file.
+/// the worker. A job's files go to its own directory under `.ae/jobs/` or `.ae-world/jobs/`, and
+/// nothing changes in the site's data until the builder accepts the solved file.
 ///
 /// Futures complete, and the progress listener runs, on the thread that reads the connection. They
 /// are not on the event dispatch thread, so a caller that touches Swing moves to it. [#result]
@@ -175,7 +175,7 @@ public final class JobClient {
   /// The result of `ae/job/start`.
   ///
   /// @param job the job's id, the lowercase SHA-256 digest the engine works out
-  /// @param directory the site-relative path of the job's directory, `.ae/jobs/<job>/`
+  /// @param directory the root-relative job directory under `.ae/jobs/` or `.ae-world/jobs/`
   public record Started(String job, String directory) {}
 
   /// The `ae/job/progress` notification.
@@ -303,11 +303,12 @@ public final class JobClient {
               ? Optional.<WorkspaceEdit>empty()
               : Optional.of(WorkspaceEdit.of(object.get("edit")));
       var job = Wire.string(json, "job");
-      var guarded = edit.isPresent() && checkGuard(job, edit.get());
+      var files = Wire.strings(json, "files");
+      var guarded = edit.isPresent() && checkGuard(job, edit.get(), files);
       return new Result(
           job,
           Outcome.valueOf(Wire.string(json, "outcome").toUpperCase(Locale.ROOT)),
-          Wire.strings(json, "files"),
+          files,
           new Report(Wire.string(report, "summary"), stops),
           edit,
           object.get("refused") == null
@@ -321,16 +322,26 @@ public final class JobClient {
           guarded ? Json.encode(json) : null);
     }
 
-    private static boolean checkGuard(String job, WorkspaceEdit edit) {
+    private static boolean checkGuard(String job, WorkspaceEdit edit, List<String> files) {
       var changes = edit.changes();
+      boolean world = files.stream().anyMatch(file -> file.startsWith(".ae-world/jobs/"));
+      boolean table = false;
       for (var change : changes) {
+        if (change instanceof WorkspaceEdit.SolutionBindings) {
+          if (table || changes.size() < 2 || change != changes.get(changes.size() - 2) || !world)
+            throw new IllegalArgumentException("The solution bindings are out of order.");
+          table = true;
+        }
         if (change instanceof WorkspaceEdit.SolveGuard guard) {
-          if (!guard.job().equals(job) || change != changes.getLast())
+          if (!guard.job().equals(job) || change != changes.getLast() || world != table)
             throw new IllegalArgumentException(
                 "The solve condition belongs to a different result or is out of order.");
           return true;
         }
       }
+      if (table
+          || world && !changes.isEmpty() && changes.getFirst() instanceof WorkspaceEdit.SolvedFile)
+        throw new IllegalArgumentException("The world solve is missing its conditions.");
       return false;
     }
   }

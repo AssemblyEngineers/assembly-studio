@@ -15,20 +15,42 @@ public final class GuardedReview {
 
   /// Requires the same guard on every member and never drops a member of a mixed set.
   public static String fingerprint(List<JobClient.Result> results) {
+    if (results.isEmpty()) throw invalid();
     var first = results.getFirst().guard().orElseThrow(GuardedReview::invalid);
+    var table = bindings(results.getFirst());
     var jobs = new HashSet<String>();
     for (var result : results) {
       var guard = result.guard().orElseThrow(GuardedReview::invalid);
       if (!jobs.add(result.job())
           || !guard.job().equals(result.job())
           || !guard.fingerprint().equals(first.fingerprint())
+          || !sameTable(table, bindings(result))
           || result.guardedResult() == null) throw invalid();
     }
     return first.fingerprint();
   }
 
+  private static WorkspaceEdit.@Nullable SolutionBindings bindings(JobClient.Result result) {
+    var changes = result.edit().orElseThrow(GuardedReview::invalid).changes();
+    if (changes.size() > 1
+        && changes.get(changes.size() - 2) instanceof WorkspaceEdit.SolutionBindings table)
+      return table;
+    return null;
+  }
+
+  // Each job stages its own copy. Only the destination and the two fingerprints must agree.
+  private static boolean sameTable(
+      WorkspaceEdit.@Nullable SolutionBindings first,
+      WorkspaceEdit.@Nullable SolutionBindings next) {
+    if (first == null || next == null) return first == next;
+    return first.newUri().equals(next.newUri())
+        && Objects.equals(first.previousFingerprint(), next.previousFingerprint())
+        && first.fingerprint().equals(next.fingerprint());
+  }
+
   /// Return the full request after checking the wire shape and each result's identity.
   public static String request(List<JobClient.Result> results, Map<String, ?> open) {
+    fingerprint(results);
     var offers =
         results.stream()
             .map(result -> {

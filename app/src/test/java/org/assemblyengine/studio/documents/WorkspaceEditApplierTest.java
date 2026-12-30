@@ -255,6 +255,18 @@ class WorkspaceEditApplierTest {
   }
 
   @Test
+  void aBindingTableRefusesEvenAnEarlierTextEdit() throws IOException {
+    write("a.ae", "closed\n");
+    var edit =
+        of(
+            edit("a.ae", null, replacing(0, 0, 6, "CLOSED")),
+            new WorkspaceEdit.SolutionBindings(
+                uri("bindings.json"), uri("bay.json"), null, "sha256:" + "a".repeat(64)));
+    refused(applier.apply(edit));
+    assertEquals("closed\n", read("a.ae"));
+  }
+
+  @Test
   void aStaleOpenTabRefusesTheWholeEdit() throws IOException {
     write("a.ae", "closed\n");
     write("b.ae", "open\n");

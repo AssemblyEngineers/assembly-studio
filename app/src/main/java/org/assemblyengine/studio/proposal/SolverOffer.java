@@ -3,6 +3,8 @@ package org.assemblyengine.studio.proposal;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.FileSystemNotFoundException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -10,8 +12,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.serve.GuardedReview;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.jspecify.annotations.Nullable;
@@ -36,7 +40,38 @@ public record SolverOffer(
     @Nullable String designFingerprint,
     @Nullable Long version,
     @Nullable String storeDesignFingerprint,
-    @Nullable String storeSolutionFingerprint) {
+    @Nullable String storeSolutionFingerprint,
+    @Nullable Solved bindings) {
+  /// A legacy offer has no separate binding table.
+  public SolverOffer(
+      String job,
+      @Nullable Path store,
+      @Nullable String capture,
+      List<Solved> solved,
+      List<Artifact> companions,
+      List<Artifact> data,
+      List<DesignEdit> edits,
+      @Nullable Path design,
+      @Nullable String designFingerprint,
+      @Nullable Long version,
+      @Nullable String storeDesignFingerprint,
+      @Nullable String storeSolutionFingerprint) {
+    this(
+        job,
+        store,
+        capture,
+        solved,
+        companions,
+        data,
+        edits,
+        design,
+        designFingerprint,
+        version,
+        storeDesignFingerprint,
+        storeSolutionFingerprint,
+        null);
+  }
+
   public record Artifact(Path from, Path to, String fingerprint) {}
 
   /// One solved file and the digest of the file it replaces, or null when there is none.
@@ -67,6 +102,7 @@ public record SolverOffer(
     companions.forEach(file -> paths.add(file.to()));
     data.forEach(file -> paths.add(file.to()));
     edits.forEach(edit -> paths.add(edit.file()));
+    if (bindings != null) paths.add(bindings.file().to());
     return paths;
   }
 
@@ -160,12 +196,15 @@ public record SolverOffer(
     }
 
     SolverOffer bind(Path site) throws IOException {
-      return bound(site, this);
+      require(
+          Files.notExists(site.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS),
+          "Studio needs the open assembly to review a world solve.");
+      return bound(JobPaths.at(site, job, null), this);
     }
   }
 
   /// A solve offers its solved files, then its store if it has one, then design files. A survey
-  /// offers its data files and then design files.
+  /// offers its data files and then design files. A world ends with its table and guard.
   private static boolean ordered(List<WorkspaceEdit.Change> changes, boolean survey) {
     int last = 0, stores = 0;
     for (var change : changes) {
@@ -175,13 +214,16 @@ public record SolverOffer(
             case WorkspaceEdit.SolverStore ignored -> survey || stores++ > 0 ? -1 : 1;
             case WorkspaceEdit.DataFile ignored -> survey ? 0 : -1;
             case WorkspaceEdit.DesignFile ignored -> 2;
-            case WorkspaceEdit.SolveGuard ignored -> survey || last == 3 ? -1 : 3;
+            case WorkspaceEdit.SolutionBindings ignored -> survey || last == 3 ? -1 : 3;
+            case WorkspaceEdit.SolveGuard ignored -> survey || last == 4 ? -1 : 4;
             default -> -1;
           };
       if (rank < last) return false;
       last = rank;
     }
-    return !changes.isEmpty() && (survey || changes.getFirst() instanceof WorkspaceEdit.SolvedFile);
+    return !changes.isEmpty()
+        && (survey || changes.getFirst() instanceof WorkspaceEdit.SolvedFile)
+        && last != 3;
   }
 
   public static SolverOffer decode(
@@ -195,22 +237,55 @@ public record SolverOffer(
     return request.bind(site);
   }
 
-  private static SolverOffer bound(Path site, Request request) throws IOException {
+  /// Resolve a world offer against the inspected assembly, never an assembly named by the offer.
+  public static SolverOffer decode(WorldFormat world, Request request) throws IOException {
+    return decodeSet(world, List.of(request)).getFirst();
+  }
+
+  /// Verify each staged copy before returning any part of a world review.
+  public static List<SolverOffer> decodeSet(WorldFormat world, List<Request> requests)
+      throws IOException {
+    var offers = new ArrayList<SolverOffer>();
+    var results = new ArrayList<JobClient.Result>();
+    world.checkCurrent();
+    var disk = new StoreDisk(world.root());
+    for (var request : requests) {
+      request.supported();
+      require(request.survey() == null, "Expected a world solve.");
+      var paths = JobPaths.at(world.root(), request.job(), Path.of(world.assembly()));
+      var offer = bound(paths, request);
+      ProposedFiles.verifyBindings(disk, Objects.requireNonNull(offer.bindings()));
+      results.add(Objects.requireNonNull(request.result()));
+      offers.add(offer);
+    }
+    try {
+      GuardedReview.fingerprint(results);
+    } catch (IllegalArgumentException invalid) {
+      throw new Invalid("The solve conditions do not match this review. Solve again.");
+    }
+    world.checkCurrent();
+    return List.copyOf(offers);
+  }
+
+  private static SolverOffer bound(JobPaths paths, Request request) throws IOException {
     // Only bind() gets here, after supported() has refused a missing result.
     var result = Objects.requireNonNull(request.result());
     var job = request.job();
     var kind = request.survey() == null ? "solve" : "survey";
-    require(
-        job.equals(result.job()) && job.matches("[0-9a-f]{64}"),
-        "The files belong to a different " + kind + ". Solve again.");
+    require(job.equals(result.job()), "The files belong to a different " + kind + ". Solve again.");
     var changes = result.edit().orElseThrow().changes();
-    var paths = JobPaths.at(site, job);
+    var tables = of(changes, WorkspaceEdit.SolutionBindings.class);
+    require(
+        paths.assembly() == null
+            ? tables.isEmpty()
+            : tables.size() == 1 && result.guard().isPresent(),
+        "The solution bindings do not match the open site. Solve again.");
     var edits = ProposedFiles.designEdits(paths, of(changes, WorkspaceEdit.DesignFile.class));
     var offer =
         request.survey() == null
             ? boundSolve(paths, request, changes, edits)
             : boundSurvey(paths, job, of(changes, WorkspaceEdit.DataFile.class), edits);
-    ProposedFiles.requireStaged(result, offer);
+    ProposedFiles.requireStaged(result, offer, paths.directory());
     return offer;
   }
 
@@ -268,7 +343,10 @@ public record SolverOffer(
         op.designFingerprint(),
         op.version(),
         store == null ? null : store.designFingerprint(),
-        store == null ? null : store.solutionFingerprint());
+        store == null ? null : store.solutionFingerprint(),
+        paths.assembly() == null
+            ? null
+            : paths.bindings(of(changes, WorkspaceEdit.SolutionBindings.class).getFirst()));
   }
 
   /// The first member keeps the staged name `solution`, the others add theirs, in name order. All
@@ -309,15 +387,16 @@ public record SolverOffer(
       Path design,
       boolean first)
       throws IOException {
-    var slot = DATA.matcher(solved.to().toString());
+    var slot = DATA.matcher(paths.local(solved.to()).toString());
+    var element = paths.element(binding.element());
     require(
         slot.matches()
-            && binding.element().equals(slot.group(1))
+            && element.equals(slot.group(1))
             && binding.solvedMembers().contains(slot.group(2))
             && solved
                 .from()
                 .equals(paths.directory().resolve(first ? "solution" : "solution." + slot.group(2)))
-            && designPath(design)
+            && paths.design(design)
             && design.equals(Path.of(binding.path())),
         "The result names a different element, member or design file. Solve again.");
     require(
@@ -332,11 +411,14 @@ public record SolverOffer(
   private static List<Artifact> bindStore(
       JobPaths paths, JobClient.Binding binding, String component, WorkspaceEdit.SolverStore store)
       throws IOException {
-    require(
-        ROOT.matcher(store.directory()).matches()
-            && store.directory().equals("data/stores/" + component),
-        "These saved files belong to a different component. Solve again.");
     var root = Path.of(store.directory());
+    var local = paths.local(root).toString();
+    require(
+        root.toString().equals(store.directory())
+            && ROOT.matcher(local).matches()
+            && local.equals("data/stores/" + component),
+        "These saved files belong to a different component. Solve again.");
+    var element = paths.element(binding.element());
     var staged = paths.directory().resolve("store");
     var files = new ArrayList<Artifact>();
     String last = "";
@@ -345,7 +427,7 @@ public record SolverOffer(
       var to = paths.relative(file.newUri());
       var name = file.path();
       require(
-          writablePath(name, binding.element())
+          writablePath(name, element)
               && to.equals(root.resolve(name))
               && name.compareTo(last) > 0
               && from.equals(staged.resolve(name))
@@ -361,14 +443,47 @@ public record SolverOffer(
   }
 
   // The engine resolves the site root while Studio may still hold the alias it opened.
-  record JobPaths(Path alias, Path real, Path directory) {
-    static JobPaths at(Path site, String job) throws IOException {
+  record JobPaths(Path alias, Path real, Path directory, @Nullable Path assembly) {
+    static JobPaths at(Path site, String job, @Nullable Path assembly) throws IOException {
+      require(job.matches("[0-9a-f]{64}"), "The result has an invalid job identifier.");
       var alias = site.toAbsolutePath().normalize();
       try {
-        return new JobPaths(alias, alias.toRealPath(), Path.of(".ae/jobs", job));
+        var jobs = assembly == null ? ".ae/jobs" : ".ae-world/jobs";
+        return new JobPaths(alias, alias.toRealPath(), Path.of(jobs, job), assembly);
       } catch (IOException failure) {
         throw new SitePath.ReadFailure(StoreDisk.ROOT, true, failure);
       }
+    }
+
+    Path local(Path path) throws IOException {
+      if (assembly == null) return path;
+      require(
+          path.startsWith(assembly) && !path.equals(assembly),
+          "The file is outside the open assembly.");
+      return assembly.relativize(path);
+    }
+
+    boolean design(Path path) throws IOException {
+      var name = local(path);
+      return designPath(name) && (assembly == null || !name.equals(Path.of("assembly.ae")));
+    }
+
+    String element(String name) {
+      if (assembly == null || !name.startsWith(assembly + ".")) return name;
+      return name.substring(assembly.toString().length() + 1);
+    }
+
+    Solved bindings(WorkspaceEdit.SolutionBindings table) throws IOException {
+      var from = relative(table.oldUri());
+      var to = relative(table.newUri());
+      require(
+          from.equals(directory.resolve("bindings.json"))
+              && to.equals(Path.of(".ae-world/bindings", assembly + ".json"))
+              && HASH.matcher(table.fingerprint()).matches()
+              && (table.previousFingerprint() == null
+                  || HASH.matcher(table.previousFingerprint()).matches()),
+          "The solution bindings do not match this solve and assembly.");
+      return new Solved(new Artifact(from, to, table.fingerprint()), table.previousFingerprint());
     }
 
     Path relative(String uri) throws IOException {

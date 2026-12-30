@@ -48,12 +48,18 @@ public record WorkspaceEdit(List<Change> changes) {
           SolverStore,
           DesignFile,
           DataFile,
+          SolutionBindings,
           SolveGuard,
           LocalFile,
           Unsupported {}
 
   /// The last operation of every guarded solve binds the whole review, in solve order.
   public record SolveGuard(String job, String fingerprint) implements Change {}
+
+  /// The complete staged table for the open assembly. Only an absent table has a null prior hash.
+  public record SolutionBindings(
+      String oldUri, String newUri, @Nullable String previousFingerprint, String fingerprint)
+      implements Change {}
 
   public record SolvedFile(
       String oldUri,
@@ -167,11 +173,16 @@ public record WorkspaceEdit(List<Change> changes) {
 
   private static Change change(Object item) {
     var change = Json.object(item);
-    if (!change.containsKey("kind")) return fileEdit(change);
+    if (!change.containsKey("kind")) {
+      if (!change.containsKey("textDocument"))
+        throw new IllegalArgumentException("The result is missing a file change kind.");
+      return fileEdit(change);
+    }
     return switch (Wire.string(change, "kind")) {
       case "solvedFile" -> solvedFile(change);
       case "solverStore" -> solverStore(change);
       case "designFile" -> designFile(change);
+      case "solutionBindings" -> solutionBindings(change);
       case "solveGuard" -> guard(change);
       case "dataFile" ->
           new DataFile(
@@ -180,6 +191,16 @@ public record WorkspaceEdit(List<Change> changes) {
               Wire.string(change, "fingerprint"));
       default -> throw new IllegalArgumentException("Studio can’t apply this kind of file change.");
     };
+  }
+
+  private static SolutionBindings solutionBindings(Map<String, @Nullable Object> change) {
+    // Standalone results can also be decoded without the enclosing event schema.
+    ContractSchema.named("guarded/serve-job").validate(change, "solutionBindings");
+    return new SolutionBindings(
+        Wire.string(change, "oldUri"),
+        Wire.string(change, "newUri"),
+        Wire.optionalString(change, "previousFingerprint").orElse(null),
+        Wire.string(change, "fingerprint"));
   }
 
   private static SolveGuard guard(Map<String, @Nullable Object> change) {

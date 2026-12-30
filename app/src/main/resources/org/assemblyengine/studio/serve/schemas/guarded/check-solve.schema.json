@@ -39,7 +39,7 @@
       "required": ["kind", "directory", "fingerprint", "solutionFingerprint", "designFingerprint", "files"],
       "properties": {
         "kind": {"const": "solverStore"},
-        "directory": {"type": "string", "pattern": "^data/stores/[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*(?![\\s\\S])"},
+        "directory": {"type": "string", "pattern": "^([a-z][a-z0-9_]*/)?data/stores/[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*(?![\\s\\S])"},
         "fingerprint": {"$ref": "#/$defs/storeFingerprint"},
         "solutionFingerprint": {"$ref": "#/$defs/storeFingerprint"},
         "designFingerprint": {"$ref": "#/$defs/storeFingerprint"},
@@ -50,6 +50,17 @@
               "oldUri": {"$ref": "#/$defs/localFileUri"},
               "newUri": {"$ref": "#/$defs/localFileUri"},
               "fingerprint": {"$ref": "#/$defs/storeFingerprint"}}}}
+      }
+    },
+    "solutionBindings": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "oldUri", "newUri", "previousFingerprint", "fingerprint"],
+      "properties": {
+        "kind": {"const": "solutionBindings"},
+        "oldUri": {"$ref": "#/$defs/localFileUri"},
+        "newUri": {"$ref": "#/$defs/localFileUri"},
+        "previousFingerprint": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/storeFingerprint"}]},
+        "fingerprint": {"$ref": "#/$defs/storeFingerprint"}
       }
     },
     "solveGuard": {
@@ -107,7 +118,7 @@
             "properties": {
               "job": {"$ref": "#/$defs/job"},
               "outcome": {"const": "done"},
-              "files": {"type": "array", "items": {"type": "string", "pattern": "^\\.ae/jobs/[0-9a-f]{64}/"}},
+              "files": {"type": "array", "items": {"type": "string", "pattern": "^\\.ae(-world)?/jobs/[0-9a-f]{64}/"}},
               "report": {
                 "description": "What the job says of its end. A solve or a survey whose summary or stop text is not valid Unicode, as one with half of a surrogate pair is not, ends failed, and its summary here says so.",
                 "type": "object",
@@ -140,12 +151,13 @@
                 "type": "object", "additionalProperties": false, "required": ["documentChanges"],
                 "properties": {
                   "documentChanges": {
-                    "description": "A solve offer with its required final guard. The command verifies the position, job and fingerprint of that guard.",
+                    "description": "A solve offer with its required final guard and, in a world, the binding table immediately before it. The command verifies the position, job and fingerprint of that guard.",
                     "type": "array", "minItems": 2,
                     "prefixItems": [{"$ref": "#/$defs/solvedFile"}],
-                    "items": {"oneOf": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}, {"$ref": "#/$defs/solveGuard"}]},
+                    "items": {"oneOf": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}, {"$ref": "#/$defs/solutionBindings"}, {"$ref": "#/$defs/solveGuard"}]},
                     "allOf": [
                       {"contains": {"$ref": "#/$defs/solverStore"}, "minContains": 0, "maxContains": 1},
+                      {"contains": {"$ref": "#/$defs/solutionBindings"}, "minContains": 0, "maxContains": 1},
                       {"contains": {"$ref": "#/$defs/solveGuard"}, "maxContains": 1}
                     ]
                   }

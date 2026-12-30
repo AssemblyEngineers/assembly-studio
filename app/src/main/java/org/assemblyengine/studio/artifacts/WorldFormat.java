@@ -93,7 +93,7 @@ public final class WorldFormat {
   }
 
   /// A read must not straddle conversion or take its scope from an earlier declaration.
-  void checkCurrent() throws IOException {
+  public void checkCurrent() throws IOException {
     if (!declaration.equals(declaration(root)))
       throw new IOException("World declaration changed: " + root.resolve(FORMAT));
   }

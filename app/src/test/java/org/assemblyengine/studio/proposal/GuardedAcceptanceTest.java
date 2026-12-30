@@ -191,6 +191,41 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
   }
 
   @Test
+  void aWorldTableCannotBeDroppedByTheLegacyPublisher() throws IOException {
+    var first = offer("first", "a", true);
+    var wire = new LinkedHashMap<>(Json.object(Json.parse(first.result().guardedResult())));
+    var changes =
+        new java.util.ArrayList<>(Json.array(Json.object(wire.get("edit")).get("documentChanges")));
+    var folder = ".ae-world/jobs/" + first.job() + "/";
+    changes.add(
+        1,
+        Map.of(
+            "kind",
+            "solutionBindings",
+            "oldUri",
+            site.resolve(folder + "bindings.json").toUri().toString(),
+            "newUri",
+            site.resolve(".ae-world/bindings/bay.json").toUri().toString(),
+            "previousFingerprint",
+            FINGERPRINT,
+            "fingerprint",
+            FINGERPRINT));
+    wire.put("edit", Map.of("documentChanges", changes));
+    wire.put(
+        "files", List.of(folder + "bindings.json", folder + "evidence.json", folder + "solution"));
+    var result = JobClient.Result.ofStandalone(wire);
+    var world =
+        new SolverOffer.Request(
+            first.job(), first.component(), first.binding(), result, null, check);
+    var error =
+        assertThrows(IOException.class, () -> acceptance.acceptSet(List.of(first, world), this));
+    assertTrue(error.getMessage().contains("solution bindings"));
+    assertFalse(Files.exists(site.resolve("data/solved/first.answer")));
+    assertFalse(Files.exists(temp.resolve("request")));
+    assertEquals(0, accepted);
+  }
+
+  @Test
   void aWholeSetUsesOneCheckWithAllOriginalResultsAndOpenText() throws IOException {
     var first = offer("first", "a", true);
     var second = offer("second", "b", true);

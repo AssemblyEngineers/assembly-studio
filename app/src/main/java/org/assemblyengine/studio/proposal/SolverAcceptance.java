@@ -31,6 +31,7 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.jspecify.annotations.Nullable;
 
 /// Store-aware jobs are never previewed by writing into the site. The journal becomes visible with
@@ -713,6 +714,13 @@ public final class SolverAcceptance {
 
     void stage(SolverOffer.Request request, Host host) throws IOException {
       Check.UNSUPPORTED.checking(request::supported);
+      // The legacy journal cannot publish the table with the other files.
+      Check.UNSUPPORTED.checking(() -> {
+        var changes = Objects.requireNonNull(request.result()).edit().orElseThrow().changes();
+        if (changes.stream().anyMatch(WorkspaceEdit.SolutionBindings.class::isInstance))
+          throw new SolverOffer.Unsupported(
+              "Studio can’t publish the solution bindings yet. No files changed.");
+      });
       Check.RETIRED.require(host.current());
       var offer =
           Check.INVALID_SOURCE.checking(() -> {

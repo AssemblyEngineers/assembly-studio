@@ -479,6 +479,8 @@ public final class WorkspaceEditApplier {
       switch (change) {
         case WorkspaceEdit.SolvedFile ignored ->
             throw new Refusal("The solve result must be reviewed before its files can be saved.");
+        case WorkspaceEdit.SolutionBindings ignored ->
+            throw new Refusal("The solution bindings must be reviewed with the full solve result.");
         case WorkspaceEdit.SolveGuard ignored ->
             throw new Refusal(
                 "The full solve result must be reviewed before its files can be saved.");

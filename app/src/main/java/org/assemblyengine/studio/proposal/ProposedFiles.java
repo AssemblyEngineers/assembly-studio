@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -38,7 +39,7 @@ final class ProposedFiles {
       var path = paths.relative(file.uri());
       var name = SitePath.slashed(path);
       keeps(
-          SolverOffer.designPath(path)
+          paths.design(path)
               && name.compareTo(last) > 0
               && (file.fingerprint() != null || shortNames(path)),
           "The result edits a design file it may not edit, or lists them out of order.");
@@ -100,11 +101,16 @@ final class ProposedFiles {
   }
 
   /// The job's directory holds exactly the staged files the offer names.
-  static void requireStaged(JobClient.Result result, SolverOffer offer) throws IOException {
+  static void requireStaged(JobClient.Result result, SolverOffer offer, Path directory)
+      throws IOException {
     var sources = new TreeSet<String>();
     int count = 0;
     if (result.guard().isPresent()) {
-      sources.add(".ae/jobs/" + offer.job() + "/evidence.json");
+      sources.add(directory.resolve("evidence.json").toString());
+      count++;
+    }
+    if (offer.bindings() != null) {
+      sources.add(offer.bindings().file().from().toString());
       count++;
     }
     for (var file : offer.solved()) {
@@ -126,5 +132,18 @@ final class ProposedFiles {
         "The staged files do not match the "
             + (offer.solved().isEmpty() ? "survey" : "solve")
             + " result.");
+  }
+
+  /// Check the bytes of each job's own table, even if another job already named the same digest.
+  static void verifyBindings(StoreDisk disk, SolverOffer.Solved table) throws IOException {
+    var file = table.file();
+    SolverOffer.require(
+        disk.copy(file.from(), null, Long.MAX_VALUE).digest().equals(file.fingerprint()),
+        "The staged solution bindings changed. Solve again.");
+    var previous =
+        disk.size(file.to()) == null ? null : disk.copy(file.to(), null, Long.MAX_VALUE).digest();
+    SolverOffer.require(
+        Objects.equals(previous, table.previousFingerprint()),
+        "The solution bindings at " + file.to() + " changed. Solve again.");
   }
 }
