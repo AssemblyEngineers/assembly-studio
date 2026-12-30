@@ -212,15 +212,17 @@ class CommandWindowTest {
     var run = (AbstractButton) onEdt(() -> ExtensionUiFixture.named(panel, "checkEvidenceRun"));
     var snapshot =
         (JTextField) onEdt(() -> ExtensionUiFixture.named(panel, "checkEvidenceSnapshot"));
-    // The form fills its inputs when it has read the site, which can be after this has typed.
+    // The form fills its inputs when it has read the site, which clears a snapshot that the site
+    // doesn't have. So the check starts in the same event that fills it in.
     awaitState(
         () -> {
           if (!"3490".equals(snapshot.getText())) snapshot.setText("3490");
-          return Buttons.acts(run);
+          if (!Buttons.acts(run)) return false;
+          run.doClick(0);
+          return true;
         },
         "a check that can run",
         30);
-    SwingUtilities.invokeAndWait(() -> run.doClick(0));
     awaitState(() -> button(dialog, "Show findings") != null, "the way to the findings", 30);
 
     SwingUtilities.invokeAndWait(() -> button(dialog, "Show findings").doClick(0));
