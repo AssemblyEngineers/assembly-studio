@@ -95,6 +95,23 @@ class LocalSiteTest {
   }
 
   @Test
+  void aLegacyWindowRefusesToListTheWorldThatReplacedItsSite() throws Exception {
+    var root = Files.createDirectory(temp.resolve("hall"));
+    Files.writeString(root.resolve("site.ae"), "site");
+    var site = DemoSite.openLocal(root);
+    ConvertedWorld.convert(root);
+    for (var scan :
+        java.util.List.<Runnable>of(
+            site::discoverEditorFiles,
+            site::discoverDesignFiles,
+            () -> site.discoverDesignFiles(() -> java.util.List.of(Path.of("world.ae"))))) {
+      var failure = assertThrows(UncheckedIOException.class, scan::run);
+      assertInstanceOf(NewerWorld.Refused.class, failure.getCause());
+    }
+    assertEquals(java.util.List.of(Path.of("site.ae")), site.editorFiles());
+  }
+
+  @Test
   void interruptedSiteScanFailsWithoutClearingTheInterruptOrReturningPartialFiles()
       throws Exception {
     var root = Files.createDirectory(temp.resolve("interrupted-site"));

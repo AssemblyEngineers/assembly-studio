@@ -160,6 +160,34 @@ class WorldDocumentsTest {
   }
 
   @Test
+  void refusesHardLinksToHeadersAndTheUndoArchiveEvenBeforeRescanning() throws IOException {
+    write(".ae-world/undo.pack", "archive");
+    var site = DemoSite.openWorld(inspected);
+    var alias = Path.of("bay/alias.ae");
+    for (var source : List.of("world.ae", "bay/assembly.ae", ".ae-world/undo.pack")) {
+      Files.createLink(root.resolve(alias), root.resolve(source));
+      assertThrows(UncheckedIOException.class, () -> site.read(alias));
+      assertThrows(UncheckedIOException.class, () -> site.resolve(alias));
+      assertThrows(UncheckedIOException.class, site::discoverDesignFiles);
+      assertThrows(UncheckedIOException.class, site::discoverEditorFiles);
+      assertThrows(UncheckedIOException.class, () -> DemoSite.openWorld(inspected));
+      Files.delete(root.resolve(alias));
+    }
+  }
+
+  @Test
+  void refusesReadsThroughAnAssemblyFolderThatBecameANestedWorld() throws IOException {
+    var design = Path.of("bay/inner/parts/door.ae");
+    write("bay/inner/parts/door.ae", "door");
+    var site = DemoSite.openWorld(inspected);
+    assertEquals("door", site.read(design));
+    Files.createDirectory(root.resolve("bay/inner/.ae-world"));
+    assertThrows(UncheckedIOException.class, () -> site.read(design));
+    assertThrows(UncheckedIOException.class, () -> site.resolve(design));
+    assertThrows(UncheckedIOException.class, site::discoverEditorFiles);
+  }
+
+  @Test
   void refusesLinksAndCompetingLayoutsAfterInspection() throws IOException {
     var site = DemoSite.openWorld(inspected);
     var link = root.resolve("bay/alias.ae");

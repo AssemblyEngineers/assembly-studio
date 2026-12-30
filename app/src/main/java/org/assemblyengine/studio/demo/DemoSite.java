@@ -248,16 +248,22 @@ public final class DemoSite {
 
   /// Scans without changing the published snapshot. Call from a background worker.
   public Listing discoverDesignFiles() {
-    return world == null
-        ? discoverDesignFiles(() -> scanFiles(root))
-        : world.scan(scans.incrementAndGet(), false);
+    long started = scans.incrementAndGet();
+    return world == null ? scan(root, started, false) : world.scan(started, false);
   }
 
   /// A legacy scan can supply its own reader. An inspected world always uses its scoped walk.
   public Listing discoverDesignFiles(Supplier<List<Path>> scan) {
     if (world != null) return discoverDesignFiles();
     long started = scans.incrementAndGet();
-    return new Listing(started, scan.get());
+    try {
+      NewerWorld.requireOlderForm(root);
+      var listing = new Listing(started, scan.get());
+      NewerWorld.requireOlderForm(root);
+      return listing;
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   /// Publishes a completed listing unless a scan that started later is already published, so a slow
@@ -294,11 +300,6 @@ public final class DemoSite {
   }
 
   public static List<Path> scanFiles(Path root) {
-    try {
-      NewerWorld.requireOlderForm(root);
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
     return scan(root, 0, false).files();
   }
 
@@ -307,6 +308,7 @@ public final class DemoSite {
     var text = new ArrayList<Path>();
     try {
       checkScanInterrupted();
+      NewerWorld.requireOlderForm(root);
       Files.walkFileTree(
           root,
           new SimpleFileVisitor<Path>() {
@@ -349,6 +351,7 @@ public final class DemoSite {
             }
           });
       checkScanInterrupted();
+      NewerWorld.requireOlderForm(root);
       files.sort(DESIGN_ORDER);
       text.sort(Comparator.comparing(Path::toString));
       return new Listing(started, files, includeText ? Optional.of(text) : Optional.empty());

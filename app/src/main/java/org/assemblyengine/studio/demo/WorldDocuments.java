@@ -90,7 +90,7 @@ final class WorldDocuments {
         refuseMarker(dir.resolve("world.ae"));
         return FileVisitResult.SKIP_SUBTREE;
       }
-      refuseMarker(dir.resolve(".ae-world"));
+      checkAssemblyDirectory(dir);
       return FileVisitResult.CONTINUE;
     }
 
@@ -100,7 +100,9 @@ final class WorldDocuments {
       var relative = root.relativize(file);
       if (!visible(relative)) return FileVisitResult.CONTINUE;
       if (attrs.isSymbolicLink()) throw new IOException("Linked world path: " + file);
-      if (!attrs.isRegularFile() || headers.contains(relative)) return FileVisitResult.CONTINUE;
+      if (!attrs.isRegularFile()) return FileVisitResult.CONTINUE;
+      requireSingleLink(file);
+      if (headers.contains(relative)) return FileVisitResult.CONTINUE;
       if (isDesign(relative)) designs.add(relative);
       else if (includeText && isText(relative) && DemoSite.textFile(root, file)) text.add(relative);
       return FileVisitResult.CONTINUE;
@@ -110,6 +112,21 @@ final class WorldDocuments {
   private static void refuseMarker(Path marker) throws IOException {
     if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS))
       throw new IOException("Competing world or assembly: " + marker);
+  }
+
+  private static void checkAssemblyDirectory(Path dir) throws IOException {
+    refuseMarker(dir.resolve(".ae-world"));
+  }
+
+  /// A regular file can still be another name for a header or a private store entry.
+  private static void requireSingleLink(Path file) throws IOException {
+    try {
+      if (!Integer.valueOf(1)
+          .equals(Files.getAttribute(file, "unix:nlink", LinkOption.NOFOLLOW_LINKS)))
+        throw new IOException("Linked world path: " + file);
+    } catch (UnsupportedOperationException | IllegalArgumentException unsupported) {
+      throw new IOException("Cannot check links for world document: " + file, unsupported);
+    }
   }
 
   private boolean visible(Path path) {
@@ -150,9 +167,9 @@ final class WorldDocuments {
   }
 
   private SitePath.Observation observe(Path path) throws IOException {
-    inspection.checkCurrent();
     if (!headers.contains(path) && !isDesign(path) && !isText(path))
       throw new IOException("Not a world document: " + path);
+    inspection.checkCurrent();
     var file = SitePath.observe(root, path);
     if (file == null || !file.attributes().isRegularFile())
       throw new NoSuchFileException(path.toString());
@@ -161,17 +178,26 @@ final class WorldDocuments {
         .toString()
         .equals(root.resolve(path).toString()))
       throw new IOException("Wrong spelling for world document: " + path);
+    checkDocument(path);
     return file;
+  }
+
+  private void checkDocument(Path path) throws IOException {
+    requireSingleLink(root.resolve(path));
+    for (Path dir = path.getParent(); dir != null; dir = dir.getParent())
+      checkAssemblyDirectory(root.resolve(dir));
   }
 
   Path resolve(Path path) throws IOException {
     observe(path).verify();
+    checkDocument(path);
     inspection.checkCurrent();
     return root.resolve(path);
   }
 
   String read(Path path) throws IOException {
     var bytes = observe(path).readBytes(Integer.MAX_VALUE - 8L);
+    checkDocument(path);
     inspection.checkCurrent();
     return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
   }
