@@ -16,6 +16,7 @@ import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.command.ServerChoices;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactCatalog;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.jspecify.annotations.Nullable;
 
@@ -26,7 +27,7 @@ import org.jspecify.annotations.Nullable;
 /// only a receipt such a read verified for it or one the published catalog lists, so an extension
 /// cannot open the detail on an ID it made up. After [#close] it opens nothing.
 public final class ExtensionReceipts {
-  private final Path site;
+  private final SiteScope scope;
   private final WorkspaceEngine engines;
   private final @Nullable SiteMemory memory;
   private final @Nullable StudioPreferences preferences;
@@ -36,20 +37,20 @@ public final class ExtensionReceipts {
   private final Set<String> verified = ConcurrentHashMap.newKeySet();
   private volatile boolean closed;
 
-  /// @param site the site's folder, whose remembered servers file names the receipt's server
+  /// @param scope the site's folder, whose remembered servers file names the receipt's server
   /// @param engines the engine a roll-back command would run with
   /// @param memory the site's remembered server file, or null for a site that keeps none
   /// @param preferences where servers outside the site are kept, or null
   /// @param saved the published catalog, whose receipts an extension may open
   /// @param show shows a receipt in the Plan pane
   public ExtensionReceipts(
-      Path site,
+      SiteScope scope,
       WorkspaceEngine engines,
       @Nullable SiteMemory memory,
       @Nullable StudioPreferences preferences,
       SavedArtifactCatalog saved,
       Consumer<String> show) {
-    this.site = site;
+    this.scope = scope;
     this.engines = engines;
     this.memory = memory;
     this.preferences = preferences;
@@ -60,12 +61,19 @@ public final class ExtensionReceipts {
   /// The receipt that applied `element` in the receipt store under `root`, read on the caller's
   /// thread.
   public SiteFiles.AppliedReceipt applied(Path root, String element) {
-    var lookup = ReceiptStoreInspection.appliedReceipt(root, element);
+    var world = scope.world();
+    if (world != null && !root.equals(world.root())) return new SiteFiles.Unknown();
+    var lookup =
+        world == null
+            ? ReceiptStoreInspection.appliedReceipt(root, element)
+            : ReceiptStoreInspection.appliedReceipt(world, element);
     if (!lookup.known()) return new SiteFiles.Unknown();
     var receipt = lookup.receipt();
     if (receipt == null) return new SiteFiles.NotApplied();
     verified.add(receipt.id());
-    return new SiteFiles.Applied(receipt.id(), rollbackCommand(root, receipt));
+    // The command review here only captures legacy receipts.
+    return new SiteFiles.Applied(
+        receipt.id(), world == null ? rollbackCommand(root, receipt) : Optional.empty());
   }
 
   /// Opens a receipt an extension named.
@@ -86,7 +94,8 @@ public final class ExtensionReceipts {
     if (engine == null) return Optional.empty();
     // The receipt names its server; the file is the one the site remembers.
     var state = memory == null ? SiteState.empty() : memory.state();
-    var servers = ServerChoices.initial(site, preferences, state.withServer(receipt.server()));
+    var servers =
+        ServerChoices.initial(scope.root(), preferences, state.withServer(receipt.server()));
     if (!servers.matching().contains(receipt.server())) return Optional.empty();
     try {
       var review =

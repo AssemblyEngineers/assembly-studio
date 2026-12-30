@@ -2,6 +2,7 @@ package org.assemblyengine.studio.extensions;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -157,6 +158,7 @@ public final class TestModuleServices implements Jobs, ProposedEdits, Registrati
       return () -> listeners.remove(listener);
     }
 
+    Map<String, List<String>> picks = Map.of();
     int activations;
     boolean closed;
 
@@ -166,6 +168,11 @@ public final class TestModuleServices implements Jobs, ProposedEdits, Registrati
 
     public java.util.Optional<String> unavailableReason() {
       return closed ? java.util.Optional.of("Tool closed") : java.util.Optional.empty();
+    }
+
+    public void requestActivation(Map<String, List<String>> picks) {
+      requestActivation();
+      this.picks = picks;
     }
 
     public void requestActivation() {

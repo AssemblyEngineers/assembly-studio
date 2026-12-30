@@ -1539,7 +1539,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this::focusFinishedPlan);
     var extensionReceipts =
         new ExtensionReceipts(
-            site.root(), engines, memory, preferences, savedArtifacts, display::openReceipt);
+            scope(), engines, memory, preferences, savedArtifacts, display::openReceipt);
     var targets = new CommandTargetCapture(scope(), display, standing, receiptSummary);
     return new Plans(
         standing,

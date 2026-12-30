@@ -14,12 +14,18 @@ import java.util.concurrent.TimeUnit;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.SiteFiles;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.extension.ExtensionReceipts;
 import org.assemblyengine.studio.workspace.plan.PlanPane;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.plan.ReceiptSummary;
+import org.assemblyengine.studio.workspace.plan.SavedArtifactCatalog;
+import org.assemblyengine.studio.workspace.site.SiteScope;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,6 +36,41 @@ class ExtensionReceiptTest {
   private static final Path CONTRACTS = Path.of("src/test/resources/contracts");
   private static final Path MUTATION = Path.of("src/test/resources/mutation-evidence");
   @TempDir Path temp;
+
+  @Test
+  void worldLookupUsesTheAssemblyHistoryInsteadOfLegacyReceipts() throws Exception {
+    var root = temp.toRealPath();
+    Files.createDirectories(root.resolve(".ae-world/history/entries"));
+    Files.writeString(
+        root.resolve(".ae-world/format.json"), "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
+    Files.writeString(root.resolve("world.ae"), "world hall { format = 2 language = 1 }");
+    Files.createDirectory(root.resolve("bay"));
+    Files.writeString(
+        root.resolve("bay/assembly.ae"),
+        "assembly bay { dimension = \"minecraft:overworld\" bounds = { min = [0,0,0] max = [1,2,3] } }");
+    var world =
+        new WorldInspection.World(
+            WorldFormat.read(root, "hall", "bay"),
+            new WorldInspection.Assembly(
+                "bay",
+                "minecraft:overworld",
+                new WorldInspection.Point(0, 0, 0),
+                new WorldInspection.Point(1, 2, 3)),
+            null);
+    var receipts =
+        new ExtensionReceipts(
+            new SiteScope(root, world),
+            WorkspaceEngine.none(),
+            null,
+            null,
+            new SavedArtifactCatalog(),
+            ignored -> {});
+    assertInstanceOf(SiteFiles.NotApplied.class, receipts.applied(root, "gate"));
+    assertInstanceOf(SiteFiles.Unknown.class, receipts.applied(root, "other.gate"));
+    assertInstanceOf(SiteFiles.Unknown.class, receipts.applied(root.resolve("bay"), "gate"));
+    Files.writeString(root.resolve(".ae-world/history/entries/" + RECEIPT), "invalid");
+    assertInstanceOf(SiteFiles.Unknown.class, receipts.applied(root, "gate"));
+  }
 
   @Test
   void reportsAnAppliedElementAndOpensTheExistingReceiptView() throws Exception {

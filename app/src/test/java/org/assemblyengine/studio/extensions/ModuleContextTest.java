@@ -1230,11 +1230,7 @@ class ModuleContextTest {
     Files.writeString(
         shared.resolve("format.json"),
         "{\"features\":[],\"format\":2" + legacy + ",\"world\":\"hall\"}");
-    var point = new WorldInspection.Point(0, 0, 0);
-    var scope =
-        new WorldInspection.Assembly(
-            "bay", "minecraft:overworld", point, new WorldInspection.Point(1, 2, 3));
-    var world = new WorldInspection.World(WorldFormat.read(root, "hall", "bay"), scope, null);
+    var world = inspection();
     var host = new Host();
     host.selected =
         new Workspace.Selected(
@@ -1253,6 +1249,11 @@ class ModuleContextTest {
         edt(() -> {
           var selected = context.selection().current().elements().getFirst();
           assertEquals("gate", selected.id());
+          assertEquals(
+              Optional.of("kits/stone.aekit"), context.selection().dataFile("gate", "kit"));
+          assertEquals(
+              Optional.of("library:kits/stone.aekit"),
+              context.selection().dataFile("gate", "library_kit"));
           assertEquals(Optional.of("assembly.ae"), selected.file());
           var jobs = context.jobs();
           jobs.start(new Jobs.Request("build", Map.of("element", "gate")));
@@ -1286,6 +1287,84 @@ class ModuleContextTest {
           return null;
         });
       }
+    }
+  }
+
+  @Test
+  void worldDrawingTranslatesPicksAndBothSnapshotsAndPicturesUseLocalNames() throws Exception {
+    try (var server = new LanguageServerSession()) {
+      var services = new TestModuleServices();
+      var context = worldContext(server, services, true);
+      edt(() -> {
+        try {
+          var tool =
+              context.tool(
+                  new Viewport.Tool(
+                      "tool",
+                      "Tool",
+                      "Edit the selected shape.",
+                      "area",
+                      "worker",
+                      "activate",
+                      Optional::empty,
+                      true));
+          var host = services.tools.getFirst();
+          tool.requestActivation(Map.of("target", List.of("gate", "bay.post")));
+          assertEquals(Map.of("target", List.of("bay.gate", "bay.post")), host.picks);
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> tool.requestActivation(Map.of("target", List.of("other.gate"))));
+          assertEquals(1, host.activations);
+          var results = new ArrayList<Viewport.Finished>();
+          tool.listenFinished(results::add);
+          var digest = "a".repeat(64);
+          var library = "libraries/" + digest + "/site.ae";
+          var before =
+              new Workspace.Selected(
+                  List.of(new Workspace.Element("bay.post", Optional.of(".ae-world/" + library))));
+          var after =
+              new Workspace.Selected(
+                  List.of(
+                      new Workspace.Element("bay.gate", Optional.of("bay/assembly_design_2.ae"))));
+          host.listeners
+              .getFirst()
+              .accept(
+                  new Viewport.Finished(
+                      List.of(),
+                      before,
+                      after,
+                      Optional.of(
+                          new Viewport.DesignText(
+                              "bay/assembly_design_2.ae", "unsaved bay.gate"))));
+          var result = results.getFirst();
+          assertEquals(
+              new Workspace.Element("post", Optional.of(".ae/" + library)),
+              result.before().elements().getFirst());
+          assertEquals(context.selection().current(), result.after());
+          assertEquals(
+              Optional.of(new Viewport.DesignText("assembly.ae", "unsaved bay.gate")),
+              result.design());
+          var pictures = new ArrayList<String>();
+          context.pictures(
+              new Contributions.ElementPictures() {
+                @Override
+                public boolean pictures(String kind, String member) {
+                  return true;
+                }
+
+                @Override
+                public Optional<Contributions.Picture> picture(String element) {
+                  pictures.add(element);
+                  return Optional.empty();
+                }
+              });
+          context.pictures("gate", "post").orElseThrow().apply("bay.post");
+          assertEquals(List.of("post"), pictures);
+          return null;
+        } finally {
+          context.close();
+        }
+      });
     }
   }
 
@@ -1349,6 +1428,27 @@ class ModuleContextTest {
     }
   }
 
+  private WorldInspection.World inspection() throws IOException {
+    var point = new WorldInspection.Point(0, 0, 0);
+    var scope =
+        new WorldInspection.Assembly(
+            "bay", "minecraft:overworld", point, new WorldInspection.Point(1, 2, 3));
+    return new WorldInspection.World(WorldFormat.read(root, "hall", "bay"), scope, null);
+  }
+
+  private void checkLibraryPaths(String digest) throws IOException {
+    var mapping = new WorldModuleFiles(inspection(), "test.module");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> mapping.localPath(".ae-world/libraries/other/site.ae"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> mapping.localPath(".ae-world/libraries/" + digest + "/../site.ae"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> mapping.designPath(".ae/libraries/" + digest + "/site.ae", true));
+  }
+
   @Test
   void worldModuleKeepsLibrariesKitsAndPrivateStoresWithinTheLogicalBoundary() throws Exception {
     try (var server = new LanguageServerSession()) {
@@ -1357,6 +1457,7 @@ class ModuleContextTest {
       try {
         var files = edt(context::siteFiles);
         var digest = "a".repeat(64);
+        checkLibraryPaths(digest);
         var library = Files.createDirectories(root.resolve(".ae-world/libraries/" + digest));
         Files.writeString(library.resolve("site.ae"), "library");
         var kit = Files.createDirectories(root.resolve("bay/data")).resolve("panels.aekit");
@@ -1780,6 +1881,15 @@ class ModuleContextTest {
     private final Workspace.Selection selection =
         new Workspace.Selection() {
           @Override
+          public Optional<String> dataFile(String element, String member) {
+            if (!element.equals(selected.elements().getFirst().id())) return Optional.empty();
+            return switch (member) {
+              case "kit" -> Optional.of("kits/stone.aekit");
+              case "library_kit" -> Optional.of("library:kits/stone.aekit");
+              default -> Optional.empty();
+            };
+          }
+
           public Workspace.Selected current() {
             return selected;
           }

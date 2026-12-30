@@ -69,22 +69,19 @@ public final class WorldModuleFiles {
         localName(subject.element()), subject.member(), subject.row(), subject.field());
   }
 
-  String dataPath(String value) {
-    // The member's effective text is already assembly-relative. Only a world-relative
-    // data path from the host needs its assembly prefix removed.
-    var path = Path.of(value);
-    if (path.startsWith(assembly.resolve("data"))) return localPath(value);
-    if (!path.startsWith("data")
-        || !path.normalize().equals(path)
-        || !SitePath.slashed(path).equals(value)
-        || value.contains("\\")) throw outside();
-    return value;
-  }
-
   public String localPath(String physical) {
     var path = Path.of(physical);
-    if (!path.startsWith(assembly) || path.equals(assembly) || !path.normalize().equals(path))
-      throw outside();
+    if (!path.normalize().equals(path)
+        || !SitePath.slashed(path).equals(physical)
+        || physical.contains("\\")
+        || physical.chars().anyMatch(Character::isISOControl)) throw outside();
+    var libraries = SHARED.resolve("libraries");
+    if (path.startsWith(libraries)) {
+      if (path.getNameCount() < 4 || !path.getName(2).toString().matches("[0-9a-f]{64}"))
+        throw outside();
+      return SitePath.slashed(LIBRARIES.resolve(libraries.relativize(path)));
+    }
+    if (!path.startsWith(assembly) || path.equals(assembly)) throw outside();
     var local = assembly.relativize(path);
     if (local.equals(HEADER)) throw outside();
     return local.toString().equals(renamed) ? HEADER.toString() : SitePath.slashed(local);

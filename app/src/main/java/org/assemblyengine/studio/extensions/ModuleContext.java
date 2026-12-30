@@ -134,8 +134,8 @@ public final class ModuleContext implements StudioContext {
         @Override
         public Optional<String> dataFile(String element, String member) {
           requireActiveEdt();
-          var file = selectionSource().dataFile(qualified(element), member);
-          return worldFiles == null ? file : file.map(worldFiles::dataPath);
+          // The effective member is design text, including library-qualified kit references.
+          return selectionSource().dataFile(qualified(element), member);
         }
       };
 
@@ -1068,7 +1068,7 @@ public final class ModuleContext implements StudioContext {
     requireEdt();
     if (closed || publication.value == null) return Optional.empty();
     try {
-      var picture = publication.value.picture(element);
+      var picture = publication.value.picture(localName(element));
       return closed || publication.value == null || picture == null ? Optional.empty() : picture;
     } catch (RuntimeException | LinkageError failure) {
       report(failure);
@@ -1620,6 +1620,26 @@ public final class ModuleContext implements StudioContext {
     abstract void dispose();
   }
 
+  private Map<String, List<String>> hostPicks(Map<String, List<String>> picks) {
+    if (worldFiles == null) return picks;
+    // The worker submits fields in the order requested by the module.
+    var translated = new LinkedHashMap<String, List<String>>();
+    picks.forEach((field, ids) ->
+        translated.put(Objects.requireNonNull(field), ids.stream().map(this::qualified).toList()));
+    return translated;
+  }
+
+  private Viewport.Finished localFinished(Viewport.Finished finished) {
+    if (worldFiles == null) return finished;
+    return new Viewport.Finished(
+        finished.points(),
+        localSelection(finished.before()),
+        localSelection(finished.after()),
+        finished
+            .design()
+            .map(design -> new Viewport.DesignText(localPath(design.file()), design.text())));
+  }
+
   private final class OwnedTool extends OwnedRegistration implements Viewport.ToolRegistration {
     private final String id;
     private Viewport.@Nullable ToolRegistration source;
@@ -1647,15 +1667,17 @@ public final class ModuleContext implements StudioContext {
     public void requestActivation(Map<String, List<String>> picks) {
       requireActiveEdt();
       if (disposed) throw new IllegalStateException("This tool registration is closed");
-      Objects.requireNonNull(source).requestActivation(picks);
+      Objects.requireNonNull(source).requestActivation(hostPicks(picks));
     }
 
     @Override
     public Registration listenFinished(Consumer<Viewport.Finished> listener) {
       requireActiveEdt();
       if (disposed) throw new IllegalStateException("This tool registration is closed");
+      var host = Objects.requireNonNull(source);
       return follow(
-          Objects.requireNonNull(listener), Objects.requireNonNull(source)::listenFinished);
+          Objects.requireNonNull(listener),
+          callback -> host.listenFinished(finished -> callback.accept(localFinished(finished))));
     }
 
     @Override
