@@ -396,9 +396,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                 handle.requestCancel();
               });
     } catch (ExtensionCalls.Refusal refusal) {
-      // A refusal is made from its sentence.
-      var why = Objects.requireNonNull(refusal.getMessage());
-      handle.problem("failed", new Notice(why, null));
+      handle.problem("failed", new Notice(refusal.getMessage(), null));
       return;
     }
     handle.publish(new Update("pending", "Draw the box for " + name + ".", -1));

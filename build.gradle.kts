@@ -39,8 +39,7 @@ application {
 }
 
 // Main source fails to build on a null mistake. Everything in Studio's own packages is non-null
-// unless marked @Nullable. In app that holds only for the packages whose package-info.java is
-// @NullMarked, one at a time. Tests and test fixtures are exempt.
+// unless marked @Nullable. Tests and test fixtures are exempt.
 configure(listOf(project(":studio-api"), project(":studio-testkit"), project(":app"), rootProject)) {
     apply(plugin = "net.ltgt.errorprone")
     // A module applies its Java plugin after this script runs.
@@ -60,13 +59,7 @@ configure(listOf(project(":studio-api"), project(":studio-testkit"), project(":a
             // warnings would fail the build.
             disableAllChecks = true
             error("NullAway")
-            if (project.path == ":app") {
-                // NullAway takes this or AnnotatedPackages, never both. The mark covers one
-                // package and not the packages under it.
-                option("NullAway:OnlyNullMarked", "true")
-            } else {
-                option("NullAway:AnnotatedPackages", "org.assemblyengine.studio")
-            }
+            option("NullAway:AnnotatedPackages", "org.assemblyengine.studio")
             option("NullAway:JSpecifyMode", "true")
             option("NullAway:CheckOptionalEmptiness", "true")
             option("NullAway:CheckContracts", "true")

@@ -128,20 +128,6 @@ tasks.withType<JavaCompile>().configureEach {
     )
 }
 
-// NullAway passes over a package without the mark and says nothing, so the marked ones are listed
-// here, and one that loses its mark fails the build.
-tasks.compileJava {
-    val marked =
-        listOf(".", "actions", "agent", "artifacts", "checkpoint", "cli", "contracts", "demo", "diagnostics", "diff", "documents", "editor", "extensions", "findings", "forms", "json", "kits", "lifecycle", "lsp", "proposal", "review", "schematic", "serve", "settings", "shapes", "shell", "theme", "tools", "ui", "ui/kit", "view3d", "workspace", "workspace/agent", "workspace/annotations", "workspace/command", "workspace/dock", "workspace/drawing", "workspace/editor", "workspace/engine", "workspace/extension", "workspace/findings", "workspace/inspector", "workspace/plan", "workspace/preview", "workspace/review", "workspace/run", "workspace/setup", "workspace/site", "workspace/worldchange")
-    val marks = marked.map { file("src/main/java/org/assemblyengine/studio/$it/package-info.java") }
-    inputs.property("nullMarked", marked)
-    doFirst {
-        marks.forEach {
-            check(it.isFile && "@NullMarked" in it.readLines()) { "$it must be @NullMarked." }
-        }
-    }
-}
-
 fun Test.exposeRuntimeClasspath() {
     val runtime = classpath
     jvmArgumentProviders.add(CommandLineArgumentProvider {

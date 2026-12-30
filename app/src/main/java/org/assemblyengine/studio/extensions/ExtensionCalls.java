@@ -161,8 +161,17 @@ public final class ExtensionCalls {
   /// refusal belongs, so it is the builder's next step, never the extension's failure: it is not
   /// logged, and no "couldn't finish" notice replaces its sentence.
   public static final class Refusal extends IllegalStateException {
+    private final String sentence;
+
     public Refusal(String sentence) {
       super(sentence);
+      this.sentence = sentence;
+    }
+
+    /// {@return the sentence, which a refusal always has}
+    @Override
+    public String getMessage() {
+      return sentence;
     }
   }
 

@@ -390,9 +390,10 @@ final class ExtensionControls implements Controls {
     }
 
     @Override
-    public @Nullable String value() {
+    public String value() {
       check();
-      return field.ratioValue();
+      // Only a field made for whole numbers has no ratio.
+      return Objects.requireNonNull(field.ratioValue());
     }
 
     @Override
