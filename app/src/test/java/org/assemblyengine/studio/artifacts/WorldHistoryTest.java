@@ -71,6 +71,7 @@ class WorldHistoryTest {
     var store = ReceiptStoreInspection.inspect(world);
     assertEquals(ReceiptStoreInspection.Status.RECORDED, store.status(), store.reason());
     assertEquals("0.6.0", store.receipts().getFirst().aeVersion());
+    assertEquals("0.6.0", SiteArtifacts.read(world).receipts().getFirst().aeVersion());
     assertEquals("bay", store.receipts().getFirst().assembly());
     assertTrue(store.rollbackCandidates().contains(FIRST));
   }
@@ -91,6 +92,15 @@ class WorldHistoryTest {
     assertNull(store.receipts().getFirst().aeVersion());
     assertNull(store.receipts().getLast().aeVersion());
     assertTrue(store.completedApplies().isEmpty());
+    var catalog = SiteArtifacts.read(world);
+    assertEquals(
+        "rolled_back",
+        catalog.receipts().stream()
+            .filter(record -> record.id().equals(FIRST))
+            .findFirst()
+            .orElseThrow()
+            .state());
+    assertTrue(catalog.plans().isEmpty());
     assertTrue(store.rollbackCandidates().isEmpty());
     assertEquals("done", ReceiptInspection.recordedStatus(world, FIRST).state());
     assertEquals(

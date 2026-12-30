@@ -7,14 +7,15 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /// Lightweight disk catalog for navigation, not authorization to apply or roll back a plan. Dates
-/// are artifact file modification times because plan IDs do not encode chronology. Reads only
-/// manifest metadata and receipt.json, never plan cells, render images or receipt requests.
+/// are artifact file modification times because plan IDs do not encode chronology. Reads plan
+/// metadata and receipt headers. World rollbacks also need the checked request evidence.
 public final class SiteArtifacts {
   private static final String SHA256_PREFIX = "sha256:";
 
@@ -40,7 +41,48 @@ public final class SiteArtifacts {
       @Nullable String dimension,
       @Nullable String model,
       @Nullable Integer stages,
-      @Nullable PlanDesignInputs designInputs) {
+      @Nullable PlanDesignInputs designInputs,
+      boolean historical) {
+    public Plan(
+        String id,
+        Instant modified,
+        boolean applied,
+        boolean clearOfBlockingFindings,
+        @Nullable String snapshot,
+        @Nullable String registry,
+        @Nullable String dimension,
+        @Nullable String model,
+        @Nullable Integer stages,
+        @Nullable PlanDesignInputs designInputs) {
+      this(
+          id,
+          modified,
+          applied,
+          clearOfBlockingFindings,
+          snapshot,
+          registry,
+          dimension,
+          model,
+          stages,
+          designInputs,
+          false);
+    }
+
+    private Plan withApplied(boolean held) {
+      return new Plan(
+          id,
+          modified,
+          held,
+          clearOfBlockingFindings,
+          snapshot,
+          registry,
+          dimension,
+          model,
+          stages,
+          designInputs,
+          historical);
+    }
+
     public Plan(
         String id,
         Instant modified,
@@ -133,7 +175,51 @@ public final class SiteArtifacts {
       @Nullable Long changedTick,
       @Nullable String dimension,
       @Nullable Long stage,
-      @Nullable String request) {
+      @Nullable String request,
+      @Nullable String assembly,
+      @Nullable String aeVersion) {
+    public Receipt(
+        String id,
+        String planId,
+        String kind,
+        String state,
+        String server,
+        Instant modified,
+        @Nullable Long changedTick,
+        @Nullable String dimension,
+        @Nullable Long stage,
+        @Nullable String request) {
+      this(
+          id,
+          planId,
+          kind,
+          state,
+          server,
+          modified,
+          changedTick,
+          dimension,
+          stage,
+          request,
+          null,
+          null);
+    }
+
+    private Receipt withState(String effectiveState) {
+      return new Receipt(
+          id,
+          planId,
+          kind,
+          effectiveState,
+          server,
+          modified,
+          changedTick,
+          dimension,
+          stage,
+          request,
+          assembly,
+          aeVersion);
+    }
+
     public Receipt(
         String id,
         String planId,
@@ -201,30 +287,105 @@ public final class SiteArtifacts {
     var receipts = new ArrayList<Receipt>();
     for (var id : ReceiptInspection.discover(root).receiptIds()) {
       var file = root.resolve("receipts").resolve(id).resolve("receipt.json");
-      receipts.add(receipt(file, id));
+      receipts.add(receipt(file, id, null));
     }
-    receipts.sort(
-        Comparator.comparing(Receipt::modified)
-            .reversed()
-            .thenComparing(Receipt::id, Comparator.reverseOrder()));
     var plans = new ArrayList<Plan>();
     for (var id : PlanInspection.discover(root).planIds()) {
       var manifest = root.resolve(".ae/plans").resolve(id).resolve("manifest.json");
       var read = plan(manifest, id, false);
       boolean applied = holdingApply(receipts, id, read.stages(), server) != null;
-      plans.add(
-          new Plan(
-              id,
-              read.modified(),
-              applied,
-              read.clearOfBlockingFindings(),
-              read.snapshot(),
-              read.registry(),
-              read.dimension(),
-              read.model(),
-              read.stages(),
-              read.designInputs()));
+      plans.add(read.withApplied(applied));
     }
+    return catalog(plans, receipts, server);
+  }
+
+  public static Snapshot read(WorldFormat world) {
+    return read(world, null);
+  }
+
+  /// Keep navigation header-only unless a rollback needs its inverse checked.
+  public static Snapshot read(WorldFormat world, @Nullable String server) {
+    var scope = ArtifactScope.world(world);
+    var receipts = new ArrayList<Receipt>();
+    var plans = new ArrayList<Plan>();
+    try {
+      scope.checkCurrent();
+      var history = ReceiptInspection.discover(world);
+      for (String id : history.receiptIds()) {
+        Path file = scope.receipts().resolve(id).resolve("receipt.json");
+        receipts.add(receipt(file, id, world));
+      }
+      var applies = appliesByPlan(world, receipts);
+      for (String id : PlanInspection.discover(world).planIds()) {
+        var plan = worldPlan(world, id);
+        boolean applied =
+            plan.designInputs() != null
+                && heldByWorldApply(world, plan, applies.getOrDefault(id, List.of()), server);
+        plans.add(plan.withApplied(applied));
+      }
+      scope.checkCurrent();
+      return catalog(plans, receipts, server);
+    } catch (IOException | SecurityException changed) {
+      return new Snapshot(List.of(), List.of(), server);
+    }
+  }
+
+  private static Map<String, List<Receipt>> appliesByPlan(
+      WorldFormat world, List<Receipt> receipts) {
+    if (!completeHistory(world, receipts)) return Map.of();
+    var applies = new HashMap<String, List<Receipt>>();
+    for (var receipt : receipts) {
+      if (receipt.kind().equals("apply"))
+        applies.computeIfAbsent(receipt.planId(), ignored -> new ArrayList<>()).add(receipt);
+    }
+    return applies;
+  }
+
+  private static boolean heldByWorldApply(
+      WorldFormat world, Plan plan, List<Receipt> receipts, @Nullable String server) {
+    if (plan.stages() != null && plan.stages() == 0) return false;
+    for (var receipt : receipts) {
+      if (world.importedReceipt(receipt.id()) != plan.historical()) return false;
+      if (receipt.dimension() != null && !receipt.dimension().equals(plan.dimension()))
+        return false;
+      if (receipt.stage() == null
+          ? plan.stages() != null
+          : plan.stages() == null || receipt.stage() >= plan.stages()) return false;
+    }
+    return holdingApply(receipts, plan.id(), plan.stages(), server) != null;
+  }
+
+  private static boolean completeHistory(WorldFormat world, List<Receipt> receipts) {
+    boolean needsStore = false;
+    int number = 0;
+    for (var receipt : receipts) {
+      if (!receipt.id().equals(ReceiptStoreFiles.sequenceId(++number))
+          || receipt.state().equals("unavailable")) return false;
+      if ((receipt.kind().equals("rollback") && receipt.state().equals("done"))
+          || receipt.state().equals("rolled_back")) needsStore = true;
+    }
+    if (!needsStore) return true;
+    var store = ReceiptStoreInspection.inspect(world);
+    if (store.status() != ReceiptStoreInspection.Status.RECORDED
+        || store.receipts().size() != receipts.size()) return false;
+    for (int i = 0; i < receipts.size(); i++) {
+      var saved = receipts.get(i);
+      var checked = store.receipts().get(i);
+      if (!saved.id().equals(checked.id())
+          || !saved.planId().equals(checked.planId())
+          || !saved.kind().equals(checked.kind())
+          || !saved.server().equals(checked.server())) return false;
+      receipts.set(i, saved.withState(checked.state()));
+    }
+    return true;
+  }
+
+  private static Snapshot catalog(
+      List<Plan> plans, List<Receipt> receipts, @Nullable String server) {
+    receipts.sort(
+        Comparator.comparing(Receipt::modified)
+            .reversed()
+            .thenComparing(Receipt::id, Comparator.reverseOrder()));
     plans.sort(Comparator.comparing(Plan::modified).reversed().thenComparing(Plan::id));
     return new Snapshot(plans, receipts, server);
   }
@@ -312,6 +473,49 @@ public final class SiteArtifacts {
     return modified(root.resolve(".ae/plans").resolve(id).resolve("manifest.json"));
   }
 
+  public static Instant planModified(WorldFormat world, String id) {
+    try {
+      var plan = WorldPlan.resolve(world, id);
+      var time = plan == null ? Instant.EPOCH : modified(plan.manifest());
+      world.checkCurrent();
+      return time;
+    } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+      return Instant.EPOCH;
+    }
+  }
+
+  private static Plan worldPlan(WorldFormat world, String id) {
+    var legacy = world.legacy();
+    boolean historical = legacy != null && legacy.plans().containsKey(id);
+    try {
+      var metadata = WorldPlan.catalogMetadata(world, id);
+      var fields = metadata.fields();
+      var info = (Map<?, ?>) Objects.requireNonNull(fields.get("info"));
+      Integer stages = null;
+      if (metadata.files().containsKey("stages.json")) {
+        var values = ArtifactJson.parse(metadata.companion("stages.json"));
+        PlanCompanionSchema.stages(values);
+        var counts = ((Map<?, ?>) Objects.requireNonNull(values)).get("stages");
+        stages = ((List<?>) Objects.requireNonNull(counts)).size();
+      }
+      return new Plan(
+          id,
+          modified(metadata.plan().manifest()),
+          false,
+          Boolean.FALSE.equals(fields.get("blocking")),
+          digest(info.get("snapshot")),
+          digest(metadata.files().get("registry.json")),
+          ReceiptSchema.required(fields, "dimension"),
+          digest(fields.get("model")),
+          stages,
+          PlanDesignInputs.inputs(metadata.fingerprint(), fields),
+          historical);
+    } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+      return new Plan(
+          id, Instant.EPOCH, false, false, null, null, null, null, null, null, historical);
+    }
+  }
+
   private static Plan plan(Path manifest, String id, boolean applied) {
     var modified = modified(manifest);
     try {
@@ -385,6 +589,21 @@ public final class SiteArtifacts {
     return facts == null ? null : facts.tick();
   }
 
+  public static @Nullable Long snapshotTick(WorldFormat world, String digest) {
+    var facts = snapshotFacts(world, digest);
+    return facts == null ? null : facts.tick();
+  }
+
+  /// A world lookup verifies the digest in this store even when another root has the same selector.
+  public static @Nullable SnapshotFacts snapshotFacts(WorldFormat world, @Nullable String digest) {
+    if (digest == null || !isLowercaseHexDigest(digest, 0)) return null;
+    try {
+      return WorldSnapshotFacts.read(ArtifactScope.world(world), digest);
+    } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+      return null;
+    }
+  }
+
   /// The tick and dimension of the stored world snapshot whose file the digest names, or null when
   /// Studio can't read them. A manifest of tiles gives its own; a snapshot ends with them, so only
   /// the end of a large file is read. Call off the event thread.
@@ -441,13 +660,14 @@ public final class SiteArtifacts {
     return true;
   }
 
-  private static Receipt receipt(Path file, String id) {
+  private static Receipt receipt(Path file, String id, @Nullable WorldFormat world) {
     var modified = modified(file);
     try {
       if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
         return new Receipt(id, "", "", "unavailable", "", modified);
       // The list says nothing of the cells, so only the receipt is read, an entry at a time.
-      var map = RecordReader.header(file, RecordLimits.DEFAULT).members();
+      var header = RecordReader.header(file, RecordLimits.DEFAULT, world);
+      var map = header.members();
       if (!id.equals(map.get("receipt_id")))
         return new Receipt(id, "", "", "unavailable", "", modified);
       return new Receipt(
@@ -460,7 +680,9 @@ public final class SiteArtifacts {
           changedTick(map),
           map.get("dimension") instanceof String dimension ? dimension : null,
           map.get("stage") instanceof Long stage ? stage : null,
-          map.get("request") instanceof String request ? request : null);
+          map.get("request") instanceof String request ? request : null,
+          header.assembly(),
+          (String) map.get("ae_version"));
     } catch (IOException | IllegalArgumentException | SecurityException exception) {
       return new Receipt(id, "", "", "unavailable", "", modified);
     }

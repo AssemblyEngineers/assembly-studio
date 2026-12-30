@@ -31,6 +31,14 @@ record ArtifactScope(Path root, @Nullable WorldFormat format) {
     return root.resolve(format == null ? ".ae/reviews" : ".ae-world/reviews");
   }
 
+  Path snapshots() {
+    return root.resolve(format == null ? ".ae/snapshots" : ".ae-world/snapshots");
+  }
+
+  Path manifests() {
+    return root.resolve(format == null ? ".ae/manifests" : ".ae-world/manifests");
+  }
+
   Path index() {
     return root.resolve(format == null ? "index" : ".ae-world/ownership");
   }

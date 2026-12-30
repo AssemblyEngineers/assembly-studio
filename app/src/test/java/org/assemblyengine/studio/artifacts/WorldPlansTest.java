@@ -402,6 +402,63 @@ class WorldPlansTest {
   }
 
   @Test
+  void catalogsBothStoresAndKeepsMissingHistoricalEvidenceVisible() throws IOException {
+    String old = plan(true, "floor", "minecraft:overworld");
+    String recent = plan(false, "bay.floor", "minecraft:overworld");
+    Path manifest = history.resolve(old).resolve("manifest.json");
+    var declared = new HashMap<String, Object>();
+    declared.put(old, RecordReader.fingerprint(manifest));
+    declared.put(GAP, null);
+    Files.createDirectories(history.resolve(GAP));
+    var world = world(declared, 1);
+    receipt(old, true);
+    var catalog = SiteArtifacts.read(world, "sandbox");
+    assertEquals(3, catalog.plans().size());
+    var historical =
+        catalog.plans().stream().filter(p -> p.id().equals(old)).findFirst().orElseThrow();
+    assertTrue(historical.historical());
+    assertTrue(historical.applied());
+    assertEquals(List.of("data/shape.bin"), historical.designInputs().dataFiles());
+    assertEquals(SiteArtifacts.planModified(world, old), historical.modified());
+    assertEquals("bay", catalog.receipts().getFirst().assembly());
+    var fresh =
+        catalog.plans().stream().filter(p -> p.id().equals(recent)).findFirst().orElseThrow();
+    assertFalse(fresh.historical());
+    assertFalse(fresh.applied());
+    assertEquals(List.of("bay/data/shape.bin"), fresh.designInputs().dataFiles());
+    var missing =
+        catalog.plans().stream().filter(p -> p.id().equals(GAP)).findFirst().orElseThrow();
+    assertTrue(missing.historical());
+    assertNull(missing.designInputs());
+    assertFalse(missing.applied());
+    assertFalse(
+        SiteArtifacts.read(world, "other").plans().stream().anyMatch(SiteArtifacts.Plan::applied));
+    Files.writeString(
+        manifest, Files.readString(manifest).replace(HASH, "sha256:" + "b".repeat(64)));
+    assertFalse(SiteArtifacts.read(world).plans().stream().anyMatch(SiteArtifacts.Plan::applied));
+  }
+
+  @Test
+  void catalogWithholdsInvalidStageEvidenceAndIgnoresSiteAliases() throws IOException {
+    String id = plan(false, "bay.floor", "minecraft:overworld", true, false, false);
+    var world = world(Map.of(), 0);
+    receipt(id, false, 1, 0L);
+    receipt(id, false, 2, 1L);
+    Files.createDirectories(root.resolve(".ae/plans").resolve(GAP));
+    var catalog = SiteArtifacts.read(world);
+    assertEquals(1, catalog.plans().size());
+    assertEquals(2, catalog.plans().getFirst().stages());
+    assertTrue(catalog.plans().getFirst().applied());
+    Files.writeString(
+        current.resolve(id).resolve("stages.json"), "{\"max_cells\":2,\"stages\":[2]}");
+    assertFalse(SiteArtifacts.read(world).plans().getFirst().applied());
+    assertNull(SiteArtifacts.read(world).plans().getFirst().designInputs());
+    Files.createFile(root.resolve(".ae-conversion"));
+    assertTrue(SiteArtifacts.read(world).plans().isEmpty());
+    assertTrue(SiteArtifacts.read(world).receipts().isEmpty());
+  }
+
+  @Test
   void readsScopedPlanMetadataWithoutRewritingHistoricalPaths() throws IOException {
     String old = plan(true, "floor", "minecraft:overworld");
     Path oldFile = history.resolve(old).resolve("manifest.json");

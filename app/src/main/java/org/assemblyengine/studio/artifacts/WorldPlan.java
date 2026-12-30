@@ -40,8 +40,16 @@ record WorldPlan(WorldFormat world, Path manifest, @Nullable String importedFing
   }
 
   static Metadata metadata(WorldFormat world, String id) throws IOException {
+    world.checkCurrent();
+    var metadata = catalogMetadata(world, id);
+    world.checkCurrent();
+    return metadata;
+  }
+
+  /// The catalog checks the declaration once around its whole scan.
+  static Metadata catalogMetadata(WorldFormat world, String id) throws IOException {
     try {
-      var plan = resolve(world, id);
+      var plan = resolveInScope(world, id);
       if (plan == null || !Files.isRegularFile(plan.manifest(), LinkOption.NOFOLLOW_LINKS))
         throw new IOException("Missing plan manifest");
       var limits = PlanLimits.DEFAULT;
@@ -57,7 +65,6 @@ record WorldPlan(WorldFormat world, Path manifest, @Nullable String importedFing
       var files = (Map<?, ?>) Objects.requireNonNull(fields.get("files"));
       if (files.size() > limits.files() || !PlanDirectoryInspection.matchesIdentity(fields))
         throw new IOException("Invalid plan identity or file count");
-      world.checkCurrent();
       return new Metadata(plan, fingerprint, fields, files);
     } catch (IllegalArgumentException invalid) {
       throw new IOException("Invalid plan manifest: " + invalid.getMessage(), invalid);
@@ -65,7 +72,13 @@ record WorldPlan(WorldFormat world, Path manifest, @Nullable String importedFing
   }
 
   static @Nullable WorldPlan resolve(WorldFormat world, String id) throws IOException {
-    Path directory = selectedDirectory(world, id);
+    world.checkCurrent();
+    return resolveInScope(world, id);
+  }
+
+  private static @Nullable WorldPlan resolveInScope(WorldFormat world, String id)
+      throws IOException {
+    Path directory = directoryInScope(world, id);
     if (directory == null) return null;
     var legacy = world.legacy();
     return manifest(world, directory, legacy == null ? null : legacy.plans().get(id));
@@ -73,9 +86,13 @@ record WorldPlan(WorldFormat world, Path manifest, @Nullable String importedFing
 
   /// Rollback can still use a recorded before image when the plan manifest is missing.
   static @Nullable Path selectedDirectory(WorldFormat world, String id) throws IOException {
+    world.checkCurrent();
+    return directoryInScope(world, id);
+  }
+
+  private static @Nullable Path directoryInScope(WorldFormat world, String id) throws IOException {
     if (!id.matches("p-[0-9a-f]{16}")) throw new IllegalArgumentException("Invalid plan ID");
     var scope = ArtifactScope.world(world);
-    scope.checkCurrent();
     Path current = scope.plans().resolve(id);
     Path historical = scope.historicalPlans().resolve(id);
     boolean hasCurrent = directory(scope.root(), current);

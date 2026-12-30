@@ -146,7 +146,7 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
     return inputs(fingerprint(text), map);
   }
 
-  private static PlanDesignInputs inputs(String fingerprint, Map<?, ?> map) {
+  static PlanDesignInputs inputs(String fingerprint, Map<?, ?> map) {
     List<String> data =
         map.get("data_files") instanceof List<?> paths
             ? paths.stream().map(String.class::cast).toList()
