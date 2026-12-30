@@ -84,6 +84,7 @@ final class CheckpointReview {
       DemoSite.Listing files,
       long backup,
       Optional<String> interruption,
+      Optional<RestoreConflict> conflict,
       List<LeftAlone> leftAlone,
       boolean heldOpen) {
     Restored(AppliedRestore applied, DemoSite.Listing files, long backup) {
@@ -96,7 +97,7 @@ final class CheckpointReview {
         long backup,
         List<LeftAlone> leftAlone,
         boolean heldOpen) {
-      this(applied, files, backup, Optional.empty(), leftAlone, heldOpen);
+      this(applied, files, backup, Optional.empty(), Optional.empty(), leftAlone, heldOpen);
     }
 
     /// What to add to the account of this restore when it left files as they were.
@@ -162,6 +163,17 @@ final class CheckpointReview {
             ? listFilesAfterRestore()
             : DemoSite.Listing.none();
     return new Opened(proposal, null, listing, null);
+  }
+
+  /// A second window may have retired the journal, leaving no local recovery report. Read the
+  /// resulting file list on the worker even then, so the event thread can just publish it.
+  Opened resumed(Opened opened) {
+    var proposal = opened.proposal();
+    if (proposal == null
+        || proposal.waitingForRestore().isPresent()
+        || proposal.recovered().isPresent()
+        || proposal.interruptedRestore().isPresent()) return opened;
+    return new Opened(proposal, null, listFilesAfterRestore(), null);
   }
 
   void openCells() {
@@ -418,6 +430,7 @@ final class CheckpointReview {
           listFilesAfterRestore(),
           stopped.backup().orElse(0),
           Optional.of(RestoreSummary.stopped(stopped)),
+          Optional.of(stopped).filter(RestoreConflict::canResolve),
           List.of(),
           false);
     } catch (RestoreInterrupted stopped) {
@@ -426,12 +439,13 @@ final class CheckpointReview {
           listFilesAfterRestore(),
           stopped.backup().orElse(0),
           Optional.of(RestoreSummary.stopped(stopped)),
+          Optional.empty(),
           List.of(),
           false);
     }
   }
 
-  DemoSite.Listing listFilesAfterRestore() {
+  private DemoSite.Listing listFilesAfterRestore() {
     try {
       return site.discoverDesignFiles();
     } catch (RuntimeException unreadable) {

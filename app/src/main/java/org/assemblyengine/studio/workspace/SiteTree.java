@@ -633,7 +633,7 @@ final class SiteTree extends ToolWindow {
     @Override
     public @Nullable String unavailableReason(String id) {
       if (ROW_COMMANDS.contains(id)) return rowReason(id, itemOf(path));
-      if (id.equals(NEW_FILE) && files.create() != null) return null;
+      if (id.equals(NEW_FILE) && files.create() != null && window == null) return null;
       return window == null ? null : window.unavailableReason(id);
     }
 

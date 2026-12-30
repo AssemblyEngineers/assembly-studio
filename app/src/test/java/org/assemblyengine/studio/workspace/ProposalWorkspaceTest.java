@@ -37,6 +37,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
@@ -139,6 +140,10 @@ class ProposalWorkspaceTest {
   }
 
   private void openWindow() throws Exception {
+    openWindow(() -> {});
+  }
+
+  private void openWindow(Runnable checkpointsOpened) throws Exception {
     standIns = new StandIns();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -152,6 +157,7 @@ class ProposalWorkspaceTest {
               .deliveries(standIns.deliveries())
               .build();
       proposals(view.proposals()).cellsForTest(cellsPath::get);
+      view.onCheckpointsOpenedForTest(checkpointsOpened);
       proposals(view.proposals()).noticeForTest(text -> {});
       view.view3dPane().setSize(800, 520);
     });
@@ -3509,17 +3515,20 @@ class ProposalWorkspaceTest {
   @Test
   void aBusyRestoreAllowsReadingAndRetriesBeforeEnablingWrites() throws Exception {
     interruptRestore();
+    var opened = new AtomicInteger();
     var lockFile = site.resolve(".ae/solver-store-accept.lock");
     try (var channel = FileChannel.open(lockFile, StandardOpenOption.WRITE);
         var lock = channel.lock()) {
       assertTrue(lock.isValid());
-      openWindow();
+      openWindow(opened::incrementAndGet);
+      assertEquals(0, opened.get(), "Extensions must wait for the restore");
       var waiting = ui(() -> view.proposals().restoreReason());
       assertNotNull(waiting);
       assertTrue(waiting.contains("restore is waiting"), waiting);
       assertTrue(statusText().contains("restore is waiting"), statusText());
       assertNull(reason("file.refresh-site"));
       assertNull(reason("checkpoint.recover"));
+      assertTreeCreationBlocked();
       for (var action :
           List.of(
               "file.save",
@@ -3534,11 +3543,31 @@ class ProposalWorkspaceTest {
       }
       assertTrue(Files.exists(site.resolve("plots/west.ae")));
       assertEquals(waiting, ui(() -> view.proposals().restoreReason()));
+      assertEquals(0, opened.get());
     }
-    until(() -> ui(() -> view.proposals().restoreReason() == null));
+    until(() -> ui(() -> view.proposals().restoreReason() == null && opened.get() == 1));
     assertFalse(Files.exists(site.resolve("plots/west.ae")));
     assertEquals(GATE, read("gate.ae"));
     assertNull(reason("checkpoint.save"));
+    assertEquals(1, opened.get());
+  }
+
+  private void assertTreeCreationBlocked() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var asked = new ArrayList<String>();
+      standIns.newDesignFile.set((name, blocked, io, created) -> asked.add(name));
+      var button = (JButton) ExtensionUiFixture.named(view, "siteNewDesignFile");
+      var tree = (SiteTree) SwingUtilities.getAncestorOfClass(SiteTree.class, button);
+      var row = SiteTreeTest.path(SiteTreeTest.tree(tree), "directory:plots");
+      var menu = tree.menuFor(row);
+      var create = (JMenuItem) menu.getComponent(0);
+      assertEquals("file.new-design", create.getClientProperty("studio.actionId"));
+      assertFalse(create.isEnabled());
+      create.doClick(0);
+      // The empty-site button calls the creation workflow directly, even without dispatch.
+      button.doClick(0);
+      assertTrue(asked.isEmpty());
+    });
   }
 
   @Test

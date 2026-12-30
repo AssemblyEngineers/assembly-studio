@@ -11,6 +11,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.BackupFailed;
+import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.ui.StatusBar;
@@ -57,6 +58,7 @@ final class CheckpointRestore {
   private final StatusBar status;
   private final Consumer<DemoSite.Listing> published;
   private final Runnable openWaiting;
+  private final Consumer<RestoreConflict> conflict;
   private final Supplier<String> blocked;
   private RecoveryChoice recoveryChoice;
   private RecoveryConfirmation recoveryConfirmation;
@@ -76,6 +78,7 @@ final class CheckpointRestore {
       CheckpointDialogs dialogs,
       Consumer<DemoSite.Listing> published,
       Runnable openWaiting,
+      Consumer<RestoreConflict> conflict,
       Supplier<String> blocked) {
     this.editor = editor;
     this.checkpoints = checkpoints;
@@ -85,6 +88,7 @@ final class CheckpointRestore {
     this.status = status;
     this.published = published;
     this.openWaiting = openWaiting;
+    this.conflict = conflict;
     this.blocked = blocked;
     recoveryChoice = dialogs::chooseSavedCopy;
     recoveryConfirmation = dialogs::confirmRecovery;
@@ -128,6 +132,7 @@ final class CheckpointRestore {
         subject,
         () -> checkpoints.restore(operation),
         result -> {
+          result.conflict().ifPresent(conflict);
           editor.syncAfterRestore(
               RestoredFiles.from(result.applied()),
               approval.revisions(),
@@ -139,7 +144,7 @@ final class CheckpointRestore {
                     .ifPresentOrElse(
                         interruption -> {
                           decisions.endDecision();
-                          interrupted(interruption, tabs);
+                          if (result.conflict().isEmpty()) interrupted(interruption, tabs);
                         },
                         () -> complete.accept(result, tabs));
               });
@@ -257,8 +262,8 @@ final class CheckpointRestore {
   }
 
   /// Another opener may have finished the journal. Its file list and tab baselines are new here.
-  void refreshAfterRestore() {
-    published.accept(checkpoints.listFilesAfterRestore());
+  void refreshAfterRestore(DemoSite.Listing files) {
+    published.accept(files);
     editor.refreshOpenFilesFromDisk();
     status.message("The restore is complete. Studio is refreshing the site’s files.");
   }

@@ -1198,6 +1198,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// What the window answers and follows for the design file workflow.
   private final class DesignFileCoordination implements DesignFileWorkflow.Coordination {
     @Override
+    public @Nullable String restoreReason() {
+      return proposals.restoreReason();
+    }
+
+    @Override
     public boolean agentWriting() {
       return WorkspaceView.this.agentWriting();
     }
@@ -2147,10 +2152,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       // After the window is shown, so a question has a window to sit over.
       SwingUtilities.invokeLater(startup::begin);
     }
-    SwingUtilities.invokeLater(() ->
-        proposals.begin(() -> {
-          extensions.checkpointsOpened();
-        }));
+    SwingUtilities.invokeLater(
+        () -> proposals.begin(() -> operations.whenIdle(this::checkpointsOpened)));
+  }
+
+  private Runnable checkpointsOpenedForTest = () -> {};
+
+  private void checkpointsOpened() {
+    if (disposed) return;
+    extensions.checkpointsOpened();
+    checkpointsOpenedForTest.run();
+  }
+
+  void onCheckpointsOpenedForTest(Runnable listener) {
+    checkpointsOpenedForTest = listener;
   }
 
   /// Every part exists now, so the extensions get their places before anything starts.

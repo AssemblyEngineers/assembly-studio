@@ -27,6 +27,7 @@ final class PendingRestore {
   private @Nullable Proposal waiting;
   private @Nullable RestoreConflict conflict;
   private @Nullable String reason;
+  private boolean settling;
 
   PendingRestore(
       ReviewSteps steps,
@@ -69,9 +70,12 @@ final class PendingRestore {
       show();
       retry.restart();
     } else {
-      close();
+      // The journal finished. The resulting tab reload still has to publish before writes resume.
+      retry.stop();
+      settling = pending();
+      return false;
     }
-    return pending();
+    return true;
   }
 
   private void stopped(RestoreConflict stopped) {
@@ -87,7 +91,7 @@ final class PendingRestore {
   }
 
   void request() {
-    if (!pending() || steps.busy()) return;
+    if (!pending() || settling || steps.busy()) return;
     var stopped = conflict;
     if (stopped != null && stopped.canResolve()) {
       dialogs.resolve(
@@ -100,22 +104,22 @@ final class PendingRestore {
   }
 
   private void retry() {
-    if (!pending()) return;
+    if (!pending() || settling) return;
     if (steps.busy() || editor.isBusy() || editor.dirty()) {
       if (waiting != null) retry.restart();
       return;
     }
     var proposal = waiting;
     run(() -> {
-      if (proposal == null) return Optional.of(checkpoints.open(root));
+      if (proposal == null) return Optional.of(checkpoints.resumed(checkpoints.open(root)));
       if (!proposal.retryPendingRestore()) return Optional.empty();
-      return Optional.of(checkpoints.opened(proposal));
+      return Optional.of(checkpoints.resumed(checkpoints.opened(proposal)));
     });
   }
 
   private Opened resolve(RestoreConflict stopped, boolean keep) throws IOException {
     stopped.resolveAll(keep);
-    return checkpoints.open(root);
+    return checkpoints.resumed(checkpoints.open(root));
   }
 
   private void run(ProposalWork.Operation<Optional<Opened>> operation) {
@@ -148,6 +152,7 @@ final class PendingRestore {
     waiting = null;
     conflict = null;
     reason = null;
+    settling = false;
     status.clearProblem(KEY);
   }
 }

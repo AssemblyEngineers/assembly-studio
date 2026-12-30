@@ -36,6 +36,7 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
+import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.checkpoint.SavedKits;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.contracts.NewerWorld;
@@ -265,6 +266,7 @@ public final class ProposalController
   private final CheckpointRestore restores;
   private final CheckpointDialogs dialogs;
   private @Nullable PendingRestore pendingRestore;
+  private @Nullable Runnable whenOpened;
 
   public ProposalController(
       DemoSite site,
@@ -447,7 +449,17 @@ public final class ProposalController
         dialogs,
         reviewSite::published,
         jobs::scheduleWaiting,
+        this::restoreStopped,
         this::restoreBlocked);
+  }
+
+  /// A restore interrupted in this window needs the same confirmation as a stopped open. Keep the
+  /// write barrier in place while the editor publishes the steps that already finished.
+  private void restoreStopped(RestoreConflict conflict) {
+    var pending = Objects.requireNonNull(pendingRestore);
+    pending.pause(CheckpointReview.stopped(conflict));
+    if (review() != null) closeReview();
+    open.changed();
   }
 
   /// The editor's comparison commands and the pane's file list both act on the comparison.
@@ -567,6 +579,7 @@ public final class ProposalController
       return;
     }
     var root = preferences.checkpointsDirectory();
+    this.whenOpened = whenOpened;
     pendingRestore =
         new PendingRestore(steps, checkpoints, dialogs, status, editor, this::opened, root);
     steps.siteStep(
@@ -582,7 +595,6 @@ public final class ProposalController
                     "Checkpoints are unavailable: " + problem.getMessage(),
                     DemoSite.Listing.none(),
                     null));
-          whenOpened.run();
         });
   }
 
@@ -607,11 +619,21 @@ public final class ProposalController
     if (result != null) {
       restores.reportStartup(result, opened.files());
       if (resumed && result.recovered().isEmpty() && result.interruptedRestore().isEmpty())
-        restores.refreshAfterRestore();
+        restores.refreshAfterRestore(opened.files());
     }
     if (isOpen() && pane.isShowing()) refreshSoon();
     else showIdleReview();
+    // The site's write reservation and any restored tab reloads finish after this publication.
+    editor.writes().whenIdle(this::finishedOpening);
+  }
+
+  private void finishedOpening() {
+    if (open.closed()) return;
+    Objects.requireNonNull(pendingRestore).close();
     open.changed();
+    var ready = whenOpened;
+    whenOpened = null;
+    if (ready != null && !open.closed()) ready.run();
   }
 
   /// Whether a proposal is open.
@@ -2633,6 +2655,7 @@ public final class ProposalController
   public void close() {
     if (open.closed()) return;
     open.close();
+    whenOpened = null;
     if (pendingRestore != null) pendingRestore.close();
     displayed.retireChoices();
     reviewReturn.close();

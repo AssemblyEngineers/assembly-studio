@@ -36,6 +36,8 @@ final class DesignFileWorkflow {
     /// Whether the agent is writing the site, so a new file would count as its change.
     boolean agentWriting();
 
+    @Nullable String restoreReason();
+
     /// Studio wrote the site's files, which every reader of them hears at once.
     void written(SiteDiskChange change);
 
@@ -112,6 +114,8 @@ final class DesignFileWorkflow {
   @Nullable String creationUnavailableReason(String what) {
     if (closed) return "This site is closed.";
     if (site.isDemo()) return "Creating a " + what + " requires a local site.";
+    var restore = coordination.restoreReason();
+    if (restore != null) return restore;
     var busy = editor.busyReason();
     return busy != null ? busy : creationContextUnavailableReason(what);
   }
