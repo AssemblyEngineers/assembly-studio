@@ -272,7 +272,7 @@ public final class AgentToolText {
   /// @param network whether the request asks for a sandboxed command to reach a host
   /// @param policy the rules in force, or null before there are any
   public static Optional<EngineEffect> engineEffect(
-      AgentFields fields, boolean network, AgentPolicy policy) {
+      AgentFields fields, boolean network, @Nullable AgentPolicy policy) {
     if (policy == null || network) return Optional.empty();
     var command = AgentCall.of(false, fields, policy).command();
     if (command == null || !command.simple() || command.tokens().isEmpty()) return Optional.empty();

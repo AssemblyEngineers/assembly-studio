@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -22,6 +23,7 @@ import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.workspace.review.AgentReview;
 import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.jspecify.annotations.Nullable;
 
 /// Admits one outgoing turn before calling the save, checkpoint or prompt operations. The EDT owns
 /// admission and all phase changes. A conversation can end while its turn still owns a site
@@ -105,13 +107,17 @@ final class AgentTurnLifecycle implements AutoCloseable {
 
   record CancelFailed(Throwable problem) implements Event {}
 
-  record PromptEnded(Throwable problem, boolean stopped) implements Event {}
+  record PromptEnded(@Nullable Throwable problem, boolean stopped) implements Event {}
 
   record ReceiptsChecked(
-      List<String> ids, Throwable problem, boolean retryResolved, boolean latestConversation)
+      List<String> ids,
+      @Nullable Throwable problem,
+      boolean retryResolved,
+      boolean latestConversation)
       implements Event {}
 
-  record Completed(String message, Throwable problem, boolean latestConversation)
+  record Completed(
+      @Nullable String message, @Nullable Throwable problem, boolean latestConversation)
       implements Event {}
 
   enum ReceiptRetry {
@@ -133,13 +139,13 @@ final class AgentTurnLifecycle implements AutoCloseable {
 
   private static final class Turn {
     private final Outgoing outgoing;
-    private final AgentReviewQueue.Message review;
-    private String subject;
+    private final AgentReviewQueue.@Nullable Message review;
+    private @Nullable String subject;
     private Phase phase = Phase.SAVING;
-    private ProposalController.AgentTurn checkpoint;
-    private ReceiptObservation receipts;
+    private ProposalController.@Nullable AgentTurn checkpoint;
+    private @Nullable ReceiptObservation receipts;
 
-    private Turn(Outgoing outgoing, AgentReviewQueue.Message review) {
+    private Turn(Outgoing outgoing, AgentReviewQueue.@Nullable Message review) {
       this.outgoing = outgoing;
       this.review = review;
     }
@@ -165,24 +171,24 @@ final class AgentTurnLifecycle implements AutoCloseable {
   private final Path site;
   private final AgentPanel.SaveTabs saveTabs;
   private final Supplier<String> context;
-  private final AgentReview proposals;
+  private final @Nullable AgentReview proposals;
   private final BooleanSupplier openReview;
   private final Consumer<Event> event;
   private final ExecutorService receiptWorker =
       Executors.newSingleThreadExecutor(Thread.ofVirtual().name("agent-receipts").factory());
   private final Timer receiptTimer = new Timer(500, ignored -> pollReceipts());
   private Supplier<List<Path>> knownServers = List::of;
-  private Conversation conversation;
+  private @Nullable Conversation conversation;
   private long latestConnection;
-  private Turn active;
-  private ReceiptObservation receiptRetry;
+  private @Nullable Turn active;
+  private @Nullable ReceiptObservation receiptRetry;
   private boolean closed;
 
   AgentTurnLifecycle(
       Path site,
       AgentPanel.SaveTabs saveTabs,
       Supplier<String> context,
-      AgentReview proposals,
+      @Nullable AgentReview proposals,
       BooleanSupplier openReview,
       Consumer<Event> event) {
     this.site = site;
@@ -212,15 +218,15 @@ final class AgentTurnLifecycle implements AutoCloseable {
     return knownServers;
   }
 
-  Conversation conversation() {
+  @Nullable Conversation conversation() {
     return conversation;
   }
 
-  boolean isCurrent(Conversation origin) {
+  boolean isCurrent(@Nullable Conversation origin) {
     return origin != null && origin == conversation;
   }
 
-  Session session() {
+  @Nullable Session session() {
     return conversation == null ? null : conversation.session;
   }
 
@@ -248,9 +254,10 @@ final class AgentTurnLifecycle implements AutoCloseable {
     return isCurrent(active, Phase.CANCELLING);
   }
 
-  Session permissionSession() {
-    if (!isCurrent(active, Phase.PROMPT)) return null;
-    var origin = active.conversation();
+  @Nullable Session permissionSession() {
+    var turn = active;
+    if (turn == null || !isCurrent(turn, Phase.PROMPT)) return null;
+    var origin = turn.conversation();
     return origin.client.isOpen() ? origin.session : null;
   }
 
@@ -258,8 +265,8 @@ final class AgentTurnLifecycle implements AutoCloseable {
     admit(text, attachments, null);
   }
 
-  boolean enqueueReview(Conversation origin, long checkpoint, List<Annotation> comments) {
-    if (!isCurrent(origin)) return false;
+  boolean enqueueReview(@Nullable Conversation origin, long checkpoint, List<Annotation> comments) {
+    if (origin == null || !isCurrent(origin)) return false;
     origin.reviews.enqueue(
         AgentReviewMessage.text(checkpoint, comments), AgentReviewMessage.shown(comments));
     sendNextReview();
@@ -270,13 +277,14 @@ final class AgentTurnLifecycle implements AutoCloseable {
     return conversation != null && conversation.reviews.failed();
   }
 
+  /// The two answers to a failed send are only offered while its conversation is open.
   void retryReviewSend() {
-    conversation.reviews.retry();
+    Objects.requireNonNull(conversation).reviews.retry();
     sendNextReview();
   }
 
   void dismissReviewSend() {
-    conversation.reviews.dismiss();
+    Objects.requireNonNull(conversation).reviews.dismiss();
     sendNextReview();
   }
 
@@ -286,7 +294,8 @@ final class AgentTurnLifecycle implements AutoCloseable {
     if (next != null) admit(next.text(), List.of(), next);
   }
 
-  private void admit(String text, List<Attachment> attachments, AgentReviewQueue.Message review) {
+  private void admit(
+      String text, List<Attachment> attachments, AgentReviewQueue.@Nullable Message review) {
     if (conversation == null || busy() || serversChanged()) return;
     var turn = new Turn(new Outgoing(conversation, text, attachments), review);
     active = turn;
@@ -335,12 +344,12 @@ final class AgentTurnLifecycle implements AutoCloseable {
     publish(new SaveRefused(turn.review != null, reason));
   }
 
-  private void serversChecked(Turn turn, Boolean unchanged, Throwable problem) {
+  private void serversChecked(Turn turn, @Nullable Boolean unchanged, @Nullable Throwable problem) {
     if (!isCurrent(turn, Phase.CHECKING_SERVERS)) return;
     if (problem != null) {
       // Only a successful comparison establishes that this agent excludes every known file.
       reject(turn, SendStep.SERVER_FILES, problem);
-    } else if (unchanged) {
+    } else if (Boolean.TRUE.equals(unchanged)) {
       prepareCheckpoint(turn);
     } else {
       turn.conversation().serversChanged = true;
@@ -357,7 +366,7 @@ final class AgentTurnLifecycle implements AutoCloseable {
     try {
       var prepared =
           proposals == null
-              ? CompletableFuture.<ProposalController.AgentTurn>completedFuture(null)
+              ? CompletableFuture.<ProposalController.@Nullable AgentTurn>completedFuture(null)
               : proposals.prepareAgentTurn();
       prepared.whenComplete(
           (checkpoint, problem) -> later(() -> checkpointReady(turn, checkpoint, problem)));
@@ -367,7 +376,7 @@ final class AgentTurnLifecycle implements AutoCloseable {
   }
 
   private void checkpointReady(
-      Turn turn, ProposalController.AgentTurn checkpoint, Throwable problem) {
+      Turn turn, ProposalController.@Nullable AgentTurn checkpoint, @Nullable Throwable problem) {
     // Disconnect can revoke admission while checkpoint I/O is pending. Keep the reservation
     // with the original turn until its checkpoint can be inspected and released.
     turn.checkpoint = checkpoint;
@@ -391,14 +400,16 @@ final class AgentTurnLifecycle implements AutoCloseable {
     }
   }
 
-  private void inventoryReady(Turn turn, AgentReceipts receipts, Throwable problem) {
+  private void inventoryReady(
+      Turn turn, @Nullable AgentReceipts receipts, @Nullable Throwable problem) {
     if (active != turn || turn.phase != Phase.INVENTORY) return;
     if (!isCurrent(turn.conversation())) {
       finish(turn, null);
     } else if (problem != null) {
       finish(turn, failedToSend(turn, SendStep.INVENTORY, problem));
     } else {
-      turn.receipts = new ReceiptObservation(turn.conversation().connection, receipts);
+      var inventory = Objects.requireNonNull(receipts);
+      turn.receipts = new ReceiptObservation(turn.conversation().connection, inventory);
       prompt(turn);
     }
   }
@@ -406,7 +417,8 @@ final class AgentTurnLifecycle implements AutoCloseable {
   private void prompt(Turn turn) {
     var origin = turn.conversation();
     CompletableFuture<PromptResult> result;
-    var blocks = turn.outgoing.blocks(turn.subject);
+    // Admission reads the subject before it asks for the save that leads here.
+    var blocks = turn.outgoing.blocks(Objects.requireNonNull(turn.subject));
     if (turn.checkpoint != null && !turn.checkpoint.leftAlone().isEmpty())
       blocks.addFirst(cannotRestore(turn.checkpoint.leftAlone()));
     // A prompt that never reached the client leaves the instructions owed to the next one.
@@ -434,10 +446,11 @@ final class AgentTurnLifecycle implements AutoCloseable {
         + LeftAlone.list(files, 50, "\n");
   }
 
-  private void promptEnded(Turn turn, PromptResult result, Throwable problem) {
+  private void promptEnded(Turn turn, @Nullable PromptResult result, @Nullable Throwable problem) {
     boolean cancelling = isCurrent(turn, Phase.CANCELLING);
     if (!cancelling && !isCurrent(turn, Phase.PROMPT)) return;
-    boolean stopped = cancelling && problem == null && "cancelled".equals(result.stopReason());
+    boolean stopped =
+        cancelling && problem == null && result != null && "cancelled".equals(result.stopReason());
     var outcome = new PromptEnded(problem, stopped);
     if (problem != null && !turn.conversation().client.isOpen()) {
       // Losing the connection expires permissions. Keep the checkpoint reserved through
@@ -451,7 +464,7 @@ final class AgentTurnLifecycle implements AutoCloseable {
 
   void cancel() {
     var turn = active;
-    if (!isCurrent(turn, Phase.PROMPT)) return;
+    if (turn == null || !isCurrent(turn, Phase.PROMPT)) return;
     var origin = turn.conversation();
     try {
       origin.client.cancel(origin.session);
@@ -500,12 +513,16 @@ final class AgentTurnLifecycle implements AutoCloseable {
   }
 
   void retryReceipts() {
-    if (receiptRetry() == ReceiptRetry.READY) observeReceipts(receiptRetry);
+    if (receiptRetry() == ReceiptRetry.READY) observeReceipts(Objects.requireNonNull(receiptRetry));
   }
 
   private void pollReceipts() {
-    if (!running() || active.receipts.scanning || active.receipts.failed) return;
-    observeReceipts(active.receipts);
+    var turn = active;
+    if (turn == null || !running()) return;
+    // A prompt is only sent once the inventory of receipts is taken.
+    var receipts = Objects.requireNonNull(turn.receipts);
+    if (receipts.scanning || receipts.failed) return;
+    observeReceipts(receipts);
   }
 
   private void observeReceipts(ReceiptObservation receipts) {
@@ -531,7 +548,8 @@ final class AgentTurnLifecycle implements AutoCloseable {
         receiptWorker);
   }
 
-  private void receiptsChecked(ReceiptObservation receipts, List<String> ids, Throwable problem) {
+  private void receiptsChecked(
+      ReceiptObservation receipts, @Nullable List<String> ids, @Nullable Throwable problem) {
     if (closed) return;
     receipts.failed = problem != null;
     boolean resolved = problem == null && receiptRetry == receipts;
@@ -539,28 +557,29 @@ final class AgentTurnLifecycle implements AutoCloseable {
     else if (resolved) receiptRetry = null;
     publish(
         new ReceiptsChecked(
-            problem == null ? ids : List.of(),
+            problem == null ? Objects.requireNonNull(ids) : List.of(),
             problem,
             resolved,
             receipts.connection == latestConnection));
   }
 
-  private void finish(Turn turn, Event outcome) {
+  private void finish(Turn turn, @Nullable Event outcome) {
     if (active != turn || turn.phase == Phase.FINISHING) return;
     boolean wasWaitingForExit = turn.phase == Phase.WAITING_FOR_EXIT;
     turn.phase = Phase.FINISHING;
     if (!wasWaitingForExit) announceFinishing(outcome);
-    if (closed || turn.receipts == null) finishCheckpoint(turn);
+    var receipts = turn.receipts;
+    if (closed || receipts == null) finishCheckpoint(turn);
     else
-      scan(turn.receipts)
+      scan(receipts)
           .whenComplete((ids, problem) ->
               later(() -> {
-                receiptsChecked(turn.receipts, ids, problem);
+                receiptsChecked(receipts, ids, problem);
                 finishCheckpoint(turn);
               }));
   }
 
-  private void announceFinishing(Event outcome) {
+  private void announceFinishing(@Nullable Event outcome) {
     // Retire the prompt in the pane even if the final scan is still waiting for exit.
     receiptTimer.stop();
     if (outcome != null) publish(outcome);
@@ -568,21 +587,22 @@ final class AgentTurnLifecycle implements AutoCloseable {
   }
 
   private void finishCheckpoint(Turn turn) {
-    if (turn.checkpoint == null) {
+    var checkpoint = turn.checkpoint;
+    if (checkpoint == null) {
       complete(turn, "", null);
       return;
     }
     try {
-      proposals
-          .finishAgentTurn(
-              turn.checkpoint, () -> !closed && isLatest(turn) && openReview.getAsBoolean())
+      // Only a review can have reserved a checkpoint.
+      Objects.requireNonNull(proposals)
+          .finishAgentTurn(checkpoint, () -> !closed && isLatest(turn) && openReview.getAsBoolean())
           .whenComplete((message, problem) -> later(() -> complete(turn, message, problem)));
     } catch (RuntimeException problem) {
       complete(turn, null, problem);
     }
   }
 
-  private void complete(Turn turn, String message, Throwable problem) {
+  private void complete(Turn turn, @Nullable String message, @Nullable Throwable problem) {
     publish(new Completed(message, problem, isLatest(turn)));
     active = null;
     sendNextReview();
@@ -593,7 +613,7 @@ final class AgentTurnLifecycle implements AutoCloseable {
     return turn.conversation().connection == latestConnection;
   }
 
-  private boolean isCurrent(Turn turn, Phase phase) {
+  private boolean isCurrent(@Nullable Turn turn, Phase phase) {
     return turn != null && active == turn && turn.phase == phase && isCurrent(turn.conversation());
   }
 

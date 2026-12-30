@@ -72,7 +72,7 @@ public final class AgentDiscovery {
   }
 
   /// May run node --version and must be called off the event thread.
-  public Result find(StudioPreferences preferences, Path cwd) {
+  public Result find(@Nullable StudioPreferences preferences, Path cwd) {
     return find(preferences == null ? "" : preferences.agentCommand().orElse(""), cwd);
   }
 

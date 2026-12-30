@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
@@ -20,6 +21,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.WrapRow;
+import org.jspecify.annotations.Nullable;
 
 /// One chip for each option the agent advertises, in the agent's order, each saying what is chosen
 /// and opening its menu. The line that says why a change was refused is the dock's to place, since
@@ -85,7 +87,7 @@ final class AgentOptionChips extends StudioPanel {
       else folded.add(option);
     }
     if (!kept.stream().map(ConfigOption::id).toList().equals(shown)) rebuild(kept);
-    for (var option : kept) describe(chips.get(option.id()), option);
+    for (var option : kept) describe(Objects.requireNonNull(chips.get(option.id())), option);
     fold.setVisible(!folded.isEmpty());
     strip.setVisible(!kept.isEmpty() || !folded.isEmpty());
     setVisible(!all.isEmpty());
@@ -174,7 +176,7 @@ final class AgentOptionChips extends StudioPanel {
   }
 
   /// The chip of an option, or null when it has none.
-  JButton chip(String id) {
+  @Nullable JButton chip(String id) {
     return chips.get(id);
   }
 

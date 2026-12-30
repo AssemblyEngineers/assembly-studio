@@ -11,6 +11,7 @@ import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionOption;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
 import org.assemblyengine.studio.agent.AgentProtocol.Session;
+import org.jspecify.annotations.Nullable;
 
 /// Permission decisions for one workspace, serialized by its host. An approval belongs to the first
 /// request, and Studio's own answers to the ones it settles without asking the builder.
@@ -89,7 +90,9 @@ final class AgentPermissions {
 
   /// The host supplies a session only while its current agent can ask for permission.
   Admission offer(
-      Session accepting, PermissionRequest request, CompletableFuture<PermissionDecision> answer) {
+      @Nullable Session accepting,
+      PermissionRequest request,
+      CompletableFuture<PermissionDecision> answer) {
     if (accepting == null || !accepting.id().equals(request.sessionId())) {
       answer.complete(PermissionDecision.cancel());
       return Admission.IGNORED;
@@ -107,11 +110,11 @@ final class AgentPermissions {
     return waiting.size();
   }
 
-  Pending first() {
+  @Nullable Pending first() {
     return waiting.peekFirst();
   }
 
-  boolean isFirst(Pending pending) {
+  boolean isFirst(@Nullable Pending pending) {
     return pending != null && pending == first();
   }
 
@@ -142,7 +145,7 @@ final class AgentPermissions {
   /// it offered no way to allow once and the gate would have allowed. A request Studio denies is
   /// turned down with the agent's own reject once choice, or cancelled when it offered none.
   boolean answerForStudio(
-      Session accepting,
+      @Nullable Session accepting,
       PermissionRequest request,
       CompletableFuture<PermissionDecision> answer,
       AgentGate.Ruling ruling) {

@@ -34,6 +34,7 @@ import org.assemblyengine.studio.workspace.agent.AgentOptionRows.Choice;
 import org.assemblyengine.studio.workspace.agent.AgentOptionRows.Group;
 import org.assemblyengine.studio.workspace.agent.AgentOptionRows.Heading;
 import org.assemblyengine.studio.workspace.agent.AgentOptionRows.Row;
+import org.jspecify.annotations.Nullable;
 
 /// The menu for one option the agent advertises: a filter when the list is long, the choices made
 /// lately, then every choice, in groups when the agent grouped them or their values name a
@@ -56,7 +57,7 @@ final class AgentOptionMenu {
   private final boolean filtered;
   private final StudioPanel content;
   private final Popover popover;
-  private JComponent anchor;
+  private @Nullable JComponent anchor;
 
   /// @param recent the values the builder chose lately, newest first
   /// @param agent the agent as Studio names it, for the line at the foot
@@ -320,7 +321,7 @@ final class AgentOptionMenu {
   }
 
   /// The filter field, or null when the list is short enough to need none.
-  JTextField filter() {
+  @Nullable JTextField filter() {
     return filtered ? filter : null;
   }
 

@@ -7,6 +7,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.PlainDocument;
 import org.assemblyengine.studio.ui.Html;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps streamed text independent of Swing's document and view lifecycle. Owned by the EDT.
 final class AgentText implements AutoCloseable {
@@ -24,7 +25,7 @@ final class AgentText implements AutoCloseable {
   private long ticket;
   private int limit = Integer.MAX_VALUE;
   private long cut;
-  private String cutNote;
+  private @Nullable String cutNote;
 
   AgentText(JTextArea area, Consumer<RuntimeException> failed, Runnable changed) {
     requireEdt();
@@ -98,7 +99,8 @@ final class AgentText implements AutoCloseable {
     requireEdt();
     closed = true;
     invalidateQueued();
-    text = null;
+    // Nothing reads it once closed; an empty one lets the long one go.
+    text = new StringBuilder();
     dirty = false;
     replace = false;
     renderedLength = 0;

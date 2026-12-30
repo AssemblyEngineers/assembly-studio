@@ -14,6 +14,7 @@ import java.util.TreeMap;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.jspecify.annotations.Nullable;
 
 /// Builds the session policy and filtered process environment for one site.
 ///
@@ -109,7 +110,7 @@ public final class AgentPolicy {
   /// @param secrets files and folders that hold server keys, such as [#secrets(StudioPreferences)]
   /// @param inherited Studio's own environment, which only [#environment()] reads from
   public AgentPolicy(
-      Path site, Path engine, Collection<Path> secrets, Map<String, String> inherited) {
+      Path site, @Nullable Path engine, Collection<Path> secrets, Map<String, String> inherited) {
     this.site = site.toAbsolutePath().normalize();
     this.engine = Optional.ofNullable(engine).map(path -> path.toAbsolutePath().normalize());
     var known = new LinkedHashSet<Path>();
@@ -190,17 +191,17 @@ public final class AgentPolicy {
   }
 
   /// A policy that knows of no servers file.
-  public AgentPolicy(Path site, Path engine, Map<String, String> inherited) {
+  public AgentPolicy(Path site, @Nullable Path engine, Map<String, String> inherited) {
     this(site, engine, List.of(), inherited);
   }
 
   /// The policy for `site` with Studio's own environment.
-  public static AgentPolicy of(Path site, Path engine, Collection<Path> secrets) {
+  public static AgentPolicy of(Path site, @Nullable Path engine, Collection<Path> secrets) {
     return new AgentPolicy(site, engine, secrets, System.getenv());
   }
 
   /// The policy for `site` with Studio's own environment, knowing of no servers file.
-  public static AgentPolicy of(Path site, Path engine) {
+  public static AgentPolicy of(Path site, @Nullable Path engine) {
     return of(site, engine, List.of());
   }
 

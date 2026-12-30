@@ -7,6 +7,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The last step of a turn that is running: what the turn is doing now, with the command when the
 /// agent named one.
@@ -25,7 +26,7 @@ final class AgentTurnState extends AgentStep {
   // The command the agent runs, which is the agent's own text and so is never read as markup.
   private final JLabel command = AgentThread.agentLine("");
   private final JComponent spinner = Progress.spinner("Agent working");
-  private Phase shown;
+  private @Nullable Phase shown;
 
   AgentTurnState() {
     setName("agentTurnStep");

@@ -12,6 +12,7 @@ import java.awt.event.MouseEvent;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ContextMenus;
+import org.jspecify.annotations.Nullable;
 
 /// The right-click menu of the transcript's rows, and the row its commands act on.
 ///
@@ -30,7 +31,7 @@ final class TranscriptMenu {
     void open(JComponent row, Rectangle shown, int x);
   }
 
-  private JComponent target;
+  private @Nullable JComponent target;
   private Opener opener = (row, shown, x) -> {};
 
   void onOpen(Opener opener) {
@@ -38,7 +39,7 @@ final class TranscriptMenu {
   }
 
   /// The row named last, which may since have folded out of the transcript.
-  JComponent target() {
+  @Nullable JComponent target() {
     return target;
   }
 

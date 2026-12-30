@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.agent.AgentProtocol.ConfigChoice;
 import org.assemblyengine.studio.agent.AgentProtocol.ConfigOption;
@@ -188,7 +189,8 @@ final class AgentOptionRows {
         values.computeIfAbsent(look(choice), key -> new HashSet<>()).add(choice.choice().value());
     var shown = new ArrayList<Row>(rows.size());
     for (var row : rows) {
-      if (row instanceof Choice choice && values.get(look(choice)).size() > 1) {
+      if (row instanceof Choice choice
+          && Objects.requireNonNull(values.get(look(choice))).size() > 1) {
         var value = choice.choice().value();
         var group = grouping.groupOf(choice.choice());
         var id =

@@ -33,6 +33,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// What the top of the pane says: which site, and how the agent is connected to it, with setup and
 /// diagnostics in a small menu.
@@ -319,8 +320,8 @@ final class AgentHeader extends StudioPanel {
   private final JButton newConversation =
       Buttons.quiet(Icons.get("new-conversation"), "New conversation", Buttons.Height.COMPACT);
   private final JPanel titles = new StudioPanel(new TitleLayout());
-  private Connection shown;
-  private String shownTooltip;
+  private @Nullable Connection shown;
+  private @Nullable String shownTooltip;
 
   /// @param failure told when the agent's words cannot be shown
   /// @param changed runs after the header's words change
@@ -331,7 +332,7 @@ final class AgentHeader extends StudioPanel {
       String siteName,
       Consumer<RuntimeException> failure,
       Runnable changed,
-      Function<String, String> availability,
+      Function<String, @Nullable String> availability,
       Consumer<String> run,
       Consumer<Boolean> transcript) {
     super(new BorderLayout());
@@ -458,7 +459,7 @@ final class AgentHeader extends StudioPanel {
 
   /// Says how the agent is connected. The words are set only when they change, since setting them
   /// again would announce them again.
-  void show(Connection connection, String command) {
+  void show(Connection connection, @Nullable String command) {
     if (!connection.equals(shown)) {
       shown = connection;
       lineText.setText(connection.line());
@@ -478,7 +479,7 @@ final class AgentHeader extends StudioPanel {
         tooltip == null ? connection.line() : connection.line() + " (" + tooltip + ")");
   }
 
-  Connection connection() {
+  @Nullable Connection connection() {
     return shown;
   }
 

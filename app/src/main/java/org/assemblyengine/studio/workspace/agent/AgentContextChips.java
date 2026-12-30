@@ -8,6 +8,7 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.json.Json;
@@ -82,7 +83,8 @@ final class AgentContextChips extends StudioPanel {
     try {
       var text = context.get();
       int start = text.indexOf('\n');
-      var tree = Json.object(Json.parse(start < 0 ? text : text.substring(start + 1)));
+      var parsed = Json.parse(start < 0 ? text : text.substring(start + 1));
+      var tree = Json.object(Objects.requireNonNull(parsed));
       if (tree.get("selection") instanceof String selected && !selected.isBlank())
         parts.add("Selected " + selected);
       if (tree.get("openFile") instanceof String open && !open.isBlank())

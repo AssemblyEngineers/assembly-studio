@@ -12,6 +12,7 @@ import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.util.Objects;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.SwingConstants;
@@ -21,6 +22,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.jspecify.annotations.Nullable;
 
 /// One row of the rail the thread is drawn on: an icon cell, the content, and an optional control
 /// at the right end.
@@ -35,10 +37,10 @@ import org.assemblyengine.studio.ui.StudioPanel;
 /// it joins is read from its siblings when it paints, so a step that folds away or comes back never
 /// leaves a stub behind.
 class AgentStep extends StudioPanel {
-  private JComponent marker;
-  private JComponent content;
-  private JComponent firstLine;
-  private JComponent trailing;
+  private @Nullable JComponent marker;
+  private @Nullable JComponent content;
+  private @Nullable JComponent firstLine;
+  private @Nullable JComponent trailing;
 
   AgentStep() {
     super(null);
@@ -49,7 +51,7 @@ class AgentStep extends StudioPanel {
 
   /// Puts `cell` in the icon cell, or leaves the cell blank when null. A blank cell still carries
   /// the line of the rail.
-  final void marker(JComponent cell) {
+  final void marker(@Nullable JComponent cell) {
     if (marker != null) remove(marker);
     marker = cell;
     if (cell != null) add(cell);
@@ -86,14 +88,14 @@ class AgentStep extends StudioPanel {
   }
 
   /// Puts a control at the right end of the row, centered on the first line.
-  final void trailing(JComponent control) {
+  final void trailing(@Nullable JComponent control) {
     if (trailing != null) remove(trailing);
     trailing = control;
     if (control != null) add(control);
     revalidate();
   }
 
-  final JComponent marker() {
+  final @Nullable JComponent marker() {
     return marker;
   }
 
@@ -103,11 +105,11 @@ class AgentStep extends StudioPanel {
     return marker instanceof Dot;
   }
 
-  final JComponent content() {
+  final @Nullable JComponent content() {
     return content;
   }
 
-  final JComponent trailing() {
+  final @Nullable JComponent trailing() {
     return trailing;
   }
 
@@ -134,7 +136,8 @@ class AgentStep extends StudioPanel {
   /// already in it.
   final Rectangle firstLineBox() {
     if (content == null) return new Rectangle();
-    var line = lineOf(firstLine);
+    // content() sets the first line along with the content.
+    var line = lineOf(Objects.requireNonNull(firstLine));
     int top = firstLine == content ? 0 : SwingUtilities.convertPoint(firstLine, 0, 0, content).y;
     var shown = content.getBounds();
     return new Rectangle(content.getX(), shown.y + top + line.y, content.getWidth(), line.height);
@@ -252,13 +255,14 @@ class AgentStep extends StudioPanel {
       return UIScale.scale(StudioTheme.px("space-4"));
     }
 
-    private boolean shows(JComponent cell) {
+    private boolean shows(@Nullable JComponent cell) {
       return cell != null && cell.isVisible();
     }
 
     private int controlWidth() {
       return shows(trailing)
-          ? trailing.getPreferredSize().width + UIScale.scale(StudioTheme.px("space-4"))
+          ? Objects.requireNonNull(trailing).getPreferredSize().width
+              + UIScale.scale(StudioTheme.px("space-4"))
           : 0;
     }
 
@@ -277,22 +281,24 @@ class AgentStep extends StudioPanel {
     private record Plan(int row, int shift, int height) {}
 
     private Plan plan(int contentWidth) {
-      int marked = shows(marker) ? marker.getPreferredSize().height : 0;
-      int controlled = shows(trailing) ? trailing.getPreferredSize().height : 0;
+      int marked = shows(marker) ? Objects.requireNonNull(marker).getPreferredSize().height : 0;
+      int controlled =
+          shows(trailing) ? Objects.requireNonNull(trailing).getPreferredSize().height : 0;
       if (!shows(content)) {
         int row = Math.max(marked, controlled);
         return new Plan(row, 0, row);
       }
+      var body = Objects.requireNonNull(content);
       // A text is told its width first: wrapped text knows its lines only at its width.
       if (contentWidth > 0 && content instanceof Prose prose) prose.setWidthHint(contentWidth);
-      if (contentWidth > 0) content.setSize(contentWidth, content.getHeight());
-      var box = lineOf(firstLine);
+      if (contentWidth > 0) body.setSize(contentWidth, body.getHeight());
+      var box = lineOf(Objects.requireNonNull(firstLine));
       int top = firstLine == content ? 0 : SwingUtilities.convertPoint(firstLine, 0, 0, content).y;
       int lineTop = top + box.y;
       int row = Math.max(Math.max(marked, controlled), lineTop * 2 + box.height);
       // The content starts where the middle of its first line is the middle of the row.
       int shift = row / 2 - (lineTop + box.height / 2);
-      return new Plan(row, shift, Math.max(row, shift + content.getPreferredSize().height));
+      return new Plan(row, shift, Math.max(row, shift + body.getPreferredSize().height));
     }
 
     private int contentWidth(int inner) {
@@ -304,7 +310,7 @@ class AgentStep extends StudioPanel {
       var insets = parent.getInsets();
       int inner = width(parent) - insets.left - insets.right;
       var plan = plan(contentWidth(inner));
-      int wanted = shows(content) ? content.getPreferredSize().width : 0;
+      int wanted = shows(content) ? Objects.requireNonNull(content).getPreferredSize().width : 0;
       return new Dimension(
           insets.left + insets.right + gutter() + gap() + controlWidth() + wanted,
           insets.top + insets.bottom + 2 * pad() + plan.height());
@@ -325,19 +331,22 @@ class AgentStep extends StudioPanel {
       int top = insets.top + pad();
       var plan = plan(contentWidth);
       if (shows(content)) {
-        content.setBounds(
+        var body = Objects.requireNonNull(content);
+        body.setBounds(
             left + gutter() + gap(),
             top + Math.max(0, plan.shift()),
             contentWidth,
-            content.getPreferredSize().height);
+            body.getPreferredSize().height);
       }
       if (shows(marker)) {
-        var size = marker.getPreferredSize();
-        marker.setBounds(left, top + (plan.row() - size.height) / 2, gutter(), size.height);
+        var cell = Objects.requireNonNull(marker);
+        var size = cell.getPreferredSize();
+        cell.setBounds(left, top + (plan.row() - size.height) / 2, gutter(), size.height);
       }
       if (shows(trailing)) {
-        var size = trailing.getPreferredSize();
-        trailing.setBounds(
+        var control = Objects.requireNonNull(trailing);
+        var size = control.getPreferredSize();
+        control.setBounds(
             left + inner - size.width,
             top + (plan.row() - size.height) / 2,
             size.width,

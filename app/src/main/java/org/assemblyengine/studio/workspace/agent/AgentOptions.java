@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -16,6 +17,7 @@ import org.assemblyengine.studio.agent.AgentProtocol.Refusal;
 import org.assemblyengine.studio.agent.AgentProtocol.Session;
 import org.assemblyengine.studio.agent.AgentSaid;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.jspecify.annotations.Nullable;
 
 /// The options the agent advertises for the open session, as the pane shows them: its model, its
 /// thinking level and its mode.
@@ -25,7 +27,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 /// ignored. Owned by the event thread.
 final class AgentOptions {
   private static final String MODE = "mode";
-  private final Supplier<StudioPreferences> preferences;
+  private final Supplier<@Nullable StudioPreferences> preferences;
   private final Runnable changed;
   private final Consumer<String> problem;
   private final Consumer<String> overridden;
@@ -36,8 +38,8 @@ final class AgentOptions {
   private final Map<String, String> taken = new HashMap<>();
   // Options whose newest choice the agent has not answered yet.
   private final Set<String> waiting = new HashSet<>();
-  private AgentClient client;
-  private Session session;
+  private @Nullable AgentClient client;
+  private @Nullable Session session;
   private String agent = "";
   private String memory = "";
   private List<ConfigOption> options = List.of();
@@ -54,14 +56,16 @@ final class AgentOptions {
   /// @param problem takes the one line to show when a change was refused, or an empty line to clear
   ///   it
   AgentOptions(
-      Supplier<StudioPreferences> preferences, Runnable changed, Consumer<String> problem) {
+      Supplier<@Nullable StudioPreferences> preferences,
+      Runnable changed,
+      Consumer<String> problem) {
     this(preferences, changed, problem, says -> {});
   }
 
   /// @param overridden takes the line to keep in the conversation when the agent answers a choice
   ///   with another value, or later replaces a value Studio chose with one of its own
   AgentOptions(
-      Supplier<StudioPreferences> preferences,
+      Supplier<@Nullable StudioPreferences> preferences,
       Runnable changed,
       Consumer<String> problem,
       Consumer<String> overridden) {
@@ -214,7 +218,7 @@ final class AgentOptions {
   }
 
   /// Why the first option of a category cannot be chosen now, or null.
-  String unavailableReason(String category) {
+  @Nullable String unavailableReason(String category) {
     if (session == null) return "Connect an agent first.";
     if (first(category).isPresent()) return null;
     return "This agent offers no " + noun(category) + " choice.";
@@ -243,7 +247,7 @@ final class AgentOptions {
   ///
   /// @param updates how many updates from the agent had been taken by then
   private record Change(
-      Session target,
+      @Nullable Session target,
       ConfigOption option,
       String value,
       long number,
@@ -257,8 +261,8 @@ final class AgentOptions {
     show(option.id(), value);
     problem.accept("");
     try {
-      client
-          .setConfigOption(change.target(), option.id(), value)
+      Objects.requireNonNull(client)
+          .setConfigOption(Objects.requireNonNull(change.target()), option.id(), value)
           .whenComplete(
               (all, failure) -> SwingUtilities.invokeLater(() -> settle(change, all, failure)));
     } catch (RuntimeException superseded) {
@@ -266,11 +270,12 @@ final class AgentOptions {
     }
   }
 
-  private void settle(Change change, List<ConfigOption> all, Throwable failure) {
+  private void settle(
+      Change change, @Nullable List<ConfigOption> all, @Nullable Throwable failure) {
     // The session may have ended, or been replaced, while the agent thought about it.
     if (session != change.target()) return;
     var option = change.option();
-    boolean newest = latest.get(option.id()) == change.number();
+    boolean newest = Objects.requireNonNull(latest.get(option.id())) == change.number();
     if (newest) waiting.remove(option.id());
     if (failure == null) {
       // A value the agent answered with another one was refused, so it is not one to restore.
@@ -283,7 +288,8 @@ final class AgentOptions {
       if (change.number() > applied) {
         applied = change.number();
         if (change.updates() == updates) {
-          options = List.copyOf(all);
+          // A reply without a failure lists the options; one that does not is a failure.
+          options = List.copyOf(Objects.requireNonNull(all));
           changed.run();
         } else if (newest && all != null) {
           find(all, option.id()).ifPresent(reply -> show(option.id(), reply.currentValue()));
@@ -310,7 +316,7 @@ final class AgentOptions {
   /// which `replace` would have said had the reply been in by then.
   ///
   /// @return whether the agent took the value it was asked for
-  private boolean took(Change change, List<ConfigOption> all) {
+  private boolean took(Change change, @Nullable List<ConfigOption> all) {
     var id = change.option().id();
     var answered = all == null ? Optional.<ConfigOption>empty() : find(all, id);
     if (answered.isPresent() && !answered.get().currentValue().equals(change.value())) {

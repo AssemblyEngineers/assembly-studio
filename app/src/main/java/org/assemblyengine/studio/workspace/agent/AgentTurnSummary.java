@@ -10,6 +10,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.jspecify.annotations.Nullable;
 
 /// What a turn left behind: the one way into the existing review, and what review still has to
 /// decide.
@@ -69,7 +70,7 @@ final class AgentTurnSummary extends StudioPanel {
   ///
   /// @param notice what review says is outstanding, or an empty text when nothing is
   /// @param blocked why review cannot be opened now, or null when it can
-  void review(String notice, String blocked) {
+  void review(String notice, @Nullable String blocked) {
     if (!notice.equals(decisions.getText())) decisions.setText(notice);
     decisions.setVisible(!notice.isEmpty());
     Buttons.block(route, blocked);

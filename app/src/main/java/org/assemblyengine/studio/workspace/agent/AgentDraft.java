@@ -42,6 +42,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
+import org.jspecify.annotations.Nullable;
 
 /// The message being written and everything that will travel with it.
 ///
@@ -113,7 +114,7 @@ final class AgentDraft {
   // A note's file changes outside Studio and nothing reports it, so an attachment that names a
   // file is compared with the disk while it is held. Notes report their own changes once watched.
   private final Timer watch = new Timer(1_000, event -> poll());
-  private Runnable stopNotes;
+  private @Nullable Runnable stopNotes;
   // The disk is read off the event thread, since a network folder can take seconds to answer. One
   // read runs at a time, and its answer is dropped if the attachments changed or the draft closed
   // while it ran: it would describe files the draft no longer holds as they were.
@@ -387,9 +388,10 @@ final class AgentDraft {
   /// refresh, a removal or a close makes an earlier answer a no-op.
   private void stamp(Chip chip, Annotation note) {
     long request = ++chip.request;
-    chip.pending = note.file().isPresent();
+    var named = note.file();
+    chip.pending = named.isPresent();
     if (!chip.pending) return;
-    var file = site.resolve(note.file().get()).normalize();
+    var file = site.resolve(named.orElseThrow()).normalize();
     try {
       reader.execute(() -> {
         var read = FileStamp.ABSENT;
@@ -426,7 +428,7 @@ final class AgentDraft {
 
   /// Why Send must wait, or null: a held note that no longer matches the site is never sent as if
   /// it did.
-  String stale() {
+  @Nullable String stale() {
     for (var chip : chips.values()) if (chip.pending) return PENDING_REASON;
     for (var id : chips.keySet()) if (freshness(id) != Freshness.CURRENT) return STALE_REASON;
     return null;
@@ -466,7 +468,7 @@ final class AgentDraft {
   }
 
   /// Offers the notes to attach.
-  void attachMenu(JComponent invoker, Annotation selected, Consumer<Annotation> attach) {
+  void attachMenu(JComponent invoker, @Nullable Annotation selected, Consumer<Annotation> attach) {
     var menu = new JPopupMenu();
     menu.getAccessibleContext().setAccessibleName("Attach");
     var all = notes.get();

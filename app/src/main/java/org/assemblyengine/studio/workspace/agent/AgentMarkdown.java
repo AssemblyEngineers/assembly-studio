@@ -8,6 +8,7 @@ import org.assemblyengine.studio.agent.AgentReply;
 import org.assemblyengine.studio.agent.AgentSaid;
 import org.assemblyengine.studio.ui.Markdown;
 import org.assemblyengine.studio.ui.MarkdownPane;
+import org.jspecify.annotations.Nullable;
 
 /// A reply that arrives in parts, laid out as Markdown. Owned by the EDT.
 ///
@@ -48,7 +49,7 @@ final class AgentMarkdown implements AutoCloseable {
   private boolean queued;
   private boolean closed;
   private long notBefore = System.nanoTime();
-  private Timer waiting;
+  private @Nullable Timer waiting;
 
   AgentMarkdown(MarkdownPane pane, Consumer<RuntimeException> failed, Runnable changed) {
     this(pane, pane::setMarkdown, failed, changed);

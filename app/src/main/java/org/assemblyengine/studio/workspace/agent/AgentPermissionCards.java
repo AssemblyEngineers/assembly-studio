@@ -52,6 +52,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.agent.AgentPermissions.Pending;
 import org.assemblyengine.studio.workspace.agent.AgentThread.CallRow;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the permission interaction on the event dispatch thread. The panel supplies turn admission
 /// and lifecycle events. Only the installed card may answer the head of the queue.
@@ -136,10 +137,10 @@ final class AgentPermissionCards {
   // The card, which takes the keys when a request arrives, and the place it has in the dock.
   private final JPanel view = new StudioPanel(new BorderLayout());
   private final JPanel host = new StudioPanel(new BorderLayout());
-  private HeldCall held;
-  private Card installed;
+  private @Nullable HeldCall held;
+  private @Nullable Card installed;
   // The policy of the open session, which the gate and the Always allow offer judge by.
-  private AgentPolicy policy;
+  private @Nullable AgentPolicy policy;
 
   AgentPermissionCards(
       AgentPanel panel, AgentThread thread, ActionContext actions, Path site, AgentGrants grants) {
@@ -164,10 +165,10 @@ final class AgentPermissionCards {
   /// Studio answers the request itself when the gate rules on it, and otherwise queues it for the
   /// builder.
   void offer(
-      Session accepting,
+      @Nullable Session accepting,
       PermissionRequest request,
       CompletableFuture<PermissionDecision> answer,
-      AgentPolicy sessionPolicy) {
+      @Nullable AgentPolicy sessionPolicy) {
     // Only the current connection's policy is kept. A late request from one that was replaced is
     // answered cancelled below, and must not decide what the next card offers Always allow for.
     if (accepting != null) policy = sessionPolicy;
@@ -197,7 +198,7 @@ final class AgentPermissionCards {
 
   /// What gets the keys when a request arrives while `focus` has them, or null when the builder
   /// keeps them.
-  Component arrival(Component focus) {
+  @Nullable Component arrival(@Nullable Component focus) {
     return takesKeys(focus) ? keysTarget(false) : null;
   }
 
@@ -207,7 +208,7 @@ final class AgentPermissionCards {
   /// the keys go to the card, which no key acts on. Tab then reaches the choices. A request that
   /// left the keys where they were is reached from the "Agent needs permission" item in the status
   /// bar, or by opening the pane again.
-  private boolean takesKeys(Component focus) {
+  private boolean takesKeys(@Nullable Component focus) {
     if (focus != null && panel.drafting(focus)) return panel.draftEmpty();
     return focus == null || SwingUtilities.isDescendingFrom(focus, panel);
   }
@@ -251,12 +252,12 @@ final class AgentPermissionCards {
     queue.recordReplay(request, decision);
   }
 
-  String unavailableReason(Choice action) {
+  @Nullable String unavailableReason(Choice action) {
     if (installed == null || !installed.isCurrent()) return "No permission request is pending.";
     return choiceUnavailable(installed, action);
   }
 
-  private static String choiceUnavailable(Card card, Choice action) {
+  private static @Nullable String choiceUnavailable(Card card, Choice action) {
     if (action.option(card.call.pending()).isEmpty())
       return "The agent did not offer this permission choice.";
     if (action == Choice.ALWAYS && card.always.isEmpty())
@@ -488,9 +489,9 @@ final class AgentPermissionCards {
     // The rule Always allow would add, judged by the request as the builder is shown it.
     private final Optional<AgentGrant> always;
     private final JLabel count = Ui.small("", "text-secondary");
-    private JButton allowButton;
-    private JButton rejectButton;
-    private JButton denyButton;
+    private @Nullable JButton allowButton;
+    private @Nullable JButton rejectButton;
+    private @Nullable JButton denyButton;
 
     Card(HeldCall call) {
       this.call = call;
@@ -576,7 +577,7 @@ final class AgentPermissionCards {
     }
 
     /// The choice the keys go to when a request arrives: Allow once, or the one the agent gave.
-    private JButton firstChoice() {
+    private @Nullable JButton firstChoice() {
       if (allowButton != null) return allowButton;
       return rejectButton != null ? rejectButton : denyButton;
     }
@@ -871,8 +872,8 @@ final class AgentPermissionCards {
     private JButton permissionOptionButton(
         PermissionOption offered,
         int position,
-        PermissionOption rejectOnce,
-        PermissionOption allowOnce) {
+        @Nullable PermissionOption rejectOnce,
+        @Nullable PermissionOption allowOnce) {
       if (offered.equals(rejectOnce))
         return rejectButton = registeredButton(Choice.REJECT, offered);
       if (offered.equals(allowOnce)) return allowButton = registeredButton(Choice.ALLOW, offered);

@@ -48,6 +48,7 @@ import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The conversation with an agent, as rows. The call id, not adjacency in the event stream, owns
 /// its row and permission request.
@@ -72,26 +73,26 @@ final class AgentThread extends StudioPanel {
   private final Runnable changed;
   private final AgentDiffs diffs = new AgentDiffs();
   // The run of calls the next call joins, until the agent or the builder says something.
-  private AgentActivity activity;
+  private @Nullable AgentActivity activity;
   // The call heard from last, whose command the turn's last step shows while it runs.
-  private CallRow lastCall;
+  private @Nullable CallRow lastCall;
   // The last step of a running turn, and what it was last told, so a call that changes can say it
   // again.
   private final AgentTurnState state = new AgentTurnState();
-  private AgentTurnState.Phase phase;
+  private AgentTurnState.@Nullable Phase phase;
   private String says = "";
   // Files this turn's calls edited, as the agent named them, and the summary the turn ended with.
   private final LinkedHashSet<String> edited = new LinkedHashSet<>();
-  private AgentTurnSummary summary;
-  private AgentText message;
-  private AgentMarkdown reply;
+  private @Nullable AgentTurnSummary summary;
+  private @Nullable AgentText message;
+  private @Nullable AgentMarkdown reply;
   private String speaker = "";
   // Rows of this turn that speak, and whether the turn has had as many as get a row each.
   private int turnMessages;
   private boolean runOn;
   private int turnCalls;
   private int moreCalls;
-  private JLabel moreCallsRow;
+  private @Nullable JLabel moreCallsRow;
   // Rows folded away from the start of the conversation, and the row that counts them.
   private int folded;
   private final JLabel earlier = Ui.small("", "text-secondary");
@@ -251,7 +252,7 @@ final class AgentThread extends StudioPanel {
   }
 
   /// Why a move between messages cannot happen, or null when it can.
-  String messageMoveReason(int step) {
+  @Nullable String messageMoveReason(int step) {
     var messages = messageRows();
     int at = focusedMessage(messages);
     if (messages.isEmpty()) return "The conversation has no messages yet.";
@@ -266,39 +267,39 @@ final class AgentThread extends StudioPanel {
   }
 
   /// The row the transcript's commands act on, or null when none is named or it has folded away.
-  private JComponent target() {
+  private @Nullable JComponent target() {
     var row = menu.target();
     return row != null && row.getParent() == rows ? row : null;
   }
 
   /// The words of a message row, as it shows them, or null for a row that is not a message. The
   /// agent's words are the Markdown it sent, with its hidden characters written as their codes.
-  static String messageText(Component row) {
+  static @Nullable String messageText(@Nullable Component row) {
     if (row instanceof MessageRow message) return message.words.getText();
     if (row instanceof Reply reply) return reply.words.markdown();
     return null;
   }
 
   /// The command a call row shows, or null for a row that ran no command.
-  static String commandText(Component row) {
+  static @Nullable String commandText(@Nullable Component row) {
     return row instanceof CallRow call ? call.commandText() : null;
   }
 
   /// The message the transcript's commands act on, or null.
-  String targetMessage() {
+  @Nullable String targetMessage() {
     return messageText(target());
   }
 
   /// The command the transcript's commands act on, or null.
-  String targetCommand() {
+  @Nullable String targetCommand() {
     return commandText(target());
   }
 
-  String copyMessageReason() {
+  @Nullable String copyMessageReason() {
     return targetMessage() == null ? "Choose a message in the transcript first." : null;
   }
 
-  String copyCommandReason() {
+  @Nullable String copyCommandReason() {
     if (targetCommand() != null) return null;
     return target() instanceof CallRow
         ? "This call ran no command."
@@ -358,7 +359,7 @@ final class AgentThread extends StudioPanel {
     }
   }
 
-  private static Component[] nonNull(Component... parts) {
+  private static Component[] nonNull(@Nullable Component... parts) {
     return Arrays.stream(parts).filter(Objects::nonNull).toArray(Component[]::new);
   }
 
@@ -476,7 +477,7 @@ final class AgentThread extends StudioPanel {
 
   /// The row of `tool`, with what this message says of the call merged into it. A turn's calls past
   /// [AgentLimits#TURN_CALLS] get no row and are counted in one: this then answers null.
-  CallRow call(ToolCall tool) {
+  @Nullable CallRow call(ToolCall tool) {
     var row = calls.get(tool.id());
     if (row == null && turnCalls >= AgentLimits.TURN_CALLS) {
       moreCalls++;
@@ -550,7 +551,7 @@ final class AgentThread extends StudioPanel {
   /// @param notice what review says is outstanding, or an empty text
   /// @param blocked why review cannot open now, or null
   /// @param simulated a line saying the files are only part of a recording, or an empty text
-  void summarize(String notice, String blocked, String simulated, Runnable review) {
+  void summarize(String notice, @Nullable String blocked, String simulated, Runnable review) {
     if (summary != null) {
       summary.review(notice, blocked);
       return;
@@ -562,7 +563,7 @@ final class AgentThread extends StudioPanel {
   }
 
   /// The summary the latest turn ended with, if it has one.
-  AgentTurnSummary summary() {
+  @Nullable AgentTurnSummary summary() {
     return summary;
   }
 
@@ -595,14 +596,14 @@ final class AgentThread extends StudioPanel {
   }
 
   /// The row of a call this turn has already shown, or null.
-  CallRow row(String id) {
+  @Nullable CallRow row(String id) {
     return calls.get(id);
   }
 
   /// The helper agent's row a call was made under, when the call names one that is shown. A call
   /// that names another or one no longer shown is the agent's own, as far as the transcript can
   /// tell, and is not set in.
-  private CallRow helperOf(ToolCall tool) {
+  private @Nullable CallRow helperOf(ToolCall tool) {
     var parent = AgentToolText.parent(tool.fields()).map(calls::get).orElse(null);
     return parent != null
             && parent.getParent() == rows
@@ -648,7 +649,7 @@ final class AgentThread extends StudioPanel {
   ///
   /// @param phase what the turn is doing, or null when it is not running
   /// @param says the words for assistive technology
-  void turnState(AgentTurnState.Phase phase, String says) {
+  void turnState(AgentTurnState.@Nullable Phase phase, String says) {
     this.phase = phase;
     this.says = says;
     refreshState();
@@ -740,7 +741,7 @@ final class AgentThread extends StudioPanel {
     // What the row shows of the call. While a request for the call waits for an answer this
     // stays as it was asked, and what the agent sends after is kept in `held`.
     AgentFields fields = AgentFields.none();
-    private AgentFields held;
+    private @Nullable AgentFields held;
     // Whether the call is a sandboxed command's request to reach a host, which once named stays.
     private boolean network;
     // Studio's word for the call.
@@ -771,11 +772,11 @@ final class AgentThread extends StudioPanel {
     // Said under a helper agent's row: it is not a call Studio asks about, but its calls are.
     final Prose helperNote = Prose.small(AgentToolText.HELPER_PERMISSIONS, "text-secondary");
     // The id of the helper agent's row the call was made under, or null for the agent's own.
-    String under;
+    @Nullable String under;
     // Whether the row is drawn set in.
     private boolean helped;
     // The fields the writes under the row are shown from, or null when none are shown.
-    private AgentFields changesOf;
+    private @Nullable AgentFields changesOf;
     final JTextArea raw = area("", "code-small");
     private final Disclosure rawDetails =
         new Disclosure("Details", "agentToolRawDetails", rawContent());
@@ -784,15 +785,15 @@ final class AgentThread extends StudioPanel {
     private boolean asking;
     // What Studio did with a request it would not show, said under the row for as long as it is.
     final Prose refusal = Prose.small("", "danger-text");
-    String outcome;
+    @Nullable String outcome;
     // Whether the builder or Studio turned the request down, which the icon says.
     private boolean turnedDown;
     // The icon the cell shows now, so it is replaced only when the state it stands for changes.
     private String shownIcon = "";
     // The fields the counts of lines were asked for, so a late answer does not settle another call.
-    private AgentFields countedOf;
+    private @Nullable AgentFields countedOf;
     // The run of calls the row is summarized in.
-    AgentActivity group;
+    @Nullable AgentActivity group;
 
     CallRow(String id) {
       this.id = id;
@@ -867,7 +868,7 @@ final class AgentThread extends StudioPanel {
     /// The command of a shell call as the row shows it, in code mode so a character that draws as
     /// nothing is written as its code and cannot ride along in a paste. Null for any other call and
     /// for a call whose long texts were given up.
-    String commandText() {
+    @Nullable String commandText() {
       if (!AgentToolText.command(fields)) return null;
       return AgentToolText.subject(fields, site.get()).map(AgentSaid::code).orElse(null);
     }

@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.agent;
 
 import java.util.ArrayDeque;
+import org.jspecify.annotations.Nullable;
 
 /// The review handoffs for one conversation. Keep the head until the client accepts its prompt or
 /// the builder dismisses a failure. A later handoff cannot resume a failed head.
@@ -20,7 +21,7 @@ final class AgentReviewQueue {
     return messages.isEmpty();
   }
 
-  Message next() {
+  @Nullable Message next() {
     return retryRequired ? null : messages.peekFirst();
   }
 
@@ -49,7 +50,7 @@ final class AgentReviewQueue {
     retryRequired = false;
   }
 
-  private void requireHead(Message message) {
+  private void requireHead(@Nullable Message message) {
     if (message == null || messages.peekFirst() != message || retryRequired)
       throw new IllegalStateException("The review message is no longer ready to send");
   }

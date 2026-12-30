@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -79,6 +80,7 @@ import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.review.AgentReview;
 import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.jspecify.annotations.Nullable;
 
 /// Presents the workspace's agent connection, conversation and commands on the EDT.
 public final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff {
@@ -149,7 +151,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   /// open window, and the agent's session ends with its process.
   static final String NOT_KEPT = AgentHeader.NOT_KEPT;
 
-  private AnnotationsPanel annotations;
+  private @Nullable AnnotationsPanel annotations;
   private final CardLayout transcriptCards = new CardLayout();
   private final JPanel transcriptContent = new StudioPanel(transcriptCards);
   private final JLabel emptyTitle = Ui.heading("No agent connected");
@@ -203,17 +205,17 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private final AgentOptionChips optionChips = new AgentOptionChips(agentOptions);
   private final AgentPermissionCards permissionCards;
   private final Map<String, JButton> buttons = new LinkedHashMap<>();
-  private AgentDiscovery.Found found;
-  private StudioPreferences preferences;
+  private AgentDiscovery.@Nullable Found found;
+  private @Nullable StudioPreferences preferences;
   private long discoveryGeneration;
   private boolean discovering = true;
-  private AgentClient client;
+  private @Nullable AgentClient client;
   private Runnable unsubscribe = () -> {};
   private Runnable changed = () -> {};
-  private final AgentReview proposals;
+  private final @Nullable AgentReview proposals;
   private boolean starting;
   // The newest options the agent sent while its session was being opened, or null.
-  private ConfigUpdate opening;
+  private @Nullable ConfigUpdate opening;
   private boolean disposed;
   private boolean refreshQueued;
   private long generation;
@@ -226,7 +228,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   public AgentPanel(
       boolean demo,
       ActionContext actions,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       Path site,
       SaveTabs saveTabs,
       Supplier<String> context,
@@ -242,7 +244,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
         AgentClient::start,
         proposals);
     engine(engine);
-    secrets(() -> AgentPolicy.secrets(preferences));
+    // Without preferences Studio can't say where the servers files are, so no session starts.
+    secrets(() -> AgentPolicy.secrets(Objects.requireNonNull(preferences)));
     this.preferences = preferences;
     proposals.handoffForReview(this::captureReviewConversation);
     proposals.agentOutcomes(this::changesDecided);
@@ -265,7 +268,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
         () -> actions.run(ProposalController.REVIEW));
   }
 
-  private String reviewRouteBlocked() {
+  private @Nullable String reviewRouteBlocked() {
     return demo
         ? "The recorded sample has no review."
         : Availability.of(actions, ProposalController.REVIEW).reason();
@@ -311,7 +314,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       SaveTabs saveTabs,
       Supplier<String> context,
       Connect connect,
-      AgentReview proposals) {
+      @Nullable AgentReview proposals) {
     super("agent", "Agent", "agent");
     this.actions = actions;
     this.site = site;
@@ -612,7 +615,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
                 Prose.small(
                     "The agent can edit files and run commands with your permissions, outside a sandbox.",
                     "text-primary"));
-    var feedback = form.hintAt(0, 0);
+    var feedback = Objects.requireNonNull(form.hintAt(0, 0));
     feedback.setName("agentCommandFeedback");
     var scaffold =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
@@ -746,12 +749,14 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   /// Attaches the selected note, or offers the notes to choose from. The selection is read when the
   /// builder acts and never afterward, so a later selection cannot change what is attached.
   private void attachAnnotation() {
-    var selected = annotations.selectedNote();
+    // The action is only offered while the window's notes hold one that isn't attached.
+    var notes = Objects.requireNonNull(annotations);
+    var selected = notes.selectedNote();
     if (selected != null && !draft.isAttached(selected)) {
       attach(selected);
       return;
     }
-    pickAttachment(buttons.get("agent.attach-annotation"));
+    pickAttachment(Objects.requireNonNull(buttons.get("agent.attach-annotation")));
   }
 
   private void pickAttachment(JButton invoker) {
@@ -782,7 +787,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     changed = listener;
   }
 
-  public String unavailableReason(String id) {
+  public @Nullable String unavailableReason(String id) {
     if (disposed) return "This site is closed.";
     // These two only show words, so a recorded session has them too.
     if (id.equals("agent.about-turns") || id.equals("agent.show-sent")) return null;
@@ -846,7 +851,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     };
   }
 
-  private String reviewSendUnavailable(String id) {
+  private @Nullable String reviewSendUnavailable(String id) {
     if (!turns.reviewSendFailed()) return "No review comments are waiting to be sent again.";
     if (turns.busy()) return "Wait for this turn to finish.";
     return turns.serversChanged() && id.equals("agent.retry-review-send")
@@ -900,7 +905,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     };
   }
 
-  private StudioPreferences preferences() {
+  private @Nullable StudioPreferences preferences() {
     return preferences;
   }
 
@@ -924,6 +929,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   }
 
   private void open() {
+    // Starting is only offered once an agent is found, and a chosen one is kept before this.
+    var agent = Objects.requireNonNull(found);
     long epoch = ++generation;
     clearProblem(agentProblem);
     starting = true;
@@ -951,7 +958,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
           .start(() -> ignoredFiles.complete(AgentPolicy.ignoredSettings(site)));
     policy
         .thenCompose(ready ->
-            connect.start(found, ready, request -> requestPermission(epoch, ready, request)))
+            connect.start(agent, ready, request -> requestPermission(epoch, ready, request)))
         .whenComplete((opened, failure) ->
             SwingUtilities.invokeLater(
                 () -> connectSession(epoch, policy, ignoredFiles, opened, failure)));
@@ -961,8 +968,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       long epoch,
       CompletableFuture<AgentPolicy> policy,
       CompletableFuture<List<Path>> ignoredFiles,
-      AgentClient opened,
-      Throwable failure) {
+      @Nullable AgentClient opened,
+      @Nullable Throwable failure) {
     if (disposed || epoch != generation) {
       if (opened != null) opened.close();
       return;
@@ -972,6 +979,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       connectionFailed(failure);
       return;
     }
+    // A start that didn't fail has a client.
+    Objects.requireNonNull(opened);
     client = opened;
     opened.exit().thenAccept(exit -> SwingUtilities.invokeLater(() -> agentExited(epoch, exit)));
     try {
@@ -1027,12 +1036,14 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       CompletableFuture<AgentPolicy> policy,
       CompletableFuture<List<Path>> ignoredFiles,
       AgentClient opened,
-      Session created,
-      Throwable error) {
+      @Nullable Session created,
+      @Nullable Throwable error) {
     if (client != opened || epoch != generation) return;
     starting = false;
     if (error != null) connectionFailed(error);
     else {
+      // Without an error there is a session.
+      Objects.requireNonNull(created);
       // Insert the divider before publishing the session so its first message appears below it.
       if (thread.divide(NEW_CONVERSATION)) append("\n" + NEW_CONVERSATION + "\n");
       var sessionPolicy = policy.join();
@@ -1135,7 +1146,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
         });
   }
 
-  private void showReviewSendFailure(String notice, String detail) {
+  private void showReviewSendFailure(String notice, @Nullable String detail) {
     reviewSendNotice.setText(notice);
     reviewSendDetails.removeAll();
     if (detail != null)
@@ -1298,18 +1309,21 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
           "Review changes",
           "proposal.review",
           () -> actions.run("proposal.review"));
-    } else if (!completed.message().isEmpty()) {
-      append("\n" + completed.message() + "\n");
+    } else {
+      var message = completed.message();
+      if (message != null && !message.isEmpty()) append("\n" + message + "\n");
     }
   }
 
   private boolean ownsReviewFocus() {
     var window = SwingUtilities.getWindowAncestor(this);
-    if (window == null) return proposals.agentTaskSelected();
+    // Only a turn that reserved a checkpoint in a review asks this.
+    var review = Objects.requireNonNull(proposals);
+    if (window == null) return review.agentTaskSelected();
     if (!isShowing() || !window.isFocused()) return false;
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
     return focus == null
-        ? proposals.agentTaskSelected()
+        ? review.agentTaskSelected()
         : SwingUtilities.isDescendingFrom(focus, this);
   }
 
@@ -1357,7 +1371,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   }
 
   /// What gets the keys when a request arrives while `focus` has them, or null when none does.
-  Component permissionArrival(Component focus) {
+  @Nullable Component permissionArrival(@Nullable Component focus) {
     return permissionCards.arrival(focus);
   }
 
@@ -1494,9 +1508,9 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   }
 
   private static boolean needsLogin(Throwable cause) {
-    return cause instanceof AgentProtocol.Refusal refusal
-        && refusal.code() == -32000
-        && refusal.getMessage().contains("Authentication required");
+    if (!(cause instanceof AgentProtocol.Refusal refusal) || refusal.code() != -32000) return false;
+    var message = refusal.getMessage();
+    return message != null && message.contains("Authentication required");
   }
 
   private void showSendFailure(AgentTurnLifecycle.SendFailed failed) {
@@ -1537,11 +1551,16 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   }
 
   private static void showProblem(
-      JPanel panel, String headline, String detail, String label, String id, Runnable action) {
+      JPanel panel,
+      String headline,
+      @Nullable String detail,
+      @Nullable String label,
+      @Nullable String id,
+      @Nullable Runnable action) {
     int gap = StudioTheme.px("space-4");
     var content = Ui.column(gap, Prose.small(headline, "danger-text"));
     if (action != null) {
-      var button = Buttons.secondary(label, Buttons.Height.COMPACT);
+      var button = Buttons.secondary(Objects.requireNonNull(label), Buttons.Height.COMPACT);
       button.setActionCommand(id);
       button.addActionListener(event -> action.run());
       content.add(Ui.row(gap, button));
@@ -1658,8 +1677,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     refreshDock();
     messageActions.setVisible(!demo);
     // Send is an icon, so what it is doing is its accessible name.
-    buttons
-        .get("agent.send")
+    Objects.requireNonNull(buttons.get("agent.send"))
         .getAccessibleContext()
         .setAccessibleName(turns.saving() ? "Preparing…" : "Send");
     draft.lock(turns.saving());
@@ -1679,7 +1697,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     if (menu != null) RowMenuPlacement.show(menu, row, shown, x);
   }
 
-  private void copy(String text, String done) {
+  private void copy(@Nullable String text, String done) {
     if (text == null) return;
     try {
       Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
