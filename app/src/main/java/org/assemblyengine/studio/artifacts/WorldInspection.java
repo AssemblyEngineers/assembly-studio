@@ -21,6 +21,13 @@ public final class WorldInspection {
 
   public sealed interface Result permits World, Convertible, Interrupted, Invalid, Newer {}
 
+  /// A handshake can publish its inspection much later, after the server has initialized.
+  public record Read(World world, long started, long finished) {
+    public boolean before(Read other) {
+      return finished - other.started < 0;
+    }
+  }
+
   public record World(WorldFormat format, Assembly assembly, @Nullable Pending pending)
       implements Result {
     /// Settlement can change between launches. The declaration and assembly must still describe the

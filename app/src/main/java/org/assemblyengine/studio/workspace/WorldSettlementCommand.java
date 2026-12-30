@@ -7,10 +7,12 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldInspection.Read;
 import org.assemblyengine.studio.artifacts.WorldInspection.World;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.WorldSettlement;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
@@ -22,7 +24,7 @@ import org.jspecify.annotations.Nullable;
 /// The window owns the notice, including while offline. The site command lease owns the process.
 /// Only the event thread changes the displayed inspection or offers a confirmation.
 final class WorldSettlementCommand {
-  private final Supplier<@Nullable World> session;
+  private final Supplier<@Nullable Read> session;
   private final WorkspaceEngine engines;
   private final Supplier<@Nullable Path> servers;
   private final LocalCommandRuns runs;
@@ -30,14 +32,17 @@ final class WorldSettlementCommand {
   private final Predicate<String> confirm;
   private final Consumer<String> message;
   private final Runnable changed;
-  private @Nullable World lastSession;
+  private @Nullable Read lastSession;
+  private @Nullable Read observed;
+  private @Nullable Refresh refreshing;
+  private @Nullable String refreshFailure;
   private @Nullable World current;
   private @Nullable Target active;
   private LocalCommandRuns.@Nullable Entry running;
 
   WorldSettlementCommand(
       SiteScope scope,
-      Supplier<@Nullable World> session,
+      Supplier<@Nullable Read> session,
       WorkspaceEngine engines,
       Supplier<@Nullable Path> servers,
       LocalCommandRuns runs,
@@ -60,20 +65,77 @@ final class WorldSettlementCommand {
     commands.bind("server.settle", this::open, this::unavailableReason);
   }
 
-  /// A live session can outlast a settlement. Only a new handshake supersedes our later read.
   private @Nullable World world() {
     var latest = session.get();
-    if (latest != null && latest != lastSession && current != null && current.sameScope(latest)) {
+    if (latest != null
+        && latest != lastSession
+        && current != null
+        && current.sameScope(latest.world())) {
       lastSession = latest;
-      current = latest;
+      adopt(latest);
     }
     return current;
+  }
+
+  /// Publishing an initialize reply can lag the actual inspection. Conflicting reads that overlap
+  /// have no reliable order, so keep writes blocked until a fresh read resolves the conflict.
+  private void adopt(Read read) {
+    if (observed != null && read.before(observed)) return;
+    if (observed != null
+        && !observed.before(read)
+        && !java.util.Objects.equals(observed.world().pending(), read.world().pending())) {
+      refresh(read.world(), engines.current().orElse(null));
+      return;
+    }
+    observed = read;
+    current = read.world();
+    refreshFailure = null;
+  }
+
+  private record Refresh(World world, Engine engine) {}
+
+  void worldCommandFinished(MutationRuns.Run run) {
+    var world = run.review().world();
+    if (world == null
+        || run.ownershipUnresolved()
+        || run.observation().orElseThrow().commandNeverEntered()) return;
+    refresh(world, run.review().invocation().engine());
+  }
+
+  private void refresh(World world, @Nullable Engine engine) {
+    if (engine == null) {
+      refreshFailure = "Choose the engine again to check for pending work.";
+      return;
+    }
+    var request = new Refresh(world, engine);
+    refreshing = request;
+    Thread.startVirtualThread(() -> {
+      try {
+        var read = WorldSettlement.inspectAgain(engine, world);
+        SwingUtilities.invokeLater(() -> refreshed(request, read, null));
+      } catch (IOException | SecurityException | IllegalArgumentException failure) {
+        SwingUtilities.invokeLater(() ->
+            refreshed(request, null, "Couldn’t check for pending work. " + failure.getMessage()));
+      }
+    });
+  }
+
+  private void refreshed(Refresh request, @Nullable Read read, @Nullable String failure) {
+    if (closed.getAsBoolean() || refreshing != request) return;
+    refreshing = null;
+    refreshFailure = failure;
+    if (read != null) adopt(read);
+    var notice = reason();
+    changed.run();
+    if (notice != null) message.accept(notice);
   }
 
   @Nullable String reason() {
     var world = world();
     if (world == null) return null;
     if (active != null) return "Wait for the world settlement to finish.";
+    if (refreshing != null) return "Checking the world for pending work.";
+    if (refreshFailure != null) return refreshFailure;
     return SiteScope.settlementReason(world);
   }
 
@@ -81,7 +143,8 @@ final class WorldSettlementCommand {
     var world = world();
     if (world == null) return "Open a world with pending work first.";
     if (active != null) return "Wait for the world settlement to finish.";
-    if (world.pending() == null) return "This world has no pending work.";
+    if (refreshing != null) return "Checking the world for pending work.";
+    if (world.pending() == null && refreshFailure == null) return "This world has no pending work.";
     if (engines.current().isEmpty()) return "Choose an engine first.";
     if (servers.get() == null) return "Choose a servers file first.";
     if (runs.blocked(world.format().root())) return "Wait for the site command to finish.";
@@ -94,6 +157,11 @@ final class WorldSettlementCommand {
     var world = world();
     var engine = engines.current().orElse(null);
     var config = servers.get();
+    if (world != null && refreshFailure != null && engine != null) {
+      refresh(world, engine);
+      changed.run();
+      return;
+    }
     if (world == null
         || world.pending() == null
         || engine == null
@@ -117,6 +185,8 @@ final class WorldSettlementCommand {
 
   private boolean matches(Target target) {
     return target.world() == world()
+        && refreshing == null
+        && refreshFailure == null
         && engines.current().filter(target.engine()::equals).isPresent()
         && target.config().equals(servers.get())
         && !runs.blocked(target.world().format().root());
@@ -189,7 +259,7 @@ final class WorldSettlementCommand {
     }
     running = null;
     if (report.observation() instanceof CommandReport.Settled settled && entry.succeeded()) {
-      finish(target, settled.world(), report.headline());
+      finish(target, settled.read(), report.headline());
     } else {
       Thread.startVirtualThread(() -> inspect(target, report.summary()));
     }
@@ -205,9 +275,9 @@ final class WorldSettlementCommand {
     }
   }
 
-  private void finish(Target target, @Nullable World inspected, String summary) {
+  private void finish(Target target, @Nullable Read inspected, String summary) {
     if (closed.getAsBoolean() || active != target) return;
-    if (inspected != null && target.world() == world()) current = inspected;
+    if (inspected != null) adopt(inspected);
     active = null;
     changed.run();
     var pending = reason();

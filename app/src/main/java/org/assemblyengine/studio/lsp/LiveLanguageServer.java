@@ -92,7 +92,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private final Path site;
 
   private final @Nullable WorldLaunch worldLaunch;
-  private WorldInspection.@Nullable World activeWorld;
+  private WorldInspection.@Nullable Read activeWorld;
 
   /// The whole environment the process gets, or null to give it the one Studio has.
   private final @Nullable Map<String, String> environment;
@@ -527,8 +527,12 @@ public final class LiveLanguageServer implements LanguageServer {
         : Optional.empty();
   }
 
-  synchronized Optional<WorldInspection.World> world() {
+  synchronized Optional<WorldInspection.Read> worldRead() {
     return initialized ? Optional.ofNullable(activeWorld) : Optional.empty();
+  }
+
+  synchronized Optional<WorldInspection.World> world() {
+    return worldRead().map(WorldInspection.Read::world);
   }
 
   @Override
@@ -698,7 +702,8 @@ public final class LiveLanguageServer implements LanguageServer {
     }
     Process spawned = null;
     try {
-      var world = worldLaunch == null ? null : worldLaunch.inspect(target, argv, environment);
+      var read = worldLaunch == null ? null : worldLaunch.inspect(target, argv, environment);
+      var world = read == null ? null : read.world();
       // Launch, initialize and watch the same site used for process succession. A caller's
       // alias may be redirected after the session chose its site.
       var builder = new ProcessBuilder(argv).directory(site.toFile());
@@ -733,7 +738,7 @@ public final class LiveLanguageServer implements LanguageServer {
           .whenComplete(
               onReader(
                   target,
-                  (result, failure) -> completeInitialization(p, target, world, result, failure)));
+                  (result, failure) -> completeInitialization(p, target, read, result, failure)));
     } catch (IOException | RuntimeException e) {
       if (spawned == null) target.ended().complete(null);
       else if (target.process() == null) kill(spawned);
@@ -782,7 +787,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private void completeInitialization(
       Process p,
       ServeTransport target,
-      WorldInspection.@Nullable World world,
+      WorldInspection.@Nullable Read read,
       Object result,
       Throwable failure) {
     if (failure != null) {
@@ -798,7 +803,7 @@ public final class LiveLanguageServer implements LanguageServer {
         target.started();
         namespaces = advertised;
         notifyMessage("initialized", Map.of());
-        activeWorld = world;
+        activeWorld = read;
         initialized = true;
         restoreInputs();
         documents.openBuffers().forEach(this::sendOpen);

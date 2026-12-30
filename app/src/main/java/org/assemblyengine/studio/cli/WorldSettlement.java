@@ -59,7 +59,7 @@ public final class WorldSettlement {
 
   /// A refusal or interruption can leave different work pending. Only a fresh, matching inspection
   /// can update the notice, independently of whether the command reported success.
-  public static WorldInspection.World inspectAgain(Engine engine, WorldInspection.World expected)
+  public static WorldInspection.Read inspectAgain(Engine engine, WorldInspection.World expected)
       throws IOException {
     var read =
         new Invocation(
@@ -67,7 +67,16 @@ public final class WorldSettlement {
             expected.format().root(),
             List.of("world", "inspect", "--json"),
             engine);
-    return PlanGeneration.inspectWorld(new WorldInspect(), read, expected, false);
+    return inspect(read, expected, false);
+  }
+
+  private static WorldInspection.Read inspect(
+      Invocation invocation, WorldInspection.World expected, boolean requireSettled)
+      throws IOException {
+    long started = System.nanoTime();
+    var world =
+        PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, requireSettled);
+    return new WorldInspection.Read(world, started, System.nanoTime());
   }
 
   public void cancel() {
@@ -107,7 +116,7 @@ public final class WorldSettlement {
           || !"world settle".equals(start.get("command"))
           || !"finished".equals(finish.get("event")))
         throw EventFields.bad("Unexpected settlement events.");
-      var current = PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true);
+      var current = inspect(invocation, expected, true);
       return new CommandReport(
           "World settled.",
           stdout,

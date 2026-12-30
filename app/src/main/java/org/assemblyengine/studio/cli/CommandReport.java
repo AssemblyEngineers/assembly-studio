@@ -30,8 +30,12 @@ public record CommandReport(
     public static final String HEADLINE = FACT + " " + DETAILS;
   }
 
-  public record Settled(org.assemblyengine.studio.artifacts.WorldInspection.World world)
-      implements Observation {}
+  public record Settled(org.assemblyengine.studio.artifacts.WorldInspection.Read read)
+      implements Observation {
+    public org.assemblyengine.studio.artifacts.WorldInspection.World world() {
+      return read.world();
+    }
+  }
 
   public record DryRun(long cells) implements Observation {}
 

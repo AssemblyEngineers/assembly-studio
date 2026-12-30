@@ -3412,6 +3412,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     public void worldCommandFinished(MutationRuns.Run run) {
       forgetReportedMarker();
       runs.last().finished(run);
+      runs.settlement().worldCommandFinished(run);
     }
 
     @Override
@@ -4396,7 +4397,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private WorldSettlementCommand createSettlement() {
     return new WorldSettlementCommand(
         scope(),
-        () -> lsp instanceof LanguageServerSession session ? session.world().orElse(null) : null,
+        () ->
+            lsp instanceof LanguageServerSession session ? session.worldRead().orElse(null) : null,
         engines,
         this::serversFile,
         localCommandRuns,

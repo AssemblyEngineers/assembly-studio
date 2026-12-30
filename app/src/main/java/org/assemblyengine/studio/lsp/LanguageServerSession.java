@@ -237,6 +237,11 @@ public final class LanguageServerSession implements LanguageServer {
     return delegate instanceof LiveLanguageServer live ? live.world() : Optional.empty();
   }
 
+  /// The inspection interval belongs to the read, not the later initialize reply.
+  public Optional<WorldInspection.Read> worldRead() {
+    return delegate instanceof LiveLanguageServer live ? live.worldRead() : Optional.empty();
+  }
+
   /// Whether a live service is connected.
   public boolean connected() {
     return delegate instanceof LiveLanguageServer;

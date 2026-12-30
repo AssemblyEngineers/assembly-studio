@@ -11,8 +11,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldInspection.Read;
 import org.assemblyengine.studio.artifacts.WorldInspection.World;
+import org.assemblyengine.studio.artifacts.WorldPlanFixtures;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
@@ -39,11 +43,12 @@ class WorldSettlementCommandTest {
   private Engine engine;
   private World initial;
   private final LocalCommandRuns runs = new LocalCommandRuns();
-  private final CommandBindings bindings = new CommandBindings();
+  private CommandBindings bindings;
   private final AtomicReference<String> prompt = new AtomicReference<>();
   private final AtomicReference<String> status = new AtomicReference<>();
   private final CountDownLatch finished = new CountDownLatch(1);
-  private final AtomicReference<World> session = new AtomicReference<>();
+  private final AtomicReference<Read> session = new AtomicReference<>();
+  private Runnable whenSubmitted = () -> {};
   private WorldSettlementCommand command;
   private boolean accept = true;
 
@@ -76,10 +81,14 @@ class WorldSettlementCommandTest {
     assertTrue(executable.toFile().setExecutable(true));
     engine = Engine.of(executable);
     initial = (World) new WorldInspect().read(engine, root);
-    session.set(initial);
+    session.set(new Read(initial, System.nanoTime(), System.nanoTime()));
+    bind(initial);
+  }
+
+  private void bind(World world) {
     command =
         new WorldSettlementCommand(
-            new SiteScope(root, initial),
+            new SiteScope(root, world),
             session::get,
             WorkspaceEngine.fixed(engine),
             () -> config,
@@ -92,10 +101,12 @@ class WorldSettlementCommandTest {
             },
             text -> {
               status.set(text);
+              if (text.equals("Settling world.")) whenSubmitted.run();
               if (!text.equals("Preparing world settlement for review.")
                   && !text.equals("Settling world.")) finished.countDown();
             },
             () -> {});
+    bindings = new CommandBindings();
     command.bind(bindings);
   }
 
@@ -136,9 +147,94 @@ class WorldSettlementCommandTest {
       session.set(null);
       assertNull(command.reason());
       assertTrue(bindings.unavailableReason("server.settle").contains("no pending"));
-      session.set(new World(initial.format(), initial.assembly(), initial.pending()));
+      session.set(new Read(initial, System.nanoTime(), System.nanoTime()));
       assertTrue(command.reason().contains("publish"));
     });
+  }
+
+  @Test
+  void aDelayedHandshakeCannotRestorePendingWorkAfterSettlement() throws Exception {
+    var stale = new Read(initial, System.nanoTime(), System.nanoTime());
+    Files.writeString(temp.resolve("after"), CLEAR);
+    invoke();
+    SwingUtilities.invokeAndWait(() -> {
+      session.set(stale);
+      assertNull(command.reason());
+    });
+  }
+
+  @Test
+  void aHandshakeDeliveredDuringSettlementCannotHideItsVerifiedResult() throws Exception {
+    var stale =
+        new Read(
+            new World(initial.format(), initial.assembly(), initial.pending()),
+            System.nanoTime(),
+            System.nanoTime());
+    whenSubmitted =
+        () -> {
+          session.set(stale);
+          assertTrue(command.reason().contains("Wait"));
+        };
+    Files.writeString(temp.resolve("after"), CLEAR);
+    invoke();
+    SwingUtilities.invokeAndWait(() -> assertNull(command.reason()));
+  }
+
+  @Test
+  void anOverlappingHandshakeRequiresAFreshReadBeforeChangingTheNotice() throws Exception {
+    long started = System.nanoTime();
+    Files.writeString(temp.resolve("after"), CLEAR);
+    invoke();
+    SwingUtilities.invokeAndWait(() -> {
+      session.set(new Read(initial, started, System.nanoTime()));
+      assertTrue(command.reason().contains("Checking"));
+    });
+    var checked = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() -> {
+      var timer = new javax.swing.Timer(10, null);
+      timer.addActionListener(event -> {
+        if (command.reason() == null) {
+          timer.stop();
+          checked.countDown();
+        }
+      });
+      timer.start();
+    });
+    assertTrue(checked.await(10, TimeUnit.SECONDS));
+  }
+
+  @Test
+  void interruptedApplyMakesSettlementAvailableWithoutReopening() throws Exception {
+    Files.delete(root.resolve(".ae-world/.publish-pending"));
+    Files.writeString(temp.resolve("inspection"), CLEAR);
+    var clear = (World) new WorldInspect().read(engine, root);
+    session.set(new Read(clear, System.nanoTime(), System.nanoTime()));
+    bind(clear);
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"test-server-key\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    var plan = WorldPlanFixtures.current(root);
+    var review =
+        MutationReview.captureWorld(
+            MutationReview.Mode.APPLY, engine, clear, config, "sandbox", plan);
+    Files.writeString(temp.resolve("after"), PENDING);
+    Files.createFile(temp.resolve("interrupted"));
+    var mutations = new MutationRuns();
+    var stop =
+        mutations.onCompletion(
+            root, run -> SwingUtilities.invokeLater(() -> command.worldCommandFinished(run)));
+    try {
+      SwingUtilities.invokeAndWait(
+          () -> assertTrue(bindings.unavailableReason("server.settle").contains("no pending")));
+      mutations.submit(review);
+      assertTrue(finished.await(10, TimeUnit.SECONDS), status.get());
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(command.reason().contains("publish"));
+        assertNull(bindings.unavailableReason("server.settle"));
+      });
+    } finally {
+      stop.run();
+    }
   }
 
   @Test

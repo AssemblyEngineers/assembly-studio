@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
 /// inspect it afresh, including after an unexpected process exit.
 record WorldLaunch(
     Path selected, WorldInspection.World expected, Supplier<Inspection> inspections) {
-  WorldInspection.World inspect(
+  WorldInspection.Read inspect(
       ServeTransport target, List<String> argv, @Nullable Map<String, String> environment)
       throws IOException {
     // Invocation normalizes the inspection path. A symlink followed by .. could otherwise make
@@ -29,9 +29,12 @@ record WorldLaunch(
     target.inspecting(command);
     try {
       if (target.closing()) throw new IOException("The connection closed.");
+      long started = System.nanoTime();
       var reply = command.read(executable, selected, environment);
+      long finished = System.nanoTime();
       return switch (reply) {
-        case WorldInspection.World world -> verify(world);
+        case WorldInspection.World world ->
+            new WorldInspection.Read(verify(world), started, finished);
         case WorldInspection.Newer newer ->
             throw new Closed(newer.path() + ": " + NewerWorld.SENTENCE, false);
         case WorldInspection.Interrupted interrupted ->
