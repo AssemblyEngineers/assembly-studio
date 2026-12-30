@@ -1,10 +1,12 @@
 package org.assemblyengine.studio.workspace.command;
 
+import java.util.Objects;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.RenderBatch;
+import org.jspecify.annotations.Nullable;
 
 /// Interprets a local run for its result summary, details and follow-up.
 public final class CommandRunFeedback {
@@ -19,7 +21,8 @@ public final class CommandRunFeedback {
     return switch (operation) {
       case "renderAll" -> true;
       case "planGeneration" ->
-          entry.report().observation() instanceof CommandReport.Plan plan
+          // A plan command that succeeded has a report.
+          Objects.requireNonNull(entry.report()).observation() instanceof CommandReport.Plan plan
               && plan.result() instanceof PlanEvents.Finished;
       default -> false;
     };
@@ -87,7 +90,8 @@ public final class CommandRunFeedback {
     return report == null ? "Command finished." : report.headline();
   }
 
-  private static String describeObservation(CommandReport.Observation observation) {
+  private static @Nullable String describeObservation(
+      CommandReport.@Nullable Observation observation) {
     return switch (observation) {
       case CommandReport.Plan plan ->
           switch (plan.result()) {
@@ -121,7 +125,7 @@ public final class CommandRunFeedback {
     };
   }
 
-  private static String describeBatch(
+  private static @Nullable String describeBatch(
       String operation, RenderBatch.Result batch, Predicate<String> snapshotInUse) {
     long completed = completedSteps(batch);
     return switch (operation) {
@@ -139,7 +143,7 @@ public final class CommandRunFeedback {
   }
 
   /// A process that stopped before launch has no engine result. Earlier steps can still count.
-  private static String stoppedStep(
+  private static @Nullable String stoppedStep(
       String operation, RenderBatch.Result batch, Predicate<String> snapshotInUse) {
     var step =
         batch.children().stream()
@@ -160,7 +164,7 @@ public final class CommandRunFeedback {
           + " stopped with an error before it started. "
           + CommandReport.Stopped.DETAILS;
     }
-    return step.report().headline();
+    return Objects.requireNonNull(step.report()).headline(); // The filter saw one.
   }
 
   private static long completedSteps(RenderBatch.Result batch) {

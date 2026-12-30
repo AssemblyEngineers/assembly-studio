@@ -5,9 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import org.assemblyengine.studio.cli.ReceiptNote;
+import org.jspecify.annotations.Nullable;
 
 /// A user-chosen inspector name, independent of server names and operating-system accounts.
-record InspectorStore(Path file) {
+record InspectorStore(@Nullable Path file) {
   String read() {
     if (file == null) return "";
     try {

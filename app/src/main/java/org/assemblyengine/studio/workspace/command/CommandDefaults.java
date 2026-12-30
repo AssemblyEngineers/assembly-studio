@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -21,6 +22,7 @@ import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.jspecify.annotations.Nullable;
 
 /// Local choices only. Loading these does not contact an engine or establish artifact validity.
 public record CommandDefaults(
@@ -55,21 +57,21 @@ public record CommandDefaults(
 
   /// A refreshed picker can suggest an item. Only the form knows whether the user has made a
   /// different choice since the read started.
-  public record Choices(List<String> ids, String preferred) {
+  public record Choices(List<String> ids, @Nullable String preferred) {
     public Choices {
       ids = List.copyOf(ids);
     }
 
-    static Choices from(List<String> ids, String... preferences) {
+    static Choices from(List<String> ids, @Nullable String... preferences) {
       return new Choices(ids, choose(ids, preferences));
     }
 
-    Choices preferring(String id) {
+    Choices preferring(@Nullable String id) {
       return from(ids, id, preferred);
     }
   }
 
-  public record Regions(SiteState.Region current, Map<String, SiteState.Region> named) {
+  public record Regions(SiteState.@Nullable Region current, Map<String, SiteState.Region> named) {
     public Regions {
       named = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(named));
     }
@@ -77,11 +79,12 @@ public record CommandDefaults(
 
   public record LocalFiles(
       AssetArchiveStore archives, String archive, InspectorStore inspector, String inspectorName) {
-    static LocalFiles read(Path site, StudioPreferences preferences) {
+    static LocalFiles read(Path site, @Nullable StudioPreferences preferences) {
       return read(site, preferences, true);
     }
 
-    private static LocalFiles read(Path site, StudioPreferences preferences, boolean readArchive) {
+    private static LocalFiles read(
+        Path site, @Nullable StudioPreferences preferences, boolean readArchive) {
       var store = AssetArchiveStore.forSite(preferences, site, site.getFileName().toString());
       var inspector =
           new InspectorStore(
@@ -111,11 +114,11 @@ public record CommandDefaults(
   /// Call off the event thread, with the session's accepted context and current selections.
   static CommandDefaults load(
       Path site,
-      StudioPreferences preferences,
-      LanguageContext accepted,
-      String selectedPlan,
-      String selectedReceipt,
-      SiteState state)
+      @Nullable StudioPreferences preferences,
+      @Nullable LanguageContext accepted,
+      @Nullable String selectedPlan,
+      @Nullable String selectedReceipt,
+      @Nullable SiteState state)
       throws IOException {
     return load(site, preferences, accepted, state, EnumSet.allOf(CommandForm.class))
         .selected(selectedPlan, selectedReceipt);
@@ -125,9 +128,9 @@ public record CommandDefaults(
   /// once these choices have been read, so picker data cannot authorize an explicit handoff.
   static CommandDefaults load(
       Path site,
-      StudioPreferences preferences,
-      LanguageContext accepted,
-      SiteState state,
+      @Nullable StudioPreferences preferences,
+      @Nullable LanguageContext accepted,
+      @Nullable SiteState state,
       Set<CommandForm> forms)
       throws IOException {
     return load(site, preferences, accepted, state, forms, true);
@@ -135,9 +138,9 @@ public record CommandDefaults(
 
   static CommandDefaults load(
       Path site,
-      StudioPreferences preferences,
-      LanguageContext accepted,
-      SiteState state,
+      @Nullable StudioPreferences preferences,
+      @Nullable LanguageContext accepted,
+      @Nullable SiteState state,
       Set<CommandForm> forms,
       boolean readArchive)
       throws IOException {
@@ -178,7 +181,8 @@ public record CommandDefaults(
                 forms.contains(CommandForm.NOTE),
                 stored,
                 used,
-                receiptStore)
+                // Read above whenever a form that shows plans is waiting.
+                Objects.requireNonNull(receiptStore))
             : PlanDetails.EMPTY;
     var region = state.region() == null ? siteRegion(site) : state.region();
     return new CommandDefaults(
@@ -199,7 +203,7 @@ public record CommandDefaults(
         labels(site, stored, receipts));
   }
 
-  private static String selector(LanguageContext.Input input) {
+  private static @Nullable String selector(LanguageContext.@Nullable Input input) {
     return input == null ? null : input.selector();
   }
 
@@ -226,7 +230,7 @@ public record CommandDefaults(
     static PlanDetails read(
         Path site,
         List<String> plans,
-        SiteState.Planned confirmation,
+        SiteState.@Nullable Planned confirmation,
         boolean includeRenders,
         StoredInputs stored,
         CommandFlow.Inputs used,
@@ -267,12 +271,12 @@ public record CommandDefaults(
     }
   }
 
-  static String choose(List<String> available, String... preferred) {
+  static String choose(List<String> available, @Nullable String... preferred) {
     for (var value : preferred) if (value != null && available.contains(value)) return value;
     return available.isEmpty() ? "" : available.getFirst();
   }
 
-  CommandDefaults selected(String selectedPlan, String selectedReceipt) {
+  CommandDefaults selected(@Nullable String selectedPlan, @Nullable String selectedReceipt) {
     return new CommandDefaults(
         site,
         snapshots,
@@ -356,7 +360,7 @@ public record CommandDefaults(
       "This site has no plan yet. Choose Create plan… to make one.";
 
   /// Only a literal site declaration supplies a region. An unreadable declaration stays unset.
-  static SiteState.Region siteRegion(Path site) {
+  static SiteState.@Nullable Region siteRegion(Path site) {
     var file = site.resolve("site.ae");
     try {
       if (Files.size(file) > 1024 * 1024) return null;

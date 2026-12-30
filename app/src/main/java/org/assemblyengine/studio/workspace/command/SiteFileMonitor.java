@@ -8,6 +8,7 @@ import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the watcher and the explicit Refresh site files command for one open site. Watcher batches
 /// also invalidate reviews. A manual scan publishes the listing first so editor and engine
@@ -17,7 +18,7 @@ public final class SiteFileMonitor implements AutoCloseable {
   private final LatestRead scan = new LatestRead();
   private Supplier<DemoSite.Listing> discovery;
   private Runnable finished = () -> {};
-  private ArtifactWatcher watcher;
+  private @Nullable ArtifactWatcher watcher;
   private boolean stopped;
   private boolean closed;
 
@@ -28,7 +29,7 @@ public final class SiteFileMonitor implements AutoCloseable {
 
   public void watch(
       LongConsumer designChanged,
-      Consumer<List<Path>> inputsChanged,
+      Consumer<@Nullable List<Path>> inputsChanged,
       Consumer<List<Path>> pathsChanged,
       Consumer<Exception> failed) {
     if (stopped || site.isDemo()) return;

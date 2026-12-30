@@ -2,18 +2,19 @@ package org.assemblyengine.studio.workspace.command;
 
 import java.nio.file.Path;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /// The artifact a surface or form chose. A version binds the choice to inspected bytes.
-public record CommandTarget(Path site, String id, String version) {
+public record CommandTarget(Path site, String id, @Nullable String version) {
   public CommandTarget {
     site = site.toAbsolutePath().normalize();
   }
 
-  public CommandTarget inspected(String version) {
+  public CommandTarget inspected(@Nullable String version) {
     return new CommandTarget(site, id, Objects.requireNonNull(version));
   }
 
-  public boolean changed(String currentVersion) {
+  public boolean changed(@Nullable String currentVersion) {
     return version != null && !version.equals(currentVersion);
   }
 

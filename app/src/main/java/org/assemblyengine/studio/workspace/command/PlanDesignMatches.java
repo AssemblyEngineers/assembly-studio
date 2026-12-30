@@ -7,14 +7,16 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
+import org.jspecify.annotations.Nullable;
 
 /// One background read supplies all design match decisions for an artifact refresh.
 public record PlanDesignMatches(
-    SiteArtifacts.Plan preferred, Map<String, PlanDesignMatch> matches) {
+    SiteArtifacts.@Nullable Plan preferred, Map<String, PlanDesignMatch> matches) {
   public static boolean matchesBytes(
       Path site, List<Path> designs, PlanDesignInputs manifest, String fingerprint)
       throws IOException {
@@ -23,7 +25,10 @@ public record PlanDesignMatches(
   }
 
   static PlanDesignMatches read(
-      Path site, List<Path> designs, List<SiteArtifacts.Plan> plans, SiteState.Planned saved) {
+      Path site,
+      List<Path> designs,
+      List<SiteArtifacts.Plan> plans,
+      SiteState.@Nullable Planned saved) {
     if (plans.isEmpty()) return new PlanDesignMatches(null, Map.of());
     var disk = new Comparison(site, designs);
     var confirmed =
@@ -32,7 +37,11 @@ public record PlanDesignMatches(
             .findFirst()
             .orElse(null);
     var confirmation = disk.confirmed(confirmed, CommandFlowFacts.confirmation(confirmed, saved));
-    var preferred = confirmation != null && confirmation.confirmed() ? confirmed : plans.getFirst();
+    // Only a plan that is listed is ever confirmed.
+    var preferred =
+        confirmation != null && confirmation.confirmed()
+            ? Objects.requireNonNull(confirmed)
+            : plans.getFirst();
     var matches = new HashMap<String, PlanDesignMatch>();
     for (var plan : plans) {
       var match =
@@ -68,15 +77,17 @@ public record PlanDesignMatches(
     }
 
     /// The caller has already matched the generation before giving its confirmation to this read.
-    PlanDesignMatch confirmed(SiteArtifacts.Plan plan, SiteState.Planned saved) {
-      if (saved == null) return null;
+    @Nullable PlanDesignMatch confirmed(
+        SiteArtifacts.@Nullable Plan plan, SiteState.@Nullable Planned saved) {
+      // A confirmation is only found for a plan.
+      if (plan == null || saved == null) return null;
       var fingerprint = saved.designFingerprint();
       if (fingerprint == null) return PlanDesignMatch.UNCONFIRMED;
-      if (plan.designInputs() == null) return PlanDesignMatch.UNKNOWN;
+      var inputs = plan.designInputs();
+      if (inputs == null) return PlanDesignMatch.UNKNOWN;
       if (saved.manifestFingerprint() != null)
         return exact.computeIfAbsent(
-            plan.designInputs().dataFiles(),
-            ignored -> matchBytes(plan.designInputs(), fingerprint));
+            inputs.dataFiles(), ignored -> matchBytes(inputs, fingerprint));
       try {
         return legacy(plan, saved);
       } catch (NoSuchFileException deleted) {
@@ -100,19 +111,24 @@ public record PlanDesignMatches(
 
     private PlanDesignMatch legacy(SiteArtifacts.Plan plan, SiteState.Planned saved)
         throws IOException {
-      if (!saved.designFingerprint().equals(DesignFingerprint.read(site, designs)))
-        return PlanDesignMatch.CHANGED;
+      // confirmed() came here only with a fingerprint and design inputs.
+      if (!Objects.requireNonNull(saved.designFingerprint())
+          .equals(DesignFingerprint.read(site, designs))) return PlanDesignMatch.CHANGED;
       var dated =
           byDate(plan, Instant.ofEpochMilli(saved.createdAt()), DesignFingerprint.lockTime(site));
       // A source-only digest must not turn date evidence for referenced data into a match.
-      return dated == PlanDesignMatch.DATES && plan.designInputs().dataFiles().isEmpty()
+      var inputs = Objects.requireNonNull(plan.designInputs());
+      return dated == PlanDesignMatch.DATES && inputs.dataFiles().isEmpty()
           ? PlanDesignMatch.LEGACY_SOURCE
           : dated;
     }
 
     PlanDesignMatch compare(
-        SiteArtifacts.Plan plan, SiteArtifacts.Plan preferred, PlanDesignMatch confirmation) {
-      if (plan.designInputs() == null) return PlanDesignMatch.UNKNOWN;
+        SiteArtifacts.Plan plan,
+        SiteArtifacts.Plan preferred,
+        @Nullable PlanDesignMatch confirmation) {
+      var inputs = plan.designInputs();
+      if (inputs == null) return PlanDesignMatch.UNKNOWN;
       if (plan != preferred
           && confirmation != null
           && confirmation.confirmed()
@@ -120,8 +136,10 @@ public record PlanDesignMatches(
           && preferred.model() != null) {
         if (!plan.model().equals(preferred.model())) return PlanDesignMatch.CHANGED;
         // Model equality alone cannot transfer the confirmation of another plan's data bytes.
-        if (plan.designInputs().dataFiles().isEmpty()
-            && preferred.designInputs().dataFiles().isEmpty()) return PlanDesignMatch.SAME_MODEL;
+        // A confirmation that holds was found with the preferred plan's design inputs.
+        if (inputs.dataFiles().isEmpty()
+            && Objects.requireNonNull(preferred.designInputs()).dataFiles().isEmpty())
+          return PlanDesignMatch.SAME_MODEL;
       }
       return sourceTime.isPresent()
           ? byDate(plan, plan.modified(), sourceTime.orElseThrow())
@@ -130,7 +148,8 @@ public record PlanDesignMatches(
 
     private PlanDesignMatch byDate(SiteArtifacts.Plan plan, Instant through, Instant localTime) {
       boolean newer = localTime.isAfter(through);
-      for (var dependency : plan.designInputs().dataFiles()) {
+      // Both callers have seen that the plan records its design inputs.
+      for (var dependency : Objects.requireNonNull(plan.designInputs()).dataFiles()) {
         var modified = dataTimes.computeIfAbsent(dependency, this::dataTime);
         if (modified.isEmpty()) return PlanDesignMatch.UNREADABLE;
         newer |= modified.orElseThrow().isAfter(through);

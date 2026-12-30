@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace.command;
 
+import org.jspecify.annotations.Nullable;
+
 /// The next action a blocked command can offer once its inputs and engine are available.
 enum CommandRemedy {
   INSPECT_RECORDS("server.recovery", "Inspect records"),
@@ -27,8 +29,8 @@ enum CommandRemedy {
   }
 
   /// A command still using the site takes precedence over any action to find missing inputs.
-  static CommandRemedy forBlockedCommand(
-      String operation, CommandDefaults choices, boolean siteInUse) {
+  static @Nullable CommandRemedy forBlockedCommand(
+      String operation, @Nullable CommandDefaults choices, boolean siteInUse) {
     if (siteInUse) return INSPECT_RECORDS;
     if (choices == null) return REFRESH_SITE;
     boolean noPlan = choices.plans().ids().isEmpty();

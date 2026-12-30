@@ -6,11 +6,12 @@ import java.util.List;
 import java.util.Locale;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.jspecify.annotations.Nullable;
 
 /// Immutable observations about one saved plan. Receipt and snapshot evidence can change after
 /// inspection, so callers supply them anew each time they ask whether to open Apply.
 public record PlanEvidence(
-    String readProblem,
+    @Nullable String readProblem,
     boolean retryRead,
     boolean blocking,
     CellState cells,
@@ -41,10 +42,10 @@ public record PlanEvidence(
     CREATE_PLAN
   }
 
-  public record Decision(String reason, Recovery recovery) {
+  public record Decision(@Nullable String reason, Recovery recovery) {
     private static final Decision AVAILABLE = new Decision(null, Recovery.NONE);
 
-    public Decision withCommandReason(String reason) {
+    public Decision withCommandReason(@Nullable String reason) {
       if (this.reason != null || reason == null) return this;
       return new Decision(reason, Recovery.CREATE_PLAN);
     }
@@ -129,7 +130,7 @@ public record PlanEvidence(
     return drawsNothing() ? "This plan has no cells to render." : commandReason;
   }
 
-  public Decision apply(String receipt, PlanHistory.World world, boolean designEmpty) {
+  public Decision apply(@Nullable String receipt, PlanHistory.World world, boolean designEmpty) {
     if (receipt != null) {
       return new Decision(applied(receipt), Recovery.ROLL_BACK);
     }
@@ -181,14 +182,14 @@ public record PlanEvidence(
 
   /// The cells of a saved plan by what each one does, or null when the cells were not read. The
   /// Plan pane shows them as figures, and [CellCounts#text] is the sentence the summary leads with.
-  public static CellCounts counts(PlanCells.Result cells) {
+  public static @Nullable CellCounts counts(PlanCells.Result cells) {
     return CellCounts.of(cells);
   }
 
   /// How many cells one element changes in each way.
   ///
   /// @param element the element, or null for cells the plan names no owner of
-  public record ElementChanges(String element, long added, long replaced, long removed) {
+  public record ElementChanges(@Nullable String element, long added, long replaced, long removed) {
     private long total() {
       return added + replaced + removed;
     }
@@ -222,7 +223,7 @@ public record PlanEvidence(
 
   /// How many cells of a plan change in each way, are already as the design has them, or conflict.
   public record CellCounts(long added, long replaced, long removed, long inPlace, long conflicts) {
-    static CellCounts of(PlanCells.Result cells) {
+    static @Nullable CellCounts of(PlanCells.Result cells) {
       var tally = cells.tally();
       if (tally == null) return null;
       return new CellCounts(

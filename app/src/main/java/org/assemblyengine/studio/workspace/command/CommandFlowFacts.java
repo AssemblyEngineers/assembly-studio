@@ -7,13 +7,14 @@ import java.util.List;
 import org.assemblyengine.studio.artifacts.AppliedWorld;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
+import org.jspecify.annotations.Nullable;
 
 public final class CommandFlowFacts {
   private CommandFlowFacts() {}
 
   /// A local file is active only after the engine reports its selector.
-  public static StoredInputs.Stored acceptedSnapshot(
-      List<StoredInputs.Stored> files, String digest) {
+  public static StoredInputs.@Nullable Stored acceptedSnapshot(
+      List<StoredInputs.Stored> files, @Nullable String digest) {
     if (digest == null) return null;
     StoredInputs.Stored tile = null;
     for (var file : files) {
@@ -25,7 +26,10 @@ public final class CommandFlowFacts {
   }
 
   static CommandFlow.Facts read(
-      Path site, List<Path> designs, SiteArtifacts.Snapshot artifacts, SiteState.Planned confirmed)
+      Path site,
+      List<Path> designs,
+      SiteArtifacts.Snapshot artifacts,
+      SiteState.@Nullable Planned confirmed)
       throws IOException {
     var stored = StoredInputs.list(site);
     var designMatches = PlanDesignMatches.read(site, designs, artifacts.plans(), confirmed);
@@ -47,14 +51,15 @@ public final class CommandFlowFacts {
             applied,
             madeFrom,
             designMatches.matches());
-    if (!applied || facts.design(plan.id()) != PlanDesignMatch.CONFIRMED) return facts;
+    if (plan == null || !applied || facts.design(plan.id()) != PlanDesignMatch.CONFIRMED)
+      return facts;
     return facts.withBuiltSnapshot(built(site, plan.id(), madeFrom.snapshot(), snapshots));
   }
 
   /// The newest fetched snapshot when it holds the plan and no other change, or null. Only that one
   /// is read, since it is the one the fetch after an apply saves.
-  private static String built(
-      Path site, String planId, String before, List<StoredInputs.Stored> snapshots) {
+  private static @Nullable String built(
+      Path site, String planId, @Nullable String before, List<StoredInputs.Stored> snapshots) {
     var newest = snapshots.stream().filter(file -> !file.partOfFetch()).findFirst().orElse(null);
     return newest != null && AppliedWorld.holds(site, planId, before, newest.digest())
         ? newest.digest()
@@ -62,8 +67,8 @@ public final class CommandFlowFacts {
   }
 
   /// The confirmation for this generation, or null when the manifest has newer evidence.
-  public static SiteState.Planned confirmation(
-      SiteArtifacts.Plan plan, SiteState.Planned confirmed) {
+  public static SiteState.@Nullable Planned confirmation(
+      SiteArtifacts.@Nullable Plan plan, SiteState.@Nullable Planned confirmed) {
     return plan == null ? null : PlanProvenance.fromCatalog(plan).confirmation(confirmed);
   }
 
@@ -78,7 +83,7 @@ public final class CommandFlowFacts {
   /// later snapshot. When Studio ran Create plan and got this plan, what that run named is the
   /// later word.
   public static CommandFlow.Inputs lastMadeFrom(
-      SiteArtifacts.Plan plan, SiteState.Planned confirmed) {
+      SiteArtifacts.@Nullable Plan plan, SiteState.@Nullable Planned confirmed) {
     return plan == null
         ? CommandFlow.Inputs.UNKNOWN
         : PlanProvenance.fromCatalog(plan).lastMadeFrom(confirmed);

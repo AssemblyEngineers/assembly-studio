@@ -49,6 +49,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// Owns previewed local commands without taking ownership of editor buffers.
 ///
@@ -76,7 +77,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   private final Prose summary;
   private final JButton resultAction = Buttons.secondary("");
   private final JPanel resultActions = new StudioPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
-  private Consumer<LocalCommandRuns.Entry> resultCallback;
+  private @Nullable Consumer<LocalCommandRuns.Entry> resultCallback;
   private final Disclosure historyDisclosure;
   private final Disclosure rawResult;
   private boolean resultShown;
@@ -84,31 +85,31 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   private final JButton background = Buttons.quiet("Run in background");
   private final Progress progress = Progress.bar("Command progress");
   private final AtomicBoolean progressQueued = new AtomicBoolean();
-  private LocalCommandRuns.Entry failureShown;
+  private LocalCommandRuns.@Nullable Entry failureShown;
   private WorkspaceEngine engines = WorkspaceEngine.none();
   private final JButton chooseEngine = Buttons.secondary("Choose engine…");
   private Runnable unsubscribeEngine = () -> {};
   // A runnable command must come from the current preview. Input changes revoke it first.
-  private List<Invocation> displayed;
+  private @Nullable List<Invocation> displayed;
   private boolean defaultsAttached;
-  private CommandDefaults choices;
-  private JTextField target;
+  private @Nullable CommandDefaults choices;
+  private @Nullable JTextField target;
   private long targetRevision;
-  private ServerInputs serverInputs;
-  private SiteMemory memory;
-  private StudioPreferences preferences;
+  private @Nullable ServerInputs serverInputs;
+  private @Nullable SiteMemory memory;
+  private @Nullable StudioPreferences preferences;
   private final JTextArea result;
   private final JButton start;
   private final String runLabel;
   private final JButton cancel;
   private final String operation;
-  private ActionContext actions;
+  private @Nullable ActionContext actions;
   private final JButton remedy = Buttons.secondary("");
-  private CommandRemedy offeredRemedy;
+  private @Nullable CommandRemedy offeredRemedy;
   private LocalCommandRuns owner = new LocalCommandRuns();
-  private LocalCommandRuns.Entry active;
-  private LocalCommandRuns.Entry selected;
-  private LocalCommandRuns.Entry submitted;
+  private LocalCommandRuns.@Nullable Entry active;
+  private LocalCommandRuns.@Nullable Entry selected;
+  private LocalCommandRuns.@Nullable Entry submitted;
   private boolean browsingHistory;
   private final JComboBox<LocalCommandRuns.Entry> history = new JComboBox<>();
   private final Runnable observationChanged =
@@ -135,7 +136,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     return panel;
   }
 
-  public static <T extends LocalCommandPanel> T withDefaults(T panel, CommandDefaults defaults) {
+  public static <T extends LocalCommandPanel> T withDefaults(
+      T panel, @Nullable CommandDefaults defaults) {
     if (defaults == null) return panel;
     panel.refreshDefaults(defaults);
     return panel;
@@ -159,7 +161,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   public static void attachActions(
       JDialog dialog,
       ActionContext actions,
-      SiteMemory memory,
+      @Nullable SiteMemory memory,
       Consumer<ServerInputs.Recovery> recover) {
     var panel = (LocalCommandPanel) dialog.getContentPane();
     panel.attachActions(actions);
@@ -190,7 +192,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     offeredRemedy =
         available ? CommandRemedy.forBlockedCommand(operation, choices, owner.blocked(site)) : null;
     remedy.setVisible(offeredRemedy != null);
-    if (offeredRemedy == null) return;
+    if (offeredRemedy == null || actions == null) return;
     if (actions.unavailableReason(offeredRemedy.actionId()) != null)
       offeredRemedy = CommandRemedy.ENGINE_SETTINGS;
     remedy.setText(offeredRemedy.label());
@@ -227,15 +229,18 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   final void applySelection(CommandForm.Selection selection) {
-    if (selection.target() != null) CommandPickers.attachTarget(target, selection.target());
+    if (selection.target() != null)
+      // A form that is read for a plan or change has made its picker.
+      CommandPickers.attachTarget(Objects.requireNonNull(target), selection.target());
     refreshDefaults(selection.choices());
   }
 
   protected final CommandTarget selectedArtifact() {
-    return CommandPickers.currentTarget(site, target);
+    // Only forms that made a target picker ask for the artifact.
+    return CommandPickers.currentTarget(site, Objects.requireNonNull(target));
   }
 
-  final String selectedTarget() {
+  final @Nullable String selectedTarget() {
     return target == null ? null : target.getText();
   }
 
@@ -269,27 +274,27 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     setResult(message);
   }
 
-  protected final void showInputProblem(String message, String detail) {
+  protected final void showInputProblem(String message, @Nullable String detail) {
     setResult(message, detail);
   }
 
   /// Starts from what the site remembers, and remembers the servers file and server a command is
   /// confirmed with.
-  protected final void remember(SiteMemory remembered) {
+  protected final void remember(@Nullable SiteMemory remembered) {
     memory = remembered;
     if (serverInputs != null) serverInputs.rememberIn(remembered);
   }
 
-  protected final SiteMemory siteMemory() {
+  protected final @Nullable SiteMemory siteMemory() {
     return memory;
   }
 
   /// The form's servers file and server, for a test to drive.
-  final ServerInputs serverInputs() {
+  final @Nullable ServerInputs serverInputs() {
     return serverInputs;
   }
 
-  private SiteState rememberedState() {
+  private @Nullable SiteState rememberedState() {
     return memory == null ? null : memory.state();
   }
 
@@ -308,7 +313,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   protected final void serverPickers(CommandDefaults defaults) {
-    serverInputs.show(defaults.serverChoices());
+    // A form that asks for a server has called serverFields before it shows choices for one.
+    Objects.requireNonNull(serverInputs).show(defaults.serverChoices());
   }
 
   private void loadDefaults() {
@@ -374,7 +380,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     cancel = Buttons.secondary(cancelLabel);
     heading(heading);
     intro(boundary);
-    introText().setName(prefix + "Boundary");
+    // intro() has just made the paragraph.
+    Objects.requireNonNull(introText()).setName(prefix + "Boundary");
 
     historyDisclosure = createHistoryDisclosure(prefix);
     rawResult = createRawResult(prefix);
@@ -527,7 +534,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   /// The check runs under the command's site lease on the same worker as the reviewed invocation.
-  protected final LocalCommandRuns.Entry submit(List<Invocation> frozen, Supplier<String> check) {
+  protected final LocalCommandRuns.Entry submit(
+      List<Invocation> frozen, @Nullable Supplier<@Nullable String> check) {
     if (frozen.size() != 1) throw new IllegalArgumentException("Expected one command.");
     var invocation = frozen.getFirst();
     return check == null
@@ -536,7 +544,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   protected void prepareSubmission(
-      List<Invocation> frozen, BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done) {
+      List<Invocation> frozen,
+      BiConsumer<LocalCommandRuns.@Nullable Entry, @Nullable PreparationProblem> done) {
     LocalCommandRuns.Entry entry;
     try {
       entry = submit(frozen);
@@ -548,7 +557,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   protected final void deliverSubmitted(
-      BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done, LocalCommandRuns.Entry entry) {
+      BiConsumer<LocalCommandRuns.@Nullable Entry, @Nullable PreparationProblem> done,
+      LocalCommandRuns.Entry entry) {
     try {
       done.accept(entry, null);
     } catch (RuntimeException failure) {
@@ -573,7 +583,9 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   protected final LocalCommandRuns.Entry submitBatch(
-      List<Invocation> frozen, LocalCommandRuns.BatchRun batch, Supplier<String> preflight) {
+      List<Invocation> frozen,
+      LocalCommandRuns.BatchRun batch,
+      Supplier<@Nullable String> preflight) {
     return owner.submitBatch(operation, frozen, batch, deadlineMillis, preflight);
   }
 
@@ -598,13 +610,13 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   protected final JTextField choiceField(
-      FormLayout.Form form, String label, String name, String hint) {
+      FormLayout.Form form, String label, String name, @Nullable String hint) {
     var field = newField(name);
     form.field(label, FormLayout.slot(field), hint);
     return field;
   }
 
-  public static void inputHint(Prose note, JTextField field, String text, boolean error) {
+  public static void inputHint(Prose note, JTextField field, @Nullable String text, boolean error) {
     note.setText(text == null ? "" : text);
     note.setVisible(text != null);
     StudioTheme.fg(note, error ? "danger-text" : "text-secondary");
@@ -678,7 +690,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   /// Checks form fields even while no engine is selected.
-  protected String inputProblem() {
+  protected @Nullable String inputProblem() {
     return null;
   }
 
@@ -690,7 +702,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   ///
   /// @param frozen the commands about to run, never empty
   /// @return the paragraph, or null to say nothing
-  protected String effect(List<Invocation> frozen) {
+  protected @Nullable String effect(List<Invocation> frozen) {
     return null;
   }
 
@@ -748,7 +760,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     fit();
   }
 
-  private void setStartReason(String reason) {
+  private void setStartReason(@Nullable String reason) {
     Buttons.block(start, reason);
     startReason.setText(reason == null ? "" : reason);
     startReason.setVisible(reason != null && failureShown == null);
@@ -805,7 +817,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     refreshHistory(null);
   }
 
-  private void refreshHistory(LocalCommandRuns.Entry preferred) {
+  private void refreshHistory(LocalCommandRuns.@Nullable Entry preferred) {
     var retained = owner.history(site, operation);
     boolean preferredRetained = preferred != null && retained.contains(preferred);
     boolean selectedRetained = selected != null && retained.contains(selected);
@@ -818,7 +830,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     followRunningSelection();
   }
 
-  private void rebuildHistory(List<LocalCommandRuns.Entry> retained, LocalCommandRuns.Entry keep) {
+  private void rebuildHistory(
+      List<LocalCommandRuns.Entry> retained, LocalCommandRuns.@Nullable Entry keep) {
     rebuildingHistory = true;
     try {
       history.removeAllItems();
@@ -860,6 +873,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     updateRunControls();
     finishActiveRun();
     if (selected == submitted
+        && selected != null
         && resultCallback != null
         && CommandRunFeedback.opensResult(operation, selected)) {
       var entry = selected;
@@ -887,18 +901,16 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   private void showSelectedRun() {
-    result.setText(CommandRunFeedback.details(selected, historyEvicted));
+    // showObservation() returns early while no run is selected.
+    var run = Objects.requireNonNull(selected);
+    result.setText(CommandRunFeedback.details(run, historyEvicted));
     result.setCaretPosition(0);
-    showFailureFrame(selected == submitted && selected.renderFailure() ? selected : null);
-    summary.setText(friendlyResult(operation, selected, snapshotInUse));
-    summarized = selected;
-    showResultRows(
-        selected == submitted
-            || selected.running()
-            || selected.releaseBlocked()
-            || browsingHistory);
+    showFailureFrame(run == submitted && run.renderFailure() ? run : null);
+    summary.setText(friendlyResult(operation, run, snapshotInUse));
+    summarized = run;
+    showResultRows(run == submitted || run.running() || run.releaseBlocked() || browsingHistory);
     updateRunLabel();
-    closeLabel(resultShown && !selected.running() ? "Close" : "Cancel");
+    closeLabel(resultShown && !run.running() ? "Close" : "Cancel");
     updateRemedy();
     updateProgress();
     updateResultAction();
@@ -938,7 +950,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
         selected != null && selected.running() && LocalCommandRuns.supportsBackground(operation);
     progress.setVisible(running);
     if (!running) return;
-    var task = selected.progress();
+    // Only a selected run is ever running.
+    var task = Objects.requireNonNull(selected).progress();
     if (!selected.cancellationRequested()) {
       summary.setText(
           task.detail().isEmpty() ? task.title() + "…" : task.title() + " · " + task.detail());
@@ -955,20 +968,20 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     throw new IllegalStateException("Expected a Render failure frame.");
   }
 
-  private void showFailureFrame(LocalCommandRuns.Entry entry) {
+  private void showFailureFrame(LocalCommandRuns.@Nullable Entry entry) {
     if (failureShown == entry) return;
     failureShown = entry;
     closeLabel(entry == null ? "Cancel" : "Close");
     if (entry == null) {
       resultAction.putClientProperty(FlatClientProperties.STYLE_CLASS, null);
-      introText().setVisible(true);
+      Objects.requireNonNull(introText()).setVisible(true);
       commands.setVisible(true);
       body(confirmation);
       primary(start);
       resultActions.add(resultAction);
       selectionChanged();
     } else {
-      introText().setVisible(false);
+      Objects.requireNonNull(introText()).setVisible(false);
       startReason.setVisible(false);
       chooseEngine.setVisible(false);
       body(failureBody(entry));
@@ -1022,7 +1035,8 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     return "Preparing command…";
   }
 
-  private void submissionFinished(LocalCommandRuns.Entry entry, PreparationProblem error) {
+  private void submissionFinished(
+      LocalCommandRuns.@Nullable Entry entry, @Nullable PreparationProblem error) {
     if (!SwingUtilities.isEventDispatchThread()) {
       SwingUtilities.invokeLater(() -> submissionFinished(entry, error));
       return;
@@ -1082,7 +1096,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
     setResult(message, null);
   }
 
-  private void setResult(String message, String detail) {
+  private void setResult(String message, @Nullable String detail) {
     result.setText(detail == null ? message : detail);
     result.setCaretPosition(0);
     summary.setText(message);
@@ -1103,7 +1117,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   // until the window says, a line claims only that the snapshot was saved.
   private Predicate<String> snapshotInUse = digest -> false;
   // The run whose status line the summary shows, or null while it shows something else.
-  private LocalCommandRuns.Entry summarized;
+  private LocalCommandRuns.@Nullable Entry summarized;
 
   /// Lets the status line say whether the site uses a snapshot a fetch saved.
   public final void snapshotInUse(Predicate<String> inUse) {

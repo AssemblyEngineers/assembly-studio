@@ -27,6 +27,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.jspecify.annotations.Nullable;
 
 /// The servers file and server of a command form: usable inputs, or what is wrong and the ways out
 /// of it, never both. Usable inputs may come with a notice of what changed since the site last used
@@ -39,7 +40,7 @@ public final class ServerInputs {
   ///
   /// @param configuration the file to act on, or null for the one Studio makes by default
   /// @param trouble what is wrong, which decides what the window does
-  public record Recovery(Path configuration, ServerChoices.Trouble trouble) {
+  public record Recovery(@Nullable Path configuration, ServerChoices.Trouble trouble) {
     String label() {
       return switch (trouble) {
         case NO_FILE, FILE_GONE, SERVER_GONE, IN_SITE -> "Add server…";
@@ -65,11 +66,11 @@ public final class ServerInputs {
   private final BooleanSupplier editable;
   private final Runnable changed;
   private FileBrowser browser = FileBrowser.CHOOSERS;
-  private SiteMemory memory;
+  private @Nullable SiteMemory memory;
   private Map<String, SiteState.ServerFacts> facts = Map.of();
-  private Consumer<Recovery> recovery;
-  private Recovery request;
-  private JComboBox<String> picker;
+  private @Nullable Consumer<Recovery> recovery;
+  private @Nullable Recovery request;
+  private @Nullable JComboBox<String> picker;
   private boolean loading;
   private long generation;
 
@@ -107,7 +108,7 @@ public final class ServerInputs {
     form.field(fileLabel, pathRow).field("Server", serverRow).full(message).full(offers);
   }
 
-  public void onRecovery(Consumer<Recovery> recovery) {
+  public void onRecovery(@Nullable Consumer<Recovery> recovery) {
     this.recovery = recovery;
     recover.setEnabled(recovery != null);
   }
@@ -118,7 +119,7 @@ public final class ServerInputs {
   }
 
   /// Where [#remember] keeps the file and server, or null to keep nothing.
-  public void rememberIn(SiteMemory memory) {
+  public void rememberIn(@Nullable SiteMemory memory) {
     this.memory = memory;
   }
 
@@ -140,7 +141,7 @@ public final class ServerInputs {
   }
 
   /// What the site remembers now, for the event thread to hand to the checks below.
-  public SiteState remembered() {
+  public @Nullable SiteState remembered() {
     return memory == null ? null : memory.state();
   }
 
@@ -153,7 +154,7 @@ public final class ServerInputs {
     diskReads = Objects.requireNonNull(executor);
   }
 
-  void remember(Path file, String name, SiteState.ServerFacts now, boolean keepKnown) {
+  void remember(Path file, String name, SiteState.@Nullable ServerFacts now, boolean keepKnown) {
     reserveChoice(file, name, now, keepKnown).run();
   }
 
@@ -166,7 +167,7 @@ public final class ServerInputs {
   ///   dry run changes nothing in the world, so it must not be what makes a changed sandbox mark or
   ///   port the known one: only a run confirmed with the change on show does that
   public Runnable reserveChoice(
-      Path file, String name, SiteState.ServerFacts now, boolean keepKnown) {
+      Path file, String name, SiteState.@Nullable ServerFacts now, boolean keepKnown) {
     if (memory == null || !file.isAbsolute() || !ServerConfiguration.validName(name))
       return () -> {};
     var kept = memory;
@@ -208,12 +209,13 @@ public final class ServerInputs {
     StudioTheme.fg(message, troubled ? "text-secondary" : "warning-text");
     offers.setVisible(troubled);
     showPath(configuration, problem);
-    if (problem != null) showRecovery(request, problem.message());
+    if (problem != null)
+      showRecovery(Objects.requireNonNull(request), problem.message()); // set above
     else showPicker(choices);
     changed.run();
   }
 
-  private void showPath(Path configuration, ServerChoices.Problem problem) {
+  private void showPath(@Nullable Path configuration, ServerChoices.@Nullable Problem problem) {
     // A file that is not there is no input, so its path is said in the message and not kept in
     // the field a command is built from.
     var pathText =
@@ -257,7 +259,7 @@ public final class ServerInputs {
           new DefaultListCellRenderer() {
             @Override
             public java.awt.Component getListCellRendererComponent(
-                JList<?> list, Object value, int index, boolean selected, boolean focus) {
+                JList<?> list, @Nullable Object value, int index, boolean selected, boolean focus) {
               return super.getListCellRendererComponent(
                   list, value == null ? "Choose a server" : value, index, selected, focus);
             }
@@ -273,15 +275,16 @@ public final class ServerInputs {
   /// Asks for a servers file and reads it in place, so the form the person opened stays open.
   private void browse() {
     if (!editable.getAsBoolean()) return;
-    Path start = request == null || request.configuration() == null ? null : folder();
+    Path start =
+        request == null || request.configuration() == null ? null : folder(request.configuration());
     browser
         .file(chooseFile, "Choose servers file", "Open servers file", start, "json")
         .ifPresent(this::read);
   }
 
   /// The folder the troubled file is or was in, when that folder is still there.
-  private Path folder() {
-    var parent = request.configuration().toAbsolutePath().getParent();
+  private static @Nullable Path folder(Path configuration) {
+    var parent = configuration.toAbsolutePath().getParent();
     return parent != null && Files.isDirectory(parent) ? parent : null;
   }
 

@@ -1,8 +1,10 @@
 package org.assemblyengine.studio.workspace.command;
 
+import java.util.Objects;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.jspecify.annotations.Nullable;
 
 /// Which saved artifact a form consumes. A missing explicit target is never interchangeable with a
 /// default, even if the site now has only one other choice.
@@ -23,8 +25,11 @@ public enum CommandForm {
       "This change cannot be rolled back. Choose a completed Apply that has not been rolled back.";
 
   public record Selection(
-      CommandDefaults choices, String refusal, CommandTarget target, PlanInspection.Result plan) {
-    Selection(CommandDefaults choices, String refusal) {
+      CommandDefaults choices,
+      @Nullable String refusal,
+      @Nullable CommandTarget target,
+      PlanInspection.@Nullable Result plan) {
+    Selection(CommandDefaults choices, @Nullable String refusal) {
       this(choices, refusal, null, null);
     }
   }
@@ -43,7 +48,7 @@ public enum CommandForm {
 
   /// Read under the site lease, immediately before the worker starts the frozen command. Only a
   /// deliberate new choice may replace the version passed in by another surface.
-  public String recheck(CommandTarget target) {
+  public @Nullable String recheck(CommandTarget target) {
     if (this == CHECK) {
       // Picker choices may have no inspected version, but still need a fresh receipt and request.
       var result = ReceiptInspection.inspect(target.site(), target.id());
@@ -63,7 +68,7 @@ public enum CommandForm {
         : "The file recording this change was modified. Choose the change again or choose another.";
   }
 
-  String refusal(String id, CommandDefaults available) {
+  @Nullable String refusal(@Nullable String id, CommandDefaults available) {
     if (id == null) return null;
     var missing = missing(id, available);
     if (missing != null) return missing;
@@ -73,14 +78,14 @@ public enum CommandForm {
     return null;
   }
 
-  private String missing(String id, CommandDefaults available) {
+  private @Nullable String missing(String id, CommandDefaults available) {
     if (readsPlanTarget()) return available.plans().ids().contains(id) ? null : PLAN_MISSING;
     if (this != CHECK && this != ROLLBACK)
       throw new IllegalArgumentException(this + " does not take a plan or receipt.");
     return available.receipts().all().ids().contains(id) ? null : RECEIPT_MISSING;
   }
 
-  CommandDefaults select(String id, CommandDefaults available) {
+  CommandDefaults select(@Nullable String id, CommandDefaults available) {
     if (id == null) return available;
     var reason = refusal(id, available);
     if (reason != null) throw new IllegalArgumentException(reason);
@@ -90,7 +95,7 @@ public enum CommandForm {
 
   /// Runs after the picker read. The requested ID must still denote an eligible artifact in this
   /// site, and a surface that showed a version must still be looking at the same saved bytes.
-  Selection readTarget(CommandTarget target, CommandDefaults available) {
+  Selection readTarget(@Nullable CommandTarget target, CommandDefaults available) {
     if (target == null) return new Selection(available, null);
     if (!target.site().equals(available.site())) {
       var reason =
@@ -154,14 +159,16 @@ public enum CommandForm {
             "The file recording this change was modified. Read it again before opening the command.");
     if (refusal != null) return new Selection(available, refusal);
     // The targeted read can be newer than the headers read for the picker.
+    // readReceipt has already returned when there is no receipt.
+    var receipt = Objects.requireNonNull(result.receipt());
     var current =
         available.withReceipts(
-            available.receipts().withStatus(target.id(), result.receipt().recordedStatus()));
+            available.receipts().withStatus(target.id(), receipt.recordedStatus()));
     return new Selection(
         current.selected(null, target.id()), null, target.inspected(result.version()), null);
   }
 
-  private static String checkReceiptRefusal(
+  private static @Nullable String checkReceiptRefusal(
       CommandTarget target, ReceiptInspection.Result result, String changedReason) {
     // A readable ineligible state gives a more useful refusal than the version alone.
     if (result.receipt() != null) {

@@ -19,6 +19,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.site.SiteComponents;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
+import org.jspecify.annotations.Nullable;
 
 /// Disk reads for one site. The saved artifact list and its detail pane can refresh independently.
 /// Selecting a receipt supersedes a plan read, and vice versa.
@@ -48,7 +49,8 @@ public final class SiteArtifactReads implements AutoCloseable {
     }
   }
 
-  public record ReceiptDisplay(ReceiptInspection.Result receipt, String rollbackStoreProblem) {}
+  public record ReceiptDisplay(
+      ReceiptInspection.Result receipt, @Nullable String rollbackStoreProblem) {}
 
   /// Where finished reads go on, given each continuation once it is ready. The window passes its
   /// own deliveries, so these reads need nothing else from it.
@@ -68,7 +70,7 @@ public final class SiteArtifactReads implements AutoCloseable {
   private final LatestRead tick = new LatestRead();
   private long generation;
   private boolean readingPlan;
-  private String tickSelector;
+  private @Nullable String tickSelector;
 
   /// @param deliveries publishes each finished catalog and detail read
   public SiteArtifactReads(
@@ -189,7 +191,8 @@ public final class SiteArtifactReads implements AutoCloseable {
   /// The catalog and the selected snapshot can both establish a tick. Each new catalog retires the
   /// supplemental read, since it may already have checked the same file.
   public void snapshotTick(
-      String selector, BiConsumer<String, SiteArtifacts.SnapshotFacts> publish) {
+      @Nullable String selector,
+      BiConsumer<String, SiteArtifacts.@Nullable SnapshotFacts> publish) {
     if (selector == null) {
       clearSnapshotTick();
     } else if (!tick.pending() || !selector.equals(tickSelector)) {

@@ -4,6 +4,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import javax.swing.SwingWorker;
+import org.jspecify.annotations.Nullable;
 
 /// One replaceable read, owned by the event thread. Each instance corresponds to one destination in
 /// the UI. A plan and a receipt share a destination, for example.
@@ -11,7 +12,7 @@ import javax.swing.SwingWorker;
 /// Cancellation alone cannot protect that destination. A finished task can already have queued its
 /// callback, and an interrupted filesystem read may still return successfully.
 public final class LatestRead implements AutoCloseable {
-  private SwingWorker<?, ?> current;
+  private @Nullable SwingWorker<?, ?> current;
   private Consumer<Runnable> delivery;
   private boolean closed;
 

@@ -13,11 +13,13 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The stored snapshots, manifests and registry dumps a site holds, found by the file names the
 /// Engine's store gives them: `<sha256>.json` under `.ae/snapshots/`, `.ae/manifests/` and
@@ -71,7 +73,7 @@ public record StoredInputs(
   /// Excludes the staged snapshot and any tiles it names when following stored files. [#snapshots]
   /// still includes those files for explicit choices. Prefer a manifest over a tile, then use
   /// modification time and digest so filesystem listing order never decides the context.
-  public Optional<Stored> newestSnapshot(String staged) {
+  public Optional<Stored> newestSnapshot(@Nullable String staged) {
     var stagedTiles =
         staged == null ? Set.<String>of() : manifestTiles.getOrDefault(staged, Set.of());
     return snapshots.stream()
@@ -92,7 +94,7 @@ public record StoredInputs(
   /// they are, so a chooser can always show what the site has and what was chosen for it.
   ///
   /// @param kept the digests to keep on offer, any of them null
-  public static List<Stored> choices(List<Stored> snapshots, String... kept) {
+  public static List<Stored> choices(List<Stored> snapshots, @Nullable String... kept) {
     var keep = java.util.Arrays.stream(kept).filter(java.util.Objects::nonNull).toList();
     return snapshots.stream()
         .filter(file -> !file.partOfFetch() || keep.contains(file.digest()))
@@ -132,7 +134,8 @@ public record StoredInputs(
       var bytes = input.readNBytes(MANIFEST_LIMIT + 1);
       if (bytes.length > MANIFEST_LIMIT) return Set.of();
       var found = new HashSet<String>();
-      if (Json.object(Json.parse(new String(bytes, StandardCharsets.UTF_8))).get("tiles")
+      var manifestText = new String(bytes, StandardCharsets.UTF_8);
+      if (Json.object(Objects.requireNonNull(Json.parse(manifestText))).get("tiles")
           instanceof List<?> listed)
         for (var tile : listed)
           if (Json.object(tile).get("digest") instanceof String digest

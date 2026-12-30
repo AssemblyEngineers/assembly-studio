@@ -10,6 +10,7 @@ import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.ui.Dates;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Plan confirmation can repeat for an existing plan. Neither that time nor a file's modification
@@ -18,18 +19,18 @@ import org.assemblyengine.studio.ui.Dates;
  * @param inPlaceManifest the manifest for which Create plan found every declared element already in
  *     place, independently of which run supplied the date
  */
-public record ArtifactDate(Instant time, String source, String inPlaceManifest) {
+public record ArtifactDate(Instant time, String source, @Nullable String inPlaceManifest) {
   ArtifactDate(Instant time, String source) {
     this(time, source, null);
   }
 
-  public boolean provesInPlace(String version) {
+  public boolean provesInPlace(@Nullable String version) {
     return version != null && version.equals(inPlaceManifest);
   }
 
   static Map<String, ArtifactDate> recorded(
       Path site,
-      SiteState.Planned saved,
+      SiteState.@Nullable Planned saved,
       LocalCommandRuns local,
       MutationRuns mutations,
       List<SiteArtifacts.Receipt> catalog) {
@@ -41,7 +42,7 @@ public record ArtifactDate(Instant time, String source, String inPlaceManifest) 
   ///   file is written again when its Apply is rolled back.
   static Map<String, ArtifactDate> recorded(
       Path site,
-      SiteState.Planned saved,
+      SiteState.@Nullable Planned saved,
       LocalCommandRuns local,
       MutationRuns mutations,
       List<SiteArtifacts.Receipt> catalog,
@@ -51,7 +52,7 @@ public record ArtifactDate(Instant time, String source, String inPlaceManifest) 
 
   static Map<String, ArtifactDate> recorded(
       Path site,
-      SiteState.Planned saved,
+      SiteState.@Nullable Planned saved,
       LocalCommandRuns local,
       MutationRuns mutations,
       SiteArtifacts.Snapshot catalog,
@@ -63,12 +64,12 @@ public record ArtifactDate(Instant time, String source, String inPlaceManifest) 
 
   private static Map<String, ArtifactDate> recorded(
       Path site,
-      SiteState.Planned saved,
+      SiteState.@Nullable Planned saved,
       LocalCommandRuns local,
       MutationRuns mutations,
       List<SiteArtifacts.Receipt> catalog,
       Map<String, SiteState.Dated> remembered,
-      Map<String, SiteArtifacts.Plan> plans) {
+      @Nullable Map<String, SiteArtifacts.Plan> plans) {
     var dates = new HashMap<String, ArtifactDate>();
     var receipts = new HashMap<String, SiteArtifacts.Receipt>();
     for (var receipt : catalog) receipts.put(receipt.id(), receipt);
@@ -106,10 +107,10 @@ public record ArtifactDate(Instant time, String source, String inPlaceManifest) 
       Map<String, ArtifactDate> dates,
       String id,
       SiteState.Dated date,
-      SiteArtifacts.Receipt receipt,
+      SiteArtifacts.@Nullable Receipt receipt,
       Path site,
-      SiteState.Planned saved,
-      Map<String, SiteArtifacts.Plan> plans) {
+      SiteState.@Nullable Planned saved,
+      @Nullable Map<String, SiteArtifacts.Plan> plans) {
     var plan = plans == null ? null : plans.get(id);
     var version = date.inPlaceManifest();
     boolean sameManifest =
@@ -130,13 +131,16 @@ public record ArtifactDate(Instant time, String source, String inPlaceManifest) 
   private static void recordConfirmation(
       Map<String, ArtifactDate> dates,
       SiteState.Planned saved,
-      Map<String, SiteArtifacts.Plan> plans) {
+      @Nullable Map<String, SiteArtifacts.Plan> plans) {
     if (holdsForPlan(saved, plans))
-      dates.merge(saved.planId(), plan(saved.planId(), null, saved), ArtifactDate::later);
+      dates.merge(
+          saved.planId(),
+          new ArtifactDate(Instant.ofEpochMilli(saved.createdAt()), "Confirmed"),
+          ArtifactDate::later);
   }
 
   private static boolean holdsForPlan(
-      SiteState.Planned observed, Map<String, SiteArtifacts.Plan> plans) {
+      SiteState.Planned observed, @Nullable Map<String, SiteArtifacts.Plan> plans) {
     if (plans == null) return true;
     return CommandFlowFacts.confirmation(plans.get(observed.planId()), observed) != null;
   }
@@ -144,8 +148,8 @@ public record ArtifactDate(Instant time, String source, String inPlaceManifest) 
   private static boolean matchesPlanDate(
       String id,
       SiteState.Dated date,
-      SiteState.Planned saved,
-      Map<String, SiteArtifacts.Plan> plans) {
+      SiteState.@Nullable Planned saved,
+      @Nullable Map<String, SiteArtifacts.Plan> plans) {
     if (plans == null) return true;
     if (saved != null) {
       if (saved.planId().equals(id) && date.at() == saved.createdAt())
@@ -258,7 +262,7 @@ public record ArtifactDate(Instant time, String source, String inPlaceManifest) 
     return time == null ? "Date unavailable" : source + " " + Dates.format(time);
   }
 
-  public static String fileTime(Instant time) {
+  public static String fileTime(@Nullable Instant time) {
     return time == null || time.equals(Instant.EPOCH)
         ? "Date unavailable"
         : "File modified " + Dates.format(time);

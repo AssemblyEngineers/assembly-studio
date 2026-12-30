@@ -6,10 +6,12 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.zip.ZipFile;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// The asset archive Studio knows for a game version, so a second site on the same version does not
 /// build or choose one again.
@@ -19,9 +21,9 @@ import org.assemblyengine.studio.json.Json;
 ///
 /// @param directory the folder that holds the remembered paths and the archives Studio builds, or
 ///   null when the window has no configuration folder
-public record GameAssets(Path directory) {
+public record GameAssets(@Nullable Path directory) {
   /// The archives of the games of the configuration folder `config`, which holds the preferences.
-  public static GameAssets in(Path config) {
+  public static GameAssets in(@Nullable Path config) {
     return new GameAssets(
         config == null ? null : config.resolve("asset-archives").resolve("games"));
   }
@@ -35,7 +37,7 @@ public record GameAssets(Path directory) {
   ///
   /// The remembered path is a file anyone can replace, so the archive is read for the game it says
   /// it was built for: an archive of another version, or one that does not say, is never used.
-  public Optional<Path> known(String game) {
+  public Optional<Path> known(@Nullable String game) {
     if (directory == null || game == null || game.isBlank()) return Optional.empty();
     var remembered = directory.resolve(stem(game) + ".txt");
     try {
@@ -67,7 +69,9 @@ public record GameAssets(Path directory) {
       if (entry == null || entry.getSize() > 64 * 1024) return Optional.empty();
       try (var in = zip.getInputStream(entry)) {
         var text = new String(in.readNBytes(64 * 1024), StandardCharsets.UTF_8);
-        return Json.object(Json.parse(text)).get("game") instanceof String game && !game.isBlank()
+        return Json.object(Objects.requireNonNull(Json.parse(text))).get("game")
+                    instanceof String game
+                && !game.isBlank()
             ? Optional.of(game)
             : Optional.empty();
       }
@@ -82,7 +86,7 @@ public record GameAssets(Path directory) {
   /// @param registry the selector of the block list: its digest, or a prefix of one when it came
   ///   from the command line or the initialization options, which names the one stored file whose
   ///   digest starts with it, as for `ae plan`
-  public static Optional<String> registryGame(Path site, String registry) {
+  public static Optional<String> registryGame(Path site, @Nullable String registry) {
     if (registry == null || !registry.matches("[0-9a-f]{1,64}")) return Optional.empty();
     var stored = site.resolve(".ae").resolve("registry");
     Path file = null;
@@ -103,7 +107,8 @@ public record GameAssets(Path directory) {
     }
     try {
       if (!Files.isRegularFile(file)) return Optional.empty();
-      return Json.object(Json.read(file)).get("game") instanceof String game && !game.isBlank()
+      return Json.object(Objects.requireNonNull(Json.read(file))).get("game") instanceof String game
+              && !game.isBlank()
           ? Optional.of(game)
           : Optional.empty();
     } catch (RuntimeException unreadable) {
@@ -121,7 +126,7 @@ public record GameAssets(Path directory) {
   public record BuildOutput(Path path) {
     /// A build may proceed only if it created this directory itself.
     public void reserve() throws IOException {
-      var folder = path.getParent();
+      var folder = Objects.requireNonNull(path.getParent()); // newBuildOutput puts it in one.
       Files.createDirectories(folder.getParent());
       Files.createDirectory(folder);
     }
@@ -129,7 +134,7 @@ public record GameAssets(Path directory) {
     /// Once the engine has finished, remove a rejected output from a directory this build reserved.
     /// Only touch the expected file and its directory, which may contain unexpected files.
     public void discard() {
-      var folder = path.getParent();
+      var folder = Objects.requireNonNull(path.getParent()); // newBuildOutput puts it in one.
       try {
         if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) return;
         Files.deleteIfExists(path);

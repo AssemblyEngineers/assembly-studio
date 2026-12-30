@@ -7,6 +7,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.DefaultComboBoxModel;
@@ -26,6 +27,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps the exact command input in the document behind each picker.
 public final class CommandPickers {
@@ -48,7 +50,8 @@ public final class CommandPickers {
     return field.getName();
   }
 
-  static JComboBox<String> choices(JTextField field, List<String> values, String preferred) {
+  static JComboBox<String> choices(
+      JTextField field, List<String> values, @Nullable String preferred) {
     @SuppressWarnings("unchecked")
     var existing = (JComboBox<String>) field.getClientProperty("commandPicker");
     var picker = existing == null ? new JComboBox<String>() : existing;
@@ -87,7 +90,7 @@ public final class CommandPickers {
     } finally {
       picker.putClientProperty("refreshing", Boolean.FALSE);
     }
-    String selected = available ? chosen : "";
+    String selected = available ? Objects.requireNonNull(chosen) : "";
     if (!field.getText().equals(selected)) field.setText(selected);
     describeChoice(field, picker, selected);
     return picker;
@@ -110,7 +113,7 @@ public final class CommandPickers {
     return "<html>" + Html.escape(text).replace("\n", "<br>") + "</html>";
   }
 
-  static PlanPickerLabel selectedPlanLabel(JTextField field) {
+  static @Nullable PlanPickerLabel selectedPlanLabel(JTextField field) {
     return field.getClientProperty(IDENTITY_DEFAULTS) instanceof CommandDefaults defaults
         ? defaults.planDetails().labels().get(field.getText())
         : null;
@@ -156,7 +159,7 @@ public final class CommandPickers {
 
   private static final class IdentityRenderer extends DefaultListCellRenderer {
     private final CommandDefaults defaults;
-    private PlanPickerLabel closedPlan;
+    private @Nullable PlanPickerLabel closedPlan;
 
     IdentityRenderer(CommandDefaults defaults) {
       this.defaults = defaults;
@@ -362,7 +365,7 @@ public final class CommandPickers {
     }
   }
 
-  private static Path chooserFolder(String value) {
+  private static @Nullable Path chooserFolder(String value) {
     if (value.isBlank()) return null;
     try {
       return Path.of(value).toAbsolutePath().getParent();

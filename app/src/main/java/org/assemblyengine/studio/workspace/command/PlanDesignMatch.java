@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace.command;
 
+import org.jspecify.annotations.Nullable;
+
 /// What Studio can say about one saved plan and the files currently on disk.
 public enum PlanDesignMatch {
   CONFIRMED(true, "The saved design inputs match the ones confirmed for this plan."),
@@ -38,7 +40,7 @@ public enum PlanDesignMatch {
     return note;
   }
 
-  public PlanOutOfDate issue() {
+  public @Nullable PlanOutOfDate issue() {
     if (current) return null;
     return switch (this) {
       case CHANGED -> PlanOutOfDate.DESIGN;

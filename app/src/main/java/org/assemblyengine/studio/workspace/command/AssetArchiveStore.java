@@ -5,12 +5,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;
+import org.jspecify.annotations.Nullable;
 
 /// Where one site's chosen asset archive is remembered.
 ///
@@ -19,7 +21,7 @@ import org.assemblyengine.studio.workspace.dock.LayoutStore;
 /// site, never in the site. The file holds the archive's absolute path on one line.
 ///
 /// @param file the file that holds the path, or null when this window has no configuration folder
-public record AssetArchiveStore(Path file) {
+public record AssetArchiveStore(@Nullable Path file) {
   private static final SaveQueue WRITES = new SaveQueue("studio-archive-save-");
 
   public CompletableFuture<Void> queueWrite(SaveQueue.Write write) {
@@ -35,7 +37,7 @@ public record AssetArchiveStore(Path file) {
 
   /// The store for a site, under the folder that holds the preferences file.
   public static AssetArchiveStore forSite(
-      StudioPreferences preferences, Path siteRoot, String siteName) {
+      @Nullable StudioPreferences preferences, Path siteRoot, String siteName) {
     if (preferences == null) return NONE;
     return new AssetArchiveStore(
         preferences
@@ -80,7 +82,8 @@ public record AssetArchiveStore(Path file) {
 
   private boolean awaitWrite() {
     try {
-      WRITES.forFile(file).get();
+      // Asked only of a store that keeps a file.
+      WRITES.forFile(Objects.requireNonNull(file)).get();
       return true;
     } catch (InterruptedException cancelled) {
       Thread.currentThread().interrupt();
@@ -97,7 +100,9 @@ public record AssetArchiveStore(Path file) {
   }
 
   private Path dismissalFile() {
-    return file.resolveSibling(file.getFileName() + ".hint-dismissed");
+    // Callers have returned already for a store that keeps nothing.
+    var kept = Objects.requireNonNull(file);
+    return kept.resolveSibling(kept.getFileName() + ".hint-dismissed");
   }
 
   /// Forgets the choice, and remembers that the archive was removed: a site with no choice takes up

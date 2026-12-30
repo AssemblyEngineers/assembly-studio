@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.command;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.FetchRegistryEvents;
@@ -9,6 +10,7 @@ import org.assemblyengine.studio.cli.FetchSnapshotEvents;
 import org.assemblyengine.studio.cli.FetchTiles;
 import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.jspecify.annotations.Nullable;
 
 /// Explains where a fetch stopped and what it had already saved.
 final class FetchCommandFeedback {
@@ -39,14 +41,15 @@ final class FetchCommandFeedback {
         : failure + " " + saved;
   }
 
-  private static String savedSnapshot(RenderBatch.Result batch, Predicate<String> snapshotInUse) {
+  private static @Nullable String savedSnapshot(
+      RenderBatch.Result batch, Predicate<String> snapshotInUse) {
     for (var child : batch.children()) {
       if (child.status() != RenderBatch.Status.RENDERED
           || Step.of(child) != Step.SNAPSHOT
           || child.report() == null
           || !(child.report().observation() instanceof CommandReport.Fetch fetch)
           || !fetch.stored()) continue;
-      var digest = FetchTiles.digest(fetch.path());
+      var digest = FetchTiles.digest(Objects.requireNonNull(fetch.path())); // It is stored.
       return digest != null && snapshotInUse.test(digest)
           ? "The world snapshot was saved and the site uses it."
           : "The world snapshot was saved.";
@@ -91,7 +94,7 @@ final class FetchCommandFeedback {
       return child.invocation().arguments().get(2).equals("snapshot") ? SNAPSHOT : REGISTRY;
     }
 
-    String describeRefusalOrFault(String output, String server) {
+    @Nullable String describeRefusalOrFault(String output, String server) {
       // Only use details that validate against the expected event, command and server.
       if (this == SNAPSHOT) {
         var refusal = FetchSnapshotEvents.parse(output, 1, server, true);
@@ -119,7 +122,7 @@ final class FetchCommandFeedback {
           + RAW_RESULT;
     }
 
-    private String connectionFailure(String server, String path) {
+    private @Nullable String connectionFailure(String server, String path) {
       var uri = httpEndpoint(path);
       if (uri == null) return null;
       String address = uri.getHost() + (uri.getPort() < 0 ? "" : ":" + uri.getPort());
@@ -147,7 +150,7 @@ final class FetchCommandFeedback {
         .anyMatch(f -> f.code().equals("AE6001") && f.cause().equals("unauthorized"));
   }
 
-  private static URI httpEndpoint(String path) {
+  private static @Nullable URI httpEndpoint(String path) {
     try {
       var uri = URI.create(path);
       if (("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))

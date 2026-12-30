@@ -8,6 +8,7 @@ import java.util.Map;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 import org.assemblyengine.studio.workspace.command.CommandDefaults.Choices;
+import org.jspecify.annotations.Nullable;
 
 /// Check uses the recorded kind and state of one receipt. Roll back also needs its relationships to
 /// the whole store, which may be unknown even when a selected receipt is readable.
@@ -15,7 +16,7 @@ public record ReceiptChoices(
     Choices all,
     List<String> rollbackIds,
     Map<String, RecordedStatus> statuses,
-    String rollbackStoreProblem) {
+    @Nullable String rollbackStoreProblem) {
   public ReceiptChoices {
     rollbackIds = List.copyOf(rollbackIds);
     statuses = Map.copyOf(statuses);
@@ -30,7 +31,7 @@ public record ReceiptChoices(
       List<String> ids,
       List<String> rollbackIds,
       boolean check,
-      String rollbackStoreProblem) {
+      @Nullable String rollbackStoreProblem) {
     var statuses = new HashMap<String, RecordedStatus>();
     if (check)
       for (var id : ids) {
@@ -40,7 +41,7 @@ public record ReceiptChoices(
     return new ReceiptChoices(Choices.from(ids), rollbackIds, statuses, rollbackStoreProblem);
   }
 
-  ReceiptChoices preferring(String id) {
+  ReceiptChoices preferring(@Nullable String id) {
     return new ReceiptChoices(all.preferring(id), rollbackIds, statuses, rollbackStoreProblem);
   }
 
@@ -51,7 +52,7 @@ public record ReceiptChoices(
     return new ReceiptChoices(all, rollbackIds, changed, rollbackStoreProblem);
   }
 
-  public String checkRefusal(String id) {
+  public @Nullable String checkRefusal(@Nullable String id) {
     return id == null ? null : ReceiptEligibility.checkReason(statuses.get(id));
   }
 

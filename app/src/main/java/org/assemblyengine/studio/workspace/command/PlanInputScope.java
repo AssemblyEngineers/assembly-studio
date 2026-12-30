@@ -11,6 +11,7 @@ import java.util.TreeSet;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.jspecify.annotations.Nullable;
 
 /// The source and dependency paths behind a catalog's design comparisons. A write to a folder can
 /// replace any input below it. Sort paths during the read so finding those inputs needs only a
@@ -36,7 +37,7 @@ public final class PlanInputScope {
 
   /// Source selection and the root lock are common to every plan. Only the validated manifest can
   /// make a data file an input to a particular plan.
-  public Set<String> affected(Path root, List<Path> changed) {
+  public Set<String> affected(Path root, @Nullable List<Path> changed) {
     if (changed == null) return Set.copyOf(plans);
     var affected = new HashSet<String>();
     for (var written : changed) {

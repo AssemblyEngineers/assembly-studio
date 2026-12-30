@@ -13,12 +13,13 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
+import org.jspecify.annotations.Nullable;
 
 /// One read at a time for this site. A watcher can queue newer picker data while a read is in
 /// flight. Only a new request for the same form or closing it can supersede an explicit handoff.
 public final class CommandFormReads implements AutoCloseable {
   private record Delivery(
-      CommandTarget target, Consumer<CommandForm.Selection> use, boolean refresh) {}
+      @Nullable CommandTarget target, Consumer<CommandForm.Selection> use, boolean refresh) {}
 
   private final Function<Set<CommandForm>, Callable<CommandDefaults>> snapshot;
   private final BiConsumer<Throwable, Runnable> failed;
@@ -44,7 +45,7 @@ public final class CommandFormReads implements AutoCloseable {
   public static CommandFormReads forSite(
       DemoSite site,
       StudioPreferences preferences,
-      SiteMemory memory,
+      @Nullable SiteMemory memory,
       boolean readsArchive,
       WorkspaceProblems problems) {
     return new CommandFormReads(
@@ -64,7 +65,8 @@ public final class CommandFormReads implements AutoCloseable {
                 retry));
   }
 
-  public void request(CommandForm form, CommandTarget target, Consumer<CommandForm.Selection> use) {
+  public void request(
+      CommandForm form, @Nullable CommandTarget target, Consumer<CommandForm.Selection> use) {
     if (closed) return;
     pending.put(form, new Delivery(target, use, false));
     retryVersion++;
@@ -86,7 +88,7 @@ public final class CommandFormReads implements AutoCloseable {
   /// If the watcher has seen a change to the target, an older read may have already finished
   /// checking it. Queue a fresh read without interrupting the one in flight. Unknown changes still
   /// refresh the pickers, and explicit targets are checked at the end of each read.
-  public void artifactsChanged(List<Path> paths) {
+  public void artifactsChanged(@Nullable List<Path> paths) {
     if (closed || paths == null) return;
     pending.replaceAll((form, delivery) ->
         delivery.target() != null

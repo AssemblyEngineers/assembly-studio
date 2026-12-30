@@ -5,13 +5,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /// A site can be shared. The servers file holds keys and must stay outside it.
 public final class ServerFileLocation {
   private ServerFileLocation() {}
 
   /// Resolve existing paths and files that have yet to be created on the disk worker.
-  public static boolean inSite(Path site, Path file) {
+  public static boolean inSite(@Nullable Path site, @Nullable Path file) {
     return refusal(site, file, false) != null;
   }
 
@@ -20,7 +21,7 @@ public final class ServerFileLocation {
   /// inside it both make the location unsuitable.
   ///
   /// @param named include the folder when a dialog may refer to multiple sites
-  public static String refusal(Path site, Path file, boolean named) {
+  public static @Nullable String refusal(@Nullable Path site, @Nullable Path file, boolean named) {
     if (site == null || file == null) return null;
     var folder = site.toAbsolutePath().normalize();
     var realFolder = real(folder, 0);

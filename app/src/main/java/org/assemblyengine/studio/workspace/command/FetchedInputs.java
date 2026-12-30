@@ -3,9 +3,10 @@ package org.assemblyengine.studio.workspace.command;
 import java.util.Objects;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteContext;
+import org.jspecify.annotations.Nullable;
 
 /// The files stored by a fetch. Each input is optional because a fetch can store just one file.
-public record FetchedInputs(String snapshot, String registry) {
+public record FetchedInputs(@Nullable String snapshot, @Nullable String registry) {
   public static final FetchedInputs NONE = new FetchedInputs(null, null);
 
   public boolean empty() {
@@ -27,7 +28,10 @@ public record FetchedInputs(String snapshot, String registry) {
   }
 
   private static LanguageContext.Change change(
-      String fetched, String remembered, String current, String fallback) {
+      @Nullable String fetched,
+      @Nullable String remembered,
+      @Nullable String current,
+      @Nullable String fallback) {
     var selected = fetched == null ? fallback : follow(fetched, remembered, current);
     return selected == null || Objects.equals(selected, current)
         ? LanguageContext.Change.KEEP
@@ -42,13 +46,15 @@ public record FetchedInputs(String snapshot, String registry) {
         projected(registry, remembered.registry(), current.registry()));
   }
 
-  private static String projected(String fetched, String remembered, String current) {
+  private static @Nullable String projected(
+      @Nullable String fetched, @Nullable String remembered, @Nullable String current) {
     if (fetched == null) return current;
     if (current == null && remembered != null) return null;
     return follow(fetched, remembered, current);
   }
 
-  private static String follow(String fetched, String remembered, String current) {
+  private static @Nullable String follow(
+      String fetched, @Nullable String remembered, @Nullable String current) {
     return remembered != null && remembered.equals(current) ? current : fetched;
   }
 

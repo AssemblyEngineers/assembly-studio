@@ -28,7 +28,7 @@ public final class ArchiveSelection {
 
   /// Each check creates a new instance. The scene uses its identity to rebuild the atlas even when
   /// a replacement archive has the same path.
-  public record Checked(Path path, String game, Stamp stamp) {
+  public record Checked(Path path, @Nullable String game, Stamp stamp) {
     public boolean stillAvailable() {
       try {
         return stamp.equals(Stamp.read(path))
@@ -39,7 +39,8 @@ public final class ArchiveSelection {
     }
   }
 
-  public record Decision(Eligibility eligibility, Checked archive, String message) {
+  public record Decision(
+      Eligibility eligibility, @Nullable Checked archive, @Nullable String message) {
     public static Decision refuse(String message) {
       return new Decision(Eligibility.REFUSED, null, message);
     }
@@ -73,13 +74,17 @@ public final class ArchiveSelection {
   }
 
   public static Decision inspect(
-      Path path, Surface surface, String planGame, Supplier<BlockListGame> blockList) {
+      Path path,
+      Surface surface,
+      @Nullable String planGame,
+      @Nullable Supplier<BlockListGame> blockList) {
     var file = inspectFile(path, surface);
     if (file.eligibility() == Eligibility.REFUSED) return file;
-    var mismatch = planGameProblem(file.archive(), planGame);
+    var archive = Objects.requireNonNull(file.archive()); // inspectFile has one unless it refuses.
+    var mismatch = planGameProblem(archive, planGame);
     if (mismatch != null) return Decision.refuse(mismatch);
     if (file.eligibility() == Eligibility.RENDER_ONLY || blockList == null) return file;
-    return compatible(file.archive(), planGame, blockList.get());
+    return compatible(archive, planGame, blockList.get());
   }
 
   private static Decision inspectFile(Path path, Surface surface) {
@@ -102,7 +107,8 @@ public final class ArchiveSelection {
     }
   }
 
-  public static String planGameProblem(Checked archive, String planGame) {
+  public static @Nullable String planGameProblem(
+      @Nullable Checked archive, @Nullable String planGame) {
     if (archive == null
         || archive.game() == null
         || planGame == null
@@ -114,7 +120,8 @@ public final class ArchiveSelection {
         + ".";
   }
 
-  private static Decision compatible(Checked archive, String planGame, BlockListGame list) {
+  private static Decision compatible(
+      Checked archive, @Nullable String planGame, BlockListGame list) {
     if (list.changed()) return Decision.refuse("The block list changed. Choose the archive again.");
     var previewGame = list.version();
     if (previewGame == null)

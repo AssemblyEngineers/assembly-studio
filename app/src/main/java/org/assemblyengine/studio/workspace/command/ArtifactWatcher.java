@@ -10,6 +10,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.lsp.SavedDocumentWrites;
 import org.assemblyengine.studio.lsp.SiteWatcher;
+import org.jspecify.annotations.Nullable;
 
 /// Coalesces site file events and command completions into UI refreshes without an engine session.
 /// Subscribe on construction of the workspace and close with it. Callbacks run on the EDT; disk
@@ -121,7 +122,7 @@ public final class ArtifactWatcher implements AutoCloseable {
       new CopyOnWriteArrayList<>();
   // The watcher acknowledges its registration with an empty event before reporting changes.
   private boolean registering = true;
-  private Consumer<java.util.List<Path>> inputsObserved = paths -> {};
+  private Consumer<java.util.@Nullable List<Path>> inputsObserved = paths -> {};
   private volatile boolean closed;
 
   /// @param writtenAt when Studio wrote a file that still is as it left it
@@ -182,7 +183,7 @@ public final class ArtifactWatcher implements AutoCloseable {
 
   /// Retire evidence as soon as a disk event arrives. The catalog read stays debounced, and a
   /// command's refresh request cannot stand in for an observation that inputs changed.
-  void onFilesObserved(Consumer<java.util.List<Path>> listener) {
+  void onFilesObserved(Consumer<java.util.@Nullable List<Path>> listener) {
     inputsObserved = listener;
   }
 

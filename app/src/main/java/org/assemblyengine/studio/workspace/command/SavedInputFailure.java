@@ -1,16 +1,18 @@
 package org.assemblyengine.studio.workspace.command;
 
+import java.util.Objects;
 import java.util.concurrent.TimeoutException;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.lsp.LanguageServer.SavedInput;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// A failed attempt to select saved inputs. Only a refusal that identifies a single input allows
 /// Studio to point to its chooser. The caller knows whether a retry restores saved inputs or
 /// repeats a new selection.
-public record SavedInputFailure(SavedInput input, String description, String details) {
+public record SavedInputFailure(@Nullable SavedInput input, String description, String details) {
   public static final String RETRY_SAVED = "language.retry-saved-files";
   public static final String RETRY_SELECTION = "language.retry-selection";
 
@@ -41,7 +43,7 @@ public record SavedInputFailure(SavedInput input, String description, String det
     };
   }
 
-  public static SavedInput rejectedInput(Throwable failure) {
+  public static @Nullable SavedInput rejectedInput(Throwable failure) {
     return switch (failedInput(failure)) {
       case "snapshot" -> SavedInput.SNAPSHOT;
       case "registry" -> SavedInput.BLOCK_LIST;
@@ -49,7 +51,7 @@ public record SavedInputFailure(SavedInput input, String description, String det
     };
   }
 
-  public static String failedInput(Throwable failure) {
+  public static @Nullable String failedInput(Throwable failure) {
     return WorkspaceEngine.unwrap(failure) instanceof ServeRefusal refusal
         ? refusal.failedInput()
         : null;
@@ -59,7 +61,9 @@ public record SavedInputFailure(SavedInput input, String description, String det
     var cause = WorkspaceEngine.unwrap(failure);
     if (cause instanceof ServeRefusal refusal) return refusal.describe();
     if (cause instanceof TimeoutException) return "The engine didn’t answer in time.";
-    if (cause instanceof LiveLanguageServer.RequestFailure request) return request.getMessage();
+    // A request failure is always made with a headline.
+    if (cause instanceof LiveLanguageServer.RequestFailure request)
+      return Objects.requireNonNull(request.getMessage());
     return "Studio couldn’t set the world snapshot or block list.";
   }
 }

@@ -2,7 +2,9 @@ package org.assemblyengine.studio.workspace.command;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.jspecify.annotations.Nullable;
 
 /// Receipt evidence is specific to the world a plan targets. A server choice affects both the
 /// history shown for a plan and which recovery command can be offered.
@@ -11,7 +13,8 @@ public final class PlanHistory {
 
   /// A failed tick read settles only the selector it tried. A different selection has pending
   /// evidence until its read finishes, so the Inspector can wait before calling it unknown.
-  public record SnapshotTicks(Map<String, SiteArtifacts.SnapshotFacts> ticks, String checked) {
+  public record SnapshotTicks(
+      Map<String, SiteArtifacts.SnapshotFacts> ticks, @Nullable String checked) {
     public static final SnapshotTicks EMPTY = new SnapshotTicks(Map.of(), null);
 
     public SnapshotTicks {
@@ -22,7 +25,7 @@ public final class PlanHistory {
       return selector.equals(checked) || ticks.containsKey(selector);
     }
 
-    public SnapshotTicks withRead(String selector, SiteArtifacts.SnapshotFacts facts) {
+    public SnapshotTicks withRead(String selector, SiteArtifacts.@Nullable SnapshotFacts facts) {
       if (facts == null) return new SnapshotTicks(ticks, selector);
       var read = new HashMap<>(ticks);
       read.put(selector, facts);
@@ -33,13 +36,14 @@ public final class PlanHistory {
         SiteArtifacts.Snapshot catalog,
         CommandFlow.Inputs made,
         CommandFlow.Inputs used,
-        String server) {
+        @Nullable String server) {
       var selector = made.snapshot();
       return World.of(catalog, made, used, selector == null ? null : ticks.get(selector), server);
     }
 
     /// Null while the current snapshot is still being read.
-    public World siteWorld(SiteArtifacts.Snapshot catalog, CommandFlow.Inputs used, String server) {
+    public @Nullable World siteWorld(
+        SiteArtifacts.Snapshot catalog, CommandFlow.Inputs used, @Nullable String server) {
       if (used.snapshot() == null) return World.NO_SNAPSHOT;
       return checked(used.snapshot()) ? planWorld(catalog, used, used, server) : null;
     }
@@ -61,7 +65,7 @@ public final class PlanHistory {
   /// uses, the tick in that snapshot and the tick by which each receipt's run finished.
   ///
   /// @param receipt for [Kind#CHANGED], the receipt whose run changed the world after the snapshot
-  public record World(Kind kind, SiteArtifacts.Receipt receipt) {
+  public record World(Kind kind, SiteArtifacts.@Nullable Receipt receipt) {
     public enum Kind {
       /// The site uses the snapshot, and no run has written to the world since it was fetched.
       CURRENT,
@@ -98,8 +102,8 @@ public final class PlanHistory {
         SiteArtifacts.Snapshot catalog,
         CommandFlow.Inputs made,
         CommandFlow.Inputs used,
-        SiteArtifacts.SnapshotFacts snapshot,
-        String server) {
+        SiteArtifacts.@Nullable SnapshotFacts snapshot,
+        @Nullable String server) {
       if (made.snapshot() == null) return UNKNOWN;
       if (made.otherSnapshot(used)) return new World(Kind.OTHER_SNAPSHOT, null);
       if (snapshot == null) return UNKNOWN;
@@ -109,7 +113,10 @@ public final class PlanHistory {
         if (receipt.changedTick() != null
             && sameWorld(catalog, receipt, snapshot.dimension(), server)
             && receipt.changedTick() > tick
-            && (latest == null || receipt.changedTick() > latest.changedTick())) latest = receipt;
+            // Only a receipt with a changed tick is ever kept.
+            && (latest == null
+                || receipt.changedTick() > Objects.requireNonNull(latest.changedTick())))
+          latest = receipt;
       return latest == null ? new World(Kind.CURRENT, null) : new World(Kind.CHANGED, latest);
     }
 
@@ -123,7 +130,7 @@ public final class PlanHistory {
         SiteArtifacts.Snapshot catalog,
         SiteArtifacts.Receipt receipt,
         String dimension,
-        String server) {
+        @Nullable String server) {
       if (server != null && !receipt.server().isEmpty() && !receipt.server().equals(server))
         return false;
       // A receipt names its dimension only when it records no run; a run's is its plan's.
@@ -136,8 +143,10 @@ public final class PlanHistory {
 
     /// Why the plan can no longer say its design is in the world, for [Kind#CHANGED].
     public String changed() {
+      // of() gives a changed world its receipt, one with a changed tick.
+      var receipt = Objects.requireNonNull(this.receipt);
       var name = kindName(receipt.kind()) + " " + CommandDefaults.shortId(receipt.id());
-      return (receipt.changedTick() == Long.MAX_VALUE
+      return (Objects.requireNonNull(receipt.changedTick()) == Long.MAX_VALUE
               ? name + " hasn’t finished, so the world may have changed"
               : name + " changed the world")
           + " after this plan’s world snapshot was fetched. Fetch the world again to see what it"
@@ -148,8 +157,9 @@ public final class PlanHistory {
     /// cells are already in place: that word was read from the site's world snapshot, which is
     /// older than the run.
     public String olderSnapshot() {
+      var receipt = Objects.requireNonNull(this.receipt);
       var name = kindName(receipt.kind()) + " " + CommandDefaults.shortId(receipt.id());
-      return receipt.changedTick() == Long.MAX_VALUE
+      return Objects.requireNonNull(receipt.changedTick()) == Long.MAX_VALUE
           ? name
               + " hasn’t finished, so the world snapshot may be older than what it wrote. Studio"
               + " can’t tell whether these cells are in place now."
@@ -162,7 +172,7 @@ public final class PlanHistory {
   /// The id of the receipt of the Apply that holds a plan in the world on the server the catalog
   /// was read for, or null. It is the rule that makes [SiteArtifacts.Plan#applied] true, so the
   /// Plan pane and the toolbar, which reads that, agree.
-  public static String applyOf(SiteArtifacts.Snapshot catalog, String plan) {
+  public static @Nullable String applyOf(SiteArtifacts.Snapshot catalog, String plan) {
     for (var saved : catalog.plans())
       if (saved.id().equals(plan))
         return SiteArtifacts.holdingApply(
@@ -172,7 +182,7 @@ public final class PlanHistory {
 
   /// What to know before applying a staged plan an earlier Apply stopped partway through on the
   /// server the catalog was read for, or null. Apply sends the stages that are not applied.
-  public static String stoppedPartway(SiteArtifacts.Snapshot catalog, String plan) {
+  public static @Nullable String stoppedPartway(SiteArtifacts.Snapshot catalog, String plan) {
     for (var saved : catalog.plans()) {
       if (!saved.id().equals(plan) || saved.applied() || saved.stages() == null) continue;
       int stages = saved.stages();
@@ -190,7 +200,8 @@ public final class PlanHistory {
   }
 
   /// The most recent completed rollback on this server, unless the plan is currently applied.
-  public static SiteArtifacts.Receipt rollbackOf(SiteArtifacts.Snapshot catalog, String plan) {
+  public static SiteArtifacts.@Nullable Receipt rollbackOf(
+      SiteArtifacts.Snapshot catalog, String plan) {
     for (var saved : catalog.plans()) if (saved.id().equals(plan) && saved.applied()) return null;
     SiteArtifacts.Receipt newest = null;
     for (var receipt : catalog.receipts())

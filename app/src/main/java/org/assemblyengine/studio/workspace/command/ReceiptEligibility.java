@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.command;
 
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
+import org.jspecify.annotations.Nullable;
 
 /// Rules about one inspected receipt. Rollback also needs the recorded store relationships.
 public final class ReceiptEligibility {
@@ -17,7 +18,7 @@ public final class ReceiptEligibility {
 
   /// A missing header leaves eligibility unknown. Only an inspected Apply in the done state can
   /// reach the verifier.
-  public static String checkReason(RecordedStatus status) {
+  public static @Nullable String checkReason(@Nullable RecordedStatus status) {
     if (status == null) return null;
     if ("rollback".equals(status.kind())) return CHECK_ROLLBACK;
     if (!"apply".equals(status.kind())) return "Check requires a completed Apply.";
@@ -41,7 +42,7 @@ public final class ReceiptEligibility {
     };
   }
 
-  public static String rollbackReason(ReceiptInspection.Receipt receipt) {
+  public static @Nullable String rollbackReason(ReceiptInspection.Receipt receipt) {
     if (receipt.kind().equals("rollback")) return "A roll back cannot itself be rolled back.";
     return switch (receipt.state()) {
       case "done" ->
@@ -51,7 +52,7 @@ public final class ReceiptEligibility {
     };
   }
 
-  public static String readReason(ReceiptInspection.Result result) {
+  public static @Nullable String readReason(ReceiptInspection.Result result) {
     if (result.tooLarge()) return "This change is too large for Studio to open.";
     return switch (result.status()) {
       case UNVERIFIED -> null;

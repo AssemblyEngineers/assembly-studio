@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
@@ -25,6 +26,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 public final class ReceiptNotePanel extends LocalCommandPanel {
   interface Run extends LocalCommandPanel.Run {}
@@ -39,16 +41,25 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
       String name,
       List<SavedRender> renders,
       boolean rollback,
-      InspectorStore inspector) {}
+      @Nullable InspectorStore inspector) {}
 
+  // The superclass constructor calls addFields, which sets these.
+  @SuppressWarnings("NullAway.Init")
   private JTextField plan, by;
-  private Prose byHint;
-  private JList<SavedRender> available;
-  private JCheckBox rollback, rememberBy;
-  private CommandDefaults defaults;
-  private Review displayedReview;
 
-  private String changedRender;
+  @SuppressWarnings("NullAway.Init")
+  private Prose byHint;
+
+  @SuppressWarnings("NullAway.Init")
+  private JList<SavedRender> available;
+
+  @SuppressWarnings("NullAway.Init")
+  private JCheckBox rollback, rememberBy;
+
+  private @Nullable CommandDefaults defaults;
+  private @Nullable Review displayedReview;
+
+  private @Nullable String changedRender;
 
   public static JDialog show(
       Component parent,
@@ -104,7 +115,7 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
   protected void addFields(FormLayout.Form form) {
     plan = targetField(form, "Plan", "receiptNotePlan");
     by = choiceField(form, "By", "receiptNoteBy", NAME_HELP);
-    byHint = form.hintAt(1, 0);
+    byHint = Objects.requireNonNull(form.hintAt(1, 0)); // NAME_HELP, just added.
     byHint.setName("receiptNoteByHint");
     inputHint(byHint, by, NAME_HELP, false);
     rollback = new JCheckBox("Record renders for rollback");
@@ -207,7 +218,7 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
   }
 
   @Override
-  protected String inputProblem() {
+  protected @Nullable String inputProblem() {
     var name = by.getText();
     boolean validName = ReceiptNote.isInspectorName(name);
     boolean picked = !available.isSelectionEmpty();
@@ -223,13 +234,14 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
 
   @Override
   protected LocalCommandRuns.Entry submit(List<Invocation> frozen) {
-    var review = displayedReview;
+    // invocation() has set this for the command being submitted.
+    var review = Objects.requireNonNull(displayedReview);
     if (!review.equals(currentReview()))
       return submit(frozen, () -> "The inspection inputs changed. Review the command again.");
     return submit(frozen, () -> recheck(review));
   }
 
-  private String recheck(Review review) {
+  private @Nullable String recheck(Review review) {
     var plan = review.plan();
     String reason = CommandForm.NOTE.recheck(plan);
     if (reason != null) return reason;
@@ -263,7 +275,7 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
   }
 
   @Override
-  protected String effect(List<Invocation> frozen) {
+  protected @Nullable String effect(List<Invocation> frozen) {
     var review = displayedReview;
     if (review == null) return null;
     return "Studio will record that "

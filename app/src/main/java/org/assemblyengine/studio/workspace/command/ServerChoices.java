@@ -10,6 +10,7 @@ import java.util.Map;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.jspecify.annotations.Nullable;
 
 /// The candidate servers for one site. The remembered destination has priority. If it goes missing,
 /// leave the command unselected until the builder chooses a replacement.
@@ -22,18 +23,22 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 ///   and never opens straight onto a review.
 /// @param facts what the file says of each matching server, for the site to remember
 public record ServerChoices(
-    Path configuration,
+    @Nullable Path configuration,
     List<String> matching,
     String preferred,
-    Problem problem,
-    String notice,
+    @Nullable Problem problem,
+    @Nullable String notice,
     Map<String, SiteState.ServerFacts> facts) {
   public ServerChoices {
     matching = List.copyOf(matching);
     facts = Map.copyOf(facts);
   }
 
-  ServerChoices(Path configuration, List<String> matching, String preferred, Problem problem) {
+  ServerChoices(
+      @Nullable Path configuration,
+      List<String> matching,
+      String preferred,
+      @Nullable Problem problem) {
     this(configuration, matching, preferred, problem, null, Map.of());
   }
 
@@ -61,12 +66,14 @@ public record ServerChoices(
   record Problem(Trouble kind, String message) {}
 
   /// Compare the exact reviewed destination with the site's last choice on the disk worker.
-  public static String changedSince(
-      SiteState state, Path file, String name, SiteState.ServerFacts now) {
-    return remembers(state, file, name) ? changed(file, name, state.serverFacts(), now) : null;
+  public static @Nullable String changedSince(
+      @Nullable SiteState state, Path file, String name, SiteState.@Nullable ServerFacts now) {
+    return state != null && remembers(state, file, name)
+        ? changed(file, name, state.serverFacts(), now)
+        : null;
   }
 
-  static boolean remembers(SiteState state, Path file, String name) {
+  static boolean remembers(@Nullable SiteState state, Path file, String name) {
     if (state == null || state.serversFile() == null || !name.equals(state.server())) return false;
     Path remembered = state.serversFile();
     try {
@@ -80,7 +87,8 @@ public record ServerChoices(
 
   /// Load on the disk worker. Global defaults are suitable only when the site has never selected a
   /// file. Losing a remembered file requires an explicit new choice.
-  public static ServerChoices initial(Path site, StudioPreferences preferences, SiteState state) {
+  public static ServerChoices initial(
+      Path site, @Nullable StudioPreferences preferences, @Nullable SiteState state) {
     state = state == null ? SiteState.empty() : state;
     if (state.serversFile() != null) {
       return remembered(site, state.serversFile(), state.server(), state.serverFacts());
@@ -103,7 +111,7 @@ public record ServerChoices(
   }
 
   private static ServerChoices remembered(
-      Path site, Path file, String server, SiteState.ServerFacts known) {
+      Path site, Path file, @Nullable String server, SiteState.@Nullable ServerFacts known) {
     // A site that remembers a file in its own folder has none Studio will use.
     var refusal = ServerFileLocation.refusal(site, file, false);
     if (refusal != null) return inSiteChoices(refusal);
@@ -155,16 +163,22 @@ public record ServerChoices(
   }
 
   /// A replaced file can send an unchanged server name to a different destination.
-  private static String changed(
-      Path file, String server, SiteState.ServerFacts known, List<ServerConfiguration.Server> now) {
+  private static @Nullable String changed(
+      Path file,
+      @Nullable String server,
+      SiteState.@Nullable ServerFacts known,
+      List<ServerConfiguration.Server> now) {
     if (server == null) return null;
     var entry = now.stream().filter(e -> e.name().equals(server)).findFirst().orElse(null);
     if (entry == null) return null;
     return changed(file, server, known, new SiteState.ServerFacts(entry.sandbox(), entry.port()));
   }
 
-  private static String changed(
-      Path file, String server, SiteState.ServerFacts known, SiteState.ServerFacts entry) {
+  private static @Nullable String changed(
+      Path file,
+      String server,
+      SiteState.@Nullable ServerFacts known,
+      SiteState.@Nullable ServerFacts entry) {
     if (known == null || entry == null) return null;
     var changes = new ArrayList<String>();
     if (known.sandbox() && !entry.sandbox()) changes.add("is no longer marked as a sandbox");
@@ -182,7 +196,8 @@ public record ServerChoices(
         + ". Check that it is still the server you mean before you run a command.";
   }
 
-  static ServerChoices fromFile(Path site, Path configuration, String remembered, String global) {
+  static ServerChoices fromFile(
+      Path site, Path configuration, @Nullable String remembered, @Nullable String global) {
     var refusal = ServerFileLocation.refusal(site, configuration, false);
     if (refusal != null) return inSiteChoices(refusal);
     if (!Files.isRegularFile(configuration)) {

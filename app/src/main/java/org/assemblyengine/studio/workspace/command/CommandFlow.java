@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.jspecify.annotations.Nullable;
 
 /// The toolbar offers only the actions useful for the current design.
 public record CommandFlow(Facts facts, Inputs used, Activity activity, Design design) {
@@ -34,10 +35,10 @@ public record CommandFlow(Facts facts, Inputs used, Activity activity, Design de
 
   /// The stored files a plan is compiled against besides the design: a world snapshot and a block
   /// list, each by the 64 hexadecimal digits that name its file. A null says it is not known.
-  public record Inputs(String snapshot, String registry) {
+  public record Inputs(@Nullable String snapshot, @Nullable String registry) {
     public static final Inputs UNKNOWN = new Inputs(null, null);
 
-    public static Inputs fromSelectors(String snapshot, String registry) {
+    public static Inputs fromSelectors(@Nullable String snapshot, @Nullable String registry) {
       return new Inputs(SiteArtifacts.digest(snapshot), SiteArtifacts.digest(registry));
     }
 
@@ -67,16 +68,16 @@ public record CommandFlow(Facts facts, Inputs used, Activity activity, Design de
   public record Facts(
       List<StoredInputs.Stored> snapshots,
       boolean registry,
-      String newestPlan,
+      @Nullable String newestPlan,
       boolean applied,
       Inputs planInputs,
       Map<String, PlanDesignMatch> designs,
-      String builtSnapshot) {
+      @Nullable String builtSnapshot) {
     /// Facts with no snapshot that is known to hold the newest plan.
     public Facts(
         List<StoredInputs.Stored> snapshots,
         boolean registry,
-        String newestPlan,
+        @Nullable String newestPlan,
         boolean applied,
         Inputs planInputs,
         Map<String, PlanDesignMatch> designs) {
@@ -96,11 +97,11 @@ public record CommandFlow(Facts facts, Inputs used, Activity activity, Design de
     public static final Facts EMPTY =
         new Facts(List.of(), false, null, false, Inputs.UNKNOWN, Map.of());
 
-    Facts withBuiltSnapshot(String digest) {
+    Facts withBuiltSnapshot(@Nullable String digest) {
       return new Facts(snapshots, registry, newestPlan, applied, planInputs, designs, digest);
     }
 
-    public PlanDesignMatch design(String plan) {
+    public PlanDesignMatch design(@Nullable String plan) {
       return plan == null
           ? PlanDesignMatch.UNKNOWN
           : designs.getOrDefault(plan, PlanDesignMatch.UNKNOWN);

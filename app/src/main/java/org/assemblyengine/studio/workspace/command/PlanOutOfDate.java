@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace.command;
 
+import org.jspecify.annotations.Nullable;
+
 /// One comparison supplies the same explanation to the summary, render, review and preview. Design
 /// evidence leads the short label, including when it is inconclusive. The full explanation can also
 /// include a difference in the world snapshot or block list.
@@ -25,7 +27,8 @@ public record PlanOutOfDate(String brief, String sentence, boolean design, boole
     return of(design ? DESIGN : null, inputsBrief, inputsSentence);
   }
 
-  public static PlanOutOfDate of(PlanOutOfDate design, String inputsBrief, String inputsSentence) {
+  public static PlanOutOfDate of(
+      @Nullable PlanOutOfDate design, String inputsBrief, String inputsSentence) {
     return design != null
         ? new PlanOutOfDate(
             design.brief() + " · " + inputsBrief,

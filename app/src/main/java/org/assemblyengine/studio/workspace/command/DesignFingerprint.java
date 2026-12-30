@@ -24,6 +24,7 @@ import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
+import org.jspecify.annotations.Nullable;
 
 /// Content identity of the local files used by a plan. The design listing supplies the source
 /// files, the lock pins components and libraries, and the validated manifest supplies the exact
@@ -33,19 +34,19 @@ final class DesignFingerprint {
 
   private DesignFingerprint() {}
 
-  record Source(String designs, String lock) {}
+  record Source(String designs, @Nullable String lock) {}
 
   @FunctionalInterface
   interface ChangeTime {
-    FileTime read(Path path) throws IOException;
+    @Nullable FileTime read(Path path) throws IOException;
   }
 
   record Prepared(
       Source source,
       Instant beforeCommand,
       Map<String, FileDigest> knownData,
-      ChangeTime changeTime) {
-    String settle(Path site, PlanDesignInputs manifest) throws IOException {
+      @Nullable ChangeTime changeTime) {
+    @Nullable String settle(Path site, PlanDesignInputs manifest) throws IOException {
       var inputs = new Inputs(site, changeTime);
       var after = inputs.source(designFiles(site), beforeCommand);
       if (!source.equals(after)) return null;
@@ -53,11 +54,12 @@ final class DesignFingerprint {
     }
   }
 
-  static Prepared prepare(Path site, SiteState.Planned previous) throws IOException {
+  static Prepared prepare(Path site, SiteState.@Nullable Planned previous) throws IOException {
     return prepare(site, previous, changeTime(site));
   }
 
-  static Prepared prepare(Path site, SiteState.Planned previous, ChangeTime changeTime)
+  static Prepared prepare(
+      Path site, SiteState.@Nullable Planned previous, @Nullable ChangeTime changeTime)
       throws IOException {
     var before = Instant.now();
     var inputs = new Inputs(site, changeTime);
@@ -82,7 +84,9 @@ final class DesignFingerprint {
   }
 
   static String read(Path site, Source source, PlanDesignInputs manifest) throws IOException {
-    return new Inputs(site, changeTime(site)).fingerprint(source, manifest, null);
+    var fingerprint = new Inputs(site, changeTime(site)).fingerprint(source, manifest, null);
+    // Only a prepared run leaves a result unsettled.
+    return Objects.requireNonNull(fingerprint);
   }
 
   private static List<Path> designFiles(Path site) throws IOException {
@@ -137,7 +141,7 @@ final class DesignFingerprint {
     return file;
   }
 
-  private static SitePath.Observation observe(Path site, Path path) throws IOException {
+  private static SitePath.@Nullable Observation observe(Path site, Path path) throws IOException {
     try {
       return SitePath.observe(site, path);
     } catch (DirectoryIteratorException unreadable) {
@@ -147,10 +151,10 @@ final class DesignFingerprint {
 
   private static final class Inputs {
     private final Path site;
-    private final ChangeTime changeTime;
+    private final @Nullable ChangeTime changeTime;
     private final byte[] buffer = new byte[8192];
 
-    Inputs(Path site, ChangeTime changeTime) {
+    Inputs(Path site, @Nullable ChangeTime changeTime) {
       this.site = site;
       this.changeTime = changeTime;
     }
@@ -159,7 +163,7 @@ final class DesignFingerprint {
       return source(designs, null);
     }
 
-    Source source(List<Path> designs, Instant beforeCommand) throws IOException {
+    Source source(List<Path> designs, @Nullable Instant beforeCommand) throws IOException {
       String fingerprint = designs(designs, beforeCommand);
       var lock = observe(site, LOCK);
       return new Source(
@@ -170,7 +174,7 @@ final class DesignFingerprint {
       return designs(designs, null);
     }
 
-    private String designs(List<Path> designs, Instant beforeCommand) throws IOException {
+    private String designs(List<Path> designs, @Nullable Instant beforeCommand) throws IOException {
       if (designs.isEmpty()) throw new IOException("The site has no design files.");
       var aggregate = sha256();
       for (var design : designs.stream().map(path -> relative(site, path)).sorted().toList()) {
@@ -182,8 +186,8 @@ final class DesignFingerprint {
       return hex(aggregate.digest());
     }
 
-    private byte[] sourceDigest(Path path, SitePath.Observation file, Instant beforeCommand)
-        throws IOException {
+    private byte[] sourceDigest(
+        Path path, SitePath.Observation file, @Nullable Instant beforeCommand) throws IOException {
       var check = digest(path, file);
       if (beforeCommand != null
           && check.changed() != null
@@ -192,8 +196,8 @@ final class DesignFingerprint {
       return check.bytes();
     }
 
-    String fingerprint(Source source, PlanDesignInputs manifest, Prepared prepared)
-        throws IOException {
+    @Nullable String fingerprint(
+        Source source, PlanDesignInputs manifest, @Nullable Prepared prepared) throws IOException {
       var aggregate = sha256();
       // Separate this format from the legacy digest and distinguish an absent lock from any file.
       include(aggregate, "design files", HexFormat.of().parseHex(source.designs()));
@@ -215,7 +219,7 @@ final class DesignFingerprint {
           : known.sameRead(data);
     }
 
-    Map<String, FileDigest> previouslyNamed(SiteState.Planned previous) {
+    Map<String, FileDigest> previouslyNamed(SiteState.@Nullable Planned previous) {
       var known = new HashMap<String, FileDigest>();
       String id = previous == null ? PlanDesignInputs.newestPlan(site) : previous.planId();
       if (id == null) return Map.of();
@@ -265,12 +269,13 @@ final class DesignFingerprint {
       }
     }
 
-    private FileTime lastChange(Path path) throws IOException {
+    private @Nullable FileTime lastChange(Path path) throws IOException {
       return changeTime == null ? null : changeTime.read(site.resolve(path));
     }
   }
 
-  private record FileDigest(byte[] bytes, FileTime changed, FileTime modified, Object key) {
+  private record FileDigest(
+      byte[] bytes, @Nullable FileTime changed, FileTime modified, @Nullable Object key) {
     boolean sameRead(FileDigest other) {
       return Arrays.equals(bytes, other.bytes)
           && Objects.equals(changed, other.changed)
@@ -279,7 +284,7 @@ final class DesignFingerprint {
     }
   }
 
-  private static ChangeTime changeTime(Path site) {
+  private static @Nullable ChangeTime changeTime(Path site) {
     if (!site.getFileSystem().supportedFileAttributeViews().contains("unix")) return null;
     return file -> {
       try {
@@ -293,7 +298,7 @@ final class DesignFingerprint {
   /// A dependency learned from the result needs a change-time tick wholly before the run. A
   /// whole-second reading might stand for any time in that second. Use at most the precision
   /// visible in a subsecond reading, including the same margin at a tick boundary.
-  static boolean predates(FileTime changed, Instant launch) {
+  static boolean predates(@Nullable FileTime changed, Instant launch) {
     if (changed == null) return false;
     var stamp = changed.toInstant();
     int tick = 1_000_000_000;

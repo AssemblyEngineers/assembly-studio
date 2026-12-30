@@ -35,6 +35,7 @@ import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.cli.SiteListeners;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.settings.SiteState;
+import org.jspecify.annotations.Nullable;
 
 /** Session-only ownership of local command observations, independent of their dialogs. */
 public final class LocalCommandRuns {
@@ -106,20 +107,20 @@ public final class LocalCommandRuns {
     public final Invocation invocation;
     public final List<Invocation> invocations;
     private final long startedAt = System.nanoTime();
-    private LocalCommandPanel.Run command;
-    private BatchRun batch;
+    private LocalCommandPanel.@Nullable Run command;
+    private @Nullable BatchRun batch;
     private final boolean batchCommand;
     private final boolean followThroughFetch;
-    private Supplier<? extends LocalCommandPanel.Run> single;
-    private Supplier<String> preflight;
-    private RenderBatch.Result batchReport;
+    private @Nullable Supplier<? extends LocalCommandPanel.Run> single;
+    private @Nullable Supplier<@Nullable String> preflight;
+    private RenderBatch.@Nullable Result batchReport;
     private final List<Runnable> listeners = new ArrayList<>();
     private final List<Runnable> progressListeners = new ArrayList<>();
     private TaskProgress progress;
     private boolean backgrounded;
     private boolean openedInRun;
     private long endedAt;
-    private CommandReport report;
+    private @Nullable CommandReport report;
     private boolean running = true;
     private boolean cancellation;
     private boolean deadline;
@@ -128,30 +129,32 @@ public final class LocalCommandRuns {
     private boolean reconciling;
     private Optional<CompletableFuture<Void>> terminationConfirmation = Optional.empty();
     private boolean terminationConfirmed;
-    private volatile Path canonicalSite;
-    private volatile SiteCommandOwnership.Lease lease;
-    private SiteCommandOwnership.Lease reservedLease;
-    private SiteCommandOwnership.Claim reservedClaim;
-    private Function<CommandReport, CompletionStage<CommandReport>> reconciliation;
-    private ConfirmedPlan confirmedPlan;
+    private volatile @Nullable Path canonicalSite;
+    private volatile SiteCommandOwnership.@Nullable Lease lease;
+    private SiteCommandOwnership.@Nullable Lease reservedLease;
+    private SiteCommandOwnership.@Nullable Claim reservedClaim;
+    private @Nullable Function<CommandReport, CompletionStage<CommandReport>> reconciliation;
+    private @Nullable ConfirmedPlan confirmedPlan;
 
-    public synchronized SiteState.Planned planConfirmation() {
+    public synchronized SiteState.@Nullable Planned planConfirmation() {
       return confirmedPlan == null ? null : confirmedPlan.plan();
     }
 
-    public synchronized String inPlaceManifest() {
+    public synchronized @Nullable String inPlaceManifest() {
       return confirmedPlan == null || !confirmedPlan.allInPlace()
           ? null
           : confirmedPlan.plan().manifestFingerprint();
     }
 
     /// A successful event is evidence for the exact publication observed after the command.
-    public synchronized PlanEvents.Finished finishedPlan(String id, String version) {
+    public synchronized PlanEvents.@Nullable Finished finishedPlan(
+        String id, @Nullable String version) {
       var planConfirmation = planConfirmation();
       if (version == null
           || planConfirmation == null
           || !version.equals(planConfirmation.manifestFingerprint())
           || !id.equals(planConfirmation.planId())
+          || report == null
           || !(report.observation() instanceof CommandReport.Plan plan)
           || !(plan.result() instanceof PlanEvents.Finished finished)
           || !id.equals(finished.planId())
@@ -163,7 +166,7 @@ public final class LocalCommandRuns {
         String operation,
         Invocation invocation,
         Supplier<? extends LocalCommandPanel.Run> single,
-        Supplier<String> preflight) {
+        @Nullable Supplier<@Nullable String> preflight) {
       this.id = ++nextId;
       this.operation = operation;
       this.invocation = invocation;
@@ -179,7 +182,7 @@ public final class LocalCommandRuns {
         String operation,
         List<Invocation> invocations,
         BatchRun batch,
-        Supplier<String> preflight,
+        Supplier<@Nullable String> preflight,
         boolean followThroughFetch) {
       this.id = ++nextId;
       this.operation = operation;
@@ -274,7 +277,7 @@ public final class LocalCommandRuns {
       return progress;
     }
 
-    public void renderProgress(int completed, Invocation current) {
+    public void renderProgress(int completed, @Nullable Invocation current) {
       var detail = new StringBuilder();
       if (completed > 0) {
         detail.append(invocations.get(completed - 1).arguments().get(6)).append(" ready");
@@ -374,7 +377,7 @@ public final class LocalCommandRuns {
           && !succeeded();
     }
 
-    public synchronized CommandReport renderFailureReport() {
+    public synchronized @Nullable CommandReport renderFailureReport() {
       if (!renderFailure()) return null;
       if (report != null) return report;
       if (batchReport != null) {
@@ -403,7 +406,7 @@ public final class LocalCommandRuns {
           : List.of();
     }
 
-    public synchronized String resultActionLabel() {
+    public synchronized @Nullable String resultActionLabel() {
       if (!finishedWithUsableResult()) return null;
       if (!uncheckedFindings().isEmpty()) return "Show findings";
       if (operation.equals("planGeneration")
@@ -464,11 +467,11 @@ public final class LocalCommandRuns {
       return deadline;
     }
 
-    public synchronized CommandReport report() {
+    public synchronized @Nullable CommandReport report() {
       return report;
     }
 
-    public synchronized RenderBatch.Result batchReport() {
+    public synchronized RenderBatch.@Nullable Result batchReport() {
       return batchReport;
     }
 
@@ -612,7 +615,8 @@ public final class LocalCommandRuns {
         } else if (batch != null) {
           batchValue = runReviewedBatch();
         } else {
-          value = command.run(invocation);
+          // prepareLaunch built it: a launch that begins had no cancellation to skip it.
+          value = Objects.requireNonNull(command).run(invocation);
           if (value == null) throw new IllegalStateException("Missing command report");
         }
       } catch (IOException | SecurityException failure) {
@@ -632,14 +636,17 @@ public final class LocalCommandRuns {
     /// running must keep the lease even after its report reaches history.
     private void finishExecution(
         boolean started,
-        DesignFingerprint.Prepared plannedDesign,
-        CommandReport value,
-        RenderBatch.Result batchValue) {
+        DesignFingerprint.@Nullable Prepared plannedDesign,
+        @Nullable CommandReport value,
+        RenderBatch.@Nullable Result batchValue) {
       var confirmed = confirmPlan(plannedDesign, value);
       var confirmation = terminationConfirmation(value, batchValue);
       if (reconciliation != null && confirmation.isEmpty()) {
-        value = reconcile(value);
-        if (!requiresTermination(value) && !reconciliationBlocked()) reservedClaim.release();
+        // Only a reserved command reconciles. It is a single command, so it has a report and a
+        // claim.
+        value = reconcile(Objects.requireNonNull(value));
+        if (!requiresTermination(value) && !reconciliationBlocked())
+          Objects.requireNonNull(reservedClaim).release();
       }
       if (batchCommand && batchValue == null && !started) {
         batchValue =
@@ -659,7 +666,7 @@ public final class LocalCommandRuns {
     }
 
     private void retireLateOwnership() {
-      var value = reconciliation == null ? report() : reconcile(report());
+      var value = reconciliation == null ? report() : reconcile(Objects.requireNonNull(report()));
       List<Runnable> callbacks;
       synchronized (this) {
         report = value;
@@ -703,7 +710,7 @@ public final class LocalCommandRuns {
     }
 
     private RenderBatch.Result runReviewedBatch() {
-      var result = Objects.requireNonNull(batch.run(this));
+      var result = Objects.requireNonNull(Objects.requireNonNull(batch).run(this));
       if (!result.children().stream()
           .map(RenderBatch.Child::invocation)
           .toList()
@@ -712,7 +719,7 @@ public final class LocalCommandRuns {
       return result;
     }
 
-    private DesignFingerprint.Prepared preparePlan(Path site) {
+    private DesignFingerprint.@Nullable Prepared preparePlan(Path site) {
       try {
         var previous =
             historyForCanonical(site, operation).reversed().stream()
@@ -753,8 +760,8 @@ public final class LocalCommandRuns {
           summary + failure, "", "", ProcessRunner.Lifecycle.unknown(), null, detail);
     }
 
-    private ConfirmedPlan confirmPlan(
-        DesignFingerprint.Prepared plannedDesign, CommandReport value) {
+    private @Nullable ConfirmedPlan confirmPlan(
+        DesignFingerprint.@Nullable Prepared plannedDesign, @Nullable CommandReport value) {
       if (cancellationRequested()
           || deadlineReached()
           || value == null
@@ -793,9 +800,11 @@ public final class LocalCommandRuns {
           || !(".ae/plans/" + finished.planId()).equals(finished.path()))
         return new ConfirmedPlan(unverified, false);
       var inspected = PlanInspection.inspect(invocation.directory(), finished.planId());
-      if (!confirmation.manifestFingerprint().equals(inspected.version()))
+      // hasExactInputs has established the fingerprint.
+      if (!Objects.requireNonNull(confirmation.manifestFingerprint()).equals(inspected.version()))
         return new ConfirmedPlan(unverified, false);
-      var stage = inspectedStage(confirmation, inspected.manifest());
+      // Only a readable manifest has a version to match.
+      var stage = inspectedStage(confirmation, Objects.requireNonNull(inspected.manifest()));
       return new ConfirmedPlan(
           confirmation.withStage(stage, List.of()),
           coversElements && alreadyInPlace(confirmation, inspected));
@@ -805,32 +814,36 @@ public final class LocalCommandRuns {
     /// inputs can explain the empty cells in that manifest.
     private static boolean alreadyInPlace(
         SiteState.Planned confirmation, PlanInspection.Result inspected) {
-      var recorded = inspected.manifest().provenance();
-      return !inspected.manifest().blocking()
-          && !inspected.manifest().releases()
+      var manifest = Objects.requireNonNull(inspected.manifest());
+      var recorded = manifest.provenance();
+      return !manifest.blocking()
+          && !manifest.releases()
           && inspected.cells().tally() != null
           && inspected.cells().tally().cells() == 0
-          && confirmation.snapshot().equals(SiteArtifacts.digest(recorded.snapshot()))
-          && confirmation.registry().equals(SiteArtifacts.digest(recorded.registry()));
+          && Objects.requireNonNull(confirmation.snapshot())
+              .equals(SiteArtifacts.digest(recorded.snapshot()))
+          && Objects.requireNonNull(confirmation.registry())
+              .equals(SiteArtifacts.digest(recorded.registry()));
     }
 
     private SiteState.StageChoice inspectedStage(
         SiteState.Planned confirmation, PlanInspection.Manifest manifest) {
       var observed = PlanConfirmations.inspectedStage(manifest);
+      // The confirmation's digests came from these two options, and an inspected stage has a limit.
       var expected =
           PlanGeneration.invocation(
               invocation.executable(),
               invocation.directory(),
-              optionValue(invocation.arguments(), "--snapshot"),
-              optionValue(invocation.arguments(), "--registry"),
-              PlanConfirmations.stageArgument(observed.limit()));
+              Objects.requireNonNull(optionValue(invocation.arguments(), "--snapshot")),
+              Objects.requireNonNull(optionValue(invocation.arguments(), "--registry")),
+              PlanConfirmations.stageArgument(Objects.requireNonNull(observed.limit())));
       return invocation.arguments().equals(expected.arguments())
           ? observed
           : SiteState.StageChoice.UNKNOWN;
     }
 
-    private static String settlePlan(
-        Path site, DesignFingerprint.Prepared prepared, PlanDesignInputs manifest) {
+    private static @Nullable String settlePlan(
+        Path site, DesignFingerprint.@Nullable Prepared prepared, PlanDesignInputs manifest) {
       if (prepared == null) return null;
       try {
         return prepared.settle(site, manifest);
@@ -849,7 +862,11 @@ public final class LocalCommandRuns {
       notifyListeners(callbacks);
       try {
         var value =
-            Objects.requireNonNull(reconciliation.apply(observed).toCompletableFuture().join());
+            Objects.requireNonNull(
+                Objects.requireNonNull(reconciliation)
+                    .apply(observed)
+                    .toCompletableFuture()
+                    .join());
         if (!value.lifecycle().equals(observed.lifecycle())
             || !value.stdout().equals(observed.stdout())
             || !value.stderr().equals(observed.stderr()))
@@ -870,9 +887,9 @@ public final class LocalCommandRuns {
     }
 
     private void publishResult(
-        CommandReport value,
-        RenderBatch.Result batchValue,
-        ConfirmedPlan confirmed,
+        @Nullable CommandReport value,
+        RenderBatch.@Nullable Result batchValue,
+        @Nullable ConfirmedPlan confirmed,
         Optional<CompletableFuture<Void>> terminationConfirmation) {
       List<Runnable> callbacks;
       synchronized (this) {
@@ -893,7 +910,9 @@ public final class LocalCommandRuns {
     }
 
     private void publishFinishedHistory(
-        CommandReport value, RenderBatch.Result batchValue, List<Runnable> callbacks) {
+        @Nullable CommandReport value,
+        RenderBatch.@Nullable Result batchValue,
+        List<Runnable> callbacks) {
       var change =
           savedFilesMayHaveChanged(value, batchValue)
               ? HistoryChange.POSSIBLE_WRITE
@@ -913,7 +932,8 @@ public final class LocalCommandRuns {
       notifyListeners(historyCallbacks);
     }
 
-    private boolean savedFilesMayHaveChanged(CommandReport value, RenderBatch.Result batchValue) {
+    private boolean savedFilesMayHaveChanged(
+        @Nullable CommandReport value, RenderBatch.@Nullable Result batchValue) {
       return switch (operation) {
         case "planGeneration",
             "renderGeneration",
@@ -933,12 +953,12 @@ public final class LocalCommandRuns {
     }
   }
 
-  private static boolean requiresTermination(CommandReport report) {
+  private static boolean requiresTermination(@Nullable CommandReport report) {
     return report != null && report.lifecycle().releaseBlocked();
   }
 
   private static Optional<CompletableFuture<Void>> terminationConfirmation(
-      CommandReport report, RenderBatch.Result batch) {
+      @Nullable CommandReport report, RenderBatch.@Nullable Result batch) {
     var children =
         batch == null
             ? Stream.<CommandReport>empty()
@@ -958,7 +978,7 @@ public final class LocalCommandRuns {
                 .toArray(CompletableFuture<?>[]::new)));
   }
 
-  private static boolean reportsPossibleWrite(CommandReport report) {
+  private static boolean reportsPossibleWrite(@Nullable CommandReport report) {
     if (report == null) return false;
     // An observed result can establish a saved artifact. Otherwise a process that got started
     // can leave partial files even if Studio could not collect a successful result.
@@ -983,7 +1003,7 @@ public final class LocalCommandRuns {
       Invocation invocation,
       Supplier<? extends LocalCommandPanel.Run> command,
       int timeoutMillis,
-      Supplier<String> preflight) {
+      Supplier<@Nullable String> preflight) {
     Objects.requireNonNull(operation);
     Objects.requireNonNull(invocation);
     Objects.requireNonNull(command);
@@ -1029,7 +1049,7 @@ public final class LocalCommandRuns {
       List<Invocation> invocations,
       BatchRun batch,
       int timeoutMillis,
-      Supplier<String> preflight) {
+      Supplier<@Nullable String> preflight) {
     return submitBatch(operation, invocations, batch, timeoutMillis, preflight, false);
   }
 
@@ -1043,7 +1063,7 @@ public final class LocalCommandRuns {
       List<Invocation> invocations,
       BatchRun batch,
       int timeoutMillis,
-      Supplier<String> preflight,
+      Supplier<@Nullable String> preflight,
       boolean followThroughFetch) {
     Objects.requireNonNull(operation);
     Objects.requireNonNull(batch);
@@ -1091,7 +1111,7 @@ public final class LocalCommandRuns {
                     && e.invocation.directory().toAbsolutePath().normalize().equals(normalized));
   }
 
-  public synchronized Entry leaseHolder(Path site) {
+  public synchronized @Nullable Entry leaseHolder(Path site) {
     return entries.stream()
         .filter(entry ->
             ownership.owns(entry.reservedLease == null ? entry.lease : entry.reservedLease, site))
@@ -1156,7 +1176,7 @@ public final class LocalCommandRuns {
         .toList();
   }
 
-  public synchronized Entry backgroundTask(Path normalizedSite) {
+  public synchronized @Nullable Entry backgroundTask(Path normalizedSite) {
     for (int i = entries.size() - 1; i >= 0; i--) {
       var entry = entries.get(i);
       if (entry.matchesSubmittedOrResolvedSite(normalizedSite)
@@ -1209,7 +1229,7 @@ public final class LocalCommandRuns {
 
   /// Keep the original spelling for verification against the plan command factory. A shortened
   /// selector can reach the engine, but does not identify a saved input by itself.
-  private static String optionValue(List<String> arguments, String option) {
+  private static @Nullable String optionValue(List<String> arguments, String option) {
     int at = arguments.indexOf(option);
     if (at < 0 || at + 1 >= arguments.size()) return null;
     return arguments.get(at + 1);
