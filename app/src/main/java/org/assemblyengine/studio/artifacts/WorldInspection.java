@@ -48,7 +48,14 @@ public final class WorldInspection {
     }
   }
 
-  public record Assembly(String name, String dimension, Point min, Point max) {}
+  public record Assembly(String name, String dimension, Point min, Point max) {
+    public Assembly {
+      if (!dimension.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") || dimension.length() > 256)
+        throw new IllegalArgumentException("Enter a dimension resource ID.");
+      if (min.x() > max.x() || min.y() > max.y() || min.z() > max.z())
+        throw new IllegalArgumentException("Each minimum must be at or below its maximum.");
+    }
+  }
 
   public record Point(long x, long y, long z) {}
 
@@ -178,11 +185,9 @@ public final class WorldInspection {
   private static Assembly assembly(@Nullable Object value) {
     var fields = object(value, "bounds", "dimension", "name");
     String dimension = string(fields.get("dimension"));
-    if (!dimension.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) throw malformed();
     var bounds = object(fields.get("bounds"), "min", "max");
     Point min = point(bounds.get("min"));
     Point max = point(bounds.get("max"));
-    if (min.x() > max.x() || min.y() > max.y() || min.z() > max.z()) throw malformed();
     return new Assembly(name(fields.get("name")), dimension, min, max);
   }
 

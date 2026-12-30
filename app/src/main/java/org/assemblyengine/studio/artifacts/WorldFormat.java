@@ -16,7 +16,7 @@ import org.jspecify.annotations.Nullable;
 /// reader must never infer a legacy scope from a directory or a local name.
 public final class WorldFormat {
   static final String NAME = "[a-z][a-z0-9_]*";
-  static final String FORMAT = ".ae-world/format.json";
+  public static final String FORMAT = ".ae-world/format.json";
   private final Path root;
   private final String world;
   private final String assembly;
@@ -39,6 +39,19 @@ public final class WorldFormat {
     this.legacy = legacy;
   }
 
+  /// A new world has no conversion record or required features.
+  public static String newDeclaration(String world, String assembly) {
+    checkNames(world, assembly);
+    return CanonicalJson.encode(Map.of("features", List.of(), "format", 2L, "world", world));
+  }
+
+  private static void checkNames(String world, String assembly) {
+    if (!world.matches(NAME)) throw new IllegalArgumentException("Invalid world name.");
+    if (!assembly.matches(NAME)) throw new IllegalArgumentException("Invalid assembly name.");
+    if ("shared".equals(assembly))
+      throw new IllegalArgumentException("Reserved assembly name: shared");
+  }
+
   /// Checks the on-disk declaration against the inspected identity. The opener checks the headers.
   public static WorldFormat read(Path root, String world, String assembly) throws IOException {
     Path directory = root.toAbsolutePath().normalize();
@@ -54,9 +67,8 @@ public final class WorldFormat {
                   ? Set.of("features", "format", "world", "legacy")
                   : Set.of("features", "format", "world")))
         throw new IllegalArgumentException("Invalid world declaration");
-      if ("shared".equals(assembly))
-        throw new IllegalArgumentException("Reserved assembly name: shared");
-      if (!world.matches(NAME) || !assembly.matches(NAME) || !world.equals(members.get("world")))
+      checkNames(world, assembly);
+      if (!world.equals(members.get("world")))
         throw new IllegalArgumentException("World identity mismatch");
       Legacy legacy =
           members.containsKey("legacy") ? legacy(members.get("legacy"), assembly) : null;
