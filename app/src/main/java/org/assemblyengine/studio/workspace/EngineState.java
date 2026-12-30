@@ -10,6 +10,7 @@ import org.assemblyengine.studio.workspace.engine.LanguageStartup;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// Which stage the site's engine is in, what it is reading, and how to start it again.
 ///
@@ -19,18 +20,18 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 final class EngineState implements ServerStatus.Facts {
   private final DemoSite site;
   private final LanguageServer lsp;
-  private final LanguageStartup startup;
+  private final @Nullable LanguageStartup startup;
   private final WorkspaceEngine engines;
-  private final Supplier<LocalScene> scene;
+  private final Supplier<@Nullable LocalScene> scene;
 
   /// @param startup the local site's startup, or null when there is none
   /// @param scene the local site's world scene, or null before it is built and on a demo site
   EngineState(
       DemoSite site,
       LanguageServer lsp,
-      LanguageStartup startup,
+      @Nullable LanguageStartup startup,
       WorkspaceEngine engines,
-      Supplier<LocalScene> scene) {
+      Supplier<@Nullable LocalScene> scene) {
     this.site = site;
     this.lsp = lsp;
     this.startup = startup;
@@ -58,7 +59,7 @@ final class EngineState implements ServerStatus.Facts {
     return engines;
   }
 
-  LanguageStartup.Phase phase() {
+  LanguageStartup.@Nullable Phase phase() {
     if (site.isDemo()) return null;
     if (startup != null) {
       var phase = startup.phase();
@@ -101,7 +102,7 @@ final class EngineState implements ServerStatus.Facts {
     return completedWorldTiles(scene.get());
   }
 
-  private static int completedWorldTiles(LocalScene world) {
+  private static int completedWorldTiles(@Nullable LocalScene world) {
     return world == null
         ? 0
         : world.streamer().map(streamer -> streamer.worldProgress().completed()).orElse(0);

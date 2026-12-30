@@ -7,12 +7,13 @@ import java.awt.event.AWTEventListener;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import javax.swing.SwingUtilities;
+import org.jspecify.annotations.Nullable;
 
 /// The keyboard an open asked for, owed to a grid that is still being read. A press anywhere but in
 /// the kit's own pane means the builder has moved on, and the keyboard stays where they put it.
 final class AwaitedFocus implements AWTEventListener, AutoCloseable {
   // The pane's content, or null until there is a pane.
-  private Component pane;
+  private @Nullable Component pane;
   private boolean owed = true;
 
   AwaitedFocus() {

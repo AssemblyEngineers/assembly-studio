@@ -27,6 +27,7 @@ import org.assemblyengine.studio.workspace.dock.WindowPlacement;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.worldchange.PendingOperationStore;
+import org.jspecify.annotations.Nullable;
 
 /// The window around a workspace: its menu bar and title.
 public final class WorkspaceFrame extends JFrame {
@@ -51,8 +52,8 @@ public final class WorkspaceFrame extends JFrame {
       DemoSite site,
       Consumer<Path> openSite,
       Consumer<Theme> changeTheme,
-      QuitCoordinator quit,
-      Runnable appQuit) {
+      @Nullable QuitCoordinator quit,
+      @Nullable Runnable appQuit) {
     this(site, openSite, changeTheme, quit, appQuit, null);
   }
 
@@ -60,9 +61,9 @@ public final class WorkspaceFrame extends JFrame {
       DemoSite site,
       Consumer<Path> openSite,
       Consumer<Theme> changeTheme,
-      QuitCoordinator quit,
-      Runnable appQuit,
-      StudioPreferences preferences) {
+      @Nullable QuitCoordinator quit,
+      @Nullable Runnable appQuit,
+      @Nullable StudioPreferences preferences) {
     this(site, openSite, changeTheme, quit, appQuit, preferences, new MutationRuns());
   }
 
@@ -70,9 +71,9 @@ public final class WorkspaceFrame extends JFrame {
       DemoSite site,
       Consumer<Path> openSite,
       Consumer<Theme> changeTheme,
-      QuitCoordinator quit,
-      Runnable appQuit,
-      StudioPreferences preferences,
+      @Nullable QuitCoordinator quit,
+      @Nullable Runnable appQuit,
+      @Nullable StudioPreferences preferences,
       MutationRuns mutationRuns) {
     this(
         site,
@@ -89,9 +90,9 @@ public final class WorkspaceFrame extends JFrame {
       DemoSite site,
       Consumer<Path> openSite,
       Consumer<Theme> changeTheme,
-      QuitCoordinator quit,
-      Runnable appQuit,
-      StudioPreferences preferences,
+      @Nullable QuitCoordinator quit,
+      @Nullable Runnable appQuit,
+      @Nullable StudioPreferences preferences,
       MutationRuns mutationRuns,
       LocalCommandRuns localCommandRuns) {
     this(
@@ -110,9 +111,9 @@ public final class WorkspaceFrame extends JFrame {
       DemoSite site,
       Consumer<Path> openSite,
       Consumer<Theme> changeTheme,
-      QuitCoordinator quit,
-      Runnable appQuit,
-      StudioPreferences preferences,
+      @Nullable QuitCoordinator quit,
+      @Nullable Runnable appQuit,
+      @Nullable StudioPreferences preferences,
       MutationRuns mutationRuns,
       LocalCommandRuns localCommandRuns,
       SessionOperations operations) {
@@ -133,13 +134,13 @@ public final class WorkspaceFrame extends JFrame {
       DemoSite site,
       Consumer<Path> openSite,
       Consumer<Theme> changeTheme,
-      QuitCoordinator quit,
-      Runnable appQuit,
-      StudioPreferences preferences,
+      @Nullable QuitCoordinator quit,
+      @Nullable Runnable appQuit,
+      @Nullable StudioPreferences preferences,
       MutationRuns mutationRuns,
       LocalCommandRuns localCommandRuns,
       SessionOperations operations,
-      SiteMemory.Prepared siteMemory) {
+      SiteMemory.@Nullable Prepared siteMemory) {
     this(
         site,
         openSite,
@@ -160,13 +161,13 @@ public final class WorkspaceFrame extends JFrame {
       DemoSite site,
       Consumer<Path> openSite,
       Consumer<Theme> changeTheme,
-      QuitCoordinator quit,
-      Runnable appQuit,
-      StudioPreferences preferences,
+      @Nullable QuitCoordinator quit,
+      @Nullable Runnable appQuit,
+      @Nullable StudioPreferences preferences,
       MutationRuns mutationRuns,
       LocalCommandRuns localCommandRuns,
       SessionOperations operations,
-      SiteMemory.Prepared siteMemory,
+      SiteMemory.@Nullable Prepared siteMemory,
       Supplier<CompletableFuture<Void>> pendingPreferences) {
     this.pendingPreferences = pendingPreferences;
     view =
@@ -227,7 +228,7 @@ public final class WorkspaceFrame extends JFrame {
   /// Puts the window where its site's window last was, on the screen it was on, or beside
   /// `previous` when the site has no saved place or that screen is gone. From then on the site's
   /// state keeps where the window is.
-  public void place(java.awt.Component previous) {
+  public void place(java.awt.@Nullable Component previous) {
     var saved = view.savedWindowBounds(WindowPlacement.screens());
     if (saved != null) setBounds(saved);
     else setLocationRelativeTo(previous);

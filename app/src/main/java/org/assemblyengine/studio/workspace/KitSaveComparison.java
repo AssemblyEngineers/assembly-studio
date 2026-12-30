@@ -1,11 +1,14 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /// Which answer of the engine settles a kit save, and which elements that answer newly calls stale.
 ///
@@ -30,11 +33,11 @@ final class KitSaveComparison {
   record Settled(Path kit, Set<String> made, long save) {}
 
   // Null until there is an answer to compare with.
-  private Set<String> before;
+  private @Nullable Set<String> before;
   private long connection;
   private long compile;
   // The kit saved and not yet settled.
-  private Path saved;
+  private @Nullable Path saved;
   private long savedAt;
   private long saves;
 
@@ -61,7 +64,8 @@ final class KitSaveComparison {
     Optional<Settled> settled = Optional.empty();
     if (saved != null) {
       var made = new LinkedHashSet<>(answer.stale());
-      made.removeAll(before);
+      // A save is kept only while there is an answer to compare it with.
+      made.removeAll(requireNonNull(before));
       // Still the answer from before the save, which may not have counted the saved text yet.
       if (made.isEmpty() && answer.compile() <= savedAt) return Optional.empty();
       if (!made.isEmpty() && !answer.broken())
@@ -80,7 +84,8 @@ final class KitSaveComparison {
   /// A kit's save has been blamed for `elements`. They count as stale from here on, so that a later
   /// save is not told of them again while unsaved painting keeps the older answer in place.
   void told(Set<String> elements) {
-    var held = new HashSet<>(before);
+    // What settled the latest save was compared with an answer, which only a new connection drops.
+    var held = new HashSet<>(requireNonNull(before));
     held.addAll(elements);
     before = held;
   }

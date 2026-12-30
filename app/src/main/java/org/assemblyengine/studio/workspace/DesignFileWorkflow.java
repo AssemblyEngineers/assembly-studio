@@ -22,6 +22,7 @@ import org.assemblyengine.studio.workspace.plan.SavedFileRefresh;
 import org.assemblyengine.studio.workspace.setup.ExampleDesign;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
+import org.jspecify.annotations.Nullable;
 
 /// Creates and publishes a site's design files, including those made when moving a block. All
 /// prompts and publication are owned by one workspace on the event thread.
@@ -56,7 +57,7 @@ final class DesignFileWorkflow {
   private final MoveAsk moveAsk;
   private final CreateAsk createAsk;
   private final Consumer<DialogScaffold> creationDisplay;
-  private DialogScaffold open;
+  private @Nullable DialogScaffold open;
   private boolean closed;
 
   /// @param elements where a moved block's element is noted as new in its file
@@ -101,21 +102,21 @@ final class DesignFileWorkflow {
     commands.bind("file.add-example-design", this::addExample, this::creationUnavailableReason);
   }
 
-  String creationUnavailableReason() {
+  @Nullable String creationUnavailableReason() {
     return creationUnavailableReason("design file");
   }
 
   /// Why no file can be created now, or null when one can.
   ///
   /// @param what what the builder is creating, such as a design file
-  String creationUnavailableReason(String what) {
+  @Nullable String creationUnavailableReason(String what) {
     if (closed) return "This site is closed.";
     if (site.isDemo()) return "Creating a " + what + " requires a local site.";
     var busy = editor.busyReason();
     return busy != null ? busy : creationContextUnavailableReason(what);
   }
 
-  private String creationContextUnavailableReason(String what) {
+  private @Nullable String creationContextUnavailableReason(String what) {
     // A file that appears during a turn or an open review would be counted as the agent's change.
     if (coordination.agentWriting())
       return "Wait for the agent to finish before creating a " + what + ".";
@@ -127,7 +128,7 @@ final class DesignFileWorkflow {
     createNamed("");
   }
 
-  void createInFolder(Path folder) {
+  void createInFolder(@Nullable Path folder) {
     var prefix = folder == null ? "" : folder.toString().replace('\\', '/') + "/";
     // Site tree rows under data and other reserved directories start at the site root.
     createNamed(
@@ -184,7 +185,7 @@ final class DesignFileWorkflow {
         });
   }
 
-  private void askMove(EditorPanel.MoveOffer offer, String suggested, String problem) {
+  private void askMove(EditorPanel.MoveOffer offer, String suggested, @Nullable String problem) {
     if (closed || raiseOpenDialog()) return;
     moveAsk.ask(
         new MoveBlockRequest(suggested, offer.existing(), offer.unsavedNote(), problem),
@@ -217,7 +218,7 @@ final class DesignFileWorkflow {
 
   private void publishMove(
       BlockMove.Destination destination,
-      String moving,
+      @Nullable String moving,
       BlockMove.Outcome outcome,
       Consumer<BlockMove.Outcome> done) {
     var file = destination.file();
@@ -238,7 +239,7 @@ final class DesignFileWorkflow {
   }
 
   /// The engine may not report an element for the rejected block, so read its declaration.
-  private String blockName(BlockMove.Finding move) {
+  private @Nullable String blockName(BlockMove.Finding move) {
     var text = editor.openDesignText(move.file()).orElse(null);
     int line = move.diagnostic().line();
     if (text == null || line < 0) return null;
@@ -295,12 +296,16 @@ final class DesignFileWorkflow {
     open = null;
   }
 
-  record MoveBlockRequest(String suggested, Path existing, String unsaved, String problem) {}
+  record MoveBlockRequest(
+      String suggested,
+      @Nullable Path existing,
+      @Nullable String unsaved,
+      @Nullable String problem) {}
 
   interface MoveAsk {
     void ask(
         MoveBlockRequest request,
-        Supplier<String> blocked,
+        Supplier<@Nullable String> blocked,
         NewDesignFileDialog.Io io,
         NewDesignFileDialog.Mover mover);
   }
@@ -308,14 +313,14 @@ final class DesignFileWorkflow {
   interface CreateAsk {
     void ask(
         String suggested,
-        Supplier<String> blocked,
+        Supplier<@Nullable String> blocked,
         NewDesignFileDialog.Io io,
         Consumer<Path> created);
   }
 
   private void showMove(
       MoveBlockRequest request,
-      Supplier<String> blocked,
+      Supplier<@Nullable String> blocked,
       NewDesignFileDialog.Io io,
       NewDesignFileDialog.Mover mover) {
     var dialog =
@@ -333,7 +338,7 @@ final class DesignFileWorkflow {
 
   void askForName(
       String suggested,
-      Supplier<String> blocked,
+      Supplier<@Nullable String> blocked,
       NewDesignFileDialog.Io io,
       Consumer<Path> created) {
     showCreation(

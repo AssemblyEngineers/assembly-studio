@@ -15,6 +15,7 @@ import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.review.StaleSolves;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// The commands that start or stop a solve: the last solve again, the solve a plan waits for, every
 /// element that is out of date, and Cancel.
@@ -177,7 +178,7 @@ final class SolveCommands {
   }
 
   /// Why the solve of everything out of date can't run, apart from a solve waiting in the preview.
-  private String outOfDateReason() {
+  private @Nullable String outOfDateReason() {
     if (site.isDemo()) return "Solving requires a local site. The demo changes no files.";
     return proposals.solveOutOfDateReason(engines.current().isPresent());
   }
@@ -194,7 +195,7 @@ final class SolveCommands {
     }
   }
 
-  private String cancelReason() {
+  private @Nullable String cancelReason() {
     return preview.waiting() || proposals.staleSolveRunning() || availability.waitingForCheck()
         ? null
         : "No solve is running or waiting for the design check.";

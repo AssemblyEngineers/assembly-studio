@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -37,6 +39,7 @@ import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.jspecify.annotations.Nullable;
 
 /// The surface of [SolvePreview]: what will run, the exact command where there is one, and the two
 /// answers.
@@ -48,7 +51,7 @@ final class SolvePreviewCard extends StudioPanel {
   private final Prose reason = Prose.small("", "warning-text");
   private final JButton cancel = Buttons.secondary("Cancel");
   private final JButton solve = Buttons.primary("Solve");
-  private SolveContent content;
+  private @Nullable SolveContent content;
 
   SolvePreviewCard(Runnable start, Runnable dismiss) {
     super(new BorderLayout(0, StudioTheme.px("space-12")));
@@ -142,7 +145,7 @@ final class SolvePreviewCard extends StudioPanel {
   }
 
   /// What the card shows now.
-  SolveContent content() {
+  @Nullable SolveContent content() {
     return content;
   }
 
@@ -178,7 +181,7 @@ final class SolvePreviewCard extends StudioPanel {
   /// The line that has the keys, by what it says and which of the lines saying that it is.
   private record Held(String text, int nth) {}
 
-  private Held heldLine(Component focused) {
+  private @Nullable Held heldLine(@Nullable Component focused) {
     var said = new HashMap<String, Integer>();
     for (var line : rows.getComponents()) {
       if (!(line instanceof Prose prose)) continue;
@@ -252,7 +255,10 @@ final class SolvePreviewCard extends StudioPanel {
   private static JComponent field(SolveContent.Row row) {
     var label = Ui.mono(row.element(), "text-primary", StudioTheme.font("code-small").getSize2D());
     label.setName("solvePreviewElement");
-    var value = new Fitted("", row.reason(), StudioTheme.font("ui-small"), "text-secondary");
+    // A field row holds its value where another row holds its reason.
+    var value =
+        new Fitted(
+            "", requireNonNull(row.reason()), StudioTheme.font("ui-small"), "text-secondary");
     value.setName("solvePreviewElementReason");
     var line = Ui.row(StudioTheme.px("space-12"), label);
     line.add(Box.createHorizontalStrut(StudioTheme.px("space-12")));

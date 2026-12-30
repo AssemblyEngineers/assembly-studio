@@ -24,6 +24,7 @@ import org.assemblyengine.studio.workspace.plan.PlanSource;
 import org.assemblyengine.studio.workspace.plan.PlanStanding;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.PendingSolves;
+import org.jspecify.annotations.Nullable;
 
 /// Owns a window's requests to make a plan, from the decision whether one can be made through what
 /// follows its result. The window supplies facts and displays; this decides.
@@ -100,7 +101,7 @@ final class PlanWorkflow {
   /// What the window answers before the plan's own facts, since command availability is its job.
   interface Preparation {
     /// Why no plan can be made now, whatever the design, or null.
-    String planPreparationReason();
+    @Nullable String planPreparationReason();
   }
 
   private final LanguageServer language;
@@ -115,11 +116,11 @@ final class PlanWorkflow {
   private final Preparation preparation;
   // Runs are identities. A run this window never saw start has no subject, and says nothing.
   private final Map<LocalCommandRuns.Entry, Subject> started = new WeakHashMap<>();
-  private Repeat pending;
-  private AfterSolve afterSolve;
+  private @Nullable Repeat pending;
+  private @Nullable AfterSolve afterSolve;
   // The settings of the last run submitted from the form, which Repeat reuses once it succeeded.
-  private PlanGenerationPanel.Settings lastSettings;
-  private LocalCommandRuns.Entry lastPlan;
+  private PlanGenerationPanel.@Nullable Settings lastSettings;
+  private LocalCommandRuns.@Nullable Entry lastPlan;
   private boolean closed;
 
   /// Each part is one thing a request reads or changes on its way to a plan.
@@ -170,7 +171,7 @@ final class PlanWorkflow {
   }
 
   /// Why Create plan and Repeat are unavailable, or null.
-  String unavailableReason() {
+  @Nullable String unavailableReason() {
     return decision() instanceof PlanDecision.Refused refused ? refused.reason() : null;
   }
 
@@ -250,7 +251,7 @@ final class PlanWorkflow {
     }
   }
 
-  private void readDefaults(Repeat repeat, String reviewReason) {
+  private void readDefaults(Repeat repeat, @Nullable String reviewReason) {
     repeat.step = Step.READING_DEFAULTS;
     form.readDefaults(defaults -> openRepeat(repeat, defaults, reviewReason));
   }
@@ -299,7 +300,7 @@ final class PlanWorkflow {
     started(run);
   }
 
-  private PlanGenerationPanel.Settings previousSettings() {
+  private PlanGenerationPanel.@Nullable Settings previousSettings() {
     return lastPlan != null && lastPlan.succeeded() ? lastSettings : null;
   }
 
@@ -327,7 +328,7 @@ final class PlanWorkflow {
     }
   }
 
-  private void openRepeat(Repeat repeat, CommandDefaults defaults, String reviewReason) {
+  private void openRepeat(Repeat repeat, CommandDefaults defaults, @Nullable String reviewReason) {
     try {
       if (!(reviewReason == null ? admit(repeat) : proceed(repeat)) || form.raise()) return;
       repeat.step = Step.OPENING_FORM;

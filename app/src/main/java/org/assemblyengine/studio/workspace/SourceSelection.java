@@ -12,6 +12,7 @@ import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// What a pick in the source, the Site tree or the preview does to the shared selection, and Go to
 /// element.
@@ -69,7 +70,7 @@ final class SourceSelection {
 
   /// Follows the caret and the preview's picks. The scene reports its picks through `scene` too, or
   /// null for a site with no scene of its own.
-  void link(LocalScene scene) {
+  void link(@Nullable LocalScene scene) {
     editor.onElementAtCaret(selection::navigationRevision, this::followCaret);
     view.onElementPick(this::pickInPreview);
     view.onDeclarationPick(this::pickDeclarationInPreview);
@@ -78,7 +79,7 @@ final class SourceSelection {
   }
 
   /// Selects an element picked in the preview, or clears the selection with null.
-  void pickInPreview(String name) {
+  void pickInPreview(@Nullable String name) {
     if (preview.isPlanShowing()) return;
     remembered.supersede();
     selection.select(name, null, ElementSelection.Origin.PICKED);
@@ -119,7 +120,7 @@ final class SourceSelection {
     inspector.showElementTab();
   }
 
-  private void followCaret(String name, EditorPanel.CaretSelection source) {
+  private void followCaret(@Nullable String name, EditorPanel.CaretSelection source) {
     if (preview.isPlanShowing()) return;
     var file = editor.currentFile();
     if (source == EditorPanel.CaretSelection.REVEAL) {
@@ -155,7 +156,7 @@ final class SourceSelection {
               .findFirst()
               .orElse(null);
       var location = editor.location(element).orElse(null);
-      if (location == null) return;
+      if (element == null || location == null) return;
       // The reveal captures the selection revision, so publish this pick before it starts reading.
       selection.select(element.name(), location.file(), ElementSelection.Origin.PICKED);
       editor.reveal(element, location);

@@ -548,7 +548,7 @@ public final class SiteStateStore {
     return viewFields(state, false);
   }
 
-  public static SiteState readLayoutView(Map<String, Object> fields) {
+  public static SiteState readLayoutView(Map<String, @Nullable Object> fields) {
     return SiteState.empty()
         .withView(view(fields.get("view")))
         .withLayers(layers(fields.get("layers")));

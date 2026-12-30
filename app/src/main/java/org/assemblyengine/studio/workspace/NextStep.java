@@ -16,6 +16,7 @@ import org.assemblyengine.studio.workspace.plan.PlanUse;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactCatalog;
 import org.assemblyengine.studio.workspace.site.PendingSolves;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// The toolbar's next step on a local site, and whether it may run now.
 ///
@@ -73,7 +74,7 @@ final class NextStep {
   }
 
   /// Why the toolbar's `id` is shown but waits, or null.
-  String waitReason(String id) {
+  @Nullable String waitReason(String id) {
     if (!offered()) return null;
     if (id.equals(CommandFlow.APPLY)) return applyWaitReason(id);
     if (!id.equals(CommandFlow.PLAN)) return null;
@@ -84,7 +85,8 @@ final class NextStep {
   /// Why the toolbar's Render or Apply can't open the newest plan now, given why the command itself
   /// can't run, or null. Both the plan and its version come from `freshness`, the publication that
   /// supplied the toolbar's choice.
-  String planCommandRefusal(String id, PlanFreshness freshness, String commandReason) {
+  @Nullable String planCommandRefusal(
+      String id, PlanFreshness freshness, @Nullable String commandReason) {
     if (!id.equals(CommandFlow.APPLY)) return commandReason;
     var plans = standing.get();
     var newest = freshness.facts().newestPlan();
@@ -96,8 +98,11 @@ final class NextStep {
   /// about that plan says "This plan", which named nothing when no plan was open, so it first says
   /// which plan it means. A reason that holds for every plan, such as a missing engine, is left as
   /// it is.
-  static String newestPlanRefusal(
-      String reason, String commandReason, String newest, boolean planOpen) {
+  static @Nullable String newestPlanRefusal(
+      @Nullable String reason,
+      @Nullable String commandReason,
+      @Nullable String newest,
+      boolean planOpen) {
     if (reason == null || reason.equals(commandReason) || newest == null || newest.isBlank())
       return reason;
     var lead = planOpen ? "" : "No plan is open. ";
@@ -119,7 +124,7 @@ final class NextStep {
     return !demo && engines.current().isPresent();
   }
 
-  private String applyWaitReason(String id) {
+  private @Nullable String applyWaitReason(String id) {
     if (!nextCommands().contains(id)) return null;
     var freshness = standing.get().freshness();
     var plan = standing.get().catalogUse(freshness, freshness.facts().newestPlan());

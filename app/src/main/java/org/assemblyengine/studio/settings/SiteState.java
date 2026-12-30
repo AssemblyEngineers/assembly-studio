@@ -767,7 +767,7 @@ public record SiteState(
         hiddenOverlays);
   }
 
-  public SiteState withWindow(Window placed) {
+  public SiteState withWindow(@Nullable Window placed) {
     return new SiteState(
         serversFile,
         server,

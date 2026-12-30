@@ -9,6 +9,7 @@ import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.workspace.inspector.ReportedStop;
+import org.jspecify.annotations.Nullable;
 
 /// What the parts of a window ask the loaded extension modules about an element. The answers come
 /// from the modules and their jobs alone, so they are "none" before a module loads and in a window
@@ -28,7 +29,7 @@ interface ElementExtensions {
   Map<Viewport.CellRole, String> cellRoleNames(String component);
 
   /// A range reader bound to one address, or null if its extension contributes no ranges.
-  ToolSession.LevelReach levelReach(String component, Jobs.Subject address);
+  ToolSession.@Nullable LevelReach levelReach(String component, Jobs.Subject address);
 
   /// The stops a module's last solve reported for `element`, or none.
   List<ReportedStop> stopsFor(String element);

@@ -26,6 +26,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Prose;
+import org.jspecify.annotations.Nullable;
 
 /// What the kit commands ask: each builds the dialog and hands its answer to the change it is
 /// given.
@@ -334,7 +335,7 @@ final class KitDialogs {
     return field;
   }
 
-  private static String nameProblem(String typed, Set<String> taken, String kind) {
+  private static @Nullable String nameProblem(String typed, Set<String> taken, String kind) {
     var name = typed.strip();
     if (!KitChanges.isName(name)) return BAD_NAME;
     return taken.contains(name) ? "The kit already has a " + kind + " called " + name + "." : null;
@@ -346,13 +347,15 @@ final class KitDialogs {
     return cells == own || cells >= 1 && cells <= MAX_SIDE;
   }
 
-  private static String sideProblem(String label, JTextField field, int own, String section) {
+  private static @Nullable String sideProblem(
+      String label, JTextField field, int own, String section) {
     if (aSide(number(field), own)) return null;
     var wrong = label + " must be a whole number from 1 to " + MAX_SIDE;
     return own > MAX_SIDE ? wrong + ", or " + own + " as in " + section + "." : wrong + ".";
   }
 
-  private static String numberProblem(String label, JTextField field, int least, int most) {
+  private static @Nullable String numberProblem(
+      String label, JTextField field, int least, int most) {
     var value = number(field);
     return value >= least && value <= most
         ? null
@@ -387,7 +390,7 @@ final class KitDialogs {
   }
 
   /// Suggests a role name for `block`, unless the builder has given one.
-  private static void follow(JTextField name, String block, Set<String> taken) {
+  private static void follow(JTextField name, @Nullable String block, Set<String> taken) {
     var suggested = (String) name.getClientProperty("suggested");
     if (!name.getText().isEmpty() && !name.getText().equals(suggested)) return;
     var next = block == null || !KitChanges.isBlock(block) ? "" : roleName(block, taken);
@@ -427,7 +430,7 @@ final class KitDialogs {
     private final JTextField search;
     private final DefaultListModel<String> shown = new DefaultListModel<>();
     private final JList<String> list = new JList<>(shown);
-    private Consumer<String> chosen = block -> {};
+    private Consumer<@Nullable String> chosen = block -> {};
 
     BlockPicker(List<String> blocks) {
       this.blocks = blocks;
@@ -457,7 +460,7 @@ final class KitDialogs {
     }
 
     /// Runs `then` with the block chosen now and each one chosen after.
-    void onChoose(Consumer<String> then) {
+    void onChoose(Consumer<@Nullable String> then) {
       chosen = then;
       narrow();
       if (blocks.contains(PREFERRED)) list.setSelectedValue(PREFERRED, true);
@@ -465,7 +468,7 @@ final class KitDialogs {
     }
 
     /// The chosen block, or null when there is none.
-    String chosen() {
+    @Nullable String chosen() {
       if (!blocks.isEmpty()) return list.getSelectedValue();
       var typed = search.getText().strip();
       return typed.isEmpty() ? null : typed;

@@ -19,22 +19,22 @@ final class WorkspacePresentation {
   /// The frame offers live geometry once placed. Headless and unplaced views leave it absent.
   private record WindowBounds(
       Supplier<Rectangle> bounds, Supplier<List<WindowPlacement.Screen>> screens) {
-    SiteState.Window snapshot(SiteState.Window previous) {
+    SiteState.@Nullable Window snapshot(SiteState.@Nullable Window previous) {
       var now = WindowPlacement.remembered(bounds.get(), screens.get());
       // An iconified or off-screen window keeps its last usable place.
       return now == null ? previous : now;
     }
   }
 
-  private final SiteMemory memory;
+  private final @Nullable SiteMemory memory;
   private final SiteState.Tabs tabs;
   private final EditorPanel editor;
   private final RememberedSelection selection;
   private final PreviewPresentation preview;
-  private WindowBounds window;
+  private @Nullable WindowBounds window;
 
   WorkspacePresentation(
-      SiteMemory memory,
+      @Nullable SiteMemory memory,
       SiteState.Tabs tabs,
       EditorPanel editor,
       RememberedSelection selection,
@@ -87,7 +87,7 @@ final class WorkspacePresentation {
     if (memory != null) memory.changed();
   }
 
-  Rectangle savedWindowBounds(List<WindowPlacement.Screen> screens) {
+  @Nullable Rectangle savedWindowBounds(List<WindowPlacement.Screen> screens) {
     return memory == null ? null : WindowPlacement.restored(memory.saved().window(), screens);
   }
 

@@ -13,6 +13,7 @@ import org.assemblyengine.studio.view3d.SceneSource;
 import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.inspector.ElementKits;
+import org.jspecify.annotations.Nullable;
 
 /// Where a window opens kit files, and what their panes need of it.
 ///
@@ -37,7 +38,7 @@ record KitPlaces(
     LanguageServer language,
     Tabs tabs,
     SceneSource world,
-    Supplier<Path> blockList,
+    Supplier<@Nullable Path> blockList,
     KitCommands kits,
     ElementKits users) {
   /// The editor tabs, as a kit's grid needs them. A `.aekit` file's tab holds its document, and the
@@ -64,6 +65,6 @@ record KitPlaces(
     CompletableFuture<Optional<String>> save(Path document);
 
     /// Why the editor can't take a file now, or null when it can.
-    String busyReason();
+    @Nullable String busyReason();
   }
 }

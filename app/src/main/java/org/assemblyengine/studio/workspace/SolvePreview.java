@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -17,6 +19,7 @@ import org.assemblyengine.studio.actions.CommandPalette;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.StudioLayers;
+import org.jspecify.annotations.Nullable;
 
 /// The workspace with room over it for what a solve will run, shown before the solve runs. Enter
 /// starts it and Esc closes it without running.
@@ -44,7 +47,7 @@ final class SolvePreview extends StudioLayers {
   private final Function<Runnable, Runnable> watch;
   private final Runnable changed;
   private final SolvePreviewCard card = new SolvePreviewCard(this::start, this::cancel);
-  private Question question;
+  private @Nullable Question question;
   private final KeyboardFocusManager keyboard =
       KeyboardFocusManager.getCurrentKeyboardFocusManager();
   private long keysPressed;
@@ -52,7 +55,7 @@ final class SolvePreview extends StudioLayers {
   // Down since before the card was offered the keys, so their repeats are not answers to it.
   private final Set<Integer> heldOver = new HashSet<>();
   private BooleanSupplier typedBefore = () -> false;
-  private Component returnFocus;
+  private @Nullable Component returnFocus;
   private final KeyEventDispatcher watchKeys = this::watchKey;
 
   private record Question(
@@ -115,12 +118,12 @@ final class SolvePreview extends StudioLayers {
         && (onCard(event.getComponent()) || onCard(keyboard.getFocusOwner()));
   }
 
-  private boolean onCard(Component component) {
+  private boolean onCard(@Nullable Component component) {
     return component != null && SwingUtilities.isDescendingFrom(component, card);
   }
 
   /// Shows what a solve asked for just now will run and waits for the builder.
-  Runnable ask(Supplier<SolveContent> read, Runnable start, Runnable cancel) {
+  @Nullable Runnable ask(Supplier<SolveContent> read, Runnable start, Runnable cancel) {
     return ask(read, start, cancel, typing());
   }
 
@@ -131,7 +134,7 @@ final class SolvePreview extends StudioLayers {
   ///   keyboard where it is
   /// @return what takes the preview down again, for a solve that ends before the builder answers,
   ///   or null when solves start at once, which leaves the caller to start it
-  Runnable ask(
+  @Nullable Runnable ask(
       Supplier<SolveContent> read, Runnable start, Runnable cancel, BooleanSupplier typed) {
     if (skipped.getAsBoolean()) return null;
     if (question != null) throw new IllegalStateException("A solve already waits to start.");
@@ -176,7 +179,7 @@ final class SolvePreview extends StudioLayers {
 
   /// Where the keys are if the card does not have them. Asked from the command palette, that is
   /// where they were before it opened.
-  private Component focusedOutsideCard() {
+  private @Nullable Component focusedOutsideCard() {
     var focused = CommandPalette.focusBeforePalette(keyboard.getFocusOwner());
     return onCard(focused) ? null : focused;
   }
@@ -222,7 +225,8 @@ final class SolvePreview extends StudioLayers {
   }
 
   private void close() {
-    var asked = question;
+    // Every caller has seen that a question waits.
+    var asked = requireNonNull(question);
     question = null;
     asked.unwatch().run();
     // A command palette opened from the card gives the keys back to it, which is about to go.

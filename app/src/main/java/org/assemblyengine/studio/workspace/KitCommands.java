@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
@@ -29,6 +31,7 @@ import org.assemblyengine.studio.kits.KitUses;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// The commands that make a kit and change its sections and roles: New kit, New section, Duplicate,
 /// Rename and Delete section, and Add role. Each asks in a dialog. A change to a kit is one step of
@@ -62,10 +65,10 @@ final class KitCommands {
     LanguageServer language();
 
     /// The open kit panes, or null while the window has opened none.
-    KitPanes kits();
+    @Nullable KitPanes kits();
 
     /// Why no file can be created now, or null when one can.
-    String creationUnavailableReason();
+    @Nullable String creationUnavailableReason();
 
     /// The site's design files, as paths relative to its folder.
     List<Path> designFiles();
@@ -81,7 +84,7 @@ final class KitCommands {
     <T> void write(Supplier<T> work, Consumer<T> done);
 
     /// The site's block list, or null while it has none.
-    Path blockList();
+    @Nullable Path blockList();
 
     /// Shows a dialog under `title` and returns when it closes.
     void show(String title, DialogScaffold dialog);
@@ -98,7 +101,7 @@ final class KitCommands {
   }
 
   private final Window window;
-  private DialogScaffold open;
+  private @Nullable DialogScaffold open;
   private boolean closed;
 
   KitCommands(Window window) {
@@ -163,12 +166,12 @@ final class KitCommands {
   }
 
   /// Why no kit can be opened by name now, or null when one can, as Studio's Open kit says.
-  String openReason() {
+  @Nullable String openReason() {
     if (closed) return "This site is closed.";
     return window.demo() ? DEMO : null;
   }
 
-  String newKitReason() {
+  @Nullable String newKitReason() {
     var stopped = openReason();
     if (stopped != null) return stopped;
     var busy = window.creationUnavailableReason();
@@ -177,7 +180,7 @@ final class KitCommands {
   }
 
   /// Why `command` can't change the sections or roles of `chosen` now, or null when it can.
-  String reason(String command, Optional<KitPanes.Target> chosen) {
+  @Nullable String reason(String command, Optional<KitPanes.Target> chosen) {
     var stopped = openReason();
     if (stopped != null) return stopped;
     var target = chosen.orElse(null);
@@ -208,7 +211,7 @@ final class KitCommands {
   }
 
   /// The kit a command acts on and what it reads as, or null with the reason said.
-  private Asked asked(String command, Optional<KitPanes.Target> chosen) {
+  private @Nullable Asked asked(String command, Optional<KitPanes.Target> chosen) {
     if (raiseOpenDialog()) return null;
     var reason = reason(command, chosen);
     if (reason != null) {
@@ -216,12 +219,19 @@ final class KitCommands {
       return null;
     }
     var target = chosen.orElseThrow();
-    var grids = (EngineKits.Grids) target.text().reading();
+    // A command with no reason against it has a kit that reads.
+    var grids = (EngineKits.Grids) requireNonNull(target.text().reading());
     var name = needsSection(command) ? target.view().selectedSection().orElseThrow() : null;
     return new Asked(target, grids, name);
   }
 
-  private record Asked(KitPanes.Target target, EngineKits.Grids grids, String section) {
+  private record Asked(KitPanes.Target target, EngineKits.Grids grids, @Nullable String section) {
+    /// Set for every command that needs a section, which are the ones that ask for it.
+    @Override
+    public String section() {
+      return requireNonNull(section);
+    }
+
     Set<String> sections() {
       return grids.kit().sections().stream().map(Kit.Section::name).collect(Collectors.toSet());
     }
@@ -410,10 +420,12 @@ final class KitCommands {
   }
 
   /// The ids of the block list, sorted, or none when there is no list or it can't be read.
-  static List<String> blocks(Path list) {
+  static List<String> blocks(@Nullable Path list) {
     if (list == null) return List.of();
     try {
-      return Json.object(Json.object(Json.read(list)).get("blocks")).keySet().stream()
+      // A file or a member that holds null is caught below like any other unreadable one.
+      var document = Json.object(requireNonNull(Json.read(list)));
+      return Json.object(requireNonNull(document.get("blocks"))).keySet().stream()
           .sorted()
           .toList();
     } catch (RuntimeException unreadable) {
@@ -427,7 +439,7 @@ final class KitCommands {
     newKit(null);
   }
 
-  private void newKit(Path source) {
+  private void newKit(@Nullable Path source) {
     if (raiseOpenDialog()) return;
     var reason = newKitReason();
     if (reason != null) {
@@ -451,7 +463,7 @@ final class KitCommands {
     }
   }
 
-  private void askNewKit(Listing listing, Path source) {
+  private void askNewKit(Listing listing, @Nullable Path source) {
     if (closed || raiseOpenDialog()) return;
     if (listing.failed()) window.say("Studio couldn’t list this site’s kit files.");
     var files = listing.kits().stream().map(KitFiles.Entry::file).toList();
@@ -481,7 +493,7 @@ final class KitCommands {
   }
 
   /// The text of the kit to write and where, or why there is none.
-  private record Prepared(Path file, String text, String refused) {
+  private record Prepared(@Nullable Path file, @Nullable String text, @Nullable String refused) {
     static Prepared refused(String reason) {
       return new Prepared(null, null, reason);
     }
@@ -489,7 +501,7 @@ final class KitCommands {
 
   private CompletableFuture<Optional<String>> create(
       KitDialogs.NewKit asked,
-      KitFiles.Entry from,
+      KitFiles.@Nullable Entry from,
       BooleanSupplier wanted,
       Consumer<Path> written) {
     var done = new CompletableFuture<Optional<String>>();
@@ -506,7 +518,7 @@ final class KitCommands {
   }
 
   private static Prepared prepare(
-      Path root, KitDialogs.NewKit asked, KitFiles.Entry from, Optional<String> held) {
+      Path root, KitDialogs.NewKit asked, KitFiles.@Nullable Entry from, Optional<String> held) {
     var checked = NewKitFile.check(root, asked.folder(), asked.name());
     if (checked instanceof NewKitFile.Refused refused) return Prepared.refused(refused.reason());
     var file = ((NewKitFile.Accepted) checked).file();
@@ -532,12 +544,13 @@ final class KitCommands {
   /// Has the engine read the new kit, and writes it only when it reads with no finding.
   private void read(
       Prepared prepared,
-      KitFiles.Entry from,
+      KitFiles.@Nullable Entry from,
       BooleanSupplier wanted,
       Consumer<Path> written,
       CompletableFuture<Optional<String>> done) {
     new EngineKits(window.language())
-        .read(prepared.text())
+        // A kit that was not refused has its text and its file.
+        .read(requireNonNull(prepared.text()))
         .whenComplete((reading, failure) -> {
           if (failure != null) done.complete(Optional.of(EngineKits.reason(failure)));
           else if (reading instanceof EngineKits.Findings findings)
@@ -570,18 +583,19 @@ final class KitCommands {
       return;
     }
     var root = window.root();
+    var file = requireNonNull(prepared.file());
     window.write(
         () -> write(root, prepared),
         attempt -> {
           if (closed) return;
           switch (attempt) {
             case Attempt.Made made -> {
-              window.created(prepared.file());
-              written.accept(prepared.file());
+              window.created(file);
+              written.accept(file);
               done.complete(Optional.empty());
             }
             case Attempt.Refused refused -> {
-              if (refused.left()) window.created(prepared.file());
+              if (refused.left()) window.created(file);
               done.complete(Optional.of(refused.reason()));
             }
           }
@@ -589,9 +603,10 @@ final class KitCommands {
   }
 
   private static Attempt write(Path root, Prepared prepared) {
-    var shown = prepared.file().toString().replace('\\', '/');
+    var file = requireNonNull(prepared.file());
+    var shown = file.toString().replace('\\', '/');
     try {
-      NewKitFile.create(root, prepared.file(), prepared.text());
+      NewKitFile.create(root, file, requireNonNull(prepared.text()));
       return new Attempt.Made();
     } catch (NewDesignFile.Incomplete incomplete) {
       return new Attempt.Refused(

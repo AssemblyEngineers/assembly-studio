@@ -44,7 +44,7 @@ public final class CommandFormReads implements AutoCloseable {
   ///   its choice, which can change while a read waits
   public static CommandFormReads forSite(
       DemoSite site,
-      StudioPreferences preferences,
+      @Nullable StudioPreferences preferences,
       @Nullable SiteMemory memory,
       boolean readsArchive,
       WorkspaceProblems problems) {

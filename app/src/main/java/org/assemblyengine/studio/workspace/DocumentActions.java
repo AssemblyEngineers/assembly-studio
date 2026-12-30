@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -15,6 +17,7 @@ import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.TabRevisions;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
+import org.jspecify.annotations.Nullable;
 
 /// Coordinates saves and reloads against the document for which a choice was made. A save can
 /// finish after a tab switch. A modal conflict prompt can also let another event change the text
@@ -27,7 +30,7 @@ final class DocumentActions implements AutoCloseable {
   private final StatusBar status;
   private final Consumer<String> run;
   private final ToIntFunction<Path> reloadDecision;
-  private final ToIntFunction<Path> conflictDecision;
+  private final @Nullable ToIntFunction<Path> conflictDecision;
   private final BiConsumer<EditorPanel.SaveOutcome, SaveRequest> saveFailureReporter;
   private final Consumer<EditorPanel.SaveOutcome> reloadFailureReporter;
   private final Consumer<Runnable> reloadSaveContinuation;
@@ -226,7 +229,7 @@ final class DocumentActions implements AutoCloseable {
   /// Closes `tab` whether or not it is active. A file with unsaved edits asks first, and Cancel
   /// leaves the strip, the active file and its caret as they were. Closing another file never makes
   /// it active, except while a disk conflict has to be shown to be resolved.
-  void closeTab(EditorPanel.Tab tab) {
+  void closeTab(EditorPanel.@Nullable Tab tab) {
     if (disposed || tab == null || !editor.hasOpenTab(tab)) return;
     var busy = editor.busyReason();
     if (busy != null) {
@@ -278,7 +281,7 @@ final class DocumentActions implements AutoCloseable {
 
   /// Returns to the file that was active before a conflict prompt showed another, if it is still
   /// open and `closing` is not it.
-  private void reselect(EditorPanel.Tab origin, EditorPanel.Tab closing) {
+  private void reselect(EditorPanel.@Nullable Tab origin, EditorPanel.Tab closing) {
     if (origin == null || origin == closing || !editor.hasOpenTab(origin)) return;
     if (editor.current() != origin) editor.selectPath(origin.editor.file());
   }
@@ -344,7 +347,7 @@ final class DocumentActions implements AutoCloseable {
       Runnable accepted,
       Runnable cancelled,
       Scope scope,
-      TabRevisions approval,
+      @Nullable TabRevisions approval,
       List<Path> unsaved) {
     boolean batch() {
       return scope != Scope.ONE;
@@ -481,7 +484,7 @@ final class DocumentActions implements AutoCloseable {
     }
   }
 
-  void newerEditsBeforeSave(Path file, boolean batch) {
+  void newerEditsBeforeSave(@Nullable Path file, boolean batch) {
     if (batch) {
       status.problem(
           "file.save",
@@ -490,17 +493,19 @@ final class DocumentActions implements AutoCloseable {
           "Save all",
           () -> run.accept("file.save-all"));
     } else {
+      // Only a batch has no one file to name.
+      var one = requireNonNull(file);
       status.problem(
           "file.save",
-          file + " changed while Studio was saving.",
+          one + " changed while Studio was saving.",
           "status.retry",
           "Save",
-          () -> retryFileAction("file.save", file));
+          () -> retryFileAction("file.save", one));
     }
   }
 
   /// Only the save of one file waits here for its cells, so there is a file to name.
-  private void showNotPainted(Path file, String why) {
+  private void showNotPainted(Path file, @Nullable String why) {
     status.problem(
         "file.save",
         "Studio didn’t save " + file + ". " + why,

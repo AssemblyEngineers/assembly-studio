@@ -7,6 +7,7 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTextCommands;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// Text editing and navigation use the active buffer. Cross-file history and the save of one kit
 /// are resolved separately because they follow the workspace's keyboard focus.
@@ -104,26 +105,26 @@ record EditorCommands(
     for (var tab : List.copyOf(tabs)) documents.closeTab(tab);
   }
 
-  private String tabsReason(List<EditorPanel.Tab> tabs, String none) {
+  private @Nullable String tabsReason(List<EditorPanel.Tab> tabs, String none) {
     var reason = fileReason();
     if (reason != null) return reason;
     if (editor.comparing()) return "Leave the comparison first.";
     return tabs.isEmpty() ? none : null;
   }
 
-  String fileReason() {
+  @Nullable String fileReason() {
     var busy = editor.busyReason();
     if (busy != null) return busy;
     return editor.currentFile() == null ? "Open a file first." : null;
   }
 
-  private String conflictReason() {
+  private @Nullable String conflictReason() {
     var busy = editor.busyReason();
     if (busy != null) return busy;
     return editor.currentChangedOnDisk() ? null : "The open file has not changed on disk.";
   }
 
-  private String searchReason() {
+  private @Nullable String searchReason() {
     return editor.canSearch() ? null : "Open an editable file first.";
   }
 
@@ -132,7 +133,7 @@ record EditorCommands(
     return reason != null ? reason : editor.currentReadOnlyReason();
   }
 
-  private String editorServiceReason(String id) {
+  private @Nullable String editorServiceReason(String id) {
     if (!editor.currentIsDesignFile()) return "Open a design file first.";
     if (demo) return "The demo does not include this engine action.";
     if (!(lsp instanceof LanguageServerSession session) || !session.connected())
@@ -146,7 +147,7 @@ record EditorCommands(
     return null;
   }
 
-  private String editableReason() {
+  private @Nullable String editableReason() {
     var file = editor.currentFile();
     return file != null && KitFiles.isKit(file)
         ? "Open an editable kit first."

@@ -31,6 +31,7 @@ import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Mounts each module's owned records into the same per-window registries as Studio's own UI.
 final class ExtensionPresentation implements AutoCloseable {
@@ -81,7 +82,8 @@ final class ExtensionPresentation implements AutoCloseable {
     if (mounted != null) mounted.close();
   }
 
-  void fallbackSolveState(String componentId, Contributions.SolveStanding standing) {
+  void fallbackSolveState(
+      @Nullable String componentId, Contributions.@Nullable SolveStanding standing) {
     for (var module : modules.values()) {
       if (module.componentId.equals(componentId)) module.fallbackSolveState(standing);
       else if (module.fallbackSolve != null) module.fallbackSolve.setVisible(false);
@@ -170,8 +172,8 @@ final class ExtensionPresentation implements AutoCloseable {
     private final Registration changes;
     private final Registration availability;
     private final Registration profileRequests;
-    private JLabel fallbackSolve;
-    private Registration fallbackRegistration;
+    private @Nullable JLabel fallbackSolve;
+    private @Nullable Registration fallbackRegistration;
     private boolean closed;
 
     Mount(String componentId, int place, ModuleContext context) {
@@ -327,7 +329,7 @@ final class ExtensionPresentation implements AutoCloseable {
               section.message());
     }
 
-    private void fallbackSolveState(Contributions.SolveStanding standing) {
+    private void fallbackSolveState(Contributions.@Nullable SolveStanding standing) {
       if (fallbackSolve == null) {
         sections
             .values()

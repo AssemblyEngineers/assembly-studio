@@ -15,11 +15,13 @@ import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.SceneMarks;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.jspecify.annotations.Nullable;
 
 /// Moving the camera brings the preview forward, even when it is behind another pane. Switching to
 /// saved renders reveals the preview without moving keyboard focus to the scene.
-record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory, PreviewWait waiting) {
-  PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
+record PreviewCommands(
+    View3dPane view, DockHost dock, @Nullable SiteMemory memory, PreviewWait waiting) {
+  PreviewCommands(View3dPane view, DockHost dock, @Nullable SiteMemory memory) {
     this(view, dock, memory, new PreviewWait(view));
   }
 
@@ -65,7 +67,7 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory, Previe
     if (memory != null) memory.changed();
   }
 
-  private String renderCameraUnavailable(String id) {
+  private @Nullable String renderCameraUnavailable(String id) {
     if (view.mode() != ViewMode.RENDER)
       return "Show the Render view to move the camera of a render.";
     return view.renders().cameraUnavailable(id);
@@ -243,7 +245,7 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory, Previe
       CommandBindings commands,
       String id,
       Consumer<PlanChangesView> run,
-      Function<PlanChangesView, String> unavailable) {
+      Function<PlanChangesView, @Nullable String> unavailable) {
     commands.bind(
         id,
         moving(() -> {
@@ -254,7 +256,7 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory, Previe
         () -> unavailable.apply(view.comparedChanges()));
   }
 
-  void bindTerrain(CommandBindings commands, LocalScene scene) {
+  void bindTerrain(CommandBindings commands, @Nullable LocalScene scene) {
     if (scene == null) {
       commands.unavailable(
           "Open a local site to retry loading its preview.", "scene.retry-preview");

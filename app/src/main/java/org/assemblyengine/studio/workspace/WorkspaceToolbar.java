@@ -67,6 +67,7 @@ import org.assemblyengine.studio.workspace.command.CommandFlowFacts;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.jspecify.annotations.Nullable;
 
 /// Site and snapshot choices stay on the left; only actionable next steps appear on the right.
 final class WorkspaceToolbar extends StudioPanel {
@@ -78,8 +79,8 @@ final class WorkspaceToolbar extends StudioPanel {
   private final AbstractButton select = Buttons.quietToggle("");
   private final JButton solve = Buttons.quiet("", Buttons.Height.COMPACT);
   private final JButton solveMenu = Buttons.quiet("", Buttons.Height.COMPACT);
-  private JPopupMenu solvePopup;
-  private SolveChoices solveChoices;
+  private @Nullable JPopupMenu solvePopup;
+  private @Nullable SolveChoices solveChoices;
   private Consumer<JPopupMenu> solvePopupDisplay =
       menu -> {
         if (solveMenu.isShowing()) menu.show(solveMenu, 0, solveMenu.getHeight());
@@ -87,10 +88,10 @@ final class WorkspaceToolbar extends StudioPanel {
       };
   private final JLabel solveStanding = new JLabel();
   private final JPanel runWidget = new TitleCapsule(new BorderLayout());
-  private SolveStatus solveStatus;
-  private String solveBlocked;
+  private @Nullable SolveStatus solveStatus;
+  private @Nullable String solveBlocked;
   private boolean solveWaiting;
-  private String solveTarget;
+  private @Nullable String solveTarget;
   private final JLabel solveWait = Ui.small(EditorPanel.SOLVE_ADMISSION_WAIT, "text-secondary");
   private final Map<ExtensionCommand, ToolEntry> extensionButtons = new LinkedHashMap<>();
   private final ButtonGroup extensionTools = new ButtonGroup();
@@ -101,8 +102,8 @@ final class WorkspaceToolbar extends StudioPanel {
   private final JButton siteButton;
   private final JButton snapshot = Buttons.quiet("", Buttons.Height.COMPACT);
   private final JPanel snapshotChip = new TitleCapsule(new BorderLayout());
-  private String shownSelector;
-  private StoredInputs.Stored shownSnapshot;
+  private @Nullable String shownSelector;
+  private StoredInputs.@Nullable Stored shownSnapshot;
   private boolean shownLoading;
   private final Map<String, JButton> steps = new LinkedHashMap<>();
   private final Map<String, JButton> history = new LinkedHashMap<>();
@@ -336,7 +337,11 @@ final class WorkspaceToolbar extends StudioPanel {
 
   /// `loading` while the engine starts and no snapshot is known yet, which is not the same as none
   /// being selected.
-  void snapshot(String selector, StoredInputs.Stored file, boolean hasSaved, boolean loading) {
+  void snapshot(
+      @Nullable String selector,
+      StoredInputs.@Nullable Stored file,
+      boolean hasSaved,
+      boolean loading) {
     boolean visible = selector != null || hasSaved;
     if (visible == snapshot.isVisible()
         && Objects.equals(selector, shownSelector)
@@ -392,7 +397,9 @@ final class WorkspaceToolbar extends StudioPanel {
   }
 
   void showSnapshots(
-      List<StoredInputs.Stored> files, String selector, Consumer<StoredInputs.Stored> use) {
+      List<StoredInputs.Stored> files,
+      @Nullable String selector,
+      Consumer<StoredInputs.Stored> use) {
     snapshotMenu(files, selector, use).show(snapshot, 0, snapshot.getHeight());
   }
 
@@ -407,7 +414,9 @@ final class WorkspaceToolbar extends StudioPanel {
   }
 
   JPopupMenu snapshotMenu(
-      List<StoredInputs.Stored> files, String selector, Consumer<StoredInputs.Stored> use) {
+      List<StoredInputs.Stored> files,
+      @Nullable String selector,
+      Consumer<StoredInputs.Stored> use) {
     var menu = new JPopupMenu();
     var reason = context.unavailableReason("engine.change-snapshot");
     var selected = CommandFlowFacts.acceptedSnapshot(files, selector);
@@ -452,7 +461,7 @@ final class WorkspaceToolbar extends StudioPanel {
     return digest.substring(0, Math.min(digest.length(), length));
   }
 
-  private static int commonPrefix(String digest, String other) {
+  private static int commonPrefix(String digest, @Nullable String other) {
     if (other == null) return 0;
     int end = Math.min(digest.length(), other.length());
     int i = 0;
@@ -498,11 +507,11 @@ final class WorkspaceToolbar extends StudioPanel {
     extensionArea.repaint();
   }
 
-  void solveStatus(SolveStatus current) {
+  void solveStatus(@Nullable SolveStatus current) {
     solveStatus(current, null, false, null);
   }
 
-  void solveStatus(SolveStatus current, String blocked) {
+  void solveStatus(@Nullable SolveStatus current, @Nullable String blocked) {
     solveStatus(current, blocked, false, null);
   }
 
@@ -512,7 +521,11 @@ final class WorkspaceToolbar extends StudioPanel {
   /// @param waiting whether a solve is held until the design check settles: the widget says so and
   ///   offers Cancel solve, as Review does for an Accept that waits for the same check
   /// @param target the element Solve selects and solves while none is selected, or null
-  void solveStatus(SolveStatus current, String blocked, boolean waiting, String target) {
+  void solveStatus(
+      @Nullable SolveStatus current,
+      @Nullable String blocked,
+      boolean waiting,
+      @Nullable String target) {
     closeOutdatedSolveMenu();
     solveBlocked = blocked;
     solveStatus = current;
@@ -549,7 +562,7 @@ final class WorkspaceToolbar extends StudioPanel {
     }
   }
 
-  private void refreshSolveMenu(SolveStatus current) {
+  private void refreshSolveMenu(@Nullable SolveStatus current) {
     if (current == null) {
       solveMenu.setEnabled(false);
       return;
@@ -559,7 +572,7 @@ final class WorkspaceToolbar extends StudioPanel {
     solveMenu.setToolTipText(reason == null ? "Solve options for " + current.element() : reason);
   }
 
-  private String solveLabel(SolveStatus current) {
+  private String solveLabel(@Nullable SolveStatus current) {
     if (solveWaiting) return context.actionName(Actions.get(CANCEL_SOLVE));
     if (current != null) return "Solve " + current.element();
     return solveTarget == null ? "Solve" : "Solve " + solveTarget;
@@ -602,7 +615,8 @@ final class WorkspaceToolbar extends StudioPanel {
     else presentSolve(id, id != null && reason == null, hint, label + ". " + hint);
   }
 
-  private void presentSolve(String id, boolean enabled, String hint, String accessibleName) {
+  private void presentSolve(
+      @Nullable String id, boolean enabled, @Nullable String hint, String accessibleName) {
     solve.putClientProperty("studio.actionId", id);
     solve.setEnabled(enabled);
     solve.setToolTipText(hint);
@@ -789,7 +803,7 @@ final class WorkspaceToolbar extends StudioPanel {
     private final List<ToolEntry> entries = new ArrayList<>();
     private final List<RailSeparator> separators = new ArrayList<>();
     private boolean labeled;
-    private Boolean below;
+    private @Nullable Boolean below;
     private boolean several;
 
     ToolRail() {
@@ -958,7 +972,7 @@ final class WorkspaceToolbar extends StudioPanel {
     // Each registration fixes the name and the design token fixes the logical size. Icons resolve
     // theme colors and FlatLaf scale at use, so each mounted entry needs at most three variants.
     private final EnumMap<ToolInk, Icon> icons = new EnumMap<>(ToolInk.class);
-    private String reason;
+    private @Nullable String reason;
     private boolean active;
     private int labeledWidth = -1;
     private float labeledScale;
@@ -1003,7 +1017,7 @@ final class WorkspaceToolbar extends StudioPanel {
       add(key);
     }
 
-    void state(String unavailable, boolean selected) {
+    void state(@Nullable String unavailable, boolean selected) {
       boolean explanationChanged = button.getIcon() == null || !Objects.equals(reason, unavailable);
       boolean activeChanged = active != selected;
       reason = unavailable;

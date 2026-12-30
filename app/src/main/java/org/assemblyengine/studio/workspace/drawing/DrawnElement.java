@@ -21,6 +21,7 @@ import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.shapes.MemberNames;
+import org.jspecify.annotations.Nullable;
 
 /// The element a drawing writes, and what the drawing reports once it ends.
 ///
@@ -33,7 +34,7 @@ final class DrawnElement {
       String file, String buffer, WorkspaceClient.Members before, MemberValue.BoxValue drawn) {}
 
   private final LanguageServer lsp;
-  private final Function<String, String> text;
+  private final Function<String, @Nullable String> text;
   private final DrawingSelection selection;
   private final Consumer<String> report;
   private Workspace.Selected before;
@@ -46,7 +47,7 @@ final class DrawnElement {
   /// @param report shows a drawing's result to the builder
   DrawnElement(
       LanguageServer lsp,
-      Function<String, String> text,
+      Function<String, @Nullable String> text,
       DrawingSelection selection,
       Consumer<String> report) {
     this.lsp = lsp;

@@ -12,6 +12,7 @@ import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.ui.CameraRunner;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// Runs the camera moves of the render panel through the window's engine.
 ///
@@ -43,17 +44,18 @@ final class RenderCameraRuns implements CameraRunner {
   }
 
   @Override
-  public String unavailable() {
+  public @Nullable String unavailable() {
     return engine.get().isEmpty() ? WorkspaceEngine.NO_ENGINE : null;
   }
 
   @Override
-  public Path archive() {
+  public @Nullable Path archive() {
     return archive.get();
   }
 
   @Override
-  public Result run(String plan, String view, String image, Path archive, Camera camera) {
+  public Result run(
+      @Nullable String plan, String view, String image, @Nullable Path archive, Camera camera) {
     // A cancelled run still holds the site lease until its process ends. The next move waits its
     // turn here, so it finds the lease released and not "another command" that is only the old run.
     try {
@@ -69,7 +71,8 @@ final class RenderCameraRuns implements CameraRunner {
     }
   }
 
-  private Result runOne(String plan, String view, String image, Path archive, Camera camera) {
+  private Result runOne(
+      @Nullable String plan, String view, String image, @Nullable Path archive, Camera camera) {
     var chosen = engine.get();
     if (chosen.isEmpty()) return failure(WorkspaceEngine.NO_ENGINE, "");
     if (archive == null) return failure("The site has no asset archive to render with.", "");

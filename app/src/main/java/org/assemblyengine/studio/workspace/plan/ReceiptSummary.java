@@ -35,6 +35,7 @@ import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.command.ReceiptEligibility;
 import org.assemblyengine.studio.workspace.worldchange.RollbackReport;
+import org.jspecify.annotations.Nullable;
 
 /// Shows a saved receipt and opens the existing command forms for it.
 public final class ReceiptSummary extends StudioPanel implements Scrollable {
@@ -68,7 +69,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   // How to roll back a change Studio can't open.
   private final CommandBlock commandBlock =
       new CommandBlock("receiptCli").foldNames("the rollback command").open();
-  private final Function<SiteArtifacts.Receipt, RollbackCommand> rollbackLine;
+  private final Function<SiteArtifacts.Receipt, @Nullable RollbackCommand> rollbackLine;
   private final JButton retry =
       named("receiptRetry", Buttons.secondary("Retry", Buttons.Height.COMPACT));
   // The state is said on show, above the facts: under the collapsed Details nobody read it.
@@ -113,7 +114,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
       Consumer<String> rollbackRequested,
       Consumer<String> checkRequested,
       Consumer<String> retryRequested,
-      Function<SiteArtifacts.Receipt, RollbackCommand> rollbackLine) {
+      Function<SiteArtifacts.Receipt, @Nullable RollbackCommand> rollbackLine) {
     super(new BorderLayout());
     this.rollbackLine = rollbackLine;
     setName("receiptSummary");

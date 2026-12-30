@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import java.util.concurrent.CompletionException;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -7,6 +9,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
+import org.jspecify.annotations.Nullable;
 
 /// Asks the engine what a solve of everything out of date would run, for the state of the design
 /// the preview stands over. An answer is given only while that state holds, so that an old order is
@@ -51,8 +54,8 @@ final class SolveOrder {
   private final LanguageServer language;
   private final JobClient jobs;
   private final Runnable answered;
-  private Design asked;
-  private Answer answer;
+  private @Nullable Design asked;
+  private Answer answer = new Answer.Asking();
   private long unsupported = -1;
 
   /// @param answered told on the event dispatch thread when an answer has arrived
@@ -108,9 +111,14 @@ final class SolveOrder {
             (result, failure) -> SwingUtilities.invokeLater(() -> finish(design, result, failure)));
   }
 
-  private void finish(Design design, JobClient.Pending result, Throwable failure) {
+  private void finish(
+      Design design, JobClient.@Nullable Pending result, @Nullable Throwable failure) {
     if (!design.equals(asked)) return;
-    answer = failure == null ? new Answer.Listed(result) : failed(design.connection(), failure);
+    // A request that didn't fail has its result.
+    answer =
+        failure == null
+            ? new Answer.Listed(requireNonNull(result))
+            : failed(design.connection(), failure);
     answered.run();
   }
 

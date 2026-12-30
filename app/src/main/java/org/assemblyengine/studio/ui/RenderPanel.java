@@ -1023,7 +1023,7 @@ public final class RenderPanel extends StudioPanel {
 
   /// Lets the panel draw a moved camera through the workspace's engine. Without it the camera
   /// controls stay hidden and the camera actions say why they cannot run.
-  public void onCameraRun(CameraRunner runner) {
+  public void onCameraRun(@Nullable CameraRunner runner) {
     camera.runner(runner);
   }
 

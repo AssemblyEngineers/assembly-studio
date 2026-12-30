@@ -257,7 +257,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return inputs.used().complete() && lsp.designCurrent();
   }
 
-  String newestPlanId() {
+  @Nullable String newestPlanId() {
     return savedArtifacts.facts().newestPlan();
   }
 
@@ -274,15 +274,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private static final int REMEMBER_PAUSE_MILLIS = 800;
 
   private final DemoSite site;
-  private final RecordedSite recording;
+  private final @Nullable RecordedSite recording;
   private final LayoutStore layoutStore;
   private final DrawingFile drawingFile = new DrawingFile();
   private final WorkspaceEngineIssues engineIssues;
-  private final StudioPreferences preferences;
+  private final @Nullable StudioPreferences preferences;
   private final MutationRuns mutationRuns;
   // Null for a demo site, which remembers nothing, and for a window with no preferences to keep it
   // in.
-  private final SiteMemory memory;
+  private final @Nullable SiteMemory memory;
   private final WorkspacePresentation presentation;
   private final RememberedSelection rememberedSelection;
 
@@ -292,12 +292,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final LocalCommandRuns localCommandRuns;
   private final LanguageServer lsp;
   // Null unless this is a local site with preferences to remember trust and context in.
-  private final LanguageStartup startup;
+  private final @Nullable LanguageStartup startup;
   private final SiteInputs inputs;
   private final EngineState engineStage;
   private final Consumer<Path> openSite;
   private final Consumer<Theme> changeTheme;
-  private final Runnable appQuit;
+  private final @Nullable Runnable appQuit;
   private Runnable stateChanged = () -> {};
   private final SessionOperations operations;
   private final FormatSession formatSession;
@@ -307,9 +307,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final WorkspaceExtensions extensions;
   private Consumer<List<Path>> siteFilesHeard = paths -> {};
   private int siteChanges;
-  private KitPanes kitPanes;
-  private ElementKits elementKits;
+  private @Nullable KitPanes kitPanes;
+  private @Nullable ElementKits elementKits;
+
+  @SuppressWarnings("NullAway.Init") // observeKitSaves, which the constructor calls, sets this.
   private KitSaveNotice kitSaves;
+
   // Counts the findings asked for, so a kit finding still being read gives way to a later one.
   private long findingsAsked;
   private final ExtensionHost extensionHost = new HostedExtensions();
@@ -350,7 +353,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AllFindings findings;
   private final FindingFixPresenter findingFixes;
   private final WorkFocus workFocus;
+
+  @SuppressWarnings("NullAway.Init") // startWorkspace, which the constructor calls, sets this.
   private ProfilePane profilePane;
+
   private final InlineFindings inline;
   private final FindingNavigation findingNavigation;
   private final ConflictPreview conflicts;
@@ -377,11 +383,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final PendingSolves pendingSolves;
   private final ElementSolveWorkflow solves;
   private final SiteCommands siteCommands;
+
+  // createSiteCommands, which the constructor calls, sets this.
+  @SuppressWarnings("NullAway.Init")
   private SolvePreview solvePreview;
+
   private final WorkspaceToolbar toolbar;
   private final AnnotationsPanel annotations;
   // The demo's scene, or null on a local site.
-  private final RecordedPreview recordedPreview;
+  private final @Nullable RecordedPreview recordedPreview;
   // The world the scene layers draw over, which the recorded preview or the local scene fills.
   private final SwitchingScene worldScene = new SwitchingScene(null);
   private final LayeredScene layers;
@@ -390,7 +400,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final ProposalController proposals;
   private final AgentPanel agent;
   // Null for a demo site, which draws the built-in scene.
-  private final LocalScene localScene;
+  private final @Nullable LocalScene localScene;
   private final ElementSelection selection = new ElementSelection();
   private final ElementShapes shapes = new ElementShapes();
   private final ShapeNavigation shapeNavigation = new ShapeNavigation(selection, shapes);
@@ -446,14 +456,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     private final DemoSite site;
     private Consumer<Path> openSite = path -> {};
     private Consumer<Theme> changeTheme = StudioTheme::switchTo;
-    private Runnable onQuit;
-    private StudioPreferences preferences;
+    private @Nullable Runnable onQuit;
+    private @Nullable StudioPreferences preferences;
     private MutationRuns mutationRuns = new MutationRuns();
-    private LocalCommandRuns commandRuns;
+    private @Nullable LocalCommandRuns commandRuns;
     private SessionOperations operations = new SessionOperations();
-    private SiteMemory.Prepared memory;
+    private SiteMemory.@Nullable Prepared memory;
     private LanguageStartup.Factory startups = LanguageStartup::forWorkspace;
-    private WorkspaceEngine engine;
+    private @Nullable WorkspaceEngine engine;
     private WorkspacePrompts prompts = WorkspacePrompts.DIALOGS;
     private WorkspaceDeliveries deliveries = WorkspaceDeliveries.IMMEDIATE;
 
@@ -473,12 +483,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     /// Quits Studio, which the window's Quit command asks for.
-    public Builder onQuit(Runnable onQuit) {
+    public Builder onQuit(@Nullable Runnable onQuit) {
       this.onQuit = onQuit;
       return this;
     }
 
-    public Builder preferences(StudioPreferences preferences) {
+    public Builder preferences(@Nullable StudioPreferences preferences) {
       this.preferences = preferences;
       return this;
     }
@@ -501,7 +511,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     /// What the site remembered, read before the window opens. Without it the window reads it.
-    public Builder memory(SiteMemory.Prepared memory) {
+    public Builder memory(SiteMemory.@Nullable Prepared memory) {
       this.memory = memory;
       return this;
     }
@@ -539,14 +549,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       DemoSite site,
       Consumer<Path> openSite,
       Consumer<Theme> changeTheme,
-      Runnable appQuit,
-      StudioPreferences preferences,
+      @Nullable Runnable appQuit,
+      @Nullable StudioPreferences preferences,
       MutationRuns mutationRuns,
       LocalCommandRuns localCommandRuns,
       SessionOperations operations,
       LanguageStartup.Factory startups,
-      WorkspaceEngine engines,
-      SiteMemory.Prepared siteMemory,
+      @Nullable WorkspaceEngine engines,
+      SiteMemory.@Nullable Prepared siteMemory,
       WorkspacePrompts prompts,
       WorkspaceDeliveries deliveries) {
     super(new BorderLayout());
@@ -709,7 +719,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return new RememberedSelection(editor, lsp, selection, inspector, shapeNavigation);
   }
 
-  private SiteMemory openMemory(SiteMemory.Prepared prepared) {
+  private @Nullable SiteMemory openMemory(SiteMemory.@Nullable Prepared prepared) {
     return prepared == null ? null : SiteMemory.open(prepared, REMEMBER_PAUSE_MILLIS, this, status);
   }
 
@@ -718,7 +728,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private record Editing(
       DesignReplay replay, ElementRenameWorkflow rename, FormatCommands format) {}
 
-  private Editing createEditing(Consumer<DialogScaffold> renameDialog) {
+  private Editing createEditing(@Nullable Consumer<DialogScaffold> renameDialog) {
     var replay =
         new DesignReplay(
             editor, annotations, inspector, messages, status, this::refreshCommandAvailability);
@@ -752,7 +762,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return drawing;
   }
 
-  private WorkspacePresentation createPresentation(SiteMemory.Prepared prepared) {
+  private WorkspacePresentation createPresentation(SiteMemory.@Nullable Prepared prepared) {
     return new WorkspacePresentation(
         memory,
         prepared == null ? SiteState.Tabs.NONE : prepared.restorable(),
@@ -856,13 +866,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The toolbar's world snapshot chip. The toolbar is built after the commands are bound.
   private final class ToolbarSnapshotChip implements SnapshotChoice.Chip {
     @Override
-    public void show(String selector, StoredInputs.Stored file, boolean hasSaved, boolean loading) {
+    public void show(
+        @Nullable String selector,
+        StoredInputs.@Nullable Stored file,
+        boolean hasSaved,
+        boolean loading) {
       toolbar.snapshot(selector, file, hasSaved, loading);
     }
 
     @Override
     public void offer(
-        List<StoredInputs.Stored> files, String selector, Consumer<StoredInputs.Stored> use) {
+        List<StoredInputs.Stored> files,
+        @Nullable String selector,
+        Consumer<StoredInputs.Stored> use) {
       toolbar.showSnapshots(files, selector, use);
     }
   }
@@ -1114,12 +1130,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public KitPanes kits() {
+    public @Nullable KitPanes kits() {
       return kitPanes;
     }
 
     @Override
-    public String creationUnavailableReason() {
+    public @Nullable String creationUnavailableReason() {
       return designFileWorkflow.creationUnavailableReason("kit");
     }
 
@@ -1148,7 +1164,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public Path blockList() {
+    public @Nullable Path blockList() {
       return inputs == null ? null : inputs.blockListFile();
     }
 
@@ -1292,15 +1308,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// What the site remembers, read before the window opens, or null where nothing is remembered.
-  private static SiteMemory.Prepared prepareSiteMemory(
-      StudioPreferences preferences, DemoSite site, SiteMemory.Prepared prepared) {
+  private static SiteMemory.@Nullable Prepared prepareSiteMemory(
+      @Nullable StudioPreferences preferences,
+      DemoSite site,
+      SiteMemory.@Nullable Prepared prepared) {
     if (preferences == null || site.isDemo()) return null;
     return prepared == null
         ? SiteMemory.prepare(preferences.siteStatesDirectory(), site.root())
         : prepared;
   }
 
-  private WorkspaceEngine resolveWorkspaceEngine(WorkspaceEngine engines) {
+  private WorkspaceEngine resolveWorkspaceEngine(@Nullable WorkspaceEngine engines) {
     return engines != null
         ? engines
         : site.isDemo()
@@ -1308,7 +1326,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             : WorkspaceEngine.forWindow(preferences, this, status::message);
   }
 
-  private LanguageStartup createLanguageStartup(LanguageStartup.Factory startups) {
+  private @Nullable LanguageStartup createLanguageStartup(LanguageStartup.Factory startups) {
     return preferences != null && !site.isDemo() && lsp instanceof LanguageServerSession session
         ? startups.create(site.root(), session, preferences, this.engines, this, status::message)
         : null;
@@ -1370,7 +1388,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Configures the 3D view. A recorded demo's scene starts loading here, once the camera is framed
   /// on it, and is returned for the window to close; a local site has none.
-  private RecordedPreview configureSceneView(SwitchingScene worldScene) {
+  private @Nullable RecordedPreview configureSceneView(SwitchingScene worldScene) {
     view3d.setName("view3d");
     view3d.attachActions(this);
     view3d.useElements(lsp);
@@ -1537,7 +1555,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The command that rolls back a listed change, to the server its record names and the servers
   /// file this site last used. Nothing is read from disk here.
-  private ReceiptSummary.RollbackCommand rollbackLine(SiteArtifacts.Receipt receipt) {
+  private ReceiptSummary.@Nullable RollbackCommand rollbackLine(SiteArtifacts.Receipt receipt) {
     // A window built without preferences knows no servers file, and so no command.
     if (preferences == null) return null;
     var later = SiteArtifacts.laterStages(savedArtifacts.artifacts().receipts(), receipt);
@@ -1586,7 +1604,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The archive Render uses for this site, or null when the site has none chosen.
-  private Path renderArchivePath() {
+  private @Nullable Path renderArchivePath() {
     return localScene == null
         ? null
         : localScene.archiveChoices().renderArchive().map(Checked::path).orElse(null);
@@ -1606,7 +1624,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The Inspector is built after the annotations panel, so its reply is read when a note is
   /// placed.
-  private ElementInspector.MemberSelection inspectorMembers() {
+  private ElementInspector.@Nullable MemberSelection inspectorMembers() {
     var selected = inspector.currentMembers();
     return selected == null ? inspector.formMembers() : selected;
   }
@@ -1653,7 +1671,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var cells = new DemoSlices();
     view3d.useSlices(cells);
     preview.onSite(cells::set);
-    if (recording.diagnostic()) view3d.useProfile(new TestProfile());
+    var recorded = Objects.requireNonNull(recording);
+    if (recorded.diagnostic()) view3d.useProfile(new TestProfile());
     recording
         .frame()
         .ifPresent(
@@ -1684,12 +1703,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         owner);
   }
 
+  /// The cell of a hit that `named` kept, which is one that has a cell.
+  private static Point cellOf(WorldCellPick.Hit hit) {
+    return Objects.requireNonNull(hit.cell());
+  }
+
   /// The search for the cell a ray reaches first in a recorded scene, where the design is drawn
   /// tiles like the world. A face of the design is read when it is in front of the world's, or when
   /// it shows through ground that see-through dims.
   static View3dPane.PointerPick recordedPick(
       Ray ray,
-      CutRegion cut,
+      @Nullable CutRegion cut,
       List<TileMesh> world,
       List<TileMesh> design,
       DoublePredicate dimmed,
@@ -1702,22 +1726,23 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               .flatMap(WorldCellPick.Hit::named)
               .map(hit ->
                   new View3dPane.Pointed(
-                      hit.cell(), owner.apply(hit.cell()).orElse(null), hit.exact()));
+                      cellOf(hit), owner.apply(cellOf(hit)).orElse(null), hit.exact()));
       if (building != null && (ground == null || building.distance() < ground.distance()))
         return drawn;
       var solid =
           Optional.ofNullable(ground)
               .flatMap(WorldCellPick.Hit::named)
-              .map(hit -> new View3dPane.Pointed(hit.cell(), null, hit.exact()));
+              .map(hit -> new View3dPane.Pointed(cellOf(hit), null, hit.exact()));
       boolean through =
-          drawn.isPresent()
+          building != null
+              && drawn.isPresent()
               && WorldCellPick.showsThrough(
                   ray, cut, world, ground, building.distance(), dimmed, cancelled);
       return through ? drawn.map(seen -> seen.shownThrough(solid)) : solid;
     };
   }
 
-  private LocalScene createLocalScene(SwitchingScene worldScene) {
+  private @Nullable LocalScene createLocalScene(SwitchingScene worldScene) {
     if (site.isDemo()) return null;
     var scene =
         new LocalScene(
@@ -2190,7 +2215,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 () -> run("file.refresh-site")));
   }
 
-  Rectangle savedWindowBounds(List<WindowPlacement.Screen> available) {
+  @Nullable Rectangle savedWindowBounds(List<WindowPlacement.Screen> available) {
     return presentation.savedWindowBounds(available);
   }
 
@@ -2371,9 +2396,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
+  /// The settings that a command saves to. Such a command's reason refuses a window without them.
+  private StudioPreferences savedPreferences() {
+    return Objects.requireNonNull(preferences);
+  }
+
   private void toggleReopenSites() {
     try {
-      preferences.setReopenSitesAtStartup(!preferences.reopenSitesAtStartup());
+      var settings = savedPreferences();
+      settings.setReopenSitesAtStartup(!settings.reopenSitesAtStartup());
       arrangementChanged();
     } catch (IOException failure) {
       showWorkspaceProblem(
@@ -2423,7 +2454,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void askNewDesignFile(
       String suggested,
-      Supplier<String> blocked,
+      Supplier<@Nullable String> blocked,
       NewDesignFileDialog.Io io,
       Consumer<Path> created) {
     designFileWorkflow.askForName(suggested, blocked, io, created);
@@ -2531,17 +2562,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final class PlanCommandAnswers
       implements PlanStanding.Commands, PlanNotices.Commands, PlanWorkflow.Preparation {
     @Override
-    public String planPreparationReason() {
+    public @Nullable String planPreparationReason() {
       return WorkspaceView.this.planPreparationReason();
     }
 
     @Override
-    public String toolbarStep() {
+    public @Nullable String toolbarStep() {
       return toolbarCommands().stream().findFirst().orElse(null);
     }
 
     @Override
-    public String unavailableReason(String id) {
+    public @Nullable String unavailableReason(String id) {
       return WorkspaceView.this.unavailableReason(id);
     }
 
@@ -2551,7 +2582,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public String applyBlocked() {
+    public @Nullable String applyBlocked() {
       return applyCommandReason();
     }
   }
@@ -2675,7 +2706,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public String selectedTaskPane() {
+    public @Nullable String selectedTaskPane() {
       return disposed ? null : dock.selectedTaskPane();
     }
 
@@ -2713,7 +2744,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public ElementShapes.ShapeId currentAddress() {
+    public ElementShapes.@Nullable ShapeId currentAddress() {
       return disposed ? null : inspector.currentAddress();
     }
 
@@ -2754,7 +2785,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The active address reveal from Review, for tests.
-  DesignAddress shownAddressForTest() {
+  @Nullable DesignAddress shownAddressForTest() {
     return shapeNavigation.reviewAddress();
   }
 
@@ -2764,9 +2795,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   // Null opens the real window; a test replaces it to see which page a command asks for.
-  private Consumer<SettingsDialog.Page> settingsOpener;
+  private @Nullable Consumer<SettingsDialog.@Nullable Page> settingsOpener;
 
-  private void showSettings(SettingsDialog.Page page) {
+  private void showSettings(SettingsDialog.@Nullable Page page) {
     if (settingsOpener != null) {
       settingsOpener.accept(page);
       return;
@@ -2780,7 +2811,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Replaces what opens the Settings window, so a test can see which page a command asks for.
-  void configureSettings(Consumer<SettingsDialog.Page> opener) {
+  void configureSettings(Consumer<SettingsDialog.@Nullable Page> opener) {
     settingsOpener = opener;
   }
 
@@ -2792,7 +2823,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             (LanguageServerSession) lsp,
             engines,
             new LanguageConnectionPanel.AssetArchive(
-                localScene::selectedArchive,
+                // The window opens only for a site other than the demo, which has a local scene.
+                Objects.requireNonNull(localScene)::selectedArchive,
                 () -> run("scene.choose-assets"),
                 () -> run("scene.clear-assets")),
             new LanguageConnectionPanel.SiteTrust(
@@ -2830,7 +2862,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   @Override
-  public String toolbarWaitReason(String id) {
+  public @Nullable String toolbarWaitReason(String id) {
     return nextStep.waitReason(id);
   }
 
@@ -2844,7 +2876,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The extension's reader for a level setting of `element`, the element the Inspector shows. A
   /// held Inspector's element need not be the selection, so the address never comes from it.
-  private ToolSession.LevelReach levelReach(
+  private ToolSession.@Nullable LevelReach levelReach(
       WorkspaceClient.ElementRef element, String member, int row, String field) {
     var address =
         new Jobs.Subject(
@@ -2860,7 +2892,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// A selection with a solve of its own, or on a demo site, needs no solving element.
-  private void syncSolveOwners(ElementInspector.MemberSelection selected) {
+  private void syncSolveOwners(ElementInspector.@Nullable MemberSelection selected) {
     solveOwners.follow(
         site.isDemo() || selected == null || !selected.members().solved().isEmpty()
             ? null
@@ -2878,7 +2910,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     view3d.solvingElements(withoutOwnSolve, names);
   }
 
-  private CompletableFuture<List<LanguageServer.Element>> findSolveOwners(
+  private @Nullable CompletableFuture<List<LanguageServer.Element>> findSolveOwners(
       SolveOwnerLookup.Lookup lookup) {
     var declaration = RetainedDeclaration.find(lsp, lookup.element(), lookup.file());
     return declaration == null
@@ -2986,7 +3018,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Resolve both the ID and the version from the publication that supplied the toolbar choice.
-  private String openToolbarPlanCommand(String id, PlanFreshness freshness) {
+  private @Nullable String openToolbarPlanCommand(String id, PlanFreshness freshness) {
     var reason = nextStep.planCommandRefusal(id, freshness, commands.unavailableReason(id));
     if (reason == null)
       openPlanCommand(
@@ -3042,7 +3074,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Why Apply can't run at all, for any plan, or null.
-  private String applyCommandReason() {
+  private @Nullable String applyCommandReason() {
     return engines.current().isEmpty()
         ? "Choose an engine first."
         : unavailableReason("server.apply");
@@ -3206,7 +3238,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return savedArtifacts.siteWorld(inputs.used());
   }
 
-  private String configuredServer() {
+  private @Nullable String configuredServer() {
     return memory == null ? null : memory.state().server();
   }
 
@@ -3233,7 +3265,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  private Runs createRuns(Predicate<String> followUpRead) {
+  private Runs createRuns(@Nullable Predicate<String> followUpRead) {
     var verification = createOperationVerification();
     var check = new OperationVerificationCommand(verification, !site.isDemo(), followUpRead);
     var notices = new OperationNotices(status, verification, siteActions, this::run);
@@ -3404,7 +3436,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The scene of a local site's world, or null for a demo site, for tests.
-  LocalScene localScene() {
+  @Nullable LocalScene localScene() {
     return localScene;
   }
 
@@ -3525,7 +3557,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         dock.sourceJumpState());
   }
 
-  private void jumpTo(LanguageServer.Diagnostic diagnostic) {
+  private void jumpTo(LanguageServer.@Nullable Diagnostic diagnostic) {
     findingNavigation.jumpTo(diagnostic);
   }
 
@@ -3533,7 +3565,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     conflicts.show(element);
   }
 
-  private void showFindingInPreview(Findings.Finding finding) {
+  private void showFindingInPreview(Findings.@Nullable Finding finding) {
     if (finding != null
         && finding.cells().isEmpty()
         && PreviewData.isConflict(finding.diagnostic())) {
@@ -3633,7 +3665,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     });
   }
 
-  private void showStopInView(Span span, Span setting) {
+  private void showStopInView(@Nullable Span span, @Nullable Span setting) {
     if (span != null && !view3d.isShowing()) dock.revealPreview();
     view3d.showStop(span, setting);
     if (span != null && memory != null) memory.changed();
@@ -3652,11 +3684,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   @Override
-  public boolean designUndoAt(Component focused) {
+  public boolean designUndoAt(@Nullable Component focused) {
     return designHistoryAt(focused, false);
   }
 
-  private boolean designHistoryAt(Component focused, boolean redo) {
+  private boolean designHistoryAt(@Nullable Component focused, boolean redo) {
     if (focused == null || kitTabAt(focused) != null) return false;
     if (focused instanceof JTextComponent) {
       var history = FieldHistory.at(focused);
@@ -3669,19 +3701,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The tab of the `.aekit` kit whose grid side holds `focused`, or null.
-  private EditorPanel.Tab kitTabAt(Component focused) {
+  private EditorPanel.@Nullable Tab kitTabAt(@Nullable Component focused) {
     var document = kitPanes == null ? null : kitPanes.documentAt(focused);
     return document == null ? null : editor.tabOfDocument(document);
   }
 
   @Override
-  public OwnHistory ownHistoryAt(Component focused) {
+  public @Nullable OwnHistory ownHistoryAt(@Nullable Component focused) {
     var tab = kitTabAt(focused);
     if (tab == null) return null;
     var text = editor.textCommands();
     return new OwnHistory() {
       @Override
-      public String unavailableReason(boolean redo) {
+      public @Nullable String unavailableReason(boolean redo) {
         if (text.canStep(tab, redo)) return null;
         var refused = text.stepRefusal(tab);
         if (refused != null) return refused;
@@ -3805,15 +3837,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     dispatch(id, selectedPlanId(), selectedReceiptId());
   }
 
-  private void run(String id, String plan) {
+  private void run(String id, @Nullable String plan) {
     dispatch(id, plan, null);
   }
 
-  private void dispatch(String id, String plan, String receipt) {
+  private void dispatch(String id, @Nullable String plan, @Nullable String receipt) {
     dispatch(id, () -> commands.dispatch(id, plan, receipt));
   }
 
-  private void dispatch(String id, Supplier<String> command) {
+  private void dispatch(String id, Supplier<@Nullable String> command) {
     if (disposed) return;
     findingFixes.commandStarted();
     if (siteActions.has(id)) {
@@ -3854,7 +3886,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 : null);
     commands.bind(
         "app.skip-solve-preview",
-        () -> preferences.setSkipSolvePreview(!preferences.skipSolvePreview()),
+        () -> savedPreferences().setSkipSolvePreview(!savedPreferences().skipSolvePreview()),
         () ->
             preferences == null
                 ? "Studio can’t save preferences without its settings folder."
@@ -3947,12 +3979,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void saveFocusedFile() {
     var kit = focusedKit();
     var empty = kit == null ? focusedEmptyKit() : null;
-    if (kit != null) kitPanes.save(kit);
-    else if (empty != null) kitPanes.saveDocument(empty.document());
+    if (kit != null) kitPanes().save(kit);
+    else if (empty != null) kitPanes().saveDocument(empty.document());
     else documents.saveCurrent();
   }
 
-  private String saveReason(EditorCommands text) {
+  private @Nullable String saveReason(EditorCommands text) {
     var kit = focusedKit();
     var empty = kit == null ? focusedEmptyKit() : null;
     if (empty != null) {
@@ -4018,17 +4050,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     } else if (kitPanes != null) kitPanes.showText(kitPanes.shownView());
   }
 
-  private String switchKitViewReason() {
+  private @Nullable String switchKitViewReason() {
     if (kitPanes != null && kitPanes.keysWithoutText()) return "This kit has no text to show.";
     var shown = kitPanes != null && (kitPanes.keysOnGridSide() || kitPanes.shownView() != null);
     return shown || isSiteKit(editor.currentFile()) ? null : "Open a kit first.";
   }
 
-  private boolean isSiteKit(Path file) {
+  private boolean isSiteKit(@Nullable Path file) {
     return !site.isDemo() && file != null && KitFiles.isKit(file);
   }
 
-  private String elementNavigationReason() {
+  private @Nullable String elementNavigationReason() {
     if (site.isDemo()) return null;
     return lsp instanceof LanguageServerSession session
             && session.connected()
@@ -4061,7 +4093,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("view.soft-wrap-source", this::toggleSourceSoftWrap);
     commands.bind(
         "view.show-commands",
-        () -> preferences.setShowCommands(!preferences.showCommands()),
+        () -> savedPreferences().setShowCommands(!savedPreferences().showCommands()),
         () ->
             preferences == null
                 ? "Studio can’t save preferences without its settings folder."
@@ -4190,7 +4222,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> localCommandRuns.historyForCanonical(site.root(), "planGeneration"));
   }
 
-  private String renderCommandReason() {
+  private @Nullable String renderCommandReason() {
     return engines.current().isEmpty()
         ? "Choose an engine first."
         : unavailableReason("plan.render");
@@ -4212,7 +4244,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Why the window cannot make a plan now, whatever the design: the facts the plan workflow weighs
   /// before a solve or the saved plans.
-  private String planPreparationReason() {
+  private @Nullable String planPreparationReason() {
     if (site.isDemo()) return "Creating a plan requires a local site.";
     var source = PlanSource.read(lsp).createRefusal();
     if (source != null) return source;
@@ -4222,7 +4254,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Why the builder cannot author now, or null: an agent turn is writing the site, or the open
   /// review holds the design until its changes are decided. `action` names what waits, such as
   /// "creating a plan".
-  private String authoringRefusal(String action) {
+  private @Nullable String authoringRefusal(String action) {
     if (agent != null && agent.turnRunning()) return "Wait for the agent turn to finish.";
     if (proposals.isOpen()) return "Finish the open review before " + action + ".";
     return null;
@@ -4233,7 +4265,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return savedArtifacts.facts().builtSince(inputs.used()) && !editor.hasUnsavedDesignFiles();
   }
 
-  private String stagingReason() {
+  private @Nullable String stagingReason() {
     var preparation = planPreparationReason();
     if (preparation != null) return preparation;
     if (pendingSolves.any()) return pendingSolves.nextStep();
@@ -4266,12 +4298,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The site's remembered state, which a command form reads its server from and writes it to.
-  SiteMemory siteMemory() {
+  @Nullable SiteMemory siteMemory() {
     return memory;
   }
 
   @Override
-  public String unavailableReason(String id) {
+  public @Nullable String unavailableReason(String id) {
     if (disposed) return "This site is closed.";
     if (siteActions.has(id)) return siteActions.unavailableReason(id);
     var refusal = commands.unavailableReason(id);
@@ -4389,7 +4421,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(findingFixes, () -> findingFixes.close()),
             built(engineIssues, () -> engineIssues.close()),
             built(siteCommands, () -> siteCommands.snapshots().close()),
-            built(startup, () -> startup.close()),
+            built(startup, () -> Objects.requireNonNull(startup).close()),
             built(toolbar, () -> toolbar.closeSolveMenu()),
             built(solves, () -> solves.close()),
             built(editing, () -> editing.replay().close()),
@@ -4451,7 +4483,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             // Ends the render thread and its GL context, so neither outlives the window.
             built(view3d, () -> view3d.close()),
             // The demo's meshes are direct memory.
-            built(recordedPreview, () -> recordedPreview.close()),
+            built(recordedPreview, () -> Objects.requireNonNull(recordedPreview).close()),
             built(marks, () -> marks.close()),
             built(layers, () -> layers.close()),
             built(findings, () -> findings.close()))
@@ -4463,7 +4495,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// A step for a part the constructor may not have reached, which then has nothing to release.
-  private static Teardown.Step built(Object part, Teardown.Step close) {
+  private static Teardown.Step built(@Nullable Object part, Teardown.Step close) {
     return part == null ? () -> {} : close;
   }
 
@@ -4546,7 +4578,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Shows the command an action would run. The demo runs no `ae` command, and an action with none
   /// says it is not in the demo yet.
   @Override
-  public String commandLine(String id) {
+  public @Nullable String commandLine(String id) {
     // Stateless and cheap, so it is made for each question rather than held.
     return new CommandLines(site, exploringSample(), siteActions::has, () -> editor.currentFile())
         .line(id);
@@ -4583,11 +4615,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return extensions;
   }
 
-  ExtensionSession extensionSession() {
+  @Nullable ExtensionSession extensionSession() {
     return extensions.session();
   }
 
-  ExtensionPresentation extensionPresentation() {
+  @Nullable ExtensionPresentation extensionPresentation() {
     return extensions.presentation();
   }
 
@@ -4599,11 +4631,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return dock;
   }
 
-  private KitEditor focusedKit() {
+  private @Nullable KitEditor focusedKit() {
     return kitPanes == null ? null : kitPanes.focused();
   }
 
-  private KitPanes.Target focusedEmptyKit() {
+  private KitPanes.@Nullable Target focusedEmptyKit() {
     return kitPanes == null ? null : kitPanes.keysOnEmptyKit();
   }
 
@@ -4687,7 +4719,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public String busyReason() {
+    public @Nullable String busyReason() {
       return editor.busyReason();
     }
   }
@@ -4712,11 +4744,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     presentation.applyLayoutView(state);
   }
 
-  StudioPreferences workspacePreferences() {
+  @Nullable StudioPreferences workspacePreferences() {
     return preferences;
   }
 
-  ExtensionCommand toolCommand(String id) {
+  @Nullable ExtensionCommand toolCommand(String id) {
     return tools == null ? null : tools.command(id);
   }
 
@@ -4730,12 +4762,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     selections.addresses().run(address, id);
   }
 
-  private String shapeEditRefusal() {
+  private @Nullable String shapeEditRefusal() {
     var authoring = authoringRefusal("editing shapes");
     return authoring != null ? authoring : inspector.shapePrintUnavailable();
   }
 
-  private String previewGripUnavailable() {
+  private @Nullable String previewGripUnavailable() {
     var reason = shapeEditRefusal();
     return reason != null ? reason : view3d.previewGripUnavailable();
   }
@@ -4848,7 +4880,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         }
 
         @Override
-        public Runnable ask(
+        public @Nullable Runnable ask(
             Supplier<ExtensionJobs.Solve> solve,
             Runnable start,
             Runnable cancel,
@@ -4857,7 +4889,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         }
 
         @Override
-        public Runnable askSurvey(
+        public @Nullable Runnable askSurvey(
             Supplier<ExtensionJobs.Survey> survey,
             Runnable start,
             Runnable cancel,

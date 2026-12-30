@@ -11,6 +11,7 @@ import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.ReportedStop;
+import org.jspecify.annotations.Nullable;
 
 /// The extensions of a window that hosts none: the demo, and a window opened without preferences.
 /// Every question has the answer a window with no loaded module gives.
@@ -30,7 +31,7 @@ final class NoExtensions implements WorkspaceExtensions {
   }
 
   @Override
-  public ToolSession.LevelReach levelReach(String component, Jobs.Subject address) {
+  public ToolSession.@Nullable LevelReach levelReach(String component, Jobs.Subject address) {
     return null;
   }
 
@@ -45,7 +46,7 @@ final class NoExtensions implements WorkspaceExtensions {
   }
 
   @Override
-  public String activeJob() {
+  public @Nullable String activeJob() {
     return null;
   }
 
@@ -75,17 +76,17 @@ final class NoExtensions implements WorkspaceExtensions {
   public void mount(ExtensionHost host, ExtensionPlaces places) {}
 
   @Override
-  public ExtensionWorkspace solving() {
+  public @Nullable ExtensionWorkspace solving() {
     return null;
   }
 
   @Override
-  public ExtensionSession session() {
+  public @Nullable ExtensionSession session() {
     return null;
   }
 
   @Override
-  public ExtensionPresentation presentation() {
+  public @Nullable ExtensionPresentation presentation() {
     return null;
   }
 

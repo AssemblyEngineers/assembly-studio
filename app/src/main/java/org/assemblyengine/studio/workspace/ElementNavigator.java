@@ -11,6 +11,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.QuickPicker;
+import org.jspecify.annotations.Nullable;
 
 /// Searches the elements the engine lists for the site, in the popup the command palette and Go to
 /// file share: elements opened lately first, then the best match for the name.
@@ -30,7 +31,7 @@ final class ElementNavigator {
   static final class Window {
     private final Component parent;
     private final ActionContext actions;
-    private JDialog dialog;
+    private @Nullable JDialog dialog;
     private boolean closed;
 
     /// @param parent the component whose window the picker sits over
@@ -68,13 +69,16 @@ final class ElementNavigator {
   }
 
   static JDialog open(
-      Component parent, List<Element> elements, Consumer<Element> open, ActionContext actions) {
+      Component parent,
+      List<Element> elements,
+      Consumer<Element> open,
+      @Nullable ActionContext actions) {
     return createPicker(elements, open, actions).show(parent);
   }
 
   /// The picker over the engine's elements, not yet in a window.
   static QuickPicker<Element> createPicker(
-      List<Element> elements, Consumer<Element> open, ActionContext actions) {
+      List<Element> elements, Consumer<Element> open, @Nullable ActionContext actions) {
     return createPicker(elements, open, actions, RECENTS);
   }
 
@@ -82,7 +86,7 @@ final class ElementNavigator {
   static QuickPicker<Element> createPicker(
       List<Element> elements,
       Consumer<Element> open,
-      ActionContext actions,
+      @Nullable ActionContext actions,
       QuickPicker.Recents recents) {
     var snapshot = List.copyOf(elements);
     var picker =

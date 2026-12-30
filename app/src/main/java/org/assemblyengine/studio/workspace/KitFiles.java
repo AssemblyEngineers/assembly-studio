@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.LibraryStore;
+import org.jspecify.annotations.Nullable;
 
 /// The `.aekit` files a builder can open: the site's own, and those of the libraries its lock
 /// names. A library's files are fixed by its fingerprint, so those open read-only.
@@ -21,7 +22,7 @@ final class KitFiles {
   /// @param shownPath how Studio names it: a library's file as the library's id, a colon and its
   ///   path under the library's data
   /// @param readOnly why it takes no painting, or null when it does
-  record Entry(Path file, String shownPath, String readOnly) {}
+  record Entry(Path file, String shownPath, @Nullable String readOnly) {}
 
   static boolean isKit(Path file) {
     var name = file.getFileName();
@@ -48,7 +49,7 @@ final class KitFiles {
   }
 
   /// The text a design writes for a listed kit, or null when no design can name it.
-  private static String written(Entry entry) {
+  private static @Nullable String written(Entry entry) {
     var file = entry.file();
     // The site's own list leaves out every dot folder, so only a library's file starts with one.
     if (file.startsWith(".ae")) return entry.shownPath();

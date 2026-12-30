@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import org.assemblyengine.studio.extensions.ExtensionSession;
+import org.jspecify.annotations.Nullable;
 
 /// The extensions a window hosts, as the window itself sees them: the answers it gives its parts,
 /// and the lifecycle only the window drives. `NoExtensions` stands for a window that hosts none, so
@@ -18,13 +19,13 @@ sealed interface WorkspaceExtensions extends ElementExtensions, ExtensionJobsSta
 
   /// The extensions that answer for solves, or null. Before mount, as in a window with none, no
   /// extension owns a solve.
-  ExtensionWorkspace solving();
+  @Nullable ExtensionWorkspace solving();
 
   /// The session that loads the modules, or null when the window hosts none.
-  ExtensionSession session();
+  @Nullable ExtensionSession session();
 
   /// Where mounted modules' contributions appear, or null before mount and when there are none.
-  ExtensionPresentation presentation();
+  @Nullable ExtensionPresentation presentation();
 
   @Override
   void close();

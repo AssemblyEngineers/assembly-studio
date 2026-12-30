@@ -1,9 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.workspace.agent.AgentPanel;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// Review actions follow the open proposal. Diff navigation follows keyboard focus, which may be
 /// inside a different comparison by the time an action is invoked.
@@ -65,23 +68,25 @@ final class ReviewCommands {
         "checkpoint.recover");
     commands.bind(
         ProposalController.TOGGLE_PREVIEW, proposals::togglePreview, proposals::previewUnavailable);
+    commands.bind("diff.next-change", () -> focusedDiff().nextChange(), ReviewCommands::nextReason);
     commands.bind(
-        "diff.next-change", () -> DiffView.focused().nextChange(), ReviewCommands::nextReason);
-    commands.bind(
-        "diff.prev-change",
-        () -> DiffView.focused().previousChange(),
-        ReviewCommands::previousReason);
+        "diff.prev-change", () -> focusedDiff().previousChange(), ReviewCommands::previousReason);
   }
 
   private static final String FOCUS = "Focus a file comparison to move between its changes.";
 
-  private static String nextReason() {
+  /// The commands run only while their reason is null, which needs a focused comparison.
+  private static DiffView focusedDiff() {
+    return requireNonNull(DiffView.focused());
+  }
+
+  private static @Nullable String nextReason() {
     var diff = DiffView.focused();
     if (diff == null) return FOCUS;
     return diff.canGoToNextChange() ? null : "No later change in this comparison.";
   }
 
-  private static String previousReason() {
+  private static @Nullable String previousReason() {
     var diff = DiffView.focused();
     if (diff == null) return FOCUS;
     return diff.canGoToPreviousChange() ? null : "No earlier change in this comparison.";

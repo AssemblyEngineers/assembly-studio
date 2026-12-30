@@ -8,14 +8,15 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Coordinates explicit shape navigation and Review reveals on the event thread. A reveal follows
 /// the selected element through member reloads until navigation supersedes it.
 final class ShapeNavigation {
   private final ElementSelection selection;
   private final ElementShapes shapes;
-  private DesignAddress reviewAddress;
-  private ShapeId observedAddress;
+  private @Nullable DesignAddress reviewAddress;
+  private @Nullable ShapeId observedAddress;
 
   ShapeNavigation(ElementSelection selection, ElementShapes shapes) {
     this.selection = selection;
@@ -27,7 +28,7 @@ final class ShapeNavigation {
     commands.bind("scene.previous-shape", () -> cycle(-1), this::cycleUnavailable);
   }
 
-  private String cycleUnavailable() {
+  private @Nullable String cycleUnavailable() {
     return shapes.shapes().size() > 1 ? null : "Select an element with more than one shape.";
   }
 
@@ -43,7 +44,7 @@ final class ShapeNavigation {
     restoreReviewAddress();
   }
 
-  DesignAddress reviewAddress() {
+  @Nullable DesignAddress reviewAddress() {
     return reviewAddress;
   }
 
@@ -56,7 +57,7 @@ final class ShapeNavigation {
     if (reviewAddress != null && !reviewAddress.element().equals(element)) reviewAddress = null;
   }
 
-  void restoreRememberedAddress(ShapeId address) {
+  void restoreRememberedAddress(@Nullable ShapeId address) {
     if (!restoreReviewAddress() && (address == null || shapes.contains(address))) {
       shapes.select(address, this);
     }

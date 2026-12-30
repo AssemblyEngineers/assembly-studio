@@ -90,7 +90,7 @@ public final class ToolPanel {
   private final DrawnElement drawn;
   private final List<RegisteredTool> moduleTools = new ArrayList<>();
   private @Nullable RegisteredTool moduleToolOwner;
-  private final Function<String, String> text;
+  private final Function<String, @Nullable String> text;
   private Supplier<String> activeFile = () -> null;
   private final DrawingFocus focus;
   private Supplier<List<Path>> designFiles = List::of;
@@ -131,7 +131,7 @@ public final class ToolPanel {
       SiteActions actions,
       ActionContext context,
       View3dPane view,
-      Function<String, String> text,
+      Function<String, @Nullable String> text,
       BiConsumer<WorkspaceEdit, Consumer<String>> apply) {
     this.lsp = lsp;
     this.actions = actions;

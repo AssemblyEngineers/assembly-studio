@@ -7,6 +7,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Replays the site's selection once its source and Inspector members are ready. The selected
 /// element may be different from the one under the restored caret.
@@ -16,8 +17,8 @@ final class RememberedSelection {
   private final ElementSelection selection;
   private final ElementInspector inspector;
   private final ShapeNavigation shapes;
-  private SiteState.Selection pending;
-  private SiteState.OpenTab caret;
+  private SiteState.@Nullable Selection pending;
+  private SiteState.@Nullable OpenTab caret;
 
   RememberedSelection(
       EditorPanel editor,
@@ -32,7 +33,7 @@ final class RememberedSelection {
     this.shapes = shapes;
   }
 
-  void prepare(SiteState.Selection saved, SiteState.Tabs tabs) {
+  void prepare(SiteState.@Nullable Selection saved, SiteState.Tabs tabs) {
     pending = saved;
     caret =
         tabs.open().stream()
@@ -86,7 +87,7 @@ final class RememberedSelection {
     restoreAddress(inspector.currentMembers());
   }
 
-  void restoreAddress(ElementInspector.MemberSelection members) {
+  void restoreAddress(ElementInspector.@Nullable MemberSelection members) {
     var saved = pending;
     if (saved == null
         || members == null
@@ -98,11 +99,12 @@ final class RememberedSelection {
     shapes.restoreRememberedAddress(part);
   }
 
-  SiteState.Selection snapshot() {
+  SiteState.@Nullable Selection snapshot() {
     if (pending != null) return pending;
     var name = selection.current();
     if (name == null) return null;
     var file = sourceFile(name);
+    if (file == null) return null;
     var part = inspector.currentAddress();
     try {
       return new SiteState.Selection(
@@ -116,7 +118,7 @@ final class RememberedSelection {
     }
   }
 
-  private String sourceFile(String name) {
+  private @Nullable String sourceFile(String name) {
     var file = selection.file();
     if (file != null) return file.toString().replace(file.getFileSystem().getSeparator(), "/");
     return language.elements().stream()

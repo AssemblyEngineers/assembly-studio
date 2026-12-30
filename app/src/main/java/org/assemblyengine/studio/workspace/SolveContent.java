@@ -19,6 +19,7 @@ import org.assemblyengine.studio.workspace.command.SavedInputFailure;
 import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.jspecify.annotations.Nullable;
 
 /// What the solve preview says about one solve, read from the engine as it stands.
 ///
@@ -37,8 +38,8 @@ record SolveContent(
     List<Row> rows,
     List<EngineFinding> findings,
     String empty,
-    String command,
-    String unavailable,
+    @Nullable String command,
+    @Nullable String unavailable,
     String run) {
   private static final String SOLVE = "Solve";
 
@@ -51,12 +52,17 @@ record SolveContent(
   /// @param problem what keeps a run from solving it, or null
   record Row(
       String element,
-      String reason,
-      String detail,
+      @Nullable String reason,
+      @Nullable String detail,
       boolean waiting,
-      String problem,
+      @Nullable String problem,
       boolean field) {
-    Row(String element, String reason, String detail, boolean waiting, String problem) {
+    Row(
+        String element,
+        @Nullable String reason,
+        @Nullable String detail,
+        boolean waiting,
+        @Nullable String problem) {
       this(element, reason, detail, waiting, problem, false);
     }
 
@@ -87,8 +93,8 @@ record SolveContent(
       List<Row> rows,
       List<EngineFinding> findings,
       String empty,
-      String command,
-      String unavailable) {
+      @Nullable String command,
+      @Nullable String unavailable) {
     this(title, note, rows, findings, empty, command, unavailable, SOLVE);
   }
 
@@ -141,7 +147,10 @@ record SolveContent(
   ///
   /// @param order the engine's answer, read only while it is connected
   static SolveContent outOfDate(
-      LanguageServer lsp, Supplier<SolveOrder.Answer> order, String command, String unavailable) {
+      LanguageServer lsp,
+      Supplier<SolveOrder.Answer> order,
+      String command,
+      @Nullable String unavailable) {
     if (!EngineReadiness.accepts(lsp.state()))
       return unlisted(
           "Studio can’t list the elements until the engine is connected.",
@@ -173,7 +182,8 @@ record SolveContent(
   }
 
   /// The errors that keep the design from being bound, shown where the elements would be.
-  private static SolveContent notCurrent(LanguageServer lsp, String command, String unavailable) {
+  private static SolveContent notCurrent(
+      LanguageServer lsp, String command, @Nullable String unavailable) {
     var errors =
         lsp.diagnostics().stream()
             .filter(SolveStanding::refusesSolve)
@@ -201,7 +211,7 @@ record SolveContent(
         diagnostic.namedPart());
   }
 
-  private static SolveContent unlisted(String why, String command, String unavailable) {
+  private static SolveContent unlisted(String why, String command, @Nullable String unavailable) {
     return new SolveContent(EVERYTHING, REVIEW, List.of(), List.of(), why, command, unavailable);
   }
 
@@ -213,7 +223,7 @@ record SolveContent(
   ///   leaves it unable to list elements that need them. It is not repeated when it is also why
   ///   Solve is blocked.
   private static SolveContent listed(
-      Pending pending, Optional<String> rejected, String command, String unavailable) {
+      Pending pending, Optional<String> rejected, String command, @Nullable String unavailable) {
     var refused = pending.refused();
     var solves = pending.solves().orElse(List.of());
     boolean perElement = !solves.isEmpty() && refused.stream().allMatch(SolveContent::noSolver);
@@ -270,7 +280,8 @@ record SolveContent(
 
   /// The list for an engine that cannot say what a run would solve: the elements its findings say
   /// wait for a solve. It blocks nothing, since a run refuses what it cannot solve.
-  private static SolveContent fromFindings(LanguageServer lsp, String command, String unavailable) {
+  private static SolveContent fromFindings(
+      LanguageServer lsp, String command, @Nullable String unavailable) {
     var rows = pending(lsp);
     var note = "The engine decides the solve order. " + REVIEW;
     if (rows.stream().anyMatch(Row::waiting))
@@ -283,7 +294,7 @@ record SolveContent(
   /// @param element the element's name, or null when the engine has not named it
   /// @param unavailable why the solve can't start now, or null
   static SolveContent element(
-      LanguageServer lsp, String element, String command, String unavailable) {
+      LanguageServer lsp, @Nullable String element, String command, @Nullable String unavailable) {
     var rows = new ArrayList<Row>();
     if (element != null)
       rows.add(
@@ -323,12 +334,12 @@ record SolveContent(
   }
 
   /// The selected world snapshot's digest, or null.
-  static String snapshot(LanguageContext context) {
+  static @Nullable String snapshot(@Nullable LanguageContext context) {
     return context == null || context.snapshot() == null ? null : context.snapshot().selector();
   }
 
   /// The selected block list's digest, or null.
-  static String registry(LanguageContext context) {
+  static @Nullable String registry(@Nullable LanguageContext context) {
     return context == null || context.registry() == null ? null : context.registry().selector();
   }
 }

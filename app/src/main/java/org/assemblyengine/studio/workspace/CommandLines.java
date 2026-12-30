@@ -8,6 +8,7 @@ import java.util.function.Supplier;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.jspecify.annotations.Nullable;
 
 /// The command an action would run, as the palette and menus show it before it runs.
 ///
@@ -22,9 +23,9 @@ record CommandLines(
     DemoSite site,
     boolean exploringSample,
     Predicate<String> siteAction,
-    Supplier<Path> currentFile) {
+    Supplier<@Nullable Path> currentFile) {
   /// The command line for `id`, a sentence on where to see it, or null when there is none.
-  String line(String id) {
+  @Nullable String line(String id) {
     if (exploringSample) return null;
     // A layer action runs no ae command, so there is nothing to show before it runs.
     if (siteAction.test(id)) return null;
@@ -48,7 +49,7 @@ record CommandLines(
     return site.isDemo() ? recorded(id) : null;
   }
 
-  private String recorded(String id) {
+  private @Nullable String recorded(String id) {
     var template = Actions.get(id).command();
     if (template == null) return null;
     var line = template;

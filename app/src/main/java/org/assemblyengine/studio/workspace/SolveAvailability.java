@@ -9,6 +9,7 @@ import org.assemblyengine.studio.ui.SolveOwnerText;
 import org.assemblyengine.studio.workspace.extension.ElementSolveWorkflow;
 import org.assemblyengine.studio.workspace.extension.SolveOwnerLookup;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Why the run widget's solve can't run now, and whether one waits for the design check. The
 /// toolbar, the review, the Solve commands and the drawing tools all ask, and each gets the same
@@ -54,7 +55,8 @@ final class SolveAvailability {
   ///
   /// @param report what the selected element's module reports, or null when it reports nothing
   /// @param recall the last solve, offered while nothing is selected, or null
-  String blockedReason(ElementSolveWorkflow.Report report, ElementSolveWorkflow.Recall recall) {
+  @Nullable String blockedReason(
+      ElementSolveWorkflow.@Nullable Report report, ElementSolveWorkflow.@Nullable Recall recall) {
     if (recall != null) return recall.unavailableReason();
     if (report == null) return idleReason();
     var solve = report.standing();
@@ -66,7 +68,7 @@ final class SolveAvailability {
   }
 
   /// Why Solve with nothing selected can't run the last solve, or what it would solve.
-  String lastSolveReason() {
+  @Nullable String lastSolveReason() {
     var recall = solves.rememberedSolve();
     if (recall != null && recall.unavailableReason() != null) return recall.unavailableReason();
     if (recall != null) return startRefusal();
@@ -84,12 +86,12 @@ final class SolveAvailability {
   }
 
   /// Why no solve may start now, whatever is selected, or null.
-  String startRefusal() {
+  @Nullable String startRefusal() {
     return agentWriting.getAsBoolean() ? AGENT_WRITING : null;
   }
 
   /// Why the selected solve offers no options, once the toolbar that shows them exists.
-  String missingOptionsReason() {
+  @Nullable String missingOptionsReason() {
     if (solves.options() != null) return null;
     var modules = extensions.get();
     return modules == null
@@ -112,7 +114,7 @@ final class SolveAvailability {
 
   /// Keeps the disabled run widget in place while a site with solves waits for its selection or
   /// engine. A null reason leaves it hidden when the current selection has no solve controls.
-  private String idleReason() {
+  private @Nullable String idleReason() {
     var modules = extensions.get();
     if (modules == null || !modules.showsSolveSlot()) return null;
     if (engine.get() == ExtensionWorkspace.SolveEngine.STARTING) return "The engine is starting.";

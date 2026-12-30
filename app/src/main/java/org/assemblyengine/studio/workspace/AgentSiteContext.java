@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.agent.AgentContext;
 import org.assemblyengine.studio.findings.Findings;
@@ -55,8 +56,8 @@ final class AgentSiteContext {
             Annotations.file(root).toString(),
             // A fetch stores several snapshots, such as the whole site and its tiles. The agent is
             // told the one the site uses, so a plan it makes is made from what Studio checks.
-            inputs.snapshot(),
-            inputs.registry())
+            Objects.requireNonNullElse(inputs.snapshot(), ""),
+            Objects.requireNonNullElse(inputs.registry(), ""))
         .text();
   }
 }

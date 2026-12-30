@@ -11,6 +11,7 @@ import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.workspace.review.ReviewSite;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.jspecify.annotations.Nullable;
 
 /// The site as one window's Review reaches it: the design files a restore publishes to the site
 /// tree and the language service, the live findings, and a separate engine for Review's checks.
@@ -50,14 +51,14 @@ final class ReviewSiteAccess implements ReviewSite {
   }
 
   @Override
-  public Engine solveEngine() {
+  public @Nullable Engine solveEngine() {
     return disposed.getAsBoolean() || !EngineReadiness.accepts(lsp.state())
         ? null
         : engines.current().orElse(null);
   }
 
   @Override
-  public LanguageServer openEngine(LanguageContext context) {
+  public @Nullable LanguageServer openEngine(@Nullable LanguageContext context) {
     if (disposed.getAsBoolean() || !EngineReadiness.accepts(lsp.state())) return null;
     return engines
         .current()

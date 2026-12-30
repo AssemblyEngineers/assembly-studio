@@ -9,14 +9,14 @@ import org.jspecify.annotations.Nullable;
 /// The active observation of one site. A newly completed run or a deliberate stage choice can
 /// change the active plan. Replaying the run history after reopening a site cannot undo a choice.
 public final class PlanConfirmations {
-  private SiteState.Planned active;
+  private SiteState.@Nullable Planned active;
   private long lastRun;
 
-  public PlanConfirmations(SiteState.Planned saved) {
+  public PlanConfirmations(SiteState.@Nullable Planned saved) {
     active = saved;
   }
 
-  public SiteState.Planned active() {
+  public SiteState.@Nullable Planned active() {
     return active;
   }
 
@@ -25,7 +25,8 @@ public final class PlanConfirmations {
     lastRun = run;
     if (active == null
         || observed.createdAt() >= active.latestConfirmationAt()
-            && !active.alreadyObserved(observed)) active = observed.retaining(active);
+            && !active.alreadyObserved(observed))
+      active = active == null ? observed : observed.retaining(active);
   }
 
   public boolean choose(SiteState.Planned choice) {

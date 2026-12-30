@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -9,6 +11,7 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Runs an action at a design address, such as a finding's Go to setting or a shape command from a
 /// message.
@@ -28,7 +31,7 @@ final class AddressActions {
   private final Consumer<String> revealSource;
   private final Runnable leavePlan;
   private final ActionContext actions;
-  private Request waiting;
+  private @Nullable Request waiting;
   private boolean closed;
 
   /// @param navigation whose pending reveal an action at an address replaces
@@ -105,7 +108,8 @@ final class AddressActions {
   private void apply(Request request) {
     var address = request.address();
     var id = request.actionId();
-    var part = address.part();
+    // Only an address with a part waits or applies.
+    var part = requireNonNull(address.part());
     if (id.equals(DesignMessages.GO_TO_SETTING)) {
       focusInspector.run();
       if (!inspector.revealAddress(part)) revealSource.accept(address.element());

@@ -19,6 +19,7 @@ import org.assemblyengine.studio.view3d.View3dPane.Shown;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// Owns framing, reveal and restore for the workspace selection on the event thread. A ready
 /// interaction pairs the current request or restore with the notice it published. While changing
@@ -30,19 +31,19 @@ final class SelectionReveal implements AutoCloseable {
       "The selection is no longer hidden by those settings.";
 
   private final View3dPane view;
-  private final LocalScene scene;
+  private final @Nullable LocalScene scene;
   private final StatusBar status;
   private final CommandBindings commands;
   private final Supplier<Target> currentTarget;
   private final BiConsumer<Runnable, Runnable> movePreview;
-  private final BiConsumer<String, Supplier<String>> dispatch;
+  private final BiConsumer<String, Supplier<@Nullable String>> dispatch;
   private final Runnable availabilityChanged;
   private Phase phase = new Ready(null, null);
   private Runnable stopObserving = () -> {};
 
   private sealed interface Phase permits Ready, Changing, Inactive {}
 
-  private record Ready(State state, InlineAction notice) implements Phase {}
+  private record Ready(@Nullable State state, @Nullable InlineAction notice) implements Phase {}
 
   private record Changing(Target target) implements Phase {}
 
@@ -51,8 +52,8 @@ final class SelectionReveal implements AutoCloseable {
     CLOSED
   }
 
-  private record Outcome(State state, String restoredMessage) {
-    Outcome(State state) {
+  private record Outcome(@Nullable State state, @Nullable String restoredMessage) {
+    Outcome(@Nullable State state) {
       this(state, null);
     }
   }
@@ -71,10 +72,18 @@ final class SelectionReveal implements AutoCloseable {
 
   /// The saved snapshot and displayed bounds can change without a new element or member address.
   record Target(
-      String element, Path file, ShapeId address, Shape shape, String snapshot, Shown shown) {}
+      @Nullable String element,
+      @Nullable Path file,
+      @Nullable ShapeId address,
+      @Nullable Shape shape,
+      @Nullable String snapshot,
+      @Nullable Shown shown) {}
 
   private record View(
-      Camera camera, CutRegion cut, boolean designShown, View3dPane.SliceSetting slice) {}
+      Camera camera,
+      @Nullable CutRegion cut,
+      boolean designShown,
+      View3dPane.@Nullable SliceSetting slice) {}
 
   private record Offer(Target target, SelectionObstruction obstruction) implements InlineAction {
     @Override
@@ -96,7 +105,7 @@ final class SelectionReveal implements AutoCloseable {
   private record Request(
       Target target, SelectionObstruction obstruction, Camera beforeShow, Camera framed)
       implements State {
-    SelectionObstruction remaining(SelectionObstruction current) {
+    @Nullable SelectionObstruction remaining(@Nullable SelectionObstruction current) {
       return current == null ? null : current.remainingFrom(obstruction);
     }
 
@@ -136,10 +145,10 @@ final class SelectionReveal implements AutoCloseable {
 
     // The cut and the framing are separate settings, and a slice the builder switched away from
     // is theirs.
-    private static View3dPane.SliceSetting restoreSlice(
-        View3dPane.SliceSetting before,
-        View3dPane.SliceSetting after,
-        View3dPane.SliceSetting now) {
+    private static View3dPane.@Nullable SliceSetting restoreSlice(
+        View3dPane.@Nullable SliceSetting before,
+        View3dPane.@Nullable SliceSetting after,
+        View3dPane.@Nullable SliceSetting now) {
       if (before == null || after == null || now == null || now.mode() != after.mode()) return now;
       var slice =
           new SiteState.Slice(
@@ -148,19 +157,19 @@ final class SelectionReveal implements AutoCloseable {
       return new View3dPane.SliceSetting(now.mode(), slice);
     }
 
-    private static <T> T restore(T before, T after, T current) {
+    private static <T extends @Nullable Object> T restore(T before, T after, T current) {
       return Objects.equals(after, current) ? before : current;
     }
   }
 
   SelectionReveal(
       View3dPane view,
-      LocalScene scene,
+      @Nullable LocalScene scene,
       StatusBar status,
       CommandBindings commands,
       Supplier<Target> currentTarget,
       BiConsumer<Runnable, Runnable> movePreview,
-      BiConsumer<String, Supplier<String>> dispatch,
+      BiConsumer<String, Supplier<@Nullable String>> dispatch,
       Runnable availabilityChanged) {
     this.view = view;
     this.scene = scene;
@@ -221,14 +230,15 @@ final class SelectionReveal implements AutoCloseable {
     if (stateFor(target) instanceof Restore restore) publishNotice(target, restore, ready.notice());
   }
 
-  private State stateFor(Target current) {
+  private @Nullable State stateFor(Target current) {
     if (phase instanceof Ready ready
         && ready.state() != null
         && ready.state().target().equals(current)) return ready.state();
     return null;
   }
 
-  private void publishNotice(Target target, State state, InlineAction previous) {
+  private void publishNotice(
+      Target target, @Nullable State state, @Nullable InlineAction previous) {
     var next = inlineAction(target, state);
     if (next == previous || next instanceof Offer && next.equals(previous)) {
       // Reusing the offer also preserves a key press in progress for the same action.
@@ -242,7 +252,7 @@ final class SelectionReveal implements AutoCloseable {
             : new SelectionNotice(next.message(), next.id(), next.label(), () -> runInline(next)));
   }
 
-  private InlineAction inlineAction(Target target, State state) {
+  private @Nullable InlineAction inlineAction(Target target, @Nullable State state) {
     // A slice restore stays in the status bar and the View menu. The footer keeps its legend, which
     // says what Top or Side is showing.
     if (state instanceof Restore restore && restore.after().slice() == null) {
@@ -270,7 +280,7 @@ final class SelectionReveal implements AutoCloseable {
 
   /// Top or Side has no hidden setting to reveal, but Show in view can move its cut or framing, so
   /// that move is the one to put back.
-  private State movedSlice(Changing change, View before, State previous) {
+  private @Nullable State movedSlice(Changing change, View before, @Nullable State previous) {
     var after = currentView();
     if (!isCurrent(change)
         || before.slice() == null
@@ -279,7 +289,7 @@ final class SelectionReveal implements AutoCloseable {
     return new Restore(change.target(), before, after);
   }
 
-  private Request frame(Changing change, SelectionObstruction offered) {
+  private @Nullable Request frame(Changing change, @Nullable SelectionObstruction offered) {
     var before = view.framingCamera();
     view.showSelectionInView();
     var hidden = view.selectionObstruction();
@@ -289,7 +299,7 @@ final class SelectionReveal implements AutoCloseable {
         : new Request(change.target(), hidden, before, view.framingCamera());
   }
 
-  private String revealUnavailable() {
+  private @Nullable String revealUnavailable() {
     var blocked = view.selectionFramingUnavailable();
     if (blocked != null) return blocked;
     var hidden = view.selectionObstruction();
@@ -313,7 +323,7 @@ final class SelectionReveal implements AutoCloseable {
     }
   }
 
-  private String revealOffered(Offer offer) {
+  private @Nullable String revealOffered(Offer offer) {
     if (!(phase instanceof Ready ready) || ready.notice() != offer) return null;
     var target = offer.target();
     var state = stateFor(target);
@@ -329,7 +339,7 @@ final class SelectionReveal implements AutoCloseable {
     return null;
   }
 
-  private static Request framedFor(Offer offer, State state) {
+  private static @Nullable Request framedFor(Offer offer, @Nullable State state) {
     // A prior Show can supply the camera only if its request covers everything the link names.
     // Newly hidden settings need their own explicit offer.
     var hidden = offer.obstruction();
@@ -338,7 +348,7 @@ final class SelectionReveal implements AutoCloseable {
         : null;
   }
 
-  private Outcome applyReveal(Changing change, Request request, State previous) {
+  private Outcome applyReveal(Changing change, Request request, @Nullable State previous) {
     var hidden = request.remaining(view.selectionObstruction());
     if (hidden == null) return new Outcome(previous);
     var before = currentView();
@@ -348,7 +358,7 @@ final class SelectionReveal implements AutoCloseable {
     return new Outcome(request.revealed(before, currentView()));
   }
 
-  private String restoreUnavailable() {
+  private @Nullable String restoreUnavailable() {
     if (!(stateFor(currentTarget.get()) instanceof Restore restore))
       return "Nothing was revealed to put back.";
     var current = currentView();
@@ -504,14 +514,14 @@ final class SelectionReveal implements AutoCloseable {
     return cut ? "Cutaway " + back(after.cut()) + "." : "Previous camera restored.";
   }
 
-  private static String moved(CutRegion cut) {
+  private static String moved(@Nullable CutRegion cut) {
     if (cut == null) return "cleared";
     return cut.aboveLevel().isPresent()
         ? "raised to Y " + cut.aboveLevel().getAsInt()
         : "moved to " + cut.describe();
   }
 
-  private static String back(CutRegion cut) {
+  private static String back(@Nullable CutRegion cut) {
     if (cut == null) return "cleared again";
     return cut.aboveLevel().isPresent()
         ? "back at Y " + cut.aboveLevel().getAsInt()

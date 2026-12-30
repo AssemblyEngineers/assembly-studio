@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
@@ -20,6 +22,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.editor.BlockMove;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
+import org.jspecify.annotations.Nullable;
 
 /// Asks for the name of a new design file and creates it in the site.
 ///
@@ -42,13 +45,13 @@ final class NewDesignFileDialog {
     /// Runs `work` off the event thread and then `done` with its result on the event thread.
     ///
     /// @throws RuntimeException if the work cannot be started
-    <T> void run(Supplier<T> work, Consumer<T> done);
+    <T extends @Nullable Object> void run(Supplier<T> work, Consumer<T> done);
   }
 
   private sealed interface Attempt {
     record Made(NewDesignFile.Created created) implements Attempt {}
 
-    record Refused(String reason, Path incomplete) implements Attempt {
+    record Refused(String reason, @Nullable Path incomplete) implements Attempt {
       Refused(String reason) {
         this(reason, null);
       }
@@ -67,7 +70,7 @@ final class NewDesignFileDialog {
   static DialogScaffold createScaffold(
       Path root,
       String suggested,
-      Supplier<String> blocked,
+      Supplier<@Nullable String> blocked,
       Io io,
       Consumer<Path> created,
       Consumer<Path> left) {
@@ -77,9 +80,9 @@ final class NewDesignFileDialog {
   /// Reads bounds on the site worker, then renders the example using the view on the event thread.
   static DialogScaffold exampleScaffold(
       Path root,
-      Supplier<String> blocked,
+      Supplier<@Nullable String> blocked,
       Io io,
-      Function<SnapshotExtent.SiteBounds, String> example,
+      Function<SnapshotExtent.@Nullable SiteBounds, String> example,
       Consumer<Path> created,
       Consumer<Path> left) {
     return createScaffold(root, "example.ae", blocked, io, created, left, example);
@@ -88,11 +91,11 @@ final class NewDesignFileDialog {
   private static DialogScaffold createScaffold(
       Path root,
       String suggested,
-      Supplier<String> blocked,
+      Supplier<@Nullable String> blocked,
       Io io,
       Consumer<Path> created,
       Consumer<Path> left,
-      Function<SnapshotExtent.SiteBounds, String> example) {
+      @Nullable Function<SnapshotExtent.@Nullable SiteBounds, String> example) {
     var dialog =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading("What should the design file be named?")
@@ -111,10 +114,10 @@ final class NewDesignFileDialog {
       Path root,
       Io io,
       Submission submission,
-      Supplier<String> blocked,
+      Supplier<@Nullable String> blocked,
       Consumer<Path> created,
       Consumer<Path> left,
-      Function<SnapshotExtent.SiteBounds, String> example) {
+      @Nullable Function<SnapshotExtent.@Nullable SiteBounds, String> example) {
     void checkSuggestion(String suggested) {
       // A whole suggestion may already name a file. A suggested folder needs no early check.
       if (suggested.isBlank() || suggested.endsWith("/")) return;
@@ -127,7 +130,7 @@ final class NewDesignFileDialog {
               if (problem != null
                   && !submission.dialog().dismissed()
                   && submission.action().isEnabled()
-                  && submission.field().getText().equals(suggested))
+                  && submission.nameField().getText().equals(suggested))
                 submission.showRefusal(problem);
             });
       } catch (RuntimeException notStarted) {
@@ -137,7 +140,7 @@ final class NewDesignFileDialog {
 
     void submit(AtomicBoolean cancelled) {
       if (!submission.ready() || !submission.allowed(blocked)) return;
-      var typed = submission.field().getText();
+      var typed = submission.nameField().getText();
       if (submission.refuseSpelling(typed)) return;
       submission.working(true);
       if (example == null) write(typed, "", cancelled);
@@ -155,11 +158,12 @@ final class NewDesignFileDialog {
     }
 
     private void exampleBoundsRead(
-        String typed, SnapshotExtent.SiteBounds bounds, AtomicBoolean cancelled) {
+        String typed, SnapshotExtent.@Nullable SiteBounds bounds, AtomicBoolean cancelled) {
       if (cancelled.get() || !submission.allowed(blocked)) return;
       String text;
       try {
-        text = example.apply(bounds);
+        // Bounds are read only for an example.
+        text = requireNonNull(example).apply(bounds);
       } catch (RuntimeException unavailable) {
         submission.retry("Studio couldn’t prepare the example. Try again.");
         return;
@@ -221,10 +225,10 @@ final class NewDesignFileDialog {
   static DialogScaffold moveScaffold(
       Path root,
       String suggested,
-      Path existing,
-      String unsaved,
-      String problem,
-      Supplier<String> blocked,
+      @Nullable Path existing,
+      @Nullable String unsaved,
+      @Nullable String problem,
+      Supplier<@Nullable String> blocked,
       Io io,
       Mover mover) {
     var dialog =
@@ -247,14 +251,14 @@ final class NewDesignFileDialog {
   }
 
   private record Movement(Path root, Io io, Submission submission, Mover mover) {
-    void submit(Path existing, Supplier<String> blocked) {
+    void submit(@Nullable Path existing, Supplier<@Nullable String> blocked) {
       if (!submission.ready() || !submission.allowed(blocked)) return;
       if (existing != null) {
         submission.working(true);
         moveTo(new BlockMove.Destination(existing, BlockMove.DestinationKind.EXISTING));
         return;
       }
-      var typed = submission.field().getText();
+      var typed = submission.nameField().getText();
       if (submission.refuseSpelling(typed)) return;
       submission.working(true);
       try {
@@ -264,7 +268,7 @@ final class NewDesignFileDialog {
       }
     }
 
-    private void nameChecked(NewDesignFile.Answer answer, Supplier<String> blocked) {
+    private void nameChecked(NewDesignFile.Answer answer, Supplier<@Nullable String> blocked) {
       if (submission.dialog().dismissed()) return;
       switch (answer) {
         case NewDesignFile.Refused no -> submission.retry(no.reason());
@@ -298,12 +302,17 @@ final class NewDesignFileDialog {
   }
 
   private record Submission(
-      DialogScaffold dialog, JButton action, JTextField field, Consumer<String> refusal) {
+      DialogScaffold dialog, JButton action, @Nullable JTextField field, Consumer<String> refusal) {
+    /// The name field, which only a submission that asks for a name has.
+    JTextField nameField() {
+      return requireNonNull(field);
+    }
+
     boolean ready() {
       return !dialog.dismissed() && action.isEnabled();
     }
 
-    boolean allowed(Supplier<String> blocked) {
+    boolean allowed(Supplier<@Nullable String> blocked) {
       var reason = blocked.get();
       if (reason == null) return true;
       retry(reason);
@@ -389,7 +398,7 @@ final class NewDesignFileDialog {
   }
 
   /// Why the site cannot hold a name, or null when it can. Runs on the worker.
-  private static String refusalOf(Path root, String name) {
+  private static @Nullable String refusalOf(Path root, String name) {
     try {
       return NewDesignFile.check(root, name) instanceof NewDesignFile.Refused refused
           ? refused.reason()

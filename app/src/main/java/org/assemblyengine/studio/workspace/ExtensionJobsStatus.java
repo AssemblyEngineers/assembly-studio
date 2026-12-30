@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.util.Optional;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.jspecify.annotations.Nullable;
 
 /// What the window's tools and status ask about the solves extension modules run. Before a module
 /// loads, and in a window that hosts no extensions, no job runs.
@@ -11,7 +12,7 @@ interface ExtensionJobsStatus {
   boolean busy();
 
   /// What the first active module job is doing, such as "Solving grade", or null when none runs.
-  String activeJob();
+  @Nullable String activeJob();
 
   /// Whether that job is a survey, which the controls that stop it name.
   default boolean surveying() {

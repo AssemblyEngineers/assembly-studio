@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /// What creating a design file, and moving a block into one, need of the editor: its open text, its
 /// off-thread file access and its move of a block between tabs. The editor is the one in Studio.
@@ -13,7 +14,7 @@ public interface DesignFileEditing {
 
   /// Why a file command must wait now, or null when the editor is not busy. Every command that may
   /// not start beside a save, reload, format or open gives this reason, in these words.
-  default String busyReason() {
+  default @Nullable String busyReason() {
     return isBusy() ? "Wait for the current file operation." : null;
   }
 

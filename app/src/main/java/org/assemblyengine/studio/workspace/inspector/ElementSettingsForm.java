@@ -221,7 +221,7 @@ final class ElementSettingsForm {
     if (live != null) live.onGripFocus(reason);
   }
 
-  void setSiteBounds(Span bounds) {
+  void setSiteBounds(@Nullable Span bounds) {
     siteBounds = bounds;
     if (live != null) live.setSiteBounds(bounds);
   }

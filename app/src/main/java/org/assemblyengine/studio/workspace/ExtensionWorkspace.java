@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import java.awt.Component;
 import java.awt.GraphicsEnvironment;
 import java.nio.file.Path;
@@ -60,6 +62,7 @@ import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.ReportedStop;
 import org.assemblyengine.studio.workspace.run.StopRows;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps extension navigation on the same selection and camera as the workspace's built-in UI.
 final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkflow.Solver {
@@ -77,11 +80,11 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   private final ExtensionSession session;
   private final ModuleHost moduleHost;
   private final Map<String, ExtensionJobs> jobs = new LinkedHashMap<>();
-  private ExtensionPresentation presentation;
+  private @Nullable ExtensionPresentation presentation;
   private Runnable picturesListener = () -> {};
   private boolean picturesDue;
   // Given by mount, once every place a module mounts into exists; null until then.
-  private ExtensionHost host;
+  private @Nullable ExtensionHost host;
   private final Runnable refreshAvailability;
   private final LanguageServer language;
   private final ElementSelection selection;
@@ -95,8 +98,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   /// The components whose solve notice says to answer the waiting solve first.
   private final Set<String> toldToWait = new HashSet<>();
 
-  private JComponent extensionProblem;
-  private SolveOwner selectedSolveOwner;
+  private @Nullable JComponent extensionProblem;
+  private @Nullable SolveOwner selectedSolveOwner;
   private final BooleanSupplier trusted;
   private boolean checkpointsOpened;
   private boolean closed;
@@ -121,8 +124,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       LanguageServer.Element element,
       LoadedModule module,
       long connection,
-      Path selectionFile,
-      Target target,
+      @Nullable Path selectionFile,
+      @Nullable Target target,
       boolean declaredSolver) {
     boolean matches(ElementSelection selection) {
       return element.name().equals(selection.current())
@@ -160,7 +163,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
         new ExtensionSession(
             site,
             preferencesDirectory,
-            (name, fingerprint, reply) -> host.loadsModule(name, fingerprint, reply),
+            (name, fingerprint, reply) -> host().loadsModule(name, fingerprint, reply),
             this::report,
             problem -> showLoadNotices(List.of(problem)));
     session.recoveryCopies(EditorPanel::allRecoverySnapshots);
@@ -190,14 +193,14 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
           new ExtensionJobs(
               componentId,
               language,
-              host.editor(),
-              host.runLog(),
-              host.review().previews(),
-              host.commands()::status,
+              host().editor(),
+              host().runLog(),
+              host().review().previews(),
+              host().commands()::status,
               problem -> jobNotice(componentId, problem),
-              host.review()::offerJob,
+              host().review()::offerJob,
               refreshAvailability);
-      job.window(host.solveWindow());
+      job.window(host().solveWindow());
       job.selection(
           () -> selected.current().elements().stream().map(Workspace.Element::id).toList());
       var edit =
@@ -205,27 +208,27 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               componentId,
               site,
               language,
-              host.editor(),
-              host.review(),
-              host::applyDesignEdit,
-              toolId -> host.activeToolOwnership(componentId, toolId),
+              host().editor(),
+              host().review(),
+              host()::applyDesignEdit,
+              toolId -> host().activeToolOwnership(componentId, toolId),
               ExtensionWorkspace.this::report);
       jobs.put(componentId, job);
       var services =
           new ModuleContext.Services(
               componentId,
               language,
-              host.editor()::openDesignText,
+              host().editor()::openDesignText,
               moduleJobs(componentId, job),
               edit,
-              tool -> host.registerAuthoringTool(componentId, tool),
-              host.review()::registerCheckpointStore,
-              host::appliedReceipt,
-              host::openReceipt,
+              tool -> host().registerAuthoringTool(componentId, tool),
+              host().review()::registerCheckpointStore,
+              host()::appliedReceipt,
+              host()::openReceipt,
               ExtensionWorkspace.this::pickElement,
-              shapeServices(host, componentId, selected, language),
-              hostActions(host),
-              host::showQuestion,
+              shapeServices(host(), componentId, selected, language),
+              hostActions(host()),
+              host()::showQuestion,
               () -> closeServices(componentId, job, edit));
       var context =
           new ModuleContext(site, selected, camera, services, ExtensionWorkspace.this::report);
@@ -235,7 +238,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
     @Override
     public void started(ExtensionSession.LoadedModule module) {
-      presentation.mount(module.name(), module.place(), module.context());
+      mountedPresentation().mount(module.name(), module.place(), module.context());
       // A module can publish while it starts, before the session lists it. By the later turn it
       // does.
       picturesMayHaveChanged();
@@ -243,7 +246,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
     @Override
     public void stopped(ExtensionSession.LoadedModule module) {
-      presentation.unmount(module.name());
+      mountedPresentation().unmount(module.name());
     }
 
     @Override
@@ -287,13 +290,13 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       @Override
       public OwnedJob start(Request request) {
         requireNoJob(componentId, job);
-        return host.startJob(job, request);
+        return host().startJob(job, request);
       }
 
       @Override
       public OwnedJob startSurvey(SurveyRequest request) {
         requireNoJob(componentId, job);
-        return host.startSurvey(job, request);
+        return host().startSurvey(job, request);
       }
 
       @Override
@@ -313,14 +316,14 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     var running = jobs.values().stream().filter(ExtensionJobs::busy).findFirst().orElse(null);
     if (running == null) return;
     // The job in progress may be one that waits, asked for a second time.
-    var window = host.solveWindow();
+    var window = host().solveWindow();
     if (window.waiting()) window.takeKeys(window.typing());
     var sentence =
         "An extension already has a "
             + (running.surveying() ? "survey" : "solve")
             + " in progress for this site.";
     // This extension's own job keeps its notice, which holds its Stop.
-    if (asking.busy()) host.commands().status(sentence);
+    if (asking.busy()) host().commands().status(sentence);
     else jobNotice(componentId, new Notice(sentence, null));
     throw new ExtensionCalls.Refusal(sentence);
   }
@@ -381,7 +384,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return "Select " + (vowel ? "an " : "a ") + kind + " first";
   }
 
-  static String pickPromptLead(String prompt) {
+  static String pickPromptLead(@Nullable String prompt) {
     String text = prompt == null ? "" : prompt.strip();
     if (text.isEmpty()) return "Pick an element.";
     int boundary = text.indexOf('\n');
@@ -418,8 +421,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     syncNotices();
   }
 
-  private void jobNotice(String component, Notice problem) {
-    if (placesNoticed.remove(component)) host.clearSurveyStop();
+  private void jobNotice(String component, @Nullable Notice problem) {
+    if (placesNoticed.remove(component)) host().clearSurveyStop();
     if (problem == null) jobNotices.remove(component);
     else {
       boolean places = !problem.places().isEmpty();
@@ -445,7 +448,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     var rows = new ArrayList<>(loadNotices);
     rows.addAll(jobNotices.values());
     if (extensionProblem != null) rows.add(extensionProblem);
-    host.showNotices(rows);
+    host().showNotices(rows);
   }
 
   private JComponent noticeRow(String name, Notice problem) {
@@ -453,39 +456,40 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   }
 
   /// A notice whose action runs the window's command, with a Close button when `close` is given.
-  private JComponent hostedRow(String name, Notice problem, Runnable close) {
+  private JComponent hostedRow(String name, Notice problem, @Nullable Runnable close) {
     String id = problem.actionId();
-    if (id == null || host.commands().unavailableReason(id) != null)
+    if (id == null || host().commands().unavailableReason(id) != null)
       return noticeRow(name, problem, null, close);
     long generation = language.connectionGeneration();
     return noticeRow(
         name,
         problem,
         () -> {
-          if (host.commands().unavailableReason(id) != null
+          if (host().commands().unavailableReason(id) != null
               || (id.equals("language.disconnect")
                   && generation != language.connectionGeneration())) return;
           if (problem.action() != null) problem.action().run();
-          if (problem.action() == null || id.equals("view.runs")) host.commands().run(id);
+          if (problem.action() == null || id.equals("view.runs")) host().commands().run(id);
         },
         close);
   }
 
   private static String recoveryLabel(Notice problem) {
     if (problem.actionLabel() != null) return problem.actionLabel();
-    return switch (problem.actionId()) {
+    // A recovery button is made only for a notice that names an action or a label.
+    return switch (requireNonNull(problem.actionId())) {
       case "tools.cancel-job" -> "Stop";
       case "view.runs" -> "Open solve report";
       default -> Actions.get(problem.actionId()).name();
     };
   }
 
-  static JComponent noticeRow(String name, Notice problem, Runnable recovery) {
+  static JComponent noticeRow(String name, Notice problem, @Nullable Runnable recovery) {
     return noticeRow(name, problem, recovery, null);
   }
 
   private static JComponent noticeRow(
-      String name, Notice problem, Runnable recovery, Runnable close) {
+      String name, Notice problem, @Nullable Runnable recovery, @Nullable Runnable close) {
     int gap = StudioTheme.px("space-4");
     var headline =
         Prose.small(problem.message(), problem.warning() ? "warning-text" : "text-primary");
@@ -564,8 +568,12 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return host != null;
   }
 
+  private ExtensionHost host() {
+    return requireNonNull(host, "Mount the extensions first");
+  }
+
   @Override
-  public ExtensionWorkspace solving() {
+  public @Nullable ExtensionWorkspace solving() {
     return mounted() ? this : null;
   }
 
@@ -586,8 +594,12 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   }
 
   @Override
-  public ExtensionPresentation presentation() {
+  public @Nullable ExtensionPresentation presentation() {
     return presentation;
+  }
+
+  private ExtensionPresentation mountedPresentation() {
+    return requireNonNull(presentation, "Mount the extensions first");
   }
 
   /// Whether a module job keeps the drawing tools closed.
@@ -598,7 +610,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
   /// What the first active module job is doing, such as "Solving grade", or null when none runs.
   @Override
-  public String activeJob() {
+  public @Nullable String activeJob() {
     for (var job : jobs.values()) {
       var active = job.activeJob();
       if (active != null) return active;
@@ -649,12 +661,12 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   private String missingSolveReason(SolveControl control, boolean hasStanding) {
     String current = selection.current();
     if (current != null
-        && host.solveEngine() == SolveEngine.READY
+        && host().solveEngine() == SolveEngine.READY
         // A read can fail before the engine's first check, and the element is read again after it.
         && !language.checkingDesign()
-        && host.inspector().selectedReadFailed())
+        && host().inspector().selectedReadFailed())
       return "Studio couldn’t load solve options for " + current + ".";
-    boolean loading = host.solveElementLoading();
+    boolean loading = host().solveElementLoading();
     if (current != null && !loading) solvers.refresh();
     var selected = selectedElement(current);
     var options = solvers.current();
@@ -664,14 +676,19 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       if (options != null && !declaresSolver(options, selected)) return noSolver(selected);
     }
     return missingSolveReason(
-        host.solveEngine(), current, loading ? null : selected, options, pendingCatalog(), control);
+        host().solveEngine(),
+        current,
+        loading ? null : selected,
+        options,
+        pendingCatalog(),
+        control);
   }
 
   static String missingSolveReason(
       SolveEngine engine,
-      String name,
-      LanguageServer.Element element,
-      List<Solver> solvers,
+      @Nullable String name,
+      LanguageServer.@Nullable Element element,
+      @Nullable List<Solver> solvers,
       PendingCatalog pending,
       SolveControl control) {
     if (engine == SolveEngine.STARTING) return "The engine is starting.";
@@ -717,7 +734,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   }
 
   @Override
-  public String recallUnavailableReason(Target target) {
+  public @Nullable String recallUnavailableReason(Target target) {
     var element = target.declaration().element();
     if (moduleFor(session.loadedModules(), element.component()) == null)
       return missingSolveModule(element);
@@ -728,12 +745,18 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return solveControlUnavailable(element, options);
   }
 
-  private String solveControlUnavailable(LanguageServer.Element element, List<Solver> options) {
+  private String solveControlUnavailable(
+      LanguageServer.Element element, @Nullable List<Solver> options) {
     // A missing catalog entry precludes a command, even when a saved result still describes
     // this declaration.
     if (options != null && !declaresSolver(options, element)) return noSolver(element);
     return missingSolveReason(
-        host.solveEngine(), element.name(), element, options, pendingCatalog(), SolveControl.SOLVE);
+        host().solveEngine(),
+        element.name(),
+        element,
+        options,
+        pendingCatalog(),
+        SolveControl.SOLVE);
   }
 
   private PendingCatalog pendingCatalog() {
@@ -750,25 +773,25 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
   @Override
   public boolean selectedElementRead() {
-    return !host.solveElementLoading();
+    return !host().solveElementLoading();
   }
 
   @Override
-  public Report selectedSolve() {
+  public @Nullable Report selectedSolve() {
     var modules = session.loadedModules();
     if (selection.current() == null) {
       selectedSolveOwner = null;
-      presentation.fallbackSolveState(null, null);
+      mountedPresentation().fallbackSolveState(null, null);
       return null;
     }
     var target = Target.find(language, selection.current(), selection.file());
-    if (!modules.isEmpty()) host.inspector().readSelectedSolves();
+    if (!modules.isEmpty()) host().inspector().readSelectedSolves();
     var members = currentSolveMembers(target);
     var site = DesignState.site(language, false);
     if (!modules.isEmpty()) solvers.refresh();
     var solve = updateSolveOwner(modules, target, !members.isEmpty(), site.refusesSolve());
     if (solve != null) return solveReport(solve, site, members);
-    presentation.fallbackSolveState(null, null);
+    mountedPresentation().fallbackSolveState(null, null);
     if (members.isEmpty()) return null;
     var element = target.declaration().element();
     var reason =
@@ -778,8 +801,11 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return designReport(element, elementState(element, null, site, members), reason);
   }
 
-  private SolveOwner updateSolveOwner(
-      List<LoadedModule> modules, Target target, boolean hasSolveMembers, boolean brokenSource) {
+  private @Nullable SolveOwner updateSolveOwner(
+      List<LoadedModule> modules,
+      @Nullable Target target,
+      boolean hasSolveMembers,
+      boolean brokenSource) {
     var element =
         target == null ? selectedElement(selection.current()) : target.declaration().element();
     if (element != null) {
@@ -798,9 +824,9 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return brokenSource ? selectedSolveOwner : null;
   }
 
-  private SolveOwner boundSolveOwner(
+  private @Nullable SolveOwner boundSolveOwner(
       LanguageServer.Element element,
-      Target target,
+      @Nullable Target target,
       List<LoadedModule> modules,
       boolean hasSolveMembers) {
     long connection = language.connectionGeneration();
@@ -813,7 +839,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return new SolveOwner(element, module, connection, selection.file(), target, declared);
   }
 
-  private static LoadedModule moduleFor(List<LoadedModule> modules, String component) {
+  private static @Nullable LoadedModule moduleFor(List<LoadedModule> modules, String component) {
     for (var module : modules)
       if (module.name().equals(component) && !module.context().isClosed()) return module;
     return null;
@@ -821,9 +847,9 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
   /// Use the reply itself because the Inspector has it before the selection tells its listeners.
   /// The checked declaration supplies the scope for those observations.
-  private Map<String, SolveState> currentSolveMembers(Target target) {
+  private Map<String, SolveState> currentSolveMembers(@Nullable Target target) {
     if (target == null) return Map.of();
-    var selected = host.inspector().selectedReply().orElse(null);
+    var selected = host().inspector().selectedReply().orElse(null);
     if (selected == null || selected.members().solved().isEmpty()) return Map.of();
     var declaration = target.declaration();
     var key = declaration.key();
@@ -840,21 +866,21 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return matches && target.stillRetained(language) ? reply.solved() : Map.of();
   }
 
-  private Report solveReport(
+  private @Nullable Report solveReport(
       SolveOwner solve, DesignState.Facts site, Map<String, SolveState> members) {
     var element = solve.element();
     var job = jobs.get(solve.module().name());
     var state = elementState(element, job, site, members);
     if (job != null && job.presentationFailed()) {
       var standing = state == null ? Contributions.SolveStanding.UNAVAILABLE : state.runStanding();
-      presentation.fallbackSolveState(solve.module().name(), standing);
+      mountedPresentation().fallbackSolveState(solve.module().name(), standing);
       return new Report(
           hostSolveStatus(element.name(), standing),
           null,
           null,
           "The extension’s solve controls are unavailable.");
     }
-    presentation.fallbackSolveState(null, null);
+    mountedPresentation().fallbackSolveState(null, null);
     // Site errors can block an owned solve. They cannot establish ownership.
     if (site.refusesSolve())
       return new Report(hostSolveStatus(element.name(), Contributions.SolveStanding.UNAVAILABLE));
@@ -872,12 +898,14 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   }
 
   private static Report designReport(
-      LanguageServer.Element element, DesignState state, String unavailable) {
-    return new Report(
-        hostSolveStatus(element.name(), state.runStanding()), null, null, unavailable);
+      LanguageServer.Element element, @Nullable DesignState state, String unavailable) {
+    // With members to report, elementState always has something to say about the element.
+    var standing = requireNonNull(state).runStanding();
+    return new Report(hostSolveStatus(element.name(), standing), null, null, unavailable);
   }
 
-  private Report bindReport(SolveOwner solve, Contributions.SolveStatus report, DesignState state) {
+  private Report bindReport(
+      SolveOwner solve, Contributions.SolveStatus report, @Nullable DesignState state) {
     var module = solve.module();
     var local = report.solveAction().orElse(null);
     var action = registeredSolveAction(module, report.solveAction()).orElse(null);
@@ -911,7 +939,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
         .map(local -> ModuleContext.actionId(module.name(), local));
   }
 
-  private static Target publishedTarget(ModuleContext context, Target target, String action) {
+  private static @Nullable Target publishedTarget(
+      ModuleContext context, @Nullable Target target, @Nullable String action) {
     if (target == null) return null;
     var binding = context.solveBinding().orElse(null);
     return binding != null
@@ -923,12 +952,12 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
         : null;
   }
 
-  private LanguageServer.Element selectedElement(String name) {
+  private LanguageServer.@Nullable Element selectedElement(@Nullable String name) {
     return selectedElement(name, language.elements());
   }
 
-  private LanguageServer.Element selectedElement(
-      String name, List<LanguageServer.Element> elements) {
+  private LanguageServer.@Nullable Element selectedElement(
+      @Nullable String name, List<LanguageServer.Element> elements) {
     if (name == null) return null;
     Path file = selection.file();
     LanguageServer.Element selected = null;
@@ -951,8 +980,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       LoadedModule module,
       Contributions.SolveStatus status,
       Contributions.SolveStanding standing,
-      String action,
-      String blocked) {
+      @Nullable String action,
+      @Nullable String blocked) {
     var detail = registeredSolveAction(module, status.detailAction());
     if (status.detailAction().isEmpty() && status.state() == Contributions.SolveStanding.STOPPED)
       detail = Optional.of(DesignMessagePanel.DETAILS);
@@ -962,7 +991,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     if (status.undoAction().isEmpty()
         && (blocked == null
             || detail.isPresent()
-            || host.commands().unavailableReason(WORKSPACE_UNDO) == null))
+            || host().commands().unavailableReason(WORKSPACE_UNDO) == null))
       undo = Optional.of(WORKSPACE_UNDO);
     return new Contributions.SolveStatus(
         status.element(), standing, Optional.ofNullable(action), detail, undo);
@@ -972,7 +1001,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   /// module reports solve attempts in progress or failed. A report of unavailable controls leaves
   /// the checked design's standing intact.
   private static Contributions.SolveStanding standing(
-      Contributions.SolveStatus reported, DesignState state) {
+      Contributions.SolveStatus reported, @Nullable DesignState state) {
     var kept = reported.state();
     if (state == null
         || kept == Contributions.SolveStanding.SOLVING
@@ -980,9 +1009,9 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return state.runStanding();
   }
 
-  private DesignState elementState(
+  private @Nullable DesignState elementState(
       LanguageServer.Element element,
-      ExtensionJobs job,
+      @Nullable ExtensionJobs job,
       DesignState.Facts site,
       Map<String, SolveState> solved) {
     var findings = language.diagnostics().stream().filter(element::contains).toList();
@@ -1054,7 +1083,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
   /// A range reader bound to one address, or null if its extension contributes no ranges.
   @Override
-  public ToolSession.LevelReach levelReach(String component, Jobs.Subject address) {
+  public ToolSession.@Nullable LevelReach levelReach(String component, Jobs.Subject address) {
     for (var module : session.loadedModules()) {
       if (module.name().equals(component))
         return module.context().levelRangeQuery(address).map(LevelPicker::new).orElse(null);
@@ -1122,8 +1151,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   static BooleanSupplier replyOnChoice(DialogScaffold scaffold, Consumer<Boolean> reply) {
     var load = new boolean[1];
     scaffold.onDismiss(() -> reply.accept(load[0]));
-    scaffold
-        .primaryButton()
+    requireNonNull(scaffold.primaryButton(), "A question to load a module has a primary button.")
         .addActionListener(event -> {
           load[0] = true;
           scaffold.dismiss();

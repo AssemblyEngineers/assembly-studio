@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import org.jspecify.annotations.Nullable;
+
 /// Shared close and quit rules, evaluated again after every asynchronous save and after all windows
 /// have answered. A world operation can require recovery even when its process has already exited.
 record ClosePolicy(
@@ -17,7 +19,7 @@ record ClosePolicy(
     CHANGED
   }
 
-  Block closeBlock() {
+  @Nullable Block closeBlock() {
     if (formatting) return Block.FORMAT;
     if (worldOperation) return Block.WORLD;
     if (receivingWorldResult) return Block.WORLD_RESULT;
@@ -26,7 +28,7 @@ record ClosePolicy(
     return null;
   }
 
-  Block quitBlock(boolean approvedFilesUnchanged) {
+  @Nullable Block quitBlock(boolean approvedFilesUnchanged) {
     var block = closeBlock();
     if (block != null) return block;
     return approvedFilesUnchanged ? null : Block.CHANGED;

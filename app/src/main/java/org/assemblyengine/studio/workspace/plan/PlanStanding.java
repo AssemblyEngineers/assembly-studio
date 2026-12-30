@@ -10,6 +10,7 @@ import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.command.PlanProvenance;
 import org.assemblyengine.studio.workspace.engine.SiteInputs;
 import org.assemblyengine.studio.workspace.site.PendingSolves;
+import org.jspecify.annotations.Nullable;
 
 /// Whether a saved plan is current with the design and the world data the site uses, and whether
 /// Apply can take it. The Plan pane, the toolbar, the plan lead, Apply's review and the plan
@@ -43,7 +44,7 @@ public final class PlanStanding {
     String unavailableReason(String id);
 
     /// Why Apply can't run for any plan, or null.
-    String applyBlocked();
+    @Nullable String applyBlocked();
   }
 
   private final Path root;

@@ -4,13 +4,14 @@ import java.util.List;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.jspecify.annotations.Nullable;
 
 /// Records what a window approved for closing while other windows can still be edited.
 record WorkspaceCloseSnapshot(
     List<EditorPanel.CloseSnapshot> designFiles,
     DesignHistory.ParkedDraftSnapshot parkedDrafts,
     List<KitState> kits) {
-  static WorkspaceCloseSnapshot capture(EditorPanel editor, KitPanes kitPanes) {
+  static WorkspaceCloseSnapshot capture(EditorPanel editor, @Nullable KitPanes kitPanes) {
     var kits =
         kitPanes == null
             ? List.<KitState>of()

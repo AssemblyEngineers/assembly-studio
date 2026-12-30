@@ -78,7 +78,7 @@ final class CameraControl {
     this.host = Objects.requireNonNull(host);
   }
 
-  void runner(CameraRunner next) {
+  void runner(@Nullable CameraRunner next) {
     runner = next;
     forget();
     host.changed();

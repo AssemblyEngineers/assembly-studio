@@ -10,6 +10,7 @@ import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
+import org.jspecify.annotations.Nullable;
 
 /// The places in a window where loaded modules' contributions appear. Each is the owner that shows
 /// them, or the one thing the presentation asks of it.
@@ -29,7 +30,7 @@ record ExtensionPlaces(
     Profiles profiles,
     PaneRegistry panes,
     DockHost dock,
-    Function<String, ExtensionCommand> toolCommands,
+    Function<String, @Nullable ExtensionCommand> toolCommands,
     Problems problems) {
 
   /// Adds a module's section to the Inspector until the registration closes.
@@ -64,6 +65,7 @@ record ExtensionPlaces(
 
   /// Reports a failure the person can retry.
   interface Problems {
-    void report(String key, String title, String headline, Throwable failure, Runnable retry);
+    void report(
+        String key, String title, String headline, Throwable failure, @Nullable Runnable retry);
   }
 }

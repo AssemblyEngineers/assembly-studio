@@ -436,7 +436,7 @@ public final class ElementInspector extends ToolWindow {
     settingsForm.configureGripFocus(reason);
   }
 
-  public void setSiteBounds(Span bounds) {
+  public void setSiteBounds(@Nullable Span bounds) {
     settingsForm.setSiteBounds(bounds);
   }
 

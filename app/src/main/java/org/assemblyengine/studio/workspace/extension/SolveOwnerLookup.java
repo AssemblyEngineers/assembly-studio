@@ -9,6 +9,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.jspecify.annotations.Nullable;
 
 /// The elements whose solve sets the selected element, when it has none of its own.
 ///
@@ -21,7 +22,7 @@ public final class SolveOwnerLookup {
   /// What to look up: the selected declaration, and the snapshot its reply was read from.
   public record Lookup(String element, Path file, String snapshot) {}
 
-  private final Function<Lookup, CompletableFuture<List<LanguageServer.Element>>> finder;
+  private final Function<Lookup, @Nullable CompletableFuture<List<LanguageServer.Element>>> finder;
   private final Predicate<String> stillRead;
   private final BiConsumer<Boolean, List<String>> marks;
   private final Runnable changed;
@@ -37,7 +38,7 @@ public final class SolveOwnerLookup {
   /// @param changed runs when the solve status may have changed
   /// @param found runs when a lookup found solvers, which can make actions available
   public SolveOwnerLookup(
-      Function<Lookup, CompletableFuture<List<LanguageServer.Element>>> finder,
+      Function<Lookup, @Nullable CompletableFuture<List<LanguageServer.Element>>> finder,
       Predicate<String> stillRead,
       BiConsumer<Boolean, List<String>> marks,
       Runnable changed,

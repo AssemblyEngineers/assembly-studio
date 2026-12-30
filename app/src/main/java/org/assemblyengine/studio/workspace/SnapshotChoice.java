@@ -20,6 +20,7 @@ import org.assemblyengine.studio.workspace.engine.WorkspaceEngineIssues;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactCatalog;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
+import org.jspecify.annotations.Nullable;
 
 /// The world snapshot chip in the toolbar: which snapshot the site uses, choosing another, and its
 /// details.
@@ -35,14 +36,21 @@ final class SnapshotChoice {
     ///
     /// @param hasSaved whether the site has any saved snapshot to choose from
     /// @param loading whether the engine is still choosing the snapshot it starts with
-    void show(String selector, StoredInputs.Stored file, boolean hasSaved, boolean loading);
+    void show(
+        @Nullable String selector,
+        StoredInputs.@Nullable Stored file,
+        boolean hasSaved,
+        boolean loading);
 
     /// Opens the chip's menu of `files`, with `selector` marked as the one in use.
-    void offer(List<StoredInputs.Stored> files, String selector, Consumer<StoredInputs.Stored> use);
+    void offer(
+        List<StoredInputs.Stored> files,
+        @Nullable String selector,
+        Consumer<StoredInputs.Stored> use);
   }
 
   private final LanguageServer language;
-  private final LanguageStartup startup;
+  private final @Nullable LanguageStartup startup;
   private final WorkspaceEngineIssues issues;
   private final SavedArtifactCatalog saved;
   private final SiteInputs inputs;
@@ -63,7 +71,7 @@ final class SnapshotChoice {
   /// @param settled runs once the engine has answered a choice
   SnapshotChoice(
       LanguageServer language,
-      LanguageStartup startup,
+      @Nullable LanguageStartup startup,
       WorkspaceEngineIssues issues,
       SavedArtifactCatalog saved,
       SiteInputs inputs,
@@ -180,7 +188,7 @@ final class SnapshotChoice {
         canChange ? () -> actions.run("engine.change-snapshot") : null);
   }
 
-  private StoredInputs.Stored savedFile(String selector) {
+  private StoredInputs.@Nullable Stored savedFile(@Nullable String selector) {
     return CommandFlowFacts.acceptedSnapshot(saved.facts().snapshots(), selector);
   }
 }

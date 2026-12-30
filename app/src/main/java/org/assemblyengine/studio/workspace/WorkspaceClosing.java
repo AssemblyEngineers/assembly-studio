@@ -18,17 +18,18 @@ import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
 import org.assemblyengine.studio.workspace.worldchange.SiteOperationVerification;
 import org.assemblyengine.studio.workspace.worldchange.SiteOperationVerification.Checkpoint;
+import org.jspecify.annotations.Nullable;
 
 /// A window can be asked to close directly or as part of a multi-window quit. Every request
 /// finishes once, even if disposal interrupts a save.
 final class WorkspaceClosing implements AutoCloseable {
-  private record Approval(WorkspaceCloseSnapshot files, Checkpoint checkpoint) {}
+  private record Approval(WorkspaceCloseSnapshot files, @Nullable Checkpoint checkpoint) {}
 
   private final DocumentActions documents;
   private final DocumentDialogs dialogs;
   private final Path siteRoot;
   private final EditorPanel editor;
-  private final Supplier<KitPanes> kits;
+  private final Supplier<@Nullable KitPanes> kits;
   private final SessionOperations operations;
   private final SiteOperationVerification verification;
   private final Supplier<ClosePolicy> activity;
@@ -37,7 +38,7 @@ final class WorkspaceClosing implements AutoCloseable {
   private final Runnable retryQuit;
   private boolean disposed;
   // A second close request must not interrupt a draft decision or checkpoint resolution.
-  private CloseRequest exclusiveRequest;
+  private @Nullable CloseRequest exclusiveRequest;
   // Whether a request waits for painted cells. It asks its question once they are in the text, and
   // another request meanwhile would ask it again.
   private boolean awaitingPaint;
@@ -61,7 +62,7 @@ final class WorkspaceClosing implements AutoCloseable {
       this.parkedDrafts = parkedDrafts;
     }
 
-    private void finish(Approval approval) {
+    private void finish(@Nullable Approval approval) {
       if (finished) return;
       finished = true;
       pendingCloseRequests.remove(this);
@@ -76,7 +77,7 @@ final class WorkspaceClosing implements AutoCloseable {
       DocumentDialogs dialogs,
       Path siteRoot,
       EditorPanel editor,
-      Supplier<KitPanes> kits,
+      Supplier<@Nullable KitPanes> kits,
       SessionOperations operations,
       SiteOperationVerification verification,
       Supplier<ClosePolicy> activity,

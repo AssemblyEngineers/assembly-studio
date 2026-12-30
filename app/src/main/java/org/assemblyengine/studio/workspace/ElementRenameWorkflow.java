@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.io.IOException;
@@ -25,6 +27,7 @@ import org.assemblyengine.studio.workspace.editor.ElementRename;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Owns one rename prompt and its confirmation on the event thread. The editor owns the accepted
 /// write and its history, even if the prompt has since been retired.
@@ -38,9 +41,9 @@ final class ElementRenameWorkflow {
   private final BooleanSupplier reviewOpen;
   private final BooleanSupplier agentWriting;
   private final SessionOperations operations;
-  private RenameDialog open;
+  private @Nullable RenameDialog open;
   private boolean closed;
-  private final Consumer<DialogScaffold> display;
+  private final @Nullable Consumer<DialogScaffold> display;
 
   ElementRenameWorkflow(
       DemoSite site,
@@ -49,7 +52,7 @@ final class ElementRenameWorkflow {
       BooleanSupplier reviewOpen,
       BooleanSupplier agentWriting,
       SessionOperations operations,
-      Consumer<DialogScaffold> display) {
+      @Nullable Consumer<DialogScaffold> display) {
     this.site = site;
     this.lsp = site.lsp();
     this.selection = selection;
@@ -60,7 +63,7 @@ final class ElementRenameWorkflow {
     this.display = display;
   }
 
-  String unavailableReason() {
+  @Nullable String unavailableReason() {
     if (closed) return "This site is closed.";
     if (site.isDemo()) return "Renaming elements requires a local site.";
     if (selection.current() == null) return "Select an element in the design.";
@@ -73,7 +76,7 @@ final class ElementRenameWorkflow {
     return null;
   }
 
-  private String operationUnavailableReason() {
+  private @Nullable String operationUnavailableReason() {
     var problem = editor.elementRenameUnavailableReason();
     if (problem != null) return problem;
     if (agentWriting.getAsBoolean())
@@ -82,7 +85,7 @@ final class ElementRenameWorkflow {
     return null;
   }
 
-  private RetainedDeclaration selectedDeclaration() {
+  private @Nullable RetainedDeclaration selectedDeclaration() {
     var name = selection.current();
     return name == null ? null : RetainedDeclaration.find(lsp, name, selection.file());
   }
@@ -121,12 +124,14 @@ final class ElementRenameWorkflow {
   private TargetStatus targetStatus(RetainedDeclaration target) {
     if (lsp.checkingDesign()) return TargetStatus.CHECKING;
     var current = currentDeclaration(target);
-    return target.sameDeclarationSpan(current) && target.key().equals(current.key())
+    return current != null
+            && target.sameDeclarationSpan(current)
+            && target.key().equals(current.key())
         ? TargetStatus.CURRENT
         : TargetStatus.CHANGED;
   }
 
-  private RetainedDeclaration currentDeclaration(RetainedDeclaration target) {
+  private @Nullable RetainedDeclaration currentDeclaration(RetainedDeclaration target) {
     return site.designFiles().contains(target.file())
         ? RetainedDeclaration.find(lsp, target.element().name(), target.file())
         : null;
@@ -154,8 +159,8 @@ final class ElementRenameWorkflow {
     private final JButton go = Buttons.secondary("Go to element…");
     private Runnable unsubscribe = () -> {};
     private Phase phase = Phase.DRAFT;
-    private Confirmation confirmed;
-    private String refusal;
+    private @Nullable Confirmation confirmed;
+    private @Nullable String refusal;
 
     RenameDialog(RetainedDeclaration target, BooleanSupplier canNavigate, Runnable navigate) {
       super(Width.COMPACT, Risk.ORDINARY);
@@ -166,7 +171,8 @@ final class ElementRenameWorkflow {
       field.setName("messageInput");
       field.selectAll();
       var form = FormLayout.form().field("New name", field, " ");
-      hint = form.hintAt(0, 0);
+      // The one field is laid out with a hint.
+      hint = requireNonNull(form.hintAt(0, 0));
       diagnostics.setOpaque(false);
       diagnostics.setVisible(false);
       form.full(diagnostics);
@@ -250,7 +256,7 @@ final class ElementRenameWorkflow {
       else openDeclaration(confirmation);
     }
 
-    private Confirmation captureConfirmation() {
+    private @Nullable Confirmation captureConfirmation() {
       try {
         return new Confirmation(
             target,
@@ -294,7 +300,8 @@ final class ElementRenameWorkflow {
     }
 
     private void writeWhenChecked() {
-      var confirmation = confirmed;
+      // The file is checked only while a confirmation is held: retiring the dialog ends the check.
+      var confirmation = requireNonNull(confirmed);
       var declaration = confirmation.target();
       var name = declaration.element().name();
       if (!declarationOpen(declaration)) {
@@ -312,6 +319,7 @@ final class ElementRenameWorkflow {
       // source. Require the same source revision and declaration before using the new binding.
       var current = currentDeclaration(declaration);
       if (!confirmation.source().current(lsp)
+          || current == null
           || !declaration.sameDeclarationSpan(current)
           || !sameSavedSource(confirmation)) {
         finished(confirmation, new Refused(name + " changed or was removed."));
@@ -348,7 +356,7 @@ final class ElementRenameWorkflow {
           result -> finished(confirmation, result));
     }
 
-    private void finished(Confirmation confirmation, Refused result) {
+    private void finished(Confirmation confirmation, @Nullable Refused result) {
       if (!owns(confirmation)) return;
       confirmed = null;
       phase = Phase.DRAFT;

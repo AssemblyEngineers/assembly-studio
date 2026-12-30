@@ -5,6 +5,7 @@ import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.jspecify.annotations.Nullable;
 
 /// "Use this server" for one open site: the servers file and server its command forms start with.
 ///
@@ -31,7 +32,7 @@ public final class SiteServerChoice {
     REPLACED
   }
 
-  private final SiteMemory memory;
+  private final @Nullable SiteMemory memory;
   private final Path site;
   private final Executor diskReads;
   private final Executor eventThread;
@@ -40,14 +41,15 @@ public final class SiteServerChoice {
   /// @param memory what Studio keeps for the site, or null when it keeps nothing
   /// @param diskReads runs the check of where the file is, which must not be the event thread
   /// @param eventThread runs what follows the check, on the thread the choices are made on
-  public SiteServerChoice(SiteMemory memory, Path site, Executor diskReads, Executor eventThread) {
+  public SiteServerChoice(
+      @Nullable SiteMemory memory, Path site, Executor diskReads, Executor eventThread) {
     this(memory, site, diskReads, eventThread, ServerFileLocation::inSite);
   }
 
   /// @param inSite whether a file is in a site's folder, given the site and then the file, which a
   ///   test replaces with one that fails
   SiteServerChoice(
-      SiteMemory memory,
+      @Nullable SiteMemory memory,
       Path site,
       Executor diskReads,
       Executor eventThread,

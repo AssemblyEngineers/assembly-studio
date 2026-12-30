@@ -4,6 +4,7 @@ import java.util.function.BooleanSupplier;
 import org.assemblyengine.studio.workspace.dock.WorkspaceLayout;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.jspecify.annotations.Nullable;
 
 /// Whether the Inspector keeps its element or follows the selection.
 ///
@@ -46,7 +47,7 @@ final class InspectorPin {
     return Boolean.TRUE.equals(layout.pinChoice());
   }
 
-  private String followUnavailable() {
+  private @Nullable String followUnavailable() {
     if (closed.getAsBoolean()) return "This site is closed.";
     return pinChosen() ? null : "Pin the Inspector first.";
   }

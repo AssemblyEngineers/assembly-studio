@@ -22,6 +22,7 @@ import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.jspecify.annotations.Nullable;
 
 /// File decisions are modal. Callers must recheck the active document after the answer.
 final class DocumentDialogs {
@@ -65,8 +66,8 @@ final class DocumentDialogs {
 
   private final Component parent;
   private final BiConsumer<String, DialogScaffold> fileDialogDisplay;
-  private final Function<String, VerificationClose> verificationClose;
-  private final IntSupplier closeSite;
+  private final @Nullable Function<String, VerificationClose> verificationClose;
+  private final @Nullable IntSupplier closeSite;
   private final LoadPrompt loadModule;
   private final Consumer<DialogScaffold> moduleQuestion;
 
@@ -122,7 +123,8 @@ final class DocumentDialogs {
     return askUnsaved(title, message, saveLabel, null);
   }
 
-  private int askUnsaved(String title, String message, String saveLabel, JComponent details) {
+  private int askUnsaved(
+      String title, String message, String saveLabel, @Nullable JComponent details) {
     var answer = new int[] {-1};
     var dialog = unsavedChoice(message, saveLabel, choice -> answer[0] = choice);
     if (details != null) dialog.body(details);

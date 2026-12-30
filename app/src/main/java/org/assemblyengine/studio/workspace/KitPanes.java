@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
@@ -54,6 +56,7 @@ import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
 import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.jspecify.annotations.Nullable;
 
 /// Opens the site's `.aekit` files in Studio's grid editor, through the Engine. Each open kit is a
 /// bottom pane. Saving writes the kit file as a local document; no world or server is involved.
@@ -78,7 +81,8 @@ final class KitPanes implements AutoCloseable {
   /// @param editor the grid, or null while there is none
   /// @param view what the pane shows
   /// @param target what the section and role commands act on
-  private record OpenKit(String paneId, Path file, KitEditor editor, KitView view, Target target) {}
+  private record OpenKit(
+      String paneId, Path file, @Nullable KitEditor editor, KitView view, Target target) {}
 
   /// A kit with a pane, as the commands that change it need it.
   ///
@@ -90,7 +94,7 @@ final class KitPanes implements AutoCloseable {
       Path document,
       Path file,
       String shownPath,
-      String readOnly,
+      @Nullable String readOnly,
       KitDocument text,
       KitView view) {}
 
@@ -100,10 +104,10 @@ final class KitPanes implements AutoCloseable {
   private final Path root;
   // StudioDocument resolves the path inside the site before we compare editable targets.
   private final SequencedMap<Path, OpenKit> open = new LinkedHashMap<>();
-  private KitEditor last;
-  private JDialog kitPicker;
+  private @Nullable KitEditor last;
+  private @Nullable JDialog kitPicker;
   private boolean closed;
-  private AwaitedFocus awaited;
+  private @Nullable AwaitedFocus awaited;
   // The kits whose tab is on its way, by canonical path.
   private final Map<Path, Opening> opening = new HashMap<>();
   private final KitUseTitles uses;
@@ -171,7 +175,7 @@ final class KitPanes implements AutoCloseable {
     }
   }
 
-  private CompletableFuture<Void> listed(List<KitFiles.Entry> kits, Throwable failure) {
+  private CompletableFuture<Void> listed(List<KitFiles.Entry> kits, @Nullable Throwable failure) {
     if (!closed) {
       if (failure != null) places.commands().status("Studio couldn’t list this site’s kit files.");
       else if (kits.isEmpty()) places.commands().status("This site has no .aekit kit files.");
@@ -378,7 +382,7 @@ final class KitPanes implements AutoCloseable {
     var tabbed = host(key, relative, null);
     return new KitView.Host() {
       @Override
-      public String unavailableReason(String actionId) {
+      public @Nullable String unavailableReason(String actionId) {
         return tabbed.unavailableReason(actionId);
       }
 
@@ -439,8 +443,9 @@ final class KitPanes implements AutoCloseable {
     boolean owed = false;
     if (focus) {
       if (awaited == null) expectFocus();
-      awaited.awaitIn(view);
-      owed = awaited.owed();
+      var wait = requireNonNull(awaited); // expectFocus has made one if none was kept.
+      wait.awaitIn(view);
+      owed = wait.owed();
     }
     try {
       register(kit, relative, view);
@@ -460,10 +465,10 @@ final class KitPanes implements AutoCloseable {
     places.refreshAvailability().run();
   }
 
-  private KitView.Host host(Path document, Path relative, KitDocument text) {
+  private KitView.Host host(Path document, Path relative, @Nullable KitDocument text) {
     return new KitView.Host() {
       @Override
-      public String unavailableReason(String actionId) {
+      public @Nullable String unavailableReason(String actionId) {
         return KitCommands.changesAKit(actionId)
             ? places.kits().reason(actionId, own(document))
             : places.commands().unavailableReason(actionId);
@@ -569,7 +574,7 @@ final class KitPanes implements AutoCloseable {
 
   /// The kit with no section whose pane holds the keys, which has no grid for Save to find, or
   /// null.
-  Target keysOnEmptyKit() {
+  @Nullable Target keysOnEmptyKit() {
     var kit = gridSideOf(keys());
     return kit != null && kit.view().showsNoSections() ? kit.target() : null;
   }
@@ -666,7 +671,7 @@ final class KitPanes implements AutoCloseable {
   /// Opens the text where the cursor of `view` is.
   ///
   /// @return false when there is no view
-  boolean showText(KitView view) {
+  boolean showText(@Nullable KitView view) {
     if (view == null) return false;
     view.showText();
     return true;
@@ -692,7 +697,7 @@ final class KitPanes implements AutoCloseable {
 
   /// The view of a kit on screen, that of the grid last used first, or null. A pane that shows
   /// findings in place of a grid counts.
-  KitView shownView() {
+  @Nullable KitView shownView() {
     KitView shown = null;
     for (var kit : open.values()) {
       if (!kit.view().hasText() || !onScreen(kit.view())) continue;
@@ -703,14 +708,14 @@ final class KitPanes implements AutoCloseable {
   }
 
   /// The canonical path of the kit whose pane holds `component`, or null.
-  Path documentAt(Component component) {
+  @Nullable Path documentAt(@Nullable Component component) {
     var kit = gridSideOf(component);
     return kit == null ? null : kit.file();
   }
 
   /// The kit whose pane holds `component`. The pane itself counts, which is where the dock leaves
   /// the keys when it maximizes or restores it.
-  private OpenKit gridSideOf(Component component) {
+  private @Nullable OpenKit gridSideOf(@Nullable Component component) {
     var pane = component == null ? null : places.dock().paneContaining(component);
     if (pane == null) return null;
     for (var kit : open.values()) if (kit.paneId().equals(pane)) return kit;
@@ -828,7 +833,7 @@ final class KitPanes implements AutoCloseable {
     return open.values().stream().map(OpenKit::editor).filter(Objects::nonNull).toList();
   }
 
-  private String saveUnavailable() {
+  private @Nullable String saveUnavailable() {
     if (last == null) return "Open a kit first.";
     if (last.readOnlyReason() != null) return last.readOnlyReason();
     if (last.saving()) return "Wait for the kit to finish saving.";
@@ -856,15 +861,15 @@ final class KitPanes implements AutoCloseable {
   }
 
   /// Where the keys are, or were before the command palette took them to run a command.
-  private Component keys() {
+  private @Nullable Component keys() {
     return CommandPalette.focusBeforePalette(focusOwner.get());
   }
 
-  private Supplier<Component> focusOwner =
+  private Supplier<@Nullable Component> focusOwner =
       () -> KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
 
   /// The kit whose pane holds the keyboard focus, which Save then saves, or null.
-  KitEditor focused() {
+  @Nullable KitEditor focused() {
     var owner = keys();
     if (owner == null) return null;
     for (var editor : editors())
@@ -872,7 +877,7 @@ final class KitPanes implements AutoCloseable {
     return null;
   }
 
-  void focusOwnerForTest(Supplier<Component> owner) {
+  void focusOwnerForTest(Supplier<@Nullable Component> owner) {
     focusOwner = owner;
   }
 
@@ -892,7 +897,7 @@ final class KitPanes implements AutoCloseable {
 
   /// The kit whose preview the orbit actions turn: the one last used while it is on screen, or else
   /// one that is, and null while none is.
-  private KitEditor orbited() {
+  private @Nullable KitEditor orbited() {
     if (last != null && onScreen(last.preview())) return last;
     return editors().stream().filter(kit -> onScreen(kit.preview())).findFirst().orElse(null);
   }
@@ -908,7 +913,7 @@ final class KitPanes implements AutoCloseable {
   }
 
   /// Why no preview on screen can orbit, or null when one can.
-  String orbitUnavailable() {
+  @Nullable String orbitUnavailable() {
     if (last == null) return NO_PREVIEW;
     var editor = orbited();
     if (editor == null) return HIDDEN_PREVIEW;
@@ -931,7 +936,7 @@ final class KitPanes implements AutoCloseable {
     if (!open.containsKey(kit.file())) places.panes().remove(kit.paneId());
   }
 
-  private OpenKit opened(KitEditor editor) {
+  private @Nullable OpenKit opened(KitEditor editor) {
     var kit = open.get(editor.file());
     return kit != null && kit.editor() == editor ? kit : null;
   }

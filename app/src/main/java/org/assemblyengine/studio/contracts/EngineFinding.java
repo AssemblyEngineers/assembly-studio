@@ -37,7 +37,13 @@ public record EngineFinding(
 
   /** A finding with no world cells. */
   public EngineFinding(
-      String code, String cause, String message, String path, Long line, Long column, String name) {
+      String code,
+      String cause,
+      String message,
+      @Nullable String path,
+      @Nullable Long line,
+      @Nullable Long column,
+      @Nullable String name) {
     this(code, cause, message, path, line, column, name, FindingCells.none());
   }
 

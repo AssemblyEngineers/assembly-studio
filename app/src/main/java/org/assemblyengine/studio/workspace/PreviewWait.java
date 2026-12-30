@@ -7,6 +7,7 @@ import java.util.Deque;
 import java.util.List;
 import javax.swing.Timer;
 import org.assemblyengine.studio.ui.Splitter;
+import org.jspecify.annotations.Nullable;
 
 /// Changes held for a preview that has come on screen without ever having had a size. Framing does
 /// nothing at size zero, and a fit made while a divider glides is made for a size the pane does not
@@ -21,7 +22,7 @@ final class PreviewWait {
   private final Component pane;
   private final Deque<Held> held = new ArrayDeque<>();
   private final Timer looks = new Timer(LOOK_MILLIS, event -> look());
-  private Dimension seen;
+  private @Nullable Dimension seen;
   private boolean running;
 
   private record Held(Runnable change, Runnable dropped) {}

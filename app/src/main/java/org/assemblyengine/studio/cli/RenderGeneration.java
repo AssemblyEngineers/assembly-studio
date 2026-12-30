@@ -41,16 +41,26 @@ public final class RenderGeneration {
   public static Invocation invocation(
       Path executable,
       Path site,
-      String plan,
+      @Nullable String plan,
       String assets,
       String view,
       String image,
       @Nullable Camera camera) {
     validateRequest(plan, assets, view, image);
+    // validateRequest refuses a missing plan.
+    var requested = Objects.requireNonNull(plan);
     var args =
         new ArrayList<>(
             List.of(
-                "--json", "render", plan, "--assets", assets, "--view", view, "--image", image));
+                "--json",
+                "render",
+                requested,
+                "--assets",
+                assets,
+                "--view",
+                view,
+                "--image",
+                image));
     if (camera != null && !camera.isDefault()) {
       args.addAll(
           List.of(
@@ -228,7 +238,7 @@ public final class RenderGeneration {
     return new CommandReport("Invalid: " + message, "", "");
   }
 
-  static void validateRequest(String plan, String assets, String view, String image) {
+  static void validateRequest(@Nullable String plan, String assets, String view, String image) {
     if (plan == null || !plan.matches("p-[0-9a-f]{16}"))
       throw new IllegalArgumentException("plan must be a full plan ID.");
     if (view == null || !view.matches("[a-z][a-z0-9_]*"))

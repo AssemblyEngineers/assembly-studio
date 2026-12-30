@@ -260,8 +260,9 @@ final class WorkspaceTextures {
       run = form.primary("Build textures");
       run.setName("texturesBuild");
       run.setEnabled(false);
-      archiveRoot =
-          owner.workspacePreferences().directory().resolve("asset-archives").toAbsolutePath();
+      // Build textures is unavailable in a workspace without settings.
+      var preferences = Objects.requireNonNull(owner.workspacePreferences());
+      archiveRoot = preferences.directory().resolve("asset-archives").toAbsolutePath();
       output = archiveRoot.resolve("textures-" + UUID.randomUUID()).resolve("assets.zip");
       watchInputs();
       form.onDismiss(() -> {

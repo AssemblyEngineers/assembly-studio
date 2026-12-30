@@ -77,7 +77,7 @@ final class NoteHandoff extends StudioPanel {
     setVisible(false);
   }
 
-  private String unavailable() {
+  private @Nullable String unavailable() {
     if (staged == null) return "Choose a note to discuss first.";
     if (!staged.equals(notes.selectedNote()))
       return "The note or selection changed. Choose the note again.";

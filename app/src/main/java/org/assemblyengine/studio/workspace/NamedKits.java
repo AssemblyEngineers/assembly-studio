@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.kits.EngineKits;
+import org.jspecify.annotations.Nullable;
 
 /// The two commands an extension runs on a kit it names as a design does: open it, and add a
 /// section to it. Studio's chooser and these list the same files, so an extension opens no file the
@@ -25,7 +26,7 @@ final class NamedKits {
 
   /// Why `command` can't run on `kit`, or null when nothing known without searching the site stops
   /// it. An extension asks on the event thread, where the site's files are not listed.
-  String reason(String command, String kit) {
+  @Nullable String reason(String command, String kit) {
     var stopped = commands.openReason();
     if (stopped != null) return stopped;
     if (!kit.endsWith(".aekit")) return kit + " isn’t a kit. Kits are .aekit files.";
@@ -48,7 +49,7 @@ final class NamedKits {
   }
 
   /// The kit that the chooser lists under the name `kit`, or why there is none.
-  private record Found(Path file, boolean unlisted) {}
+  private record Found(@Nullable Path file, boolean unlisted) {}
 
   private static Found find(Path root, String kit) {
     try {
@@ -80,7 +81,7 @@ final class NamedKits {
   }
 
   /// Why the kit at `file` can't be given a section, from what is known before it opens.
-  private String sectionReason(Path file) {
+  private @Nullable String sectionReason(Path file) {
     var kits = window.kits();
     var open = kits == null ? Optional.<KitPanes.Target>empty() : kits.at(file);
     // An open kit says what New section of its own pane says.

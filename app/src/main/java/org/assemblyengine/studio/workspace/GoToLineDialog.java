@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import java.awt.Component;
 import java.nio.file.Path;
 import java.util.function.Function;
@@ -9,6 +11,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.jspecify.annotations.Nullable;
 
 /// Asks for a line, or line:column, in the open file and moves the caret there.
 ///
@@ -17,7 +20,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 /// not moved in.
 final class GoToLineDialog {
   private final Supplier<Path> currentFile;
-  private final Function<String, String> goToLine;
+  private final Function<String, @Nullable String> goToLine;
   private final Runnable focusText;
   private final Component parent;
   private String last = "";
@@ -28,7 +31,7 @@ final class GoToLineDialog {
   /// @param parent the component whose window the dialog sits over
   GoToLineDialog(
       Supplier<Path> currentFile,
-      Function<String, String> goToLine,
+      Function<String, @Nullable String> goToLine,
       Runnable focusText,
       Component parent) {
     this.currentFile = currentFile;
@@ -61,7 +64,8 @@ final class GoToLineDialog {
         dialog.dismiss();
         SwingUtilities.invokeLater(focusText);
       } else {
-        var hint = form.hintAt(0, 0);
+        // The one field is laid out with a hint.
+        var hint = requireNonNull(form.hintAt(0, 0));
         hint.setText(problem);
         StudioTheme.fg(hint, "danger-text");
         field.getAccessibleContext().setAccessibleDescription(problem);

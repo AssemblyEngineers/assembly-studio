@@ -15,6 +15,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.inspector.ElementKits;
+import org.jspecify.annotations.Nullable;
 
 /// Says once in the status bar that a kit save left more elements to solve, and names the kit.
 ///
@@ -33,7 +34,7 @@ final class KitSaveNotice {
   private final KitSaveComparison saves = new KitSaveComparison();
 
   // The message shown, the count in it and the connection that counted it.
-  private String shown;
+  private @Nullable String shown;
   private int shownCount;
   private long shownOn;
 

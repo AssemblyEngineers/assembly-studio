@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.util.Objects.requireNonNull;
+
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.ui.FlatUIUtils;
 import com.formdev.flatlaf.util.UIScale;
@@ -80,6 +82,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.SiteStatus;
+import org.jspecify.annotations.Nullable;
 
 /// The Site tool window: site files, elements and components.
 final class SiteTree extends ToolWindow {
@@ -114,9 +117,10 @@ final class SiteTree extends ToolWindow {
       Consumer<LanguageServer.Element> reveal,
       Consumer<Declaration> revealDeclaration,
       Consumer<Runnable> keepingFocus,
-      Consumer<Path> create) {}
+      @Nullable Consumer<@Nullable Path> create) {}
 
-  record Declaration(Path file, String name, int first, int last, LanguageServer.Element bound) {}
+  record Declaration(
+      Path file, String name, int first, int last, LanguageServer.@Nullable Element bound) {}
 
   private record SymbolQuery(long connection, long revision, List<Path> files) {}
 
@@ -155,16 +159,16 @@ final class SiteTree extends ToolWindow {
   private final Map<Path, TreePath> fileRows = new HashMap<>();
   private Listing listing;
   private DesignRows designRows;
-  private Path selectedElementFile;
-  private String selectedElementName;
-  private JPopupMenu rowMenu;
-  private ActionContext window;
+  private @Nullable Path selectedElementFile;
+  private @Nullable String selectedElementName;
+  private @Nullable JPopupMenu rowMenu;
+  private @Nullable ActionContext window;
   private List<String> declaredComponents = List.of();
-  private SymbolQuery symbolQuery;
-  private SymbolQuery symbolResults;
+  private @Nullable SymbolQuery symbolQuery;
+  private @Nullable SymbolQuery symbolResults;
   private final Map<Path, List<Declaration>> symbols = new HashMap<>();
   private boolean disposed;
-  private TreePath hovered;
+  private @Nullable TreePath hovered;
   private SiteStatus status;
   private final Prose statusText = Prose.small("", "text-secondary");
   private final JButton newFile = Buttons.secondary("New design file…", Buttons.Height.COMPACT);
@@ -200,7 +204,8 @@ final class SiteTree extends ToolWindow {
     statusText.setName("siteStatus");
     newFile.setName("siteNewDesignFile");
     newFile.putClientProperty("studio.actionId", NEW_FILE);
-    newFile.addActionListener(event -> files.create().accept(null));
+    // The button shows only where a file can be created.
+    newFile.addActionListener(event -> requireNonNull(files.create()).accept(null));
     int inset = PaneContent.inset();
     // A border layout asks for the sentence's height at each layout, so a narrow dock grows the
     // row instead of clipping the words. A box layout would reuse a height cached at zero width.
@@ -417,7 +422,7 @@ final class SiteTree extends ToolWindow {
     files.keepingFocus().accept(() -> activate(path));
   }
 
-  private TreePath rowAt(Point point) {
+  private @Nullable TreePath rowAt(Point point) {
     var path = tree.getClosestPathForLocation(point.x, point.y);
     var bounds = tree.getPathBounds(path);
     return bounds != null && bounds.y <= point.y && point.y < bounds.y + bounds.height
@@ -425,14 +430,14 @@ final class SiteTree extends ToolWindow {
         : null;
   }
 
-  private void setHovered(TreePath path) {
+  private void setHovered(@Nullable TreePath path) {
     if (Objects.equals(hovered, path)) return;
     repaintRow(hovered);
     hovered = path;
     repaintRow(hovered);
   }
 
-  private void repaintRow(TreePath path) {
+  private void repaintRow(@Nullable TreePath path) {
     var bounds = tree.getPathBounds(path);
     if (bounds != null) tree.repaint(0, bounds.y, tree.getWidth(), bounds.height);
   }
@@ -489,8 +494,9 @@ final class SiteTree extends ToolWindow {
   }
 
   /// The row's menu, or null when nothing applies to the row.
-  JPopupMenu menuFor(TreePath path) {
-    var item = itemOf(path);
+  @Nullable JPopupMenu menuFor(TreePath path) {
+    // Every row of the tree holds an Item.
+    var item = Objects.requireNonNull(itemOf(path));
     var menu =
         ContextMenus.build(
             "Actions for " + item.text(), new RowCommands(path), tree, menuGroups(path, item));
@@ -538,9 +544,9 @@ final class SiteTree extends ToolWindow {
 
   /// The folder a new design file made from this row goes in, relative to the site: the row's own
   /// folder, or that of its file. Null for the site folder.
-  private static Path folderOf(TreePath path) {
+  private static @Nullable Path folderOf(TreePath path) {
     for (var row = path; row != null; row = row.getParentPath()) {
-      var item = itemOf(row);
+      var item = Objects.requireNonNull(itemOf(row));
       if (item.file() != null) return item.file().getParent();
       if (item.key().startsWith(DIRECTORY))
         return Path.of(item.key().substring(DIRECTORY.length()));
@@ -549,7 +555,7 @@ final class SiteTree extends ToolWindow {
   }
 
   /// The path a Copy relative path of the row copies: its file, or its folder.
-  private static Path pathOf(Item item) {
+  private static @Nullable Path pathOf(@Nullable Item item) {
     if (item == null) return null;
     if (item.file() != null) return item.file();
     return item.key().startsWith(DIRECTORY)
@@ -562,15 +568,15 @@ final class SiteTree extends ToolWindow {
     commands.delegate(this::run, this::unavailableReason, ROW_COMMANDS.toArray(String[]::new));
   }
 
-  String unavailableReason() {
+  @Nullable String unavailableReason() {
     return unavailableReason(OPEN_FILE);
   }
 
-  String unavailableReason(String id) {
+  @Nullable String unavailableReason(String id) {
     return rowReason(id, itemOf(tree.getSelectionPath()));
   }
 
-  private static String rowReason(String id, Item item) {
+  private static @Nullable String rowReason(String id, @Nullable Item item) {
     return switch (id) {
       case OPEN_ELEMENT, COPY_NAME ->
           item != null && item.declaration() != null ? null : "Select an element in the Site tree.";
@@ -587,12 +593,13 @@ final class SiteTree extends ToolWindow {
   }
 
   private void runOn(String id, TreePath path) {
-    var item = itemOf(path);
+    // A row command is available only with a row of its kind under it.
+    var item = Objects.requireNonNull(itemOf(path));
     switch (id) {
       case OPEN_FILE -> files.open().accept(item.file());
       case COPY_PATH -> files.copy().accept(pathOf(item));
       case OPEN_ELEMENT -> activate(path);
-      case COPY_NAME -> copyName(item.declaration().name());
+      case COPY_NAME -> copyName(Objects.requireNonNull(item.declaration()).name());
       default -> throw new IllegalArgumentException("Unknown Site tree action: " + id);
     }
   }
@@ -624,14 +631,14 @@ final class SiteTree extends ToolWindow {
     }
 
     @Override
-    public String unavailableReason(String id) {
+    public @Nullable String unavailableReason(String id) {
       if (ROW_COMMANDS.contains(id)) return rowReason(id, itemOf(path));
       if (id.equals(NEW_FILE) && files.create() != null) return null;
       return window == null ? null : window.unavailableReason(id);
     }
 
     @Override
-    public String commandLine(String id) {
+    public @Nullable String commandLine(String id) {
       return window == null ? null : window.commandLine(id);
     }
 
@@ -651,7 +658,7 @@ final class SiteTree extends ToolWindow {
     }
   }
 
-  private void selectSilently(TreePath path) {
+  private void selectSilently(@Nullable TreePath path) {
     boolean wasSynchronizing = synchronizing;
     synchronizing = true;
     try {
@@ -662,7 +669,7 @@ final class SiteTree extends ToolWindow {
   }
 
   /// Follows the shared selection without reopening the source or moving the editor caret.
-  void selectElement(String name, Path file) {
+  void selectElement(@Nullable String name, @Nullable Path file) {
     selectedElementName = name;
     selectedElementFile = name == null ? null : file;
     if (name == null) {
@@ -702,7 +709,7 @@ final class SiteTree extends ToolWindow {
 
   private boolean isSelectedElement(DefaultMutableTreeNode node) {
     var declaration = ((Item) node.getUserObject()).declaration();
-    return declaration != null && selectedElementName.equals(declaration.name());
+    return declaration != null && declaration.name().equals(selectedElementName);
   }
 
   private void revealElementRow(TreePath path) {
@@ -728,7 +735,8 @@ final class SiteTree extends ToolWindow {
     var path = fileRows.get(file);
     if (path != null)
       updateItem(
-          (DefaultMutableTreeNode) path.getLastPathComponent(), itemOf(path).withUnsaved(unsaved));
+          (DefaultMutableTreeNode) path.getLastPathComponent(),
+          Objects.requireNonNull(itemOf(path)).withUnsaved(unsaved));
   }
 
   private void updateItem(DefaultMutableTreeNode row, Item item) {
@@ -810,7 +818,9 @@ final class SiteTree extends ToolWindow {
     boolean open =
         tree.isExpanded(path) || (row.isLeaf() && path.equals(selected) && tree.isVisible(path));
     String childKey =
-        selected != null && path.equals(selected.getParentPath()) ? itemOf(selected).key() : null;
+        selected != null && path.equals(selected.getParentPath())
+            ? Objects.requireNonNull(itemOf(selected)).key()
+            : null;
     var replacement = transferChildren(row, next, childKey);
     if (hovered != null && path.isDescendant(hovered)) hovered = null;
     ((DefaultTreeModel) tree.getModel()).nodeStructureChanged(row);
@@ -823,8 +833,8 @@ final class SiteTree extends ToolWindow {
     }
   }
 
-  private static DefaultMutableTreeNode transferChildren(
-      DefaultMutableTreeNode row, DefaultMutableTreeNode next, String selectedKey) {
+  private static @Nullable DefaultMutableTreeNode transferChildren(
+      DefaultMutableTreeNode row, DefaultMutableTreeNode next, @Nullable String selectedKey) {
     row.removeAllChildren();
     DefaultMutableTreeNode selected = null;
     while (!next.isLeaf()) {
@@ -915,7 +925,7 @@ final class SiteTree extends ToolWindow {
     statusBar.setVisible(status != null);
   }
 
-  String statusTextForTest() {
+  @Nullable String statusTextForTest() {
     return status == null ? null : status.text();
   }
 
@@ -976,13 +986,14 @@ final class SiteTree extends ToolWindow {
   private static List<Declaration> declarations(Path file, Path absolute, Object reply) {
     var rows = new ArrayList<Declaration>();
     for (var raw : Json.array(reply)) {
-      var symbol = Json.object(raw);
-      var location = Json.object(symbol.get("location"));
+      // A reply that leaves a member out fails here, as at its first read before.
+      var symbol = Json.object(Objects.requireNonNull(raw));
+      var location = Json.object(Objects.requireNonNull(symbol.get("location")));
       if (!(symbol.get("name") instanceof String name)
           || name.isBlank()
           || !Path.of(URI.create((String) location.get("uri"))).equals(absolute))
         throw new IllegalArgumentException("Invalid document symbol");
-      var range = Json.object(location.get("range"));
+      var range = Json.object(Objects.requireNonNull(location.get("range")));
       int first = symbolLine(range.get("start"));
       int last = symbolLine(range.get("end"));
       if (last < first) throw new IllegalArgumentException("Invalid document symbol range");
@@ -991,14 +1002,14 @@ final class SiteTree extends ToolWindow {
     return List.copyOf(rows);
   }
 
-  private static int symbolLine(Object value) {
-    if (!(Json.object(value).get("line") instanceof Long line)
+  private static int symbolLine(@Nullable Object value) {
+    if (!(Json.object(Objects.requireNonNull(value)).get("line") instanceof Long line)
         || line < 0
         || line >= Integer.MAX_VALUE) throw new IllegalArgumentException("Invalid symbol line");
     return line.intValue();
   }
 
-  String declarationAt(Path file, int line) {
+  @Nullable String declarationAt(Path file, int line) {
     var lsp = site.lsp();
     if (symbolQuery == null
         || symbolResults != symbolQuery
@@ -1015,12 +1026,12 @@ final class SiteTree extends ToolWindow {
   }
 
   /// Reflects the active editor file without opening it again.
-  void selectFile(Path file) {
+  void selectFile(@Nullable Path file) {
     selectSilently(file == null ? null : fileRows.get(file));
   }
 
   /// Whether `file` has a row, which Show in site tree can go to.
-  boolean hasFileRow(Path file) {
+  boolean hasFileRow(@Nullable Path file) {
     return file != null && fileRows.containsKey(file);
   }
 
@@ -1036,7 +1047,7 @@ final class SiteTree extends ToolWindow {
   }
 
   /// Expands every row, then selects the row of `file` unless it is null or has no row.
-  private void expandAndSelect(Path file) {
+  private void expandAndSelect(@Nullable Path file) {
     for (int row = 0; row < tree.getRowCount(); row++) {
       tree.expandRow(row);
     }
@@ -1101,7 +1112,8 @@ final class SiteTree extends ToolWindow {
     return row;
   }
 
-  private DefaultMutableTreeNode file(Path file, String note, FindingMark mark, String details) {
+  private DefaultMutableTreeNode file(
+      Path file, @Nullable String note, @Nullable FindingMark mark, String details) {
     var relative = file.toString();
     return node(
         new Item(
@@ -1180,7 +1192,7 @@ final class SiteTree extends ToolWindow {
                 mark)));
   }
 
-  private static String extent(LanguageServer.Box box) {
+  private static @Nullable String extent(LanguageServer.@Nullable Box box) {
     if (box == null) return null;
     return ((long) box.maxX() - box.minX() + 1)
         + " × "
@@ -1205,7 +1217,8 @@ final class SiteTree extends ToolWindow {
       this.description = description;
     }
 
-    static FindingMark inRange(List<LanguageServer.Diagnostic> findings, int first, int last) {
+    static @Nullable FindingMark inRange(
+        List<LanguageServer.Diagnostic> findings, int first, int last) {
       FindingMark mark = null;
       for (var finding : findings) {
         if (finding.line() < first || finding.line() > last) continue;
@@ -1245,7 +1258,7 @@ final class SiteTree extends ToolWindow {
   }
 
   /// The row a tree path ends at, or null when there is no path or the row holds no [Item].
-  private static Item itemOf(TreePath path) {
+  private static @Nullable Item itemOf(@Nullable TreePath path) {
     if (path == null) {
       return null;
     }
@@ -1259,31 +1272,32 @@ final class SiteTree extends ToolWindow {
       String icon,
       String text,
       boolean mono,
-      String note,
-      String noteToken,
-      Path file,
+      @Nullable String note,
+      @Nullable String noteToken,
+      @Nullable Path file,
       String key,
-      String state,
+      @Nullable String state,
       String description,
-      Declaration declaration,
+      @Nullable Declaration declaration,
       boolean unsaved,
-      FindingMark finding) {
+      @Nullable FindingMark finding) {
     Item(
         String icon,
         String text,
         boolean mono,
-        String note,
-        String noteToken,
-        Path file,
+        @Nullable String note,
+        @Nullable String noteToken,
+        @Nullable Path file,
         String key,
-        String state,
+        @Nullable String state,
         String description) {
       this(icon, text, mono, note, noteToken, file, key, state, description, null, false, null);
     }
 
     Item withUnsaved(boolean dirty) {
       if (unsaved == dirty) return this;
-      int offset = file.toString().length();
+      // Only a file row is marked unsaved.
+      int offset = Objects.requireNonNull(file).toString().length();
       var detail =
           dirty
               ? description.substring(0, offset) + UNSAVED + description.substring(offset)
@@ -1367,6 +1381,8 @@ final class SiteTree extends ToolWindow {
     private final Map<FindingMark, Icon> findingIcons = new EnumMap<>(FindingMark.class);
 
     /// The row being painted, set by [#getTreeCellRendererComponent] before each paint.
+    // getTreeCellRendererComponent sets it before anything is painted from it.
+    @SuppressWarnings("NullAway.Init")
     private Item item;
 
     Renderer() {
@@ -1472,6 +1488,8 @@ final class SiteTree extends ToolWindow {
         graphics.fillOval(textEnd + NOTE_GAP, (lineHeight - DOT_SIZE) / 2, DOT_SIZE, DOT_SIZE);
       }
       if (item.state() != null) {
+        // A row with a badge or a note names the color of its note.
+        var noteColor = Objects.requireNonNull(item.noteToken());
         graphics.setFont(noteFont());
         var metrics = graphics.getFontMetrics();
         int badgeX = Math.max(x, right - stateWidth);
@@ -1479,12 +1497,12 @@ final class SiteTree extends ToolWindow {
         int badgeY = (lineHeight - badgeHeight) / 2;
         graphics.setColor(
             StudioTheme.color(
-                item.noteToken().equals("success-text")
+                noteColor.equals("success-text")
                     ? "success-bg"
-                    : item.noteToken().equals("danger-text") ? "danger-bg" : "surface-raised"));
+                    : noteColor.equals("danger-text") ? "danger-bg" : "surface-raised"));
         int radius = StudioTheme.px("radius-sm");
         graphics.fillRoundRect(badgeX, badgeY, stateWidth, badgeHeight, radius * 2, radius * 2);
-        graphics.setColor(StudioTheme.color(item.noteToken()));
+        graphics.setColor(StudioTheme.color(noteColor));
         drawText(
             graphics,
             item.state(),
@@ -1494,7 +1512,9 @@ final class SiteTree extends ToolWindow {
             lineHeight,
             false);
         graphics.setColor(StudioTheme.color("text-secondary"));
-        drawText(graphics, item.note(), dateStart, badgeX - NOTE_GAP, 0, lineHeight, false);
+        var note = item.note();
+        if (note != null)
+          drawText(graphics, note, dateStart, badgeX - NOTE_GAP, 0, lineHeight, false);
       } else {
         paintDetails(graphics, right, noteWidth, findingWidth, lineHeight);
       }
@@ -1531,7 +1551,7 @@ final class SiteTree extends ToolWindow {
       if (item.note() != null && noteWidth > 0) {
         int noteRight = item.declaration() == null ? right : right - findingWidth;
         graphics.setFont(noteFont());
-        graphics.setColor(StudioTheme.color(item.noteToken()));
+        graphics.setColor(StudioTheme.color(Objects.requireNonNull(item.noteToken())));
         drawText(
             graphics, item.note(), noteRight - noteWidth + NOTE_GAP, noteRight, 0, height, false);
       }

@@ -8,6 +8,7 @@ import org.assemblyengine.studio.workspace.plan.SavedPlanDisplay;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// Frame selection brings the selected element into the preview, and Show plan in preview brings
 /// the selected plan, each saying why it cannot.
@@ -81,7 +82,7 @@ final class PreviewSelection {
     else plans.open(plan, showPlan);
   }
 
-  private String planUnavailableReason() {
+  private @Nullable String planUnavailableReason() {
     var plan = plans.selectedPlanId();
     if (plan == null) return "Open a plan to show in the preview.";
     // Only the 3D view draws a plan this large, and the command goes there.
@@ -94,7 +95,7 @@ final class PreviewSelection {
         : null;
   }
 
-  private String unavailableReason() {
+  private @Nullable String unavailableReason() {
     if (selection.current() == null) return "Select an element to frame.";
     var blocked = view.selectionFramingUnavailable();
     if (blocked != null) return blocked;
