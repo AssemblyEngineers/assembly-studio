@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
@@ -583,6 +584,26 @@ class WorldOfferTest implements SolverAcceptance.Host {
     assertEquals(
         current, CheckpointStore.open(root, world, FileWrites.ATOMIC).current().orElseThrow());
     assertEquals("before", Files.readString(solution));
+  }
+
+  @Test
+  void aProposalReviewsPrivateStoreChangesAsDataWithTheWholeCheckpoint() throws IOException {
+    publisher(true);
+    var directory = ".ae-world/studio/bay/test.module";
+    var file = site.resolve(directory + "/state.ae");
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "before");
+    proposal.setCheckpointStores(List.of(directory, "bay/data/stores/test.module"));
+    var before =
+        proposal.startNamed(Optional.empty(), new Proposal.NamedSource("Update", "Example"));
+    proposal.publishDraft(before.id());
+    Files.writeString(file, "after");
+    var shown = proposal.review(Optional.empty(), "");
+    assertEquals(1, shown.files().size());
+    assertTrue(shown.files().getFirst().data());
+    var accepted = proposal.acceptForHistory(shown, Optional.empty());
+    assertTrue(accepted.files().changes().getFirst().data());
+    assertEquals("after", accepted.files().after().text(directory + "/state.ae"));
   }
 
   @Test

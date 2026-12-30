@@ -61,7 +61,7 @@ final class SiteSnapshot {
       List<String> replaced,
       Optional<Map<String, String>> reviewed)
       throws IOException {
-    if (world != null) return worldCopy(id, designCells, reviewed);
+    if (world != null) return worldCopy(id, designCells, storeDirectories, reviewed);
     var present = SiteFiles.data(site);
     var data = snapshotData(present, scopedPaths, replaced);
     SiteFiles.requireKitRoom(data.stream().filter(SiteFiles::kitPath).count());
@@ -81,7 +81,7 @@ final class SiteSnapshot {
   /// there are.
   Checkpoint takeBackup(long id, List<String> storeDirectories, List<String> scopedPaths)
       throws IOException {
-    if (world != null) return worldCopy(id, Optional.empty(), Optional.empty());
+    if (world != null) return worldCopy(id, Optional.empty(), storeDirectories, Optional.empty());
     var present = SiteFiles.data(site);
     return copy(
         id,
@@ -93,9 +93,12 @@ final class SiteSnapshot {
   }
 
   private Checkpoint worldCopy(
-      long id, Optional<String> cells, Optional<Map<String, String>> reviewed) throws IOException {
-    var files = Objects.requireNonNull(world).files();
-    return copy(id, cells, List.of(), new TreeSet<>(files), files, reviewed);
+      long id, Optional<String> cells, List<String> stores, Optional<Map<String, String>> reviewed)
+      throws IOException {
+    var scope = Objects.requireNonNull(world);
+    var files = scope.files();
+    for (var store : stores) scope.checkStore(store);
+    return copy(id, cells, stores, new TreeSet<>(files), files, reviewed);
   }
 
   private Checkpoint copy(

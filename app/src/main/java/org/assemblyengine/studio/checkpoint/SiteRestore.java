@@ -300,7 +300,8 @@ final class SiteRestore {
     var parent = Objects.requireNonNull(target.getParent());
     // World solve folders are explicitly accounted for by the restore plan. In particular
     // deleting a newly created table must never prune the world's metadata directory.
-    if (world == null && !SiteFiles.solveDirectory(SiteFiles.relative(site, parent)))
+    if (store != null
+        || world == null && !SiteFiles.solveDirectory(SiteFiles.relative(site, parent)))
       prune(parent, site.resolve(store == null ? "data" : store));
     return mutate;
   }

@@ -1201,7 +1201,7 @@ public final class Proposal {
 
   private List<FileChange> requireKeepVersion(FileDiff file) throws IOException {
     var live = store.changes();
-    if (live.stream().anyMatch(change -> change.path().startsWith(".ae/")))
+    if (live.stream().anyMatch(change -> SiteFiles.extensionStore(change.path())))
       throw new StaleReview("Review the extension store with the whole checkpoint.");
     if (live.stream()
             .noneMatch(change -> change.path().equals(file.path()) && change.kind() == file.kind())
@@ -1245,7 +1245,7 @@ public final class Proposal {
     if (!isTentativeAgentReview() || expected.isEmpty())
       throw new IllegalStateException("No agent file selected.");
     for (var file : expected)
-      if (file.path().startsWith(".ae/"))
+      if (SiteFiles.extensionStore(file.path()))
         throw new IOException("Review an extension store with the whole checkpoint.");
     var compared = compare(Optional.empty(), "");
     applyInvalidations(compared.invalidations());

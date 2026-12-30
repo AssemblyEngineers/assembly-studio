@@ -12,16 +12,41 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
-/// The world's root is the transaction root. Only the inspected assembly's designs, data and one
-/// binding table are in this checkpoint. An absent table is a version too.
+/// The world's root is the transaction root. Only the inspected assembly's designs, data, declared
+/// private stores and one binding table are in this checkpoint. An absent table is a version too.
 record WorldCheckpoint(WorldFormat world) {
   void checkManifest(Map<String, @Nullable Object> json) throws IOException {
     if (!Long.valueOf(Checkpoint.WORLD_FORMAT).equals(json.get("format"))
         || !table().equals(json.get("bindings"))
-        || !world.world().equals(json.get("world"))
-        || !List.of().equals(json.get("store_paths"))
-        || !List.of().equals(json.get("store")))
+        || !world.world().equals(json.get("world")))
       throw new IOException("Checkpoint belongs to a different assembly.");
+  }
+
+  /// Module registrations also name solver stores, already covered by assembly data. Only private
+  /// stores go in the manifest's store section, which must stand on its own during recovery.
+  List<String> registrations(List<String> directories) {
+    var privateStores = new TreeSet<String>();
+    for (var directory : directories) {
+      if (directory.startsWith(prefix("data/stores/"))) {
+        SiteFiles.checkpointStorePath(directory.substring(prefix("").length()));
+      } else {
+        privateStores.add(privateDirectory(directory));
+      }
+    }
+    return List.copyOf(privateStores);
+  }
+
+  String privateDirectory(String directory) {
+    var base = ".ae-world/studio/" + prefix("");
+    if (!directory.startsWith(base))
+      throw new IllegalArgumentException("Outside the open assembly's stores: " + directory);
+    var local = directory.substring(base.length());
+    var component = local.split("/", 2)[0];
+    if (List.of("jobs", "stores", "scene", "studio").contains(component))
+      throw new IllegalArgumentException("Reserved module store: " + directory);
+    SiteFiles.checkpointStorePath("data/stores/" + component);
+    SiteFiles.checkpointStorePath(".ae/" + local);
+    return directory;
   }
 
   String table() {
@@ -99,11 +124,21 @@ record WorldCheckpoint(WorldFormat world) {
     return List.copyOf(files);
   }
 
-  void checkPlan(Restoration plan) throws IOException {
+  boolean covers(Checkpoint from, String path, @Nullable Checkpoint leaving) {
+    return data(path)
+        || design(path)
+        || SiteFiles.coveringStore(from.storePaths(), path) != null
+        || leaving != null && leaving.storeFiles().contains(path);
+  }
+
+  void checkPlan(Checkpoint from, Restoration plan, @Nullable Checkpoint leaving)
+      throws IOException {
     assembly();
+    for (var store : from.storePaths()) checkStore(store);
+    if (leaving != null) for (var store : leaving.storePaths()) checkStore(store);
     for (var path : plan.filePaths()) {
       SiteFiles.inside(world.root(), path);
-      if (!data(path) && !design(path)) throw new IOException("Outside the open assembly: " + path);
+      if (!covers(from, path, leaving)) throw new IOException("Outside the open assembly: " + path);
       if (path.startsWith(prefix("data/")))
         SitePath.requireWritable(assembly(), Path.of(path.substring(prefix("").length())));
     }
@@ -111,5 +146,17 @@ record WorldCheckpoint(WorldFormat world) {
       if (!directory(path)) throw new IOException("Outside the open assembly: " + path);
     for (var path : plan.removeFolders())
       if (!directory(path)) throw new IOException("Outside the open assembly: " + path);
+  }
+
+  // A case-insensitive lookup must never let a restore rename an ancestor of the declared store.
+  void checkStore(String directory) throws IOException {
+    var root = world.root();
+    var path = Path.of(directory);
+    for (int count = 1; count <= path.getNameCount(); count++) {
+      var part = path.subpath(0, count);
+      if (SitePath.observe(root, part) == null) return;
+      if (!SiteFiles.spelled(root, SitePath.slashed(part)))
+        throw new IOException("Wrong spelling of checkpoint store: " + part);
+    }
   }
 }

@@ -98,9 +98,12 @@ final class RestoreScope {
 
   private Scope inspectWorld(Checkpoint current, WorldCheckpoint world, Draft draft)
       throws IOException {
+    for (var store : current.storePaths()) world.checkStore(store);
     findWrites(current, draft);
     for (var path : world.designs()) if (!current.contains(path)) draft.delete.add(path);
     for (var path : world.files()) if (!current.contains(path)) draft.delete.add(path);
+    for (var path : SiteFiles.storeFiles(site, current.storePaths()))
+      if (!current.contains(path)) draft.delete.add(path);
     if (!draft.left.isEmpty()) throw new IOException("Cannot restore " + draft.left.keySet());
     return new Scope(
         directoryPlan(current, draft.write, List.copyOf(draft.delete), path -> true),
@@ -297,6 +300,12 @@ final class RestoreScope {
     return world == null ? SiteFiles.solveDirectory(path) : world.directory(path);
   }
 
+  boolean dataLike(String path) {
+    return world == null
+        ? SiteFiles.dataLike(path)
+        : world.data(path) || SiteFiles.extensionStore(path);
+  }
+
   /// What happened to each file of `plan` since the checkpoint, sorted by path.
   List<FileChange> changes(Restoration plan) throws IOException {
     var all = new ArrayList<FileChange>();
@@ -307,15 +316,10 @@ final class RestoreScope {
                   && SiteFiles.spelled(site, path)
               ? FileChange.Kind.CHANGED
               : FileChange.Kind.DELETED;
-      all.add(
-          new FileChange(path, kind, world == null ? SiteFiles.dataLike(path) : world.data(path)));
+      all.add(new FileChange(path, kind, dataLike(path)));
     }
     for (var path : plan.deleted())
-      all.add(
-          new FileChange(
-              path,
-              FileChange.Kind.ADDED,
-              world == null ? SiteFiles.dataLike(path) : world.data(path)));
+      all.add(new FileChange(path, FileChange.Kind.ADDED, dataLike(path)));
     all.sort(Comparator.comparing(FileChange::path));
     return all;
   }
@@ -329,7 +333,7 @@ final class RestoreScope {
   /// [#check] of a redo, which may also delete a file that `leaving`, the checkpoint it goes
   /// forward from, holds.
   void check(Checkpoint from, Restoration plan, @Nullable Checkpoint leaving) throws IOException {
-    if (world != null) world.checkPlan(plan);
+    if (world != null) world.checkPlan(from, plan, leaving);
     var removed = new HashSet<>(plan.deleted());
     removed.addAll(plan.removeFolders());
     for (var dir : plan.createFolders()) checkFolderCreation(from, dir);
@@ -390,7 +394,7 @@ final class RestoreScope {
     // Replaying an interrupted restore may no longer see the design that named new data.
     boolean covered =
         world != null
-            ? world.data(path) || world.design(path)
+            ? world.covers(from, path, leaving)
             : SiteFiles.designPath(path)
                 || (SiteFiles.namedDataPath(path) && !from.knownData().contains(path))
                 || SiteFiles.coveringStore(from.storePaths(), path) != null

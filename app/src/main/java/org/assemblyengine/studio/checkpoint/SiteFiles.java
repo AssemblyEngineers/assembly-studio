@@ -340,6 +340,10 @@ public final class SiteFiles {
     return path.startsWith(DATA + "/") || path.startsWith(STORES);
   }
 
+  public static boolean extensionStore(String path) {
+    return path.startsWith(STORES) || path.startsWith(".ae-world/studio/");
+  }
+
   static List<String> storePaths(List<String> directories) {
     var sorted = new TreeSet<String>();
     for (var directory : directories) sorted.add(checkpointStorePath(directory));

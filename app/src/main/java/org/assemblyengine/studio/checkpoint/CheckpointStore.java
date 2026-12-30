@@ -489,11 +489,16 @@ public final class CheckpointStore {
     return restoreScope.free(path, Set.of());
   }
 
-  /// Replaces the component store declarations for future snapshots. Existing checkpoints keep the
-  /// declarations they were taken with. This does not read the site's filesystem.
+  /// Replaces the component store declarations for future snapshots. In a world these are physical
+  /// paths from the module view. Existing checkpoints keep their declarations. This does not read
+  /// the site's filesystem.
   ///
   /// @throws IllegalArgumentException if a directory is not a canonical store path
   public void setStorePaths(List<String> directories) {
+    if (world != null) {
+      storePaths = world.registrations(directories);
+      return;
+    }
     storePaths =
         SiteFiles.storePaths(directories).stream()
             .filter(path -> !path.startsWith("data/stores/"))
@@ -922,7 +927,7 @@ public final class CheckpointStore {
       throw new IOException("Restore the solved files and their bindings together.");
     if (!finalDecision && paths.size() != 1) throw new Refused("Choose one file to restore.");
     for (var path : paths)
-      if (path.startsWith(".ae/"))
+      if (SiteFiles.extensionStore(path))
         throw new IOException("An extension store must be restored with its checkpoint.");
     var pending = plan();
     if (!pending.written().containsAll(scope.written())
@@ -1064,14 +1069,14 @@ public final class CheckpointStore {
     return new Replay(before, after, replay.changes(), left);
   }
 
-  private static Replay replayBetween(Checkpoint before, Checkpoint after, Iterable<String> paths) {
+  private Replay replayBetween(Checkpoint before, Checkpoint after, Iterable<String> paths) {
     var changes = new ArrayList<FileChange>();
     var leftAlone = new ArrayList<LeftAlone>();
     var accepted = Accepted.between(before, after);
     for (var path : paths) {
       var kind = accepted.kind(path);
       if (kind == null) continue;
-      changes.add(new FileChange(path, kind, SiteFiles.dataLike(path)));
+      changes.add(new FileChange(path, kind, restoreScope.dataLike(path)));
       if (accepted.leaves(path))
         leftAlone.add(
             new LeftAlone(

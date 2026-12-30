@@ -171,7 +171,7 @@ public record Checkpoint(
               digests,
               world == null ? SiteFiles::namedDataPath : world::data);
       var directories =
-          legacy ? List.<String>of() : SiteFiles.storePaths(strings(json.get("store_paths")));
+          legacy ? List.<String>of() : readStores(strings(json.get("store_paths")), world);
       var stored =
           legacy
               ? List.<String>of()
@@ -198,6 +198,12 @@ public record Checkpoint(
     } catch (RuntimeException unreadable) {
       throw new IOException("The checkpoint " + id + " is unreadable: " + manifest, unreadable);
     }
+  }
+
+  private static List<String> readStores(
+      List<String> directories, @Nullable WorldCheckpoint world) {
+    if (world == null) return SiteFiles.storePaths(directories);
+    return directories.stream().map(world::privateDirectory).distinct().sorted().toList();
   }
 
   private static List<String> strings(@Nullable Object json) {
