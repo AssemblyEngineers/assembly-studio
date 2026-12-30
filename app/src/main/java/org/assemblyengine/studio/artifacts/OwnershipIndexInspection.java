@@ -125,6 +125,7 @@ public final class OwnershipIndexInspection {
     long nextElement = number(manifest.get("next_element"), 1, Integer.MAX_VALUE),
         nextRole = number(manifest.get("next_role"), 1, Integer.MAX_VALUE);
     String receipt = matching(manifest.get("receipt"), ID);
+    if (world != null) checkLatestReceipt(accepted.receipts(), receipt);
     String manifestHash = hash(manifestText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     var names = ownerNames(elements, nextElement, world, imported);
     Map<Integer, Role> roleIds = roleIds(roles, nextRole);
@@ -297,6 +298,15 @@ public final class OwnershipIndexInspection {
     }
   }
 
+  /// Receipt IDs have fixed width. Their order is independent of the map's iteration order.
+  private static void checkLatestReceipt(
+      Map<String, ReceiptStoreInspection.IndexReceipt> receipts, String receipt) throws Refusal {
+    for (var entry : receipts.values()) {
+      if (entry.indexAfter().isPresent() && entry.id().compareTo(receipt) > 0)
+        throw bad("Manifest predates a later indexed receipt");
+    }
+  }
+
   private static @Nullable String checkAcceptances(
       Map<String, Path> acceptances,
       Map<String, ReceiptStoreInspection.IndexReceipt> receipts,
@@ -307,47 +317,45 @@ public final class OwnershipIndexInspection {
       boolean importedManifest)
       throws IOException, Refusal {
     var world = names.world();
-    long importedCount =
-        checkAcceptanceBoundary(world, receipt, acceptances.size(), importedManifest);
+    long importedCount = checkAcceptanceBoundary(world, acceptances.size(), importedManifest);
+    boolean upgrade = world != null && !importedManifest && world.importedReceipt(receipt);
     String latestAfter = null;
+    String priorReceipt = "";
     int expected = 0;
     for (var e : acceptances.entrySet()) {
       if (!e.getKey()
           .equals("accepted/a-" + String.format(Locale.ROOT, "%012d", ++expected) + ".json"))
         throw bad("Missing acceptance record");
       boolean imported = expected <= importedCount;
-      Map<?, ?> a = acceptance(e.getValue(), budget, limits, names, imported);
-      String after = matching(a.get("after"), HASH), ar = matching(a.get("receipt"), ID);
-      if (imported && (world == null || !world.importedReceipt(ar)))
-        throw bad("Imported acceptance names a new receipt");
-      resource(a.get("dimension"));
-      matching(a.get("snapshot"), HASH);
-      number(a.get("tick"), Long.MIN_VALUE, Long.MAX_VALUE);
-      ReceiptStoreInspection.IndexReceipt referenced = receipts.get(ar);
-      if (referenced == null || referenced.indexAfter().isEmpty())
-        throw bad("Acceptance refers to a receipt without a recorded index");
-      if (ar.equals(receipt)) latestAfter = after;
+      var acceptance = acceptance(e.getValue(), budget, limits, names, imported, receipts);
+      if (world != null && acceptance.receipt().compareTo(priorReceipt) < 0)
+        throw bad("Acceptance receipts are out of order");
+      priorReceipt = acceptance.receipt();
+      if (receipt.equals(priorReceipt) && (!upgrade || !imported)) latestAfter = acceptance.after();
     }
+    if (upgrade && latestAfter == null) throw bad("Missing evidence of ownership upgrade");
     return latestAfter;
   }
 
   private static long checkAcceptanceBoundary(
-      @Nullable WorldFormat world, String receipt, int count, boolean importedManifest)
-      throws Refusal {
+      @Nullable WorldFormat world, int count, boolean importedManifest) throws Refusal {
     var legacy = world == null ? null : world.legacy();
     long importedCount = legacy == null ? 0 : legacy.acceptances();
     if (count < importedCount || (importedManifest && count != importedCount))
       throw bad("Acceptance sequence disagrees with legacy boundary");
-    if (world != null
-        && !importedManifest
-        && world.importedReceipt(receipt)
-        && count == importedCount) throw bad("Missing evidence of ownership upgrade");
     return importedCount;
   }
 
+  private record Acceptance(String receipt, String after) {}
+
   /// One acceptance lists each cell it accepted, so those are checked as they are read.
-  private static Map<?, ?> acceptance(
-      Path file, ReadBudget budget, RecordLimits limits, OwnerNames names, boolean imported)
+  private static Acceptance acceptance(
+      Path file,
+      ReadBudget budget,
+      RecordLimits limits,
+      OwnerNames names,
+      boolean imported,
+      Map<String, ReceiptStoreInspection.IndexReceipt> receipts)
       throws IOException, Refusal {
     long size = budget.take(file, limits.indexBytes());
     var members = new HashMap<String, Object>();
@@ -370,7 +378,8 @@ public final class OwnershipIndexInspection {
             stream.array(() -> {
               var item = stream.value();
               try {
-                acceptanceRecord(item, names, imported);
+                // Canonical member order puts receipt before the streamed records.
+                acceptanceRecord(item, names, imported, receipts, string(members.get("receipt")));
               } catch (Refusal wrong) {
                 if (refused[0] == null) refused[0] = wrong;
               }
@@ -390,7 +399,16 @@ public final class OwnershipIndexInspection {
         "snapshot",
         "tick");
     if (Integer.valueOf(0).equals(members.get("records"))) throw bad("Empty acceptance record");
-    return members;
+    String receipt = matching(members.get("receipt"), ID);
+    if (imported && (names.world() == null || !names.world().importedReceipt(receipt)))
+      throw bad("Imported acceptance names a new receipt");
+    resource(members.get("dimension"));
+    matching(members.get("snapshot"), HASH);
+    number(members.get("tick"), Long.MIN_VALUE, Long.MAX_VALUE);
+    var referenced = receipts.get(receipt);
+    if (referenced == null || referenced.indexAfter().isEmpty())
+      throw bad("Acceptance refers to a receipt without a recorded index");
+    return new Acceptance(receipt, matching(members.get("after"), HASH));
   }
 
   private static void checkManifestHash(
@@ -538,14 +556,23 @@ public final class OwnershipIndexInspection {
 
   private static void receiptRef(Map<String, ReceiptStoreInspection.IndexReceipt> receipts, long n)
       throws Refusal {
-    ReceiptStoreInspection.IndexReceipt r = receipts.get(String.format(Locale.ROOT, "r-%012d", n));
+    checkIndexedApply(receipts.get(String.format(Locale.ROOT, "r-%012d", n)));
+  }
+
+  private static void checkIndexedApply(ReceiptStoreInspection.@Nullable IndexReceipt r)
+      throws Refusal {
     if (r == null
         || !"apply".equals(r.kind())
         || !("done".equals(r.state()) || "rolled_back".equals(r.state()))
-        || r.indexAfter().isEmpty()) throw bad("Invalid Apply receipt reference in chunk");
+        || r.indexAfter().isEmpty()) throw bad("Invalid indexed Apply receipt reference");
   }
 
-  private static void acceptanceRecord(@Nullable Object v, OwnerNames names, boolean imported)
+  private static void acceptanceRecord(
+      @Nullable Object v,
+      OwnerNames names,
+      boolean imported,
+      Map<String, ReceiptStoreInspection.IndexReceipt> receipts,
+      String receipt)
       throws Refusal {
     Map<?, ?> r = object(v, "at", "co_owners", "element", "expected", "found", "role", "since");
     List<?> at = list(r.get("at"));
@@ -564,7 +591,11 @@ public final class OwnershipIndexInspection {
       previous = id;
     }
     resource(r.get("role"));
-    matching(r.get("since"), ID);
+    String since = matching(r.get("since"), ID);
+    if (names.world() != null) {
+      if (since.compareTo(receipt) > 0) throw bad("Acceptance refers to a later Apply");
+      checkIndexedApply(receipts.get(since));
+    }
     content(r.get("expected"));
     content(r.get("found"));
   }

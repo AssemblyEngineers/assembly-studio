@@ -89,13 +89,18 @@ class WorldOwnershipTest {
   }
 
   private void receipt(boolean imported, String hash) throws IOException {
-    Path history = Files.createDirectory(store.resolve("history"));
-    var file = RecordFixtures.apply(history, 1, 1).resolve("receipt.json");
+    receipt(1, imported, hash);
+  }
+
+  private void receipt(int number, boolean imported, String hash) throws IOException {
+    Path entries = Files.createDirectories(store.resolve("history/entries"));
+    var directory = RecordFixtures.apply(root.resolve("staging"), number, 1);
+    var file = directory.resolve("receipt.json");
     var fields = new HashMap<>(Json.object(Json.parse(Files.readString(file))));
-    fields.put("index", Map.of("after", hash));
+    if (hash != null) fields.put("index", Map.of("after", hash));
     if (!imported) fields.putAll(Map.of("format", 2L, "world", "hall", "assembly", "bay"));
     Files.writeString(file, CanonicalJson.encode(fields));
-    Files.move(history.resolve("receipts"), history.resolve("entries"));
+    Files.move(directory, entries.resolve(directory.getFileName()));
   }
 
   private Path acceptance(int number, boolean imported, String hash) throws IOException {
@@ -217,6 +222,59 @@ class WorldOwnershipTest {
     expect(world, OwnershipIndexInspection.Status.REFUSED);
     Files.delete(recent);
     Files.delete(old);
+    expect(world, OwnershipIndexInspection.Status.REFUSED);
+  }
+
+  @Test
+  void refusesRestoredIndexAfterLaterIndexedApply() throws IOException {
+    String oldHash = manifest(true);
+    receipt(true, oldHash);
+    var world = world(oldHash, 0);
+    Files.writeString(
+        scope, CanonicalJson.encode(Map.of("manifest", oldHash, "elements", QUALIFIED)));
+    String original = Files.readString(manifest);
+    receipt(2, false, null);
+    expect(world, OwnershipIndexInspection.Status.RECORDED);
+
+    manifest(false);
+    Files.delete(scope);
+    Files.writeString(manifest, Files.readString(manifest).replace(FIRST, RecordFixtures.id(3)));
+    receipt(3, false, RecordReader.fingerprint(manifest));
+    expect(world, OwnershipIndexInspection.Status.RECORDED);
+    Files.writeString(manifest, original);
+    Files.writeString(
+        scope, CanonicalJson.encode(Map.of("manifest", oldHash, "elements", QUALIFIED)));
+    expect(world, OwnershipIndexInspection.Status.REFUSED);
+  }
+
+  @Test
+  void checksSinceAgainstTheEnclosingReceiptAndIndexedHistory() throws IOException {
+    String oldHash = manifest(true);
+    receipt(true, oldHash);
+    var world = world(oldHash, 1);
+    Path old = acceptance(1, true, oldHash);
+    String original = Files.readString(old);
+    manifest(false);
+    Files.writeString(manifest, Files.readString(manifest).replace(FIRST, RecordFixtures.id(3)));
+    String hash = RecordReader.fingerprint(manifest);
+    receipt(2, false, null);
+    receipt(3, false, hash);
+    Path recent = acceptance(2, false, hash);
+    String current =
+        Files.readString(recent)
+            .replace("\"receipt\":\"" + FIRST, "\"receipt\":\"" + RecordFixtures.id(3));
+    Files.writeString(recent, current);
+    expect(world, OwnershipIndexInspection.Status.RECORDED);
+    for (String id : List.of(RecordFixtures.id(0), RecordFixtures.id(3))) {
+      Files.writeString(old, original.replace("\"since\":\"" + FIRST, "\"since\":\"" + id));
+      expect(world, OwnershipIndexInspection.Status.REFUSED);
+    }
+    Files.writeString(old, original);
+    Files.writeString(
+        recent, current.replace("\"since\":\"" + FIRST, "\"since\":\"" + RecordFixtures.id(2)));
+    expect(world, OwnershipIndexInspection.Status.REFUSED);
+    Files.writeString(recent, current);
+    acceptance(3, false, hash);
     expect(world, OwnershipIndexInspection.Status.REFUSED);
   }
 
