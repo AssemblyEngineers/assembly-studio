@@ -111,8 +111,11 @@ class NewWorldTest {
       var assembly = new Assembly(name, BAY.dimension(), MIN, MAX);
       assertThrows(IllegalArgumentException.class, () -> new NewWorld(root, "hall", assembly));
     }
-    var shared = new Assembly("shared", BAY.dimension(), MIN, MAX);
-    assertThrows(IllegalArgumentException.class, () -> new NewWorld(root, "hall", shared));
+    for (var name : List.of("shared", "index", "receipts")) {
+      var reserved = new Assembly(name, BAY.dimension(), MIN, MAX);
+      assertThrows(IllegalArgumentException.class, () -> new NewWorld(root, "hall", reserved));
+      assertEquals(name, new NewWorld(root, name, BAY).world());
+    }
     for (var dimension : List.of("overworld", "test:", "a:b:c", "a:\"b", "a:" + "b".repeat(255))) {
       assertThrows(IllegalArgumentException.class, () -> new Assembly("bay", dimension, MIN, MAX));
     }

@@ -47,9 +47,13 @@ public final class WorldFormat {
 
   private static void checkNames(String world, String assembly) {
     if (!world.matches(NAME)) throw new IllegalArgumentException("Invalid world name.");
+    checkAssemblyName(assembly);
+  }
+
+  public static void checkAssemblyName(String assembly) {
     if (!assembly.matches(NAME)) throw new IllegalArgumentException("Invalid assembly name.");
-    if ("shared".equals(assembly))
-      throw new IllegalArgumentException("Reserved assembly name: shared");
+    if (Set.of("shared", "index", "receipts").contains(assembly))
+      throw new IllegalArgumentException("Reserved assembly name: " + assembly);
   }
 
   /// Checks the on-disk declaration against the inspected identity. The opener checks the headers.

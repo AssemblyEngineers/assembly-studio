@@ -82,10 +82,11 @@ final class WorldDocuments {
       if (dir.equals(root)) return FileVisitResult.CONTINUE;
       Path relative = root.relativize(dir);
       if (!visible(relative)) return FileVisitResult.SKIP_SUBTREE;
+      if (relative.getNameCount() == 1
+          && (relative.toString().equalsIgnoreCase("index")
+              || relative.toString().equalsIgnoreCase("receipts")))
+        throw new IOException("Competing site records: " + dir);
       if (relative.getNameCount() == 1 && !relative.equals(assembly)) {
-        if (relative.toString().equalsIgnoreCase("index")
-            || relative.toString().equalsIgnoreCase("receipts"))
-          throw new IOException("Competing site records: " + dir);
         refuseMarker(dir.resolve("assembly.ae"));
         refuseMarker(dir.resolve("world.ae"));
         return FileVisitResult.SKIP_SUBTREE;

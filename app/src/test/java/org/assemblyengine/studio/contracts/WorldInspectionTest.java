@@ -173,10 +173,13 @@ final class WorldInspectionTest {
   }
 
   @Test
-  void sharedIsReservedEvenWhenTheAssemblyDirectoryExists() throws IOException {
+  void reservedAssemblyNamesAreRejectedEvenWhenTheDirectoryExists() throws IOException {
     createWorld();
-    Files.move(root.resolve("bay"), root.resolve("shared"));
-    assertThrows(IOException.class, () -> read(root, WORLD.replace("bay", "shared")));
+    for (var name : List.of("shared", "index", "receipts")) {
+      Files.move(root.resolve("bay"), root.resolve(name));
+      assertThrows(IOException.class, () -> read(root, WORLD.replace("bay", name)));
+      Files.move(root.resolve(name), root.resolve("bay"));
+    }
   }
 
   @Test

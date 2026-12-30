@@ -11,6 +11,7 @@ import org.assemblyengine.studio.artifacts.ConversionPreview;
 import org.assemblyengine.studio.artifacts.ConversionPreview.Finding;
 import org.assemblyengine.studio.artifacts.ConversionPreview.Operation;
 import org.assemblyengine.studio.artifacts.RecordLimits;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SiteFile.FolderIdentity;
@@ -58,8 +59,7 @@ public final class WorldConversion {
   }
 
   public Review convert(String assembly) throws IOException {
-    if (!assembly.matches("[a-z][a-z0-9_]*") || assembly.equals("shared"))
-      throw new IllegalArgumentException("Invalid assembly name.");
+    WorldFormat.checkAssemblyName(assembly);
     return prepare(Operation.CONVERT, assembly);
   }
 

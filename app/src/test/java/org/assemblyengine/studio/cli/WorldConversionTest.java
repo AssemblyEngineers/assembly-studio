@@ -146,6 +146,15 @@ class WorldConversionTest {
   }
 
   @Test
+  void reservedAssemblyNamesStopConversionBeforeClosingOrInspecting() throws IOException {
+    for (var name : List.of("shared", "index", "receipts"))
+      assertThrows(IllegalArgumentException.class, () -> conversion.convert(name));
+    assertFalse(closed);
+    assertTrue(Files.readAllLines(log).isEmpty());
+    assertTrue(reopened.isEmpty());
+  }
+
+  @Test
   void shutdownFailureDoesNotInspectOrReopenOverALiveWriter() throws IOException {
     shutdownFailed = true;
     assertThrows(IOException.class, () -> conversion.convert("bay"));
