@@ -83,15 +83,35 @@ final class WorldInspectionTest {
   @Test
   void aPendingOperationSurvivesInspectionAndAnInterruptionKeepsTheRootClosed() throws IOException {
     createWorld();
-    var pending =
-        WORLD
-            .replace("world.ae", ".ae-world/ownership/pending.json")
-            .replace("\"operation\":null", "\"operation\":\"index\"")
-            .replace("\"settlement\":null", "\"settlement\":\"ae world settle\"");
-    var world = assertInstanceOf(WorldInspection.World.class, read(root, pending));
-    assertEquals(
-        new WorldInspection.Pending(".ae-world/ownership/pending.json", "index", "ae world settle"),
-        world.pending());
+    var index = ".ae-world/ownership/pending.json";
+    var publish = ".ae-world/.publish-pending";
+    var receipt = ".ae-world/history/entries/r-000000000001/receipt.json";
+    for (var operation : List.of("index", "publish", "apply", "rollback")) {
+      String path =
+          switch (operation) {
+            case "index" -> index;
+            case "publish" -> publish;
+            default -> receipt;
+          };
+      var pending =
+          WORLD
+              .replace("world.ae", path)
+              .replace("\"operation\":null", "\"operation\":\"" + operation + "\"")
+              .replace("\"settlement\":null", "\"settlement\":\"ae world settle\"");
+      var world = assertInstanceOf(WorldInspection.World.class, read(root, pending));
+      assertEquals(
+          new WorldInspection.Pending(path, operation, "ae world settle"), world.pending());
+      for (String wrong :
+          List.of(
+              index,
+              publish,
+              receipt,
+              ".ae-world/format.json",
+              receipt.replace("000000000001", "1"))) {
+        if (!wrong.equals(path))
+          assertThrows(IOException.class, () -> read(root, pending.replace(path, wrong)));
+      }
+    }
 
     Files.createFile(root.resolve(".ae-conversion"));
     var interrupted =
@@ -150,6 +170,13 @@ final class WorldInspectionTest {
     Files.delete(root.resolve("world.ae"));
     assertTrue(NewerWorld.at(root));
     assertThrows(NewerWorld.Refused.class, () -> NewerWorld.requireOlderForm(root));
+  }
+
+  @Test
+  void sharedIsReservedEvenWhenTheAssemblyDirectoryExists() throws IOException {
+    createWorld();
+    Files.move(root.resolve("bay"), root.resolve("shared"));
+    assertThrows(IOException.class, () -> read(root, WORLD.replace("bay", "shared")));
   }
 
   @Test

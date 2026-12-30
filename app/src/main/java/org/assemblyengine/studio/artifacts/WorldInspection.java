@@ -140,13 +140,17 @@ public final class WorldInspection {
     var operation = fields.get("operation");
     var settlement = fields.get("settlement");
     if (operation == null && settlement == null && path.equals("world.ae")) return null;
-    if (!"ae world settle".equals(settlement)
-        || !path.startsWith(".ae-world/")
-        || !Set.of("index", "apply", "rollback", "publish").contains(string(operation)))
-      throw malformed();
-    Path relative = Path.of(path);
-    if (!SitePath.slashed(relative.normalize()).equals(path)) throw malformed();
-    return new Pending(path, string(operation), "ae world settle");
+    String kind = string(operation);
+    boolean matches =
+        switch (kind) {
+          case "index" -> path.equals(".ae-world/ownership/pending.json");
+          case "publish" -> path.equals(".ae-world/.publish-pending");
+          case "apply", "rollback" ->
+              path.matches("\\.ae-world/history/entries/r-[0-9]{12}/receipt\\.json");
+          default -> false;
+        };
+    if (!matches || !"ae world settle".equals(settlement)) throw malformed();
+    return new Pending(path, kind, "ae world settle");
   }
 
   private static Assembly assembly(@Nullable Object value) {

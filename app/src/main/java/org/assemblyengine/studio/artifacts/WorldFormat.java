@@ -54,6 +54,8 @@ public final class WorldFormat {
                   ? Set.of("features", "format", "world", "legacy")
                   : Set.of("features", "format", "world")))
         throw new IllegalArgumentException("Invalid world declaration");
+      if ("shared".equals(assembly))
+        throw new IllegalArgumentException("Reserved assembly name: shared");
       if (!world.matches(NAME) || !assembly.matches(NAME) || !world.equals(members.get("world")))
         throw new IllegalArgumentException("World identity mismatch");
       Legacy legacy =

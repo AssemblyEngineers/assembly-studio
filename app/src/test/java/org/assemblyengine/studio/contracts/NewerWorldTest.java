@@ -79,6 +79,27 @@ final class NewerWorldTest {
   }
 
   @Test
+  void anEnclosingSiteCannotClearANestedStoreOrConversionFence() throws Exception {
+    Files.writeString(directory.resolve("site.ae"), SiteFile.starter("hall"));
+    var nested = Files.createDirectory(directory.resolve("nested"));
+    var target = nested.resolve("servers.json");
+    var plan = server(target, directory);
+    for (Path marker :
+        List.of(
+            nested.resolve(".ae-world"),
+            nested.resolve(".ae-conversion"),
+            directory.resolve(".nested.ae-conversion"),
+            directory.resolve(".nested.ae-conversion.complete"))) {
+      Files.createDirectory(marker);
+      var before = TreeSnapshot.of(directory);
+      assertTrue(NewerWorld.holds(target));
+      assertThrows(NewerWorld.Refused.class, plan::write);
+      assertEquals(before, TreeSnapshot.of(directory));
+      Files.delete(marker);
+    }
+  }
+
+  @Test
   void studiosOwnFolderBelongsToNoSite() throws Exception {
     var home = Files.createDirectory(directory.resolve("home"));
     Files.writeString(home.resolve("world.ae"), "a stray file");

@@ -42,16 +42,19 @@ public final class NewerWorld {
   }
 
   private static boolean rootCandidate(Path folder) {
+    return worldStoreOrConversion(folder)
+        || Files.notExists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS)
+            && header(folder.resolve("world.ae"));
+  }
+
+  private static boolean worldStoreOrConversion(Path folder) {
     if (folder.getFileName() == null) return false;
     try {
       WorldFormat.checkConversion(folder);
     } catch (IOException interrupted) {
       return true;
     }
-    if (!Files.notExists(folder.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS)) return true;
-    // Both header names are also legal design filenames in a site.
-    return Files.notExists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS)
-        && header(folder.resolve("world.ae"));
+    return !Files.notExists(folder.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS);
   }
 
   private static boolean header(Path path) {
@@ -73,9 +76,10 @@ public final class NewerWorld {
     if (absolute.startsWith(own)) return false;
     var found = false;
     for (var folder = absolute.getParent(); folder != null; folder = folder.getParent()) {
-      if (Files.exists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS))
-        return rootCandidate(folder);
-      found = found || at(folder);
+      // A site can explain a design filename, but cannot clear a nested store or conversion.
+      if (worldStoreOrConversion(folder)) return true;
+      if (Files.exists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS)) return false;
+      found = found || header(folder.resolve("world.ae")) || header(folder.resolve("assembly.ae"));
     }
     return found;
   }
