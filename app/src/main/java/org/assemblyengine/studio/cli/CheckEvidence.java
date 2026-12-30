@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.jspecify.annotations.Nullable;
 
 /** Runs a local check against stored evidence through the bounded process adapter. */
@@ -55,16 +57,22 @@ public final class CheckEvidence {
       var current = PlanGeneration.inspectWorld(inspect, invocation, expected, false);
       var receipt = ReceiptInspection.inspect(current.format(), args.get(2));
       var saved = receipt.receipt();
-      if (receipt.status() != ReceiptInspection.Status.UNVERIFIED
-          || saved == null
-          || !saved.kind().equals("apply")
-          || !saved.state().equals("done"))
+      if (saved == null || !checkable(current.format(), receipt, saved))
         return invalid("Choose a completed Apply in this world.");
       return report(
           runner.scoped(invocation, current, null), args.get(2), args.get(4), saved.planId());
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
       return invalid(CommandSupport.message(failure));
     }
+  }
+
+  private static boolean checkable(
+      WorldFormat world, ReceiptInspection.Result result, ReceiptInspection.Receipt saved) {
+    if (result.status() != ReceiptInspection.Status.UNVERIFIED
+        || !saved.kind().equals("apply")
+        || !saved.state().equals("done")) return false;
+    var effective = ReceiptStoreInspection.inspect(world).effectiveStatus(saved.receiptId());
+    return saved.recordedStatus().equals(effective);
   }
 
   static CommandReport report(ProcessRunner.Result result, String receipt, String snapshot) {

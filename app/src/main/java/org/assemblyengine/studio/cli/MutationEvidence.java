@@ -129,7 +129,7 @@ public final class MutationEvidence {
       var events = outcome.reportedEvents();
       if (events != null && events.reportedStages().size() > MAX_EVENTS)
         return unknown(observed, "Event inspection limit");
-      var matches = matchEvents(review, saved, events);
+      var matches = matchEvents(review, saved, events, before);
       var blocked = blocked(review, events, changes);
 
       // Use both fingerprints to reject an observation assembled across a concurrent disk change.
@@ -267,14 +267,18 @@ public final class MutationEvidence {
   }
 
   private static List<Match> matchEvents(
-      MutationReview review, SavedReceipts saved, MutationEvents.@Nullable Evidence events) {
+      MutationReview review,
+      SavedReceipts saved,
+      MutationEvents.@Nullable Evidence events,
+      Map<String, String> files) {
     if (events == null) return List.of();
     var matcher =
         new ReceiptMatcher(
             review,
             byId(review.receiptStore().receipts()),
             byId(saved.store().receipts()),
-            saved.usable());
+            saved.usable(),
+            files);
     var matches = new ArrayList<Match>();
     for (var stage : events.reportedStages())
       matches.add(
@@ -395,7 +399,8 @@ public final class MutationEvidence {
       MutationReview review,
       Map<String, ReceiptStoreInspection.Receipt> baseline,
       Map<String, ReceiptStoreInspection.Receipt> current,
-      boolean usable) {
+      boolean usable,
+      Map<String, String> files) {
     Match match(ReceiptEvent event) {
       String id = event.id();
       if (!usable) return new Match(id, Status.UNKNOWN, "Store or index unavailable");
@@ -406,6 +411,9 @@ public final class MutationEvidence {
       var expected = ReceiptExpectation.of(review);
       if (!expected.agreesWith(receipt, event.original()))
         return new Match(id, Status.MISMATCH, "Record differs from the event or review");
+      if (!review.matchesApproval(files, id))
+        return new Match(
+            id, Status.MISMATCH, "The saved inspection differs from the reviewed approval.");
       // A rollback record names what it reverses, and the event has just agreed with it.
       var original =
           expected.apply() ? null : current.get(Objects.requireNonNull(event.original()));

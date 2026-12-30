@@ -221,7 +221,9 @@ public record CommandDefaults(
     var receipts = catalog.receipts();
     boolean plansShown = forms.stream().anyMatch(CommandForm::usesPlan);
     var receiptStore =
-        plansShown || forms.contains(CommandForm.ROLLBACK)
+        plansShown
+                || forms.contains(CommandForm.ROLLBACK)
+                || (world != null && forms.contains(CommandForm.CHECK))
             ? (world == null
                 ? ReceiptStoreInspection.inspect(site)
                 : ReceiptStoreInspection.inspect(world))
@@ -248,11 +250,7 @@ public record CommandDefaults(
         Choices.from(plans),
         planDetails,
         ReceiptChoices.read(
-            scope,
-            receipts,
-            rollbackReceipts,
-            forms.contains(CommandForm.CHECK),
-            receiptStore == null ? null : receiptStore.rollbackStoreProblem()),
+            scope, receipts, rollbackReceipts, forms.contains(CommandForm.CHECK), receiptStore),
         ServerChoices.initial(site, preferences, state),
         new Regions(region, state.regions()),
         LocalFiles.read(scope, preferences, readArchive),

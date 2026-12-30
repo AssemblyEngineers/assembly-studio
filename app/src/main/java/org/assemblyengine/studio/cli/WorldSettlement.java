@@ -16,9 +16,13 @@ public final class WorldSettlement {
   private final Invocation invocation;
   private final WorldInspection.World expected;
   private final WorldInspection.Pending pending;
+  private final Path config;
+  private final MutationReview.SettlementInputs inputs;
 
-  public WorldSettlement(Engine engine, WorldInspection.World world, Path config) {
+  public WorldSettlement(Engine engine, WorldInspection.World world, Path config)
+      throws IOException {
     expected = world;
+    this.config = config;
     var operation = world.pending();
     if (operation == null)
       throw new IllegalArgumentException("This world has no pending operation.");
@@ -33,6 +37,8 @@ public final class WorldSettlement {
                 List.of("--json", "world", "settle", "--servers", config.toString()),
                 engine)
             .inWorld(world);
+    world.checkCurrent();
+    inputs = MutationReview.SettlementInputs.capture(invocation, config, pending.path());
   }
 
   public Invocation invocation() {
@@ -60,8 +66,10 @@ public final class WorldSettlement {
     if (!invocation.equals(confirmed) || javax.swing.SwingUtilities.isEventDispatchThread())
       return new CommandReport("Review this settlement again.", "", "");
     try {
+      if (!inputs.matches(invocation, config, pending.path()))
+        return new CommandReport("Settlement inputs changed. Review the command again.", "", "");
       var current = PlanGeneration.inspectWorld(inspect, invocation, expected, false);
-      if (!pending.equals(current.pending()))
+      if (!pending.equals(current.pending()) || !inputs.matches(invocation, config, pending.path()))
         return new CommandReport("The pending operation changed. Inspect the world again.", "", "");
       var result = runner.scoped(invocation, current, null);
       var report = CommandSupport.report(result, this::report);

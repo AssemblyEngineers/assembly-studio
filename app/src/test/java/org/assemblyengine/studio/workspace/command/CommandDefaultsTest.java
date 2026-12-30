@@ -15,12 +15,15 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.artifacts.RecordFixtures;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -484,6 +487,47 @@ class CommandDefaultsTest {
     Files.writeString(store.file(), "Fixture review\n");
     assertEquals("", store.read());
     assertEquals("", new InspectorStore(null).read());
+  }
+
+  @Test
+  void worldCheckPickerUsesEffectiveHistoryWhileOtherWorkIsPending() throws IOException {
+    var root = site().toRealPath();
+    Files.createFile(root.resolve("world.ae"));
+    Files.createFile(Files.createDirectory(root.resolve("bay")).resolve("assembly.ae"));
+    var store = Files.createDirectory(root.resolve(".ae-world"));
+    Files.writeString(
+        store.resolve("format.json"), "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
+    var history = Files.createDirectory(store.resolve("history"));
+    var original = RecordFixtures.apply(history, 1, 1).resolve("receipt.json");
+    var saved = Files.readString(original);
+    var reversal = RecordFixtures.rollback(history, 2, 1, 1).resolve("receipt.json");
+    Files.writeString(original, saved);
+    var another = RecordFixtures.apply(history, 3, 1).resolve("receipt.json");
+    for (var file : List.of(original, reversal, another)) {
+      var fields = new TreeMap<>(Json.object(Json.parse(Files.readString(file))));
+      fields.put("format", 2L);
+      fields.put("world", "hall");
+      fields.put("assembly", "bay");
+      Files.writeString(file, Json.encode(fields));
+    }
+    Files.move(history.resolve("receipts"), history.resolve("entries"));
+    Files.createFile(Files.createDirectory(store.resolve("ownership")).resolve("pending.json"));
+    var bounds = new WorldInspection.Point(0, 0, 0);
+    var world =
+        new WorldInspection.World(
+            WorldFormat.read(root, "hall", "bay"),
+            new WorldInspection.Assembly("bay", "minecraft:overworld", bounds, bounds),
+            new WorldInspection.Pending(
+                ".ae-world/ownership/pending.json", "index", "ae world settle"));
+    var scope = new SiteScope(root, world);
+    var defaults = CommandDefaults.load(scope, null, null, null, Set.of(CommandForm.CHECK), false);
+    var reversed = RecordFixtures.id(1);
+    assertEquals(ReceiptEligibility.CHECK_ROLLED_BACK, defaults.receipts().checkRefusal(reversed));
+    assertEquals(
+        ReceiptEligibility.CHECK_ROLLED_BACK,
+        CommandForm.CHECK.readTarget(new CommandTarget(scope, reversed, null), defaults).refusal());
+    assertEquals(RecordFixtures.id(3), defaults.receipts().forCheck().preferred());
+    assertNull(CommandForm.CHECK.recheck(new CommandTarget(scope, RecordFixtures.id(3), null)));
   }
 
   @Test

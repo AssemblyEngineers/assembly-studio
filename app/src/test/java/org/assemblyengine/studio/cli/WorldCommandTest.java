@@ -20,6 +20,9 @@ import org.assemblyengine.studio.artifacts.RecordFixtures;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.artifacts.WorldPlanFixtures;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -113,6 +116,25 @@ class WorldCommandTest {
 
   @Test
   void applyRunsTheReviewedWorldPlanAndMatchesTheNewEntry() throws Exception {
+    apply(null, MutationEvidence.Status.CONSISTENT);
+  }
+
+  @Test
+  void liveApplyRequiresExactCapturedApproval() throws Exception {
+    apply("exact", MutationEvidence.Status.CONSISTENT);
+  }
+
+  @Test
+  void missingLiveApprovalDisagreesWithReview() throws Exception {
+    apply("missing", MutationEvidence.Status.MISMATCH);
+  }
+
+  @Test
+  void differentLiveApprovalDisagreesWithReview() throws Exception {
+    apply("different", MutationEvidence.Status.MISMATCH);
+  }
+
+  private void apply(String approval, MutationEvidence.Status status) throws Exception {
     var plan = WorldPlanFixtures.current(root);
 
     var second = RecordFixtures.id(2);
@@ -137,6 +159,7 @@ class WorldCommandTest {
     record.put("result", result);
     Files.writeString(receipt, Json.encode(record));
     prepareResult(directory, second);
+    if (approval != null) liveApproval(plan, second, approval);
     var review =
         MutationReview.captureWorld(
             MutationReview.Mode.APPLY, engine, world, config, "sandbox", plan);
@@ -147,7 +170,30 @@ class WorldCommandTest {
         {"event":"started","command":"apply","plan_id":"%s","server":"sandbox"}
         {"event":"finished","plan_id":"%s","receipt_id":"%s","path":"%s/%s","cells":1}
         """
-            .formatted(plan, plan, second, RECORDS, second));
+            .formatted(plan, plan, second, RECORDS, second),
+        status);
+  }
+
+  private void liveApproval(String plan, String second, String approval) throws Exception {
+    Files.writeString(
+        config, Files.readString(config).replace("\"sandbox\":true", "\"sandbox\":false"));
+    var image = ".ae-world/plans/" + plan + "/renders/iso.change.png";
+    var file = root.resolve(image);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "sample");
+    var hash = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file));
+    var note =
+        """
+        {"by":"reader","plan_id":"%s","renders":[{"file":"%s","hash":"sha256:%s"}],"snapshot":"sha256:%s"}
+        """
+            .formatted(plan, image, HexFormat.of().formatHex(hash), "a".repeat(64))
+            .strip();
+    Files.writeString(
+        Files.createDirectory(root.resolve(".ae-world/reviews")).resolve(plan + ".json"), note);
+    var captured = temp.resolve("result").resolve(second).resolve("review.json");
+    if (approval.equals("exact")) Files.writeString(captured, note);
+    if (approval.equals("different"))
+      Files.writeString(captured, note.replace("reader", "another"));
   }
 
   @Test
@@ -163,7 +209,13 @@ class WorldCommandTest {
         {"event":"started","command":"rollback","receipt_id":"r-000000000001","server":"sandbox"}
         {"event":"finished","rolls_back":"r-000000000001","receipt_id":"%s","path":"%s/%s","cells":1}
         """
-            .formatted(second, RECORDS, second));
+            .formatted(second, RECORDS, second),
+        MutationEvidence.Status.CONSISTENT);
+    var target = new CommandTarget(new SiteScope(root, world), RECEIPT, null);
+    assertTrue(CommandForm.CHECK.recheck(target).contains("rolled back"));
+    var check = CheckEvidence.invocation(engine, root, RECEIPT, "abc").inWorld(world);
+    assertNull(new CheckEvidence().run(check).observation());
+    assertEquals(1, Files.readAllLines(log).size());
   }
 
   private void prepareResult(Path directory, String id) throws Exception {
@@ -176,7 +228,8 @@ class WorldCommandTest {
     Files.move(directory, result.resolve(id));
   }
 
-  private void run(MutationReview review, String response) throws Exception {
+  private void run(MutationReview review, String response, MutationEvidence.Status status)
+      throws Exception {
     Files.writeString(temp.resolve("reply"), response);
     var run = new MutationRuns().submit(review);
     run.completion().toCompletableFuture().get(20, TimeUnit.SECONDS);
@@ -184,8 +237,7 @@ class WorldCommandTest {
         MutationOutcome.Status.REPORTED_SUCCESS, run.outcome().status(), run.outcome().summary());
     assertEquals(String.join(" ", review.arguments()) + "\n", Files.readString(log));
     var evidence = run.evidence().orElseThrow();
-    assertEquals(
-        MutationEvidence.Status.CONSISTENT, evidence.status(), evidence.events().toString());
+    assertEquals(status, evidence.status(), evidence.events().toString());
   }
 
   @Test
@@ -228,6 +280,7 @@ class WorldCommandTest {
   @Test
   void settlementRequiresTheSamePendingWorkAndAConfirmedResult() throws Exception {
     Files.writeString(root.resolve("inspection"), PENDING);
+    Files.writeString(root.resolve(".ae-world/.publish-pending"), "pending");
     var pending = inspect();
     var stale = new WorldSettlement(engine, pending, config);
     Files.writeString(root.resolve("inspection"), WORLD);
@@ -242,14 +295,30 @@ class WorldCommandTest {
         """);
     var unconfirmed = new WorldSettlement(engine, pending, config);
     assertNull(unconfirmed.run(unconfirmed.invocation()).observation());
-    var review = new WorldSettlement(engine, pending, config);
     Files.writeString(root.resolve("after"), WORLD);
+    var review = new WorldSettlement(engine, pending, config);
     var report = review.run(review.invocation());
     var settled =
         assertInstanceOf(CommandReport.Settled.class, report.observation(), report.summary());
     assertNull(settled.world().pending());
     assertEquals(
         ("--json world settle --servers " + config + "\n").repeat(2), Files.readString(log));
+  }
+
+  @Test
+  void settlementRefusesChangedPendingBytesAndServerConfiguration() throws Exception {
+    Files.writeString(root.resolve("inspection"), PENDING);
+    var file = Files.writeString(root.resolve(".ae-world/.publish-pending"), "first");
+    var pending = inspect();
+    var stale = new WorldSettlement(engine, pending, config);
+    Files.writeString(file, "other");
+    assertNull(stale.run(stale.invocation()).observation());
+    var changed = new WorldSettlement(engine, pending, config);
+    Files.writeString(config, Files.readString(config).replace("port\":1", "port\":2"));
+    assertNull(changed.run(changed.invocation()).observation());
+    var link = Files.createSymbolicLink(temp.resolve("alias"), file);
+    assertThrows(IOException.class, () -> new WorldSettlement(engine, pending, link));
+    assertEquals("", Files.readString(log));
   }
 
   @Test

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.workspace.command.CommandDefaults.Choices;
 import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
@@ -31,18 +32,24 @@ public record ReceiptChoices(
       List<String> ids,
       List<String> rollbackIds,
       boolean check,
-      @Nullable String rollbackStoreProblem) {
+      ReceiptStoreInspection.@Nullable Result store) {
     var statuses = new HashMap<String, RecordedStatus>();
-    if (check)
+    if (check && scope.world() != null) {
+      if (store != null)
+        for (var receipt : store.receipts())
+          statuses.put(receipt.id(), new RecordedStatus(receipt.kind(), receipt.state()));
+      for (var id : ids) statuses.putIfAbsent(id, new RecordedStatus("apply", "unavailable"));
+    } else if (check) {
       for (var id : ids) {
-        var world = scope.world();
-        var status =
-            world == null
-                ? ReceiptInspection.recordedStatus(scope.root(), id)
-                : ReceiptInspection.recordedStatus(world, id);
+        var status = ReceiptInspection.recordedStatus(scope.root(), id);
         if (status != null) statuses.put(id, status);
       }
-    return new ReceiptChoices(Choices.from(ids), rollbackIds, statuses, rollbackStoreProblem);
+    }
+    return new ReceiptChoices(
+        Choices.from(ids),
+        rollbackIds,
+        statuses,
+        store == null ? null : store.rollbackStoreProblem());
   }
 
   ReceiptChoices preferring(@Nullable String id) {

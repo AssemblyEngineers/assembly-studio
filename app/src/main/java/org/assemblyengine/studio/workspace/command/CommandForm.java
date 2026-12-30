@@ -224,7 +224,16 @@ public enum CommandForm {
       CommandTarget target, ReceiptInspection.Result result, String changedReason) {
     // A readable ineligible state gives a more useful refusal than the version alone.
     if (result.receipt() != null) {
-      var refusal = ReceiptEligibility.checkReason(result.receipt().recordedStatus());
+      var status = result.receipt().recordedStatus();
+      var world = target.scope().world();
+      if (world != null) {
+        var effective = ReceiptStoreInspection.inspect(world).effectiveStatus(target.id());
+        if (effective == null) return "Studio couldn’t verify this change in world history.";
+        var reason = ReceiptEligibility.checkReason(effective);
+        if (reason != null) return reason;
+        if (!effective.equals(status)) return changedReason;
+      }
+      var refusal = ReceiptEligibility.checkReason(status);
       if (refusal != null) return refusal;
     }
     return target.changed(result.version()) ? changedReason : ReceiptEligibility.readReason(result);

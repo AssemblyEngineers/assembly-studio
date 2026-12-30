@@ -226,6 +226,15 @@ public final class ReceiptStoreInspection {
       return receipts.stream().filter(Receipt::needsReconciliation).toList();
     }
 
+    /// A world keeps the original apply bytes after rollback. Only validated history can say
+    /// whether the selected record still represents a completed apply.
+    public ReceiptInspection.@Nullable RecordedStatus effectiveStatus(String id) {
+      for (var receipt : receipts)
+        if (receipt.id().equals(id))
+          return new ReceiptInspection.RecordedStatus(receipt.kind(), receipt.state());
+      return null;
+    }
+
     public List<Receipt> completedApplies() {
       return receipts.stream()
           .filter(receipt -> receipt.kind().equals("apply") && receipt.state().equals("done"))

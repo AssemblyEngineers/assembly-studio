@@ -371,6 +371,17 @@ public final class MutationReview {
     }
   }
 
+  /// The receipt must contain the exact approval that Studio checked before launch.
+  boolean matchesApproval(Map<String, String> saved, String receipt) {
+    if (world == null || mode != Mode.APPLY || metadata.sandbox()) return true;
+    var approval =
+        snapshot.site.get(Path.of(".ae-world", "reviews", artifact + ".json").toString());
+    var captured = saved.get(Path.of(recordFolder(), receipt, "review.json").toString());
+    return approval != null
+        && approval.length > 0
+        && HexFormat.of().formatHex(approval).equals(captured);
+  }
+
   public ReadTarget readTarget() {
     return new ReadTarget(
         HexFormat.of().formatHex(snapshot.engine), HexFormat.of().formatHex(snapshot.config));
@@ -800,11 +811,52 @@ public final class MutationReview {
     return true;
   }
 
+  /// Settlement may need the pending operation's plan, so include all world plans as well as the
+  /// journal, history, ownership, engine and server configuration in the review.
+  static final class SettlementInputs {
+    private final Snapshot frozen;
+
+    private SettlementInputs(Snapshot frozen) {
+      this.frozen = frozen;
+    }
+
+    static SettlementInputs capture(Invocation invocation, Path config, String pending)
+        throws IOException {
+      var root = invocation.directory();
+      if (config.toRealPath().startsWith(root.toRealPath()))
+        throw new IOException("Choose a servers file outside the world.");
+      try {
+        var snapshot =
+            captureFiles(invocation.executable(), root, config, null, LIMITS, true).snapshot;
+        var digest = snapshot.site.get(Path.of(pending).toString());
+        if (digest == null || digest.length == 0) throw new IOException("Pending work is missing.");
+        return new SettlementInputs(snapshot);
+      } catch (ReviewException failure) {
+        throw new IOException(failure.getMessage(), failure);
+      }
+    }
+
+    boolean matches(Invocation invocation, Path config, String pending) throws IOException {
+      return sameSnapshot(frozen, capture(invocation, config, pending).frozen);
+    }
+  }
+
   /// @param bytes the bytes of the site's files that were checked
   private record Captured(Snapshot snapshot, byte[] configBytes, long bytes) {}
 
   private static Captured captureFiles(
       Path executable, Path site, Path config, @Nullable String plan, Limits limits)
+      throws ReviewException {
+    return captureFiles(executable, site, config, plan, limits, false);
+  }
+
+  private static Captured captureFiles(
+      Path executable,
+      Path site,
+      Path config,
+      @Nullable String plan,
+      Limits limits,
+      boolean settlement)
       throws ReviewException {
     requireBackground();
     try {
@@ -817,7 +869,7 @@ public final class MutationReview {
       byte[] cfg = read(config, MAX_CONFIG, "The servers file is larger than 1 MB: " + config);
       var entries = new TreeMap<String, byte[]>();
       long[] total = {0};
-      inventory(site, site, plan, limits, entries, total, 0);
+      inventory(site, site, plan, limits, entries, total, 0, settlement);
       return new Captured(new Snapshot(engine, hash(cfg), entries), cfg, total[0]);
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
       throw new ReviewException(Failure.UNAVAILABLE);
@@ -881,7 +933,8 @@ public final class MutationReview {
       Limits limits,
       Map<String, byte[]> entries,
       long[] total,
-      int depth)
+      int depth,
+      boolean settlement)
       throws IOException, ReviewException {
     if (depth > limits.depth()) {
       Path nested = root.relativize(dir);
@@ -896,7 +949,7 @@ public final class MutationReview {
     try (var children = Files.newDirectoryStream(dir)) {
       for (Path child : children) {
         String key = root.relativize(child).toString();
-        if (unread(SitePath.slashed(root.relativize(child)), plan)) continue;
+        if (!settlement && unread(SitePath.slashed(root.relativize(child)), plan)) continue;
         if (entries.size() >= limits.entries())
           throw new ReviewException(
               Failure.LIMIT,
@@ -908,7 +961,7 @@ public final class MutationReview {
         if (Files.isSymbolicLink(child)) throw new ReviewException(child);
         if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
           entries.put(key, new byte[0]);
-          inventory(root, child, plan, limits, entries, total, depth + 1);
+          inventory(root, child, plan, limits, entries, total, depth + 1, settlement);
         } else entries.put(key, hashSiteFile(root, child, limits.bytes(), total));
       }
     }
