@@ -90,7 +90,7 @@ final class WorldDocuments {
         refuseMarker(dir.resolve("world.ae"));
         return FileVisitResult.SKIP_SUBTREE;
       }
-      checkAssemblyDirectory(dir);
+      SitePath.checkAssemblyDirectory(dir, dir);
       return FileVisitResult.CONTINUE;
     }
 
@@ -101,7 +101,7 @@ final class WorldDocuments {
       if (!visible(relative)) return FileVisitResult.CONTINUE;
       if (attrs.isSymbolicLink()) throw new IOException("Linked world path: " + file);
       if (!attrs.isRegularFile()) return FileVisitResult.CONTINUE;
-      requireSingleLink(file);
+      SitePath.requireSingleLink(file, file);
       if (headers.contains(relative)) return FileVisitResult.CONTINUE;
       if (isDesign(relative)) designs.add(relative);
       else if (includeText && isText(relative) && DemoSite.textFile(root, file)) text.add(relative);
@@ -112,21 +112,6 @@ final class WorldDocuments {
   private static void refuseMarker(Path marker) throws IOException {
     if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS))
       throw new IOException("Competing world or assembly: " + marker);
-  }
-
-  private static void checkAssemblyDirectory(Path dir) throws IOException {
-    refuseMarker(dir.resolve(".ae-world"));
-  }
-
-  /// A regular file can still be another name for a header or a private store entry.
-  private static void requireSingleLink(Path file) throws IOException {
-    try {
-      if (!Integer.valueOf(1)
-          .equals(Files.getAttribute(file, "unix:nlink", LinkOption.NOFOLLOW_LINKS)))
-        throw new IOException("Linked world path: " + file);
-    } catch (UnsupportedOperationException | IllegalArgumentException unsupported) {
-      throw new IOException("Cannot check links for world document: " + file, unsupported);
-    }
   }
 
   private boolean visible(Path path) {
@@ -183,9 +168,9 @@ final class WorldDocuments {
   }
 
   private void checkDocument(Path path) throws IOException {
-    requireSingleLink(root.resolve(path));
+    SitePath.requireSingleLink(root.resolve(path), root.resolve(path));
     for (Path dir = path.getParent(); dir != null; dir = dir.getParent())
-      checkAssemblyDirectory(root.resolve(dir));
+      SitePath.checkAssemblyDirectory(root.resolve(dir), root.resolve(dir));
   }
 
   Path resolve(Path path) throws IOException {

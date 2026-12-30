@@ -1251,6 +1251,7 @@ class ModuleContextTest {
         Files.writeString(root.resolve(design), "saved");
         Files.writeString(root.resolve("bay/assembly_design.ae"), "other");
         Files.writeString(root.resolve("world.lock"), "locked");
+        Files.writeString(root.resolve("bay/world.ae"), "local design");
         var header =
             "site hall {\n  language = 1\n  uses = [\"test.module\"]\n"
                 + "  dimension = \"minecraft:overworld\"\n  bounds = { min = [0,0,0] max = [1,2,3] }\n}\n";
@@ -1259,7 +1260,7 @@ class ModuleContextTest {
         assertArrayEquals(bytes, files.readBytes("site.ae", bytes.length));
         assertThrows(IOException.class, () -> files.readBytes("site.ae", bytes.length - 1));
         assertEquals(
-            List.of(".ae", "ae.lock", "assembly.ae", "assembly_design.ae", "site.ae"),
+            List.of(".ae", "ae.lock", "assembly.ae", "assembly_design.ae", "site.ae", "world.ae"),
             files.list("."));
         assertEquals("locked", files.readText("ae.lock"));
         assertEquals(
@@ -1274,6 +1275,9 @@ class ModuleContextTest {
         assertEquals("unsaved", files.readDesignText("assembly.ae", 7));
         assertThrows(IOException.class, () -> files.readDesignText("assembly.ae", 6));
         server.openDocument(Path.of("world.ae"), "world hall { format = 2 language = 1 }");
+        server.openDocument(Path.of("bay/world.ae"), "local edit");
+        assertEquals("local design", files.readText("world.ae"));
+        assertEquals("local edit", files.readDesignText("world.ae"));
         assertEquals(
             header.replace("  uses = [\"test.module\"]\n", ""), files.readDesignText("site.ae"));
         assertEquals(header, files.readText("site.ae"));
@@ -1328,7 +1332,6 @@ class ModuleContextTest {
                 ".ae/components",
                 ".ae/jobs",
                 ".ae-world/undo.pack",
-                "world.ae",
                 "world.lock",
                 "alias/state",
                 ".ae/test.module/link",
@@ -1354,6 +1357,44 @@ class ModuleContextTest {
             services.checkpointStores);
         Files.writeString(root.resolve(".ae-world/format.json"), "{}");
         assertThrows(IOException.class, () -> files.readText("data/panels.aekit"));
+      } finally {
+        edt(() -> {
+          context.close();
+          return null;
+        });
+      }
+    }
+  }
+
+  @Test
+  void worldModuleRefusesHardLinksAndNestedWorldsAfterTheContextOpens() throws Exception {
+    try (var server = new LanguageServerSession()) {
+      var context = worldContext(server, new TestModuleServices(), false);
+      try {
+        var files = edt(context::siteFiles);
+        var parts = Files.createDirectories(root.resolve("bay/inner/parts"));
+        var alias = parts.resolve("alias.ae");
+        var name = "inner/parts/alias.ae";
+        Files.writeString(root.resolve(".ae-world/undo.pack"), "archive");
+        for (var source : List.of("world.ae", "bay/assembly.ae", ".ae-world/undo.pack")) {
+          Files.createLink(alias, root.resolve(source));
+          assertThrows(IOException.class, () -> files.readText(name));
+          assertThrows(IOException.class, () -> files.readBytes(name, 1024));
+          assertThrows(IOException.class, () -> files.readDesignText(name));
+          assertThrows(IOException.class, () -> files.list("inner/parts"));
+          Files.delete(alias);
+        }
+        Files.writeString(alias, "saved");
+        server.openDocument(Path.of("bay").resolve(name), "unsaved");
+        assertEquals("unsaved", files.readDesignText(name));
+        Files.createDirectory(root.resolve("bay/inner/.ae-world"));
+        assertThrows(IOException.class, () -> files.readText(name));
+        assertThrows(IOException.class, () -> files.readBytes(name, 1024));
+        assertThrows(IOException.class, () -> files.readDesignText(name));
+        assertThrows(IOException.class, () -> files.list("inner/parts"));
+        assertThrows(IOException.class, () -> files.list("."));
+        Files.delete(alias);
+        assertThrows(IOException.class, () -> files.readDesignText(name));
       } finally {
         edt(() -> {
           context.close();

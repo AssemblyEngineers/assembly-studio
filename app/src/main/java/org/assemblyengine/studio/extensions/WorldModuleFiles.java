@@ -81,7 +81,7 @@ final class WorldModuleFiles {
                 if (visible(entry)) names.add(SitePath.slashed(entry));
               }
             }
-            directory.verify();
+            verify(logical, target, directory);
             if (logical.toString().isEmpty()) {
               names.add(SITE.toString());
               names.add(HIDDEN.toString());
@@ -123,7 +123,7 @@ final class WorldModuleFiles {
           if (file.attributes().size() > limit)
             throw new IOException(logical + " exceeds the byte limit.");
           var bytes = ConfinedFiles.readBytes(root.resolve(target), limit);
-          file.verify();
+          verify(logical, target, file);
           return bytes;
         });
   }
@@ -174,14 +174,14 @@ final class WorldModuleFiles {
       throw new IOException("A regular site file is required");
     var buffer = editor == null ? Optional.<String>empty() : editor.apply(target);
     if (buffer.isPresent()) {
-      file.verify();
+      verify(logical, target, file);
       return buffer.get();
     }
     try (var directory =
             ConfinedFiles.openDirectory(Objects.requireNonNull(root.resolve(target).getParent()));
         var channel = ConfinedFiles.openFile(directory, target)) {
       var text = ModuleContext.decodeUtf8(channel, SitePath.slashed(logical), limit);
-      file.verify();
+      verify(logical, target, file);
       return text;
     }
   }
@@ -200,7 +200,6 @@ final class WorldModuleFiles {
     if (path.startsWith(store)) return privateStore(path);
     if (path.startsWith(HIDDEN)
         || path.startsWith(SHARED)
-        || path.startsWith("world.ae")
         || path.startsWith("world.lock")
         || path.getName(0).toString().equals(renamed)) throw outside();
     return assembly.resolve(path);
@@ -227,12 +226,30 @@ final class WorldModuleFiles {
         throw new NotDirectoryException(SitePath.slashed(logical));
     }
     var file = SitePath.observe(root, target);
+    checkBoundary(logical, target, file);
     if (file == null) return null;
     if (!absolute.toRealPath(LinkOption.NOFOLLOW_LINKS).endsWith(target)) throw outside();
     if (ModuleContext.solverStore(logical)
         && logical.getNameCount() == 5
         && file.attributes().isDirectory()) throw outside();
     return file;
+  }
+
+  private void checkBoundary(Path logical, Path target, SitePath.@Nullable Observation file)
+      throws IOException {
+    if (file != null && file.attributes().isRegularFile())
+      SitePath.requireSingleLink(root.resolve(target), logical);
+    if (!target.startsWith(assembly)) return;
+    var directory = file != null && file.attributes().isDirectory() ? target : target.getParent();
+    while (directory != null) {
+      SitePath.checkAssemblyDirectory(root.resolve(directory), assembly.relativize(directory));
+      directory = directory.getParent();
+    }
+  }
+
+  private void verify(Path logical, Path target, SitePath.Observation file) throws IOException {
+    file.verify();
+    checkBoundary(logical, target, file);
   }
 
   private interface Read<T> {

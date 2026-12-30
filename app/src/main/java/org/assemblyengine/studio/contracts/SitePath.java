@@ -41,6 +41,23 @@ public final class SitePath {
     }
   }
 
+  /// A folder can become a nested world after the original inspection.
+  public static void checkAssemblyDirectory(Path dir, Path display) throws IOException {
+    if (!Files.notExists(dir.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS))
+      throw new IOException("Competing world or assembly: " + display.resolve(".ae-world"));
+  }
+
+  /// A regular file can still be another name for a header or a private store entry.
+  public static void requireSingleLink(Path file, Path display) throws IOException {
+    try {
+      if (!Integer.valueOf(1)
+          .equals(Files.getAttribute(file, "unix:nlink", LinkOption.NOFOLLOW_LINKS)))
+        throw new IOException("Linked world path: " + display);
+    } catch (UnsupportedOperationException | IllegalArgumentException unsupported) {
+      throw new IOException("Cannot check links for world document: " + display, unsupported);
+    }
+  }
+
   /// A site-relative path with `/` between its names, whatever the platform's separator. A name may
   /// hold a backslash on macOS, so it is never rewritten.
   public static String slashed(Path relative) {
