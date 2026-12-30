@@ -370,11 +370,17 @@ public final class ProcessRunner {
         throw new IOException("The world folder changed: " + root);
       return;
     }
+    var arguments = invocation.arguments();
     if (world == null) {
+      // A displayed invocation is data. It must never grant the reviewed command's permission.
+      var words = arguments.stream().filter(arg -> !arg.startsWith("-")).limit(2).toList();
+      if (words.size() == 2
+          && words.getFirst().equals("world")
+          && List.of("convert", "undo-conversion", "recover").contains(words.getLast()))
+        throw new IOException("Review world conversion, undo or recovery before running it.");
       NewerWorld.requireOlderForm(root);
       return;
     }
-    var arguments = invocation.arguments();
     if (invocation.engine() == null
         || arguments.size() < 2
         || !arguments.subList(0, 2).equals(List.of("--json", "check-solve")))

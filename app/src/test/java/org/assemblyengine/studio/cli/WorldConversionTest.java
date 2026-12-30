@@ -56,6 +56,7 @@ class WorldConversionTest {
   private final List<WorldConversion.Layout> reopened = new ArrayList<>();
   private List<Finding> external = List.of();
   private boolean closed;
+  private boolean shutdownFailed;
   private WorldConversion conversion;
 
   @BeforeEach
@@ -108,9 +109,10 @@ class WorldConversionTest {
             root,
             new MutationRuns(),
             new WorldConversion.Session() {
-              public void closeAndWait(Path selected) {
+              public void closeAndWait(Path selected) throws IOException {
                 assertEquals(root, selected);
                 assertFalse(closed);
+                if (shutdownFailed) throw new IOException("Serve may still be running.");
                 closed = true;
               }
 
@@ -141,6 +143,34 @@ class WorldConversionTest {
     } catch (NoSuchAlgorithmException impossible) {
       throw new AssertionError(impossible);
     }
+  }
+
+  @Test
+  void shutdownFailureDoesNotInspectOrReopenOverALiveWriter() throws IOException {
+    shutdownFailed = true;
+    assertThrows(IOException.class, () -> conversion.convert("bay"));
+    assertTrue(Files.readAllLines(log).isEmpty());
+    assertTrue(reopened.isEmpty());
+    shutdownFailed = false;
+    conversion.convert("bay").close();
+    assertEquals(List.of(new WorldConversion.Layout(root, "hall", null)), reopened);
+  }
+
+  @Test
+  void ordinarySubmissionCannotRunTheDisplayedCommandAfterCancellationOrRefusal()
+      throws IOException {
+    var cancelled = conversion.convert("bay");
+    cancelled.close();
+    external = List.of(new Finding("local", "Unfinished apply."));
+    try (var blocked = conversion.convert("bay")) {
+      assertEquals(external, blocked.refusals());
+      for (var invocation : List.of(cancelled.invocation(), blocked.invocation())) {
+        var result = new ProcessRunner(1024).run(invocation);
+        assertInstanceOf(ProcessRunner.StartupFailure.class, result);
+        assertEquals(ProcessRunner.Launch.NOT_LAUNCHED, result.lifecycle().launch());
+      }
+    }
+    assertTrue(Files.readAllLines(log).stream().noneMatch(line -> line.contains("--confirm")));
   }
 
   @Test
@@ -266,8 +296,7 @@ class WorldConversionTest {
     assertEquals(List.of(new WorldConversion.Layout(root, "hall", "bay")), reopened);
   }
 
-  @Test
-  void undoBindsTheInspectedAssemblyAndReopensItsOwnLayoutOnFailure() throws IOException {
+  private void prepareUndo() throws IOException {
     Files.delete(root.resolve("site.ae"));
     Files.createFile(root.resolve("world.ae"));
     Files.createFile(Files.createDirectory(root.resolve("bay")).resolve("assembly.ae"));
@@ -276,6 +305,34 @@ class WorldConversionTest {
         "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
     Files.writeString(inspection, WORLD);
     Files.writeString(response, envelope(preview.replace("convert", "undo"), 101));
+  }
+
+  @Test
+  void undoRequiresSettlementAtBothInspections() throws IOException {
+    prepareUndo();
+    var pending =
+        WORLD
+            .replace("world.ae", ".ae-world/.publish-pending")
+            .replace("\"operation\":null", "\"operation\":\"publish\"")
+            .replace("\"settlement\":null", "\"settlement\":\"ae world settle\"");
+    Files.writeString(inspection, pending);
+    var failure = assertThrows(IOException.class, conversion::undo);
+    assertTrue(failure.getMessage().contains("ae world settle"));
+    assertEquals(List.of(INSPECT, INSPECT), Files.readAllLines(log));
+    Files.writeString(inspection, WORLD);
+    var review = conversion.undo();
+    Files.writeString(inspection, pending);
+    assertThrows(IOException.class, review::confirm);
+    assertEquals(
+        List.of(
+            INSPECT, INSPECT, INSPECT, "world undo-conversion --preview --json", INSPECT, INSPECT),
+        Files.readAllLines(log));
+    assertEquals(2, reopened.size());
+  }
+
+  @Test
+  void undoBindsTheInspectedAssemblyAndReopensItsOwnLayoutOnFailure() throws IOException {
+    prepareUndo();
     var review = conversion.undo();
     assertEquals(
         List.of(

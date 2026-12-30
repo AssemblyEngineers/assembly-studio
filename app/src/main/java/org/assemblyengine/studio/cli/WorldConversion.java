@@ -78,6 +78,12 @@ public final class WorldConversion {
     try {
       checkRoot();
       session.closeAndWait(root);
+    } catch (IOException | RuntimeException failure) {
+      // The caller may still own a running writer. Only a confirmed shutdown permits reopening.
+      lease.release();
+      throw failure;
+    }
+    try {
       var inspection = inspect();
       if (operation == null
           && inspection instanceof WorldInspection.Interrupted interrupted
@@ -97,6 +103,7 @@ public final class WorldConversion {
             lease, site, operation, selected, List.of("world", "convert", "--assembly", selected));
       }
       if (operation == Operation.UNDO && inspection instanceof WorldInspection.World world) {
+        requireSettled(world);
         return preview(
             lease, world, operation, world.assembly().name(), List.of("world", "undo-conversion"));
       }
@@ -109,6 +116,13 @@ public final class WorldConversion {
       }
       throw failure;
     }
+  }
+
+  private static void requireSettled(WorldInspection.World world) throws IOException {
+    var pending = world.pending();
+    if (pending != null)
+      throw new IOException(
+          "Settle " + pending.path() + " with " + pending.settlement() + " before undo.");
   }
 
   private Review preview(
@@ -263,6 +277,7 @@ public final class WorldConversion {
         } else if (inspection instanceof WorldInspection.World world
             && current instanceof WorldInspection.World next
             && world.sameScope(next)) {
+          requireSettled(next);
           fresh =
               read(
                   Objects.requireNonNull(previewCommand),
