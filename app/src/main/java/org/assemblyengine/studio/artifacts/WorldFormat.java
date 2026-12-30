@@ -9,13 +9,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.jspecify.annotations.Nullable;
 
 /// The record boundary for a world already identified by the Engine's inspection. An artifact
 /// reader must never infer a legacy scope from a directory or a local name.
 public final class WorldFormat {
-  private static final String NAME = "[a-z][a-z0-9_]*";
-  private static final String FORMAT = ".ae-world/format.json";
+  static final String NAME = "[a-z][a-z0-9_]*";
+  static final String FORMAT = ".ae-world/format.json";
   private final Path root;
   private final String world;
   private final String assembly;
@@ -44,17 +45,15 @@ public final class WorldFormat {
     Path file = directory.resolve(FORMAT);
     String text = declaration(directory);
     try {
-      if (!(ArtifactJson.parse(text) instanceof Map<?, ?> members)
-          || !members
-              .keySet()
-              .equals(
-                  members.containsKey("legacy")
-                      ? Set.of("features", "format", "world", "legacy")
-                      : Set.of("features", "format", "world")))
+      var members = members(text);
+      if (newer(members)) throw new IllegalArgumentException(NewerWorld.TITLE);
+      if (!members
+          .keySet()
+          .equals(
+              members.containsKey("legacy")
+                  ? Set.of("features", "format", "world", "legacy")
+                  : Set.of("features", "format", "world")))
         throw new IllegalArgumentException("Invalid world declaration");
-      if (!Long.valueOf(2).equals(members.get("format"))
-          || !List.of().equals(members.get("features")))
-        throw new IllegalArgumentException("This world needs a newer Studio");
       if (!world.matches(NAME) || !assembly.matches(NAME) || !world.equals(members.get("world")))
         throw new IllegalArgumentException("World identity mismatch");
       Legacy legacy =
@@ -63,6 +62,37 @@ public final class WorldFormat {
     } catch (IllegalArgumentException invalid) {
       throw new IOException(file + ": " + invalid.getMessage(), invalid);
     }
+  }
+
+  /// An invalid inspection has no identity. Recognize a later declaration without granting access
+  /// or trying to interpret its fields as format 2.
+  static boolean newer(Path root) throws IOException {
+    try {
+      return newer(members(declaration(root)));
+    } catch (IllegalArgumentException invalid) {
+      return false;
+    }
+  }
+
+  private static Map<?, ?> members(String text) {
+    if (ArtifactJson.parse(text) instanceof Map<?, ?> members) return members;
+    throw new IllegalArgumentException("Invalid world declaration");
+  }
+
+  private static boolean newer(Map<?, ?> members) {
+    if (!(members.get("format") instanceof Long version)
+        || version < 2
+        || !(members.get("world") instanceof String name)
+        || !name.matches(NAME)
+        || !(members.get("features") instanceof List<?> features))
+      throw new IllegalArgumentException("Invalid world declaration");
+    String previous = "";
+    for (var feature : features) {
+      if (!(feature instanceof String next) || CanonicalJson.compareCodePoints(previous, next) >= 0)
+        throw new IllegalArgumentException("Invalid world features");
+      previous = next;
+    }
+    return version > 2 || !features.isEmpty();
   }
 
   private static String declaration(Path root) throws IOException {

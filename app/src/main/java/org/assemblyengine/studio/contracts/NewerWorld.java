@@ -3,14 +3,16 @@ package org.assemblyengine.studio.contracts;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.jspecify.annotations.Nullable;
 
-/// The one place that decides whether a folder holds a world in the form a newer version of
-/// Assembly writes, and what Studio says about it. Studio reads nothing from such a folder and
-/// writes nothing into it.
+/// Keeps legacy readers and writers out of world layouts. Only the Engine inspection can authorize
+/// opening a world, including one selected through its assembly folder.
 public final class NewerWorld {
   public static final String TITLE = "This world needs a newer Studio";
   private static final String OPEN =
@@ -26,11 +28,40 @@ public final class NewerWorld {
 
   private NewerWorld() {}
 
-  /// A folder with `site.ae` is a site in today's form, whatever else it holds.
+  /// The command directory for `ae world inspect --json`, or empty for a legacy site or an
+  /// unrelated folder. Keep the original selection for checking the response. A marker alone can
+  /// require inspection even when a header is missing, but never identifies a valid world.
+  public static Optional<Path> inspectionRoot(Path selected) {
+    Path folder = selected.toAbsolutePath().normalize();
+    if (rootCandidate(folder)) return Optional.of(folder);
+    if (!Files.notExists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS))
+      return Optional.empty();
+    Path parent = folder.getParent();
+    if (parent != null && rootCandidate(parent)) return Optional.of(parent);
+    return header(folder.resolve("assembly.ae")) ? Optional.of(folder) : Optional.empty();
+  }
+
+  private static boolean rootCandidate(Path folder) {
+    if (folder.getFileName() == null) return false;
+    try {
+      WorldFormat.checkConversion(folder);
+    } catch (IOException interrupted) {
+      return true;
+    }
+    if (!Files.notExists(folder.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS)) return true;
+    // Both header names are also legal design filenames in a site.
+    return Files.notExists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS)
+        && header(folder.resolve("world.ae"));
+  }
+
+  private static boolean header(Path path) {
+    return !Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+        && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS);
+  }
+
+  /// Legacy callers must refuse even a supported world. Their paths are relative to a site.
   public static boolean at(Path folder) {
-    return Files.notExists(folder.resolve("site.ae"))
-        && (Files.isRegularFile(folder.resolve("world.ae"))
-            || Files.isRegularFile(folder.resolve("assembly.ae")));
+    return inspectionRoot(folder).isPresent();
   }
 
   /// [#at] for a file that no site is known for. The nearest `site.ae` above it ends the search:
@@ -42,7 +73,8 @@ public final class NewerWorld {
     if (absolute.startsWith(own)) return false;
     var found = false;
     for (var folder = absolute.getParent(); folder != null; folder = folder.getParent()) {
-      if (Files.exists(folder.resolve("site.ae"))) return false;
+      if (Files.exists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS))
+        return rootCandidate(folder);
       found = found || at(folder);
     }
     return found;
