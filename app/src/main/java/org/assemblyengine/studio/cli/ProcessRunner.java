@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.jspecify.annotations.Nullable;
 
@@ -338,6 +339,9 @@ public final class ProcessRunner {
     // Registration precedes cancellation. A request writer must never block closing the runner.
     synchronized (this) {
       if (cancelled) return new Cancelled(evidence(OptionalInt.empty()), Lifecycle.notLaunched());
+      // A command run in a converted world could write the old files back.
+      if (NewerWorld.at(invocation.directory()))
+        return new StartupFailure(new NewerWorld.Refused(), Lifecycle.notLaunched());
       try {
         startProcess(invocation, engine);
       } catch (IOException e) {

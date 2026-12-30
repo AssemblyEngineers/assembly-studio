@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
 
 /// A failed multi-file edit reverses only the writes it completed, in reverse order. Each operation
@@ -59,6 +60,9 @@ final class EditTransaction {
             stuck.add(done.get(i).name());
           }
         }
+        // The refusal of a converted world says it all, when there was nothing to put back.
+        if (e instanceof NewerWorld.Refused && done.isEmpty())
+          return new Result(Optional.of(new Refused(NewerWorld.SENTENCE, e.toString())), List.of());
         var message =
             (forward ? "Studio couldn’t apply the edit to " : "Studio couldn’t undo the edit to ")
                 + step.name()

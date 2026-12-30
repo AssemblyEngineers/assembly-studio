@@ -12,6 +12,7 @@ import java.util.Objects;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 import org.jspecify.annotations.Nullable;
 
@@ -47,6 +48,7 @@ final class LocalDocumentWrite {
 
   void write(@Nullable String expected, @Nullable String text, DiskWrites diskWrites)
       throws IOException {
+    NewerWorld.requireOlderForm(root);
     confined(root, file);
     var target = root.resolve(file);
     var locked = LibraryStore.readOnlyReason(root, target);
@@ -97,6 +99,7 @@ final class LocalDocumentWrite {
   }
 
   void removeMade(DiskWrites diskWrites) {
+    if (NewerWorld.at(root)) made.clear();
     for (int i = made.size() - 1; i >= 0; i--) {
       try {
         var dir = made.get(i);

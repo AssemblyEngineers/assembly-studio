@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.jspecify.annotations.Nullable;
@@ -760,6 +761,7 @@ public final class Annotations {
       var output = encode(current);
       // file() is always a name inside the site's folder.
       var folder = Objects.requireNonNull(file.getParent());
+      NewerWorld.requireOlderForm(site);
       Files.createDirectories(folder);
       try {
         Files.writeString(folder.resolve(".gitignore"), "*\n", StandardOpenOption.CREATE_NEW);

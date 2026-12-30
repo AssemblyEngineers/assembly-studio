@@ -17,6 +17,8 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +29,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.ConvertedWorld;
+import org.assemblyengine.studio.TreeSnapshot;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -600,6 +605,22 @@ class ElementRenameTest {
     assertEquals(
         "detail", Files.readString(root.resolve("data/stores/example.tool/" + name + "/detail")));
     assertEquals("shared", Files.readString(root.resolve("data/stores/example.road/global")));
+  }
+
+  @Test
+  void aRenamePreparedBeforeTheFolderWasConvertedWritesNothing() throws Exception {
+    var prepared = prepare(server(), "new_road");
+    ConvertedWorld.convert(root);
+    var solved = root.resolve("data/solved");
+    var untouched = FileTime.from(Instant.EPOCH);
+    Files.setLastModifiedTime(solved, untouched);
+    var before = TreeSnapshot.of(root);
+
+    var refused = assertThrows(IOException.class, () -> prepared.commit(() -> {}));
+
+    assertTrue(NewerWorld.saidIn(refused.getMessage()), refused.getMessage());
+    assertEquals(before, TreeSnapshot.of(root));
+    assertEquals(untouched, Files.getLastModifiedTime(solved), "nothing moved, not even and back");
   }
 
   private void write(Path file, String text) throws IOException {

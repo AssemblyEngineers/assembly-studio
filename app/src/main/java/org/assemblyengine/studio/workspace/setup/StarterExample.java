@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import org.assemblyengine.studio.cli.ServerInfo;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -76,6 +77,7 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
   /// Writes under the real site folder the wizard just checked. CREATE_NEW protects both names if
   /// another writer arrives after the check.
   void write(Path site) throws IOException {
+    NewerWorld.requireOlderForm(site);
     var plots = site.resolve("plots");
     if (Files.exists(plots, LinkOption.NOFOLLOW_LINKS)) {
       if (!Files.isDirectory(plots, LinkOption.NOFOLLOW_LINKS))

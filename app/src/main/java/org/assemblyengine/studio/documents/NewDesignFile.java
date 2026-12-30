@@ -13,6 +13,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.jspecify.annotations.Nullable;
 
 /// Names and creates a design file in a site.
@@ -234,7 +235,8 @@ public final class NewDesignFile {
     /// Removes the file and the folders made for it. The file is removed only while it is still
     /// empty, and a folder only while nothing else is in it.
     public void remove() {
-      if (added.isEmpty() || !removeEmptyFile(added.getFirst())) return;
+      if (added.isEmpty() || NewerWorld.holds(added.getFirst())) return;
+      if (!removeEmptyFile(added.getFirst())) return;
       for (var folder : added.subList(1, added.size())) {
         try {
           Files.delete(folder);
@@ -283,6 +285,7 @@ public final class NewDesignFile {
   /// Writes a new file with `text`, and the folders on the way that the site lacks, without opening
   /// any file that took the name.
   static Created write(Path root, Path file, String text) throws IOException {
+    NewerWorld.requireOlderForm(root);
     byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
     var made = new ArrayList<Path>();
     try {

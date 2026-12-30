@@ -12,7 +12,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.assemblyengine.studio.ConvertedWorld;
+import org.assemblyengine.studio.TreeSnapshot;
 import org.assemblyengine.studio.cli.ServerInfo;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Answer;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Block;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Column;
@@ -306,5 +309,15 @@ class StarterExampleTest {
     columns.set(index, new Answer(columns.get(index).column(), status, hit));
     return new Result(
         ground.snapshot(), ground.registry(), ground.dimension(), columns, ground.blocks());
+  }
+
+  @Test
+  void noExampleIsWrittenIntoAConvertedFolder() throws Exception {
+    ConvertedWorld.convert(site);
+    var before = TreeSnapshot.of(site);
+
+    assertThrows(NewerWorld.Refused.class, () -> new StarterExample(13, 13, 64, 79).write(site));
+
+    assertEquals(before, TreeSnapshot.of(site));
   }
 }

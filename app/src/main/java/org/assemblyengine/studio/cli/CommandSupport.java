@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.function.BiFunction;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.jspecify.annotations.Nullable;
 
 final class CommandSupport {
@@ -160,6 +161,10 @@ final class CommandSupport {
       }
       return withStderr(events.apply(stdout, nonzero.exitCode()), stderr);
     }
+    if (result instanceof ProcessRunner.StartupFailure failure
+        && failure.cause() instanceof NewerWorld.Refused)
+      return new CommandReport(
+          NewerWorld.TEXT, "", "", result.lifecycle(), null, NewerWorld.TITLE + ".");
     if (result instanceof ProcessRunner.StartupFailure failure)
       return new CommandReport(
           "Startup failure: " + message(failure.cause()) + exitSuffix(OptionalInt.empty()),

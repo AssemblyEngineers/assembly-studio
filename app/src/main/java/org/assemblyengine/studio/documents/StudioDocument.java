@@ -18,6 +18,7 @@ import java.util.Optional;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
@@ -257,6 +258,7 @@ public final class StudioDocument {
   }
 
   private Optional<SaveConflict> replaceRemakingFolder(DiskVersion expected) throws IOException {
+    requireOlderForm();
     if (siteRoot != null
         && readOnlyReason() == null
         && Files.notExists(path.getParent(), LinkOption.NOFOLLOW_LINKS)) {
@@ -296,7 +298,14 @@ public final class StudioDocument {
             + " now points to a different file. Restore the original file location.");
   }
 
+  /// Asked before anything else at a write, so that a converted world is never answered with a
+  /// conflict or a moved folder, both of which offer a way to write.
+  private void requireOlderForm() throws NewerWorld.Refused {
+    if (siteRoot != null) NewerWorld.requireOlderForm(siteRoot);
+  }
+
   private Optional<SaveConflict> replace(DiskVersion expected) throws IOException {
+    requireOlderForm();
     checkSitePath();
     // Refused here, at the write, so that no route to a save reaches the library store.
     var locked = readOnlyReason();

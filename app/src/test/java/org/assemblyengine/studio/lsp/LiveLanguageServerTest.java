@@ -20,7 +20,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import org.assemblyengine.studio.ConvertedWorld;
 import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -1404,6 +1406,52 @@ class LiveLanguageServerTest {
         DocumentLifecycle.touched(history, 1, 4, 10));
     // Edits that do not lead from the checked version to the current one say nothing.
     assertNull(DocumentLifecycle.touched(history.subList(1, 3), 1, 4, 10));
+  }
+
+  @Test
+  void noJobStartsInAFolderThatWasConverted() throws Exception {
+    Path script = dir.resolve("jobs.py");
+    Files.writeString(
+        script,
+        """
+        import sys,json
+        def send(v):
+          b=json.dumps(v).encode(); sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b); sys.stdout.buffer.flush()
+        def recv():
+          headers={}
+          while True:
+            line=sys.stdin.buffer.readline()
+            if not line: sys.exit(0)
+            if line in (b'\\r\\n',b'\\n'): break
+            k,v=line.decode().split(':',1); headers[k.lower()]=v.strip()
+          return json.loads(sys.stdin.buffer.read(int(headers['content-length'])))
+        while True:
+          m=recv(); method=m.get('method'); i=m.get('id')
+          if method=='initialize': send({'jsonrpc':'2.0','id':i,'result':{'capabilities':{'positionEncoding':'utf-16'}}})
+          elif method in ('ae/job/start','ae/job/discard','ae/job/cancel','shutdown'):
+            send({'jsonrpc':'2.0','id':i,'result':method})
+          elif method=='exit': sys.exit(0)
+        """);
+    var site = dir.resolve("hall");
+    Files.createDirectories(site);
+    try (var server =
+        servers.track(new LiveLanguageServer(List.of("python3", script.toString()), site))) {
+      await(() -> server.state() == LanguageServer.State.READY);
+      assertEquals(
+          "ae/job/start", server.request("ae/job/start", Map.of()).get(3, TimeUnit.SECONDS));
+
+      ConvertedWorld.convert(site);
+
+      for (var method : List.of("ae/job/start", "ae/job/discard")) {
+        var refused =
+            assertThrows(
+                ExecutionException.class,
+                () -> server.request(method, Map.of()).get(3, TimeUnit.SECONDS));
+        assertEquals(NewerWorld.SENTENCE, refused.getCause().getMessage());
+      }
+      assertEquals(
+          "ae/job/cancel", server.request("ae/job/cancel", Map.of()).get(3, TimeUnit.SECONDS));
+    }
   }
 
   private static List<String> messages(LiveLanguageServer server, String file) {

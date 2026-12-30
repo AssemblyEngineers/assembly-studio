@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.assemblyengine.studio.ConvertedWorld;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -44,6 +46,19 @@ class ProcessRunnerTest {
                     .getLocation()
                     .toExternalForm()))
         .toString();
+  }
+
+  @Test
+  void noCommandStartsInAConvertedFolder() throws Exception {
+    ConvertedWorld.convert(directory);
+
+    var result = new ProcessRunner(1000).run(fixture("args", "apply"));
+
+    var refused = assertInstanceOf(ProcessRunner.StartupFailure.class, result);
+    assertInstanceOf(NewerWorld.Refused.class, refused.cause());
+    var report =
+        CommandSupport.report(result, (stdout, code) -> new CommandReport("ran", stdout, ""));
+    assertTrue(report.summary().startsWith(NewerWorld.TEXT), report.summary());
   }
 
   @Test

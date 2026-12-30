@@ -28,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 import org.assemblyengine.studio.cli.CheckSolve;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
@@ -131,8 +132,8 @@ public final class SolverAcceptance {
     } catch (SitePath.ReadFailure failure) {
       if (failure.siteRoot()) throw new Refusal(Check.INVALID_SOURCE, failure);
       throw new IOException(failure.getMessage() + " " + failure.permissions() + ".", failure);
-    } catch (SolverOffer.Invalid invalid) {
-      throw invalid;
+    } catch (SolverOffer.Invalid | NewerWorld.Refused said) {
+      throw said;
     } catch (IOException failure) {
       throw new IOException(
           "Studio can’t open " + LOCK + ". Check the file’s permissions.", failure);

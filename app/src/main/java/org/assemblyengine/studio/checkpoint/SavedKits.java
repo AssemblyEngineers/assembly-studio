@@ -13,6 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.jspecify.annotations.Nullable;
 
 /// Copies of the kits a review gave up holding, in a folder of the site that holds no design and no
@@ -46,6 +47,7 @@ public record SavedKits(String folder, List<String> kits, List<String> unread) {
   ///
   /// @throws IOException if a copy cannot be written, naming it and why; what was made is removed
   static Press write(Path site, String name, List<Copy> copies) throws IOException {
+    NewerWorld.requireOlderForm(site);
     var readable = new ArrayList<Copy>();
     var unread = new LinkedHashSet<String>();
     for (var copy : copies)

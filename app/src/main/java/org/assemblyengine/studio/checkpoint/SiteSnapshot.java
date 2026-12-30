@@ -19,6 +19,7 @@ import java.util.TreeSet;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 
 /// Copies a site's covered files into a new checkpoint folder. A checkpoint can become the only
@@ -94,6 +95,7 @@ final class SiteSnapshot {
       List<String> data,
       Optional<Map<String, String>> reviewed)
       throws IOException {
+    NewerWorld.requireOlderForm(site);
     var directory = checkpoints.resolve(Long.toString(id));
     StoreFiles.deleteTree(directory);
     try {

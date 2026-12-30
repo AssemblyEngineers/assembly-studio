@@ -31,6 +31,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
@@ -1771,6 +1772,8 @@ public final class CheckpointStore {
   }
 
   private void recordRestore(RestoreJournal journal) throws IOException {
+    // Before the record, so that a refused restore leaves none to finish.
+    NewerWorld.requireOlderForm(site);
     restoreRecord.record(journal);
     pendingHistoryReplay = null;
     interruptedRestore = null;

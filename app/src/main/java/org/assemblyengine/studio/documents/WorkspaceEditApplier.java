@@ -23,6 +23,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SourceLines;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
@@ -194,6 +195,7 @@ public final class WorkspaceEditApplier {
     }
 
     private Replay undoEdit() {
+      if (converted()) return Replay.refused(NewerWorld.SENTENCE);
       if (undone) return Replay.refused("The edit has been undone already.");
       var blocked = diskRefusal();
       if (blocked.isPresent()) return Replay.refused(blocked.orElseThrow());
@@ -216,6 +218,7 @@ public final class WorkspaceEditApplier {
     }
 
     private Replay redoEdit() {
+      if (converted()) return Replay.refused(NewerWorld.SENTENCE);
       if (!undone) return Replay.refused("Undo the design edit before redoing it.");
       var changedOnDisk = diskRefusal();
       if (changedOnDisk.isPresent()) return Replay.refused(changedOnDisk.orElseThrow());
@@ -256,6 +259,7 @@ public final class WorkspaceEditApplier {
 
     private Replay replayTextEdit(boolean redo, String title) {
       if (!textOnly()) throw new IllegalStateException("This edit is not a text edit.");
+      if (converted()) return Replay.refused(NewerWorld.SENTENCE);
       if (redo != undone)
         return Replay.refused(
             redo ? "Undo the design edit before redoing it." : "The edit has been undone already.");
@@ -286,6 +290,10 @@ public final class WorkspaceEditApplier {
 
     /// Undo and redo write the design files as the edit did, so each open file is checked against
     /// its disk first in the same way.
+    private boolean converted() {
+      return steps.stream().anyMatch(step -> NewerWorld.at(step.root()));
+    }
+
     private Optional<String> diskRefusal() {
       var checked = new HashSet<Path>();
       for (Step step : steps) {
@@ -328,6 +336,7 @@ public final class WorkspaceEditApplier {
   /// Publishes a local proposal to disk as one guarded edit. The editor reconciles open tabs from
   /// the saved files only after all writes succeed.
   public synchronized ReviewDraft saveDraft(WorkspaceEdit edit, BooleanSupplier active) {
+    if (NewerWorld.at(siteRoot)) return ReviewDraft.refused(new Refused(NewerWorld.SENTENCE));
     try {
       var root = realSiteRoot();
       var files = new LinkedHashMap<Path, WorkspaceEdit.LocalFile>();
@@ -347,6 +356,8 @@ public final class WorkspaceEditApplier {
   }
 
   private Outcome apply(WorkspaceEdit edit, boolean printed) {
+    // Said before planning, which would miss the files the conversion took away.
+    if (NewerWorld.at(siteRoot)) return new Refused(NewerWorld.SENTENCE);
     try {
       var plan = plan(edit, printed);
       var result = run(plan.steps(), true);
@@ -741,6 +752,9 @@ public final class WorkspaceEditApplier {
   private interface Step extends Write {
     Path file();
 
+    /// The site's directory.
+    Path root();
+
     @Override
     default String name() {
       return WorkspaceEditApplier.name(file());
@@ -884,6 +898,11 @@ public final class WorkspaceEditApplier {
     }
 
     @Override
+    public Path root() {
+      return root;
+    }
+
+    @Override
     public Path file() {
       return file;
     }
@@ -1017,6 +1036,11 @@ public final class WorkspaceEditApplier {
     public DiskCheck checkDisk() {
       var buffer = open.find(file);
       return buffer.isPresent() ? buffer.orElseThrow().checkDisk() : DiskCheck.SAME;
+    }
+
+    @Override
+    public Path root() {
+      return root;
     }
 
     @Override

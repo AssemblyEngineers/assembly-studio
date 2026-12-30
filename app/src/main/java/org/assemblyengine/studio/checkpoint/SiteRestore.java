@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
@@ -54,6 +55,7 @@ final class SiteRestore {
   Restoration apply(
       Checkpoint from, Restoration plan, Map<String, String> approved, long backup, boolean resumed)
       throws IOException {
+    NewerWorld.requireOlderForm(site);
     var written = new ArrayList<String>();
     var deleted = new ArrayList<String>();
     var created = new ArrayList<String>();

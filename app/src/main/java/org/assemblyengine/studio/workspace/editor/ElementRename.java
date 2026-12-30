@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.contracts.SourceLines;
 import org.assemblyengine.studio.documents.StudioDocument;
@@ -611,6 +612,7 @@ public final class ElementRename {
   }
 
   private void move(Move move, boolean forward) throws IOException {
+    NewerWorld.requireOlderForm(root);
     siteIdentity.verify();
     checkMove(move, forward);
     Files.move(root.resolve(move.source(forward)), root.resolve(move.target(forward)));

@@ -32,8 +32,11 @@ import java.util.TreeMap;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.ConvertedWorld;
 import org.assemblyengine.studio.StaleSetSite;
+import org.assemblyengine.studio.TreeSnapshot;
 import org.assemblyengine.studio.checkpoint.FileWrites;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.json.Json;
@@ -1119,5 +1122,32 @@ class SolverAcceptanceTest {
     String source = "file:///site/.ae/jobs/" + JOB + "/store/" + suffix;
     var request = offer(Map.of("source", source));
     assertThrows(IOException.class, () -> accept.accept(request, host));
+  }
+
+  @Test
+  void aSolveIsNotAcceptedIntoAFolderThatWasConverted() throws Exception {
+    offer = offer(Map.of());
+    ConvertedWorld.convert(site);
+    var before = TreeSnapshot.of(site);
+
+    var refused = assertThrows(IOException.class, () -> accept.accept(offer, host));
+
+    assertEquals(NewerWorld.SENTENCE, refused.getMessage());
+    assertEquals(before, TreeSnapshot.of(site));
+  }
+
+  @Test
+  void theSolverDiskChangesNothingInAConvertedFolder() throws IOException {
+    var disk = new StoreDisk(site);
+    ConvertedWorld.convert(site);
+    var before = TreeSnapshot.of(site);
+
+    assertThrows(NewerWorld.Refused.class, () -> disk.write(Path.of("new"), new byte[0]));
+    assertThrows(NewerWorld.Refused.class, disk::temporaryDirectory);
+    assertThrows(NewerWorld.Refused.class, () -> disk.delete(Path.of("world.ae"), false));
+    assertThrows(
+        NewerWorld.Refused.class, () -> disk.move(Path.of("world.ae"), Path.of("gone.ae")));
+
+    assertEquals(before, TreeSnapshot.of(site));
   }
 }

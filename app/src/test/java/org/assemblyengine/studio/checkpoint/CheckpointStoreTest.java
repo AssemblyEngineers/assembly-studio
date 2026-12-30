@@ -30,11 +30,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.ConvertedWorld;
+import org.assemblyengine.studio.TreeSnapshot;
 import org.assemblyengine.studio.contracts.DiskOrder;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.serve.MalformedReply;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -2518,5 +2522,59 @@ class CheckpointStoreTest {
     indexOf(
         steps.subList(0, named),
         step -> "synced".equals(step.kind()) && checkpoint.getParent().equals(step.path()));
+  }
+
+  @Test
+  void aConvertedFolderGetsNoCheckpointNoRestoreAndNoSavedKit() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "block floor {\n  box = [1, 1, 1]\n}\n");
+    ConvertedWorld.convert(site);
+    var before = TreeSnapshot.of(site);
+
+    for (Executable writing :
+        List.<Executable>of(
+            () -> store.create(Optional.empty()),
+            store::restore,
+            () -> SavedKits.write(site, "walls", List.of())))
+      assertEquals(NewerWorld.SENTENCE, assertThrows(IOException.class, writing).getMessage());
+
+    assertEquals(before, TreeSnapshot.of(site), "world.ae stays and no old file comes back");
+  }
+
+  @Test
+  void anInterruptedRestoreIsNotFinishedIntoAConvertedFolder() throws Exception {
+    var store = CheckpointStore.open(cache, site, failingAfter(1, Integer.MAX_VALUE));
+    write(site.resolve("gate.ae"), "# saved gate");
+    write(site.resolve("rail.ae"), "# saved rail");
+    store.create(Optional.empty());
+    write(site.resolve("gate.ae"), "# changed gate");
+    write(site.resolve("rail.ae"), "# changed rail");
+    assertThrows(IOException.class, store::restore);
+    ConvertedWorld.convert(site);
+    var before = TreeSnapshot.of(site);
+
+    var refused = assertThrows(IOException.class, this::open);
+
+    assertTrue(NewerWorld.saidIn(refused.toString()), refused.toString());
+    assertEquals(before, TreeSnapshot.of(site));
+  }
+
+  @Test
+  void aReviewIsNotReplayedIntoAConvertedFolderAndLeavesNoRestoreToFinish() throws Exception {
+    var store = open();
+    write(site.resolve("gate.ae"), "# saved gate");
+    store.create(Optional.empty());
+    write(site.resolve("gate.ae"), "# kept gate");
+    store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of("gate.ae"));
+    ConvertedWorld.convert(site);
+    var before = TreeSnapshot.of(site);
+
+    var refused = assertThrows(IOException.class, () -> store.replayReview(replay, false, null));
+
+    assertEquals(NewerWorld.SENTENCE, refused.getMessage());
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+    assertEquals(before, TreeSnapshot.of(site));
   }
 }

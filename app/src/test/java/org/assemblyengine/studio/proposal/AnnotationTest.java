@@ -12,7 +12,10 @@ import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.assemblyengine.studio.ConvertedWorld;
+import org.assemblyengine.studio.TreeSnapshot;
 import org.assemblyengine.studio.contracts.DiskOrder;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -574,5 +577,17 @@ class AnnotationTest {
     assertTrue(Annotations.read(site).isEmpty());
     added.replay(site, true);
     assertEquals(saved, Annotations.read(site).getFirst());
+  }
+
+  @Test
+  void noNoteIsWrittenIntoAConvertedFolder() throws Exception {
+    var note = append(() -> {});
+    ConvertedWorld.convert(site);
+    var before = TreeSnapshot.of(site);
+
+    assertThrows(NewerWorld.Refused.class, () -> append(() -> {}));
+    assertThrows(NewerWorld.Refused.class, () -> Annotations.remove(site, note));
+
+    assertEquals(before, TreeSnapshot.of(site));
   }
 }

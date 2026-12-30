@@ -35,7 +35,7 @@ class WorkspaceEditApplierTest {
   private WorkspaceEditApplier applier;
 
   /// An editor buffer that holds text and a version, and fails a replace when told to.
-  private static final class Buffer implements WorkspaceEditApplier.RemovableBuffer {
+  static final class Buffer implements WorkspaceEditApplier.RemovableBuffer {
     String text;
     long version;
     boolean editable = true;

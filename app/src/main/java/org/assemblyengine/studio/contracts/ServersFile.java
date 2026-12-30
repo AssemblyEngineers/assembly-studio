@@ -625,6 +625,8 @@ public final class ServersFile {
       var file = require(this.file);
       var after = require(this.after);
       var target = file.path;
+      // A servers file can be kept in a site folder.
+      NewerWorld.requireOlderFormAbove(target);
       Set<PosixFilePermission> mode = null;
       if (file.absent) {
         // A file that appeared since the plan was made is somebody's, and is not replaced.

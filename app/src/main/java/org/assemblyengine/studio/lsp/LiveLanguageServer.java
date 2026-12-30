@@ -35,6 +35,7 @@ import java.util.function.Function;
 import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.contracts.DesignFiles;
+import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
@@ -1624,6 +1625,10 @@ public final class LiveLanguageServer implements LanguageServer {
     if (!initialized || state == State.RELOADING)
       return CompletableFuture.failedFuture(
           new RequestFailure("The engine isn’t ready.", "Server not ready"));
+    // A job writes into the site, and the engine that was started before a conversion would still
+    // write the old files. Cancelling one is let through.
+    if (("ae/job/start".equals(method) || "ae/job/discard".equals(method)) && NewerWorld.at(site))
+      return CompletableFuture.failedFuture(new RequestFailure(NewerWorld.SENTENCE, method));
     var stopped = notices.worker();
     var result = target.request(method, params, null, background);
     if (stopped != null && (method.startsWith("ae/tool/") || method.startsWith("ae/job/"))) {

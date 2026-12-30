@@ -323,6 +323,8 @@ public final class SiteFile {
   /// Replaces the contents of `site.ae` whole, through a temporary file and an atomic move. A new
   /// file gets the mode of any new file, and a replaced one keeps its mode.
   public static void replace(Path file, String text) throws IOException {
+    var folder = file.toAbsolutePath().getParent();
+    if (folder != null) NewerWorld.requireOlderForm(folder);
     var temporary = DesignFiles.temporaryBeside(file, ".site-");
     try {
       Files.writeString(temporary, text, StandardCharsets.UTF_8);
