@@ -71,6 +71,10 @@ final class PlanCompanionSchema {
   }
 
   static void downgrades(@Nullable Object value) {
+    downgrades(value, null);
+  }
+
+  static void downgrades(@Nullable Object value, @Nullable String assembly) {
     Map<?, ?> object = map(value);
     object(object, Set.of("downgrades"));
     List<?> downgrades = list(object.get("downgrades"));
@@ -84,7 +88,7 @@ final class PlanCompanionSchema {
       String element = string(downgrade.get("element"));
       String code = string(downgrade.get("code"));
       String reason = string(downgrade.get("reason"));
-      require(name(cause) && name(element));
+      require(name(cause) && PlanManifestSchema.elementName(element, assembly));
       require(code.matches("AE[1-8][0-9]{3}") && !reason.isEmpty());
       require(
           previousElement == null

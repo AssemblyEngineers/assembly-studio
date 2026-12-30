@@ -19,6 +19,14 @@ record ArtifactScope(Path root, @Nullable WorldFormat format) {
     return root.resolve(format == null ? "receipts" : ".ae-world/history/entries");
   }
 
+  Path plans() {
+    return root.resolve(format == null ? ".ae/plans" : ".ae-world/plans");
+  }
+
+  Path historicalPlans() {
+    return root.resolve(".ae-world/history/legacy/plans");
+  }
+
   Path index() {
     return root.resolve(format == null ? "index" : ".ae-world/ownership");
   }

@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -105,16 +104,29 @@ final class ReceiptStoreRelationships {
     return entries;
   }
 
-  AppliedLookup appliedReceipt(Path site, String element) throws IOException, Failure {
-    var changes = new HashMap<String, Optional<Set<List<?>>>>();
+  private record PlanKey(String id, boolean imported, String dimension) {}
+
+  AppliedLookup appliedReceipt(ArtifactScope scope, String element) throws IOException, Failure {
+    var changes = new HashMap<PlanKey, Optional<Set<List<?>>>>();
+    var world = scope.format();
     // Receipt order is publication order. The latest candidate may make the outcome unknown.
     for (var entry : entries.reversed()) {
       Receipt receipt = entry.receipt();
       String rollback = activeRollbacks.get(receipt.id());
       if (!isApplyCandidate(receipt) || "done".equals(rollback)) continue;
+      var key =
+          new PlanKey(
+              receipt.planId(),
+              world != null && world.importedReceipt(receipt.id()),
+              receipt.dimension());
       var positions =
           changes.computeIfAbsent(
-              receipt.planId(), plan -> PlanInspection.changedPositions(site, plan, element));
+              key,
+              plan ->
+                  world == null
+                      ? PlanInspection.changedPositions(scope.root(), plan.id(), element)
+                      : PlanInspection.changedPositions(
+                          world, plan.id(), element, plan.imported(), plan.dimension()));
       if (positions.isEmpty() || entry.request() == null) return new AppliedLookup(null, false);
       if (entry.request().changesElement(positions.orElseThrow())) {
         boolean known = receipt.state().equals("done") && !"prepared".equals(rollback);

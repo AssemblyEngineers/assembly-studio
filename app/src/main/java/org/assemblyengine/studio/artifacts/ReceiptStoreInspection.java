@@ -280,11 +280,24 @@ public final class ReceiptStoreInspection {
   /// Background only. A plan can list an element without changing it, and a staged apply may have
   /// written only some of its cells. Join the verified request to the validated plan.
   public static AppliedLookup appliedReceipt(Path site, String element) {
-    var inspection = inspectStore(ArtifactScope.site(site), RecordLimits.DEFAULT);
+    return appliedReceipt(ArtifactScope.site(site), element);
+  }
+
+  public static AppliedLookup appliedReceipt(WorldFormat world, String element) {
+    String assembly = world.assembly();
+    if (PlanManifestSchema.elementName(element, null)) element = assembly + "." + element;
+    if (!PlanManifestSchema.elementName(element, assembly)) return new AppliedLookup(null, false);
+    return appliedReceipt(ArtifactScope.world(world), element);
+  }
+
+  private static AppliedLookup appliedReceipt(ArtifactScope scope, String element) {
+    var inspection = inspectStore(scope, RecordLimits.DEFAULT);
     if (inspection.relationships() == null || inspection.result().pendingIndex())
       return new AppliedLookup(null, false);
     try {
-      return inspection.relationships().appliedReceipt(site, element);
+      var result = inspection.relationships().appliedReceipt(scope, element);
+      scope.checkCurrent();
+      return result;
     } catch (IOException | Failure | IllegalArgumentException | SecurityException changed) {
       return new AppliedLookup(null, false);
     }

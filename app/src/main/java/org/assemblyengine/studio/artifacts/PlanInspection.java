@@ -84,10 +84,22 @@ public final class PlanInspection {
       Provenance provenance,
       List<String> views,
       boolean releases,
-      Optional<Staging> staging) {
+      Optional<Staging> staging,
+      boolean historical) {
     public Manifest {
       views = List.copyOf(views);
       Objects.requireNonNull(staging);
+    }
+
+    public Manifest(
+        String planId,
+        boolean blocking,
+        int elementCount,
+        Provenance provenance,
+        List<String> views,
+        boolean releases,
+        Optional<Staging> staging) {
+      this(planId, blocking, elementCount, provenance, views, releases, staging, false);
     }
 
     public Manifest(
@@ -210,9 +222,47 @@ public final class PlanInspection {
   }
 
   public static Discovery discover(Path site) {
-    Path current = site.toAbsolutePath().normalize();
+    var scope = ArtifactScope.site(site);
+    return discover(scope.root(), scope.plans());
+  }
+
+  public static Discovery discover(WorldFormat world) {
+    var scope = ArtifactScope.world(world);
     try {
-      for (String part : List.of(".ae", "plans")) {
+      scope.checkCurrent();
+      var current = discover(scope.root(), scope.plans());
+      if (current.status() != DiscoveryStatus.AVAILABLE
+          && current.status() != DiscoveryStatus.ABSENT) return current;
+      var history = discover(scope.root(), scope.historicalPlans());
+      if (history.status() != DiscoveryStatus.AVAILABLE
+          && history.status() != DiscoveryStatus.ABSENT) return history;
+      var legacy = world.legacy();
+      var declared = legacy == null ? Set.<String>of() : legacy.plans().keySet();
+      if (!declared.equals(new HashSet<>(history.planIds())))
+        return discovery(
+            DiscoveryStatus.REFUSED, "Historical plan directories disagree with the declaration");
+      if (current.planIds().size() + history.planIds().size() > MAX_PLAN_ENTRIES)
+        return discovery(DiscoveryStatus.TOO_LARGE, "Plans directory exceeds entry limit");
+      var ids = new java.util.TreeSet<>(current.planIds());
+      for (String id : history.planIds()) {
+        if (!ids.add(id))
+          return discovery(DiscoveryStatus.REFUSED, "Plan ID occurs in both stores: " + id);
+      }
+      scope.checkCurrent();
+      if (history.status() == DiscoveryStatus.ABSENT) return current;
+      return new Discovery(
+          DiscoveryStatus.AVAILABLE,
+          "Candidate plan IDs; order does not imply recency",
+          List.copyOf(ids));
+    } catch (IOException | SecurityException e) {
+      return discovery(DiscoveryStatus.UNREADABLE, "Cannot enumerate plans: " + e);
+    }
+  }
+
+  private static Discovery discover(Path root, Path plans) {
+    Path current = root;
+    try {
+      for (Path part : root.relativize(plans)) {
         current = current.resolve(part);
         if (Files.isSymbolicLink(current))
           return discovery(DiscoveryStatus.REFUSED, "Symbolic link in plans path");
@@ -249,18 +299,25 @@ public final class PlanInspection {
   /// Uses validated plan cells, not the size-limited preview representation.
   static Optional<Set<List<?>>> changedPositions(Path site, String planId, String element) {
     var positions = new HashSet<List<?>>();
-    var result =
-        inspect(
-            site,
-            planId,
-            cell -> {
-              var owner = cell.get("owner");
-              if ((owner instanceof Map<?, ?> named && element.equals(named.get("element")))
-                  || (cell.get("co_owners") instanceof List<?> coOwners
-                      && coOwners.contains(element))) positions.add((List<?>) cell.get("at"));
-            },
-            PlanLimits.DEFAULT);
+    var result = inspect(site, planId, changes(element, positions), PlanLimits.DEFAULT);
     return result.manifest() == null ? Optional.empty() : Optional.of(positions);
+  }
+
+  static Optional<Set<List<?>>> changedPositions(
+      WorldFormat world, String planId, String element, boolean imported, String dimension) {
+    String storedName = imported ? element.substring(world.assembly().length() + 1) : element;
+    var positions = new HashSet<List<?>>();
+    var result = inspect(world, planId, changes(storedName, positions), imported, dimension);
+    return result.manifest() == null ? Optional.empty() : Optional.of(positions);
+  }
+
+  private static Consumer<Map<?, ?>> changes(String element, Set<List<?>> positions) {
+    return cell -> {
+      var owner = cell.get("owner");
+      if ((owner instanceof Map<?, ?> named && element.equals(named.get("element")))
+          || (cell.get("co_owners") instanceof List<?> coOwners && coOwners.contains(element)))
+        positions.add((List<?>) cell.get("at"));
+    };
   }
 
   /// Whether a plan releases an element the site no longer has, read from its manifest alone, or
@@ -287,6 +344,39 @@ public final class PlanInspection {
     return inspect(site, planId, null, PlanLimits.DEFAULT);
   }
 
+  public static Result inspect(WorldFormat world, String planId) {
+    return inspect(world, planId, null, false, null);
+  }
+
+  private static Result inspect(
+      WorldFormat world,
+      String planId,
+      @Nullable Consumer<Map<?, ?>> changes,
+      boolean imported,
+      @Nullable String dimension) {
+    try {
+      var plan = WorldPlan.resolve(world, planId);
+      if (plan == null) {
+        world.checkCurrent();
+        return result(Status.ABSENT, "Plan or manifest is absent");
+      }
+      if (changes != null && imported != plan.historical())
+        return result(Status.REFUSED, "Receipt and plan belong to different histories");
+      var result =
+          inspectManifest(plan.manifest(), planId, changes, PlanLimits.DEFAULT, plan, dimension);
+      world.checkCurrent();
+      return result;
+    } catch (IllegalArgumentException e) {
+      return result(Status.REFUSED, said(e));
+    } catch (ArtifactJson.LimitException e) {
+      return result(Status.REFUSED, said(e));
+    } catch (CharacterCodingException e) {
+      return result(Status.MALFORMED, "Plan JSON is not UTF-8");
+    } catch (IOException | SecurityException | DirectoryIteratorException e) {
+      return result(Status.UNREADABLE, READ_FAILURE + e);
+    }
+  }
+
   static Result inspect(Path site, String planId, PlanLimits limits) {
     return inspect(site, planId, null, limits);
   }
@@ -306,7 +396,7 @@ public final class PlanInspection {
         if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS))
           return result(Status.ABSENT, "Plan or manifest is absent");
       }
-      return inspectManifest(current, planId, changes, limits);
+      return inspectManifest(current, planId, changes, limits, null, null);
     } catch (ArtifactJson.LimitException e) {
       return result(Status.REFUSED, said(e));
     } catch (CharacterCodingException e) {
@@ -339,7 +429,7 @@ public final class PlanInspection {
         return result(Status.REFUSED, "Symbolic link in plan path");
       if (Files.notExists(manifest, LinkOption.NOFOLLOW_LINKS))
         return result(Status.ABSENT, "Plan or manifest is absent");
-      return inspectManifest(manifest, name.toString(), null, PlanLimits.DEFAULT);
+      return inspectManifest(manifest, name.toString(), null, PlanLimits.DEFAULT, null, null);
     } catch (ArtifactJson.LimitException e) {
       return result(Status.REFUSED, said(e));
     } catch (CharacterCodingException e) {
@@ -350,13 +440,30 @@ public final class PlanInspection {
   }
 
   private static Result inspectManifest(
-      Path manifest, String planId, @Nullable Consumer<Map<?, ?>> changes, PlanLimits limits)
+      Path manifest,
+      String planId,
+      @Nullable Consumer<Map<?, ?>> changes,
+      PlanLimits limits,
+      @Nullable WorldPlan plan,
+      @Nullable String dimension)
       throws IOException {
     if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS))
       return result(Status.UNREADABLE, "Manifest is not a regular file");
     var bytes = limits.document(manifest, "manifest.json");
+    if (plan != null
+        && plan.importedFingerprint() != null
+        && !plan.importedFingerprint().equals(ArtifactSha256.fingerprint(bytes)))
+      return result(
+          Status.REFUSED, "Historical manifest fingerprint does not match the declaration");
     var text = ArtifactJson.decode(bytes, limits.documentBytes());
-    return parse(text, planId, Objects.requireNonNull(manifest.getParent()), changes, limits);
+    return parse(
+        text,
+        planId,
+        Objects.requireNonNull(manifest.getParent()),
+        changes,
+        limits,
+        plan,
+        dimension);
   }
 
   private static Result parse(
@@ -364,14 +471,18 @@ public final class PlanInspection {
       String planId,
       Path directory,
       @Nullable Consumer<Map<?, ?>> changes,
-      PlanLimits limits)
+      PlanLimits limits,
+      @Nullable WorldPlan plan,
+      @Nullable String dimension)
       throws IOException {
     try {
       Object value = ArtifactJson.parse(text);
       if (!(value instanceof Map<?, ?> map))
         return result(Status.MALFORMED, "Manifest must be an object");
       if (ArtifactJson.hasNull(value)) return result(Status.MALFORMED, "Null manifest value");
-      PlanManifestSchema.validate(map);
+      PlanManifestSchema.validate(map, plan == null ? null : plan.currentFormat());
+      if (dimension != null && !dimension.equals(map.get("dimension")))
+        return result(Status.MALFORMED, "Plan dimension does not match receipt");
       if (!planId.equals(map.get("plan_id")))
         return result(Status.MALFORMED, "Plan ID does not match directory");
       // PlanManifestSchema holds the manifest to the members read from here on.
@@ -379,9 +490,10 @@ public final class PlanInspection {
       if (files.size() > limits.files())
         throw PlanLimits.tooLarge(
             "manifest.json lists more than %,d files, the most Studio reads.", limits.files());
+      boolean historical = plan != null && plan.historical();
       PlanDirectoryInspection.Result contents;
       try {
-        contents = PlanDirectoryInspection.inspectContents(directory, map, changes, limits);
+        contents = PlanDirectoryInspection.inspectContents(directory, map, changes, limits, plan);
       } catch (ArtifactJson.LimitException past) {
         return new Result(
             Status.REFUSED,
@@ -389,34 +501,12 @@ public final class PlanInspection {
             null,
             new PlanCells.Result(PlanCells.Status.UNAVAILABLE, said(past), List.of()),
             null,
-            PlanOversize.commandLine(directory, map, limits));
+            historical ? CommandLine.NOTHING : PlanOversize.commandLine(directory, map, limits));
       }
       if (contents instanceof PlanDirectoryInspection.Failure refusal)
         return result(refusal.status(), refusal.reason());
       var accepted = (PlanDirectoryInspection.Accepted) contents;
-      boolean blocking = (Boolean) Objects.requireNonNull(map.get("blocking"));
-      List<?> elements = Objects.requireNonNull((List<?>) map.get("elements"));
-      Map<?, ?> info = Objects.requireNonNull((Map<?, ?>) map.get("info"));
-      Map<?, ?> engine = Objects.requireNonNull((Map<?, ?>) info.get("engine"));
-      var provenance =
-          new Provenance(
-              ReceiptSchema.required(map, "model"),
-              ReceiptSchema.required(info, "snapshot"),
-              ReceiptSchema.required(engine, "build"),
-              files.get("registry.json") instanceof String registry ? registry : null);
-      return new Result(
-          Status.UNVERIFIED,
-          "This saved plan may not match your current design or what’s in the world now.",
-          new Manifest(
-              planId,
-              blocking,
-              elements.size(),
-              provenance,
-              accepted.views(),
-              map.containsKey("releases"),
-              accepted.staging()),
-          accepted.cells(),
-          ArtifactSha256.fingerprint(text.getBytes(StandardCharsets.UTF_8)));
+      return acceptedPlan(map, files, accepted, planId, text, historical);
     } catch (PlanManifestSchema.Unsupported
         | PlanCellsSchema.Unsupported
         | PlanCompanionSchema.Unsupported
@@ -427,6 +517,39 @@ public final class PlanInspection {
     } catch (IllegalArgumentException e) {
       return result(Status.MALFORMED, "Invalid plan: " + e.getMessage());
     }
+  }
+
+  private static Result acceptedPlan(
+      Map<?, ?> map,
+      Map<?, ?> files,
+      PlanDirectoryInspection.Accepted accepted,
+      String planId,
+      String text,
+      boolean historical) {
+    boolean blocking = (Boolean) Objects.requireNonNull(map.get("blocking"));
+    List<?> elements = Objects.requireNonNull((List<?>) map.get("elements"));
+    Map<?, ?> info = Objects.requireNonNull((Map<?, ?>) map.get("info"));
+    Map<?, ?> engine = Objects.requireNonNull((Map<?, ?>) info.get("engine"));
+    var provenance =
+        new Provenance(
+            ReceiptSchema.required(map, "model"),
+            ReceiptSchema.required(info, "snapshot"),
+            ReceiptSchema.required(engine, "build"),
+            files.get("registry.json") instanceof String registry ? registry : null);
+    return new Result(
+        Status.UNVERIFIED,
+        "This saved plan may not match your current design or what’s in the world now.",
+        new Manifest(
+            planId,
+            blocking,
+            elements.size(),
+            provenance,
+            accepted.views(),
+            map.containsKey("releases"),
+            accepted.staging(),
+            historical),
+        accepted.cells(),
+        ArtifactSha256.fingerprint(text.getBytes(StandardCharsets.UTF_8)));
   }
 
   /// Every limit and schema refusal is raised with a message.

@@ -16,26 +16,33 @@ final class PlanCellsSchema {
   }
 
   // Compiled once, since a plan has millions of names.
-  private static final Pattern ELEMENT = Pattern.compile("[a-z][a-z0-9_]*");
   private static final Pattern RESOURCE = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
   private static final Pattern NAME = Pattern.compile("[a-z0-9_]+");
 
   private PlanCellsSchema() {}
 
   static void validate(@Nullable Object value) {
+    validate(value, null);
+  }
+
+  static void validate(@Nullable Object value, @Nullable String assembly) {
     List<?> cells = list(value);
     require(!cells.isEmpty());
-    for (Object cell : cells) validateCell(cell);
+    for (Object cell : cells) validateCell(cell, assembly);
   }
 
   /// One entry of a cell file.
   static Map<?, ?> validateCell(@Nullable Object value) {
+    return validateCell(value, null);
+  }
+
+  static Map<?, ?> validateCell(@Nullable Object value, @Nullable String assembly) {
     var entry = map(value);
-    cell(entry);
+    cell(entry, assembly);
     return entry;
   }
 
-  private static void cell(Map<?, ?> cell) {
+  private static void cell(Map<?, ?> cell, @Nullable String assembly) {
     String kind = string(cell.get("kind"));
     switch (kind) {
       case "write" -> {
@@ -43,7 +50,7 @@ final class PlanCellsSchema {
             cell,
             Set.of("at", "from", "kind", "owner", "to"),
             Set.of("at", "from", "kind", "owner", "to", "co_owners"));
-        common(cell, true);
+        common(cell, true, assembly);
         Map<?, ?> to = map(cell.get("to"));
         content(to);
         require(
@@ -51,27 +58,27 @@ final class PlanCellsSchema {
                 && map(to.get("properties")).isEmpty()
                 && !to.containsKey("payload")));
         if (cell.containsKey("co_owners")) {
-          owner(map(cell.get("owner")));
-          elements(cell.get("co_owners"), 1);
+          owner(map(cell.get("owner")), assembly);
+          elements(cell.get("co_owners"), 1, assembly);
         }
       }
       case "clear", "confirm" -> {
         object(cell, Set.of("at", "from", "kind", "owner"), Set.of("at", "from", "kind", "owner"));
-        common(cell, kind.equals("clear"));
+        common(cell, kind.equals("clear"), assembly);
       }
       case "conflict" -> {
         object(cell, Set.of("at", "elements", "kind"), Set.of("at", "elements", "kind"));
         position(cell.get("at"));
-        elements(cell.get("elements"), 2);
+        elements(cell.get("elements"), 2, assembly);
       }
       default -> throw invalid();
     }
   }
 
-  private static void common(Map<?, ?> cell, boolean nullableOwner) {
+  private static void common(Map<?, ?> cell, boolean nullableOwner, @Nullable String assembly) {
     position(cell.get("at"));
     content(map(cell.get("from")));
-    if (cell.get("owner") != null || !nullableOwner) owner(map(cell.get("owner")));
+    if (cell.get("owner") != null || !nullableOwner) owner(map(cell.get("owner")), assembly);
   }
 
   private static void position(@Nullable Object value) {
@@ -110,20 +117,17 @@ final class PlanCellsSchema {
     return true;
   }
 
-  private static void owner(Map<?, ?> owner) {
+  private static void owner(Map<?, ?> owner, @Nullable String assembly) {
     object(owner, Set.of("element", "role"), Set.of("element", "role"));
-    element(owner.get("element"));
+    require(PlanManifestSchema.elementName(string(owner.get("element")), assembly));
     resource(owner.get("role"));
   }
 
-  private static void elements(@Nullable Object value, int minimum) {
+  private static void elements(@Nullable Object value, int minimum, @Nullable String assembly) {
     List<?> elements = list(value);
     require(elements.size() >= minimum && new HashSet<>(elements).size() == elements.size());
-    for (Object element : elements) element(element);
-  }
-
-  private static void element(@Nullable Object value) {
-    require(ELEMENT.matcher(string(value)).matches());
+    for (Object element : elements)
+      require(PlanManifestSchema.elementName(string(element), assembly));
   }
 
   private static void resource(@Nullable Object value) {

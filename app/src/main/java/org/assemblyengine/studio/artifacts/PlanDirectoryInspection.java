@@ -81,6 +81,16 @@ final class PlanDirectoryInspection {
   static Result inspectContents(
       Path directory, Map<?, ?> manifest, @Nullable Consumer<Map<?, ?>> changes, PlanLimits limits)
       throws IOException {
+    return inspectContents(directory, manifest, changes, limits, null);
+  }
+
+  static Result inspectContents(
+      Path directory,
+      Map<?, ?> manifest,
+      @Nullable Consumer<Map<?, ?>> changes,
+      PlanLimits limits,
+      @Nullable WorldPlan plan)
+      throws IOException {
     if (!matchesIdentity(manifest))
       return failure(PlanInspection.Status.MALFORMED, "Plan ID does not match manifest identity");
 
@@ -90,7 +100,7 @@ final class PlanDirectoryInspection {
     Failure layoutFailure = files.checkLayout(directory);
     if (layoutFailure != null) return layoutFailure;
 
-    var companions = new Companions(manifest, changes, limits);
+    var companions = new Companions(manifest, changes, limits, plan);
     // Check in lexical order so the first diagnostic and the order of projected cells stay stable.
     for (String relative : files.actual) {
       Failure invalid =
@@ -203,6 +213,7 @@ final class PlanDirectoryInspection {
 
   private static final class Companions {
     private final PlanRelationships relationships;
+    private final @Nullable String assembly;
     private final @Nullable Consumer<Map<?, ?>> changes;
     private final PlanLimits limits;
     private final @Nullable SchematicCells schematic;
@@ -212,11 +223,17 @@ final class PlanDirectoryInspection {
     private int cells;
     private int floatingCells;
 
-    Companions(Map<?, ?> manifest, @Nullable Consumer<Map<?, ?>> changes, PlanLimits limits) {
+    Companions(
+        Map<?, ?> manifest,
+        @Nullable Consumer<Map<?, ?>> changes,
+        PlanLimits limits,
+        @Nullable WorldPlan plan) {
       relationships = new PlanRelationships(manifest);
+      assembly = plan == null || plan.historical() ? null : plan.world().assembly();
       this.changes = changes;
       this.limits = limits;
-      schematic = changes == null ? new SchematicCells(limits) : null;
+      String prefix = plan != null && plan.historical() ? plan.world().assembly() + "." : "";
+      schematic = changes == null ? new SchematicCells(limits, prefix) : null;
     }
 
     @Nullable Failure inspect(Path file, String relative, String fingerprint) throws IOException {
@@ -252,7 +269,7 @@ final class PlanDirectoryInspection {
                         relative, size, limits.cells());
                   Object value = stream.value();
                   problem.check(() -> {
-                    var cell = PlanCellsSchema.validateCell(value);
+                    var cell = PlanCellsSchema.validateCell(value, assembly);
                     related.accept(cell);
                     project(cell);
                   });
@@ -396,9 +413,9 @@ final class PlanDirectoryInspection {
           for (Object view : Objects.requireNonNull((List<?>) named))
             views.add(ReceiptSchema.required((Map<?, ?>) Objects.requireNonNull(view), "name"));
         }
-        case "downgrades.json" -> PlanCompanionSchema.downgrades(value);
+        case "downgrades.json" -> PlanCompanionSchema.downgrades(value, assembly);
         default -> {
-          if (relative.startsWith("cells/")) PlanCellsSchema.validate(value);
+          if (relative.startsWith("cells/")) PlanCellsSchema.validate(value, assembly);
         }
       }
     }
@@ -451,7 +468,10 @@ final class PlanDirectoryInspection {
     private final Map<Object, Object> shared = new HashMap<>();
     private PlanCells.Status status = PlanCells.Status.AVAILABLE;
 
-    SchematicCells(PlanLimits limits) {
+    private final String prefix;
+
+    SchematicCells(PlanLimits limits, String prefix) {
+      this.prefix = prefix;
       listed = limits.listedCells();
       listedBytes = limits.listedBytes();
     }
@@ -459,7 +479,7 @@ final class PlanDirectoryInspection {
     void add(Map<?, ?> cell) {
       var named = ReceiptSchema.required(cell, "kind");
       var kind = PlanCells.Kind.valueOf(named.toUpperCase(Locale.ROOT));
-      var owner = keep(owner(cell.get("owner")));
+      var owner = keep(owner(cell.get("owner"), prefix));
       var from = keep(content(cell.get("from")));
       var to = keep(content(cell.get("to")));
       tally.add(kind, owner == null ? null : owner.element(), from, to);
@@ -468,8 +488,8 @@ final class PlanDirectoryInspection {
       if (cells.size() == listed) discard(PlanCells.Status.LIMIT_EXCEEDED);
       else if (!at.fitsPreview()) discard(PlanCells.Status.UNSUPPORTED_COORDINATE);
       else {
-        var coOwners = names(cell.get("co_owners"));
-        var elements = names(cell.get("elements"));
+        var coOwners = names(cell.get("co_owners"), prefix);
+        var elements = names(cell.get("elements"), prefix);
         held += ListedSize.cell(coOwners, elements);
         if (held > listedBytes) {
           heavy = true;
@@ -533,16 +553,16 @@ final class PlanDirectoryInspection {
     }
   }
 
-  private static PlanCells.@Nullable Owner owner(@Nullable Object value) {
+  private static PlanCells.@Nullable Owner owner(@Nullable Object value, String prefix) {
     return value instanceof Map<?, ?> map
         ? new PlanCells.Owner(
-            ReceiptSchema.required(map, "element"), ReceiptSchema.required(map, "role"))
+            prefix + ReceiptSchema.required(map, "element"), ReceiptSchema.required(map, "role"))
         : null;
   }
 
-  private static List<String> names(@Nullable Object value) {
+  private static List<String> names(@Nullable Object value, String prefix) {
     if (value == null) return List.of();
-    return ((List<?>) value).stream().map(String.class::cast).toList();
+    return ((List<?>) value).stream().map(String.class::cast).map(prefix::concat).toList();
   }
 
   private static PlanCells.@Nullable Content content(@Nullable Object value) {

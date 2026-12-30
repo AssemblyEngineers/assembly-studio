@@ -37,35 +37,50 @@ final class PlanManifestSchema {
   private PlanManifestSchema() {}
 
   static void validate(Map<?, ?> manifest) {
+    validate(manifest, null);
+  }
+
+  static void validate(Map<?, ?> manifest, @Nullable WorldFormat world) {
+    var allowed =
+        new HashSet<>(
+            Set.of(
+                "blocking",
+                "dimension",
+                "elements",
+                "files",
+                "info",
+                "model",
+                "plan_id",
+                "roles",
+                "releases",
+                "released_through",
+                "data_files",
+                "rule_margin"));
+    if (world != null) {
+      require(Long.valueOf(2).equals(manifest.get("format")));
+      require(world.world().equals(manifest.get("world")));
+      require(world.assembly().equals(manifest.get("assembly")));
+      allowed.addAll(Set.of("format", "world", "assembly"));
+    }
     object(
         manifest,
         Set.of("blocking", "dimension", "elements", "files", "info", "model", "plan_id", "roles"),
-        Set.of(
-            "blocking",
-            "dimension",
-            "elements",
-            "files",
-            "info",
-            "model",
-            "plan_id",
-            "roles",
-            "releases",
-            "released_through",
-            "data_files",
-            "rule_margin"));
+        allowed);
     require(manifest.get("blocking") instanceof Boolean);
     require(string(manifest.get("plan_id")).matches("p-[0-9a-f]{16}"));
     resourceId(manifest.get("dimension"));
     fingerprint(manifest.get("model"));
-    List<?> elements = sorted(manifest.get("elements"), false, false);
+    String assembly = world == null ? null : world.assembly();
+    List<?> elements = sorted(manifest.get("elements"), false, false, assembly);
     require(manifest.containsKey("releases") == manifest.containsKey("released_through"));
     if (manifest.containsKey("releases")) {
-      List<?> releases = sorted(manifest.get("releases"), true, false);
+      List<?> releases = sorted(manifest.get("releases"), true, false, assembly);
       Set<?> elementSet = new HashSet<>(elements);
       for (Object release : releases) require(!elementSet.contains(release));
       integer(manifest.get("released_through"), 1, 999999999999L);
     }
-    if (manifest.containsKey("data_files")) sorted(manifest.get("data_files"), true, true);
+    if (manifest.containsKey("data_files"))
+      sorted(manifest.get("data_files"), true, true, assembly);
     if (manifest.containsKey("rule_margin")) integer(manifest.get("rule_margin"), 1, 16);
     Map<?, ?> roles = map(manifest.get("roles"));
     for (Map.Entry<?, ?> entry : roles.entrySet()) {
@@ -94,21 +109,27 @@ final class PlanManifestSchema {
   }
 
   // The contract prose requires order and disjointness in addition to schema uniqueness.
-  private static List<?> sorted(@Nullable Object value, boolean nonempty, boolean dataFiles) {
+  private static List<?> sorted(
+      @Nullable Object value, boolean nonempty, boolean dataFiles, @Nullable String assembly) {
     if (!(value instanceof List<?> list)) throw invalid();
     require(!nonempty || !list.isEmpty());
     String previous = null;
     for (Object item : list) {
       String current = string(item);
-      require(dataFiles ? dataPath(current) : name(current));
+      require(dataFiles ? dataPath(current, assembly) : elementName(current, assembly));
       require(previous == null || previous.compareTo(current) < 0);
       previous = current;
     }
     return list;
   }
 
-  private static boolean dataPath(String path) {
-    int root = dataDirectoryOffset(path);
+  static boolean elementName(String value, @Nullable String assembly) {
+    if (assembly == null) return name(value);
+    return value.startsWith(assembly + ".") && name(value.substring(assembly.length() + 1));
+  }
+
+  private static boolean dataPath(String path, @Nullable String assembly) {
+    int root = dataDirectoryOffset(path, assembly);
     if (root < 0 || !path.startsWith("data/", root)) return false;
     // Scan by segment so deeply nested paths do not require recursion or a split array.
     int start = root + "data/".length();
@@ -122,9 +143,12 @@ final class PlanManifestSchema {
     return false;
   }
 
-  private static int dataDirectoryOffset(String path) {
-    String libraries = ".ae/libraries/";
-    if (!path.startsWith(libraries)) return 0;
+  private static int dataDirectoryOffset(String path, @Nullable String assembly) {
+    String libraries = assembly == null ? ".ae/libraries/" : ".ae-world/libraries/";
+    if (!path.startsWith(libraries)) {
+      if (assembly == null) return 0;
+      return path.startsWith(assembly + "/") ? assembly.length() + 1 : -1;
+    }
     int digestStart = libraries.length();
     int digestEnd = digestStart + 64;
     if (path.length() <= digestEnd
