@@ -198,6 +198,7 @@ record ProposalState(
   /// The first file of an accepted result: a solved file, a survey's data file or a design file.
   private static boolean acceptedFirst(String path) {
     return SolverOffer.DATA.matcher(path).matches()
+        || path.matches("[a-z][a-z0-9_]*/data/solved/[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*")
         || ProposedFiles.dataPath(path)
         || !path.isEmpty() && SolverOffer.designPath(Path.of(path));
   }

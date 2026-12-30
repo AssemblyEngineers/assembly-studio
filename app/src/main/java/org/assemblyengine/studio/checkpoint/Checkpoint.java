@@ -60,6 +60,7 @@ public record Checkpoint(
   // Data files were only those a design named.
   private static final int NAMED_DATA_FORMAT = 2;
   private static final int FORMAT = 3;
+  static final int WORLD_FORMAT = 4;
 
   public Checkpoint {
     designFiles = List.copyOf(designFiles);
@@ -144,19 +145,31 @@ public record Checkpoint(
   /// once.
   ///
   /// @throws IOException if the manifest is missing, unreadable or breaks one of those rules
-  static Checkpoint read(Path site, long id, Path directory) throws IOException {
+  static Checkpoint read(Path site, long id, Path directory, @Nullable WorldCheckpoint world)
+      throws IOException {
     var manifest = directory.resolve(MANIFEST);
     try {
       var json = Json.object(Objects.requireNonNull(Json.read(manifest)));
       var format = json.get("format");
       boolean legacy = Long.valueOf(LEGACY_FORMAT).equals(format);
-      if (!legacy
+      if (world != null) world.checkManifest(json);
+      else if (!legacy
           && !Long.valueOf(NAMED_DATA_FORMAT).equals(format)
           && !Long.valueOf(FORMAT).equals(format))
         throw new IOException("Unknown checkpoint format in " + manifest);
       var digests = new LinkedHashMap<String, String>();
-      var design = readEntries(site, json.get("design"), digests, SiteFiles::designPath);
-      var data = readEntries(site, json.get("data"), digests, SiteFiles::namedDataPath);
+      var design =
+          readEntries(
+              site,
+              json.get("design"),
+              digests,
+              world == null ? SiteFiles::designPath : world::design);
+      var data =
+          readEntries(
+              site,
+              json.get("data"),
+              digests,
+              world == null ? SiteFiles::namedDataPath : world::data);
       var directories =
           legacy ? List.<String>of() : SiteFiles.storePaths(strings(json.get("store_paths")));
       var stored =
@@ -176,12 +189,12 @@ public record Checkpoint(
           directories,
           stored,
           json.containsKey("solve_directories")
-              ? Optional.of(readSolveDirectories(json.get("solve_directories")))
+              ? Optional.of(readSolveDirectories(json.get("solve_directories"), world))
               : Optional.empty(),
           digests,
           (Boolean) Objects.requireNonNull(json.get("design_cells")),
           directory,
-          Long.valueOf(FORMAT).equals(format));
+          world != null || Long.valueOf(FORMAT).equals(format));
     } catch (RuntimeException unreadable) {
       throw new IOException("The checkpoint " + id + " is unreadable: " + manifest, unreadable);
     }
@@ -194,10 +207,11 @@ public record Checkpoint(
     return all;
   }
 
-  private static List<String> readSolveDirectories(@Nullable Object values) throws IOException {
+  private static List<String> readSolveDirectories(
+      @Nullable Object values, @Nullable WorldCheckpoint world) throws IOException {
     var directories = strings(values);
     for (var path : directories)
-      if (!SiteFiles.solveDirectory(path))
+      if (!(world == null ? SiteFiles.solveDirectory(path) : world.directory(path)))
         throw new IOException("Invalid checkpoint folder: " + path);
     return directories;
   }
@@ -224,13 +238,21 @@ public record Checkpoint(
 
   /// Writes this checkpoint's manifest into its folder. The store writes it last, so a folder
   /// without one is not a checkpoint.
-  void writeManifest() throws IOException {
-    StoreFiles.replace(directory.resolve(MANIFEST), manifestText());
+  void writeManifest(@Nullable WorldCheckpoint world) throws IOException {
+    StoreFiles.replace(directory.resolve(MANIFEST), manifestText(world));
   }
 
   /// The manifest's exact text.
   String manifestText() {
-    var out = new StringBuilder("{\"format\":").append(FORMAT);
+    return manifestText(null);
+  }
+
+  private String manifestText(@Nullable WorldCheckpoint world) {
+    var out = new StringBuilder("{\"format\":").append(world == null ? FORMAT : WORLD_FORMAT);
+    if (world != null) {
+      out.append(",\"world\":").append(StoreFiles.quote(world.world().world()));
+      out.append(",\"bindings\":").append(StoreFiles.quote(world.table()));
+    }
     out.append(",\"id\":").append(id);
     out.append(",\"created\":").append(StoreFiles.quote(created.toString()));
     out.append(",\"design\":").append(entries(designFiles));

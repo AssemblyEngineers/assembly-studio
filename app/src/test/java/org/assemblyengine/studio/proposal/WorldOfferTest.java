@@ -1,9 +1,11 @@
 package org.assemblyengine.studio.proposal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -14,6 +16,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.FileWrites;
+import org.assemblyengine.studio.cli.CheckSolve;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.GuardedReview;
 import org.assemblyengine.studio.serve.JobClient;
@@ -24,7 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-class WorldOfferTest {
+class WorldOfferTest implements SolverAcceptance.Host {
   private static final String JOB = "a".repeat(64);
   private static final String GUARD = "sha256:" + "b".repeat(64);
   private static final String TABLE = ".ae-world/bindings/bay.json";
@@ -33,6 +41,13 @@ class WorldOfferTest {
 
   @TempDir Path site;
   private WorldFormat world;
+  private Proposal proposal;
+  private SolverAcceptance acceptance;
+  private Invocation check;
+  private Path root;
+  private Path target;
+  private Path solution;
+  private Path pending;
   private final Map<String, Object> table = new LinkedHashMap<>();
   private final Map<String, Object> solved = new LinkedHashMap<>();
   private final List<Object> changes = new ArrayList<>();
@@ -85,7 +100,325 @@ class WorldOfferTest {
   private SolverOffer.Request request() {
     var binding = new JobClient.Binding("bay/front.ae", "bay.front", Set.of("shape"));
     return new SolverOffer.Request(
-        JOB, "test.component", binding, JobClient.Result.ofStandalone(wire()));
+        JOB, "test.component", binding, JobClient.Result.ofStandalone(wire()), null, check);
+  }
+
+  private void publisher(boolean present) throws IOException {
+    root = site.resolve("history");
+    target = site.resolve(TABLE);
+    solution = site.resolve("bay/data/solved/front.shape");
+    pending = site.resolve(".ae-world/solver-store-accept.pending");
+    Files.createDirectories(site.resolve("bay"));
+    Files.writeString(site.resolve("bay/front.ae"), "{}");
+    Files.writeString(site.resolve(files.get(1)), "{}");
+    Files.writeString(site.resolve(files.get(2)), "{}");
+    if (present) {
+      Files.createDirectories(solution.getParent());
+      Files.createDirectories(target.getParent());
+      Files.writeString(solution, "before");
+      Files.writeString(target, "before");
+      var previous = StoreDisk.hash(Files.readAllBytes(target));
+      table.put("previousFingerprint", previous);
+      solved.put("previousFingerprint", previous);
+    }
+    var executable = site.resolve("ae");
+    Files.writeString(
+        executable,
+        """
+        #!/bin/sh
+        set -eu
+        test "$*" = "--json check-solve"
+        cat > request
+        printf '%s\\n' '{"event":"approved","fingerprint":"%s"}'
+        """
+            .formatted("%s", GUARD));
+    assertTrue(executable.toFile().setExecutable(true));
+    check = CheckSolve.invocation(new Engine(executable), site, null, null);
+    proposal = Proposal.open(root, world);
+    acceptance = new SolverAcceptance(world);
+  }
+
+  @Override
+  public Proposal worldProposal() {
+    return proposal;
+  }
+
+  @Override
+  public Invocation checkInvocation() {
+    return check;
+  }
+
+  @Override
+  public Map<String, SolverAcceptance.Buffer> openBuffers() {
+    return Map.of();
+  }
+
+  @Override
+  public SolverAcceptance.Buffer buffer(Path design) {
+    return null;
+  }
+
+  @Override
+  public boolean current() {
+    return true;
+  }
+
+  @Override
+  public String checkpoint() {
+    throw new AssertionError();
+  }
+
+  @Override
+  public void checkpointRolledBack(String before) {
+    throw new AssertionError();
+  }
+
+  @Override
+  public void checkpointAccepted(List<SolverOffer> offers) {
+    throw new AssertionError();
+  }
+
+  private SolverOffer.Request second() throws IOException {
+    var job = "c".repeat(64);
+    var folder = Files.createDirectories(site.resolve(JOBS + job));
+    for (var file : List.of("bindings.json", "evidence.json", "solution"))
+      Files.writeString(folder.resolve(file), "{}");
+    Files.writeString(site.resolve("bay/back.ae"), "{}");
+    var raw = Json.encode(wire()).replace(JOB, job).replace("front", "back");
+    var result = JobClient.Result.ofStandalone(Json.parse(raw));
+    var binding = new JobClient.Binding("bay/back.ae", "bay.back", Set.of("shape"));
+    return new SolverOffer.Request(job, "test.component", binding, result, null, check);
+  }
+
+  @Test
+  void acceptOneTableForTheSetAndUndoBothJobsAfterReopening() throws IOException {
+    publisher(false);
+    var requests = List.of(request(), second());
+    var steps = new ArrayList<String>();
+    acceptance.acceptAll(requests, this, steps::add);
+    assertEquals(1, steps.stream().filter(TABLE::equals).count());
+    assertEquals(
+        GuardedReview.request(
+            requests.stream().map(SolverOffer.Request::result).toList(), Map.of()),
+        Files.readString(site.resolve("request")));
+    var back = site.resolve("bay/data/solved/back.shape");
+    assertEquals("{}", Files.readString(back));
+    assertEquals("{}", Files.readString(target));
+    assertEquals("{}", Files.readString(solution));
+    proposal = Proposal.open(root, world);
+    assertTrue(proposal.canUndoSolve());
+    proposal.undoSolve();
+    assertFalse(Files.exists(target));
+    assertFalse(Files.exists(solution));
+    assertFalse(Files.exists(back));
+    assertTrue(Files.exists(site.resolve(".ae-world/format.json")));
+  }
+
+  @Test
+  void changedTableStopsUndoAndCheckpointRestoreBeforeAnySolvedFileChanges() throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    Files.writeString(target, "foreign");
+    assertThrows(IOException.class, proposal::undoSolve);
+    assertEquals("{}", Files.readString(solution));
+    var store = CheckpointStore.open(root, world, FileWrites.ATOMIC);
+    Files.writeString(solution, "other");
+    assertThrows(IOException.class, store::restore);
+    assertEquals("other", Files.readString(solution));
+    assertEquals("foreign", Files.readString(target));
+  }
+
+  @Test
+  void undoAndRedoCheckTheTableEvenIfItsBytesWereUnchanged() throws IOException {
+    publisher(true);
+    Files.writeString(target, "{}");
+    table.put("previousFingerprint", HASH);
+    acceptance.accept(request(), this);
+    var decision = proposal.keepAcceptedSolve();
+    Files.delete(target);
+    assertThrows(IOException.class, () -> proposal.replayAcceptance(decision, false));
+    assertEquals("{}", Files.readString(solution));
+    Files.writeString(target, "{}");
+    proposal.replayAcceptance(decision, false);
+    assertEquals("before", Files.readString(solution));
+    Files.writeString(target, "foreign");
+    assertThrows(IOException.class, () -> proposal.replayAcceptance(decision, true));
+    assertEquals("before", Files.readString(solution));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aCrashAfterTheTableMoveRestoresItsExactPriorState(boolean present) throws IOException {
+    publisher(present);
+    assertThrows(
+        AssertionError.class,
+        () ->
+            acceptance.accept(
+                request(),
+                this,
+                step -> {
+                  if (step.equals(TABLE)) throw new AssertionError();
+                }));
+    assertEquals("{}", Files.readString(target));
+    var manifest = Json.object(Json.read(pending.resolve("manifest")));
+    assertEquals(6L, manifest.get("version"));
+    var wrong = WorldFormat.read(site, "hall", "other");
+    assertThrows(IOException.class, () -> Proposal.open(root, wrong));
+    assertEquals("{}", Files.readString(target));
+    proposal = Proposal.open(root, world);
+    assertFalse(Files.exists(pending));
+    assertFalse(proposal.canUndoSolve());
+    if (present) {
+      assertEquals("before", Files.readString(target));
+      assertEquals("before", Files.readString(solution));
+    } else {
+      assertFalse(Files.exists(target));
+      assertFalse(Files.exists(solution));
+    }
+  }
+
+  @Test
+  void aCrashAfterTheCheckpointBeforeTheCommitRestoresBothVersionsAndHistory() throws IOException {
+    publisher(true);
+    assertThrows(
+        AssertionError.class,
+        () ->
+            acceptance.accept(
+                request(),
+                this,
+                step -> {
+                  if (step.equals("checkpointed")) throw new AssertionError();
+                }));
+    assertEquals("{}", Files.readString(target));
+    assertEquals("{}", Files.readString(solution));
+    proposal = Proposal.open(root, world);
+    assertEquals("before", Files.readString(target));
+    assertEquals("before", Files.readString(solution));
+    assertFalse(proposal.canUndoSolve());
+  }
+
+  @Test
+  void aCommittedJournalKeepsBothVersionsAndTheAcceptedCheckpoint() throws IOException {
+    publisher(false);
+    assertThrows(
+        AssertionError.class,
+        () ->
+            acceptance.accept(
+                request(),
+                this,
+                step -> {
+                  if (step.equals("committed")) throw new AssertionError();
+                }));
+    proposal = Proposal.open(root, world);
+    assertEquals("{}", Files.readString(target));
+    assertEquals("{}", Files.readString(solution));
+    assertTrue(proposal.canUndoSolve());
+    proposal.undoSolve();
+    assertFalse(Files.exists(target));
+    assertFalse(Files.exists(solution));
+  }
+
+  @Test
+  void aCrashBetweenRestoringTheTableAndTheSolvedFileFinishesOnReopen() throws IOException {
+    publisher(true);
+    acceptance.accept(request(), this);
+    var writes =
+        new FileWrites() {
+          @Override
+          public void put(SitePath.Observation source, Path path) throws IOException {
+            FileWrites.ATOMIC.put(source, path);
+            if (path.equals(target)) throw new AssertionError();
+          }
+
+          @Override
+          public void delete(Path path) throws IOException {
+            FileWrites.ATOMIC.delete(path);
+          }
+        };
+    var store = CheckpointStore.open(root, world, writes);
+    assertThrows(
+        AssertionError.class,
+        () -> store.restorePreviousSolve(List.of(TABLE, "bay/data/solved/front.shape")));
+    assertEquals("before", Files.readString(target));
+    assertEquals("{}", Files.readString(solution));
+    proposal = Proposal.open(root, world);
+    assertEquals("before", Files.readString(solution));
+    assertFalse(proposal.canUndoSolve());
+  }
+
+  @Test
+  void anOutsideCreationAtPublicationIsPreservedAndRefusesTheSet() throws IOException {
+    publisher(false);
+    var failure =
+        assertThrows(
+            IOException.class,
+            () ->
+                acceptance.accept(
+                    request(),
+                    this,
+                    step -> {
+                      if (step.equals("staged")) {
+                        Files.createDirectories(target.getParent());
+                        Files.writeString(target, "outside");
+                      }
+                    }));
+    assertTrue(failure.getMessage().contains(TABLE));
+    assertTrue(failure.getMessage().contains("Solve again"));
+    assertEquals("outside", Files.readString(target));
+    assertFalse(Files.exists(solution));
+    assertFalse(Files.exists(pending));
+  }
+
+  @Test
+  void theSecondCopyCannotBeChangedOrNameDifferentBytes() throws IOException {
+    publisher(false);
+    var requests = List.of(request(), second());
+    var staged = site.resolve(JOBS + requests.getLast().job() + "/bindings.json");
+    Files.writeString(staged, "other");
+    assertThrows(IOException.class, () -> acceptance.acceptSet(requests, this));
+    table.put("fingerprint", StoreDisk.hash(Files.readAllBytes(staged)));
+    Files.writeString(site.resolve(files.getFirst()), "other");
+    assertThrows(
+        IOException.class,
+        () -> acceptance.acceptSet(List.of(request(), requests.getLast()), this));
+    assertFalse(Files.exists(target));
+    assertFalse(Files.exists(solution));
+  }
+
+  @Test
+  void aConvertedWorldWithAnOldJournalRefusesBeforeCreatingALockOrReplayingIt() throws IOException {
+    var old = Files.createDirectories(site.resolve(SolverAcceptance.PENDING));
+    Files.writeString(old.resolve("manifest"), "unreadable");
+    var failure =
+        assertThrows(IOException.class, () -> Proposal.open(site.resolve("history"), world));
+    assertTrue(failure.getMessage().contains(SolverAcceptance.PENDING.toString()));
+    assertThrows(IOException.class, () -> Proposal.open(site.resolve("history"), site));
+    assertEquals("unreadable", Files.readString(old.resolve("manifest")));
+    assertFalse(Files.exists(site.resolve(SolverAcceptance.LOCK)));
+    assertFalse(Files.exists(site.resolve(".ae-world/solver-store-accept.lock")));
+    assertFalse(Files.exists(site.resolve("history")));
+  }
+
+  @Test
+  void anInterruptedConversionRefusesAnOldSiteAcceptanceBeforeCreatingALock() throws IOException {
+    Files.move(site.resolve(".ae-world"), site.resolve(".ae-conversion"));
+    Files.createDirectory(site.resolve(".ae"));
+    var old = new SolverAcceptance(site);
+    assertThrows(IOException.class, () -> old.accept(request(), this));
+    assertFalse(Files.exists(site.resolve(SolverAcceptance.LOCK)));
+    assertFalse(Files.exists(site.resolve(SolverAcceptance.PENDING)));
+  }
+
+  @Test
+  void theWorldRequiresAnAssemblyCheckpointAndTheEngineCheck() throws IOException {
+    publisher(false);
+    proposal = null;
+    assertThrows(IOException.class, () -> acceptance.accept(request(), this));
+    proposal = Proposal.open(root, world);
+    check = null;
+    assertThrows(IOException.class, () -> acceptance.accept(request(), this));
+    assertFalse(Files.exists(target));
+    assertFalse(Files.exists(solution));
   }
 
   private SolverOffer decode() throws IOException {

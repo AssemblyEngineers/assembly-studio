@@ -52,11 +52,13 @@ final class RestoreScope {
 
   private final Path site;
   private final Path folder;
+  private final @Nullable WorldCheckpoint world;
 
   /// @param folder the store folder, whose checkpoint copies [#check] verifies
-  RestoreScope(Path site, Path folder) {
+  RestoreScope(Path site, Path folder, @Nullable WorldCheckpoint world) {
     this.site = site;
     this.folder = folder;
+    this.world = world;
   }
 
   /// What restoring `checkpoint` would write and delete now.
@@ -67,6 +69,7 @@ final class RestoreScope {
   /// [#plan], with the data the current design newly names and what it leaves alone.
   Scope inspect(Checkpoint current) throws IOException {
     var draft = new Draft();
+    if (world != null) return inspectWorld(current, world, draft);
     var stored = SiteFiles.storeFiles(site, current.storePaths());
     findWrites(current, draft);
     var design = SiteFiles.designFiles(site);
@@ -91,6 +94,18 @@ final class RestoreScope {
             .map(entry -> new LeftAlone(entry.getKey(), entry.getValue()))
             .toList();
     return new Scope(plan, draft.inputs, left);
+  }
+
+  private Scope inspectWorld(Checkpoint current, WorldCheckpoint world, Draft draft)
+      throws IOException {
+    findWrites(current, draft);
+    for (var path : world.designs()) if (!current.contains(path)) draft.delete.add(path);
+    for (var path : world.files()) if (!current.contains(path)) draft.delete.add(path);
+    if (!draft.left.isEmpty()) throw new IOException("Cannot restore " + draft.left.keySet());
+    return new Scope(
+        directoryPlan(current, draft.write, List.copyOf(draft.delete), path -> true),
+        List.of(),
+        List.of());
   }
 
   private void findWrites(Checkpoint current, Draft draft) throws IOException {
@@ -240,7 +255,8 @@ final class RestoreScope {
     // Older manifests did not record which empty folders existed. Do not invent that information.
     if (from.solveDirectories().isEmpty()) return new Restoration(write, delete);
     var before = new TreeSet<>(from.solveDirectories().get());
-    var live = new TreeSet<>(SiteFiles.solveDirectories(site));
+    var live =
+        new TreeSet<>(world == null ? SiteFiles.solveDirectories(site) : world.directories());
     return new Restoration(
         write,
         delete,
@@ -252,14 +268,18 @@ final class RestoreScope {
   }
 
   /// For a scoped undo or redo, only folders of the affected solves may be restored.
-  static Set<String> solveParents(Iterable<String> paths) {
+  Set<String> solveParents(Iterable<String> paths) {
     var parents = new HashSet<String>();
     for (var path : paths) {
       for (var parent = Path.of(path).getParent();
-          parent != null && SiteFiles.solveDirectory(parent.toString());
+          parent != null && solveDirectory(parent.toString());
           parent = parent.getParent()) parents.add(parent.toString());
     }
     return parents;
+  }
+
+  private boolean solveDirectory(String path) {
+    return world == null ? SiteFiles.solveDirectory(path) : world.directory(path);
   }
 
   /// What happened to each file of `plan` since the checkpoint, sorted by path.
@@ -289,6 +309,7 @@ final class RestoreScope {
   /// [#check] of a redo, which may also delete a file that `leaving`, the checkpoint it goes
   /// forward from, holds.
   void check(Checkpoint from, Restoration plan, @Nullable Checkpoint leaving) throws IOException {
+    if (world != null) world.checkPlan(plan);
     var removed = new HashSet<>(plan.deleted());
     removed.addAll(plan.removeFolders());
     for (var dir : plan.createFolders()) checkFolderCreation(from, dir);
@@ -298,7 +319,7 @@ final class RestoreScope {
   }
 
   private void checkFolderCreation(Checkpoint from, String dir) throws IOException {
-    if (!SiteFiles.solveDirectory(dir) || !from.solveDirectories().orElse(List.of()).contains(dir))
+    if (!solveDirectory(dir) || !from.solveDirectories().orElse(List.of()).contains(dir))
       throw new IOException("Not a checkpoint folder: " + dir);
     SitePath.requireWritable(site, Path.of(dir));
     SiteFiles.directoryExists(site, dir);
@@ -306,7 +327,7 @@ final class RestoreScope {
 
   private void checkFolderRemoval(Checkpoint from, String dir, Set<String> removed)
       throws IOException {
-    if (!SiteFiles.solveDirectory(dir)
+    if (!solveDirectory(dir)
         || from.solveDirectories().isEmpty()
         || from.solveDirectories().get().contains(dir))
       throw new IOException("Cannot remove this checkpoint folder: " + dir);
@@ -348,10 +369,12 @@ final class RestoreScope {
     var target = SiteFiles.inside(site, path);
     // Replaying an interrupted restore may no longer see the design that named new data.
     boolean covered =
-        SiteFiles.designPath(path)
-            || (SiteFiles.namedDataPath(path) && !from.knownData().contains(path))
-            || SiteFiles.coveringStore(from.storePaths(), path) != null
-            || (leaving != null && leaving.contains(path));
+        world != null
+            ? world.data(path) || world.design(path)
+            : SiteFiles.designPath(path)
+                || (SiteFiles.namedDataPath(path) && !from.knownData().contains(path))
+                || SiteFiles.coveringStore(from.storePaths(), path) != null
+                || (leaving != null && leaving.contains(path));
     if (!covered || from.contains(path))
       throw new IOException("The restore cannot delete a file outside its changes: " + path);
     SitePath.requireWritable(site, Path.of(path));

@@ -9,12 +9,15 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.jspecify.annotations.Nullable;
 
 /// Studio's site lock serializes acceptances. A second editor can still change a design on disk.
 /// Compare the site's inputs around the check and write, excluding Studio's own transaction.
-record ReviewedDesigns(StoreDisk disk, Map<Path, String> files) {
-  static ReviewedDesigns capture(StoreDisk disk) throws IOException {
+record ReviewedDesigns(StoreDisk disk, Map<Path, String> files, @Nullable WorldFormat world) {
+  static ReviewedDesigns capture(StoreDisk disk, @Nullable WorldFormat world) throws IOException {
+    if (world != null) world.checkCurrent();
     var files = new TreeMap<Path, String>();
     Files.walkFileTree(
         disk.site,
@@ -24,6 +27,12 @@ record ReviewedDesigns(StoreDisk disk, Map<Path, String> files) {
             if (dir.equals(disk.site)) return FileVisitResult.CONTINUE;
             var path = disk.site.relativize(dir);
             var name = dir.getFileName().toString();
+            if (world != null && path.startsWith(".ae-world")) {
+              if (path.getNameCount() == 1
+                  || path.startsWith(".ae-world/jobs")
+                  || path.startsWith(".ae-world/bindings")) return FileVisitResult.CONTINUE;
+              return FileVisitResult.SKIP_SUBTREE;
+            }
             if (path.equals(Path.of(".ae"))) return FileVisitResult.CONTINUE;
             if (path.startsWith(".ae")) {
               var folder = path.getName(1).toString();
@@ -37,24 +46,36 @@ record ReviewedDesigns(StoreDisk disk, Map<Path, String> files) {
           public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
               throws IOException {
             var path = disk.site.relativize(file);
+            if (world != null ? worldInput(path, world) : siteInput(path))
+              files.put(path, disk.copy(path, null, Long.MAX_VALUE).digest());
+            return FileVisitResult.CONTINUE;
+          }
+
+          private boolean worldInput(Path path, WorldFormat world) {
+            return path.startsWith(".ae-world/jobs")
+                || path.startsWith(".ae-world/bindings")
+                || path.startsWith(Path.of(world.assembly(), "data"))
+                || path.startsWith(world.assembly()) && SolverOffer.designPath(path);
+          }
+
+          private boolean siteInput(Path path) {
             if (path.startsWith(".ae")
                 && (path.getNameCount() == 2 || path.getFileName().toString().endsWith(".lock")))
-              return FileVisitResult.CONTINUE;
-            if (path.startsWith(".ae")
+              return false;
+            return path.startsWith(".ae")
                 || path.startsWith("data")
                 || path.startsWith("index")
                 || path.startsWith("receipts")
                 || path.equals(Path.of("ae.lock"))
-                || SolverOffer.designPath(path))
-              files.put(path, disk.copy(path, null, Long.MAX_VALUE).digest());
-            return FileVisitResult.CONTINUE;
+                || SolverOffer.designPath(path);
           }
         });
-    return new ReviewedDesigns(disk, Map.copyOf(files));
+    if (world != null) world.checkCurrent();
+    return new ReviewedDesigns(disk, Map.copyOf(files), world);
   }
 
   void verify(Map<Path, String> expected) throws IOException {
-    var current = capture(disk).files();
+    var current = capture(disk, world).files();
     if (expected.equals(current)) return;
     var paths = new TreeSet<>(expected.keySet());
     paths.addAll(current.keySet());

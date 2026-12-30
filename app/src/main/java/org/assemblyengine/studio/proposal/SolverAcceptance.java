@@ -8,6 +8,8 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryIteratorException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
@@ -26,6 +28,7 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.cli.CheckSolve;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.contracts.NewerWorld;
@@ -43,8 +46,22 @@ public final class SolverAcceptance {
   private static final int MAX_MANIFEST = 16_777_216;
   private final StoreDisk disk;
   private final Path siteAlias;
+  private final @Nullable WorldFormat world;
+  private final Path pending;
+  private final Path lockFile;
 
   public SolverAcceptance(Path site) throws IOException {
+    this(site, null);
+  }
+
+  public SolverAcceptance(WorldFormat world) throws IOException {
+    this(world.root(), world);
+  }
+
+  private SolverAcceptance(Path site, @Nullable WorldFormat world) throws IOException {
+    this.world = world;
+    pending = world == null ? PENDING : Path.of(".ae-world").resolve(PENDING.getFileName());
+    lockFile = world == null ? LOCK : Path.of(".ae-world").resolve(LOCK.getFileName());
     siteAlias = site.toAbsolutePath().normalize();
     try {
       disk = new StoreDisk(siteAlias);
@@ -80,6 +97,11 @@ public final class SolverAcceptance {
       return checkpoint();
     }
 
+    /// A world requires both sides of the acceptance in the open assembly's checkpoint store.
+    default @Nullable Proposal worldProposal() {
+      return null;
+    }
+
     default void guardedCommitted() throws IOException {}
 
     void checkpointRolledBack(String checkpoint) throws IOException;
@@ -103,6 +125,7 @@ public final class SolverAcceptance {
   private static final Set<Path> activeSites = ConcurrentHashMap.newKeySet();
 
   private <T extends @Nullable Object> T locked(Locked<T> call) throws IOException {
+    checkLayout();
     require(activeSites.add(disk.site), "Another window is accepting a result for this site.");
     try {
       return withFileLock(call);
@@ -111,12 +134,26 @@ public final class SolverAcceptance {
     }
   }
 
+  // Conversion can replace the site's layout while a caller waits for the lock. An old
+  // journal only has meaning in its old layout, even if its manifest is readable.
+  private void checkLayout() throws IOException {
+    if (!Files.notExists(disk.site.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS)) {
+      require(
+          Files.notExists(disk.site.resolve(PENDING), LinkOption.NOFOLLOW_LINKS),
+          "This world still has " + PENDING + " from the earlier site. Keep the pending files.");
+      require(world != null, "Studio needs the open assembly.");
+    }
+    if (world != null) world.checkCurrent();
+    else WorldFormat.checkConversion(disk.site);
+  }
+
   private <T> T withFileLock(Locked<T> call) throws IOException {
     try (var ch = lockChannel();
         var lock = ch.tryLock()) {
       require(
           lock != null,
           "Another program is accepting a result for this site. Try again when it finishes.");
+      checkLayout();
       return call.run();
     } catch (OverlappingFileLockException busy) {
       throw new IOException("Another window is accepting a result for this site.", busy);
@@ -125,11 +162,11 @@ public final class SolverAcceptance {
 
   private FileChannel lockChannel() throws IOException {
     try {
-      var attrs = SitePath.checkReadable(disk.site, LOCK);
+      var attrs = SitePath.checkReadable(disk.site, lockFile);
       require(
           attrs == null || attrs.isRegularFile(),
           "The solver acceptance lock is not a regular file.");
-      return disk.channel(LOCK, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+      return disk.channel(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
     } catch (SitePath.ReadFailure failure) {
       if (failure.siteRoot()) throw new Refusal(Check.INVALID_SOURCE, failure);
       throw new IOException(failure.getMessage() + " " + failure.permissions() + ".", failure);
@@ -137,7 +174,7 @@ public final class SolverAcceptance {
       throw said;
     } catch (IOException failure) {
       throw new IOException(
-          "Studio can’t open " + LOCK + ". Check the file’s permissions.", failure);
+          "Studio can’t open " + lockFile + ". Check the file’s permissions.", failure);
     }
   }
 
@@ -160,7 +197,8 @@ public final class SolverAcceptance {
   }
 
   void recover(Rollback rollback) throws IOException {
-    if (disk.stat(PENDING) != null) withRecoveredLock(rollback, () -> {});
+    checkLayout();
+    if (disk.stat(pending) != null) withRecoveredLock(rollback, () -> {});
   }
 
   enum Check {
@@ -335,7 +373,7 @@ public final class SolverAcceptance {
   }
 
   private SolverOffer bind(SolverOffer.Request request) throws IOException {
-    var offer = request.bind(siteAlias);
+    var offer = world == null ? request.bind(siteAlias) : SolverOffer.decode(world, request);
     checkPaths(offer);
     return offer;
   }
@@ -408,6 +446,7 @@ public final class SolverAcceptance {
     for (var file : offer.solved()) summaries.add(summary(file.file(), true));
     for (var file : offer.companions()) summaries.add(summary(file, false));
     for (var file : offer.data()) summaries.add(summary(file, false));
+    if (offer.bindings() != null) summaries.add(summary(offer.bindings().file(), false));
     for (var edit : offer.edits())
       summaries.add(
           new FileSummary(
@@ -461,7 +500,13 @@ public final class SolverAcceptance {
 
   private List<SolverOffer> acceptLocked(
       List<SolverOffer.Request> requests, Host host, Progress progress) throws IOException {
-    Check.PENDING_JOURNAL.checking(() -> recoverLocked(host::checkpointRolledBack));
+    var proposal = world == null ? null : host.worldProposal();
+    if (world != null) {
+      require(proposal != null && proposal.covers(world), "Studio needs the assembly checkpoint.");
+    }
+    Rollback rollback =
+        proposal == null ? host::checkpointRolledBack : proposal::checkpointRolledBack;
+    Check.PENDING_JOURNAL.checking(() -> recoverLocked(rollback));
     var work = disk.temporaryDirectory();
     try {
       var staging = new Staging(work);
@@ -469,11 +514,15 @@ public final class SolverAcceptance {
       var offers = List.copyOf(staging.offers);
       staging.stageDesigns();
       var seal = checkConditions(requests, offers, host);
-      var checkpoint = seal == null ? host.checkpoint() : host.guardedCheckpoint();
+      var checkpoint =
+          proposal != null
+              ? proposal.checkpointBeforeGuardedSolve()
+              : seal == null ? host.checkpoint() : host.guardedCheckpoint();
       try {
-        finishAcceptance(staging, work, requests, offers, host, progress, seal, checkpoint);
+        finishAcceptance(
+            staging, work, requests, offers, host, progress, seal, checkpoint, proposal);
       } catch (IOException | RuntimeException failed) {
-        if (seal != null && disk.stat(PENDING) == null) host.checkpointRolledBack(checkpoint);
+        if (seal != null && disk.stat(pending) == null) rollback.checkpoint(checkpoint);
         throw failed;
       }
       return offers;
@@ -490,15 +539,17 @@ public final class SolverAcceptance {
       Host host,
       Progress progress,
       @Nullable GuardSeal seal,
-      String checkpoint)
+      String checkpoint,
+      @Nullable Proposal proposal)
       throws IOException {
     var journal = staging.journal(checkpoint, seal != null);
     byte[] manifest = staging.seal(journal);
     // Taking the checkpoint and syncing the staged files can outlast the design we checked.
     Check.RETIRED.require(host.current());
     recheck(requests, offers, host);
+    if (proposal != null) proposal.verifySolveCheckpoint(journal.before());
     if (seal != null) seal.verify(host, List.of());
-    publish(work, journal, manifest, offers, host, progress, seal);
+    publish(work, journal, manifest, offers, host, progress, seal, proposal);
   }
 
   /// Check once under the same exclusion as the initial file checks and the journal publication.
@@ -510,6 +561,10 @@ public final class SolverAcceptance {
     var invocation = requests.getFirst().check();
     if (invocation == null
         || !invocation.directory().equals(siteAlias)
+        || world != null
+            && (invocation.engine() == null
+                || invocation.arguments().size() < 2
+                || !invocation.arguments().subList(0, 2).equals(List.of("--json", "check-solve")))
         || !invocation.equals(host.checkInvocation())
         || requests.stream().anyMatch(r -> !invocation.equals(r.check())))
       throw new Refusal(
@@ -517,7 +572,8 @@ public final class SolverAcceptance {
           new Told(
               "Studio can’t verify the conditions with this engine and selection. Solve again. No files changed."));
     var open = openBuffers(host);
-    var seal = new GuardSeal(invocation, open, ReviewedDesigns.capture(disk));
+    var seal = new GuardSeal(invocation, open, ReviewedDesigns.capture(disk, world));
+    if (world != null) recheck(requests, offers, host);
     var results = requests.stream().map(r -> Objects.requireNonNull(r.result())).toList();
     var buffers = new TreeMap<String, Object>();
     for (var entry : open.entrySet()) {
@@ -579,7 +635,13 @@ public final class SolverAcceptance {
     var now = new ProposedSite(disk);
     for (int i = 0; i < offers.size(); i++) {
       try {
-        now.apply(offers.get(i), host);
+        var offer = offers.get(i);
+        now.apply(offer, host);
+        if (offer.bindings() != null) {
+          ProposedFiles.verifyBindings(disk, offer.bindings());
+          for (var file : offer.solved()) verified(file.file(), null, Long.MAX_VALUE);
+          for (var file : offer.companions()) verified(file, null, MAX_FILE);
+        }
       } catch (Refusal refused) {
         throw offers.size() > 1 ? of(refused, requests.get(i)) : refused;
       }
@@ -598,36 +660,44 @@ public final class SolverAcceptance {
       List<SolverOffer> offers,
       Host host,
       Progress progress,
-      @Nullable GuardSeal seal)
+      @Nullable GuardSeal seal,
+      @Nullable Proposal proposal)
       throws IOException {
     try {
-      disk.move(work, PENDING);
+      disk.move(work, pending);
       progress.durable("staged");
+      if (world != null) checkTable(journal.entries().getFirst());
       if (seal != null) seal.verify(host, List.of());
       for (var dir : journal.dirs()) disk.mkdir(dir);
       int i = 0;
       for (var original : journal.entries()) {
         // Nothing but the transaction may have touched a file a person writes.
-        if (journal.guarded() || original.guarded())
+        if (original.table()) checkTable(original);
+        else if (journal.guarded() || original.guarded())
           Check.CONFLICT.require(Objects.equals(current(original.path()), original.hash()));
-        disk.move(PENDING.resolve("new-" + i++), original.path());
+        disk.move(pending.resolve("new-" + i++), original.path());
         progress.durable(original.path().toString());
       }
       progress.durable("synced");
       if (seal != null) seal.verify(host, journal.entries());
-      host.checkpointAccepted(offers);
+      if (proposal == null) host.checkpointAccepted(offers);
+      else {
+        proposal.checkpointAcceptedSolve(offers);
+        proposal.verifySolveCheckpoint(journal.after());
+      }
       progress.durable("checkpointed");
-      disk.write(PENDING.resolve("commit.tmp"), StoreDisk.hash(manifest).getBytes(UTF_8));
+      disk.write(pending.resolve("commit.tmp"), StoreDisk.hash(manifest).getBytes(UTF_8));
       if (seal != null) seal.verify(host, journal.entries());
-      disk.move(PENDING.resolve("commit.tmp"), PENDING.resolve("committed"));
+      disk.move(pending.resolve("commit.tmp"), pending.resolve("committed"));
     } catch (IOException | RuntimeException failure) {
-      rollbackPublication(host, journal, failure);
+      rollbackPublication(host, proposal, journal, failure);
       throw failure;
     }
     progress.durable("committed");
     // Cleanup cannot reverse a durable commit.
     try {
-      if (seal != null) host.guardedCommitted();
+      if (proposal != null) proposal.keepGuardedCheckpoint();
+      else if (seal != null) host.guardedCommitted();
       retire();
     } catch (IOException cleanup) {
       System.getLogger(SolverAcceptance.class.getName())
@@ -642,13 +712,22 @@ public final class SolverAcceptance {
     return disk.stat(path) == null ? null : disk.copy(path, null, Long.MAX_VALUE).digest();
   }
 
-  private void rollbackPublication(Host host, Journal journal, Exception failure)
+  private void checkTable(Original table) throws IOException {
+    if (!Objects.equals(current(table.path()), table.hash()))
+      throw new Refusal(
+          Check.DESTINATION_MODIFIED,
+          new Told("The solution bindings at " + table.path() + " changed. Solve again."));
+  }
+
+  private void rollbackPublication(
+      Host host, @Nullable Proposal proposal, Journal journal, Exception failure)
       throws IOException {
     try {
       Check.PENDING_JOURNAL.checking(() -> {
         // A marker whose directory sync failed is not a committed acceptance.
-        disk.delete(PENDING.resolve("committed"), false);
-        recoverLocked(host::checkpointRolledBack);
+        disk.delete(pending.resolve("committed"), false);
+        recoverLocked(
+            proposal == null ? host::checkpointRolledBack : proposal::checkpointRolledBack);
       });
     } catch (Refusal restoring) {
       var changed = stillChanged(journal);
@@ -684,12 +763,11 @@ public final class SolverAcceptance {
     return changed;
   }
 
-  private static String partial(List<String> changed, boolean converted) {
+  private String partial(List<String> changed, boolean converted) {
     return "Studio couldn’t put every file back. These are still changed: "
         + String.join(", ", changed)
         + ". Their earlier text is kept in "
-        + SitePath.slashed(PENDING)
-        // Neither permissions nor reopening helps in a converted world.
+        + SitePath.slashed(pending)
         + (converted
             ? ". " + NewerWorld.ADVICE
             : ". Check their permissions, then reopen the site.");
@@ -714,12 +792,12 @@ public final class SolverAcceptance {
 
     void stage(SolverOffer.Request request, Host host) throws IOException {
       Check.UNSUPPORTED.checking(request::supported);
-      // The legacy journal cannot publish the table with the other files.
       Check.UNSUPPORTED.checking(() -> {
         var changes = Objects.requireNonNull(request.result()).edit().orElseThrow().changes();
-        if (changes.stream().anyMatch(WorkspaceEdit.SolutionBindings.class::isInstance))
+        if (world == null
+            && changes.stream().anyMatch(WorkspaceEdit.SolutionBindings.class::isInstance))
           throw new SolverOffer.Unsupported(
-              "Studio can’t publish the solution bindings yet. No files changed.");
+              "Studio needs the open assembly to publish the solution bindings. No files changed.");
       });
       Check.RETIRED.require(host.current());
       var offer =
@@ -732,6 +810,7 @@ public final class SolverAcceptance {
             return bound;
           });
       proposed.apply(offer, host);
+      if (offer.bindings() != null) stageTable(offer.bindings());
       for (var solved : offer.solved()) checkDestination(solved);
       var store = offer.store() == null ? null : storeBefore(offer, stores);
       for (var solved : offer.solved()) {
@@ -743,6 +822,25 @@ public final class SolverAcceptance {
       if (store != null) Check.STAGED_MODIFIED.checking(() -> limits(store.sizes()));
       stageData(offer);
       offers.add(offer);
+    }
+
+    private void stageTable(SolverOffer.Solved table) throws IOException {
+      var file = table.file();
+      var first = writes.get(file.to());
+      if (first == null) {
+        var original = backup(file.to());
+        Check.DESTINATION_MODIFIED.require(
+            Objects.equals(original.hash(), table.previousFingerprint()));
+        var copy = nextCopy();
+        verified(file, copy, Long.MAX_VALUE);
+        writes.put(file.to(), copy);
+      } else {
+        var prior = Objects.requireNonNull(offers.getFirst().bindings());
+        Check.CONFLICT.require(
+            Objects.equals(prior.previousFingerprint(), table.previousFingerprint())
+                && prior.file().fingerprint().equals(file.fingerprint()));
+        verified(file, null, Long.MAX_VALUE);
+      }
     }
 
     private void checkDestination(SolverOffer.Solved solved) throws IOException {
@@ -840,7 +938,13 @@ public final class SolverAcceptance {
                         .digest())
                 : entry);
       return new Journal(
-          checkpoint, roots, List.copyOf(recorded), List.copyOf(dirs), offers.size() > 1, guarded);
+          checkpoint,
+          roots,
+          List.copyOf(recorded),
+          List.copyOf(dirs),
+          offers.size() > 1,
+          guarded,
+          world);
     }
 
     byte[] seal(Journal journal) throws IOException {
@@ -884,6 +988,14 @@ public final class SolverAcceptance {
   }
 
   private void checkPaths(SolverOffer offer) throws IOException {
+    if (offer.bindings() != null) {
+      var table = offer.bindings().file();
+      SitePath.requireWritable(disk.site, table.to());
+      plain(table.from());
+      plain(table.to());
+      var evidence = table.from().resolveSibling("evidence.json");
+      require(disk.size(evidence) != null, "The solve evidence is missing. Solve again.");
+    }
     for (var file : offer.solved()) SitePath.requireWritable(disk.site, file.file().to());
     if (offer.design() != null) plain(offer.design());
     if (offer.store() != null) {
@@ -916,7 +1028,8 @@ public final class SolverAcceptance {
         "Expected a regular file at " + path + ". Solve again.");
   }
 
-  private long verified(SolverOffer.Artifact artifact, Path staged, long limit) throws IOException {
+  private long verified(SolverOffer.Artifact artifact, @Nullable Path staged, long limit)
+      throws IOException {
     var copy =
         Check.STAGED_MODIFIED.reading(
             artifact.from(), false, () -> disk.copy(artifact.from(), staged, limit));
@@ -1001,25 +1114,47 @@ public final class SolverAcceptance {
   /// @param written the digest of what the transaction writes there, or null in a journal that does
   ///   not record it
   private record Original(Path path, @Nullable String hash, @Nullable String written) {
+    boolean table() {
+      return path.startsWith(".ae-world/bindings");
+    }
+
     /// A design or new data file, which recovery only restores while it holds what was written,
     /// since a person writes those too.
     boolean guarded() {
       return written != null
-          && (SolverOffer.designPath(path) || ProposedFiles.dataPath(SitePath.slashed(path)));
+          && (table()
+              || SolverOffer.designPath(path)
+              || ProposedFiles.dataPath(SitePath.slashed(path)));
     }
   }
 
   /// Version 2 records one solve and its store. Version 3 records a review set: several solved
   /// files, each followed by its store files, and every store the set writes. Version 4 records a
   /// transaction that also writes design or data files, with the digest of what it writes. Version
-  /// 5 protects every destination, including solved files and store entries.
+  /// 5 protects every destination, including solved files and store entries. Version 6 binds those
+  /// destinations and one table to the inspected world and assembly.
   private record Journal(
       String checkpoint,
       List<Path> stores,
       List<Original> entries,
       List<Path> dirs,
       boolean set,
-      boolean guarded) {
+      boolean guarded,
+      @Nullable WorldFormat world) {
+    Map<String, String> before() {
+      var versions = new LinkedHashMap<String, String>();
+      for (var entry : entries)
+        versions.put(entry.path().toString(), entry.hash() == null ? "missing" : entry.hash());
+      return versions;
+    }
+
+    Map<String, String> after() {
+      var versions = new LinkedHashMap<String, String>();
+      for (var entry : entries)
+        versions.put(entry.path().toString(), Objects.requireNonNull(entry.written()));
+      return versions;
+    }
+
     private boolean recordsWrites() {
       return entries.stream().anyMatch(e -> e.written() != null);
     }
@@ -1027,7 +1162,11 @@ public final class SolverAcceptance {
     byte[] bytes() {
       var json = new LinkedHashMap<String, Object>();
       boolean records = recordsWrites();
-      json.put("version", guarded ? 5L : records ? 4L : set ? 3L : 2L);
+      json.put("version", world != null ? 6L : guarded ? 5L : records ? 4L : set ? 3L : 2L);
+      if (world != null) {
+        json.put("world", world.world());
+        json.put("assembly", world.assembly());
+      }
       json.put("checkpoint", checkpoint);
       if (set || records) json.put("stores", stores.stream().map(Path::toString).toList());
       else json.put("store", stores.isEmpty() ? "" : stores.getFirst().toString());
@@ -1046,19 +1185,29 @@ public final class SolverAcceptance {
       return Json.encode(json).getBytes(UTF_8);
     }
 
-    static Journal parse(byte[] bytes) throws IOException {
+    static Journal parse(byte[] bytes, @Nullable WorldFormat world) throws IOException {
       try {
-        var object = Json.object(Objects.requireNonNull(Json.parse(new String(bytes, UTF_8))));
-        boolean guarded = Long.valueOf(5).equals(object.get("version"));
+        Map<String, @Nullable Object> object =
+            new LinkedHashMap<>(
+                Json.object(Objects.requireNonNull(Json.parse(new String(bytes, UTF_8)))));
+        if (world != null) {
+          world.checkCurrent();
+          require(
+              Long.valueOf(6).equals(object.get("version"))
+                  && world.world().equals(object.remove("world"))
+                  && world.assembly().equals(object.remove("assembly")),
+              "Invalid world journal.");
+        }
+        boolean guarded = world != null || Long.valueOf(5).equals(object.get("version"));
         boolean records = guarded || Long.valueOf(4).equals(object.get("version"));
         boolean set = records || Long.valueOf(3).equals(object.get("version"));
         requireShape(object, records, set);
         var checkpoint = Objects.requireNonNull((String) object.get("checkpoint"));
         require(SolverOffer.HASH.matcher(checkpoint).matches(), "Invalid checkpoint identifier.");
-        var stores = readStores(object, set);
+        var stores = readStores(object, set, world);
         var files =
             JournalFiles.read(
-                Json.array(Objects.requireNonNull(object.get("files"))), set, records);
+                Json.array(Objects.requireNonNull(object.get("files"))), set, records, world);
         if (guarded)
           require(
               files.entries().stream().allMatch(entry -> entry.written() != null),
@@ -1067,7 +1216,7 @@ public final class SolverAcceptance {
         var dirs =
             files.readDirectories(
                 Json.array(Objects.requireNonNull(object.get("directories"))), stores);
-        return new Journal(checkpoint, stores, files.entries(), dirs, set, guarded);
+        return new Journal(checkpoint, stores, files.entries(), dirs, set, guarded, world);
       } catch (RuntimeException invalid) {
         throw new IOException("Invalid solver acceptance journal.", invalid);
       }
@@ -1084,7 +1233,8 @@ public final class SolverAcceptance {
           "Unsupported journal format.");
     }
 
-    private static List<Path> readStores(Map<String, @Nullable Object> object, boolean set)
+    private static List<Path> readStores(
+        Map<String, @Nullable Object> object, boolean set, @Nullable WorldFormat world)
         throws IOException {
       List<String> roots;
       if (set)
@@ -1098,7 +1248,10 @@ public final class SolverAcceptance {
       }
       var stores = new LinkedHashSet<Path>();
       for (var root : roots) {
-        require(SolverOffer.ROOT.matcher(root).matches(), "Invalid journal store.");
+        require(
+            Path.of(root).toString().equals(root)
+                && SolverOffer.ROOT.matcher(local(Path.of(root), world)).matches(),
+            "Invalid journal store.");
         require(stores.add(Path.of(root)), "Invalid journal store.");
       }
       return List.copyOf(stores);
@@ -1107,8 +1260,19 @@ public final class SolverAcceptance {
 
   /// The solved entries name the owners whose stores recovery may touch. Collect them all before
   /// validating companions, since a later solve may share files with an earlier one.
-  private record JournalFiles(List<Original> entries, Set<Path> paths, Set<String> owners) {
-    static JournalFiles read(List<@Nullable Object> rows, boolean set, boolean records)
+  private static String local(Path path, @Nullable WorldFormat world) throws IOException {
+    if (world == null) return path.toString();
+    var assembly = Path.of(world.assembly());
+    require(
+        path.startsWith(assembly) && !path.equals(assembly) && path.normalize().equals(path),
+        "Invalid journal destination.");
+    return assembly.relativize(path).toString();
+  }
+
+  private record JournalFiles(
+      List<Original> entries, Set<Path> paths, Set<String> owners, @Nullable WorldFormat world) {
+    static JournalFiles read(
+        List<@Nullable Object> rows, boolean set, boolean records, @Nullable WorldFormat world)
         throws IOException {
       require(
           !rows.isEmpty() && rows.size() <= (set ? 1025 * 1024 : 1025),
@@ -1118,13 +1282,21 @@ public final class SolverAcceptance {
       var owners = new HashSet<String>();
       for (var row : rows) {
         var entry = readOriginal(row, paths, records);
-        var data = SolverOffer.DATA.matcher(entry.path().toString());
+        if (world != null && entries.isEmpty()) {
+          require(
+              entry.path().equals(Path.of(".ae-world/bindings", world.assembly() + ".json")),
+              "Invalid journal solution bindings.");
+          entries.add(entry);
+          continue;
+        }
+        var data = SolverOffer.DATA.matcher(local(entry.path(), world));
         boolean solved = data.matches() && (entries.isEmpty() || set);
         require(records || !entries.isEmpty() || solved, "Invalid journal destination.");
         if (solved) owners.add(data.group(1));
         entries.add(entry);
       }
-      return new JournalFiles(List.copyOf(entries), paths, owners);
+      require(world == null || !owners.isEmpty(), "Missing journal solve.");
+      return new JournalFiles(List.copyOf(entries), paths, owners, world);
     }
 
     private static Original readOriginal(@Nullable Object row, Set<Path> paths, boolean records)
@@ -1148,9 +1320,13 @@ public final class SolverAcceptance {
     void checkDestinations(List<Path> stores, boolean set, boolean records) throws IOException {
       for (var entry : entries) {
         var path = entry.path();
-        if (SolverOffer.DATA.matcher(path.toString()).matches()
-            && (set || entry == entries.getFirst())) continue;
-        if (records && entry.guarded()) continue;
+        if (world != null && entry == entries.getFirst()) continue;
+        var name = local(path, world);
+        if (SolverOffer.DATA.matcher(name).matches() && (set || entry == entries.getFirst()))
+          continue;
+        if (world == null && records && entry.guarded() && !entry.table()) continue;
+        if (world != null && SolverOffer.designPath(Path.of(name)) && !name.equals("assembly.ae"))
+          continue;
         require(inStore(path, stores), "Invalid journal destination.");
       }
     }
@@ -1178,6 +1354,13 @@ public final class SolverAcceptance {
     }
 
     private boolean knownDirectory(Path dir, List<Path> stores) {
+      if (world != null) {
+        var assembly = Path.of(world.assembly());
+        if (dir.equals(Path.of(".ae-world/bindings"))
+            || dir.equals(assembly.resolve("data"))
+            || dir.equals(assembly.resolve("data/solved"))) return true;
+        if (!dir.startsWith(assembly) || dir.equals(assembly)) return false;
+      }
       if (dir.equals(Path.of("data")) || dir.equals(Path.of("data/solved"))) return true;
       if (entries.stream().anyMatch(e -> e.guarded() && e.path().startsWith(dir))) return true;
       for (var store : stores) {
@@ -1191,13 +1374,13 @@ public final class SolverAcceptance {
 
   private void recoverLocked(Rollback rollback) throws IOException {
     try {
-      if (disk.stat(PENDING) == null) return;
-      var bytes = disk.read(PENDING.resolve("manifest"), MAX_MANIFEST);
-      var j = Journal.parse(bytes);
+      if (disk.stat(pending) == null) return;
+      var bytes = disk.read(pending.resolve("manifest"), MAX_MANIFEST);
+      var j = Journal.parse(bytes, world);
       requireJournalEntries(j);
-      if (disk.stat(PENDING.resolve("committed")) != null) {
+      if (disk.stat(pending.resolve("committed")) != null) {
         require(
-            new String(disk.read(PENDING.resolve("committed"), 128), UTF_8)
+            new String(disk.read(pending.resolve("committed"), 128), UTF_8)
                 .equals(StoreDisk.hash(bytes)),
             "Invalid commit marker.");
       } else {
@@ -1221,12 +1404,12 @@ public final class SolverAcceptance {
       allowed.add("new-" + i);
       if (j.entries().get(i).hash() != null) allowed.add("old-" + i);
     }
-    try (var directory = disk.directory(PENDING)) {
+    try (var directory = disk.directory(pending)) {
       for (var child : directory) {
         var name = child.getFileName();
         require(
             allowed.contains(name.toString())
-                && Objects.requireNonNull(disk.stat(PENDING.resolve(name))).isRegularFile(),
+                && Objects.requireNonNull(disk.stat(pending.resolve(name))).isRegularFile(),
             "The journal contains an unsupported entry.");
       }
     }
@@ -1241,7 +1424,7 @@ public final class SolverAcceptance {
       var hash = j.entries().get(i).hash();
       if (hash != null)
         require(
-            disk.copy(PENDING.resolve("old-" + i), null, Long.MAX_VALUE).digest().equals(hash),
+            disk.copy(pending.resolve("old-" + i), null, Long.MAX_VALUE).digest().equals(hash),
             "A solver acceptance backup is missing or changed.");
     }
     var foreign = new ArrayList<String>();
@@ -1249,7 +1432,7 @@ public final class SolverAcceptance {
       var e = j.entries().get(i);
       if (j.guarded() || e.guarded()) {
         // A staged copy that is still there was never moved into place.
-        if (disk.stat(PENDING.resolve("new-" + i)) != null) continue;
+        if (disk.stat(pending.resolve("new-" + i)) != null) continue;
         var now = current(e.path());
         if (Objects.equals(now, e.hash())) continue;
         if (!Objects.equals(now, e.written())) {
@@ -1257,7 +1440,7 @@ public final class SolverAcceptance {
               SitePath.slashed(e.path())
                   + (e.hash() == null
                       ? ""
-                      : " (earlier text in " + SitePath.slashed(PENDING) + "/old-" + i + ")"));
+                      : " (earlier text in " + SitePath.slashed(pending) + "/old-" + i + ")"));
           continue;
         }
       }
@@ -1278,9 +1461,9 @@ public final class SolverAcceptance {
       disk.delete(e.path(), false);
       return;
     }
-    var temp = PENDING.resolve("restore");
+    var temp = pending.resolve("restore");
     disk.delete(temp, false);
-    disk.copy(PENDING.resolve("old-" + i), temp, Long.MAX_VALUE);
+    disk.copy(pending.resolve("old-" + i), temp, Long.MAX_VALUE);
     if (e.guarded() && disk.stat(e.path()) != null) disk.keepPermissions(e.path(), temp);
     disk.move(temp, e.path());
   }
@@ -1294,7 +1477,7 @@ public final class SolverAcceptance {
 
   private void retire() throws IOException {
     var done = disk.temporaryDirectory();
-    disk.move(PENDING, done);
+    disk.move(pending, done);
     disk.removeWork(done);
   }
 }

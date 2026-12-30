@@ -78,7 +78,7 @@ public final class WorldFormat {
   }
 
   /// Staging and cleanup can outlast the marker. Refuse even an unreadable operation path.
-  private static void checkConversion(Path root) throws IOException {
+  public static void checkConversion(Path root) throws IOException {
     Path name = root.getFileName();
     if (name == null) throw new IOException("A world must have a named root");
     String sibling = "." + name + ".ae-conversion";

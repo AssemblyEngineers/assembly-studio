@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.BackedUpRestore;
@@ -65,9 +66,9 @@ import org.jspecify.annotations.Nullable;
 /// Undo keeps the accepted files available for another decision after a restart.
 ///
 /// This class touches the site's checkpointed files only through [CheckpointStore#restore], and the
-/// annotations file only through [Annotations]. It never runs an `ae` command and never touches a
-/// world. Disk operations are serialized on this instance and belong off the event dispatch thread.
-/// Presentation queries read an immutable snapshot published by those operations.
+/// annotations file only through [Annotations]. It never runs an `ae` command. Disk operations are
+/// serialized on this instance and belong off the event dispatch thread. Presentation queries read
+/// an immutable snapshot published by those operations.
 public final class Proposal {
   /// What a reviewer wrote about one place.
   ///
@@ -98,6 +99,7 @@ public final class Proposal {
   private static final String STATE = "proposal.json";
 
   private final Path site;
+  private final @Nullable WorldFormat world;
   private final CheckpointStore store;
   private final Path state;
   private final AtomicBoolean staleReview = new AtomicBoolean();
@@ -130,7 +132,7 @@ public final class Proposal {
 
     public AcceptanceKind kind() {
       if (!solve()) return AcceptanceKind.review(agent, source);
-      return SolverOffer.DATA.matcher(solveFiles.getFirst()).matches()
+      return solvedPath(Path.of(solveFiles.getFirst()))
           ? AcceptanceKind.SOLVE
           : AcceptanceKind.SURVEY;
     }
@@ -156,8 +158,9 @@ public final class Proposal {
   private boolean acceptedAgent;
   private AgentHandoff handoff = AgentHandoff.NONE;
 
-  private Proposal(Path site, CheckpointStore store) {
+  private Proposal(Path site, CheckpointStore store, @Nullable WorldFormat world) {
     this.site = site;
+    this.world = world;
     this.store = store;
     this.state = store.directory().resolve(STATE);
   }
@@ -173,25 +176,75 @@ public final class Proposal {
   }
 
   static Proposal open(Path root, Path site, FileWrites writes) throws IOException {
-    new SolverAcceptance(site)
-        .recover(before -> {
-          var store = CheckpointStore.open(root, site, writes);
-          var recovered = new Proposal(store.site(), store);
-          if (recovered.hasGuardedCheckpoint()) recovered.checkpointRolledBack(before);
-          else {
-            recovered.load();
-            recovered.checkpointRolledBack(before);
-          }
-        });
-    var store = CheckpointStore.open(root, site, writes);
-    var proposal = new Proposal(store.site(), store);
-    if (proposal.hasGuardedCheckpoint()) {
-      if (store.previous().isPresent()) proposal.keepGuardedCheckpoint();
-      else proposal.discardGuardedCheckpoint();
+    return open(root, site, writes, null);
+  }
+
+  public static Proposal open(Path root, WorldFormat world) throws IOException {
+    return open(root, world.root(), FileWrites.ATOMIC, world);
+  }
+
+  private static Proposal open(Path root, Path site, FileWrites writes, @Nullable WorldFormat world)
+      throws IOException {
+    var acceptance = world == null ? new SolverAcceptance(site) : new SolverAcceptance(world);
+    var rollback =
+        (SolverAcceptance.Rollback)
+            before -> {
+              var recovered = readProposal(root, site, writes, world);
+              if (recovered.hasGuardedCheckpoint()) recovered.checkpointRolledBack(before);
+              else {
+                recovered.load();
+                recovered.checkpointRolledBack(before);
+              }
+            };
+    var result = new AtomicReference<Proposal>();
+    if (world == null) {
+      acceptance.recover(rollback);
+      result.set(readProposal(root, site, writes, null).finishOpen());
+    } else {
+      acceptance.withRecoveredLock(
+          rollback, () -> result.set(readProposal(root, site, writes, world).finishOpen()));
     }
-    proposal.load();
-    proposal.publishView();
-    return proposal;
+    return Objects.requireNonNull(result.get());
+  }
+
+  private Proposal finishOpen() throws IOException {
+    if (hasGuardedCheckpoint()) {
+      if (store.previous().isPresent()) keepGuardedCheckpoint();
+      else discardGuardedCheckpoint();
+    }
+    load();
+    publishView();
+    return this;
+  }
+
+  private static Proposal readProposal(
+      Path root, Path site, FileWrites writes, @Nullable WorldFormat world) throws IOException {
+    var store =
+        world == null
+            ? CheckpointStore.open(root, site, writes)
+            : CheckpointStore.open(root, world, writes);
+    return new Proposal(store.site(), store, world);
+  }
+
+  boolean covers(WorldFormat expected) throws IOException {
+    if (world == null) return false;
+    world.checkCurrent();
+    return world.root().equals(expected.root())
+        && world.world().equals(expected.world())
+        && world.assembly().equals(expected.assembly());
+  }
+
+  synchronized void verifySolveCheckpoint(Map<String, String> versions) throws IOException {
+    var checkpoint = store.current().orElseThrow();
+    for (var entry : versions.entrySet()) {
+      var digest = checkpoint.digests().getOrDefault(entry.getKey(), CheckpointStore.MISSING_FILE);
+      if (!entry.getValue().equals(digest) && !entry.getValue().equals("sha256:" + digest))
+        throw new IOException("The checkpoint does not match " + entry.getKey() + ". Solve again.");
+    }
+  }
+
+  private SolverAcceptance solverAcceptance() throws IOException {
+    return world == null ? new SolverAcceptance(site) : new SolverAcceptance(world);
   }
 
   /// Identifies this host and its before checkpoint in the shared solver journal. A rollback must
@@ -295,14 +348,25 @@ public final class Proposal {
     /// The solved element, or the file's name when the result solved none.
     public String element() {
       String name = file.getFileName().toString();
-      var solved = SolverOffer.DATA.matcher(SitePath.slashed(file));
+      var solved = SolverOffer.DATA.matcher(localResult(file));
       return solved.matches() ? solved.group(1) : name;
     }
 
     /// Whether a survey wrote it. A solve's first file is its solved file, and a survey has none.
     public boolean survey() {
-      return !SolverOffer.DATA.matcher(SitePath.slashed(file)).matches();
+      return !solvedPath(file);
     }
+  }
+
+  private static String localResult(Path file) {
+    if (file.getNameCount() == 4
+        && SolverOffer.ELEMENT.matcher(file.getName(0).toString()).matches())
+      return SitePath.slashed(file.subpath(1, 4));
+    return SitePath.slashed(file);
+  }
+
+  private static boolean solvedPath(Path file) {
+    return SolverOffer.DATA.matcher(localResult(file)).matches();
   }
 
   /// Receipt for the decision that can still be undone, including after reopening the site.
@@ -325,7 +389,7 @@ public final class Proposal {
   public synchronized void undoSolve() throws IOException {
     if (!canUndoSolve()) throw new IOException("There is no accepted solve to undo.");
     try {
-      new SolverAcceptance(site)
+      solverAcceptance()
           .withRecoveredLock(
               this::checkpointRolledBack, () -> store.restorePreviousSolve(acceptedSolve));
       acceptedSolve = List.of();
@@ -1480,7 +1544,7 @@ public final class Proposal {
       return files.restore();
     }
     var result = new AtomicReference<Restoration>();
-    new SolverAcceptance(site)
+    solverAcceptance()
         .withRecoveredLock(
             this::checkpointRolledBack,
             () -> {

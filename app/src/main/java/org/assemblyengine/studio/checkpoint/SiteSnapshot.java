@@ -21,6 +21,7 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.serve.DesignCellsFile;
+import org.jspecify.annotations.Nullable;
 
 /// Copies a site's covered files into a new checkpoint folder. A checkpoint can become the only
 /// copy of the site's earlier files as soon as the site changes, so the folder is complete, with
@@ -32,10 +33,12 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 final class SiteSnapshot {
   private final Path site;
   private final Path checkpoints;
+  private final @Nullable WorldCheckpoint world;
 
-  SiteSnapshot(Path site, Path checkpoints) {
+  SiteSnapshot(Path site, Path checkpoints, @Nullable WorldCheckpoint world) {
     this.site = site;
     this.checkpoints = checkpoints;
+    this.world = world;
   }
 
   /// Takes checkpoint `id` into `checkpoints/<id>`, replacing whatever that folder held.
@@ -58,6 +61,7 @@ final class SiteSnapshot {
       List<String> replaced,
       Optional<Map<String, String>> reviewed)
       throws IOException {
+    if (world != null) return worldCopy(id, designCells, reviewed);
     var present = SiteFiles.data(site);
     var data = snapshotData(present, scopedPaths, replaced);
     SiteFiles.requireKitRoom(data.stream().filter(SiteFiles::kitPath).count());
@@ -77,6 +81,7 @@ final class SiteSnapshot {
   /// there are.
   Checkpoint takeBackup(long id, List<String> storeDirectories, List<String> scopedPaths)
       throws IOException {
+    if (world != null) return worldCopy(id, Optional.empty(), Optional.empty());
     var present = SiteFiles.data(site);
     return copy(
         id,
@@ -85,6 +90,12 @@ final class SiteSnapshot {
         known(present),
         snapshotData(present, scopedPaths, List.of()),
         Optional.empty());
+  }
+
+  private Checkpoint worldCopy(
+      long id, Optional<String> cells, Optional<Map<String, String>> reviewed) throws IOException {
+    var files = Objects.requireNonNull(world).files();
+    return copy(id, cells, List.of(), new TreeSet<>(files), files, reviewed);
   }
 
   private Checkpoint copy(
@@ -101,7 +112,7 @@ final class SiteSnapshot {
     try {
       var files = directory.resolve("files");
       Files.createDirectories(files);
-      var design = SiteFiles.designFiles(site);
+      var design = world == null ? SiteFiles.designFiles(site) : world.designs();
       var stored = SiteFiles.storeFiles(site, storeDirectories);
       var digests = new LinkedHashMap<String, String>();
       var paths = new ArrayList<String>(design.size() + data.size() + stored.size());
@@ -130,12 +141,12 @@ final class SiteSnapshot {
               List.copyOf(known),
               storeDirectories,
               stored,
-              Optional.of(SiteFiles.solveDirectories(site)),
+              Optional.of(world == null ? SiteFiles.solveDirectories(site) : world.directories()),
               digests,
               cells,
               directory,
               true);
-      taken.writeManifest();
+      taken.writeManifest(world);
       // A checkpoint can become the only copy of the site's earlier files as soon as the site
       // changes, so it is on disk before anything names it.
       forceTree(directory);

@@ -8,6 +8,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -31,12 +32,14 @@ final class SiteRestore {
   private final Path site;
   private final Path folder;
   private final FileWrites writes;
+  private final @Nullable WorldCheckpoint world;
 
   /// @param folder the store folder, whose checkpoint copies supply the restored bytes
-  SiteRestore(Path site, Path folder, FileWrites writes) {
+  SiteRestore(Path site, Path folder, FileWrites writes, @Nullable WorldCheckpoint world) {
     this.site = site;
     this.folder = folder;
     this.writes = writes;
+    this.world = world;
   }
 
   /// Applies `plan` from checkpoint `from`: creates folders, writes, deletes, then removes folders,
@@ -56,6 +59,22 @@ final class SiteRestore {
   /// @throws RestoreInterrupted if another failure came after at least one change
   Restoration apply(
       Checkpoint from, Restoration plan, Map<String, String> approved, long backup, boolean resumed)
+      throws IOException {
+    return apply(from, plan, approved, backup, resumed, step -> {});
+  }
+
+  @FunctionalInterface
+  interface Progress {
+    void completed(Restoration step) throws IOException;
+  }
+
+  Restoration apply(
+      Checkpoint from,
+      Restoration plan,
+      Map<String, String> approved,
+      long backup,
+      boolean resumed,
+      Progress progress)
       throws IOException {
     unconverted();
     var written = new ArrayList<String>();
@@ -78,10 +97,12 @@ final class SiteRestore {
       for (var path : plan.written()) {
         if (put(from, path, approved.get(path), resumed, folders)) written.add(path);
         folders.add(site.resolve(path).getParent());
+        progress.completed(new Restoration(List.of(path), List.of()));
       }
       for (var path : plan.deleted()) {
         if (!inTheWay.contains(path) && delete(from, path, approved.get(path), resumed))
           deleted.add(path);
+        progress.completed(new Restoration(List.of(), List.of(path)));
       }
       for (var path : plan.removeFolders()) {
         unconverted();
@@ -113,6 +134,8 @@ final class SiteRestore {
           .anyMatch(other ->
               path.equals(other) || path.startsWith(other + "/") || other.startsWith(path + "/")))
         found.add(path);
+    if (world != null && !found.isEmpty())
+      throw new IOException("The assembly has conflicting restore paths.");
     return found;
   }
 
@@ -254,7 +277,9 @@ final class SiteRestore {
     else writes.delete(target, () -> requireUnconverted(path, approved));
     var store = SiteFiles.coveringStore(from.storePaths(), path);
     var parent = Objects.requireNonNull(target.getParent());
-    if (!SiteFiles.solveDirectory(SiteFiles.relative(site, parent)))
+    // World solve folders are explicitly accounted for by the restore plan. In particular
+    // deleting a newly created table must never prune the world's metadata directory.
+    if (world == null && !SiteFiles.solveDirectory(SiteFiles.relative(site, parent)))
       prune(parent, site.resolve(store == null ? "data" : store));
     return mutate;
   }
