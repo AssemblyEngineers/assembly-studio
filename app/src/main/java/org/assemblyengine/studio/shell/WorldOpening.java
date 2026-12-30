@@ -1,0 +1,55 @@
+package org.assemblyengine.studio.shell;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.EngineLocator;
+import org.assemblyengine.studio.cli.WorldInspect;
+import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.jspecify.annotations.Nullable;
+
+/// The welcome screen and the opening worker must agree on what can be selected. A recent folder
+/// check only offers a choice. Each open needs its own inspection before reading files.
+public enum WorldOpening {
+  LEGACY,
+  WORLDS;
+
+  public DemoSite read(Path selected, @Nullable StudioPreferences preferences) throws IOException {
+    if (this == LEGACY) return DemoSite.openLocal(selected);
+    var root = NewerWorld.inspectionRoot(selected).orElse(null);
+    if (root == null) return DemoSite.openLocal(selected);
+    var engine = engine(preferences, root);
+    var result = new WorldInspect().read(engine, selected);
+    return switch (result) {
+      case WorldInspection.World world -> DemoSite.openWorld(world);
+      case WorldInspection.Newer newer ->
+          throw new IOException(root.resolve(newer.path()).toString(), new NewerWorld.Refused());
+      case WorldInspection.Invalid invalid ->
+          throw new IOException(root.resolve(invalid.path()) + ": " + invalid.reason());
+      case WorldInspection.Interrupted interrupted ->
+          throw new IOException(
+              root.resolve(interrupted.path())
+                  + ": "
+                  + interrupted.reason()
+                  + " Run "
+                  + interrupted.recovery()
+                  + " in "
+                  + root
+                  + " before opening this world.");
+      case WorldInspection.Convertible site -> throw new IOException(root + ": " + site.reason());
+    };
+  }
+
+  private static Engine engine(@Nullable StudioPreferences preferences, Path root)
+      throws IOException {
+    var remembered = preferences == null ? null : preferences.enginePath().orElse(null);
+    var runtimes = preferences == null ? null : preferences.runtimesDirectory();
+    return EngineLocator.locate(remembered, runtimes)
+        .orElseThrow(() ->
+            new IOException(
+                root + ": Choose an Engine that reads and writes world format 2 in Settings."));
+  }
+}

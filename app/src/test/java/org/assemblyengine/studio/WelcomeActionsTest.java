@@ -38,8 +38,11 @@ import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.shell.NewWorldDialog;
 import org.assemblyengine.studio.shell.WelcomePanel;
+import org.assemblyengine.studio.shell.WorldOpening;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -56,6 +59,34 @@ final class WelcomeActionsTest {
   private static final String OPEN_RECENT = "file.open-recent-site";
   private static final String LOCATE = "file.locate-recent-site";
   @TempDir Path temp;
+
+  @Test
+  void onlyWorldEnabledWelcomeRegistersTheNewWorldCommand() throws Exception {
+    var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    try (var writes = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+      SwingUtilities.invokeAndWait(() -> {
+        var gated =
+            new Screens(ROOT, preferences)
+            .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
+        assertFalse(gated.siteActions().has(NewWorldDialog.ID));
+        var enabled =
+            new Screens(
+                ROOT,
+                preferences,
+                () -> {},
+                new QuitCoordinator(),
+                writes,
+                null,
+                new ReopenAfterQuit(() -> {}),
+                WorldOpening.WORLDS)
+            .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
+        assertTrue(enabled.siteActions().has(NewWorldDialog.ID));
+        assertEquals(
+            "Choose an engine before creating a world.",
+            enabled.unavailableReason(NewWorldDialog.ID));
+      });
+    }
+  }
 
   @Test
   void personalFirstRunDoesNotInheritTheRecordedDemoFixture() throws Exception {

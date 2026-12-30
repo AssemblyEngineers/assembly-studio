@@ -36,9 +36,9 @@ final class FolderChecks {
   }
 
   /// Checks on a shared pool of daemon threads, so a stalled disk delays only its own row.
-  static FolderChecks onDisk() {
+  static FolderChecks onDisk(WorldOpening opening) {
     return new FolderChecks(path -> {
-      var read = new BackgroundRead<>(READERS, LIMIT, () -> hasReadableSite(path));
+      var read = new BackgroundRead<>(READERS, LIMIT, () -> canSelect(path, opening));
       return new FolderCheck(read.result(), read::cancel);
     });
   }
@@ -99,8 +99,10 @@ final class FolderChecks {
     return pool;
   }
 
-  /// A site folder counts only when its site.ae is a readable file that stays inside the folder.
-  private static boolean hasReadableSite(Path folder) throws IOException {
+  /// A candidate may be invalid or interrupted. Only the opening worker asks the Engine.
+  static boolean canSelect(Path folder, WorldOpening opening) throws IOException {
+    if (opening == WorldOpening.WORLDS && NewerWorld.inspectionRoot(folder).isPresent())
+      return true;
     NewerWorld.requireOlderForm(folder);
     var siteFile = folder.resolve("site.ae");
     try {

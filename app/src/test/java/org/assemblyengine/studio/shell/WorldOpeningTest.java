@@ -1,0 +1,141 @@
+package org.assemblyengine.studio.shell;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
+import org.assemblyengine.studio.artifacts.WorldInspection.Point;
+import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.setup.NewWorld;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class WorldOpeningTest {
+  private static final String WORLD =
+      """
+      {"assemblies":[{"bounds":{"max":[15,15,15],"min":[0,0,0]},"dimension":"minecraft:overworld","name":"bay"}],\
+      "engine":{"features":[],"read":[2],"write":[2]},"features":[],\
+      "kind":"world","operation":null,"path":"world.ae","reason":null,"settlement":null,"world":"hall"}
+      """;
+
+  @TempDir Path temporary;
+
+  private NewWorld request() throws IOException {
+    return new NewWorld(
+        temporary.toRealPath().resolve("First world"),
+        "hall",
+        new Assembly("bay", "minecraft:overworld", new Point(0, 0, 0), new Point(15, 15, 15)));
+  }
+
+  private Path fixture() throws IOException {
+    var request = request();
+    for (var file : request.files()) {
+      Files.createDirectories(file.path().getParent());
+      Files.writeString(file.path(), file.text());
+    }
+    return request.root();
+  }
+
+  private StudioPreferences engine(String reply) throws IOException {
+    var executable = temporary.resolve("ae");
+    Files.writeString(
+        executable,
+        "#!/bin/sh\nset -eu\n[ \"$*\" = 'world inspect --json' ]\n[ -f world.ae ]\n"
+            + "printf '%s' '"
+            + reply
+            + "'\n");
+    assertTrue(executable.toFile().setExecutable(true));
+    var preferences = new StudioPreferences(temporary.resolve("preferences"));
+    preferences.setEnginePath(executable);
+    return preferences;
+  }
+
+  @Test
+  void recentChoicesAreOnlyCandidatesAndBothSelectionsOpenTheInspectedScope() throws IOException {
+    var root = fixture();
+    var preferences = engine(WORLD);
+    Files.writeString(root.resolve("bay/door.ae"), "");
+    for (var path : List.of(root, root.resolve("bay"))) {
+      assertTrue(FolderChecks.canSelect(path, WorldOpening.WORLDS));
+      assertThrows(
+          NewerWorld.Refused.class, () -> FolderChecks.canSelect(path, WorldOpening.LEGACY));
+      var opened = WorldOpening.WORLDS.read(path, preferences);
+      assertEquals(root, opened.root());
+      assertEquals(request().assembly(), opened.world().orElseThrow().assembly());
+      assertEquals(List.of(Path.of("bay/door.ae")), opened.designFiles());
+    }
+    var wrong = Files.createDirectory(root.resolve("other"));
+    assertThrows(IOException.class, () -> WorldOpening.WORLDS.read(wrong, preferences));
+    assertThrows(UncheckedIOException.class, () -> WorldOpening.LEGACY.read(root, preferences));
+  }
+
+  @Test
+  void aLegacySiteOpensWithoutInspectingOrChangingIt() throws IOException {
+    var root = Files.createDirectory(temporary.resolve("old"));
+    Files.writeString(root.resolve("site.ae"), "site station {}");
+    Files.writeString(root.resolve("world.ae"), "# design");
+    var preferences = engine("unexpected");
+    assertTrue(FolderChecks.canSelect(root, WorldOpening.WORLDS));
+    assertTrue(WorldOpening.WORLDS.read(root, preferences).world().isEmpty());
+    assertEquals("site station {}", Files.readString(root.resolve("site.ae")));
+    assertFalse(Files.exists(root.resolve(".ae-world")));
+  }
+
+  @Test
+  void noFallbackAfterARefusalOrFailedInspection() throws IOException {
+    var root = fixture();
+    Files.writeString(root.resolve("site.ae"), "site station {}");
+    var failure =
+        assertThrows(
+            IOException.class, () -> WorldOpening.WORLDS.read(root, engine("missing inspect")));
+    assertTrue(failure.getMessage().contains("world format 2"));
+    var invalid =
+        """
+        {"assemblies":[],"engine":{"features":[],"read":[2],"write":[2]},"features":[],\
+        "kind":"invalid","operation":null,"path":"world.ae","reason":"Bad header","settlement":null,"world":null}
+        """;
+    var refused =
+        assertThrows(IOException.class, () -> WorldOpening.WORLDS.read(root, engine(invalid)));
+    assertTrue(refused.getMessage().contains(root.resolve("world.ae") + ": Bad header"));
+    var interrupted =
+        invalid
+            .replace("invalid", "interrupted")
+            .replace("Bad header", "Conversion stopped")
+            .replace("\"settlement\":null", "\"settlement\":\"ae world recover\"");
+    var stopped =
+        assertThrows(IOException.class, () -> WorldOpening.WORLDS.read(root, engine(interrupted)));
+    assertTrue(stopped.getMessage().contains("Conversion stopped"));
+    assertTrue(stopped.getMessage().contains("ae world recover"));
+    Files.writeString(
+        root.resolve(".ae-world/format.json"), "{\"features\":[],\"format\":3,\"world\":\"hall\"}");
+    var newer =
+        assertThrows(IOException.class, () -> WorldOpening.WORLDS.read(root, engine(invalid)));
+    assertInstanceOf(NewerWorld.Refused.class, newer.getCause());
+    assertTrue(newer.getMessage().endsWith(".ae-world/format.json"));
+  }
+
+  @Test
+  void reviewListsOnlyTheFilesThatWillBePublished() throws Exception {
+    var proposed = request();
+    var review = NewWorldDialog.publication(proposed);
+    for (var file : proposed.files()) assertTrue(review.contains(file.path() + "\n" + file.text()));
+    assertFalse(Files.exists(proposed.root()));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var form = new NewWorldDialog(temporary);
+      assertThrows(IllegalArgumentException.class, form::request);
+    });
+  }
+}

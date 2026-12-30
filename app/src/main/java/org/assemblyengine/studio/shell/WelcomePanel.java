@@ -77,7 +77,12 @@ public final class WelcomePanel extends StudioPanel {
 
   /// @param recents the history, or null while it is still being read
   public WelcomePanel(@Nullable List<RecentSite> recents, ActionContext actions) {
-    this(recents, actions, FolderChecks.onDisk(), WelcomePanel::focus);
+    this(recents, actions, WorldOpening.LEGACY);
+  }
+
+  public WelcomePanel(
+      @Nullable List<RecentSite> recents, ActionContext actions, WorldOpening opening) {
+    this(recents, actions, FolderChecks.onDisk(opening), WelcomePanel::focus);
   }
 
   /// @param recents the history, or null while it is still being read

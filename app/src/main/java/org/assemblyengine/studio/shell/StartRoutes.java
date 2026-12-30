@@ -134,7 +134,9 @@ final class StartRoutes extends StudioPanel {
             RouteLine.icon("folder", "text-primary"),
             "text-primary",
             "Open a site",
-            OPEN_ROUTE,
+            actions.siteActions().has(NewWorldDialog.ID)
+                ? "Choose a site, world or assembly folder."
+                : OPEN_ROUTE,
             openSite,
             width);
     openLine.setBorder(Ui.pad(0, 0, SPACE_12, 0));

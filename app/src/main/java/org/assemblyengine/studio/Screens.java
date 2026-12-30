@@ -10,6 +10,8 @@ import java.awt.Window;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,6 +48,8 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.ReduceMotion;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.contracts.NewerWorld;
@@ -55,8 +59,10 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
+import org.assemblyengine.studio.shell.NewWorldDialog;
 import org.assemblyengine.studio.shell.WelcomeClose;
 import org.assemblyengine.studio.shell.WelcomePanel;
+import org.assemblyengine.studio.shell.WorldOpening;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.AppIcon;
@@ -70,6 +76,7 @@ import org.assemblyengine.studio.workspace.WorkspaceView;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.plan.PlanBrowser;
+import org.assemblyengine.studio.workspace.setup.NewWorld;
 import org.assemblyengine.studio.workspace.setup.StartFromServer;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
@@ -88,6 +95,7 @@ public final class Screens {
   private static final int WELCOME_MINIMUM_HEIGHT = 640;
 
   private final Path root;
+  private final WorldOpening worlds;
   private final ExampleSite example;
   private final @Nullable StudioPreferences preferences;
   private final QuitCoordinator quit;
@@ -165,7 +173,29 @@ public final class Screens {
       ExecutorService preferenceWrites,
       @Nullable Runnable hardExit,
       ReopenAfterQuit reopenAfterQuit) {
+    // Enable together with conversion and the workspace integration checks.
+    this(
+        root,
+        preferences,
+        exit,
+        quit,
+        preferenceWrites,
+        hardExit,
+        reopenAfterQuit,
+        WorldOpening.LEGACY);
+  }
+
+  Screens(
+      Path root,
+      @Nullable StudioPreferences preferences,
+      Runnable exit,
+      QuitCoordinator quit,
+      ExecutorService preferenceWrites,
+      @Nullable Runnable hardExit,
+      ReopenAfterQuit reopenAfterQuit,
+      WorldOpening worlds) {
     this.root = root;
+    this.worlds = worlds;
     example = new ExampleSite(root);
     this.preferences = preferences;
     mutationRuns =
@@ -562,7 +592,15 @@ public final class Screens {
     EXAMPLE
   }
 
-  record SiteSelection(Path path, SiteMode mode, @Nullable Path previousLocation) {
+  record SiteSelection(
+      Path path,
+      SiteMode mode,
+      @Nullable Path previousLocation,
+      WorldInspection.@Nullable World created) {
+    SiteSelection(Path path, SiteMode mode, @Nullable Path previousLocation) {
+      this(path, mode, previousLocation, null);
+    }
+
     SiteSelection(Path path, boolean demo, @Nullable Path previousLocation) {
       this(path, demo ? SiteMode.DEMO : SiteMode.LOCAL, previousLocation);
     }
@@ -576,7 +614,7 @@ public final class Screens {
     }
   }
 
-  private record OpenSite(Path path, SiteMode mode) {
+  private record OpenSite(Path path, SiteMode mode, WorldInspection.@Nullable World world) {
     boolean example() {
       return mode == SiteMode.EXAMPLE;
     }
@@ -598,7 +636,10 @@ public final class Screens {
     return switch (selection.mode()) {
       case EXAMPLE -> example.open();
       case DEMO -> DemoSite.open(selection.path());
-      case LOCAL -> DemoSite.openLocal(selection.path());
+      case LOCAL ->
+          selection.created() == null
+              ? worlds.read(selection.path(), preferences)
+              : DemoSite.openWorld(selection.created());
     };
   }
 
@@ -610,7 +651,10 @@ public final class Screens {
 
   private void openWorkspace(SiteSelection selection, @Nullable JFrame previous) {
     if (reopenAfterQuit.quitting()) return;
-    if (raiseOpenSite(selection.path().toAbsolutePath().normalize(), selection, previous)) return;
+    // A site may have been converted since its window opened. Inspect before matching its path.
+    if ((worlds == WorldOpening.LEGACY || selection.demo())
+        && raiseOpenSite(selection.path().toAbsolutePath().normalize(), selection, previous))
+      return;
     if (operations.formatLocked()) {
       Messages.inform(
           previous,
@@ -629,10 +673,31 @@ public final class Screens {
   }
 
   private boolean raiseOpenSite(Path root, SiteSelection selection, @Nullable JFrame previous) {
+    return raiseOpenSite(root, selection, previous, null);
+  }
+
+  private boolean raiseOpenSite(
+      Path root,
+      SiteSelection selection,
+      @Nullable JFrame previous,
+      WorldInspection.@Nullable World world) {
     for (var entry : openSites.entrySet()) {
       var frame = entry.getKey();
       var open = entry.getValue();
       if (!frame.isDisplayable() || !open.matches(root, selection)) continue;
+      if (worlds == WorldOpening.WORLDS
+          && !selection.demo()
+          && (open.world() == null
+              ? world != null
+              : world == null || !open.world().sameScope(world))) {
+        Messages.inform(
+            previous,
+            "Open site",
+            "The folder has changed since Studio opened it. Close the existing window before opening "
+                + root
+                + ".");
+        return true;
+      }
       if (previous != null && previous == welcomeFrame) previous.dispose();
       raise(frame);
       rememberSite(open, selection.previousLocation(), frame);
@@ -709,7 +774,8 @@ public final class Screens {
 
     private void siteRead(OpenedSite opened, Runnable publicationDone) {
       // The canonical root may already be open even though the selected path did not match.
-      if (raiseOpenSite(opened.site().root(), selection, previous)) {
+      if (raiseOpenSite(
+          opened.site().root(), selection, previous, opened.site().world().orElse(null))) {
         loading.dismiss();
         publicationDone.run();
         return;
@@ -718,7 +784,9 @@ public final class Screens {
           () -> {
             try {
               // Closing the previous window can let another open publish this site first.
-              if (!raiseOpenSite(opened.site().root(), selection, previous)) showWorkspace(opened);
+              if (!raiseOpenSite(
+                  opened.site().root(), selection, previous, opened.site().world().orElse(null)))
+                showWorkspace(opened);
             } finally {
               publicationDone.run();
             }
@@ -749,7 +817,7 @@ public final class Screens {
               operations,
               opened.memory(),
               Screens.this::pendingPreferences);
-      var open = new OpenSite(site.root(), selection.mode());
+      var open = new OpenSite(site.root(), selection.mode(), site.world().orElse(null));
       trackWorkspaceWindow(frame, open);
       frame.place(previous);
       frame.setVisible(true);
@@ -777,7 +845,7 @@ public final class Screens {
             "Open site",
             NewerWorld.TITLE,
             NewerWorld.TEXT,
-            selection.path().toString(),
+            failure instanceof IOException ? failure.getMessage() : selection.path().toString(),
             "file.open-site",
             null);
         SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
@@ -790,15 +858,17 @@ public final class Screens {
           (timedOut ? "Studio couldn’t finish reading " : "Studio couldn’t open ")
               + selection.path()
               + ".",
-          readFailureAdvice(timedOut),
+          failure instanceof IOException ? failure.getMessage() : readFailureAdvice(timedOut),
           failure.toString(),
           "file.open-site",
-          () -> openWorkspace(selection, previous));
+          selection.created() == null ? () -> openWorkspace(selection, previous) : null);
       SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
     }
 
     private String readFailureAdvice(boolean timedOut) {
       if (timedOut) return "Check that the folder is responding.";
+      if (worlds == WorldOpening.WORLDS && !selection.demo())
+        return "Check that you can read the folder and its files.";
       return selection.demo()
           ? "Check that the recorded demo files are available."
           : "Check that you can read the folder and its site.ae file.";
@@ -928,6 +998,13 @@ public final class Screens {
       this.browseSite = browseSite;
       engine = WorkspaceEngine.forWindow(preferences, frame, this::status);
       engine.bindSettings(() -> run("engine.settings"));
+      if (worlds == WorldOpening.WORLDS) {
+        actions.register(
+            SiteActions.SiteAction.of(NewWorldDialog.ID, "New world…", this::newWorld)
+                .withKeys("shift meta N", "shift ctrl N")
+                .inMenu("File")
+                .availableWhen(this::newWorldUnavailable));
+      }
       // A window-local registration limits the example's shortcut to Welcome.
       actions.register(
           SiteActions.SiteAction.of(
@@ -942,7 +1019,7 @@ public final class Screens {
     WelcomePanel createPanel() {
       var loaded = preferences == null ? null : preferences.loaded();
       boolean loading = loaded != null && !loaded.isDone();
-      panel = new WelcomePanel(loading ? null : welcomeRecents(), this);
+      panel = new WelcomePanel(loading ? null : welcomeRecents(), this, worlds);
       Runnable refreshRecents =
           () -> {
             if (frame == null || frame.isDisplayable()) {
@@ -1105,6 +1182,77 @@ public final class Screens {
           .ifPresent(site -> open.accept(new SiteSelection(site, false, oldPath)));
     }
 
+    private @Nullable String newWorldUnavailable() {
+      if (operations.formatLocked()) return "Wait for formatting to finish.";
+      if (engine.current().isPresent()) return null;
+      return engine.searching()
+          ? "Looking for the engine…"
+          : "Choose an engine before creating a world.";
+    }
+
+    private void newWorld() {
+      var selected = engine.current().orElseThrow();
+      NewWorldDialog.choose(window(), selected)
+          .ifPresent(request -> {
+            if (reopenAfterQuit.quitting() || !window().isDisplayable()) return;
+            if (operations.formatLocked() || !engine.current().equals(Optional.of(selected))) {
+              status("Review the world again when the engine is ready.");
+              return;
+            }
+            createWorld(request, selected);
+          });
+    }
+
+    private void createWorld(NewWorld request, Engine selected) {
+      var creation = request.creation(selected);
+      var loading =
+          new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
+              .heading("Creating world")
+              .intro(request.root().toString())
+              .closeLabel("Cancel");
+      loading.onDismiss(() -> Thread.ofVirtual().start(creation::cancel));
+      loading.show(window(), "New world");
+      // A cancelled publication still owns the files until verification or cleanup has finished.
+      var operation = operations.begin();
+      CompletableFuture.supplyAsync(
+              () -> {
+                try {
+                  return creation.create();
+                } catch (IOException failure) {
+                  throw new UncheckedIOException(failure);
+                }
+              },
+              Thread.ofVirtual()::start)
+          .whenCompleteAsync(
+              (world, failure) -> {
+                operation.workerExited();
+                try {
+                  boolean cancelled = loading.dismissed();
+                  loading.dismiss();
+                  if (failure != null) {
+                    var cause = Objects.requireNonNullElse(failure.getCause(), failure);
+                    if (cause instanceof UncheckedIOException io)
+                      cause = Objects.requireNonNull(io.getCause());
+                    if (cause instanceof InterruptedIOException
+                        && cause.getSuppressed().length == 0) return;
+                    ProblemDetails.show(
+                        frame,
+                        "New world",
+                        "Studio couldn’t create " + request.root() + ".",
+                        cause.getMessage(),
+                        cause.toString(),
+                        NewWorldDialog.ID,
+                        null);
+                  } else if (!cancelled) {
+                    open.accept(new SiteSelection(request.root(), SiteMode.LOCAL, null, world));
+                  }
+                } finally {
+                  operation.published();
+                }
+              },
+              SwingUtilities::invokeLater);
+    }
+
     private static Optional<Path> chooseSiteFolder(
         @Nullable Component parent, @Nullable Path moved) {
       if (moved == null) return FilePickers.folder(parent, "Open site", "Open site", null);
@@ -1201,7 +1349,9 @@ public final class Screens {
                     ? "Can’t reach this folder: " + recent.site().path()
                     : recent.checking()
                         ? "Checking this site folder."
-                        : "Choose the folder that contains site.ae.";
+                        : worlds == WorldOpening.WORLDS
+                            ? "Choose a site, world or assembly folder."
+                            : "Choose the folder that contains site.ae.";
         case "file.retry-recent-site" ->
             recent.unreachable()
                 ? null
