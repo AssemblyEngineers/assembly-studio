@@ -59,6 +59,7 @@ import org.assemblyengine.studio.workspace.command.FileBrowser;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -169,9 +170,23 @@ class SceneArchiveIntegrationTest {
       SwingUtilities.invokeAndWait(() -> view.openReceipt(receiptId));
       assertEquals(receiptId, edt(view::selectedReceiptId));
       assertTrue(edt(() -> PlanTestHooks.isReceiptShowing(view.planPane())));
+      openReview(view, root);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private static void openReview(WorkspaceView view, Path root) throws Exception {
+    var proposals = ReviewTestHooks.proposals(view.proposals());
+    var turn = edt(proposals::prepareAgentTurn).get(20, TimeUnit.SECONDS);
+    var file = root.resolve("bay/floor.ae");
+    Files.writeString(file, Files.readString(file) + "\n# Review this change\n");
+    edt(() -> proposals.finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    assertTrue(edt(proposals::isOpen));
+    var review = edt(() -> proposals.pane().review());
+    assertEquals(
+        List.of("bay/floor.ae"), review.files().stream().map(fileDiff -> fileDiff.path()).toList());
+    assertTrue(review.files().getFirst().after().contains("# Review this change"));
   }
 
   private static void showChanges(WorkspaceView view, String id, PlanInspection.Result plan)

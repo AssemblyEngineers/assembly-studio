@@ -178,12 +178,13 @@ class AgentPolicyTest {
             "Bash(/e/ae --json plan *)"),
         permissions.get("ask"));
     var deny = Json.array(permissions.get("deny"));
-    for (var command : List.of("apply", "rollback", "fetch", "info", "component", "receipt"))
+    for (var command :
+        List.of("apply", "rollback", "fetch", "info", "component", "receipt", "world"))
       for (var program : List.of("*ae", "*assembly")) {
         assertTrue(deny.contains("Bash(" + program + " " + command + "*)"), command);
         assertTrue(deny.contains("Bash(" + program + " --json " + command + "*)"), command);
       }
-    assertEquals(24, deny.size());
+    assertEquals(28, deny.size());
     // Nothing the agent may run without asking reaches a server or writes a world.
     for (var rule : allow)
       for (var command : AgentPolicy.REFUSED)
@@ -541,7 +542,8 @@ class AgentPolicyTest {
     assertTrue(text.contains("for this site is /engines/dev/ae. Run it by that path"), text);
     assertTrue(text.contains("/engines/dev/ae fmt --check"), text);
     assertTrue(text.contains("/engines/dev/ae plan"), text);
-    assertTrue(text.contains("Never run apply, rollback, fetch, info, component or receipt"), text);
+    assertTrue(
+        text.contains("Never run apply, rollback, fetch, info, component, receipt or world"), text);
     // The snapshot and block list are the site's, as each message's site details give them.
     assertTrue(
         text.contains(

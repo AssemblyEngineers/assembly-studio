@@ -117,9 +117,10 @@ record AgentCommand(List<String> tokens, boolean simple, List<String> pathWords)
     var world = policy.world();
     for (var word : tokens) {
       if (engine && AgentPolicy.REFUSED.contains(word)) return Optional.of(word);
-      if (engine && world != null && word.equals("world")) return Optional.of(word);
-      if (engine && world != null && word.equals("plan") && !plansAssembly(world.assembly()))
-        return Optional.of(word);
+      // Only a single, validated plan has arguments we can distinguish from subcommands.
+      // An assembly can itself be named after a refused command.
+      if (engine && world != null && word.equals("plan"))
+        return plansAssembly(world.assembly()) ? Optional.empty() : Optional.of(word);
       engine |= engineName(word, policy);
     }
     return Optional.empty();
@@ -131,9 +132,12 @@ record AgentCommand(List<String> tokens, boolean simple, List<String> pathWords)
     return (args.size() == 7 || args.size() == 9 && args.get(7).equals("--stage"))
         && args.getFirst().equals("plan")
         && args.get(1).equals("--snapshot")
+        && args.get(2).matches("(?:sha256:)?[0-9a-f]{1,64}")
         && args.get(3).equals("--registry")
+        && args.get(4).matches("(?:sha256:)?[0-9a-f]{1,64}")
         && args.get(5).equals("--assembly")
-        && args.get(6).equals(assembly);
+        && args.get(6).equals(assembly)
+        && (args.size() == 7 || args.get(8).matches("[1-9][0-9]{0,6}"));
   }
 
   /// Whether `word` names an engine program, by its path or by its file name in any folder. Names

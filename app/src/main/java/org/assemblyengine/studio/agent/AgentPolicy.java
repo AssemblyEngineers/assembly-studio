@@ -40,9 +40,9 @@ public final class AgentPolicy {
 
   /// Engine commands reserved for the builder. `info` and `fetch` contact a server, and `component`
   /// can contact the host named by its index. `receipt` can write the inspection record required
-  /// for a live apply.
+  /// for a live apply. Conversion requires Studio to close the original site before it runs.
   static final List<String> REFUSED =
-      List.of("apply", "rollback", "fetch", "info", "component", "receipt");
+      List.of("apply", "rollback", "fetch", "info", "component", "receipt", "world");
 
   /// Names a deny rule refuses a command under, whatever folder the program is in: the engine's
   /// `ae`, and the `assembly` name some installs give it.
@@ -357,9 +357,7 @@ public final class AgentPolicy {
     // Deny rules take precedence over allowances. Match these subcommands by executable name
     // across install directories. For other subcommands, only the selected path gets the
     // allowances above. Unmatched commands remain subject to permission and sandbox checks.
-    var refusedCommands = new ArrayList<>(REFUSED);
-    if (world != null) refusedCommands.add("world");
-    for (var command : refusedCommands)
+    for (var command : REFUSED)
       for (var program : programs) {
         deny.add("Bash(" + program + " " + command + "*)");
         deny.add("Bash(" + program + " --json " + command + "*)");
@@ -452,7 +450,7 @@ public final class AgentPolicy {
           .append(". Work only in assembly ")
           .append(world.assembly())
           .append(". Edit design and data files inside that folder only. Leave world.ae,")
-          .append(" assembly.ae, .ae-world and other assemblies alone. Never run world commands.");
+          .append(" assembly.ae, .ae-world and other assemblies alone.");
     text.append(" Studio shows the builder every change you make")
         .append(" to its .ae files, to .aekit files under data and to the data files a design")
         .append(" names in Review, where they keep or undo it. Review names any kit file it")
@@ -461,7 +459,8 @@ public final class AgentPolicy {
         .append(" asked before you edit a file that is neither a .ae")
         .append(" file nor under data.\n\n");
     describeEngine(text);
-    text.append("Never run apply, rollback, fetch, info, component or receipt, with this or any")
+    text.append(
+            "Never run apply, rollback, fetch, info, component, receipt or world with this or any")
         .append(" other program. A change to a world, and anything that reaches a server, is the")
         .append(" builder's to make from Studio after reading it.\n\n")
         .append("When the builder denies a request, don't look for another way to do the same")

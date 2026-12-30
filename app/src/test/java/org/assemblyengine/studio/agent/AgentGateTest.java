@@ -81,6 +81,40 @@ class AgentGateTest {
     assertVerdict(Verdict.DENY, run("ae world undo-conversion"));
   }
 
+  @Test
+  void conversionIsRefusedEvenBeforeAWorldExists() {
+    for (var command :
+        List.of(
+            "world inspect",
+            "world convert --assembly bay",
+            "world undo-conversion",
+            "world recover")) {
+      var request = run(ENGINE + " " + command);
+      assertVerdict(Verdict.DENY, request);
+      assertRule(Rule.REFUSED_COMMAND, request, new AgentGrant.EngineCommand(ENGINE, "world"));
+      assertTrue(AgentGate.offer(request, policy).isEmpty());
+    }
+  }
+
+  @Test
+  void aPlanCanNameAnAssemblyThatIsAlsoASubcommand() throws IOException {
+    var declaration = site.resolve(WorldFormat.FORMAT);
+    Files.createDirectories(declaration.getParent());
+    for (var assembly : List.of("world", "apply")) {
+      Files.writeString(declaration, WorldFormat.newDeclaration("hall", assembly));
+      policy =
+          AgentPolicy.forSession(
+              site, Path.of(ENGINE), List.of(), WorldFormat.read(site, "hall", assembly));
+      var command = ENGINE + " --json plan --snapshot a --registry b --assembly " + assembly;
+      assertVerdict(Verdict.ASK, run(command));
+      assertVerdict(Verdict.ASK, run(command + " --stage 2"));
+      assertVerdict(Verdict.DENY, run(command + " && ae apply"));
+      assertVerdict(Verdict.DENY, run(command + " --stage apply"));
+      assertVerdict(Verdict.DENY, run(command + " --assembly other"));
+      assertVerdict(Verdict.DENY, run(ENGINE + " " + assembly));
+    }
+  }
+
   private static PermissionRequest ask(Map<String, Object> call) {
     var fields = new java.util.LinkedHashMap<String, Object>(call);
     fields.putIfAbsent("toolCallId", "call");
