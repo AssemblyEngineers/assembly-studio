@@ -60,6 +60,7 @@ import org.assemblyengine.studio.workspace.command.GameAssets;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
+import org.jspecify.annotations.Nullable;
 
 /// Draws a local site's world in the 3D view from the tiles `ae serve` builds.
 ///
@@ -85,8 +86,8 @@ public final class LocalScene implements AutoCloseable {
   /// @param snapshot the snapshot selector, set only when ready
   /// @param archive the usable optional asset archive
   public record Gate(
-      Kind kind, String title, String text, String snapshot, Optional<Path> archive) {
-    public static Gate engine(LanguageServer lsp, boolean trusted) {
+      Kind kind, String title, String text, @Nullable String snapshot, Optional<Path> archive) {
+    public static @Nullable Gate engine(LanguageServer lsp, boolean trusted) {
       if (!trusted) {
         return new Gate(
             Kind.UNTRUSTED,
@@ -140,7 +141,7 @@ public final class LocalScene implements AutoCloseable {
       return new Gate(Kind.READY, "", "", snapshot.get(), archive);
     }
 
-    Gate withArchive(Checked validated) {
+    Gate withArchive(@Nullable Checked validated) {
       return new Gate(
           kind, title, text, snapshot, Optional.ofNullable(validated).map(Checked::path));
     }
@@ -165,7 +166,7 @@ public final class LocalScene implements AutoCloseable {
   /// repeats when the preview is hidden; null once nothing is loading.
   @FunctionalInterface
   public interface OpeningListener {
-    void changed(String sentence, int completed, int total);
+    void changed(@Nullable String sentence, int completed, int total);
   }
 
   private enum OpeningStage {
@@ -231,19 +232,20 @@ public final class LocalScene implements AutoCloseable {
   private final Runnable retryPreview = this::requestRetry;
   private long lastAdvancement;
   private boolean abandoned;
-  private TileStreamer.PreviewProgress previewProgress;
+  private TileStreamer.@Nullable PreviewProgress previewProgress;
   private final AtomicBoolean meshUpdateQueued = new AtomicBoolean();
-  private final AtomicReference<FramingRequest> framingRequested = new AtomicReference<>();
+  private final AtomicReference<@Nullable FramingRequest> framingRequested =
+      new AtomicReference<>();
   // Only the framing worker touches these. Existing tiles need no second scan for the same point.
-  private final Map<String, Ground> groundCache = new HashMap<>();
-  private SnapshotExtent groundExtent;
-  private Active groundScene;
+  private final Map<String, @Nullable Ground> groundCache = new HashMap<>();
+  private @Nullable SnapshotExtent groundExtent;
+  private @Nullable Active groundScene;
   private final AtomicBoolean framingQueued = new AtomicBoolean();
   private boolean drivePending;
   // The detail of the note that part of the view is not drawn, as it is on show, or null.
-  private String shownLeftOut;
+  private @Nullable String shownLeftOut;
   private Supplier<Optional<Path>> chooser = this::askForArchive;
-  private Consumer<String> archiveChoiceFeedback;
+  private @Nullable Consumer<String> archiveChoiceFeedback;
   private BooleanSupplier trusted = () -> true;
   private Runnable trustSite = () -> {};
   private Runnable chooseEngine = () -> {};
@@ -255,8 +257,8 @@ public final class LocalScene implements AutoCloseable {
   private BooleanSupplier choosingSnapshot = () -> false;
   private final List<Runnable> archiveListeners = new ArrayList<>();
   private OpeningListener openingListener = (stage, completed, total) -> {};
-  private Opening opening;
-  private ActionContext actions;
+  private @Nullable Opening opening;
+  private @Nullable ActionContext actions;
 
   public void attachActions(ActionContext actions) {
     this.actions = actions;
@@ -264,24 +266,24 @@ public final class LocalScene implements AutoCloseable {
 
   private static final String CHOOSE_ARCHIVE = "scene.choose-assets";
 
-  private record AssetNotice(boolean hint, String problem) {}
+  private record AssetNotice(boolean hint, @Nullable String problem) {}
 
   private AssetNotice assetNotice = new AssetNotice(false, null);
-  private Active active;
-  private SolveStatus solveStatus;
+  private @Nullable Active active;
+  private @Nullable SolveStatus solveStatus;
   private boolean closed;
   // Which layers are shown. They are the window's and outlive a streamer, so a scene rebuilt for
   // another snapshot draws the layers as they were.
   private boolean worldShown = true;
   private boolean designShown = true;
-  private ElementSelection selection;
+  private @Nullable ElementSelection selection;
   private Consumer<String> reveal = name -> {};
   // The element the last click chose, so the readout's account of the pick is dropped only when the
   // selection moves somewhere else.
-  private String picked;
+  private @Nullable String picked;
   private Runnable tilesChanged = () -> {};
 
-  public void solveStatus(SolveStatus next) {
+  public void solveStatus(@Nullable SolveStatus next) {
     if (Objects.equals(solveStatus, next)) return;
     solveStatus = next;
     if (active != null) active.design.solveStatus(next);
@@ -291,24 +293,25 @@ public final class LocalScene implements AutoCloseable {
   private static final class Active {
     final TileStreamer streamer;
     final String snapshot;
-    final Checked archive;
+    final @Nullable Checked archive;
     Optional<SnapshotExtent> extent = Optional.empty();
-    FutureTask<Void> extentRead;
+    @Nullable FutureTask<Void> extentRead;
     boolean extentKnown;
     boolean framed;
-    SnapshotExtent framedExtent;
+    @Nullable SnapshotExtent framedExtent;
     List<LanguageServer.Element> framedElements = List.of();
-    SceneDesign design;
+    final SceneDesign design;
     boolean receivedTiles;
     boolean opening = true;
     boolean worldLoaded;
-    String failure;
-    Throwable designFailure;
+    @Nullable String failure;
+    @Nullable Throwable designFailure;
 
-    Active(TileStreamer streamer, String snapshot, Checked archive) {
+    Active(TileStreamer streamer, String snapshot, @Nullable Checked archive, SceneDesign design) {
       this.streamer = streamer;
       this.snapshot = snapshot;
       this.archive = archive;
+      this.design = design;
     }
   }
 
@@ -320,7 +323,7 @@ public final class LocalScene implements AutoCloseable {
       boolean ready) {}
 
   private record Ground(double squaredDistance, double height) {
-    Ground closer(Ground other) {
+    Ground closer(@Nullable Ground other) {
       if (other == null) return this;
       return other.squaredDistance < squaredDistance
               || (other.squaredDistance == squaredDistance && other.height > height)
@@ -411,11 +414,11 @@ public final class LocalScene implements AutoCloseable {
     notifyOpening();
   }
 
-  private void opening(OpeningStage stage, int completed, int total) {
+  private void opening(@Nullable OpeningStage stage, int completed, int total) {
     opening(stage, completed, total, false);
   }
 
-  private void opening(OpeningStage stage, int completed, int total, boolean reading) {
+  private void opening(@Nullable OpeningStage stage, int completed, int total, boolean reading) {
     var next = stage == null ? null : new Opening(stage, completed, total, reading);
     if (Objects.equals(opening, next)) return;
     long now = nanoTime.getAsLong();
@@ -505,13 +508,13 @@ public final class LocalScene implements AutoCloseable {
     return total > 0 ? work + ": " + (100 * completed / total) + "%" : work;
   }
 
-  private void publishProgress(TileStreamer.PreviewProgress next) {
+  private void publishProgress(TileStreamer.@Nullable PreviewProgress next) {
     if (Objects.equals(previewProgress, next)) return;
     previewProgress = next;
     pane.showPreviewProgress(next);
   }
 
-  TileStreamer.PreviewProgress previewProgress() {
+  TileStreamer.@Nullable PreviewProgress previewProgress() {
     return previewProgress;
   }
 
@@ -524,7 +527,7 @@ public final class LocalScene implements AutoCloseable {
     if (opening != null) endLoading(null, false);
   }
 
-  private void endLoading(String details, boolean failed) {
+  private void endLoading(@Nullable String details, boolean failed) {
     var previous = opening;
     var from = active;
     // Read before stopping: what was drawn so far stays on screen, and the sentence must say so.
@@ -556,7 +559,7 @@ public final class LocalScene implements AutoCloseable {
             retryPreview));
   }
 
-  private static String loadFailureMessage(Active from, OpeningStage stage) {
+  private static String loadFailureMessage(@Nullable Active from, OpeningStage stage) {
     boolean world = from != null && hasQuads(from.streamer.meshes());
     boolean design = from != null && from.streamer.designCells() != DesignCells.NONE;
     return switch (stage) {
@@ -697,7 +700,7 @@ public final class LocalScene implements AutoCloseable {
   /// scene's pointer is answered here, so what is and is not a cell is decided once.
   static View3dPane.PointerPick pointerPick(
       Ray ray,
-      CutRegion cut,
+      @Nullable CutRegion cut,
       List<org.assemblyengine.studio.view3d.TileMesh> meshes,
       DoublePredicate dimmed,
       Optional<DesignLayer.Picked> design) {
@@ -719,7 +722,7 @@ public final class LocalScene implements AutoCloseable {
   /// behind it is hidden by the ground, unless see-through dims that ground. The floor under a tile
   /// hides what is behind it as the ground does, and is no cell itself.
   static Optional<View3dPane.Pointed> nearest(
-      Ray ray, WorldCellPick.Hit world, Optional<DesignLayer.Picked> design) {
+      Ray ray, WorldCellPick.@Nullable Hit world, Optional<DesignLayer.Picked> design) {
     if (design.isPresent()) {
       var cell = design.get();
       if (world == null
@@ -729,7 +732,8 @@ public final class LocalScene implements AutoCloseable {
     }
     return Optional.ofNullable(world)
         .flatMap(WorldCellPick.Hit::named)
-        .map(hit -> new View3dPane.Pointed(hit.cell(), null, hit.exact()));
+        // A named hit is one with a cell.
+        .map(hit -> new View3dPane.Pointed(Objects.requireNonNull(hit.cell()), null, hit.exact()));
   }
 
   /// Whether the design's tiles are shown.
@@ -745,7 +749,7 @@ public final class LocalScene implements AutoCloseable {
       pane.pickNote("No declaration at the camera target.");
   }
 
-  public String selectAtTargetUnavailable() {
+  public @Nullable String selectAtTargetUnavailable() {
     if (designPickPending(active)) return "The design cells are still being read.";
     return (hasScene() && pane.canPickSceneCells()) || pane.hasSceneDeclarationsToPick()
         ? null
@@ -768,7 +772,7 @@ public final class LocalScene implements AutoCloseable {
                 Optional.ofNullable(cell.owner())));
   }
 
-  private static boolean designPickPending(Active current) {
+  private static boolean designPickPending(@Nullable Active current) {
     if (current == null) return false;
     var streamer = current.streamer;
     // The cells used to answer a ray and the tiles used to draw it arrive separately. A retained
@@ -782,7 +786,7 @@ public final class LocalScene implements AutoCloseable {
     return !closed && active != null;
   }
 
-  public String layerUnavailable(SceneTile.Layer layer) {
+  public @Nullable String layerUnavailable(SceneTile.Layer layer) {
     if (hasScene()) return null;
     if (closed) return "The site preview is closed.";
     var gate = setupGate(lsp.context());
@@ -805,7 +809,7 @@ public final class LocalScene implements AutoCloseable {
 
   /// Selects an element chosen in the 3D view and shows its source, as a click in the schematic
   /// does.
-  private void choose(String element) {
+  private void choose(@Nullable String element) {
     picked = element;
     // A click in the 3D view is a deliberate pick, so it replaces an element the Inspector holds.
     if (selection != null) selection.select(element, null, ElementSelection.Origin.PICKED);
@@ -822,14 +826,15 @@ public final class LocalScene implements AutoCloseable {
     if (closed) return CompletableFuture.completedFuture(null);
     var chosen = chooser.get();
     if (closed || chosen.isEmpty()) return CompletableFuture.completedFuture(null);
-    if (archiveChoiceFeedback == null) return chooseArchive(chosen.get());
-    archiveChoiceFeedback.accept("Checking the asset archive…");
+    var report = archiveChoiceFeedback;
+    if (report == null) return chooseArchive(chosen.get());
+    report.accept("Checking the asset archive…");
     assets.pick(
         chosen.get(),
         Surface.PREVIEW,
         null,
         approval ->
-            archiveChoiceFeedback.accept(
+            report.accept(
                 approval.message() == null ? "Asset archive selected." : approval.message()));
     return CompletableFuture.completedFuture(null);
   }
@@ -851,7 +856,8 @@ public final class LocalScene implements AutoCloseable {
     List.copyOf(archiveListeners).forEach(Runnable::run);
   }
 
-  private void archiveWriteProblem(SceneAssets.Setting setting, SceneAssets.WriteProblem problem) {
+  private void archiveWriteProblem(
+      SceneAssets.Setting setting, SceneAssets.@Nullable WriteProblem problem) {
     var owner =
         switch (setting) {
           case ARCHIVE -> "archive-settings";
@@ -871,9 +877,10 @@ public final class LocalScene implements AutoCloseable {
   }
 
   private Gate setupGate(Optional<LanguageContext> context) {
+    // A site that isn't trusted always has a gate that says so.
     return trusted.getAsBoolean()
         ? Gate.of(lsp, context, Optional.empty())
-        : Gate.engine(lsp, false);
+        : Objects.requireNonNull(Gate.engine(lsp, false));
   }
 
   /// Brings the streamer in line with the service, the snapshot and the archive. Cheap when nothing
@@ -962,21 +969,23 @@ public final class LocalScene implements AutoCloseable {
     startScene(gate.withArchive(validated), pending, validated);
   }
 
-  private void startScene(Gate gate, boolean pending, Checked validated) {
+  private void startScene(Gate gate, boolean pending, @Nullable Checked validated) {
     end();
     pane.updating(pending);
     pane.notice(null);
     pane.showEmpty("No scene yet", "");
     opening(OpeningStage.EXTENT, 0, 0);
+    // Only a ready gate starts a scene, and a ready gate names its snapshot.
+    var snapshot = Objects.requireNonNull(gate.snapshot());
     TileStreamer streamer;
     try {
-      streamer = streamers.open(site, gate.archive(), gate.snapshot());
+      streamer = streamers.open(site, gate.archive(), snapshot);
     } catch (RuntimeException refused) {
       endLoading(refused.toString(), true);
       return;
     }
-    var next = new Active(streamer, gate.snapshot(), validated);
-    next.design = new SceneDesign(pane, streamer, lsp, this::choose);
+    var design = new SceneDesign(pane, streamer, lsp, this::choose);
+    var next = new Active(streamer, snapshot, validated, design);
     if (actions != null) next.design.attachActions(actions);
     next.design.onShowWorld(() -> {
       if (actions != null) MenuBars.dispatch(actions, "scene.toggle-world");
@@ -997,7 +1006,7 @@ public final class LocalScene implements AutoCloseable {
     driveView();
   }
 
-  private void useSceneSource(TileStreamer streamer) {
+  private void useSceneSource(@Nullable TileStreamer streamer) {
     scene.use(streamer);
     pane.pointerSceneChanged();
   }
@@ -1207,7 +1216,8 @@ public final class LocalScene implements AutoCloseable {
 
   private void drainFraming() {
     try {
-      for (FramingRequest request; (request = framingRequested.getAndSet(null)) != null; ) {
+      for (@Nullable FramingRequest request;
+          (request = framingRequested.getAndSet(null)) != null; ) {
         var work = request;
         try {
           if (groundScene != work.scene() || !work.extent().equals(groundExtent)) {
@@ -1226,7 +1236,8 @@ public final class LocalScene implements AutoCloseable {
           var camera =
               includeElements(cameraAt(Camera.initial(), work.extent(), best), work.elements());
           if (camera.isPresent()) {
-            double groundHeight = best.height();
+            // There is a camera only where there is ground to frame.
+            double groundHeight = Objects.requireNonNull(best).height();
             SwingUtilities.invokeLater(() -> frame(work, camera.get(), groundHeight));
           } else SwingUtilities.invokeLater(() -> noTerrainFrame(work));
         } catch (Throwable failure) {
@@ -1425,7 +1436,7 @@ public final class LocalScene implements AutoCloseable {
     return cameraAt(base, extent, best);
   }
 
-  private static Ground support(TileMesh mesh, SnapshotExtent extent) {
+  private static @Nullable Ground support(TileMesh mesh, SnapshotExtent extent) {
     double nearest = Double.POSITIVE_INFINITY;
     double surface = Double.NEGATIVE_INFINITY;
     var vertices = mesh.vertices();
@@ -1473,7 +1484,8 @@ public final class LocalScene implements AutoCloseable {
     return Double.isFinite(surface) ? new Ground(nearest, surface) : null;
   }
 
-  private static Optional<Camera> cameraAt(Camera base, SnapshotExtent extent, Ground ground) {
+  private static Optional<Camera> cameraAt(
+      Camera base, SnapshotExtent extent, @Nullable Ground ground) {
     if (ground == null) return Optional.empty();
     return Optional.of(
         new Camera(

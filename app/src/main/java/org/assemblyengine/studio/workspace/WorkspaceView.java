@@ -3574,9 +3574,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void showFindingInPreview(Findings.@Nullable Finding finding) {
     if (finding != null
         && finding.cells().isEmpty()
-        && PreviewData.isConflict(finding.diagnostic())) {
+        && finding.diagnostic() instanceof LanguageServer.Diagnostic diagnostic
+        && PreviewData.isConflict(diagnostic)) {
       for (var element : lsp.shownElements()) {
-        if (PreviewData.isConflictOn(finding.diagnostic(), element.name())) {
+        if (PreviewData.isConflictOn(diagnostic, element.name())) {
           marks.rememberConflictSource(finding);
           showConflict(element.name());
           return;

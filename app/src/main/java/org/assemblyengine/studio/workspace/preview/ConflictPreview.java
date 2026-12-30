@@ -7,6 +7,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.jspecify.annotations.Nullable;
 
 /// The conflict the preview draws, and what the status bar says when one cannot be drawn.
 ///
@@ -20,7 +21,7 @@ public final class ConflictPreview {
   private final ElementSelection selection;
   private final Runnable revealPreview;
   private final Consumer<String> run;
-  private String shown;
+  private @Nullable String shown;
 
   /// @param draw draws an element's conflicting runs in the preview's plan view
   /// @param erase removes the drawn conflict without moving the view

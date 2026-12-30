@@ -17,6 +17,7 @@ import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.SceneSource.DesignCells;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.jspecify.annotations.Nullable;
 
 /// The design layer of one streamer's scene, joined to the rest of the workspace: the compile the
 /// layer is built from, what the readout says about it, picking a cell and marking the cells of the
@@ -30,17 +31,21 @@ final class SceneDesign {
   private final View3dPane pane;
   private final TileStreamer streamer;
   private final LanguageServer lsp;
-  private final Consumer<String> choose;
+  private final Consumer<@Nullable String> choose;
   private Runnable showWorld;
-  private ActionContext actions;
-  private SolveStatus solveStatus;
-  private Recovery shownRecovery;
+  private @Nullable ActionContext actions;
+  private @Nullable SolveStatus solveStatus;
+  private @Nullable Recovery shownRecovery;
   private boolean closed;
 
-  private record Recovery(String message, String actionId, String label) {}
+  private record Recovery(String message, @Nullable String actionId, @Nullable String label) {}
 
   /// @param choose selects an element and shows its source, as a click in the schematic does
-  SceneDesign(View3dPane pane, TileStreamer streamer, LanguageServer lsp, Consumer<String> choose) {
+  SceneDesign(
+      View3dPane pane,
+      TileStreamer streamer,
+      LanguageServer lsp,
+      Consumer<@Nullable String> choose) {
     this.pane = pane;
     this.streamer = streamer;
     this.lsp = lsp;
@@ -58,7 +63,7 @@ final class SceneDesign {
     actions = context;
   }
 
-  void solveStatus(SolveStatus next) {
+  void solveStatus(@Nullable SolveStatus next) {
     solveStatus = next;
     note();
   }
@@ -71,7 +76,7 @@ final class SceneDesign {
   }
 
   /// Marks the cells of the selected element, or no cells for null.
-  void highlight(String element) {
+  void highlight(@Nullable String element) {
     streamer.design().highlight(element);
   }
 
@@ -115,7 +120,7 @@ final class SceneDesign {
 
   /// Selects the owner of the first drawn design cell unless the click missed all cells. A miss in
   /// or just beside a current declaration keeps the selection, as in Top and Side.
-  void pick(Ray ray, boolean keepSelection, String current) {
+  void pick(Ray ray, boolean keepSelection, @Nullable String current) {
     if (!streamer.isVisible(Layer.DESIGN)) return;
     var cell = pickCell(ray).orElse(null);
     if (cell != null) {
@@ -166,7 +171,7 @@ final class SceneDesign {
 
   /// The readout names hidden layers and genuine refusals. Captions tell when visible cells are
   /// old.
-  private String text(Recovery recovery) {
+  private String text(@Nullable Recovery recovery) {
     var parts = new ArrayList<String>();
     if (!streamer.isVisible(Layer.WORLD)) parts.add("Hiding the world.");
     if (!streamer.isVisible(Layer.DESIGN)) parts.add("Hiding the design.");
@@ -175,7 +180,7 @@ final class SceneDesign {
     return String.join(" ", parts);
   }
 
-  private Recovery recovery() {
+  private @Nullable Recovery recovery() {
     if (!streamer.isVisible(Layer.DESIGN)
         || streamer.designRefusal().orElse(null) != TileStreamer.DesignRefusal.NO_DESIGN
         || streamer.designCells() != DesignCells.NONE) return null;
@@ -205,7 +210,7 @@ final class SceneDesign {
     return new Recovery(sentence, null, null);
   }
 
-  private StudioAction availableSolveAction() {
+  private @Nullable StudioAction availableSolveAction() {
     if (solveStatus == null || actions == null) return null;
     String id = solveStatus.solveAction().orElse(null);
     if (id == null || actions.unavailableReason(id) != null) return null;
@@ -221,8 +226,9 @@ final class SceneDesign {
   }
 
   private void clearRecovery() {
-    if (shownRecovery == null || shownRecovery.actionId() == null) return;
-    pane.clearNoticeAction(shownRecovery.actionId());
+    var actionId = shownRecovery == null ? null : shownRecovery.actionId();
+    if (actionId == null) return;
+    pane.clearNoticeAction(actionId);
     shownRecovery = null;
   }
 
@@ -230,15 +236,14 @@ final class SceneDesign {
     if (closed) return;
     var next = recovery();
     pane.designNote(text(next));
-    if (actions == null) return;
+    var context = actions;
+    if (context == null) return;
     if (java.util.Objects.equals(shownRecovery, next)) return;
     clearRecovery();
     shownRecovery = next;
-    if (next != null && next.actionId() != null)
+    var actionId = next == null ? null : next.actionId();
+    if (next != null && actionId != null)
       pane.noticeAction(
-          next.message(),
-          next.label(),
-          next.actionId(),
-          () -> MenuBars.dispatch(actions, next.actionId()));
+          next.message(), next.label(), actionId, () -> MenuBars.dispatch(context, actionId));
   }
 }

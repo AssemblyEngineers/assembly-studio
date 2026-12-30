@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -28,6 +29,7 @@ import org.assemblyengine.studio.workspace.command.ArchiveSelection.Eligibility;
 import org.assemblyengine.studio.workspace.command.ArchiveSelection.Surface;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.command.GameAssets;
+import org.jspecify.annotations.Nullable;
 
 /// Owns one site's archive choice on the event thread. A choice can be recorded before it can enter
 /// a scene. Only the current check can publish a validated path, even if a superseded filesystem
@@ -66,7 +68,11 @@ public final class SceneAssets implements AutoCloseable {
   private record Check(Choice choice, Read<Resolved> read) implements State {}
 
   private record Resolved(
-      Choice choice, Checked archive, String problem, boolean savedHintDismissed) implements State {
+      Choice choice,
+      @Nullable Checked archive,
+      @Nullable String problem,
+      boolean savedHintDismissed)
+      implements State {
     static Resolved empty(Choice choice) {
       return new Resolved(choice, null, null, false);
     }
@@ -91,13 +97,13 @@ public final class SceneAssets implements AutoCloseable {
   private final ThreadPoolExecutor reads;
   private final int checkMillis;
   private final Runnable changed;
-  private final BiConsumer<Setting, WriteProblem> writeProblem;
+  private final BiConsumer<Setting, @Nullable WriteProblem> writeProblem;
   private final EnumMap<Setting, Write> writes = new EnumMap<>(Setting.class);
   private final List<Runnable> renderListeners = new ArrayList<>();
   private State state = Resolved.empty(Default.AUTOMATIC);
-  private Supplier<GameCheck> gameCheck;
-  private Read<Decision> pendingPick;
-  private WriteProblem archiveWriteProblem;
+  private @Nullable Supplier<GameCheck> gameCheck;
+  private @Nullable Read<Decision> pendingPick;
+  private @Nullable WriteProblem archiveWriteProblem;
   private long revision;
   private boolean hintDismissed;
   private boolean closed;
@@ -107,7 +113,7 @@ public final class SceneAssets implements AutoCloseable {
       AssetArchiveStore store,
       GameAssets games,
       Runnable changed,
-      BiConsumer<Setting, WriteProblem> writeProblem) {
+      BiConsumer<Setting, @Nullable WriteProblem> writeProblem) {
     this(site, store, games, changed, writeProblem, READS, CHECK_MILLIS);
   }
 
@@ -116,7 +122,7 @@ public final class SceneAssets implements AutoCloseable {
       AssetArchiveStore store,
       GameAssets games,
       Runnable changed,
-      BiConsumer<Setting, WriteProblem> writeProblem,
+      BiConsumer<Setting, @Nullable WriteProblem> writeProblem,
       ThreadPoolExecutor reads,
       int checkMillis) {
     this(site, store, games, changed, writeProblem, reads, checkMillis, true);
@@ -127,7 +133,7 @@ public final class SceneAssets implements AutoCloseable {
       AssetArchiveStore store,
       GameAssets games,
       Runnable changed,
-      BiConsumer<Setting, WriteProblem> writeProblem,
+      BiConsumer<Setting, @Nullable WriteProblem> writeProblem,
       ThreadPoolExecutor reads,
       int checkMillis,
       boolean restore) {
@@ -176,7 +182,7 @@ public final class SceneAssets implements AutoCloseable {
     return Optional.of(archive);
   }
 
-  public WriteProblem archiveWriteProblem() {
+  public @Nullable WriteProblem archiveWriteProblem() {
     return archiveWriteProblem;
   }
 
@@ -185,7 +191,7 @@ public final class SceneAssets implements AutoCloseable {
     return Optional.ofNullable(validated()).map(Checked::path);
   }
 
-  Checked validated() {
+  @Nullable Checked validated() {
     return state instanceof Resolved resolved ? resolved.archive() : null;
   }
 
@@ -193,13 +199,13 @@ public final class SceneAssets implements AutoCloseable {
     return state instanceof Check;
   }
 
-  String checkProblem() {
+  @Nullable String checkProblem() {
     return state instanceof Resolved resolved ? resolved.problem() : null;
   }
 
   /// A missing or changed accepted block list invalidates a borrowed archive immediately. A site's
   /// explicit choice, including removal, takes precedence over borrowing.
-  void useRegistry(String registry) {
+  void useRegistry(@Nullable String registry) {
     var choice = state.choice();
     if (closed
         || games.directory() == null
@@ -224,7 +230,8 @@ public final class SceneAssets implements AutoCloseable {
 
   /// The returned cancellation retires a pending check. Once shared, the queued write belongs to
   /// the site and survives closure of the originating form.
-  public Runnable pick(Path path, Surface surface, String planGame, Consumer<Decision> report) {
+  public Runnable pick(
+      Path path, Surface surface, @Nullable String planGame, Consumer<Decision> report) {
     if (closed) return () -> {};
     nextChoice();
     if (surface == Surface.RENDER && !ArchiveSelection.usableRenderPath(path)) {
@@ -251,7 +258,7 @@ public final class SceneAssets implements AutoCloseable {
   }
 
   private void finishPick(
-      Surface surface, GameCheck rules, Decision approval, Consumer<Decision> report) {
+      Surface surface, @Nullable GameCheck rules, Decision approval, Consumer<Decision> report) {
     pendingPick = null;
     if (closed) return;
     if (approval.eligibility() != Eligibility.REFUSED
@@ -260,12 +267,15 @@ public final class SceneAssets implements AutoCloseable {
       approval = Decision.refuse("The block list changed. Choose the archive again.");
     if (approval.eligibility() == Eligibility.SHARED) {
       cancelCheck();
-      var picked = new Picked(approval.archive().path());
-      state = new Resolved(picked, approval.archive(), null, false);
+      // A decision to share always carries the archive it shares.
+      var archive = Objects.requireNonNull(approval.archive());
+      var picked = new Picked(archive.path());
+      state = new Resolved(picked, archive, null, false);
       savePicked(picked);
       publish();
     } else if (surface == Surface.PREVIEW) {
-      approval = Decision.refuse(approval.message());
+      // Every decision that doesn't share says why.
+      approval = Decision.refuse(Objects.requireNonNull(approval.message()));
     }
     report.accept(approval);
   }
@@ -359,7 +369,7 @@ public final class SceneAssets implements AutoCloseable {
 
   /// Restore recognizes an existing explicit setting, including older archives without metadata.
   /// The desktop's current block list constrains new choices rather than restoring preferences.
-  private static Checked previewArchive(Path path) {
+  private static @Nullable Checked previewArchive(Path path) {
     var result = ArchiveSelection.inspect(path, Surface.PREVIEW, null, null);
     return result.eligibility() == Eligibility.SHARED ? result.archive() : null;
   }
@@ -387,7 +397,7 @@ public final class SceneAssets implements AutoCloseable {
     return saved;
   }
 
-  private void reportWriteProblem(Setting setting, WriteProblem problem) {
+  private void reportWriteProblem(Setting setting, @Nullable WriteProblem problem) {
     writeProblem.accept(setting, problem);
     if (setting == Setting.ARCHIVE && archiveWriteProblem != problem) {
       archiveWriteProblem = problem;

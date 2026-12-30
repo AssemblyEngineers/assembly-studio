@@ -21,6 +21,7 @@ import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
+import org.jspecify.annotations.Nullable;
 
 /// The plan and finding layers of the 3D view, joined to the rest of the workspace: the plan chosen
 /// in Plans, the findings the list shows, a click on a finding's marker and the camera.
@@ -50,35 +51,35 @@ public final class SceneMarks {
   private final PlanLayer plan;
   private final FindingLayer markers;
   private Predicate<Finding> select = finding -> false;
-  private Runnable showFindings;
-  private Consumer<Finding> goToSource;
-  private Finding sourceFinding;
+  private @Nullable Runnable showFindings;
+  private @Nullable Consumer<Finding> goToSource;
+  private @Nullable Finding sourceFinding;
   private List<Finding> shown = List.of();
   private List<Finding> listed = List.of();
-  private Finding unlisted;
+  private @Nullable Finding unlisted;
   // Whether a selection in the list came from a click on a marker, which does not move the camera.
   private boolean clicking;
-  private PlanLayer.State framed;
-  private PlanLayer.State failedPlan;
-  private PlanLoad planLoad;
+  private PlanLayer.@Nullable State framed;
+  private PlanLayer.@Nullable State failedPlan;
+  private @Nullable PlanLoad planLoad;
   // The digest of the world snapshot the scene draws, or null when it is not known.
-  private String drawnFrom;
-  private Runnable showPlan;
+  private @Nullable String drawnFrom;
+  private @Nullable Runnable showPlan;
   // The last plan put on show, kept while none is.
-  private String lastPlan;
+  private @Nullable String lastPlan;
   // What a review of a proposal says about the cells it draws, or null.
-  private String reviewText;
+  private @Nullable String reviewText;
   private boolean closed;
 
   private static final class PlanLoad {
     final Path site;
     final String id;
     // The digest of the world snapshot the plan was made from, or null when it is not known.
-    final String madeFrom;
+    final @Nullable String madeFrom;
     final boolean worldIsBefore;
     volatile boolean retryable;
 
-    PlanLoad(Path site, String id, String madeFrom, boolean worldIsBefore) {
+    PlanLoad(Path site, String id, @Nullable String madeFrom, boolean worldIsBefore) {
       this.site = site;
       this.id = id;
       this.madeFrom = madeFrom;
@@ -109,13 +110,14 @@ public final class SceneMarks {
     showPlan = action;
   }
 
-  public String findingSourceUnavailable() {
+  public @Nullable String findingSourceUnavailable() {
     return sourceFinding == null ? "No preview finding has a source to go to." : null;
   }
 
   public void goToFindingSource() {
     var finding = sourceFinding;
-    if (finding != null) goToSource.accept(finding);
+    // A source finding is only remembered while there is an action to go to it.
+    if (finding != null) Objects.requireNonNull(goToSource).accept(finding);
   }
 
   public void sourceOpened(Finding finding) {
@@ -157,7 +159,7 @@ public final class SceneMarks {
   ///
   /// @param madeFrom the digest of the world snapshot the plan was made from, or null when it is
   ///   not known
-  public void showPlan(Path site, String id, String madeFrom) {
+  public void showPlan(Path site, String id, @Nullable String madeFrom) {
     if (closed) return;
     // A report about the last plan's cells says nothing about this one's.
     if (lastPlan != null && !lastPlan.equals(id)) forgetUnlisted();
@@ -171,7 +173,7 @@ public final class SceneMarks {
 
   /// The scene now draws the world snapshot with the digest `snapshot`, or one Studio does not know
   /// for null. An open plan is drawn again when that changes what its Before can show.
-  public void worldSnapshot(String snapshot) {
+  public void worldSnapshot(@Nullable String snapshot) {
     // A report's cells are what an earlier read of the world held.
     if (!Objects.equals(snapshot, drawnFrom)) forgetUnlisted();
     drawnFrom = snapshot;
@@ -182,13 +184,13 @@ public final class SceneMarks {
 
   /// Whether the scene's world is the one a plan was made from. It is taken to be unless Studio
   /// knows both snapshots and they differ, as the Plan pane judges it.
-  private boolean isDrawn(String madeFrom) {
+  private boolean isDrawn(@Nullable String madeFrom) {
     return madeFrom == null || drawnFrom == null || madeFrom.equals(drawnFrom);
   }
 
   /// Why the 3D view has no way to what the plan `id` changes of `element`, or null when it has one
   /// or the layer holds another plan's cells.
-  public String elementUnavailable(String id, String element) {
+  public @Nullable String elementUnavailable(String id, String element) {
     return planLoad != null && planLoad.id.equals(id)
         ? pane.planChanges().elementUnavailable(element)
         : null;
@@ -198,7 +200,7 @@ public final class SceneMarks {
   /// read for the layer is left, which stops the read. One already drawn stays until it is
   /// replaced, and so does the read while something that is not a plan is chosen, since the preview
   /// goes on showing the plan.
-  public void chosen(String id) {
+  public void chosen(@Nullable String id) {
     var open = planLoad;
     if (id != null && open != null && !open.id.equals(id) && plan.state() == null) clearPlan();
   }
@@ -251,7 +253,7 @@ public final class SceneMarks {
   // ---- review ----
 
   /// Adds a review's words to the readout, or takes them away for null.
-  public void reviewNote(String text) {
+  public void reviewNote(@Nullable String text) {
     reviewText = text;
     note();
   }
@@ -269,7 +271,7 @@ public final class SceneMarks {
   /// A command's report can show a finding that the list doesn't hold. It is marked beside the
   /// listed ones until another finding is shown or selected, the selection is cleared, or
   /// [#forgetUnlisted] says it is out of date.
-  private void markAlso(Finding finding) {
+  private void markAlso(@Nullable Finding finding) {
     unlisted = finding;
     mark();
   }
@@ -341,7 +343,7 @@ public final class SceneMarks {
 
   /// A finding was selected in the list. When the markers are shown and it has cells, the camera
   /// moves to it, unless the selection came from a click on its marker.
-  public void findingSelected(Finding finding) {
+  public void findingSelected(@Nullable Finding finding) {
     if (closed || clicking) return;
     clearFindingProblem();
     if (!Objects.equals(finding, unlisted)) forgetUnlisted();
@@ -353,11 +355,12 @@ public final class SceneMarks {
   /// Frames all the cells the engine listed and makes the finding layer visible.
   ///
   /// @return whether the camera moved
-  public boolean showFinding(Finding finding, Consumer<String> status) {
+  public boolean showFinding(@Nullable Finding finding, Consumer<String> status) {
     clearFindingProblem();
     if (finding == null) {
       String message = "Select a finding before showing it in 3D.";
-      if (showFindings == null) status.accept(message);
+      var findingsAction = showFindings;
+      if (findingsAction == null) status.accept(message);
       else
         pane.noticeAction(
             message,
@@ -365,7 +368,7 @@ public final class SceneMarks {
             "view.findings",
             () -> {
               pane.clearNoticeAction("view.findings");
-              showFindings.run();
+              findingsAction.run();
             });
       return false;
     }
@@ -461,7 +464,7 @@ public final class SceneMarks {
     return String.join(", ", counts) + ".";
   }
 
-  private String findingCaption() {
+  private @Nullable String findingCaption() {
     if (!markers.isVisible()) return "Finding markers are hidden.";
     int count = markers.count();
     if (count == 0) return null;
@@ -487,7 +490,7 @@ public final class SceneMarks {
     frame(state.extent());
   }
 
-  private void updatePlanFailure(PlanLayer.State failed) {
+  private void updatePlanFailure(PlanLayer.@Nullable State failed) {
     if (failed == failedPlan) return;
     failedPlan = failed;
     pane.clearNoticeAction(SHOW_PLAN);

@@ -157,7 +157,7 @@ public final class StatusBar extends StudioPanel {
 
   /// The sentence the preview's notice row shows while the site loads. The status bar repeats it
   /// only while the preview is hidden, so the builder never reads one state twice.
-  public void siteOpening(String sentence, int completed, int total) {
+  public void siteOpening(@Nullable String sentence, int completed, int total) {
     openingSentence = sentence;
     openingCompleted = completed;
     openingTotal = total;

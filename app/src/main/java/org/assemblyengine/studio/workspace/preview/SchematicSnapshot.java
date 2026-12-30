@@ -12,6 +12,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.BoundElementCells;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.ElementCells;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
+import org.jspecify.annotations.Nullable;
 
 /// A bounded reading of the site's cells. Incomplete reads cannot establish a conflict's extent.
 record SchematicSnapshot(Status status, List<Element> elements, Map<String, List<Run>> cells) {
@@ -79,7 +80,7 @@ record SchematicSnapshot(Status status, List<Element> elements, Map<String, List
     private final BoundElementCells source;
     private final Collector collected;
     private final CompletableFuture<SchematicSnapshot> result = new CompletableFuture<>();
-    private CompletableFuture<Optional<ElementCells>> pending;
+    private @Nullable CompletableFuture<Optional<ElementCells>> pending;
     private int next;
 
     Read(BoundElementCells source) {
@@ -120,7 +121,7 @@ record SchematicSnapshot(Status status, List<Element> elements, Map<String, List
       }
     }
 
-    private void arrived(String name, Optional<ElementCells> cells, Throwable failure) {
+    private void arrived(String name, Optional<ElementCells> cells, @Nullable Throwable failure) {
       pending = null;
       if (!canRead()) return;
       if (failure != null) result.completeExceptionally(failure);

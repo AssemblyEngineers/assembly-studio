@@ -7,10 +7,11 @@ import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.jspecify.annotations.Nullable;
 
 /// Reads and restores the preview settings shared by site memory and named layouts.
 public record PreviewPresentation(
-    View3dPane pane, LocalScene localScene, SceneMarks marks, LayeredScene layers) {
+    View3dPane pane, @Nullable LocalScene localScene, SceneMarks marks, LayeredScene layers) {
 
   public void observe(Runnable changed) {
     pane.onCameraChange(camera -> changed.run());
@@ -20,7 +21,7 @@ public record PreviewPresentation(
     pane.sliceView().onPan(changed);
   }
 
-  public SiteState snapshot(SiteState base, SiteState.Selection selection) {
+  public SiteState snapshot(SiteState base, SiteState.@Nullable Selection selection) {
     // A default camera while terrain is loading does not establish the new framing generation.
     var now = pane.framingCamera();
     var eye =
@@ -61,12 +62,12 @@ public record PreviewPresentation(
 
   // A cut that is only a height is saved as the height it always was, so a site opened in an
   // earlier version keeps it and one saved there opens here with the same picture.
-  static Integer savedHeight(CutRegion cut) {
+  static @Nullable Integer savedHeight(@Nullable CutRegion cut) {
     if (cut == null || cut.aboveLevel().isEmpty()) return null;
     return cut.aboveLevel().getAsInt();
   }
 
-  static SiteState.CutBox savedBox(CutRegion cut) {
+  static SiteState.@Nullable CutBox savedBox(@Nullable CutRegion cut) {
     if (cut == null || cut.aboveLevel().isPresent()) return null;
     return new SiteState.CutBox(
         bound(cut.minX(), CutRegion.OPEN_LOW),
@@ -78,13 +79,13 @@ public record PreviewPresentation(
         cut.active().name());
   }
 
-  private static Integer bound(int value, int open) {
+  private static @Nullable Integer bound(int value, int open) {
     return value == open ? null : value;
   }
 
   /// The cut a saved view holds: its region if it has one that still makes sense, otherwise the old
   /// height, otherwise none.
-  static CutRegion savedCut(SiteState.View view) {
+  static @Nullable CutRegion savedCut(SiteState.View view) {
     var box = view.cutRegion();
     if (box != null) {
       var face = CutRegion.Face.named(box.active());
@@ -106,7 +107,7 @@ public record PreviewPresentation(
     return view.cutHeight() == null ? null : CutRegion.above(view.cutHeight());
   }
 
-  private static int open(Integer bound, int open) {
+  private static int open(@Nullable Integer bound, int open) {
     return bound == null ? open : bound;
   }
 

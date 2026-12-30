@@ -16,6 +16,7 @@ import org.assemblyengine.studio.schematic.Overlaps;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.PlanProvenance;
+import org.jspecify.annotations.Nullable;
 
 /// Bounded site and inspected-plan data shared by the preview modes.
 public final class PreviewData {
@@ -37,12 +38,12 @@ public final class PreviewData {
   private final LanguageServer lsp;
   private final boolean recordedDemo;
   private final TakenCells takenCells = new TakenCells();
-  private SchematicSnapshot snapshot;
-  private SchematicSnapshot.Read cellRead;
+  private SchematicSnapshot snapshot = SchematicSnapshot.withoutCells(List.of());
+  private SchematicSnapshot.@Nullable Read cellRead;
   private List<String> conflictNames = List.of();
   private Overlaps.Result overlaps = Overlaps.of(Map.of(), List.of());
-  private SiteListener siteListener;
-  private Consumer<List<PlanCells.Cell>> planListener = cells -> {};
+  private @Nullable SiteListener siteListener;
+  private Consumer<@Nullable List<PlanCells.Cell>> planListener = cells -> {};
   private Runnable changed = () -> {};
   private boolean planAvailable;
   // The plan has more cells than are listed for Top and Side.
@@ -51,7 +52,7 @@ public final class PreviewData {
   private String planReason = "";
   private String planProvenance = "";
   // This inspection changes with the published slice cells, independently of the plan selection.
-  private PlanProvenance displayedPlan;
+  private @Nullable PlanProvenance displayedPlan;
 
   public PreviewData(LanguageServer lsp, boolean recordedDemo) {
     this.lsp = lsp;
@@ -61,11 +62,11 @@ public final class PreviewData {
 
   public void onSite(SiteListener listener) {
     siteListener = listener;
-    if (snapshot != null) listener.site(snapshot.cells(), overlaps);
+    listener.site(snapshot.cells(), overlaps);
   }
 
   /// Null restores design cells; an empty list is an inspected empty or refused plan.
-  public void onPlanCells(Consumer<List<PlanCells.Cell>> listener) {
+  public void onPlanCells(Consumer<@Nullable List<PlanCells.Cell>> listener) {
     planListener = listener;
   }
 
@@ -77,7 +78,6 @@ public final class PreviewData {
   public void refresh() {
     if (isPlanShowing() || updating(lsp) || lsp.state() == LanguageServer.State.STOPPED) {
       if (cellRead != null && !cellRead.result().isDone()) cancelCellRead();
-      if (snapshot == null) snapshot = SchematicSnapshot.withoutCells(List.of());
       changed.run();
       return;
     }
@@ -121,8 +121,8 @@ public final class PreviewData {
       useSite(empty, Overlaps.of(Map.of(), List.of()));
       return;
     }
-    if (cellRead == null || !cellRead.current()) readCells(source);
-    var result = cellRead.result();
+    var read = cellRead == null || !cellRead.current() ? readCells(source) : cellRead;
+    var result = read.result();
     var reading =
         result.isCompletedExceptionally()
             ? new SchematicSnapshot(
@@ -137,7 +137,7 @@ public final class PreviewData {
             : Overlaps.of(reading.cells(), conflictNames));
   }
 
-  private void readCells(BoundElementCells source) {
+  private SchematicSnapshot.Read readCells(BoundElementCells source) {
     cancelCellRead();
     var read = new SchematicSnapshot.Read(source);
     cellRead = read;
@@ -145,6 +145,7 @@ public final class PreviewData {
         .whenComplete((result, failure) -> {
           if (cellRead == read && read.current() && !updating(lsp)) refresh();
         });
+    return read;
   }
 
   private static boolean selectionLimited(SchematicSnapshot reading, List<Diagnostic> diagnostics) {
@@ -162,7 +163,7 @@ public final class PreviewData {
         .toList();
   }
 
-  public static boolean isConflict(Diagnostic finding) {
+  public static boolean isConflict(@Nullable Diagnostic finding) {
     return finding != null && SchematicView.CONFLICT_CODE.equals(finding.code());
   }
 
@@ -207,9 +208,10 @@ public final class PreviewData {
             + planId
             + "\nPlanned cells only. The world and design files may have changed since this plan was made.\nLocation: "
             + site;
-    boolean identity = result.manifest() != null && result.manifest().planId().equals(planId);
-    if (identity) {
-      var source = result.manifest().provenance();
+    var manifest = result.manifest();
+    boolean identity = manifest != null && manifest.planId().equals(planId);
+    if (manifest != null && identity) {
+      var source = manifest.provenance();
       planProvenance +=
           "\nDesign: "
               + source.model()
@@ -344,16 +346,17 @@ public final class PreviewData {
     return lsp.state() == LanguageServer.State.RELOADING || lsp.checkingDesign();
   }
 
-  public PlanProvenance displayedPlan() {
+  public @Nullable PlanProvenance displayedPlan() {
     return displayedPlan;
   }
 
   public boolean isPlan(String id) {
-    return isPlanShowing() && displayedPlan.id().equals(id);
+    return displayedPlan != null && displayedPlan.id().equals(id);
   }
 
   public String summary() {
-    if (isPlanShowing()) return "Plan " + CommandDefaults.shortId(displayedPlan.id()) + planState();
+    var plan = displayedPlan;
+    if (plan != null) return "Plan " + CommandDefaults.shortId(plan.id()) + planState();
     return switch (lsp.state()) {
       case UNAVAILABLE -> "No engine connected";
       case STOPPED -> "Engine stopped";

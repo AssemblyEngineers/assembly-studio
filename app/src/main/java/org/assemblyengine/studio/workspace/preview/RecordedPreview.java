@@ -6,6 +6,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.view3d.RecordedScene;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
+import org.jspecify.annotations.Nullable;
 
 /// The recorded demo's scene in the preview: loading it, stopping a load, trying again, and closing
 /// it with the window.
@@ -16,15 +17,17 @@ import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 public final class RecordedPreview {
   private final Supplier<RecordedScene> open;
   private final SwitchingScene source;
-  private final Consumer<PreviewProgress> progress;
-  private RecordedScene scene;
+  private final Consumer<@Nullable PreviewProgress> progress;
+  private @Nullable RecordedScene scene;
   private boolean closed;
 
   /// @param open opens the recording's scene, which starts loading at once
   /// @param source the preview's world scene, which shows the open scene
   /// @param progress where the preview says how loading goes; null clears it
   public RecordedPreview(
-      Supplier<RecordedScene> open, SwitchingScene source, Consumer<PreviewProgress> progress) {
+      Supplier<RecordedScene> open,
+      SwitchingScene source,
+      Consumer<@Nullable PreviewProgress> progress) {
     this.open = open;
     this.source = source;
     this.progress = progress;

@@ -12,6 +12,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.BoundElementCells;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.ElementCells;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
+import org.jspecify.annotations.Nullable;
 
 /// The cells elements lost to later elements, read from the element cells of only those elements.
 ///
@@ -36,7 +37,7 @@ public final class TakenCells {
 
   private Consumer<Reading> listener = reading -> {};
   private Reading current = Reading.NONE;
-  private Scan scan;
+  private @Nullable Scan scan;
   private List<Element> scanned = List.of();
 
   /// Sets who hears of a new reading, and tells it the current one.
@@ -87,7 +88,7 @@ public final class TakenCells {
     private final BoundElementCells source;
     private final List<Element> losers;
     private final Map<String, List<Run>> lost = new LinkedHashMap<>();
-    private CompletableFuture<Optional<ElementCells>> pending;
+    private @Nullable CompletableFuture<Optional<ElementCells>> pending;
     private boolean cancelled;
     private int next;
     private int count;
@@ -118,7 +119,7 @@ public final class TakenCells {
           (cells, failure) -> SwingUtilities.invokeLater(() -> arrived(name, cells, failure)));
     }
 
-    private void arrived(String name, Optional<ElementCells> cells, Throwable failure) {
+    private void arrived(String name, Optional<ElementCells> cells, @Nullable Throwable failure) {
       pending = null;
       if (cancelled) return;
       if (!source.current()) {
