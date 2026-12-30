@@ -1346,6 +1346,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return new SiteScope(site);
   }
 
+  private boolean engineTrusted() {
+    return startup == null ? site.world().isEmpty() : startup.trusted();
+  }
+
   private @Nullable LanguageStartup createLanguageStartup(LanguageStartup.Factory startups) {
     return preferences != null && !site.isDemo() && lsp instanceof LanguageServerSession session
         ? startups.create(site.root(), session, preferences, this.engines, this, status::message)
@@ -1790,7 +1794,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     });
     status.previewHidden(!view3d.isShowing());
     scene.bindSetup(
-        () -> startup == null || startup.trusted(),
+        this::engineTrusted,
         () -> startup != null && startup.choosingSnapshot(),
         () -> run("language.trust"),
         () -> run("language.choose-engine"),
@@ -1807,7 +1811,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this::applyDesignEdit,
             this::run,
             recording == null || recording.hasSiteSettings());
-    pane.trustState(() -> startup == null || startup.trusted());
+    pane.trustState(this::engineTrusted);
     pane.onNamedEdit((edit, title, done) -> {
       var waiting = proposals.restoreReason();
       if (waiting != null) done.accept(new WorkspaceEditApplier.Refused(waiting));
@@ -2884,8 +2888,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 Objects.requireNonNull(localScene)::selectedArchive,
                 () -> run("scene.choose-assets"),
                 () -> run("scene.clear-assets")),
-            new LanguageConnectionPanel.SiteTrust(
-                () -> startup == null || startup.trusted(), () -> run("language.trust")),
+            new LanguageConnectionPanel.SiteTrust(this::engineTrusted, () -> run("language.trust")),
             this);
     if (startup != null)
       panel.following(
@@ -3911,7 +3914,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void dispatch(String id, Supplier<@Nullable String> command) {
     if (disposed) return;
-    var waiting = restoreRefusal(id);
+    var waiting = entryRefusal(id);
     if (waiting != null) {
       status.message(waiting);
       return;
@@ -4381,12 +4384,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   @Override
   public @Nullable String unavailableReason(String id) {
     if (disposed) return "This site is closed.";
-    var waiting = restoreRefusal(id);
+    var waiting = entryRefusal(id);
     if (waiting != null) return waiting;
-    if (id.equals("server.apply") || id.equals("server.rollback") || id.equals(CommandFlow.PLAN)) {
-      var settlement = settlementReason();
-      if (settlement != null) return settlement;
-    }
     if (siteActions.has(id)) return siteActions.unavailableReason(id);
     var refusal = commands.unavailableReason(id);
     return refusal == null && id.equals("server.check")
@@ -4403,11 +4402,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (reason != null) status.message(reason);
   }
 
-  private @Nullable String restoreRefusal(String id) {
+  /// Direct dispatch must check the same current recovery and settlement as a menu or shortcut.
+  private @Nullable String entryRefusal(String id) {
+    if (id.equals("server.apply") || id.equals("server.rollback") || id.equals(CommandFlow.PLAN)) {
+      var settlement = settlementReason();
+      if (settlement != null) return settlement;
+    }
     // The Run pane asks about actions before the review controller is constructed.
     if (proposals == null) return null;
     var waiting = proposals.restoreReason();
     if (waiting == null) return null;
+    if (site.world().isPresent() && (id.equals("language.start") || id.equals("language.restart")))
+      return waiting;
     return siteActions.has(id) || RestoreCommands.blocked(id) ? waiting : null;
   }
 

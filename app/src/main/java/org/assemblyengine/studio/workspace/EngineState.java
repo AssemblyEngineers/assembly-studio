@@ -111,6 +111,7 @@ final class EngineState implements ServerStatus.Facts {
   /// Starts the engine again the way it was started: through the startup, by connecting a session
   /// that has not connected yet, or by restarting the running server.
   void restart() {
+    if (startup == null && site.world().isPresent()) return;
     if (startup != null) {
       startup.restart();
     } else if (lsp instanceof LanguageServerSession session && !session.connected()) {

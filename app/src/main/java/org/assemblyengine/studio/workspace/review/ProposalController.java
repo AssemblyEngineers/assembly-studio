@@ -703,7 +703,7 @@ public final class ProposalController
   public @Nullable String unavailableReason(String id) {
     if (id.startsWith("review.")) return reviewCommandReason(id);
     if (id.equals(RECOVER)) {
-      if (restoreReason() != null) return steps.waitReason();
+      if (pendingRecovery()) return steps.waitReason();
       var general = generalReason(id);
       if (general != null) return general;
       return isOpen() ? "Decide the open review before recovering a checkpoint." : null;
@@ -1248,9 +1248,13 @@ public final class ProposalController
     else runProposalCommand(id);
   }
 
+  private boolean pendingRecovery() {
+    return pendingRestore != null && pendingRestore.pending();
+  }
+
   private void requestRecovery() {
-    if (pendingRestore != null && pendingRestore.pending()) pendingRestore.request();
-    else restores.recover(this::recoveryRestored);
+    if (pendingRecovery()) Objects.requireNonNull(pendingRestore).request();
+    else if (restoreReason() == null) restores.recover(this::recoveryRestored);
   }
 
   private void runSetCommand(String id) {

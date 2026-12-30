@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -25,9 +26,12 @@ import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -293,6 +297,98 @@ class WorkspaceStartupStatusTest {
         foreground.resume();
         view.dispose();
       });
+    }
+  }
+
+  private DemoSite world() throws Exception {
+    var root = Files.createDirectory(temp.resolve("project")).toRealPath();
+    Files.writeString(root.resolve("world.ae"), "world hall { format = 2 language = 1 }");
+    Files.writeString(
+        Files.createDirectory(root.resolve("bay")).resolve("assembly.ae"), "assembly bay {}");
+    Files.writeString(
+        Files.createDirectory(root.resolve(".ae-world")).resolve("format.json"),
+        "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
+    var origin = new WorldInspection.Point(0, 0, 0);
+    return DemoSite.openWorld(
+        new WorldInspection.World(
+            WorldFormat.read(root, "hall", "bay"),
+            new WorldInspection.Assembly("bay", "minecraft:overworld", origin, origin),
+            new WorldInspection.Pending(
+                ".ae-world/ownership/pending.json", "index", "ae world settle")));
+  }
+
+  @Test
+  void withoutCheckpointsNoManualStartCanLaunchAnInspectedWorld() throws Exception {
+    var local = world();
+    var installed =
+        StandInServe.install(temp.resolve("engine"), temp, temp.resolve("received.jsonl"));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var view = WorkspaceView.of(local).engine(WorkspaceEngine.fixed(installed)).build();
+      try {
+        var reason = view.proposals().restoreReason();
+        assertTrue(reason.contains("no folder for checkpoints"));
+        for (var id :
+            java.util.List.of("language.start", "language.restart", "checkpoint.recover")) {
+          assertEquals(reason, view.unavailableReason(id));
+          view.run(id);
+        }
+        var panel = view.engineConnection();
+        try {
+          var start = startButton(panel);
+          assertNotNull(start);
+          start.doClick(0);
+          assertFalse(((LanguageServerSession) local.lsp()).connected());
+        } finally {
+          EngineTestHooks.close(panel);
+        }
+      } finally {
+        view.dispose();
+      }
+    });
+  }
+
+  private static JButton startButton(Component component) {
+    if (component instanceof JButton button && "Start engine".equals(button.getText()))
+      return button;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var button = startButton(child);
+        if (button != null) return button;
+      }
+    return null;
+  }
+
+  @Test
+  void failedWorldOpenCannotRecoverAndDispatchRechecksSettlement() throws Exception {
+    var local = world();
+    var preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
+    preferences.setSiteTrust(local.root(), true);
+    // The declaration changed between inspection and opening the checkpoint.
+    Files.writeString(
+        local.root().resolve(".ae-world/format.json"),
+        "{\"features\":[],\"format\":2,\"world\":\"other\"}");
+    var view =
+        openWithForeground(local, preferences, WorkspaceEngine.none(), SwingUtilities::invokeLater);
+    try {
+      await(() ->
+          onEventThread(() -> {
+            var reason = view.proposals().restoreReason();
+            return reason != null && reason.contains("unavailable");
+          }));
+      SwingUtilities.invokeAndWait(() -> {
+        var reason = view.proposals().restoreReason();
+        assertEquals(reason, view.proposals().unavailableReason("checkpoint.recover"));
+        view.proposals().run("checkpoint.recover");
+        for (var id : java.util.List.of("server.rollback", "server.apply", "plan.again")) {
+          var settlement = view.unavailableReason(id);
+          assertTrue(settlement.contains("ae world settle"));
+          view.run(id);
+          assertEquals(settlement, view.statusBar().message());
+        }
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
     }
   }
 
