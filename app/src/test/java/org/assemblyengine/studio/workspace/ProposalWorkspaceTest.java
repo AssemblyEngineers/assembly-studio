@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -77,6 +78,7 @@ import org.assemblyengine.studio.review.DesignChanges.CellChange;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.serve.WorkspaceEdit.LocalFile;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.shell.WorldConversionDialog;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
@@ -3653,6 +3655,7 @@ class ProposalWorkspaceTest {
       assertNull(reason("file.refresh-site"));
       assertNull(reason("checkpoint.recover"));
       assertTreeCreationBlocked();
+      assertConversionBlocked(waiting);
       for (var action :
           List.of(
               "file.save",
@@ -3660,10 +3663,16 @@ class ProposalWorkspaceTest {
               "inspector.addSetting",
               "solve.out-of-date",
               "solve.last-element",
+              "agent.start",
+              "agent.configure",
+              "agent.new-conversation",
               "proposal.accept",
               "checkpoint.save")) {
         assertEquals(waiting, reason(action), action);
-        run(action);
+        SwingUtilities.invokeAndWait(() -> {
+          view.run(action);
+          assertEquals(waiting, view.statusBar().message(), action);
+        });
       }
       assertTrue(Files.exists(site.resolve("plots/west.ae")));
       assertEquals(waiting, ui(() -> view.proposals().restoreReason()));
@@ -3674,6 +3683,18 @@ class ProposalWorkspaceTest {
     assertEquals(GATE, read("gate.ae"));
     assertNull(reason("checkpoint.save"));
     assertEquals(1, opened.get());
+  }
+
+  private void assertConversionBlocked(String waiting) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      for (var conversion : List.of(WorldConversionDialog.CONVERT, WorldConversionDialog.UNDO)) {
+        var action = conversion.action(() -> fail("Conversion started during a restore"));
+        view.siteActions().register(action);
+        assertEquals(waiting, view.unavailableReason(action.id()));
+        view.run(action.id());
+        assertEquals(waiting, view.statusBar().message());
+      }
+    });
   }
 
   private void assertTreeCreationBlocked() throws Exception {
