@@ -116,7 +116,7 @@ A test that needs a site you have not built is skipped. A variable that names a 
 or a site whose component does not match the digest in its `ae.lock`, fails the test instead. The
 two paths under `../` are relative to the Studio checkout, so set the variables when you work in a
 Git worktree somewhere else. For each sibling's package credentials and runtime setup, see
-[Earthworks integration checks](https://github.com/AssemblyEngineers/assembly-earthworks#offline-integration-checks)
+[Earthworks integration checks](https://github.com/AssemblyEngineers/assembly-earthworks/blob/main/docs/reference.md#offline-integration-checks)
 and [Urban Infrastructure build and check](https://github.com/AssemblyEngineers/assembly-urban-infrastructure#build-and-check).
 
 `AE_TEST_RUNTIME` names another runtime directory for the live tests, and `AE_EARTHWORKS_RUNTIME`
