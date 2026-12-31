@@ -150,6 +150,7 @@ class RealToolStationsTest {
             }
           };
       try (var ui = onEdt(() -> new ToolPanelHarness(Theme.DARK, server, channel, buffer))) {
+        SwingUtilities.invokeAndWait(() -> ui.panel.useAssembly(Path.of("bay")));
         awaitState(
             () ->
                 !ui.panel.loading()
