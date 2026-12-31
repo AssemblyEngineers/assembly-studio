@@ -99,9 +99,7 @@ public final class EditorElementRename {
 
   /// Why no rename can start now, or null.
   @Nullable String unavailableReason() {
-    if (site.world().isPresent())
-      return "Studio can’t rename elements in a world. Renaming requires moving saved solves and"
-          + " private files with their bindings.";
+    if (site.world().isPresent()) return "Renaming elements isn’t available in a world yet.";
     if (awaitingSource() || blocked()) return BUSY;
     if (files.hasUnsavedDesign()) return "Save all design files before renaming an element.";
     return null;

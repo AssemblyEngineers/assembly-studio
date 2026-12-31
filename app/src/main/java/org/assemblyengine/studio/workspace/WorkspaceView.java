@@ -745,6 +745,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             proposals::isOpen,
             this::agentWriting,
             operations,
+            status::message,
             renameDialog);
     var format =
         new FormatCommands(

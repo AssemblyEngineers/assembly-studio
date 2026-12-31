@@ -639,7 +639,7 @@ class ElementRenameTest {
         });
     try {
       var reason = onEdt(panel::elementRenameUnavailableReason);
-      assertTrue(reason.contains("world"));
+      assertEquals("Renaming elements isn’t available in a world yet.", reason);
       var result = new CompletableFuture<WorkspaceEditApplier.Refused>();
       SwingUtilities.invokeAndWait(
           () -> panel.renameElement(element, "new_road", (name, file) -> {}, result::complete));

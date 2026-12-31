@@ -41,6 +41,7 @@ final class ElementRenameWorkflow {
   private final BooleanSupplier reviewOpen;
   private final BooleanSupplier agentWriting;
   private final SessionOperations operations;
+  private final Consumer<String> status;
   private @Nullable RenameDialog open;
   private boolean closed;
   private final @Nullable Consumer<DialogScaffold> display;
@@ -52,6 +53,7 @@ final class ElementRenameWorkflow {
       BooleanSupplier reviewOpen,
       BooleanSupplier agentWriting,
       SessionOperations operations,
+      Consumer<String> status,
       @Nullable Consumer<DialogScaffold> display) {
     this.site = site;
     this.lsp = site.lsp();
@@ -60,12 +62,14 @@ final class ElementRenameWorkflow {
     this.reviewOpen = reviewOpen;
     this.agentWriting = agentWriting;
     this.operations = operations;
+    this.status = status;
     this.display = display;
   }
 
   @Nullable String unavailableReason() {
     if (closed) return "This site is closed.";
     if (site.isDemo()) return "Renaming elements requires a local site.";
+    if (site.world().isPresent()) return editor.elementRenameUnavailableReason();
     if (selection.current() == null) return "Select an element in the design.";
     var problem = operationUnavailableReason();
     if (problem != null) return problem;
@@ -96,7 +100,11 @@ final class ElementRenameWorkflow {
       if (open.dialog() != null) open.dialog().toFront();
       return;
     }
-    if (site.world().isPresent()) return;
+    var reason = unavailableReason();
+    if (reason != null) {
+      status.accept(reason);
+      return;
+    }
     var target = selectedDeclaration();
     if (target == null || !site.designFiles().contains(target.file())) return;
     var prompt = new RenameDialog(target, canNavigate, navigate);
