@@ -20,16 +20,19 @@ public final class DisplayWatchdog implements BeforeEachCallback, AfterEachCallb
   private final AtomicReference<String> dialogs = new AtomicReference<>("none");
   private final AWTEventListener listener =
       event -> {
-        if (event instanceof WindowEvent)
-          dialogs.set(
-              Arrays.stream(Window.getWindows())
-                  .filter(Dialog.class::isInstance)
-                  .map(Dialog.class::cast)
-                  .filter(Dialog::isShowing)
-                  .map(Dialog::getTitle)
-                  .toList()
-                  .toString());
+        if (event instanceof WindowEvent) dialogs.set(visibleDialogTitles());
       };
+
+  static String visibleDialogTitles() {
+    return Arrays.stream(Window.getWindows())
+        .filter(Dialog.class::isInstance)
+        .map(Dialog.class::cast)
+        .filter(Dialog::isShowing)
+        .map(Dialog::getTitle)
+        .toList()
+        .toString();
+  }
+
   private Runnable cancel;
 
   @Override

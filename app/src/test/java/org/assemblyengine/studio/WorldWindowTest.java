@@ -271,6 +271,7 @@ final class WorldWindowTest {
       var dialog = dialogSaying(CONVERTED.heading());
       if (dialog == null) return false;
       assertEquals(CONVERTED, Message.read(dialog));
+      assertTrue(DisplayWatchdog.visibleDialogTitles().contains(CONVERTED.title()));
       button(dialog, "messageClose").doClick();
       return true;
     });
