@@ -1835,7 +1835,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         scope().inspection() == null
             ? Path.of("settings.ae")
             : Path.of(scope().inspection().assembly().name(), "settings.ae");
-    if (site.world().isPresent()) pane.useAssemblySettings();
+    site.world().ifPresent(world -> pane.useAssemblySettings(world.assembly().name()));
     pane.onRecoveryNavigation(
         this::jumpTo,
         () -> editor.open(settingsFile),

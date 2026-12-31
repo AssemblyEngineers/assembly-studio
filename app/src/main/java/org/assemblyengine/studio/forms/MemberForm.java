@@ -124,11 +124,32 @@ public final class MemberForm extends StudioPanel {
       Map<String, ReferenceList.Reference> details,
       SettingPictures pictures,
       @Nullable BiFunction<Consumer<String>, Runnable, Registration> picker,
-      @Nullable DataFiles files) {
+      @Nullable DataFiles files,
+      Map<String, String> spellings) {
     public References {
       elements = List.copyOf(elements);
       details = Map.copyOf(details);
+      spellings = Map.copyOf(spellings);
       Objects.requireNonNull(pictures);
+    }
+
+    public References(
+        List<String> elements,
+        Map<String, ReferenceList.Reference> details,
+        SettingPictures pictures,
+        @Nullable BiFunction<Consumer<String>, Runnable, Registration> picker,
+        @Nullable DataFiles files) {
+      this(elements, details, pictures, picker, files, Map.of());
+    }
+
+    String designName(String name) {
+      return spellings.getOrDefault(name, name);
+    }
+
+    String identity(String name) {
+      for (var entry : spellings.entrySet())
+        if (entry.getValue().equals(name)) return entry.getKey();
+      return name;
     }
 
     public References(List<String> elements) {
@@ -336,7 +357,7 @@ public final class MemberForm extends StudioPanel {
             editAvailability,
             this::canEditValues,
             setup,
-            () -> references.elements(),
+            () -> references.elements().stream().map(references::designName).toList(),
             commandEdits());
     inputs = newInputs();
     setName("memberForm");
@@ -522,7 +543,8 @@ public final class MemberForm extends StudioPanel {
             references.details(),
             references.pictures(),
             picker,
-            references.files());
+            references.files(),
+            references.spellings());
     render();
   }
 
@@ -544,7 +566,8 @@ public final class MemberForm extends StudioPanel {
             references.details(),
             source,
             references.picker(),
-            references.files());
+            references.files(),
+            references.spellings());
     render();
   }
 
@@ -1614,7 +1637,9 @@ public final class MemberForm extends StudioPanel {
         rows.add(
             note(
                 MemberNames.referenceRow(
-                    refs.names().get(i), display.rowName(i), references.elements()::contains)));
+                    refs.names().get(i),
+                    display.rowName(i),
+                    name -> references.elements().contains(references.identity(name)))));
     }
     rows.add(
         ProblemDetails.disclosure(

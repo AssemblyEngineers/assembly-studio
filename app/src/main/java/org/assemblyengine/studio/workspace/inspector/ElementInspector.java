@@ -282,11 +282,11 @@ public final class ElementInspector extends ToolWindow {
     refresh();
   }
 
-  public void useAssemblySettings() {
+  public void useAssemblySettings(String assembly) {
     elementEdits.assembly = true;
-    settingsForm.assembly = true;
+    settingsForm.assemblyName = assembly;
     if (siteSettings == null) return;
-    siteSettings.useAssemblySettings();
+    siteSettings.useAssemblySettings(assembly);
     tabs.setTitleAt(tabs.indexOfComponent(siteSettings), siteSettings.title());
   }
 

@@ -89,6 +89,7 @@ class MemberFormNewPicturesTest {
   private final List<Write> writes = new ArrayList<>();
   private KeyboardFocusManager previousFocus;
   private List<String> elements = ELEMENTS;
+  private Map<String, String> spellings = Map.of();
   private MemberPresentation.Provider presentation = MemberPresentation::fallback;
   private SpanTypesFixture fixture;
   private MemberForm form;
@@ -115,6 +116,46 @@ class MemberFormNewPicturesTest {
       KeyboardFocusManager.setCurrentKeyboardFocusManager(previousFocus);
     });
     fixture.close();
+  }
+
+  @Test
+  void assemblyTilesKeepWorkspaceIdentityAndWriteTheLocalName() throws Exception {
+    edt(() -> {
+      elements = List.of("yard.flat_beam", "yard.arch");
+      spellings = Map.of("yard.flat_beam", "flat_beam", "yard.arch", "arch");
+      open(element("flat_beam"));
+      assertEquals(List.of("yard.flat_beam"), referenceNames(list()));
+      var asked = new ArrayList<String>();
+      publish(
+          source(name -> {
+            asked.add(name);
+            return Optional.of(picture(1));
+          }));
+      assertEquals(elements, asked);
+      assertEquals("yard.flat_beam", tiles().value());
+      assertEquals(2, tiles().choices().size());
+      tiles().tile(1).doClick();
+      assertEquals(Optional.of(new MemberValue.TextValue("arch")), writes.getLast().value());
+    });
+  }
+
+  @Test
+  void listsKeepLibraryAndForeignNamesWhenPickingAnAssemblyName() throws Exception {
+    edt(() -> {
+      elements = List.of("yard.arch", "catalog.arch", "other.arch");
+      spellings = Map.of("yard.arch", "arch");
+      var existing = List.of("catalog.arch", "other.arch");
+      open(member("type", MemberType.ELEMENTS, true, new MemberValue.ElementsValue(existing)));
+      form.onPickReference((picked, cancelled) -> () -> {});
+      var list = list();
+      list.runAction("inspector.pickReference");
+      list.acceptPicked(new ReferenceList.Reference("yard.arch", "", "", false));
+      assertEquals(
+          Optional.of(new MemberValue.ElementsValue(List.of("catalog.arch", "other.arch", "arch"))),
+          writes.getLast().value());
+      writes.getLast().done().accept(MemberForm.Submission.APPLIED);
+      assertEquals(List.of("catalog.arch", "other.arch", "yard.arch"), referenceNames(list));
+    });
   }
 
   @Test
@@ -822,7 +863,7 @@ class MemberFormNewPicturesTest {
     form =
         MemberForm.elementSettings(
             List.of(members),
-            new MemberForm.References(elements, Map.of(), pictures, null),
+            new MemberForm.References(elements, Map.of(), pictures, null, null, spellings),
             null,
             (member, value, current, done) -> writes.add(new Write(value, done)),
             action -> {},

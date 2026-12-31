@@ -15,6 +15,8 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -30,8 +32,15 @@ import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicPopupMenuUI;
+import org.assemblyengine.studio.forms.EarthworkFixture;
+import org.assemblyengine.studio.forms.MemberForm;
+import org.assemblyengine.studio.forms.MemberPresentation;
+import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.serve.MemberType;
+import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.ExtensionUiFixture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -825,6 +834,62 @@ final class KitControlsTest {
       assertEquals(List.of(first, picked), changed.get());
       assertEquals(List.of(true, false, true, false), picking);
       assertFalse(refs.pickBanner().isVisible());
+    });
+  }
+
+  @Test
+  void referenceSearchWritesLocalNamesAndPreservesUnknownNames() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var member =
+          new Member(
+              "type",
+              MemberType.ELEMENT,
+              true,
+              List.of(),
+              List.of(),
+              Optional.of(EarthworkFixture.written(new MemberValue.TextValue("arch"))));
+      var references =
+          new MemberForm.References(
+              List.of("yard.arch", "yard.wall", "catalog.beam"),
+              Map.of(),
+              MemberForm.SettingPictures.NONE,
+              null,
+              null,
+              Map.of("yard.arch", "arch", "yard.wall", "wall"));
+      var writes = new ArrayList<Optional<MemberValue>>();
+      var form =
+          MemberForm.elementSettings(
+              List.of(member),
+              references,
+              null,
+              (name, value, current, done) -> {
+                writes.add(value);
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              action -> {},
+              MemberPresentation::fallback,
+              null,
+              null,
+              null,
+              new MemberForm.ElementControls(
+                  null, null, null, null, () -> null, null, null, MemberForm.EditAvailability.ALL),
+              null);
+      try {
+        var list = (ReferenceList) ExtensionUiFixture.named(form, "field-type");
+        for (var name : List.of("yard.wall", "arch", "catalog.beam", "other.wall", "missing")) {
+          var search = (JTextField) list.createSearchPopup().getClientProperty("kit.search");
+          search.setText(name);
+          invoke(search, "accept");
+        }
+        assertEquals(
+            List.of("wall", "arch", "catalog.beam", "other.wall", "missing"),
+            writes.stream()
+                .map(value -> ((MemberValue.TextValue) value.orElseThrow()).text())
+                .toList());
+      } finally {
+        form.dispose();
+      }
     });
   }
 

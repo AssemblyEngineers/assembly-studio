@@ -132,18 +132,18 @@ final class SiteSettingsPage extends StudioPanel {
 
   private static final MemberForm.References NO_REFERENCES = new MemberForm.References(List.of());
 
-  private boolean assembly;
+  private @Nullable String assemblyName;
 
-  void useAssemblySettings() {
-    assembly = true;
+  void useAssemblySettings(String name) {
+    assemblyName = name;
   }
 
   String title() {
-    return assembly ? "Assembly settings" : "Site settings";
+    return assemblyName != null ? "Assembly settings" : "Site settings";
   }
 
   private String settings() {
-    return assembly ? "assembly settings" : "site settings";
+    return assemblyName != null ? "assembly settings" : "site settings";
   }
 
   SiteSettingsPage(
@@ -427,7 +427,9 @@ final class SiteSettingsPage extends StudioPanel {
             elements.stream().map(Element::name).toList(),
             DesignNames.references(elements),
             MemberForm.SettingPictures.NONE,
-            picker);
+            picker,
+            null,
+            DesignNames.spellings(elements, assemblyName));
     var groups = new ArrayList<GroupKey>();
     for (var group : reply.settings().groups()) {
       if (group.members().isEmpty()) continue;
@@ -578,7 +580,7 @@ final class SiteSettingsPage extends StudioPanel {
               this::submitSetup,
               access.button(),
               before != null && before.canRestore(group) ? before.control : null,
-              assembly);
+              assemblyName != null);
       control.onInputChanged(notice::refresh);
       control.onHelp(text -> {});
       control.queuesEdits(queues);

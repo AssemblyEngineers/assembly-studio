@@ -70,7 +70,7 @@ final class ElementSettingsForm {
   private @Nullable MemberForm live;
   private @Nullable MemberForm retired;
   private MemberForm.@Nullable CellControls cellControls;
-  boolean assembly;
+  @Nullable String assemblyName;
   private MemberForm.@Nullable ChoiceRepair choiceRepair;
   private @Nullable Span siteBounds;
   private @Nullable Supplier<String> gripFocusReason;
@@ -117,13 +117,15 @@ final class ElementSettingsForm {
       MemberPresentation.Provider presentations,
       Consumer<String> actions) {
     var binding = owner.binding();
+    var elements = lsp.elements();
     var references =
         new MemberForm.References(
             binding.elements(),
-            DesignNames.references(lsp.elements()),
+            DesignNames.references(elements),
             pictures.apply(owner),
             pickReference,
-            dataFiles == null ? null : dataFiles.apply(Path.of(owner.path())));
+            dataFiles == null ? null : dataFiles.apply(Path.of(owner.path())),
+            DesignNames.spellings(elements, assemblyName));
     var form =
         MemberForm.elementSettings(
             binding.selected().members().members(),
@@ -138,7 +140,7 @@ final class ElementSettingsForm {
             focusRequest,
             controls(binding.selected(), repairable),
             previous,
-            assembly);
+            assemblyName != null);
     form.queuesEdits(parts::queuesEdits);
     parts.observe(form);
     if (live != null) live.dispose();

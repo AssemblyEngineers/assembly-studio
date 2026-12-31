@@ -59,7 +59,9 @@ final class MemberReferenceInputs {
     if (images == null || options.elements().isEmpty()) return list(binding);
     var value = field.referenceValue();
     String current =
-        value instanceof MemberValue.TextValue text && !text.text().isEmpty() ? text.text() : null;
+        value instanceof MemberValue.TextValue text && !text.text().isEmpty()
+            ? options.identity(text.text())
+            : null;
     var choices = new ArrayList<PicturePicker.Choice>();
     for (var element : options.elements())
       choices.add(new PicturePicker.Choice(element, element, images.apply(element)));
@@ -72,7 +74,7 @@ final class MemberReferenceInputs {
     picker.onCommit(valueToSave -> {
       if (!binding.isOpen()) return;
       binding.edited(picker);
-      binding.submit(null, picker, new MemberValue.TextValue(valueToSave));
+      binding.submit(null, picker, new MemberValue.TextValue(options.designName(valueToSave)));
     });
     return picker;
   }
@@ -101,7 +103,7 @@ final class MemberReferenceInputs {
     };
   }
 
-  private static void submit(
+  private void submit(
       MemberInputs.Binding binding,
       ReferenceList references,
       List<ReferenceList.Reference> values) {
@@ -109,14 +111,16 @@ final class MemberReferenceInputs {
     binding.edited(references);
     var field = binding.field;
     boolean multiple = field.written() instanceof MemberValue.ElementsValue;
-    var nextNames = values.stream().map(ReferenceList.Reference::name).toList();
+    var nextNames = values.stream().map(value -> options.designName(value.name())).toList();
     MemberValue next =
         multiple
             ? new MemberValue.ElementsValue(nextNames)
             : nextNames.isEmpty()
                 ? field.optional() ? null : new MemberValue.TextValue("")
                 : new MemberValue.TextValue(nextNames.getLast());
-    var shown = multiple || values.isEmpty() ? values : List.of(values.getLast());
+    var shown =
+        (multiple || values.isEmpty() ? values : List.of(values.getLast()))
+            .stream().map(value -> reference(value.name())).toList();
     references.putClientProperty(
         "studio.acceptReference", (Runnable) () -> references.setReferences(shown));
     binding.submit(null, references, next);
@@ -160,6 +164,7 @@ final class MemberReferenceInputs {
   }
 
   private ReferenceList.Reference reference(String name) {
+    name = options.identity(name);
     var detail = options.details().get(name);
     return detail != null
         ? detail
