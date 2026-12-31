@@ -243,7 +243,9 @@ final class DesignFileWorkflow {
   }
 
   private void noteMovedElement(String name, Path file) {
-    elements.moved(name, file);
+    // The header spells the local name, but discovery matches the engine's element names.
+    var element = site.world().map(world -> world.assembly().name() + "." + name).orElse(name);
+    elements.moved(element, file);
     // The engine may have reported the destination already while keeping its last good check.
     coordination.elementMoved();
   }
