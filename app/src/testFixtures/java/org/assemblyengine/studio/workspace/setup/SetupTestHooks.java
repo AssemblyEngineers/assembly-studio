@@ -2,7 +2,7 @@ package org.assemblyengine.studio.workspace.setup;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.function.UnaryOperator;
+import java.util.function.BiFunction;
 import org.assemblyengine.studio.cli.ServerInfo;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -17,7 +17,7 @@ public final class SetupTestHooks {
   }
 
   /// Writes the starter example's original geometry and returns how it sets a site's first view.
-  public static UnaryOperator<SiteState> createStarterExample(
+  public static BiFunction<SiteState, String, SiteState> createStarterExample(
       Path site, SiteState.Region region, ServerInfo.Dimension dimension) throws IOException {
     return StarterExample.create(site, region, dimension)::firstView;
   }

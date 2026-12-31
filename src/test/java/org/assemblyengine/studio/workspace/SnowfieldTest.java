@@ -21,7 +21,6 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -91,7 +90,7 @@ class SnowfieldTest {
     var comparison = assertRemovedPostWrites(scope, before, after);
     assertShortenedPostCells(scope, after);
     writeEvidence(snapshot, registry, comparison, renders);
-    if (!renders.isEmpty()) checkInspection(scope, after, command.executable());
+    if (!renders.isEmpty()) checkInspection(scope, after);
   }
 
   private static void copyCapturedInputs(Path fixture, Path site) throws Exception {
@@ -199,8 +198,7 @@ class SnowfieldTest {
             + attachments);
   }
 
-  private static void checkInspection(SiteScope scope, String plan, Path executable)
-      throws Exception {
+  private static void checkInspection(SiteScope scope, String plan) throws Exception {
     var site = scope.root();
     var preferences = new StudioPreferences(site.resolve(".studio-test/preferences.properties"));
     var defaults =
@@ -211,22 +209,21 @@ class SnowfieldTest {
             SiteState.empty(),
             java.util.EnumSet.allOf(CommandForm.class));
     var top = ".ae-world/plans/" + plan + "/renders/top.change.png";
-    var attempts = new AtomicInteger();
+    // World notes build their own runner. Observe the actual process boundary instead.
+    var marker = site.resolve(".studio-test/inspection-launched");
+    Files.createDirectories(marker.getParent());
+    var executable =
+        Files.writeString(
+            marker.resolveSibling("ae"),
+            "#!/bin/sh\n: > .studio-test/inspection-launched\nexit 1\n");
+    assertTrue(executable.toFile().setExecutable(true));
     var owner = new LocalCommandRuns();
     var dialog =
         new FutureTask<>(() -> {
           StudioTheme.install(Theme.DARK);
-          var panel =
-              CommandTestHooks.notePanel(
-                  site,
-                  () -> {
-                    attempts.incrementAndGet();
-                    throw new IllegalStateException("Unexpected inspection submission");
-                  },
-                  () -> {});
+          var panel = CommandTestHooks.notePanel(site, () -> {});
           LocalCommandPanel.withOwner(panel, owner);
-          LocalCommandPanel.withEngine(
-              panel, WorkspaceEngine.fixed(new Engine(executable.toAbsolutePath())));
+          LocalCommandPanel.withEngine(panel, WorkspaceEngine.fixed(Engine.of(executable)));
           LocalCommandPanel.withDefaults(panel, defaults);
           return panel;
         });
@@ -249,7 +246,7 @@ class SnowfieldTest {
       awaitPreflight(entry);
       var problem =
           "top.change.png changed after you selected it. Look at it again, then select it.";
-      assertEquals(0, attempts.get(), entry::resultText);
+      assertTrue(Files.notExists(marker), entry::resultText);
       assertFalse(entry.launched(), entry::resultText);
       assertTrue(entry.resultText().contains(problem), entry::resultText);
 

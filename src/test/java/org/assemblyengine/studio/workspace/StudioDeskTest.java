@@ -1855,7 +1855,9 @@ class StudioDeskTest {
   private static void copySiteFixture(Path fixture, Path site) throws IOException {
     try (var files = Files.walk(fixture)) {
       for (var file : files.toList()) {
-        var target = site.resolve(fixture.relativize(file));
+        var relative = fixture.relativize(file);
+        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
+        var target = site.resolve(relative);
         if (Files.isDirectory(file)) Files.createDirectories(target);
         else Files.copy(file, target);
       }
@@ -1876,7 +1878,7 @@ class StudioDeskTest {
   private static void verifyExploreTools(WorkspaceView owner, String component) throws Exception {
     var started =
         new FutureTask<>(() -> {
-          owner.run("studio.explore");
+          owner.dockHost().focusPane("explore");
           return owner.extensionSession().ready();
         });
     SwingUtilities.invokeAndWait(started);
@@ -2030,26 +2032,8 @@ class StudioDeskTest {
     preferences.setEnginePath(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae").toAbsolutePath());
     preferences.setSiteTrust(site, true);
     var model = CellEditorWorkspaceTest.world(site);
-    var original = starter.apply(SiteState.empty().withRegion(region));
-    var view = original.view();
-    var selection = new SiteState.Selection("bay/plots/post.ae", "bay.post", null, -1, null);
-    var tabs =
-        original.tabs().open().stream()
-            .map(tab -> new SiteState.OpenTab("bay/" + tab.file(), tab.line(), tab.column()))
-            .toList();
-    var state =
-        original
-            .withTabs(new SiteState.Tabs(tabs, selection.file()))
-            .withView(
-                new SiteState.View(
-                    view.camera(),
-                    view.framingGeneration(),
-                    view.mode(),
-                    view.seeThrough(),
-                    view.cutHeight(),
-                    view.top(),
-                    view.side(),
-                    selection));
+    var prefix = model.world().orElseThrow().assembly().name() + "/";
+    var state = starter.apply(SiteState.empty().withRegion(region), prefix);
     var scope = new org.assemblyengine.studio.workspace.site.SiteScope(model);
     SiteStateStore.open(scope.windowSettings(preferences.siteStatesDirectory()), site)
         .queueSave(state)
@@ -2225,7 +2209,7 @@ class StudioDeskTest {
 
   private static JTextArea areaSource(WorkspaceView view) {
     var source = (JTextArea) view.editorPanel().revealDiagnosticCaret();
-    assertEquals("Design file grade.ae", source.getAccessibleContext().getAccessibleName());
+    assertEquals("Design file bay/grade.ae", source.getAccessibleContext().getAccessibleName());
     return source;
   }
 
