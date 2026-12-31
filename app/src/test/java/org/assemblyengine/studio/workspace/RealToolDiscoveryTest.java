@@ -29,11 +29,10 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -54,22 +53,22 @@ class RealToolDiscoveryTest {
   private static final String TOOLS = "ae/tool/list";
   private static final String RESHAPE = declaredId("tools.start", "reshape");
   private static final String TRACE = declaredId("tools.solve", "trace");
-  private static final Path PIECE = Path.of("piece.ae");
+  private static final Path PIECE = Path.of("bay/piece.ae");
   @TempDir Path temp;
 
   @Test
   void earthworksStartsTheSelectedToolAfterOpeningACheckedDesignTab() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temp);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var view = fixture.open(Theme.DARK, model);
     var engine = (LanguageServerSession) model.lsp();
-    var design = EarthworksWorkspaceFixture.DESIGN;
+    var design = EarthworksWorkspaceFixture.WORLD_DESIGN;
     var original = Files.readString(fixture.site().resolve(design));
     try {
       view.extensionSession().ready().get(15, TimeUnit.SECONDS);
       WorkspaceTestSupport.awaitLoaded(view);
-      fixture.selectStoredInputs(engine);
-      EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+      fixture.selectWorldInputs(engine);
+      EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
       showSiteFileWithDesignClosed(view, design);
       var action =
           onEdt(() ->
@@ -130,7 +129,7 @@ class RealToolDiscoveryTest {
 
   private static void showSiteFileWithDesignClosed(WorkspaceView view, Path design)
       throws Exception {
-    var siteFile = Path.of("site.ae");
+    var siteFile = Path.of("world.ae");
     var editor = view.editorPanel();
     SwingUtilities.invokeAndWait(() -> editor.open(siteFile));
     awaitState(() -> siteFile.equals(editor.currentFile()), "the site file", 20);
@@ -147,8 +146,7 @@ class RealToolDiscoveryTest {
   void pinnedRuntimeRediscoversUnsavedVersionsAndRestoredDocumentsAfterRestart() throws Exception {
     var site = buildSite();
     var original = Files.readString(site.resolve(PIECE));
-    try (var server =
-            new LiveLanguageServer(List.of(RUNTIME.resolve("ae").toString(), "serve"), site);
+    try (var server = WorldServeFixture.connect(RUNTIME.resolve("ae"), site);
         var ui = new DiscoveryUi(server)) {
       openDocuments(server, site);
       long generation = server.connectionGeneration();
@@ -187,14 +185,16 @@ class RealToolDiscoveryTest {
   void pinnedRuntimeRecoversDiscoveryWhenDocumentsChangeDuringStartup() throws Exception {
     var site = buildSite();
     var original = Files.readString(site.resolve(PIECE));
-    try (var server =
-            new LiveLanguageServer(List.of(RUNTIME.resolve("ae").toString(), "serve"), site);
+    try (var server = WorldServeFixture.connect(RUNTIME.resolve("ae"), site);
         var ui = new DiscoveryUi(server)) {
-      server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
+      server.openDocument(Path.of("world.ae"), Files.readString(site.resolve("world.ae")));
+      server.openDocument(
+          Path.of("bay/assembly.ae"), Files.readString(site.resolve("bay/assembly.ae")));
       server.openDocument(PIECE, original);
       String changed = original + "\n# Startup document change\n";
       server.changeDocument(PIECE, changed);
-      server.openDocument(Path.of("settings.ae"), Files.readString(site.resolve("settings.ae")));
+      server.openDocument(
+          Path.of("bay/settings.ae"), Files.readString(site.resolve("bay/settings.ae")));
       // A refusal is timing-dependent; recovery and the latest retained versions are not.
       ui.awaitCatalog(2, server.connectionGeneration());
       ui.selectCurrentElement();
@@ -217,6 +217,7 @@ class RealToolDiscoveryTest {
                 fixture.resolve("build.py").toString(),
                 "--runtime",
                 RUNTIME.toString(),
+                "--world",
                 "--site",
                 site.toString())
             .redirectErrorStream(true)
@@ -231,8 +232,8 @@ class RealToolDiscoveryTest {
     return site;
   }
 
-  private static void openDocuments(LiveLanguageServer server, Path site) throws IOException {
-    for (String name : List.of("site.ae", "piece.ae", "settings.ae"))
+  private static void openDocuments(LanguageServerSession server, Path site) throws IOException {
+    for (String name : List.of("world.ae", "bay/assembly.ae", "bay/piece.ae", "bay/settings.ae"))
       server.openDocument(Path.of(name), Files.readString(site.resolve(name)));
   }
 
@@ -251,7 +252,7 @@ class RealToolDiscoveryTest {
   }
 
   private record CatalogKey(long generation, Map<String, Integer> versions, String snapshot) {
-    static CatalogKey of(LiveLanguageServer server) {
+    static CatalogKey of(LanguageServerSession server) {
       return new CatalogKey(
           server.connectionGeneration(),
           server.fileVersions(),
@@ -273,7 +274,9 @@ class RealToolDiscoveryTest {
       String status,
       List<Discovery> discoveries) {
     boolean available(int version, long minimumGeneration) {
-      var versions = Map.of("site.ae", 1, "piece.ae", version, "settings.ae", 1);
+      var versions =
+          Map.of(
+              "world.ae", 1, "bay/assembly.ae", 1, "bay/piece.ae", version, "bay/settings.ae", 1);
       return key.generation() >= minimumGeneration
           && service == LanguageServer.State.READY
           && !stale
@@ -294,7 +297,7 @@ class RealToolDiscoveryTest {
   }
 
   private static final class DiscoveryUi implements AutoCloseable {
-    private final LiveLanguageServer server;
+    private final LanguageServerSession server;
     private final ConcurrentLinkedQueue<Discovery> discoveries = new ConcurrentLinkedQueue<>();
     private final AtomicReference<State> latest = new AtomicReference<>();
     private final ServeChannel channel;
@@ -308,7 +311,7 @@ class RealToolDiscoveryTest {
     private CompletableFuture<State> awaited;
     private boolean closed;
 
-    DiscoveryUi(LiveLanguageServer server) throws Exception {
+    DiscoveryUi(LanguageServerSession server) throws Exception {
       this.server = server;
       var transport = ServeChannel.over(server);
       channel =
@@ -412,14 +415,14 @@ class RealToolDiscoveryTest {
     void selectCurrentElement() throws Exception {
       var position = new WorkspaceEdit.Position(0, 0);
       var members =
-          new WorkspaceClient(channel).members("piece.ae", position).get(120, TimeUnit.SECONDS);
+          new WorkspaceClient(channel).members("bay/piece.ae", position).get(120, TimeUnit.SECONDS);
       assertEquals("fixture.test", members.element().component());
       assertEquals("test_piece", members.element().kind());
       assertFalse(members.retained().stale());
       SwingUtilities.invokeAndWait(() ->
           panel.select(
               InspectorTestHooks.memberSelection(
-                  new WorkspaceClient.ElementTarget("piece.ae", position), members, false)));
+                  new WorkspaceClient.ElementTarget("bay/piece.ae", position), members, false)));
     }
 
     void assertActionsAvailable() throws Exception {
@@ -441,7 +444,7 @@ class RealToolDiscoveryTest {
               server.state(),
               server.elementsStale(),
               server.elementVersions(),
-              server.status().filter(s -> "passed".equals(s.checks().get("source"))).isPresent(),
+              server.completedDesignCheck().filter(LanguageServer.DesignCheck::bound).isPresent(),
               panel.loading(),
               actions.has(RESHAPE),
               context.unavailableReason("tools.scratch"),

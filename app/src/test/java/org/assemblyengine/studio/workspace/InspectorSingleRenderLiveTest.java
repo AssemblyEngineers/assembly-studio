@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.forms.MemberPresentation;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.Member;
@@ -41,7 +40,7 @@ class InspectorSingleRenderLiveTest {
   @Test
   void aRefreshPreservesAFocusedDraftUntilItsWrittenValueChanges() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var priorManager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
     var focus = new WindowFocus();
     SwingUtilities.invokeAndWait(() -> KeyboardFocusManager.setCurrentKeyboardFocusManager(focus));
@@ -93,11 +92,11 @@ class InspectorSingleRenderLiveTest {
       throws Exception {
     onEdt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
-    fixture.selectStoredInputs(engine);
-    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    fixture.selectWorldInputs(engine);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
       InspectorTestHooks.focusRequest(view.elementInspector(), focus::grant);
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
     awaitState(() -> named(view.elementInspector(), SLOPE) != null, "the live slope setting", 60);
   }

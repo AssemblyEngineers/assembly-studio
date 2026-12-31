@@ -81,7 +81,7 @@ class WorkspaceDesignStatusLiveTest {
   @EnumSource(Theme.class)
   void everySurfaceSaysWhatIsTrueOfTheDesign(Theme theme) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var view =
         edt(() -> {
           StudioTheme.install(theme);
@@ -93,7 +93,7 @@ class WorkspaceDesignStatusLiveTest {
     var scenario =
         new DesignWords(theme, fixture.site(), view, (LanguageServerSession) model.lsp());
     try {
-      scenario.openSolvedDesign(fixture.savedInputs());
+      scenario.openSolvedDesign(fixture.worldInputs());
       int editorWidth = scenario.checkSolvedDesign();
       int highestLayer = scenario.checkCurrentEmptyLayer();
       var saved = scenario.changePadLevel();
@@ -112,16 +112,16 @@ class WorkspaceDesignStatusLiveTest {
   @EnumSource(CatalogOutcome.class)
   void checkedStandingSurvivesUnavailableReruns(CatalogOutcome outcome) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     try (var engine = (LanguageServerSession) model.lsp()) {
-      engine.connect(List.of(fixture.executable().toString(), "serve"), fixture.site());
+      fixture.connect(engine);
       var catalog = new CompletableFuture<Object>();
       var view = fixture.open(Theme.DARK, withHeldCatalog(model, catalog));
       try {
         // The test transport supplies the connection, so start the already trusted module here.
         SwingUtilities.invokeAndWait(((ExtensionWorkspace) view.extensions())::startNowForTest);
         var scenario = new DesignWords(Theme.DARK, fixture.site(), view, engine);
-        scenario.openSolvedDesign(fixture.savedInputs());
+        scenario.openSolvedDesign(fixture.worldInputs());
         assertRerun(view, "Solved. Loading solve options for grade.", null);
         edit(view, "level = -60", "level = -61");
         scenario.awaitInspector("Needs solve");
@@ -214,12 +214,12 @@ class WorkspaceDesignStatusLiveTest {
       WorkspaceTestSupport.awaitLoaded(view);
       edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(
-          () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+          () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
       EngineWaits.awaitResponsive(engine, 60);
       inputs.select(engine);
-      EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+      EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
       SwingUtilities.invokeAndWait(() -> {
-        view.reveal("grade");
+        view.reveal("bay.grade");
         view.view3dPane().setMode(ViewMode.PLAN);
         view.setSize(WINDOW);
       });
@@ -229,7 +229,7 @@ class WorkspaceDesignStatusLiveTest {
           () ->
               view.view3dPane().sliceView().layerY() == -60
                   && view.view3dPane().sliceView().visible().stream()
-                      .anyMatch(mark -> "grade".equals(mark.element())),
+                      .anyMatch(mark -> "bay.grade".equals(mark.element())),
           "grade's solved cells on layer Y -60",
           60);
       layoutWorkspace();
@@ -241,7 +241,8 @@ class WorkspaceDesignStatusLiveTest {
       assertEquals(List.of(), solved.preview(), solved.toString());
       assertEquals("Solved", solved.inspector(), solved.toString());
       assertNull(solved.statusBar(), solved.toString());
-      assertEquals("grade.ae", solved.tree().replace(", unsaved changes", ""), solved.toString());
+      assertEquals(
+          "bay/grade.ae", solved.tree().replace(", unsaved changes", ""), solved.toString());
       assertTrue(solved.run().startsWith("Solved"), solved.toString());
       assertTrue(solved.lastCheck().endsWith("no findings"), solved.toString());
       ReviewScreenshotTest.shoot("design-status-solved", theme, view, WINDOW);
@@ -271,10 +272,10 @@ class WorkspaceDesignStatusLiveTest {
 
     LastSolve changePadLevel() throws Exception {
       // An edit leaves the cells of the last solve on screen, and every surface says one thing.
-      var original = Files.readString(site.resolve(EarthworksWorkspaceFixture.DESIGN));
+      var original = Files.readString(site.resolve(EarthworksWorkspaceFixture.WORLD_DESIGN));
       // Matching the ground removes the fill from Y -60 but leaves Top at Y -62 unchanged.
       edit(view, "level = -60", "level = -61");
-      var solvedFile = site.resolve("data/solved/grade.solved");
+      var solvedFile = site.resolve("bay/data/solved/grade.solved");
       byte[] lastSolve = Files.readAllBytes(solvedFile);
       EngineWaits.await(
           engine,
@@ -435,7 +436,7 @@ class WorkspaceDesignStatusLiveTest {
       layoutWorkspace();
       var refused = edt(() -> surfaces(view, engine));
       assertEquals(
-          "grade",
+          "bay.grade",
           edt(() -> InspectorTestHooks.shownElement(view.elementInspector())),
           refused.toString());
       assertTrue(edt(() -> !view.shapesForTest().shapes().isEmpty()), refused.toString());
@@ -475,7 +476,7 @@ class WorkspaceDesignStatusLiveTest {
       layoutWorkspace();
       var mended = edt(() -> surfaces(view, engine));
       assertEquals(
-          "grade",
+          "bay.grade",
           edt(() -> InspectorTestHooks.shownElement(view.elementInspector())),
           mended.toString());
       assertTrue(edt(() -> !view.shapesForTest().shapes().isEmpty()), mended.toString());
@@ -548,8 +549,8 @@ class WorkspaceDesignStatusLiveTest {
     while (nodes.hasMoreElements()) {
       var item =
           SiteTreeTest.item(new TreePath(((DefaultMutableTreeNode) nodes.nextElement()).getPath()));
-      if ("design-file".equals(item.icon()) && Path.of("grade.ae").equals(item.file()))
-        file = item.description();
+      if ("design-file".equals(item.icon())
+          && EarthworksWorkspaceFixture.WORLD_DESIGN.equals(item.file())) file = item.description();
     }
     var solve = named(view, "workspaceSolve");
     return new Surfaces(
@@ -617,7 +618,7 @@ class WorkspaceDesignStatusLiveTest {
       int at = source.getText().indexOf(from);
       assertTrue(at >= 0, from);
       source.replaceRange(to, at, at + from.length());
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
   }
 
