@@ -74,6 +74,7 @@ class RealServeRuntimeTest {
               "initialize",
               ServeHandshake.parameters(site, WorldServeFixture.scope(AE, site).inspection())));
       var init = reply(in, 1);
+      assertEquals(NAMESPACES, ServeHandshake.namespaces(init.get("result")));
       var capabilities = obj(obj(init.get("result")).get("capabilities"));
       var ae = obj(obj(capabilities.get("experimental")).get("ae"));
       assertEquals(NAMESPACES, obj(ae.get("serve")).get("namespaces"));

@@ -21,6 +21,7 @@ import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.EngineWaits;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -46,7 +47,12 @@ class RealInspectorFormTest {
     try (var server = WorldServeFixture.connect(ae, root)) {
       for (var file : List.of(Path.of("world.ae"), Path.of("bay/assembly.ae")))
         server.openDocument(file, Files.readString(root.resolve(file)));
-      EngineWaits.await(server, server::designCurrent, "the design to bind");
+      EngineWaits.await(
+          server,
+          () ->
+              server.completedDesignCheck().filter(LanguageServer.DesignCheck::bound).isPresent()
+                  && server.designCurrent(),
+          "the design to bind");
       var client = new WorkspaceClient(ServeChannel.over(server));
 
       var piece = elementForm(client, "bay/piece.ae");

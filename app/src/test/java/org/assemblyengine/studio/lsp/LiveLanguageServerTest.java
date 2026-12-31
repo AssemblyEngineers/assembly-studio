@@ -23,6 +23,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.ConvertedWorld;
 import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -414,7 +416,19 @@ class LiveLanguageServerTest {
         """;
     WorldServeFixture.convert(fixture.engine(), site);
     Files.writeString(site.resolve(file), original);
-    try (var server = WorldServeFixture.connect(fixture.engine(), site)) {
+    var engine = Engine.of(fixture.engine());
+    var world = WorldServeFixture.scope(engine.executable(), site).inspection();
+    var launch = new WorldLaunch(site, world, WorldInspect::new);
+    try (var server =
+        servers.track(
+            new LiveLanguageServer(
+                List.of(engine.executable().toString(), "serve"),
+                site,
+                engine.environment(),
+                null,
+                EngineTimer.wallClock(),
+                new SavedDocumentWrites(),
+                launch))) {
       EngineWaits.awaitResponsive(server, 30);
       server
           .setContext(
@@ -428,9 +442,7 @@ class LiveLanguageServerTest {
 
       var key = server.retainedTarget("bay.landing").orElseThrow();
       assertEquals(file.toString(), key.path());
-      EngineWaits.await(
-          server, () -> server.elementCells("bay.landing").isPresent(), "the original cells");
-      var originalCells = server.elementCells("bay.landing").orElseThrow();
+      var originalCells = server.elementCells(key).get(30, TimeUnit.SECONDS);
       assertEquals(Map.of(key.path(), 1), originalCells.versions());
       assertEquals("minecraft:stone", originalCells.runs().getFirst().block());
       assertSame(originalCells, server.elementCells("bay.landing").orElseThrow());
