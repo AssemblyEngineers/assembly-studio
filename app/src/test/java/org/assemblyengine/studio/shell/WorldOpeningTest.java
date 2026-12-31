@@ -94,6 +94,20 @@ class WorldOpeningTest {
   }
 
   @Test
+  void aSelectedAliasOpensTheCanonicalWorldButLinkedHeadersStillFail() throws IOException {
+    var root = fixture();
+    var preferences = engine(WORLD);
+    var alias = Files.createSymbolicLink(temporary.resolve("alias"), root);
+    var opened = WorldOpening.WORLDS.read(alias, preferences);
+    assertEquals(root, opened.root());
+    assertEquals(request().assembly(), opened.world().orElseThrow().assembly());
+    var header = root.resolve("bay/assembly.ae");
+    var other = Files.move(header, temporary.resolve("header"));
+    Files.createSymbolicLink(header, other);
+    assertThrows(IOException.class, () -> WorldOpening.WORLDS.read(alias, preferences));
+  }
+
+  @Test
   void rememberedPathsBelongToTheLayoutEvenAfterRestart() throws IOException {
     var root = fixture();
     var preferences = engine(WORLD);

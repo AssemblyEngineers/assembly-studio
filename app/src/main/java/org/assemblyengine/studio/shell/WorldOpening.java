@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.shell;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
@@ -22,8 +23,15 @@ public enum WorldOpening {
     if (this == LEGACY) return DemoSite.openLocal(selected);
     var root = NewerWorld.inspectionRoot(selected).orElse(null);
     if (root == null) return DemoSite.openLocal(selected);
+    // A shortcut to the world folder is a selection, not a link inside the world. Inspect the
+    // physical root so its headers, declaration and documents still undergo the normal checks.
+    var alias =
+        selected.toAbsolutePath().normalize().equals(root) && Files.isSymbolicLink(selected);
+    var physical = alias ? selected.toRealPath() : selected;
     var engine = engine(preferences, root);
-    var result = new WorldInspect().read(engine, selected);
+    var result = new WorldInspect().read(engine, physical);
+    if (alias && !selected.toRealPath().equals(physical))
+      throw new IOException("The selected folder changed during inspection: " + selected);
     return switch (result) {
       case WorldInspection.World world -> DemoSite.openWorld(world);
       case WorldInspection.Newer newer ->
