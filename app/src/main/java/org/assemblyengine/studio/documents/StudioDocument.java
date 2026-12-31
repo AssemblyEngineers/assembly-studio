@@ -212,6 +212,10 @@ public final class StudioDocument {
   }
 
   static void checkWorldPath(WorldSite site, Path relative) throws IOException {
+    if (DesignFiles.isWorldLibraryDesign(site.root(), relative)) {
+      site.world().orElseThrow().checkCurrent();
+      return;
+    }
     if (relative.toString().endsWith(".aekit")) {
       var world = site.world().orElseThrow();
       world.checkCurrent();

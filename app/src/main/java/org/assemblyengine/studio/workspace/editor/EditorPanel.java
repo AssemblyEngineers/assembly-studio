@@ -2575,7 +2575,9 @@ public final class EditorPanel extends ToolWindow
   private boolean engineTakes(Path file) {
     var inside = insideSite(file);
     if (isKit(inside)) return true;
-    if (site.world().isPresent()) return site.documentFiles().contains(inside);
+    if (site.world().isPresent())
+      return site.documentFiles().contains(inside)
+          || DesignFiles.isWorldLibraryDesign(site.root(), inside);
     return file.toString().endsWith(".ae")
         && (site.designFiles().contains(file) || !site.editorFiles().contains(file))
         && (site.isDemo() || DesignFiles.isDesign(site.root(), inside));

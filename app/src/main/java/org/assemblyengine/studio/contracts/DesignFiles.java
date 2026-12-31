@@ -56,7 +56,7 @@ public final class DesignFiles {
     var path = file.normalize();
     if (assembly != null && !path.equals(file)) return false;
     if (!path.toString().endsWith(".aekit")) return false;
-    var below = assembly == null ? below(site, path) : worldKit(site, path, assembly);
+    var below = assembly == null ? below(site, path) : worldDocument(site, path, assembly);
     if (below == null || below.getNameCount() < 2 || !below.startsWith("data")) return false;
     // Another spelling of a reserved folder is refused as the folder itself is.
     var folder = below.getName(1).toString();
@@ -67,13 +67,24 @@ public final class DesignFiles {
     return !reserved;
   }
 
-  private static @Nullable Path worldKit(Path root, Path path, Path assembly) {
+  /// A locked library's source is an explicit read-only navigation target, never an assembly file.
+  public static boolean isWorldLibraryDesign(Path root, Path file) {
+    if (!file.startsWith(Path.of(".ae-world", "libraries"))
+        || file.getNameCount() < 4
+        || !file.normalize().equals(file)
+        || !file.toString().endsWith(".ae")) return false;
+    var below = worldDocument(root, file, null);
+    return below != null && !below.getName(0).toString().equalsIgnoreCase("data");
+  }
+
+  private static @Nullable Path worldDocument(Path root, Path path, @Nullable Path assembly) {
     if (path.isAbsolute()) return null;
     Path owner;
-    if (path.startsWith(assembly)) owner = assembly;
-    else if (path.startsWith(".ae-world")
-        && LibraryStore.libraryOf(root, root.resolve(path)) != null) owner = path.subpath(0, 3);
-    else return null;
+    if (assembly != null && path.startsWith(assembly)) owner = assembly;
+    else if (path.startsWith(Path.of(".ae-world", "libraries")) && path.getNameCount() >= 4) {
+      owner = path.subpath(0, 3);
+      if (!LibraryStore.folders(root, true).containsValue(root.resolve(owner))) return null;
+    } else return null;
     var local = owner.relativize(path);
     for (var part : local) if (part.toString().startsWith(".")) return null;
     try {

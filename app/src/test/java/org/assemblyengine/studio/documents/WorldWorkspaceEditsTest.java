@@ -3,6 +3,7 @@ package org.assemblyengine.studio.documents;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -52,6 +53,39 @@ class WorldWorkspaceEditsTest {
             null);
     site = DemoSite.openWorld(world);
     applier = new WorkspaceEditApplier(site, file -> Optional.empty(), new HashSet<>());
+  }
+
+  @Test
+  void aLockedLibraryDesignIsReadOnlyAndOnlyAtItsExactPath() throws IOException {
+    var digest = "c".repeat(64);
+    var library = Path.of(".ae-world/libraries", digest);
+    var source = library.resolve("designs/deck.ae");
+    var lock = root.resolve("world.lock");
+    Files.writeString(
+        lock, "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}");
+    Files.createDirectories(root.resolve(source).getParent());
+    Files.writeString(root.resolve(source), "# library\n");
+
+    var document = StudioDocument.openWorld(site, source);
+    assertEquals("# library\n", document.text());
+    assertTrue(document.readOnlyReason().contains("locked libraries"));
+    document.setText("# changed\n");
+    assertThrows(IOException.class, document::save);
+    assertEquals("# library\n", Files.readString(root.resolve(source)));
+    assertFalse(site.documentFiles().contains(source));
+
+    var linked = library.resolve("link.ae");
+    Files.createSymbolicLink(root.resolve(linked), root.resolve(source));
+    assertThrows(IOException.class, () -> StudioDocument.openWorld(site, linked));
+    var alias = library.resolve("alias.ae");
+    Files.createLink(root.resolve(alias), root.resolve(source));
+    assertThrows(IOException.class, () -> StudioDocument.openWorld(site, source));
+    Files.delete(root.resolve(alias));
+    assertThrows(
+        IOException.class,
+        () -> StudioDocument.openWorld(site, library.resolve("designs/Deck.ae")));
+    Files.writeString(lock, "{\"components\":{},\"libraries\":{}}");
+    assertThrows(IOException.class, () -> StudioDocument.openWorld(site, source));
   }
 
   @Test
