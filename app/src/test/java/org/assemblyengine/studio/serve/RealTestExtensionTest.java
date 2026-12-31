@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.serve;
 
 import static org.assemblyengine.studio.serve.TestExtensionContractTest.COMPONENT;
-import static org.assemblyengine.studio.serve.TestExtensionContractTest.TARGET;
 import static org.assemblyengine.studio.serve.TestExtensionContractTest.assertContract;
 import static org.assemblyengine.studio.serve.TestExtensionContractTest.assertStudioPart;
 import static org.assemblyengine.studio.serve.TestExtensionContractTest.fixture;
@@ -27,13 +26,14 @@ import java.util.function.Consumer;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.EngineWaits;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /// All component parts are compiled only by the fixture's external javac process. The Studio part
 /// sees only studio-api. Skipped when the pinned test extension runtime is absent.
 class RealTestExtensionTest {
+  private static final Target TARGET = Target.of("bay/piece.ae", new WorkspaceEdit.Position(0, 0));
   private static final Path RUNTIME = TestEngine.runtime();
   @TempDir Path temp;
 
@@ -42,19 +42,19 @@ class RealTestExtensionTest {
     var ae = RUNTIME.resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
     var site = rebuildLockedSite();
-    var piece = site.resolve("piece.ae");
+    var piece = site.resolve("bay/piece.ae");
     var original = Files.readString(piece);
     var exchanges = new ArrayList<String>();
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site)) {
-      for (String name : List.of("site.ae", "piece.ae", "settings.ae"))
+    try (var server = WorldServeFixture.connect(ae, site)) {
+      for (String name : List.of("world.ae", "bay/assembly.ae", "bay/piece.ae", "bay/settings.ae"))
         server.openDocument(Path.of(name), Files.readString(site.resolve(name)));
       EngineWaits.await(
           server,
-          () -> server.status().filter(s -> "passed".equals(s.checks().get("source"))).isPresent(),
+          server::designCurrent,
           Duration.ofSeconds(90),
-          () -> "Source compile did not pass: " + server.status());
+          () -> "Source compile did not pass: " + server.diagnostics());
       var channel = ServeChannel.over(server);
-      var session = assertContract(recording(channel, exchanges));
+      var session = assertContract(recording(channel, exchanges), "bay/");
       var tools = new ToolClient(channel);
       assertPointEditsProposeAChange(tools, session);
       assertEquals(original, Files.readString(piece), "Commit proposes an edit without writing it");
@@ -78,6 +78,7 @@ class RealTestExtensionTest {
                 fixture().resolve("build.py").toString(),
                 "--runtime",
                 RUNTIME.toString(),
+                "--world",
                 "--site",
                 site.toString())
             .redirectErrorStream(true)
@@ -92,7 +93,7 @@ class RealTestExtensionTest {
     }
     assertEquals(
         Files.readString(fixture().resolve("site/ae.lock")),
-        Files.readString(site.resolve("ae.lock")),
+        Files.readString(site.resolve("world.lock")),
         "rebuilding must reproduce the checked-in lock");
     assertStudioPart(site);
     return site;
@@ -114,8 +115,8 @@ class RealTestExtensionTest {
   private static void assertReshapePicksAndRanges(ToolClient tools) throws Exception {
     var session = get(tools.begin(COMPONENT, "reshape", TARGET));
     try {
-      var picked = get(tools.pick(session.session(), "anchors", List.of("sample")));
-      assertEquals(List.of("sample"), picked.picks().orElseThrow().getFirst().elements());
+      var picked = get(tools.pick(session.session(), "anchors", List.of("bay.sample")));
+      assertEquals(List.of("bay.sample"), picked.picks().orElseThrow().getFirst().elements());
       assertEquals(ToolClient.OverlayStyle.GUIDE, picked.overlay().get(1).style());
       var ranged = get(tools.range(session.session(), "height", "3", "11/2"));
       assertEquals(
@@ -141,7 +142,8 @@ class RealTestExtensionTest {
     var refused =
         assertThrows(
                 ExecutionException.class,
-                () -> get(tools.scratch(COMPONENT, "resize", "piece.ae", "test_piece", "draft")))
+                () ->
+                    get(tools.scratch(COMPONENT, "resize", "bay/piece.ae", "test_piece", "draft")))
             .getCause();
     assertEquals(-32602, assertInstanceOf(ServeError.class, refused).code());
   }

@@ -68,12 +68,16 @@ def main():
                         default=Path(os.environ.get("AE_TEST_RUNTIME", DEFAULT_RUNTIME)))
     parser.add_argument("--site", type=Path, default=HERE / "site",
                         help="Destination site; defaults to the checked-in fixture")
+    parser.add_argument("--world", action="store_true",
+                        help="Write a new disposable world with assembly bay at --site")
     parser.add_argument("--studio-api", type=Path,
                         default=ROOT / "studio-api/build/libs/studio-api-2.3.0.jar",
                         help="Compiled Studio API jar or class directory, never the app classpath")
     args = parser.parse_args()
     runtime = args.runtime.resolve()
     site = args.site.resolve()
+    if args.world and site.exists():
+        parser.error("--world needs a new destination")
     studio_api = args.studio_api.resolve()
     if not studio_api.exists():
         parser.error(f"Studio API not found: {studio_api}; run ./gradlew :studio-api:jar first")
@@ -115,31 +119,40 @@ def main():
         component.write_bytes(archive(entries))
         locked = work / "site"
         locked.mkdir()
+        subprocess.run([str(runtime / "ae"), "world", "create", "test_site", "--assembly", "bay",
+                        "--dimension", "minecraft:overworld", "--min", "0,0,0", "--max", "63,15,63",
+                        "--json"], cwd=locked, check=True, timeout=120)
+        (locked / "world.ae").write_text(
+            'world test_site { format = 2 language = 1 uses = ["fixture.test"] }\n')
         for source in sorted((HERE / "site").glob("*.ae")):
-            if source.is_file():
-                shutil.copyfile(source, locked / source.name)
+            if source.is_file() and source.name != "site.ae":
+                shutil.copyfile(source, locked / "bay" / source.name)
         # ae add deliberately refuses changing an existing pin. Relock a fresh staging site and
         # publish its exact files only after the real command has accepted the new component.
         subprocess.run([str(runtime / "ae"), "component", "add", "--file", str(component)],
                        cwd=locked, check=True, timeout=120)
-        lock = json.loads((locked / "ae.lock").read_text())
+        lock = json.loads((locked / "world.lock").read_text())
         digest = hashlib.sha256(component.read_bytes()).hexdigest()
         assert lock["components"]["fixture.test"] == "sha256:" + digest, lock
-        stored = locked / ".ae/components" / (digest + ".jar")
+        stored = locked / ".ae-world/components" / (digest + ".jar")
         assert stored.read_bytes() == component.read_bytes()
+        if args.world:
+            shutil.copytree(locked, site)
+            return
+        # Offline tests read the original fixture layout and recordings.
         site.mkdir(parents=True, exist_ok=True)
         old_lock = site / "ae.lock"
         previous = json.loads(old_lock.read_text()) if old_lock.exists() else {"components": {}}
         if site != HERE / "site":
-            for source in sorted(locked.glob("*.ae")):
+            for source in sorted((HERE / "site").glob("*.ae")):
                 if source.is_file():
                     shutil.copyfile(source, site / source.name)
         components = site / ".ae/components"
         components.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(stored, components / stored.name)
         # ae stores the component's library in a folder named by its fingerprint.
-        shutil.copytree(locked / ".ae/libraries", site / ".ae/libraries", dirs_exist_ok=True)
-        shutil.copyfile(locked / "ae.lock", old_lock)
+        shutil.copytree(locked / ".ae-world/libraries", site / ".ae/libraries", dirs_exist_ok=True)
+        shutil.copyfile(locked / "world.lock", old_lock)
         stale = previous.get("libraries", {}).get("fixture.test")
         if stale and stale != lock["libraries"]["fixture.test"]:
             shutil.rmtree(site / ".ae/libraries" / stale.removeprefix("sha256:"), ignore_errors=True)

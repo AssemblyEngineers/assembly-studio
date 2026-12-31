@@ -7,7 +7,7 @@ From the repository root, run `./gradlew :studio-testkit:check` to check the Stu
 For a disposable rebuild, first run `./gradlew :studio-api:jar`, then use:
 
 ```sh
-python3 fixtures/test-extension/build.py --runtime /path/to/runtime --site /path/to/new-site
+python3 fixtures/test-extension/build.py --runtime /path/to/runtime --world --site /path/to/new-world
 ```
 
-The builder checks runtime hashes, compiles the three modules on separate classpaths and asks `ae component add` to write the lock. It defaults to the Studio API jar this checkout builds, 2.3.0. The checked-in component needs 2.0.0 or later. Use `--studio-api` to supply another API jar.
+The builder checks runtime hashes, compiles the three modules on separate classpaths and asks `ae component add` to write the lock. With `--world` it publishes a new world with assembly `bay`. The default rebuild updates the component and lock in the original fixture layout used by the recorded tests. It defaults to the Studio API jar this checkout builds, 2.3.0. The checked-in component needs 2.0.0 or later. Use `--studio-api` to supply another API jar.

@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.serve;
 
 import static org.assemblyengine.studio.serve.TestExtensionContractTest.COMPONENT;
-import static org.assemblyengine.studio.serve.TestExtensionContractTest.TARGET;
 import static org.assemblyengine.studio.serve.TestExtensionContractTest.fixture;
 import static org.assemblyengine.studio.serve.TestExtensionContractTest.get;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -27,14 +26,18 @@ import java.util.function.Consumer;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /// Only the external fixture builder compiles component code. The clients see the pinned Engine
 /// runtime through ae serve, never through Engine or authoring imports.
 class RealToolSessionTest {
+  private static final Target WORLD_TARGET =
+      Target.of("bay/piece.ae", new WorkspaceEdit.Position(0, 0));
+  private static final Target RECORDED_TARGET = TestExtensionContractTest.TARGET;
   private static final Path RUNTIME = TestEngine.runtime();
   @TempDir Path temp;
 
@@ -43,11 +46,11 @@ class RealToolSessionTest {
     var ae = RUNTIME.resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
     var site = buildSite();
-    var original = Files.readString(site.resolve("piece.ae"));
+    var original = Files.readString(site.resolve("bay/piece.ae"));
     boolean capture = "1".equals(System.getenv("AE_RECORD_TOOL_LIFECYCLE"));
     var exchanges = Collections.synchronizedList(new ArrayList<String>());
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site)) {
-      for (String name : List.of("site.ae", "piece.ae", "settings.ae"))
+    try (var server = WorldServeFixture.connect(ae, site)) {
+      for (String name : List.of("world.ae", "bay/assembly.ae", "bay/piece.ae", "bay/settings.ae"))
         server.openDocument(Path.of(name), Files.readString(site.resolve(name)));
       awaitCompile(server, 1);
       var channel = ServeChannel.over(server);
@@ -56,7 +59,7 @@ class RealToolSessionTest {
             java.util.HexFormat.of()
                 .formatHex(
                     java.security.MessageDigest.getInstance("SHA-256")
-                        .digest(Files.readAllBytes(site.resolve("ae.lock"))));
+                        .digest(Files.readAllBytes(site.resolve("world.lock"))));
         channel =
             recording(
                 channel,
@@ -67,31 +70,31 @@ class RealToolSessionTest {
                     + lock);
       }
       var tools = new ToolClient(channel);
-      var committed = lifecycle(tools, () -> {});
+      var committed = lifecycle(tools, WORLD_TARGET, "bay.sample", () -> {});
       assertEquals(
-          site.resolve("piece.ae").toRealPath(),
+          site.resolve("bay/piece.ae").toRealPath(),
           Path.of(java.net.URI.create(committed.uri())).toRealPath());
-      assertEquals(original, Files.readString(site.resolve("piece.ae")));
-      assertEquals(original, server.buffer(Path.of("piece.ae")).orElseThrow());
+      assertEquals(original, Files.readString(site.resolve("bay/piece.ae")));
+      assertEquals(original, server.buffer(Path.of("bay/piece.ae")).orElseThrow());
 
-      var second = get(tools.begin(COMPONENT, "reshape", TARGET));
+      var second = get(tools.begin(COMPONENT, "reshape", WORLD_TARGET));
       assertEquals("2", second.session());
       assertEquals(new Point(2000, 4000, 4000), second.handles().getFirst().position());
       get(tools.cancel(second.session()));
 
       // This fixture supports scratch with no initial points. Cancel must not append a block.
-      var scratch = get(tools.scratch(COMPONENT, "reshape", "piece.ae", "test_piece", "draft"));
+      var scratch = get(tools.scratch(COMPONENT, "reshape", "bay/piece.ae", "test_piece", "draft"));
       assertEquals("3", scratch.session());
       assertTrue(scratch.handles().isEmpty());
       get(tools.cancel(scratch.session()));
-      assertEquals(original, server.buffer(Path.of("piece.ae")).orElseThrow());
+      assertEquals(original, server.buffer(Path.of("bay/piece.ae")).orElseThrow());
 
-      handlesOnly(tools);
+      handlesOnly(tools, WORLD_TARGET, "bay/piece.ae");
 
-      var stale = get(tools.begin(COMPONENT, "reshape", TARGET));
+      var stale = get(tools.begin(COMPONENT, "reshape", WORLD_TARGET));
       assertEquals("5", stale.session());
       var changed = original + "\n# Unsaved local change\n";
-      server.changeDocument(Path.of("piece.ae"), changed);
+      server.changeDocument(Path.of("bay/piece.ae"), changed);
       awaitCompile(server, 2);
       var modified =
           assertInstanceOf(
@@ -101,8 +104,8 @@ class RealToolSessionTest {
           assertInstanceOf(ServeError.Unknown.class, failure(tools.cancel(stale.session())));
       assertEquals("Unknown session", ended.refusal().getMessage());
       assertEquals(Map.of("session", "5"), ended.data());
-      assertEquals(changed, server.buffer(Path.of("piece.ae")).orElseThrow());
-      assertEquals(original, Files.readString(site.resolve("piece.ae")));
+      assertEquals(changed, server.buffer(Path.of("bay/piece.ae")).orElseThrow());
+      assertEquals(original, Files.readString(site.resolve("bay/piece.ae")));
     }
     if (capture) {
       var directory = fixture().resolve("recordings/tool-lifecycle");
@@ -117,21 +120,25 @@ class RealToolSessionTest {
   void recordedLifecycleReplaysThroughTheSameValidatedClients() throws Exception {
     var recording = new RecordedServe(fixture().resolve("recordings/tool-lifecycle"));
     var tools = new ToolClient(recording);
-    lifecycle(tools, () -> assertEquals(1, recording.replay("ae/tool/preview")));
+    lifecycle(
+        tools,
+        RECORDED_TARGET,
+        "sample",
+        () -> assertEquals(1, recording.replay("ae/tool/preview")));
     get(tools.cancel("2"));
     var scratch = get(tools.scratch(COMPONENT, "reshape", "piece.ae", "test_piece", "draft"));
     assertEquals("3", scratch.session());
     assertTrue(scratch.handles().isEmpty());
     get(tools.cancel(scratch.session()));
-    handlesOnly(tools);
+    handlesOnly(tools, RECORDED_TARGET, "piece.ae");
     assertInstanceOf(ServeError.ContentModified.class, failure(tools.commit("5")));
     assertInstanceOf(ServeError.Unknown.class, failure(tools.cancel("5")));
   }
 
   // The Engine's own session for the BOX member: its corners keep each other in range, it draws
   // nothing, knows no pick, and cannot start a new element.
-  private static void handlesOnly(ToolClient tools) throws Exception {
-    var resize = get(tools.begin(COMPONENT, "resize", TARGET));
+  private static void handlesOnly(ToolClient tools, Target target, String piece) throws Exception {
+    var resize = get(tools.begin(COMPONENT, "resize", target));
     assertEquals("4", resize.session());
     assertEquals(
         List.of(new Point(2000, 3000, 4000), new Point(6000, 3000, 8000)),
@@ -152,7 +159,7 @@ class RealToolSessionTest {
     var scratch =
         assertInstanceOf(
             ServeError.Rejected.class,
-            failure(tools.scratch(COMPONENT, "resize", "piece.ae", "test_piece", "draft")));
+            failure(tools.scratch(COMPONENT, "resize", piece, "test_piece", "draft")));
     assertEquals("Invalid params", scratch.refusal().getMessage());
   }
 
@@ -216,6 +223,7 @@ class RealToolSessionTest {
                 fixture().resolve("build.py").toString(),
                 "--runtime",
                 RUNTIME.toString(),
+                "--world",
                 "--site",
                 site.toString())
             .redirectErrorStream(true)
@@ -230,8 +238,8 @@ class RealToolSessionTest {
     return site;
   }
 
-  private static WorkspaceEdit.FileEdit lifecycle(ToolClient tools, Runnable previewArrives)
-      throws Exception {
+  private static WorkspaceEdit.FileEdit lifecycle(
+      ToolClient tools, Target target, String sample, Runnable previewArrives) throws Exception {
     var listed = get(tools.list());
     assertEquals(
         List.of("reshape", "resize", "span"),
@@ -248,15 +256,14 @@ class RealToolSessionTest {
     assertEquals(
         List.of(new ToolClient.PickSpec("anchors", List.of("test_piece"), 1, 2)), tool.picks());
     assertEquals(List.of(new ToolClient.RangeSpec("height")), tool.ranges());
-    var begun = get(tools.begin(COMPONENT, "reshape", TARGET));
+    var begun = get(tools.begin(COMPONENT, "reshape", target));
     assertEquals("1", begun.session());
     assertPositions(begun.handles(), new Point(2000, 4000, 4000), new Point(6000, 4000, 8000));
     assertEquals(ToolClient.OverlayStyle.PROPOSED, begun.overlay().get(1).style());
     // An accepted pick and range replace the selections and redraw; refusals change nothing.
-    var picked = get(tools.pick(begun.session(), "anchors", List.of("sample")));
+    var picked = get(tools.pick(begun.session(), "anchors", List.of(sample)));
     assertEquals(
-        List.of(
-            new ToolClient.PickState("anchors", List.of("test_piece"), 1, 2, List.of("sample"))),
+        List.of(new ToolClient.PickState("anchors", List.of("test_piece"), 1, 2, List.of(sample))),
         picked.picks().orElseThrow());
     assertEquals(ToolClient.OverlayStyle.GUIDE, picked.overlay().get(1).style());
     var count =
@@ -343,19 +350,24 @@ class RealToolSessionTest {
     return file;
   }
 
-  private static void awaitCompile(LiveLanguageServer server, int pieceVersion) throws Exception {
+  private static void awaitCompile(LanguageServer server, int pieceVersion) throws Exception {
     var ready = new CompletableFuture<Void>();
     Runnable observe =
         () -> {
-          if (server
-                  .status()
-                  .filter(status -> "passed".equals(status.checks().get("source")))
-                  .isPresent()
+          if (server.state() == LanguageServer.State.READY
               && !server.elementsStale()
               && server
                   .elementVersions()
-                  .equals(Map.of("site.ae", 1, "piece.ae", pieceVersion, "settings.ae", 1)))
-            ready.complete(null);
+                  .equals(
+                      Map.of(
+                          "world.ae",
+                          1,
+                          "bay/assembly.ae",
+                          1,
+                          "bay/piece.ae",
+                          pieceVersion,
+                          "bay/settings.ae",
+                          1))) ready.complete(null);
         };
     var unsubscribe = server.onChange(observe);
     try {

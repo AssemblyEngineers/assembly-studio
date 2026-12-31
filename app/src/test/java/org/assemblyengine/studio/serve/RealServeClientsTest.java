@@ -19,7 +19,8 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.SharedEngine;
 import org.assemblyengine.studio.TestEngine;
-import org.assemblyengine.studio.lsp.ServeProcessTree;
+import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,7 +34,11 @@ class RealServeClientsTest {
     assumeTrue(Files.isExecutable(AE), "runtime candidate not present at " + AE);
     var source = StubChannel.root().resolve("demo/sites/neotrains-east");
     var copy = temp.resolve("neotrains-east");
-    try (Stream<Path> files = Files.walk(source)) {
+    // The demo's example receipts are display fixtures without the original requests.
+    Files.createDirectory(copy);
+    for (String name : List.of("site.ae", "ae.lock"))
+      Files.copy(source.resolve(name), copy.resolve(name));
+    try (Stream<Path> files = Files.walk(source.resolve("plots"))) {
       for (Path file : (Iterable<Path>) files::iterator) {
         var target = copy.resolve(source.relativize(file).toString());
         if (Files.isDirectory(file)) Files.createDirectories(target);
@@ -58,10 +63,10 @@ class RealServeClientsTest {
   @Test
   void aSiteWhoseComponentsAreMissingIsAnsweredWithContentModified() throws Exception {
     var site = site();
-    var processes = new ServeProcessTree();
-    try (var server = processes.connect(AE, site)) {
-      server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
-      await(() -> server.status().isPresent());
+    var world = WorldServeFixture.convert(AE, site);
+    try (var server = WorldServeFixture.connect(AE, world)) {
+      server.openDocument(Path.of("world.ae"), Files.readString(world.resolve("world.ae")));
+      await(() -> !server.diagnostics().isEmpty());
       assertEquals("AE8006", server.diagnostics().get(0).code());
       var channel = ServeChannel.over(server);
 
@@ -69,9 +74,8 @@ class RealServeClientsTest {
       assertInstanceOf(ServeError.ContentModified.class, failure(new JobClient(channel).list()));
       assertInstanceOf(
           ServeError.ContentModified.class, failure(new WorkspaceClient(channel).settings()));
-      processes.observeDescendants();
     }
-    processes.assertStopped();
+    assertTrue(LiveLanguageServer.awaitSite(world, Duration.ofSeconds(30)));
   }
 
   /// The same copy with no component pinned and its design written in the kernel's own words, which
@@ -110,12 +114,10 @@ class RealServeClientsTest {
           block = "minecraft:stone"
         }
         """);
-    var processes = new ServeProcessTree();
-    try (var server = processes.connect(AE, site)) {
-      server.openDocument(Path.of("site.ae"), design);
-      await(() ->
-          server.status().isPresent() && server.status().get().checks().containsKey("source"));
-      await(() -> "passed".equals(server.status().get().checks().get("source")));
+    var world = WorldServeFixture.convert(AE, site);
+    try (var server = WorldServeFixture.connect(AE, world)) {
+      server.openDocument(Path.of("world.ae"), Files.readString(world.resolve("world.ae")));
+      await(server::designCurrent);
       var channel = ServeChannel.over(server);
 
       assertEquals(List.of(), new ToolClient(channel).list().get(120, TimeUnit.SECONDS));
@@ -127,10 +129,10 @@ class RealServeClientsTest {
 
       var members =
           new WorkspaceClient(channel)
-              .members("marker.ae", new WorkspaceEdit.Position(0, 0))
+              .members("bay/marker.ae", new WorkspaceEdit.Position(0, 0))
               .get(120, TimeUnit.SECONDS);
       assertEquals("kernel", members.element().component());
-      assertEquals("marker", members.element().name());
+      assertEquals("bay.marker", members.element().name());
       assertEquals(
           List.of("box", "block", "adopt", "properties"),
           members.members().stream().map(Member::name).toList());
@@ -138,7 +140,7 @@ class RealServeClientsTest {
           new MemberValue.TextValue("minecraft:stone"),
           members.members().get(1).written().orElseThrow().value());
 
-      // Use the open site.ae buffer so the request reaches tool lookup. A closed target buffer
+      // Use the open world.ae buffer so the request reaches tool lookup. A closed target buffer
       // returns Content modified before the runtime checks the tool name.
       var unknown =
           assertInstanceOf(
@@ -148,11 +150,10 @@ class RealServeClientsTest {
                       .begin(
                           "kernel",
                           "nothing",
-                          Target.of("site.ae", new WorkspaceEdit.Position(0, 0)))));
+                          Target.of("world.ae", new WorkspaceEdit.Position(0, 0)))));
       assertEquals("tool", unknown.subject());
-      processes.observeDescendants();
     }
-    processes.assertStopped();
+    assertTrue(LiveLanguageServer.awaitSite(world, Duration.ofSeconds(30)));
   }
 
   private static Throwable failure(CompletableFuture<?> future) {

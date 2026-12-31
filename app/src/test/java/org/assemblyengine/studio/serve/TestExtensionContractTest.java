@@ -38,7 +38,7 @@ class TestExtensionContractTest {
 
   @Test
   void recordedResponsesUseTheSameClientsAndValidationAsTheRuntime() throws Exception {
-    assertContract(new RecordedServe(fixture().resolve("recordings")));
+    assertContract(new RecordedServe(fixture().resolve("recordings")), "");
   }
 
   @Test
@@ -47,9 +47,15 @@ class TestExtensionContractTest {
   }
 
   static void assertStudioPart(Path site) throws Exception {
-    var lock = Json.object(Json.read(site.resolve("ae.lock")));
+    boolean world = Files.exists(site.resolve("world.ae"));
+    var lock = Json.object(Json.read(site.resolve(world ? "world.lock" : "ae.lock")));
     var digest = (String) Json.object(lock.get("components")).get(COMPONENT);
-    var jar = site.resolve(".ae/components/" + digest.substring("sha256:".length()) + ".jar");
+    var jar =
+        site.resolve(
+            (world ? ".ae-world" : ".ae")
+                + "/components/"
+                + digest.substring("sha256:".length())
+                + ".jar");
     assertEquals(
         digest,
         "sha256:"
@@ -83,12 +89,12 @@ class TestExtensionContractTest {
     }
   }
 
-  static ToolClient.Session assertContract(ServeChannel channel) throws Exception {
+  static ToolClient.Session assertContract(ServeChannel channel, String prefix) throws Exception {
     var workspace = new WorkspaceClient(channel);
-    var members = get(workspace.members("piece.ae", new WorkspaceEdit.Position(0, 0)));
-    assertMembers(members);
-    assertSettings(get(workspace.settings()));
-    assertPrintedBox(workspace, members.retained().snapshot());
+    var members = get(workspace.members(prefix + "piece.ae", new WorkspaceEdit.Position(0, 0)));
+    assertMembers(members, prefix);
+    assertSettings(get(workspace.settings()), prefix);
+    assertPrintedBox(workspace, members.retained().snapshot(), prefix);
     var tools = new ToolClient(channel);
     assertToolCatalog(get(tools.list()));
     assertEquals(
@@ -96,14 +102,21 @@ class TestExtensionContractTest {
             new JobClient.Solver(COMPONENT, "link", List.of("test_link")),
             new JobClient.Solver(COMPONENT, "trace", List.of("test_piece"))),
         get(new JobClient(channel).list()));
-    var session = get(tools.begin(COMPONENT, "reshape", TARGET));
+    var session =
+        get(
+            tools.begin(
+                COMPONENT,
+                "reshape",
+                Target.of(prefix + "piece.ae", new WorkspaceEdit.Position(0, 0))));
     assertReshapeSession(session);
     return session;
   }
 
-  private static void assertMembers(WorkspaceClient.Members members) {
+  private static void assertMembers(WorkspaceClient.Members members, String prefix) {
     assertEquals(
-        new WorkspaceClient.ElementRef("sample", "test_piece", COMPONENT), members.element());
+        new WorkspaceClient.ElementRef(
+            prefix.isEmpty() ? "sample" : "bay.sample", "test_piece", COMPONENT),
+        members.element());
     assertFalse(members.retained().stale());
     assertEquals(64, members.retained().snapshot().length());
     assertEquals(
@@ -145,24 +158,24 @@ class TestExtensionContractTest {
         members.presentation().get("supports").fields().get("depth").label());
   }
 
-  private static void assertSettings(WorkspaceClient.Settings settings) {
+  private static void assertSettings(WorkspaceClient.Settings settings, String prefix) {
     assertEquals(
         List.of("test_settings"),
         settings.groups().stream().map(WorkspaceClient.SettingsGroup::group).toList());
     var group = settings.groups().getFirst();
-    assertEquals("settings.ae", group.block().orElseThrow().path());
+    assertEquals(prefix + "settings.ae", group.block().orElseThrow().path());
     assertEquals(new MemberValue.NumberValue("0.5"), value(group.members(), "scale"));
     assertEquals(new MemberValue.TextValue("smooth"), value(group.members(), "finish"));
   }
 
-  private static void assertPrintedBox(WorkspaceClient workspace, String snapshot)
+  private static void assertPrintedBox(WorkspaceClient workspace, String snapshot, String prefix)
       throws Exception {
     var printed =
         get(
             workspace.print(
                 WorkspaceClient.PrintRequest.set(
                         new WorkspaceClient.ElementTarget(
-                            "piece.ae", new WorkspaceEdit.Position(0, 0)),
+                            prefix + "piece.ae", new WorkspaceEdit.Position(0, 0)),
                         "box",
                         new MemberValue.BoxValue(new Span(new Point(2, 3, 4), new Point(6, 4, 8))))
                     .at(snapshot)));
