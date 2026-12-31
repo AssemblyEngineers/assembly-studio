@@ -473,34 +473,40 @@ final class WelcomeActionsTest {
         welcome.get().dispose();
       });
 
-      // Reopen without Engine writers. A fresh Welcome finishes its initial check before the
-      // move, so only the workspace's windowClosed callback can discover the missing folder.
-      preferences.setSiteTrust(site, false);
-      SwingUtilities.invokeAndWait(() -> screens.openWorkspace(site, null));
-      awaitOnEdt(() -> openWorkspace() != null);
-      var readOnly = openWorkspace();
-      WorkspaceTestSupport.awaitLoaded((WorkspaceView) readOnly.getContentPane());
-      SwingUtilities.invokeAndWait(() -> {
-        welcome.set(screens.welcome());
-        welcome.get().setVisible(true);
-      });
-      var panel = (WelcomePanel) welcome.get().getContentPane();
-      panel.recentsReady().toCompletableFuture().get(10, TimeUnit.SECONDS);
-      awaitOnEdt(() -> button(welcome.get(), "openRecentSite") != null);
-      Files.move(site, temp.resolve("moved-earthworks"));
-      SwingUtilities.invokeAndWait(readOnly::dispose);
-      readOnly.writerShutdown().get(10, TimeUnit.SECONDS);
-      assertFalse(Files.exists(site));
-      awaitOnEdt(() -> button(welcome.get(), "removeMissingSite") != null);
-      SwingUtilities.invokeAndWait(() -> {
-        assertTrue(welcome.get().isDisplayable());
-        assertEquals(List.of(site), panel.missingSites());
-        assertEquals(List.of(site), recentPaths(preferences));
-        assertNull(button(welcome.get(), "openRecentSite"));
-      });
+      assertMissingOnClose(screens, preferences, site);
     } finally {
       WorldWindowTest.quit(screens, exited);
     }
+  }
+
+  private void assertMissingOnClose(Screens screens, StudioPreferences preferences, Path site)
+      throws Exception {
+    var welcome = new AtomicReference<JFrame>();
+    // Reopen without Engine writers. A fresh Welcome finishes its initial check before the
+    // move, so only the workspace's windowClosed callback can discover the missing folder.
+    preferences.setSiteTrust(site, false);
+    SwingUtilities.invokeAndWait(() -> screens.openWorkspace(site, null));
+    awaitOnEdt(() -> openWorkspace() != null);
+    var readOnly = openWorkspace();
+    WorkspaceTestSupport.awaitLoaded((WorkspaceView) readOnly.getContentPane());
+    SwingUtilities.invokeAndWait(() -> {
+      welcome.set(screens.welcome());
+      welcome.get().setVisible(true);
+    });
+    var panel = (WelcomePanel) welcome.get().getContentPane();
+    panel.recentsReady().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    awaitOnEdt(() -> button(welcome.get(), "openRecentSite") != null);
+    Files.move(site, temp.resolve("moved-earthworks"));
+    SwingUtilities.invokeAndWait(readOnly::dispose);
+    readOnly.writerShutdown().get(10, TimeUnit.SECONDS);
+    assertFalse(Files.exists(site));
+    awaitOnEdt(() -> button(welcome.get(), "removeMissingSite") != null);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(welcome.get().isDisplayable());
+      assertEquals(List.of(site), panel.missingSites());
+      assertEquals(List.of(site), recentPaths(preferences));
+      assertNull(button(welcome.get(), "openRecentSite"));
+    });
   }
 
   @Test
