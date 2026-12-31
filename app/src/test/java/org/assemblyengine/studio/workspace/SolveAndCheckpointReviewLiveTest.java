@@ -32,7 +32,8 @@ import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.cli.MutationRuns;
-import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -60,7 +61,7 @@ class SolveAndCheckpointReviewLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final String CANCEL_SOLVE = "solve.cancel";
-  private static final String RUNNING_JOB = "Solving grade…";
+  private static final String RUNNING_JOB = "Solving bay.grade…";
   private static final String CANCEL_TOOL_JOB = "tools.cancel-job";
   @TempDir Path temporary;
   private WorkspaceView view;
@@ -116,7 +117,7 @@ class SolveAndCheckpointReviewLiveTest {
   }
 
   private String moveGradeAndSave() throws Exception {
-    var original = Files.readString(site.resolve("grade.ae"));
+    var original = Files.readString(site.resolve(EarthworksWorkspaceFixture.WORLD_DESIGN));
     var moved =
         original
             .replace("min = [4, -64, 4]", "min = [5, -64, 4]")
@@ -129,14 +130,14 @@ class SolveAndCheckpointReviewLiveTest {
     });
     await(
         () ->
-            moved.equals(Files.readString(site.resolve("grade.ae")))
+            moved.equals(Files.readString(site.resolve(EarthworksWorkspaceFixture.WORLD_DESIGN)))
                 && edt(() -> !view.editorPanel().hasUnsavedDesignFiles()),
         () -> "The edit was not saved: " + state());
     await(
         () ->
             engine.designCurrent()
                 && engine.diagnostics().stream()
-                    .anyMatch(d -> "grade".equals(d.namedPart()) && SolveStanding.of(d).needed()),
+                    .anyMatch(d -> "bay.grade".equals(d.namedPart()) && SolveStanding.of(d).needed()),
         () -> "The edit was not checked: " + engine.diagnostics());
     return original;
   }
@@ -148,7 +149,7 @@ class SolveAndCheckpointReviewLiveTest {
           && review.design().isPresent()
           && review.design().orElseThrow().elements().stream()
               .anyMatch(element ->
-                  element.name().equals("grade")
+                  element.name().equals("bay.grade")
                       && element.kind() == DesignChanges.Kind.CHANGED
                       && element.cells().isEmpty());
     });
@@ -175,11 +176,11 @@ class SolveAndCheckpointReviewLiveTest {
       var review = proposals(view.proposals()).pane().review();
       var grade =
           review.design().orElseThrow().elements().stream()
-              .filter(e -> e.name().equals("grade"))
+              .filter(e -> e.name().equals("bay.grade"))
               .findFirst()
               .orElseThrow();
       assertEquals(0, grade.cellsRemoved());
-      assertTrue(review.designNote().contains("Keep changes, then solve grade"));
+      assertTrue(review.designNote().contains("Keep changes, then solve bay.grade"));
       return null;
     });
     // The changes by address come from their own request to the engine, answered after Review
@@ -202,7 +203,7 @@ class SolveAndCheckpointReviewLiveTest {
         () -> edt(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "Solve was not accepted: " + state());
     saveCheckpointWithAddresses();
-    var grade = site.resolve("grade.ae");
+    var grade = site.resolve(EarthworksWorkspaceFixture.WORLD_DESIGN);
     var before = Files.readString(grade);
     var after =
         before
@@ -216,7 +217,7 @@ class SolveAndCheckpointReviewLiveTest {
     await(
         () ->
             engine.diagnostics().stream()
-                .anyMatch(d -> "grade".equals(d.namedPart()) && SolveStanding.of(d).needed()),
+                .anyMatch(d -> "bay.grade".equals(d.namedPart()) && SolveStanding.of(d).needed()),
         () -> "The engine did not report the pending solve: " + engine.diagnostics());
     awaitQuiet();
     runWhenAvailable(ProposalController.REVIEW);
@@ -227,7 +228,7 @@ class SolveAndCheckpointReviewLiveTest {
               return review != null
                   && review.design().isPresent()
                   && review.design().get().elements().stream()
-                      .anyMatch(e -> e.name().equals("grade"));
+                      .anyMatch(e -> e.name().equals("bay.grade"));
             }),
         () -> "The checkpoint comparison did not show grade: " + state());
     await(
@@ -240,21 +241,21 @@ class SolveAndCheckpointReviewLiveTest {
       var review = proposals(view.proposals()).pane().review();
       assertTrue(
           review.before().orElseThrow().runs().stream()
-              .anyMatch(run -> run.elements().contains("grade")),
+              .anyMatch(run -> run.elements().contains("bay.grade")),
           "the checkpoint contains solved grade cells");
       assertTrue(
           review.after().orElseThrow().runs().stream()
-              .noneMatch(run -> run.elements().contains("grade")),
+              .noneMatch(run -> run.elements().contains("bay.grade")),
           "the edit has no solved grade cells");
       var gradeChange =
           review.design().orElseThrow().elements().stream()
-              .filter(e -> e.name().equals("grade"))
+              .filter(e -> e.name().equals("bay.grade"))
               .findFirst()
               .orElseThrow();
       assertEquals(org.assemblyengine.studio.review.DesignChanges.Kind.CHANGED, gradeChange.kind());
       assertTrue(gradeChange.cells().isEmpty());
       assertEquals(0, gradeChange.cellsRemoved());
-      assertTrue(review.designNote().contains("Keep changes, then solve grade"));
+      assertTrue(review.designNote().contains("Keep changes, then solve bay.grade"));
       assertTrue(
           proposals(view.proposals()).addressChangesForTest().stream()
               .anyMatch(change -> change.sentence().contains("Area 1 moved 1 block east")),
@@ -280,7 +281,7 @@ class SolveAndCheckpointReviewLiveTest {
   private Void revealGradeSourceInCheckpointComparison() {
     var pane = proposals(view.proposals()).pane();
     pane.showChangesTab();
-    pane.changeTree().select("grade");
+    pane.changeTree().select("bay.grade");
     assertGradeSourceComparison(pane);
     assertTrue(view.editorPanel().closeCurrent(), "Close pauses the comparison.");
     var address =
@@ -298,7 +299,7 @@ class SolveAndCheckpointReviewLiveTest {
 
   private void assertGradeSourceComparison(ReviewTestHooks.Pane pane) {
     assertEquals(0, pane.tabs().getSelectedIndex());
-    assertEquals("grade.ae", pane.checkpointFile().path());
+    assertEquals("bay/grade.ae", pane.checkpointFile().path());
     var shown = (DiffView) ExtensionUiFixture.named(view.editorPanel(), "reviewDiff");
     assertNotNull(shown, () -> "The editor shows no comparison. On screen: " + shownText(view));
     assertEquals(1, shown.currentChange());
@@ -454,7 +455,7 @@ class SolveAndCheckpointReviewLiveTest {
   }
 
   private void reportGrade() {
-    engine.watchedFileChanged(Path.of("grade.ae"), LanguageServer.FileEvent.CHANGED);
+    engine.watchedFileChanged(EarthworksWorkspaceFixture.WORLD_DESIGN, LanguageServer.FileEvent.CHANGED);
   }
 
   // Plant: a survey starts beside a solve that waits for the check, which then runs into it.
@@ -517,7 +518,7 @@ class SolveAndCheckpointReviewLiveTest {
   @Test
   void studiosOwnSaveStartsNoSecondCheckButAnOutsideChangeStillArrives() throws Exception {
     open(Theme.DARK);
-    var grade = site.resolve("grade.ae");
+    var grade = site.resolve(EarthworksWorkspaceFixture.WORLD_DESIGN);
     var watched = SiteWatchTestSupport.nextObservation(engine, grade);
     await(engine::designCurrent, () -> "The original source was not checked: " + state());
     long priorCompile =
@@ -594,7 +595,7 @@ class SolveAndCheckpointReviewLiveTest {
         edt(() ->
             ReviewTestHooks.waiting(view.proposals().previews(), engine.connectionGeneration())));
     assertTrue(
-        edt(() -> statusText().contains("Solve grade replaced the out-of-date solve.")), state());
+        edt(() -> statusText().contains("Solve bay.grade replaced the out-of-date solve.")), state());
     // Solve also waits while the editor reads the design file the new result selects, so its
     // reason is awaited rather than read once Accept is ready.
     await(
@@ -621,7 +622,9 @@ class SolveAndCheckpointReviewLiveTest {
                 .getText());
     assertTrue(chip.startsWith("World snapshot · "), chip);
     // An engine that never answers stays in its start, as a slow one does for its first minute.
-    engine.connect(List.of("/bin/sleep", "60"), site);
+    var stall = Files.createFile(temporary.resolve("stall"));
+    var wrapper = stallingEngine(Path.of(engine.connection().orElseThrow().command().getFirst()), stall);
+    new SiteScope(site, engine.world().orElseThrow()).connect(engine, Engine.of(wrapper));
     await(
         () -> engine.state() == LanguageServer.State.RELOADING,
         () -> "The new engine did not start: " + engine.state());
@@ -637,7 +640,7 @@ class SolveAndCheckpointReviewLiveTest {
             ((javax.swing.AbstractButton) ExtensionUiFixture.named(view, "workspaceSnapshot"))
                 .getText()));
     var rows = edt(this::treeRows);
-    assertTrue(rows.contains("grade") && rows.contains("berm"), rows.toString());
+    assertTrue(rows.contains("bay.grade") && rows.contains("bay.berm"), rows.toString());
     assertFalse(edt(this::labels).contains("Element not found"), "the element is not missing");
     for (var text : edt(this::labels))
       assertFalse(
@@ -694,7 +697,7 @@ class SolveAndCheckpointReviewLiveTest {
   @Test
   void rejectingAWaitingAcceptLetsSolveRunAgainAndAcceptsNothing() throws Exception {
     open(Theme.DARK);
-    var solved = site.resolve("data/solved/grade.solved");
+    var solved = site.resolve("bay/data/solved/grade.solved");
     byte[] before = Files.readAllBytes(solved);
     solveIntoReview();
 
@@ -734,7 +737,7 @@ class SolveAndCheckpointReviewLiveTest {
     var turn = edt(() -> view.proposals().prepareAgentTurn()).get(60, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(
         () -> ExtensionUiFixture.currentEditor(view.editorPanel()).insert("# Mine\n", 0));
-    var grade = site.resolve("grade.ae");
+    var grade = site.resolve(EarthworksWorkspaceFixture.WORLD_DESIGN);
     String saved = Files.readString(grade);
     assertTrue(saved.contains("level = -60"));
     Files.writeString(grade, saved.replace("level = -60", "level = -62"));
@@ -808,7 +811,7 @@ class SolveAndCheckpointReviewLiveTest {
   private void open(Theme theme, Path stall) throws Exception {
     var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
     site = fixture.site();
-    var model = DemoSite.openLocal(site);
+    var model = EarthworksWorkspaceFixture.world(fixture);
     engine = (LanguageServerSession) model.lsp();
     var executable = stall == null ? fixture.engine() : stallingEngine(fixture.engine(), stall);
     var preferences =
@@ -833,7 +836,7 @@ class SolveAndCheckpointReviewLiveTest {
     var wrapper = Files.createDirectories(temporary.resolve("engine")).resolve("ae");
     Files.writeString(
         wrapper,
-        "#!/bin/sh\nif [ -e '"
+        "#!/bin/sh\nif [ \"$1\" = serve ] && [ -e '"
             + marker
             + "' ]; then exec /bin/sleep 120; fi\nexec '"
             + executable
@@ -845,7 +848,7 @@ class SolveAndCheckpointReviewLiveTest {
   private void loadGrade() throws Exception {
     WorkspaceTestSupport.awaitLoaded(view);
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
     await(
         () ->
             engine.state() == LanguageServer.State.READY
@@ -853,14 +856,14 @@ class SolveAndCheckpointReviewLiveTest {
         () -> "The engine did not start: " + engine.state());
     engine
         .setContext(
-            LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
-            LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
+            LanguageContext.Change.select(selector(site.resolve(".ae-world/snapshots"))),
+            LanguageContext.Change.select(selector(site.resolve(".ae-world/registry"))))
         .get(60, TimeUnit.SECONDS);
     await(
-        () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+        () -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade")),
         () -> "The engine did not publish grade: " + engine.diagnostics());
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("grade");
+      view.reveal("bay.grade");
       view.setSize(WINDOW);
     });
   }
@@ -877,7 +880,7 @@ class SolveAndCheckpointReviewLiveTest {
       int at = source.getText().indexOf(before);
       assertTrue(at >= 0);
       source.replaceRange(after, at, at + before.length());
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
     await(
         () -> engine.diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
