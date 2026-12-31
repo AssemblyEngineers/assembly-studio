@@ -48,7 +48,8 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
             direction.pitch());
     var camera =
         new SiteState.Camera(eye.x(), eye.y(), eye.z(), eye.yaw(), eye.pitch(), eye.distance());
-    var selection = new SiteState.Selection(prefix + POST, "post", null, -1, null);
+    var selection =
+        new SiteState.Selection(prefix + POST, prefix.replace('/', '.') + "post", null, -1, null);
     var view =
         new SiteState.View(
             camera,

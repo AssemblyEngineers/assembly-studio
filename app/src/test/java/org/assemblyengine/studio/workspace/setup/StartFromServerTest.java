@@ -1153,7 +1153,7 @@ class StartFromServerTest {
     assertEquals(
         List.of("main/plots/post.ae", "main/plots/east.ae"),
         opened.tabs().open().stream().map(SiteState.OpenTab::file).toList());
-    assertEquals("post", opened.view().selection().element());
+    assertEquals("main.post", opened.view().selection().element());
     assertEquals("SCENE", opened.view().mode());
     assertEquals(14.5, opened.view().camera().x());
     assertEquals((base + 89) / 2.0, opened.view().camera().y());
