@@ -83,7 +83,10 @@ public final class ExtensionUiFixture {
 
   static Open openWorld(Path temporary, Theme theme, Path engine) throws Exception {
     var site = copySite(temporary.resolve("site"));
-    var state = temporary.resolve("state");
+    return openWorldSite(site, temporary.resolve("state"), theme, engine);
+  }
+
+  static Open openWorldSite(Path site, Path state, Theme theme, Path engine) throws Exception {
     rememberConsent(site, state);
     WorldServeFixture.convert(engine, site);
     var model = DemoSite.openWorld(WorldServeFixture.scope(engine, site).inspection());

@@ -26,13 +26,7 @@ class ContractSchemaTest {
             "serve-job")) {
       var pinned = schema(file);
       var guarded = schema("guarded/" + file);
-      // The job reader adds a survey guard and conditions for a world survey.
-      // Compare the closed member lists without discarding those extra checks.
-      if (file.equals("serve-job")) {
-        var shapes = closedShapes(guarded);
-        shapes.remove("/$defs/surveyGuard");
-        assertEquals(closedShapes(pinned), shapes, file);
-      } else assertEquals(pinned, guarded, file);
+      assertEquals(pinned, guarded, file);
     }
   }
 

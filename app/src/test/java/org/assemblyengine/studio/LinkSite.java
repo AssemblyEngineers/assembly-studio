@@ -34,10 +34,15 @@ public final class LinkSite {
         else Files.copy(source, target);
       }
     }
-    copy(SNAPSHOT + ".json", site.resolve(".ae/snapshots"));
-    copy(REGISTRY + ".json", site.resolve(".ae/registry"));
+    copyInputs(site);
     Files.writeString(site.resolve("links.ae"), links);
     return site.toRealPath();
+  }
+
+  /// Supply the saved inputs without adding a design file.
+  public static void copyInputs(Path site) throws IOException {
+    copy(SNAPSHOT + ".json", site.resolve(".ae/snapshots"));
+    copy(REGISTRY + ".json", site.resolve(".ae/registry"));
   }
 
   private static void copy(String name, Path directory) throws IOException {

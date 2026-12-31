@@ -44,7 +44,7 @@ class GuardedReviewTest {
   }
 
   @Test
-  void theWorldSurveyReaderKeepsTheFullOfferAndAnOlderReaderRefusesIt() throws Exception {
+  void theWorldSurveyReaderKeepsTheFullOfferAndRequiresItsGuard() throws Exception {
     var folder = ".ae-world/jobs/" + JOB + "/";
     var data =
         Map.of(
@@ -72,10 +72,10 @@ class GuardedReviewTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> GuardedReview.request(List.of(result, result), Map.of()));
-    assertThrows(
-        IllegalArgumentException.class,
-        () -> ContractSchema.named("serve-job").validate(raw, "result"));
+    var schema = ContractSchema.named("serve-job");
+    schema.validate(raw, "result");
     raw.put("edit", Map.of("documentChanges", List.of(data)));
+    assertThrows(IllegalArgumentException.class, () -> schema.validate(raw, "result"));
     var stripped = new JobClient(StubChannel.answering(raw)).result(JOB);
     assertInstanceOf(
         MalformedReply.class,

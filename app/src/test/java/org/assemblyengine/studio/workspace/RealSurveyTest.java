@@ -20,7 +20,6 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -28,7 +27,6 @@ import javax.swing.AbstractButton;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Jobs;
@@ -54,14 +52,32 @@ class RealSurveyTest {
       throws Exception {
     var ae = LinkSite.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
-    var open = open(ae);
+    var site = ExtensionUiFixture.copySite(temporary.resolve("site"));
+    LinkSite.copyInputs(site);
+    var open = ExtensionUiFixture.openWorldSite(site, temporary.resolve("state"), Theme.DARK, ae);
+    exercise(open, "bay.sample", "Before: the assembly now");
+
+    // The pinned Engine serves worlds. Run the same checks on the original site when a
+    // pre-conversion runtime is supplied, in a separate folder with its own preferences.
+    var legacy = System.getenv("AE_LEGACY");
+    if (legacy != null && !legacy.isBlank()) {
+      var executable = Path.of(legacy, "ae");
+      assertTrue(Files.isExecutable(executable), "legacy runtime absent at " + executable);
+      var original = openLegacy(executable, temporary.resolve("legacy"));
+      exercise(original, "sample", "Before: the site now");
+    }
+  }
+
+  private static void exercise(ExtensionUiFixture.Open open, String sample, String beforeLabel)
+      throws Exception {
     var view = open.view();
     try {
+      assertFalse(onEdt(view::isDisplayable), "no window");
       awaitState(
           () ->
               open.site().lsp().designCurrent()
                   && open.site().lsp().elements().stream()
-                      .anyMatch(element -> element.name().equals("sample")),
+                      .anyMatch(element -> element.name().equals(sample)),
           "the design to be checked",
           90);
       var before = files(open);
@@ -83,7 +99,10 @@ class RealSurveyTest {
       measure(view, "7");
       measure(view, "5");
       measure(view, "4");
-      var release = holdChecks(open.site().lsp());
+      var engine = open.site().lsp();
+      var design =
+          engine.elements().stream().filter(e -> e.name().equals(sample)).findFirst().orElseThrow();
+      var release = holdChecks(engine, Path.of(design.path()));
       start(view, "Run Copy Style", "7 × 4 × 5 blocks");
       // Held for a design check, every control that speaks of the job calls it a survey.
       awaitState(() -> solveButton(view).getText().equals("Cancel survey"), "the held survey", 90);
@@ -104,48 +123,63 @@ class RealSurveyTest {
       assertTrue(shown.contains(KIT), shown);
       assertTrue(shown.contains("surveyed.ae"), shown);
       assertTrue(shown.contains("Proposed: this survey"), shown);
-      assertTrue(shown.contains("Before: the site now"), shown);
+      assertTrue(shown.contains(beforeLabel), shown);
       assertTrue(shown.contains("Adds " + KIT), shown);
 
       SwingUtilities.invokeAndWait(() -> view.run("proposal.reject"));
       awaitState(() -> !view.proposals().isOpen(), "the rejection", 90);
       assertEquals(before, files(open), "nothing is left of a rejected survey");
 
-      SwingUtilities.invokeAndWait(() -> view.reveal("sample"));
-      var selection =
-          onEdt(() -> view.extensionSession().loadedModules().getFirst().context().selection());
-      awaitState(() -> selection.current().elements().size() == 1, "the selection", 90);
-      awaitState(() -> open.site().lsp().designCurrent(), "the design to be checked again", 90);
-      run(view, "survey-selection");
-      start(view, "Run Copy Style", "5 × 1 × 5 blocks");
-      awaitState(() -> view.unavailableReason("proposal.accept") == null, "the review", 90);
-      SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
-      awaitState(
-          () ->
-              Files.exists(open.site().root().resolve(KIT))
-                  && view.unavailableReason("proposal.undo-accept") == null,
-          "the acceptance",
-          90);
-      var piece = Files.readString(open.site().root().resolve("piece.ae"));
-      assertTrue(piece.contains("test_deck surveyed {"), piece);
-      assertTrue(piece.contains("kit = \"kits/surveyed.aekit\""), piece);
-      var kit = Files.readString(open.site().root().resolve(KIT));
-      // As wide as the box, in the two rows its depth gives by default.
-      assertTrue(kit.contains("rows = [\n    \"ddddd\",\n    \"ddddd\"\n  ]"), kit);
-
-      SwingUtilities.invokeAndWait(() -> view.run("proposal.undo-accept"));
-      awaitState(() -> before.equals(files(open)), "the undo", 90);
+      acceptAndUndo(open, sample, before);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
   }
 
+  private static void acceptAndUndo(
+      ExtensionUiFixture.Open open, String sample, Map<String, String> before) throws Exception {
+    var view = open.view();
+    var root = open.site().root();
+    var local =
+        open.site().world().map(world -> root.resolve(world.assembly().name())).orElse(root);
+    SwingUtilities.invokeAndWait(() -> view.reveal(sample));
+    var selection =
+        onEdt(() -> view.extensionSession().loadedModules().getFirst().context().selection());
+    awaitState(() -> selection.current().elements().size() == 1, "the selection", 90);
+    awaitState(() -> open.site().lsp().designCurrent(), "the design to be checked again", 90);
+    run(view, "survey-selection");
+    start(view, "Run Copy Style", "5 × 1 × 5 blocks");
+    awaitState(() -> view.unavailableReason("proposal.accept") == null, "the review", 90);
+    SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
+    awaitState(
+        () ->
+            Files.exists(local.resolve(KIT))
+                && view.unavailableReason("proposal.undo-accept") == null,
+        "the acceptance",
+        90);
+    assertEquals(open.site().world().isEmpty(), Files.exists(root.resolve(KIT)), "kit location");
+    var piece = Files.readString(local.resolve("piece.ae"));
+    assertTrue(piece.contains("test_deck surveyed {"), piece);
+    assertTrue(piece.contains("kit = \"kits/surveyed.aekit\""), piece);
+    var kit = Files.readString(local.resolve(KIT));
+    // As wide as the box, in the two rows its depth gives by default.
+    assertTrue(kit.contains("rows = [\n    \"ddddd\",\n    \"ddddd\"\n  ]"), kit);
+
+    SwingUtilities.invokeAndWait(() -> view.run("proposal.undo-accept"));
+    // Undo replaces the design through a temporary file. Wait for replay to finish before
+    // walking the tree, so the file cannot disappear between listing and reading it.
+    awaitState(
+        () -> !view.proposals().changingFiles() && !Files.exists(local.resolve(KIT)),
+        "the undo",
+        90);
+    assertEquals(before, files(open), "undo restores every file");
+  }
+
   /// Keeps a design check running, by reporting a file as changed whenever one settles, until the
   /// returned task is run.
-  private static Runnable holdChecks(LanguageServer engine) {
+  private static Runnable holdChecks(LanguageServer engine, Path design) {
     var holding = new AtomicBoolean(true);
-    Runnable report =
-        () -> engine.watchedFileChanged(Path.of("piece.ae"), LanguageServer.FileEvent.CHANGED);
+    Runnable report = () -> engine.watchedFileChanged(design, LanguageServer.FileEvent.CHANGED);
     var stop =
         engine.onChange(() -> {
           if (holding.get() && !engine.checkingDesign()) report.run();
@@ -228,25 +262,19 @@ class RealSurveyTest {
     SwingUtilities.invokeAndWait(() -> ((AbstractButton) button).doClick(0));
   }
 
-  private ExtensionUiFixture.Open open(Path ae) throws Exception {
+  private static ExtensionUiFixture.Open openLegacy(Path ae, Path temporary) throws Exception {
     var site = ExtensionUiFixture.copySite(temporary.resolve("site"));
     // The engine says where an element is only once it has lowered it, which takes a fetched world
     // and block list.
-    for (var directory : List.of("snapshots", "registry")) {
-      var input = EarthworksSite.inputFile(EarthworksSite.source().resolve(".ae/" + directory));
-      var target = Files.createDirectories(site.resolve(".ae/" + directory));
-      Files.copy(input, target.resolve(input.getFileName()));
-    }
+    LinkSite.copyInputs(site);
     var preferences =
         new StudioPreferences(temporary.resolve("state").resolve("preferences.properties"));
     preferences.setEnginePath(ae);
     ExtensionUiFixture.rememberConsent(site, temporary.resolve("state"));
-    var open = ExtensionUiFixture.openSite(site, preferences, Theme.DARK, ae, new StandIns());
-    assertFalse(onEdt(() -> open.view().isDisplayable()), "no window");
-    return open;
+    return ExtensionUiFixture.openSite(site, preferences, Theme.DARK, ae, new StandIns());
   }
 
-  /// Every file of the site but what Studio and the Engine keep under `.ae`, by what it holds.
+  /// Every file of the site but Studio and Engine state, by what it holds.
   private static Map<String, String> files(ExtensionUiFixture.Open open) {
     var root = open.site().root();
     var held = new TreeMap<String, String>();
@@ -256,6 +284,7 @@ class RealSurveyTest {
           @Override
           public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes facts) {
             return directory.equals(root.resolve(".ae"))
+                    || directory.equals(root.resolve(".ae-world"))
                 ? FileVisitResult.SKIP_SUBTREE
                 : FileVisitResult.CONTINUE;
           }
