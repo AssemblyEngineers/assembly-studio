@@ -22,7 +22,7 @@ import org.jspecify.annotations.Nullable;
 /// keyword fails the check outright instead of passing values unchecked, so updating a vendored
 /// file cannot quietly weaken the validation. The same check runs on a recorded demo reply and on a
 /// live one.
-final class ContractSchema {
+public final class ContractSchema {
   /// A value that does not satisfy a schema, with where in the value the first failure is.
   static final class Violation extends IllegalArgumentException {
     Violation(String message) {
@@ -125,6 +125,11 @@ final class ContractSchema {
         default -> {}
       }
     }
+  }
+
+  /// Terminal findings share the solve contract, including nested root findings.
+  public static void validateFindingExplanation(@Nullable Object value) {
+    named("solve-events").validate(value, "explanation");
   }
 
   /// Checks `value` against the whole schema.

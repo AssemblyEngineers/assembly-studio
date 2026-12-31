@@ -18,16 +18,25 @@ import org.junit.jupiter.api.TestFactory;
 class FindingReadersTest {
   private static final String PLAN = "p-1234567890abcdef";
   private static final String RECEIPT = "r-000000000001";
+  private static final String EXPLANATION =
+      "{\"standing\":\"warning\",\"category\":\"source\",\"summary\":\"s\",\"source\":null,"
+          + "\"facts\":[],\"details\":[],\"steps\":[],\"related\":[],\"fixes\":[],"
+          + "\"root\":null,\"references\":[]}";
   private static final String EVERY_MEMBER =
       "{\"code\":\"AE6019\",\"cause\":\"changed\",\"message\":\"m\",\"name\":\"n\","
           + "\"path\":\"receipts/r-000000000001\",\"line\":1,\"column\":2,"
-          + "\"cells\":[[1,0,0]],\"cells_omitted\":4}";
+          + "\"cells\":[[1,0,0]],\"cells_omitted\":4,"
+          + "\"steps\":[{\"text\":\"t\",\"example\":\"a\"},{\"text\":\"t\",\"example\":\"b\"}],"
+          + "\"explanation\":"
+          + EXPLANATION
+          + "}";
 
   /// The readers, each given the findings of a refusal and answering with what it read, or with
   /// null when it refuses the stream.
   private static Map<String, Function<String, List<EngineFinding>>> readers() {
     var readers = new LinkedHashMap<String, Function<String, List<EngineFinding>>>();
     readers.put("apply", FindingReadersTest::apply);
+    readers.put("rollback", FindingReadersTest::rollback);
     readers.put("check", FindingReadersTest::check);
     readers.put("streamed command", FindingReadersTest::streamed);
     readers.put("dry run", FindingReadersTest::dryRun);
@@ -48,6 +57,21 @@ class FindingReadersTest {
             OptionalInt.of(1),
             MutationReview.Mode.APPLY,
             PLAN,
+            "s",
+            true);
+    return read.status() == MutationEvents.Status.REFUSED
+        ? read.reportedTerminal().findings()
+        : null;
+  }
+
+  private static List<EngineFinding> rollback(String finding) {
+    var started = "\"command\":\"rollback\",\"receipt_id\":\"" + RECEIPT + "\",\"server\":\"s\"";
+    var read =
+        MutationEvents.parse(
+            stream(started, finding),
+            OptionalInt.of(1),
+            MutationReview.Mode.ROLLBACK,
+            RECEIPT,
             "s",
             true);
     return read.status() == MutationEvents.Status.REFUSED
@@ -158,6 +182,10 @@ class FindingReadersTest {
                       new FindingCells(List.of(new FindingCells.Cell(1, 0, 0)), 4),
                       finding.cells());
                   assertEquals(2L, finding.column());
+                  assertEquals("m", finding.message());
+                  var invalid = EVERY_MEMBER.replace("\"root\":null", "\"root\":{}");
+                  assertEquals(
+                      null, reader.getValue().apply(invalid), "read an invalid explanation");
                   var unknown = EVERY_MEMBER.replace("\"name\"", "\"extra\":1,\"name\"");
                   assertEquals(null, reader.getValue().apply(unknown), "read an unknown member");
                 }))

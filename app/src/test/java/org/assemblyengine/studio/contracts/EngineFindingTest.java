@@ -3,9 +3,12 @@ package org.assemblyengine.studio.contracts;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.Test;
 
 class EngineFindingTest {
@@ -20,6 +23,47 @@ class EngineFindingTest {
     finding.put("name", "trunk");
     finding.put("steps", steps);
     return EngineFinding.parse(finding);
+  }
+
+  @Test
+  void findingMembersMatchThePinnedSolveContract() throws IOException {
+    try (var input =
+        getClass()
+            .getResourceAsStream(
+                "/org/assemblyengine/studio/serve/schemas/solve-events.schema.json")) {
+      var schema =
+          Json.object(Json.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)));
+      var finding = Json.object(Json.object(schema.get("$defs")).get("finding"));
+      assertEquals(false, finding.get("additionalProperties"));
+      assertEquals(Json.object(finding.get("properties")).keySet(), EngineFinding.MEMBERS);
+    }
+  }
+
+  @Test
+  void rejectsMalformedExplanationsIncludingNestedEdits() {
+    var finding =
+        new HashMap<String, Object>(Map.of("code", "AE4091", "cause", "floating", "message", "m"));
+    var explanation =
+        """
+        {"standing":"warning","category":"source","summary":"s","source":null,
+         "facts":[],"details":[],"steps":[],"related":[],"root":null,"references":[],
+         "fixes":[{"title":"t","effect":"e","preferred":false,
+           "edits":[{"path":"a.ae","start":[1,1],"end":[1,2],"text":"x"}]}]}
+        """;
+    finding.put("explanation", Json.parse(explanation));
+    assertEquals("m", EngineFinding.parse(finding).message());
+    for (var invalid :
+        List.of(
+            "null",
+            "[]",
+            "{}",
+            explanation.replace("warning", "info"),
+            explanation.replace("[1,1]", "[0,1]"),
+            explanation.replace("\"root\":null", "\"root\":{}"),
+            explanation.replace("\"effect\"", "\"extra\":1,\"effect\""))) {
+      finding.put("explanation", Json.parse(invalid));
+      assertThrows(IllegalArgumentException.class, () -> EngineFinding.parse(finding), invalid);
+    }
   }
 
   @Test

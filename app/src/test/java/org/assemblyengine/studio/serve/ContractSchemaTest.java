@@ -1,15 +1,61 @@
 package org.assemblyengine.studio.serve;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.Test;
 
 class ContractSchemaTest {
+  @Test
+  void guardedReadersUseThePinnedSolveAndToolShapes() throws IOException {
+    for (var file :
+        List.of(
+            "solve-events",
+            "serve-tools",
+            "serve-tool-placement",
+            "serve-tool-session",
+            "serve-job")) {
+      var pinned = schema(file);
+      var guarded = schema("guarded/" + file);
+      // The job reader adds a survey guard and conditions for a world survey.
+      // Compare the closed member lists without discarding those extra checks.
+      if (file.equals("serve-job")) {
+        var shapes = closedShapes(guarded);
+        shapes.remove("surveyGuard");
+        assertEquals(closedShapes(pinned), shapes, file);
+      } else assertEquals(pinned, guarded, file);
+    }
+  }
+
+  private static Map<String, Set<String>> closedShapes(Map<String, Object> schema) {
+    var shapes = new LinkedHashMap<String, Set<String>>();
+    Json.object(schema.get("$defs"))
+        .forEach((name, value) -> {
+          var definition = Json.object(value);
+          if (Boolean.FALSE.equals(definition.get("additionalProperties")))
+            shapes.put(name, Json.object(definition.get("properties")).keySet());
+        });
+    return shapes;
+  }
+
+  private Map<String, Object> schema(String file) throws IOException {
+    try (var input =
+        getClass()
+            .getResourceAsStream(
+                "/org/assemblyengine/studio/serve/schemas/" + file + ".schema.json")) {
+      return Json.object(Json.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)));
+    }
+  }
+
   private static final ContractSchema TOOLS = ContractSchema.named("serve-tools");
   private static final ContractSchema JOB = ContractSchema.named("serve-job");
   private static final ContractSchema MEMBERS = ContractSchema.named("serve-members");

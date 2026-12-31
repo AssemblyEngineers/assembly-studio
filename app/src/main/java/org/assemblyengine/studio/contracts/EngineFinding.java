@@ -3,6 +3,7 @@ package org.assemblyengine.studio.contracts;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.assemblyengine.studio.serve.ContractSchema;
 import org.jspecify.annotations.Nullable;
 
 /** A finding from the pinned Engine event and render contracts. */
@@ -53,23 +54,25 @@ public record EngineFinding(
     }
   }
 
+  static final Set<String> MEMBERS =
+      Set.of(
+          "code",
+          "cause",
+          "message",
+          "path",
+          "line",
+          "column",
+          "name",
+          "cells",
+          "cells_omitted",
+          "steps",
+          "explanation");
+
   /// Reads the shared finding shape. This is the one list of the members a finding may have, so
   /// every reader of an event's findings leaves the check to it, and an unknown member is refused
   /// as unsupported.
   public static EngineFinding parse(Map<String, @Nullable Object> value) {
-    Set<String> allowed =
-        Set.of(
-            "code",
-            "cause",
-            "message",
-            "path",
-            "line",
-            "column",
-            "name",
-            "cells",
-            "cells_omitted",
-            "steps");
-    if (value.keySet().stream().anyMatch(key -> !allowed.contains(key)))
+    if (value.keySet().stream().anyMatch(key -> !MEMBERS.contains(key)))
       throw new Unsupported("unknown finding member");
     String code = string(value, "code");
     if (!code.matches("AE[1-8][0-9]{3}"))
@@ -86,6 +89,8 @@ public record EngineFinding(
     if ((line == null) != (column == null) || (line != null && path == null))
       throw new IllegalArgumentException("invalid finding position");
     requireSteps(value);
+    if (value.containsKey("explanation"))
+      ContractSchema.validateFindingExplanation(value.get("explanation"));
     return new EngineFinding(
         code,
         cause,
