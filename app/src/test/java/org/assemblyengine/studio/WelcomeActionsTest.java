@@ -439,6 +439,7 @@ final class WelcomeActionsTest {
         assertNull(button(welcome.get(), "openRecentSite"));
         screens.openWorkspace(site, null);
       });
+      WorldWindowTest.dismissConvertedWorld();
       awaitOnEdt(() -> openWorkspace() != null);
       var frame = openWorkspace();
       WorkspaceTestSupport.awaitLoaded((WorkspaceView) frame.getContentPane());
@@ -446,6 +447,7 @@ final class WelcomeActionsTest {
       SwingUtilities.invokeAndWait(() -> {
         button(welcome.get(), "openRecentSite").doClick();
       });
+      WorldWindowTest.dismissConvertedWorld();
       awaitOnEdt(() -> !welcome.get().isDisplayable());
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(frame, openWorkspace());
@@ -453,6 +455,7 @@ final class WelcomeActionsTest {
         welcome.get().setVisible(true);
         screens.openWorkspace(alias, welcome.get());
       });
+      WorldWindowTest.dismissConvertedWorld();
       awaitOnEdt(() -> !welcome.get().isDisplayable());
       SwingUtilities.invokeAndWait(() -> assertEquals(frame, openWorkspace()));
       SwingUtilities.invokeAndWait(() -> {
@@ -469,8 +472,7 @@ final class WelcomeActionsTest {
         assertNull(button(welcome.get(), "openRecentSite"));
       });
     } finally {
-      SwingUtilities.invokeAndWait(screens::requestQuit);
-      exited.get(10, TimeUnit.SECONDS);
+      WorldWindowTest.quit(screens, exited);
     }
   }
 

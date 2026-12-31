@@ -62,6 +62,10 @@ final class WorldWindowTest {
   @AfterEach
   void close() throws Exception {
     if (screens == null) return;
+    quit(screens, exited);
+  }
+
+  static void quit(Screens screens, CompletableFuture<Void> exited) throws Exception {
     // Cancel releases the review on its worker. Quit must wait for publication back on the EDT.
     awaitOnEdt(() -> {
       for (var window : Window.getWindows()) {
@@ -201,11 +205,7 @@ final class WorldWindowTest {
         workspace(
             "file.undo-conversion",
             new Message("Convert site", root.toRealPath().toString(), "converted"),
-            new Message(
-                "Converted world",
-                "Undo conversion ends at the first change, including a design edit. "
-                    + "Studio keeps the old site’s checkpoints and window settings for use after undo.",
-                ""));
+            CONVERTED);
     assertFalse(Files.exists(root.resolve("site.ae")));
     assertTrue(Files.isRegularFile(root.resolve("bay/assembly.ae")));
     SwingUtilities.invokeLater(() -> converted.run("file.undo-conversion"));
@@ -257,6 +257,23 @@ final class WorldWindowTest {
       var firstLine = intro == null ? "" : intro.getText().lines().findFirst().orElse("");
       return new Message(dialog.getTitle(), panel.headingText(), firstLine);
     }
+  }
+
+  private static final Message CONVERTED =
+      new Message(
+          "Converted world",
+          "Undo conversion ends at the first change, including a design edit. "
+              + "Studio keeps the old site’s checkpoints and window settings for use after undo.",
+          "");
+
+  static void dismissConvertedWorld() throws Exception {
+    awaitOnEdt(() -> {
+      var dialog = dialogSaying(CONVERTED.heading());
+      if (dialog == null) return false;
+      assertEquals(CONVERTED, Message.read(dialog));
+      button(dialog, "messageClose").doClick();
+      return true;
+    });
   }
 
   private static WorkspaceView workspace(String action, Message... expected) throws Exception {
