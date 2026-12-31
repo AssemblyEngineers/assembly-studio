@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -31,6 +30,8 @@ import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.cli.CheckSolve;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -80,22 +81,25 @@ class RealSolveOutOfDateWorkspaceTest {
   // the second run is not empty.
   @Test
   void anEditedEarthworksSiteIsSolvedAcceptedAndASecondRunChangesNothing() throws Exception {
-    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    var fixture = EarthworksSite.copyRequiredTo(temporary.resolve("site"));
     var site = fixture.site();
     var ae = fixture.engine();
     // An earthwork with no solved file lowers to nothing and is never out of date, so upper is
     // added and solved first, as the builder would have done. Each earthwork's solve depends on
     // the others in the site, so grade is solved again for upper before upper can be solved.
     Files.writeString(site.resolve("upper.ae"), UPPER.strip() + "\n");
-    solveAndAccept(ae, site, "grade");
-    solveAndAccept(ae, site, "upper");
-    open(site, ae, "earthworks", "upper");
-    byte[] grade = Files.readAllBytes(site.resolve("data/solved/grade.solved"));
-    byte[] upper = Files.readAllBytes(site.resolve("data/solved/upper.solved"));
+    var pins = pins(site);
+    WorldServeFixture.convert(ae, site);
+    var world = WorldServeFixture.scope(ae, site).inspection();
+    solveAndAccept(ae, world, "grade");
+    solveAndAccept(ae, world, "upper");
+    open(DemoSite.openWorld(world), ae, pins, "earthworks", "bay.upper");
+    byte[] grade = Files.readAllBytes(site.resolve("bay/data/solved/grade.solved"));
+    byte[] upper = Files.readAllBytes(site.resolve("bay/data/solved/upper.solved"));
 
     // The builder edits both earthworks in the editor, saves, and closes each file.
-    edit(site, "grade.ae", "level = -60", "level = -61");
-    edit(site, "upper.ae", "max = [14, -56, 15]", "max = [14, -56, 14]");
+    edit(site, "bay/grade.ae", "level = -60", "level = -61");
+    edit(site, "bay/upper.ae", "max = [14, -56, 15]", "max = [14, -56, 14]");
     until(
         "the engine sees both edits",
         () ->
@@ -106,34 +110,35 @@ class RealSolveOutOfDateWorkspaceTest {
 
     runWhenAvailable(SOLVE);
     var preview = listed(2);
-    assertEquals(List.of("grade", "upper"), preview.elements().stream().sorted().toList());
+    assertEquals(List.of("bay.grade", "bay.upper"), preview.elements().stream().sorted().toList());
     assertEquals(2, preview.reasons().size(), preview.toString());
     assertTrue(
-        preview.command().startsWith("ae --json solve --stale --snapshot "), preview.command());
+        preview.command().startsWith("ae --json solve --stale --assembly bay --snapshot "),
+        preview.command());
     assertTrue(preview.command().contains(" --registry "), preview.command());
-    assertArrayEquals(grade, Files.readAllBytes(site.resolve("data/solved/grade.solved")));
+    assertArrayEquals(grade, Files.readAllBytes(site.resolve("bay/data/solved/grade.solved")));
     assertNull(staleCommand(), "the preview runs nothing");
     SolvePreviewSteps.start(view);
     until("open the set for review", () -> reason(ACCEPT) == null && !busy());
     var review = paneText();
     assertTrue(review.contains("Solves of 2 elements"), review);
-    assertEquals(List.of("1. grade", "2. upper"), setElements(), review);
+    assertEquals(List.of("1. bay.grade", "2. bay.upper"), setElements(), review);
     assertEquals(
         setElements().stream().map(row -> row.substring(row.indexOf(' ') + 1)).toList(),
         preview.elements(),
         "the preview showed the order the run reports");
-    assertArrayEquals(grade, Files.readAllBytes(site.resolve("data/solved/grade.solved")));
-    assertArrayEquals(upper, Files.readAllBytes(site.resolve("data/solved/upper.solved")));
+    assertArrayEquals(grade, Files.readAllBytes(site.resolve("bay/data/solved/grade.solved")));
+    assertArrayEquals(upper, Files.readAllBytes(site.resolve("bay/data/solved/upper.solved")));
 
     runWhenAvailable(ACCEPT);
     until("accept the set", () -> statusText().contains("Solve accepted."));
     assertFalse(
         java.util.Arrays.equals(
-            grade, Files.readAllBytes(site.resolve("data/solved/grade.solved"))),
+            grade, Files.readAllBytes(site.resolve("bay/data/solved/grade.solved"))),
         "grade was solved again for its new level");
     assertFalse(
         java.util.Arrays.equals(
-            upper, Files.readAllBytes(site.resolve("data/solved/upper.solved"))),
+            upper, Files.readAllBytes(site.resolve("bay/data/solved/upper.solved"))),
         "upper was solved again for its new area");
     var accepted = files(site);
 
@@ -309,30 +314,34 @@ class RealSolveOutOfDateWorkspaceTest {
     var ae = LinkSite.runtime().resolve("ae").toAbsolutePath().normalize();
     assertTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
     var site = LinkSite.create(temporary.resolve("links"), links);
+    openWorld(site, ae, "fixture.test", element);
+    return site;
+  }
+
+  private void openWorld(Path site, Path ae, String component, String element) throws Exception {
     var pins = pins(site);
     WorldServeFixture.convert(ae, site);
     open(
         DemoSite.openWorld(WorldServeFixture.scope(ae, site).inspection()),
         ae,
         pins,
-        "fixture.test",
-        "bay." + element);
-    return site;
+        component,
+        element == null ? null : "bay." + element);
   }
 
   // Plants: the preview keeps the order it was opened with while the design moves under it; one
   // opened again shows the last answer instead of asking.
   @Test
   void aDesignChangedUnderThePreviewIsAskedAboutAgain() throws Exception {
-    var site = openLinks("test_link b {\n  from = a\n}\n\ntest_link a {}\n", "b");
+    var site = openWorldLinks("test_link b {\n  from = a\n}\n\ntest_link a {}\n", "b");
     runWhenAvailable(SOLVE);
-    assertEquals(List.of("a", "b"), listed(2).elements());
+    assertEquals(List.of("bay.a", "bay.b"), listed(2).elements());
     Files.writeString(
-        site.resolve("links.ae"),
+        site.resolve("bay/links.ae"),
         "test_link c {\n  from = b\n}\n\ntest_link b {\n  from = a\n}\n\ntest_link a {}\n");
-    assertEquals(List.of("a", "b", "c"), listed(3).elements());
+    assertEquals(List.of("bay.a", "bay.b", "bay.c"), listed(3).elements());
 
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("links.ae"), 1, 1));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("bay/links.ae"), 1, 1));
     // Another file's tab may be there first, and the edit must not go into it.
     until(
         "type a link into links.ae",
@@ -340,19 +349,19 @@ class RealSolveOutOfDateWorkspaceTest {
             ui(() -> {
               var source = ExtensionUiFixture.currentEditor(view.editorPanel());
               if (source == null
-                  || !view.editorPanel().hasTab(Path.of("links.ae"))
+                  || !view.editorPanel().hasTab(Path.of("bay/links.ae"))
                   || !source.getText().contains("test_link c {")) return false;
               source.insert("test_link d {\n  from = c\n}\n\n", 0);
               return true;
             }));
-    assertEquals(List.of("a", "b", "c", "d"), listed(4).elements());
+    assertEquals(List.of("bay.a", "bay.b", "bay.c", "bay.d"), listed(4).elements());
 
     SolvePreviewSteps.close(view);
     SwingUtilities.invokeAndWait(() -> view.run("file.save"));
     until("save", () -> !ui(() -> view.editorPanel().dirty()));
     until("see the saved file", () -> reason(SOLVE) == null);
     runWhenAvailable(SOLVE);
-    assertEquals(List.of("a", "b", "c", "d"), listed(4).elements());
+    assertEquals(List.of("bay.a", "bay.b", "bay.c", "bay.d"), listed(4).elements());
     SolvePreviewSteps.close(view);
     // Read on the event thread before any reply can reach it, so only a kept answer could show.
     var reopened =
@@ -362,14 +371,14 @@ class RealSolveOutOfDateWorkspaceTest {
           return SolvePreviewSteps.labels(card, "solvePreviewElement");
         });
     assertEquals(List.of(), reopened, "a preview opened again asks again");
-    assertEquals(List.of("a", "b", "c", "d"), listed(4).elements());
+    assertEquals(List.of("bay.a", "bay.b", "bay.c", "bay.d"), listed(4).elements());
     SolvePreviewSteps.close(view);
   }
 
   // Plant: a cycle is listed as a run that can start.
   @Test
   void aCycleShowsTheEnginesFindingAndTheSolveCannotStart() throws Exception {
-    openLinks("test_link a {\n  from = b\n}\n\ntest_link b {\n  from = a\n}\n", "b");
+    openWorldLinks("test_link a {\n  from = b\n}\n\ntest_link b {\n  from = a\n}\n", "b");
     runWhenAvailable(SOLVE);
     until(
         "show what stops the run",
@@ -389,21 +398,21 @@ class RealSolveOutOfDateWorkspaceTest {
   @Test
   void aDesignThatStopsBindingShowsItsErrorsUntilItBindsAgain() throws Exception {
     var links = "test_link b {\n  from = a\n}\n\ntest_link a {}\n";
-    var site = openLinks(links, "b");
+    var site = openWorldLinks(links, "b");
     runWhenAvailable(SOLVE);
-    assertEquals(List.of("a", "b"), listed(2).elements());
+    assertEquals(List.of("bay.a", "bay.b"), listed(2).elements());
 
-    Files.writeString(site.resolve("links.ae"), links + "\ntest_link b {}\n");
+    Files.writeString(site.resolve("bay/links.ae"), links + "\ntest_link b {}\n");
     assertEquals(List.of(), showsErrors("More than one block is named").elements());
     assertTrue(enterLeavesTheCard(), "Solve is blocked");
     assertNull(staleCommand(), "nothing runs");
 
-    Files.writeString(site.resolve("links.ae"), links);
-    assertEquals(List.of("a", "b"), listed(2).elements());
+    Files.writeString(site.resolve("bay/links.ae"), links);
+    assertEquals(List.of("bay.a", "bay.b"), listed(2).elements());
     SolvePreviewSteps.close(view);
 
     // A saved edit with a new element and a brace left open.
-    Files.writeString(site.resolve("links.ae"), links + "\ntest_link c {\n  from = b\n");
+    Files.writeString(site.resolve("bay/links.ae"), links + "\ntest_link c {\n  from = b\n");
     until(
         "see the file fail to bind",
         () ->
@@ -419,7 +428,7 @@ class RealSolveOutOfDateWorkspaceTest {
   // had changed under the question.
   @Test
   void aSiteThatHasNeverBoundShowsItsErrorsAndTheSolveCannotStart() throws Exception {
-    openLinks("test_link b {\n  from = a\n", null);
+    openWorldLinks("test_link b {\n  from = a\n", null);
     runWhenAvailable(SOLVE);
     assertEquals(List.of(), showsErrors("AE1001").elements());
     assertTrue(enterLeavesTheCard(), "Solve is blocked");
@@ -430,13 +439,13 @@ class RealSolveOutOfDateWorkspaceTest {
   // command the engine's own command line would refuse.
   @Test
   void aModulesSolveOfOneElementShowsACommandTheEngineAcceptsAndWaitsForEnter() throws Exception {
-    var site = openLinks("test_link a {}\n", "a");
+    var site = openWorldLinks("test_link a {}\n", "a");
     var job = startModuleSolve("link", "a");
     until("show the preview", () -> ui(() -> SolvePreviewSteps.showing(view).isPresent()));
     var preview = preview();
-    assertEquals(List.of("a"), preview.elements());
+    assertEquals(List.of("bay.a"), preview.elements());
     assertTrue(
-        preview.command().startsWith("ae solve a --component fixture.test --solver link "),
+        preview.command().startsWith("ae solve bay.a --component fixture.test --solver link "),
         preview.command());
     assertEquals("pending", ui(() -> job.current().state()));
     assertEquals(List.of(), jobs(site), "nothing runs before Enter");
@@ -469,12 +478,12 @@ class RealSolveOutOfDateWorkspaceTest {
   // progress read only when the run ends never shows the step.
   @Test
   void cancelSolveStopsTheRunningSolveAfterShowingItsProgress() throws Exception {
-    var site = openLinks("test_link a {\n  hold = 60\n}\n", "a");
+    var site = openWorldLinks("test_link a {\n  hold = 60\n}\n", "a");
     assertEquals("No solve is running or waiting for the design check.", reason("solve.cancel"));
     startSolve();
     until(
         "show the run's progress",
-        () -> statusText().contains("Solving a (element 1). 1 of 60 done."));
+        () -> statusText().contains("Solving bay.a (element 1). 1 of 60 done."));
     var running = staleRun();
     assertNull(reason("solve.cancel"));
     SwingUtilities.invokeAndWait(() -> view.run("solve.cancel"));
@@ -483,11 +492,11 @@ class RealSolveOutOfDateWorkspaceTest {
         () ->
             statusText()
                 .contains(
-                    "Solve cancelled. No files changed. The unfinished solve of a stays in .ae/jobs."));
+                    "Solve cancelled. No files changed. The unfinished solve of bay.a stays in .ae-world/jobs."));
     for (var process : running)
       assertNotNull(process.onExit().get(10, TimeUnit.SECONDS), process.info().toString());
     assertNotNull(reason(ACCEPT), "a cancelled run opens no review");
-    assertFalse(Files.exists(site.resolve("data/solved/a.solution")));
+    assertFalse(Files.exists(site.resolve("bay/data/solved/a.solution")));
     assertEquals("No solve is running or waiting for the design check.", reason("solve.cancel"));
   }
 
@@ -495,7 +504,7 @@ class RealSolveOutOfDateWorkspaceTest {
   // command and its worker solving. Either one alone stops it, through the runner's same stop.
   @Test
   void closingTheWorkspaceStopsTheRunningSolve() throws Exception {
-    openLinks("test_link a {\n  hold = 60\n}\n", "a");
+    openWorldLinks("test_link a {\n  hold = 60\n}\n", "a");
     startSolve();
     until("show the run's progress", () -> statusText().contains("1 of 60 done."));
     var running = staleRun();
@@ -510,13 +519,13 @@ class RealSolveOutOfDateWorkspaceTest {
   @Test
   void aSingleSolveReadsAFollowedLinkSavedOutsideJustBeforeIt() throws Exception {
     var ae = LinkSite.runtime().resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
+    assertTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
     var site = LinkSite.create(temporary.resolve("links"), "test_link a {\n  from = b\n}\n");
-    var other = site.resolve("other.ae");
-    Files.writeString(other, "test_link b {}\n");
-    open(site, ae, "fixture.test", "b");
-    var solved = site.resolve("data/solved/a.solution");
-    acceptLink(startModuleSolve("link", "a"));
+    Files.writeString(site.resolve("other.ae"), "test_link b {}\n");
+    openWorld(site, ae, "fixture.test", "b");
+    var other = site.resolve("bay/other.ae");
+    var solved = site.resolve("bay/data/solved/a.solution");
+    acceptJob(startModuleSolve("link", "a"));
     until("write the first result", () -> Files.exists(solved));
     var before = Files.readAllBytes(solved);
     Thread.sleep(6000);
@@ -528,7 +537,7 @@ class RealSolveOutOfDateWorkspaceTest {
         jobs.startForReview(
                 "fixture.test",
                 "link",
-                new Target("links.ae", new WorkspaceEdit.Position(0, 0), Optional.empty()))
+                new Target("bay/links.ae", new WorkspaceEdit.Position(0, 0), Optional.empty()))
             .get(60, TimeUnit.SECONDS);
     var job = start.started().job();
     SwingUtilities.invokeAndWait(() ->
@@ -540,7 +549,7 @@ class RealSolveOutOfDateWorkspaceTest {
   }
 
   /// Starts the previewed solve and accepts its result.
-  private void acceptLink(Jobs.OwnedJob job) throws Exception {
+  private void acceptJob(Jobs.OwnedJob job) throws Exception {
     until("show the preview", () -> ui(() -> SolvePreviewSteps.showing(view).isPresent()));
     SolvePreviewSteps.start(view);
     until("solve", () -> ui(() -> job.current().state()).equals("done"));
@@ -561,18 +570,6 @@ class RealSolveOutOfDateWorkspaceTest {
   }
 
   // ---- helpers ----
-
-  private Path openLinks(String links, String last) throws Exception {
-    var ae = LinkSite.runtime().resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
-    var site = LinkSite.create(temporary.resolve("links"), links);
-    open(site, ae, "fixture.test", last);
-    return site;
-  }
-
-  private void open(Path site, Path ae, String component, String element) throws Exception {
-    open(DemoSite.openLocal(site), ae, pins(site), component, element);
-  }
 
   private static Map<String, Object> pins(Path site) throws Exception {
     return Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
@@ -623,7 +620,7 @@ class RealSolveOutOfDateWorkspaceTest {
   /// The solve jobs the engine has written for the site. `ae serve` keeps a directory of its own
   /// there from the start, which is not a job.
   private static List<Path> jobs(Path site) throws Exception {
-    var directory = site.resolve(".ae/jobs");
+    var directory = site.resolve(".ae-world/jobs");
     if (!Files.isDirectory(directory)) return List.of();
     try (var entries = Files.list(directory)) {
       return entries.filter(e -> !e.getFileName().toString().startsWith("serve-")).toList();
@@ -760,13 +757,15 @@ class RealSolveOutOfDateWorkspaceTest {
   }
 
   /// Solves one element with the real command and accepts its result with Studio's acceptance.
-  private void solveAndAccept(Path ae, Path site, String element) throws Exception {
+  private void solveAndAccept(Path ae, WorldInspection.World world, String element)
+      throws Exception {
+    var site = world.format().root();
     var process =
         new ProcessBuilder(
                 ae.toString(),
                 "--json",
                 "solve",
-                element,
+                "bay." + element,
                 "--component",
                 "earthworks",
                 "--solver",
@@ -790,16 +789,37 @@ class RealSolveOutOfDateWorkspaceTest {
     var result = org.assemblyengine.studio.serve.JobClient.Result.ofStandalone(last.get("result"));
     var proposal =
         org.assemblyengine.studio.proposal.Proposal.open(
-            temporary.resolve("setup-" + element), site);
-    new org.assemblyengine.studio.proposal.SolverAcceptance(site)
+            temporary.resolve("setup-" + element), world.format());
+    var check =
+        CheckSolve.invocation(
+            Engine.of(ae),
+            site,
+            LinkSite.SNAPSHOT.substring(0, 8),
+            LinkSite.REGISTRY.substring(0, 8));
+    new org.assemblyengine.studio.proposal.SolverAcceptance(world.format())
         .accept(
             new org.assemblyengine.studio.proposal.SolverOffer.Request(
                 result.job(),
                 "earthworks",
                 new org.assemblyengine.studio.serve.JobClient.Binding(
-                    element + ".ae", element, java.util.Set.of("solved")),
-                result),
+                    "bay/" + element + ".ae", "bay." + element, java.util.Set.of("solved")),
+                result,
+                null,
+                check),
             new org.assemblyengine.studio.proposal.SolverAcceptance.Host() {
+              public org.assemblyengine.studio.proposal.Proposal worldProposal() {
+                return proposal;
+              }
+
+              public org.assemblyengine.studio.cli.Invocation checkInvocation() {
+                return check;
+              }
+
+              public Map<String, org.assemblyengine.studio.proposal.SolverAcceptance.Buffer>
+                  openBuffers() {
+                return Map.of();
+              }
+
               public boolean current() {
                 return true;
               }
@@ -822,7 +842,7 @@ class RealSolveOutOfDateWorkspaceTest {
                 proposal.checkpointAcceptedSolve(accepted);
               }
             });
-    assertTrue(Files.isRegularFile(site.resolve("data/solved/" + element + ".solved")));
+    assertTrue(Files.isRegularFile(site.resolve("bay/data/solved/" + element + ".solved")));
   }
 
   private static Map<String, String> files(Path site) throws Exception {
@@ -830,7 +850,7 @@ class RealSolveOutOfDateWorkspaceTest {
     try (var paths = Files.walk(site)) {
       for (var p : paths.filter(Files::isRegularFile).toList()) {
         var name = site.relativize(p).toString();
-        if (!name.startsWith(".ae/"))
+        if (!name.startsWith(".ae-world/jobs/"))
           state.put(name, java.util.HexFormat.of().formatHex(Files.readAllBytes(p)));
       }
     }
