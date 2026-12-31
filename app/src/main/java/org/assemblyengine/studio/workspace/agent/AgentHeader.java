@@ -314,6 +314,7 @@ final class AgentHeader extends StudioPanel {
   private final AgentText lineText;
   private final JCheckBoxMenuItem transcript = new JCheckBoxMenuItem("Show complete transcript");
   private final JMenuItem setup = new JMenuItem("Set up agent…");
+  private final Function<String, @Nullable String> availability;
   private final JPopupMenu optionsMenu = new JPopupMenu();
   private final JMenuItem about = new JMenuItem("About agent turns");
   private final JMenuItem sent = new JMenuItem("What Studio sends");
@@ -337,6 +338,7 @@ final class AgentHeader extends StudioPanel {
       Consumer<String> run,
       Consumer<Boolean> transcript) {
     super(new BorderLayout());
+    this.availability = availability;
     setOpaque(false);
     int quarter = StudioTheme.px("space-4");
     // One compact control tall, with a quiet line under it.
@@ -372,11 +374,7 @@ final class AgentHeader extends StudioPanel {
     sent.addActionListener(event -> run.accept("agent.show-sent"));
     this.transcript.addActionListener(event -> transcript.accept(this.transcript.isSelected()));
     options.addActionListener(event -> {
-      for (var entry : Map.of("agent.configure", setup, "agent.stop", disconnect).entrySet()) {
-        var reason = availability.apply(entry.getKey());
-        entry.getValue().setEnabled(reason == null);
-        entry.getValue().setToolTipText(reason);
-      }
+      refreshActions();
       menu.show(options, 0, options.getHeight());
     });
     titles.setOpaque(false);
@@ -392,6 +390,14 @@ final class AgentHeader extends StudioPanel {
     add(row, BorderLayout.NORTH);
     add(line, BorderLayout.CENTER);
     getAccessibleContext().setAccessibleName("Agent connection");
+  }
+
+  void refreshActions() {
+    for (var entry : Map.of("agent.configure", setup, "agent.stop", disconnect).entrySet()) {
+      var reason = availability.apply(entry.getKey());
+      entry.getValue().setEnabled(reason == null);
+      entry.getValue().setToolTipText(reason);
+    }
   }
 
   void showWorld(String world, String assembly) {

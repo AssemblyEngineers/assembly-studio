@@ -99,6 +99,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   }
 
   private final ActionContext actions;
+  private final Runnable unsubscribeAvailability;
   private final Path site;
   private @Nullable WorldFormat world;
   private final Connect connect;
@@ -337,7 +338,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
             this::displayFailure,
             this::presentationChanged,
             id -> availability(id).reason(),
-            this::run,
+            actions::run,
             this::setTranscriptMode);
     draft =
         new AgentDraft(
@@ -401,6 +402,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     mountAgentContent(gap);
     startPresentation(discover);
     refresh();
+    unsubscribeAvailability = actions.onAvailabilityChanged(this::refreshConnectionActions);
   }
 
   private void configureConnectionLabels() {
@@ -594,7 +596,9 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     found = agent;
     locationText.setText("Found at " + agent.executable());
     location.setToolTipText(String.join(" ", agent.command()));
-    open();
+    // The workspace may have found an unfinished restore while the command was being checked.
+    refresh();
+    actions.run("agent.start");
   }
 
   DialogScaffold agentSetup(JTextField command, Consumer<AgentDiscovery.Found> connect) {
@@ -1734,10 +1738,16 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   /// action at all, then this pane's own reason. The window asks the pane for that reason too, so a
   /// button, a menu item and a shortcut cannot disagree.
   private Availability availability(String id) {
-    var hidden = Availability.hidden(actions, id);
-    if (hidden != null) return hidden;
+    var window = Availability.of(actions, id);
+    if (!(window instanceof Availability.Ready)) return window;
     var reason = unavailableReason(id);
     return reason == null ? Availability.READY : new Availability.Blocked(reason);
+  }
+
+  private void refreshConnectionActions() {
+    header.refreshActions();
+    Buttons.block(header.newConversation(), availability("agent.new-conversation").reason());
+    refreshEmptyStateActions(!demo && turns.session() == null);
   }
 
   private void refreshButtons() {
@@ -1960,6 +1970,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     requireEdt();
     if (disposed) return;
     disposed = true;
+    unsubscribeAvailability.run();
     stop();
     turns.close();
     thread.close();

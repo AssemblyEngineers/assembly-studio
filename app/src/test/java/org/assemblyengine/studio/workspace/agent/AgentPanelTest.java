@@ -260,15 +260,22 @@ class AgentPanelTest {
     ReviewScreenshotTest.shoot("agent-missing", theme, panel, new Dimension(360, 280));
   }
 
-  @Test
-  void setupButtonChoosesAnExecutableAndConnectsWithoutLeavingStudio() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void setupRechecksTheWindowBeforeConnecting(boolean restoreWaiting) throws Exception {
     var form = new AtomicReference<DialogScaffold>();
     var selected = new CompletableFuture<AgentDiscovery.Found>();
+    var checked = new CompletableFuture<Void>();
+    var waiting = new AtomicBoolean();
     var owner = new AtomicReference<AgentPanel>();
     var actions =
         new ActionContext() {
           public void run(String id) {
             owner.get().run(id);
+          }
+
+          public String unavailableReason(String id) {
+            return waiting.get() ? "A restore is waiting." : null;
           }
 
           public String commandLine(String id) {
@@ -295,12 +302,29 @@ class AgentPanelTest {
       owner.set(panel);
       form.set(
           panel.agentSetup(
-              new JTextField("'" + executable + "' --version"), panel::connectConfiguredAgent));
+              new JTextField("'" + executable + "' --version"),
+              found -> {
+                panel.connectConfiguredAgent(found);
+                checked.complete(null);
+              }));
     });
     var panel = owner.get();
     try {
       await(panel, () -> panel.unavailableReason("agent.configure") == null);
-      SwingUtilities.invokeAndWait(() -> form.get().primaryButton().doClick());
+      SwingUtilities.invokeAndWait(() -> {
+        form.get().primaryButton().doClick();
+        waiting.set(restoreWaiting);
+      });
+      checked.get(5, TimeUnit.SECONDS);
+      if (restoreWaiting) {
+        SwingUtilities.invokeAndWait(() -> {
+          panel.run("agent.start");
+          assertNull(panel.unavailableReason("agent.start"));
+          assertFalse(((JButton) component(panel, "agentEmptyAction")).isEnabled());
+          assertFalse(selected.isDone());
+        });
+        return;
+      }
       assertEquals(
           List.of(executable.toString(), "--version"), selected.get(5, TimeUnit.SECONDS).command());
     } finally {

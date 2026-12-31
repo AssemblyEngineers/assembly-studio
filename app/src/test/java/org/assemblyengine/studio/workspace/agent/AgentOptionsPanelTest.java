@@ -10,6 +10,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -24,6 +25,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.ScriptedAgent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,6 +39,9 @@ class AgentOptionsPanelTest {
   @TempDir Path temporary;
   private final ChildProcesses children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
   private AgentPanel panel;
+  private final List<String> dispatched = new ArrayList<>();
+  private String waiting;
+  private Runnable availabilityChanged;
 
   @BeforeEach
   void canonicalSite() throws Exception {
@@ -80,7 +85,17 @@ class AgentOptionsPanelTest {
       var actions =
           new ActionContext() {
             public void run(String id) {
+              dispatched.add(id);
               holder.get().run(id);
+            }
+
+            public String unavailableReason(String id) {
+              return waiting;
+            }
+
+            public Runnable onAvailabilityChanged(Runnable listener) {
+              availabilityChanged = listener;
+              return () -> availabilityChanged = null;
             }
 
             public String commandLine(String id) {
@@ -155,6 +170,31 @@ class AgentOptionsPanelTest {
       assertNull(panel.unavailableReason("agent.new-conversation"));
       var options = (AbstractButton) find(panel, "agentOptions");
       assertEquals("Agent options", options.getAccessibleContext().getAccessibleName());
+    });
+  }
+
+  @Test
+  void headerUsesTheWindowForAvailabilityAndDispatchEvenWhenTheRestoreStartsAfterOpening()
+      throws Exception {
+    connected(Map.of("sessionId", "s", "configOptions", ompOptions()));
+    SwingUtilities.invokeAndWait(() -> {
+      var button = (AbstractButton) find(panel, "agentNewConversationButton");
+      var header = (AgentHeader) SwingUtilities.getAncestorOfClass(AgentHeader.class, button);
+      var setup = (AbstractButton) header.optionsMenu().getComponent(0);
+      assertTrue(Buttons.acts(button));
+      waiting = "A restore is waiting.";
+      availabilityChanged.run();
+      assertFalse(Buttons.acts(button));
+      assertEquals(waiting, button.getToolTipText());
+      assertFalse(setup.isEnabled());
+      assertEquals(waiting, setup.getToolTipText());
+      panel.run("agent.new-conversation");
+      assertNull(panel.unavailableReason("agent.new-conversation"));
+      waiting = null;
+      availabilityChanged.run();
+      assertTrue(Buttons.acts(button));
+      button.doClick();
+      assertEquals(List.of("agent.new-conversation"), dispatched);
     });
   }
 
