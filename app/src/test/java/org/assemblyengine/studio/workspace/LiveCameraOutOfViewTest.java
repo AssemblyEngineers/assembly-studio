@@ -58,25 +58,7 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
           """);
       live.engine().watchedFilesChanged();
       awaitReported(live, List.of("bay.marker"), List.of());
-      // The file list can lag behind the check. Repeating a reveal replaces its pending read.
-      await(
-          () ->
-              edt(() -> {
-                var editor = view.editorPanel();
-                if (!live.model().designFiles().contains(marker)
-                    || editor.opening()
-                    || editor.isBusy()) return false;
-                view.reveal("bay.marker");
-                return true;
-              }),
-          () -> "The editor was not ready to reveal " + marker);
-      await(
-          () ->
-              edt(() -> {
-                var members = view.elementInspector().currentMembers();
-                return members != null && members.members().element().name().equals("bay.marker");
-              }),
-          () -> "Marker was not selected: " + outOfView(view));
+      revealMarker(live, marker);
       assertDistantMarkerHasShowAction(view);
       SwingUtilities.invokeAndWait(
           () -> view.view3dPane().moveTo(new Camera(400, 0, 400, AWAY_FROM_SITE, 0.5, 20)));
@@ -131,6 +113,29 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
     } finally {
       live.close();
     }
+  }
+
+  private static void revealMarker(Earthwork live, Path marker) throws Exception {
+    var view = live.view();
+    // The file list can lag behind the check. Repeating a reveal replaces its pending read.
+    await(
+        () ->
+            edt(() -> {
+              var editor = view.editorPanel();
+              if (!live.model().designFiles().contains(marker)
+                  || editor.opening()
+                  || editor.isBusy()) return false;
+              view.reveal("bay.marker");
+              return true;
+            }),
+        () -> "The editor was not ready to reveal " + marker);
+    await(
+        () ->
+            edt(() -> {
+              var members = view.elementInspector().currentMembers();
+              return members != null && members.members().element().name().equals("bay.marker");
+            }),
+        () -> "Marker was not selected: " + outOfView(view));
   }
 
   /// A repeated Move block and unselected agent additions each get a notice that frames them.
