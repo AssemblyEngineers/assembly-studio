@@ -12,7 +12,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.Theme;
@@ -30,7 +29,7 @@ final class EarthworksBoxFieldTest {
   @Test
   void areaCornersAndSizeFollowTheAcceptedDesignEdit() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var view = fixture.open(Theme.DARK, model);
     var file = fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN);
     var original = Files.readString(file);
@@ -70,7 +69,7 @@ final class EarthworksBoxFieldTest {
     onEdt(view::extensionSession).ready().get(15, SECONDS);
     fixture.selectStoredInputs(engine);
     EarthworksWorkspaceFixture.awaitGrade(engine, 60);
-    SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+    SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
     awaitState(
         () -> area(view) != null && area(view).maximum().axis(0).input().isEnabled(),
         "the editable Earthworks area",

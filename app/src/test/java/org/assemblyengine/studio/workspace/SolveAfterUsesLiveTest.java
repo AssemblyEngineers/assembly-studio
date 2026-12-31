@@ -12,9 +12,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JButton;
-import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -24,8 +22,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /// Solve follows the site's `uses` line while the site stays open.
 class SolveAfterUsesLiveTest {
-  private static final Path SITE = Path.of("site.ae");
-  private static final String USES = "  uses = [\"earthworks\"]\n";
+  private static final Path SITE = Path.of("world.ae");
+  private static final String USES = "uses = [\"earthworks\"]";
   private static final String GRADE_ACTION = "extension.earthworks.action.solve";
 
   @TempDir Path temporary;
@@ -33,12 +31,12 @@ class SolveAfterUsesLiveTest {
   @Test
   void anAddedUsesLineOffersSolve() throws Exception {
     var fixture = unsolved();
+    var model = fixture.world();
     var design = Files.readString(fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN));
     var declared = Files.readString(fixture.site().resolve(SITE));
     assertTrue(declared.contains(USES), declared);
     Files.writeString(fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN), "");
     Files.writeString(fixture.site().resolve(SITE), declared.replace(USES, ""));
-    var model = DemoSite.openLocal(fixture.site());
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);
     try {
@@ -62,8 +60,8 @@ class SolveAfterUsesLiveTest {
   @Test
   void aRemovedUsesLineRefusesSolve() throws Exception {
     var fixture = unsolved();
+    var model = fixture.world();
     var declared = Files.readString(fixture.site().resolve(SITE));
-    var model = DemoSite.openLocal(fixture.site());
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);
     try {
@@ -88,8 +86,7 @@ class SolveAfterUsesLiveTest {
   }
 
   private EarthworksWorkspaceFixture unsolved() throws IOException {
-    var site = EarthworksSite.copyTo(temporary.resolve("site"), EarthworksSite.Contents.UNSOLVED);
-    return new EarthworksWorkspaceFixture(site, site.preferences(temporary.resolve("state")));
+    return EarthworksWorkspaceFixture.copyUnsolved(temporary);
   }
 
   private static void ready(
@@ -107,7 +104,7 @@ class SolveAfterUsesLiveTest {
     EarthworksWorkspaceFixture.awaitGrade(engine, 20);
     onEdt(() -> {
       view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN);
-      view.reveal("grade");
+      view.reveal("bay.grade");
       return null;
     });
   }

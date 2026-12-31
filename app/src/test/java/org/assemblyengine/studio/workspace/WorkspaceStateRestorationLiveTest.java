@@ -50,6 +50,7 @@ import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -62,7 +63,7 @@ class WorkspaceStateRestorationLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final String OUT_OF_DATE = "The design changed after this solve. Solve again.";
-  private static final String BERM_SOLVE_REASON = "Select grade for berm’s solve controls.";
+  private static final String BERM_SOLVE_REASON = "Select bay.grade for bay.berm’s solve controls.";
 
   @TempDir Path temporary;
 
@@ -119,7 +120,7 @@ class WorkspaceStateRestorationLiveTest {
       throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     fixture.editDesign(fixtureEdit);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var window = new Focus();
     var view =
         edt(() -> {
@@ -159,7 +160,7 @@ class WorkspaceStateRestorationLiveTest {
     fixture.savedInputs().select(live.engine());
     EarthworksWorkspaceFixture.awaitGrade(live.engine(), 90);
     SwingUtilities.invokeAndWait(() -> {
-      if (selectGrade) view.reveal("grade");
+      if (selectGrade) view.reveal("bay.grade");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     if (selectGrade) {
@@ -189,8 +190,8 @@ class WorkspaceStateRestorationLiveTest {
         source.setCaretPosition(source.getText().indexOf("areas"));
       });
       await(
-          () -> edt(() -> solve.isVisible() && "Solve grade".equals(solve.getText())),
-          () -> "Solve grade did not appear: " + edt(solve::getText));
+          () -> edt(() -> solve.isVisible() && "Solve bay.grade".equals(solve.getText())),
+          () -> "Solve bay.grade did not appear: " + edt(solve::getText));
       var placed = edt(() -> place(view, solve));
       // An engine that never answers stays in its start, as a slow one does for its first minute.
       live.engine().connect(List.of("/bin/sleep", "60"), live.site());
@@ -208,10 +209,11 @@ class WorkspaceStateRestorationLiveTest {
         var inspector = text(view.elementInspector());
         assertFalse(inspector.contains("No element selected"), inspector);
         assertTrue(
-            inspector.contains("The engine is starting. grade shows when it is ready."), inspector);
-        assertEquals("grade", view.selectedElementForTest());
+            inspector.contains("The engine is starting. bay.grade shows when it is ready."),
+            inspector);
+        assertEquals("bay.grade", view.selectedElementForTest());
         assertTrue(
-            text(view.editorPanel()).contains("grade.ae  ›  grade  ›  earthwork"),
+            text(view.editorPanel()).contains("bay/grade.ae  ›  bay.grade  ›  earthwork"),
             "The breadcrumb keeps grade: " + text(view.editorPanel()));
         assertTrue(solve.isVisible() && solve.getParent().isVisible(), "Solve keeps its place");
         assertFalse(solve.isEnabled());
@@ -236,8 +238,8 @@ class WorkspaceStateRestorationLiveTest {
     try {
       var solve = live.solve();
       await(
-          () -> edt(() -> solve.isVisible() && "Solve grade".equals(solve.getText())),
-          () -> "Solve grade did not appear: " + edt(solve::getText));
+          () -> edt(() -> solve.isVisible() && "Solve bay.grade".equals(solve.getText())),
+          () -> "Solve bay.grade did not appear: " + edt(solve::getText));
       assertTrue(
           edt(() ->
               view.elementInspector()
@@ -247,7 +249,7 @@ class WorkspaceStateRestorationLiveTest {
                   .containsValue(SolveState.CURRENT)),
           "The saved grade solve is current");
       var placed = edt(() -> place(view, solve));
-      SwingUtilities.invokeAndWait(() -> view.reveal("berm"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.berm"));
       await(
           () -> edt(() -> BERM_SOLVE_REASON.equals(solve.getToolTipText())),
           () -> "Solve did not name berm's solver: " + edt(solve::getToolTipText));
@@ -263,7 +265,7 @@ class WorkspaceStateRestorationLiveTest {
         assertEquals(
             "Solve. " + BERM_SOLVE_REASON, solve.getAccessibleContext().getAccessibleName());
         var ownerNotice = (JTextComponent) named(preview, "previewSolvingElements");
-        assertEquals("Go to grade for this element’s solve controls.", ownerNotice.getText());
+        assertEquals("Go to bay.grade for this element’s solve controls.", ownerNotice.getText());
         assertEquals(placed.getLocation(), place(view, solve).getLocation());
       });
       ReviewScreenshotTest.shoot("landform-run-widget", theme, view, WINDOW);
@@ -292,8 +294,8 @@ class WorkspaceStateRestorationLiveTest {
     var preview = view.view3dPane();
     try {
       var solve = live.solve();
-      String reason = "Select grade or finish for berm’s solve controls.";
-      SwingUtilities.invokeAndWait(() -> view.reveal("berm"));
+      String reason = "Select bay.grade or bay.finish for bay.berm’s solve controls.";
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.berm"));
       await(
           () -> edt(() -> reason.equals(solve.getToolTipText())),
           () -> "Solve did not name both earthworks: " + edt(solve::getToolTipText));
@@ -318,7 +320,8 @@ class WorkspaceStateRestorationLiveTest {
   private static void assertNarrowSolveOwnerNotice(Container preview) {
     var sentence = (JTextComponent) named(preview, "previewSolvingElements");
     var action = (JButton) named(preview, "previewGoToSolvingElement");
-    assertEquals("Go to grade or finish for this element’s solve controls.", sentence.getText());
+    assertEquals(
+        "Go to bay.grade or bay.finish for this element’s solve controls.", sentence.getText());
     assertEquals(sentence.getText(), sentence.getAccessibleContext().getAccessibleName());
     assertEquals("Go to element…", action.getText());
     assertEquals(action.getText(), action.getAccessibleContext().getAccessibleName());
@@ -343,10 +346,10 @@ class WorkspaceStateRestorationLiveTest {
       assertEquals(
           List.of("cells", "earthwork", "landform", "terrace_edge", "water_body"),
           elements.stream().map(LanguageServer.Element::kind).sorted().toList());
-      for (var name : List.of("grade", "line", "pond", "marker", "berm")) {
+      for (var name : List.of("bay.grade", "bay.line", "bay.pond", "bay.marker", "bay.berm")) {
         var element =
             elements.stream().filter(e -> e.name().equals(name)).findFirst().orElseThrow();
-        assertEquals(name.equals("berm") ? 4 : 2, element.firstCharacter());
+        assertEquals(name.equals("bay.berm") ? 4 : 2, element.firstCharacter());
         SwingUtilities.invokeAndWait(() -> {
           var tree = WorkspaceTestSupport.component(view, JTree.class);
           var row = SiteTreeTest.path(tree, "element:" + name);
@@ -450,7 +453,7 @@ class WorkspaceStateRestorationLiveTest {
       assertFalse(edt(() -> texts(view.view3dPane()).contains("Solve to make cells.")));
       ReviewScreenshotTest.shoot("caret-outside-solved-design", theme, view, WINDOW);
 
-      var grade = live.site().resolve("grade.ae");
+      var grade = live.site().resolve(EarthworksWorkspaceFixture.DESIGN);
       var engine = live.engine();
       var beforeReload = engine.fileVersions();
       Files.writeString(grade, Files.readString(grade) + "# external change 1\n");
@@ -530,7 +533,7 @@ class WorkspaceStateRestorationLiveTest {
       assertTrue(at >= 0);
       source.select(at, at + "level = -60".length());
       source.replaceSelection("level = -61");
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
     await(
         () -> live.engine().diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
@@ -598,10 +601,10 @@ class WorkspaceStateRestorationLiveTest {
         (JTextComponent)
             named(proposals(view.proposals()).pane().component(), "reviewSolveAgainReason");
     assertEquals("Select an element to solve it.", reason.getText());
-    view.selectElementForTest("grade");
+    view.selectElementForTest("bay.grade");
     BlockedButtons.assertInert(again);
     assertTrue(reason.isVisible(), "The reason for waiting must be visible");
-    assertEquals("Loading grade. Solve is offered when it has loaded.", reason.getText());
+    assertEquals("Loading bay.grade. Solve is offered when it has loaded.", reason.getText());
     assertEquals(again.getToolTipText(), reason.getText());
     assertEquals(again.getAccessibleContext().getAccessibleDescription(), reason.getText());
     var runSolve = (JButton) named(view, "workspaceSolve");
@@ -671,9 +674,9 @@ class WorkspaceStateRestorationLiveTest {
       await(
           () ->
               edt(() ->
-                  "Solve grade".equals(solve.getText())
+                  "Solve bay.grade".equals(solve.getText())
                       && SOLVE.equals(solve.getClientProperty("studio.actionId"))),
-          () -> "Solve grade did not appear: " + edt(solve::getText));
+          () -> "Solve bay.grade did not appear: " + edt(solve::getText));
       var placed = edt(() -> place(view, solve));
       SwingUtilities.invokeAndWait(() -> source.setCaretPosition(3));
       await(
@@ -689,12 +692,12 @@ class WorkspaceStateRestorationLiveTest {
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         assertNull(view.selectedElementForTest());
-        assertEquals("Solve grade", solve.getText());
+        assertEquals("Solve bay.grade", solve.getText());
         assertTrue(solve.isEnabled());
         assertEquals("solve.last-element", solve.getClientProperty("studio.actionId"));
-        assertEquals("Selects grade and solves it.", solve.getToolTipText());
+        assertEquals("Selects bay.grade and solves it.", solve.getToolTipText());
         assertEquals(
-            "Solve grade. Selects grade and solves it.",
+            "Solve bay.grade. Selects bay.grade and solves it.",
             solve.getAccessibleContext().getAccessibleName());
         assertEquals(placed.getLocation(), place(view, solve).getLocation());
       });
@@ -705,13 +708,14 @@ class WorkspaceStateRestorationLiveTest {
           () ->
               edt(() ->
                   view.elementInspector().currentAddress() != null
-                      && "grade".equals(InspectorTestHooks.shownElement(view.elementInspector()))),
+                      && "bay.grade"
+                          .equals(InspectorTestHooks.shownElement(view.elementInspector()))),
           () -> "The Inspector did not show grade: " + edt(() -> text(view.elementInspector())));
       await(
           () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
-          () -> "Solve grade did not solve grade: " + state(view));
+          () -> "Solve bay.grade did not solve grade: " + state(view));
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals("grade", view.selectedElementForTest());
+        assertEquals("bay.grade", view.selectedElementForTest());
         assertEquals(caret, source.getCaretPosition(), "Solve leaves the caret where it is");
       });
       ReviewScreenshotTest.shoot("last-selected-element-solved", theme, view, WINDOW);
@@ -725,8 +729,8 @@ class WorkspaceStateRestorationLiveTest {
       WorkspaceView view, JButton solve, JTextComponent source, int caret) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       solve.doClick(0);
-      assertEquals("grade", view.selectedElementForTest());
-      assertEquals("grade", view.view3dPane().sliceView().selected());
+      assertEquals("bay.grade", view.selectedElementForTest());
+      assertEquals("bay.grade", view.view3dPane().sliceView().selected());
       assertEquals(caret, source.getCaretPosition(), "Solve leaves the caret where it is");
     });
     SolvePreviewSteps.start(view);
@@ -756,6 +760,7 @@ class WorkspaceStateRestorationLiveTest {
             new Rectangle(1512, -200, 2560, 1440), new Rectangle(1512, -175, 2560, 1415));
     var placed = new Rectangle(1700, -100, 1600, 1000);
     var live = open(Theme.DARK, UnaryOperator.identity());
+    var world = live.engine().world().orElseThrow();
     try {
       assertNull(
           edt(() -> live.view().savedWindowBounds(List.of(laptop, display))),
@@ -772,13 +777,13 @@ class WorkspaceStateRestorationLiveTest {
         new SiteState.Window(
             new SiteState.Bounds(1700, -100, 1600, 1000),
             new SiteState.Bounds(1512, -200, 2560, 1440)),
-        SiteStateStore.open(states, live.site()).load().window());
+        SiteMemory.prepare(states, new SiteScope(live.site(), world)).saved().window());
     var other = Files.createDirectories(temporary.resolve("other"));
     assertNull(SiteMemory.prepare(states, other).saved().window(), "The place is the site's own");
 
     var reopened =
         edt(() ->
-            WorkspaceView.of(DemoSite.openLocal(live.site()))
+            WorkspaceView.of(DemoSite.openWorld(world))
                 .changeTheme(t -> {})
                 .preferences(preferences)
                 .build());

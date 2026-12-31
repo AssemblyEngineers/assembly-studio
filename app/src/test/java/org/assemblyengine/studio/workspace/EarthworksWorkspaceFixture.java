@@ -10,12 +10,14 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -23,7 +25,8 @@ import org.assemblyengine.studio.workspace.editor.SessionOperations;
 
 /// Gives each scenario its own site and consent while using the pinned engine with local inputs.
 record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences preferences) {
-  static final Path DESIGN = Path.of("grade.ae");
+  static final Path SOURCE_DESIGN = Path.of("grade.ae");
+  static final Path DESIGN = Path.of("bay").resolve(SOURCE_DESIGN);
 
   static EarthworksWorkspaceFixture copy(Path temporary) throws IOException {
     return copyTo(temporary.resolve("site"), temporary.resolve("state"));
@@ -32,6 +35,28 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
   static EarthworksWorkspaceFixture copyTo(Path site, Path state) throws IOException {
     var fixture = EarthworksSite.copyTo(site);
     return new EarthworksWorkspaceFixture(fixture, fixture.preferences(state));
+  }
+
+  /// Copy the original layout for setup edits, then convert it before reading world files.
+  static EarthworksWorkspaceFixture copyUnsolved(Path temporary) throws IOException {
+    var fixture =
+        EarthworksSite.copyTo(temporary.resolve("site"), EarthworksSite.Contents.UNSOLVED);
+    return new EarthworksWorkspaceFixture(fixture, fixture.preferences(temporary.resolve("state")));
+  }
+
+  /// Apply any changes to the fixture before opening. Reopening the same world only inspects it.
+  DemoSite world() throws IOException {
+    return world(fixture);
+  }
+
+  static DemoSite world(EarthworksSite fixture) throws IOException {
+    var root = fixture.site();
+    if (Files.exists(root.resolve("site.ae"))) WorldServeFixture.convert(fixture.engine(), root);
+    return DemoSite.openWorld(WorldServeFixture.scope(fixture.engine(), root).inspection());
+  }
+
+  void connect(LanguageServerSession session) throws IOException {
+    WorldServeFixture.scope(executable(), site()).connect(session, Engine.of(executable()));
   }
 
   Path site() {
@@ -89,20 +114,28 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
       throws InterruptedException {
     EngineWaits.await(
         engine,
-        () -> engine.elements().stream().anyMatch(element -> element.name().equals("grade")),
+        () -> engine.elements().stream().anyMatch(element -> element.name().equals("bay.grade")),
         Duration.ofSeconds(timeoutSeconds),
         () -> "The engine did not publish grade");
   }
 
   void editDesign(UnaryOperator<String> edit) throws IOException {
-    var design = site().resolve(DESIGN);
+    var design = site().resolve(SOURCE_DESIGN);
     Files.writeString(design, edit.apply(Files.readString(design)));
   }
 
+  Inputs sourceInputs() throws IOException {
+    return inputs(".ae");
+  }
+
   Inputs savedInputs() throws IOException {
+    return inputs(".ae-world");
+  }
+
+  private Inputs inputs(String store) throws IOException {
     return new Inputs(
-        EarthworksSite.selector(site().resolve(".ae/snapshots")),
-        EarthworksSite.selector(site().resolve(".ae/registry")));
+        EarthworksSite.selector(site().resolve(store).resolve("snapshots")),
+        EarthworksSite.selector(site().resolve(store).resolve("registry")));
   }
 
   static String selector(Path file) {

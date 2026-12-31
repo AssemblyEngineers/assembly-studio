@@ -45,7 +45,6 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Contributions.LevelRange;
 import org.assemblyengine.studio.api.Jobs;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -81,7 +80,7 @@ class LiveSelectionTest {
       "Level -58 can’t be reached. Reachable levels: -62 to -60.";
   private static final String WAIT_FOR_LEVEL_CHECK = "Wait for the level check to finish.";
   private static final Jobs.Subject PAD_LEVEL =
-      new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
+      new Jobs.Subject("bay.grade", "pads", OptionalInt.of(0), Optional.of("level"));
   private static final LevelRange PAD_LEVEL_RANGE = new LevelRange(-62, -60);
 
   @TempDir Path temporary;
@@ -132,7 +131,7 @@ class LiveSelectionTest {
     var site = fixture.site();
     var design = site.resolve("grade.ae");
     Files.writeString(design, fixtureEdit.apply(Files.readString(design)));
-    var model = DemoSite.openLocal(site);
+    var model = EarthworksWorkspaceFixture.world(fixture);
     var preferences = fixture.preferences(temporary.resolve("state"));
     var view =
         edt(() -> {
@@ -147,21 +146,22 @@ class LiveSelectionTest {
     });
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
     await(() ->
         engine.state() == LanguageServer.State.READY
             || engine.state() == LanguageServer.State.PAUSED);
-    try (var snapshots = Files.list(site.resolve(".ae/snapshots"));
-        var registries = Files.list(site.resolve(".ae/registry"))) {
+    try (var snapshots = Files.list(site.resolve(".ae-world/snapshots"));
+        var registries = Files.list(site.resolve(".ae-world/registry"))) {
       engine
           .setContext(
               LanguageContext.Change.select(selector(snapshots.toList())),
               LanguageContext.Change.select(selector(registries.toList())))
           .get(60, TimeUnit.SECONDS);
     }
-    await(() -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")));
+    await(() -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade")));
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("grade");
+      view.reveal("bay.grade");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     await(() -> edt(() -> view.elementInspector().currentAddress() != null));
@@ -396,7 +396,7 @@ class LiveSelectionTest {
                     "Pad 2 needs a ground survey in Area 2. Solve to check its level.")),
             earthworksContext(view)
                 .levelRange(
-                    new Jobs.Subject("grade", "pads", OptionalInt.of(1), Optional.of("level")),
+                    new Jobs.Subject("bay.grade", "pads", OptionalInt.of(1), Optional.of("level")),
                     Optional.empty()));
         var field = (JTextField) named(view.elementInspector(), "field-pads-1-level");
         live.window().grant(field);
@@ -497,7 +497,7 @@ class LiveSelectionTest {
             .findFirst()
             .orElseThrow();
     var resetName = reset.getAccessibleContext().getAccessibleName();
-    assertTrue(resetName.startsWith("Reset to site value "), resetName);
+    assertTrue(resetName.startsWith("Reset to assembly value "), resetName);
     assertEquals("inspector.resetToSite", reset.getActionCommand());
     reset.doClick(0);
   }
@@ -509,7 +509,7 @@ class LiveSelectionTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         view.view3dPane().sliceView().setLayerY(-60);
-        view.reveal("berm");
+        view.reveal("bay.berm");
       });
       await(() ->
           edt(() ->
@@ -519,7 +519,7 @@ class LiveSelectionTest {
                       .members()
                       .element()
                       .name()
-                      .equals("berm")
+                      .equals("bay.berm")
                   && view.elementInspector().currentAddress() != null));
       SwingUtilities.invokeAndWait(() -> {
         // At this width the task slot shows one pane, Site first; these checks work in
@@ -540,7 +540,8 @@ class LiveSelectionTest {
       var vertex = new ShapeId("points", 2, null);
       settle(view, vertex, "grip");
       assertEquals(
-          "berm", edt(() -> view.elementInspector().currentMembers().members().element().name()));
+          "bay.berm",
+          edt(() -> view.elementInspector().currentMembers().members().element().name()));
       ReviewScreenshotTest.shootEveryTheme("select-landform-grip", view, WINDOW);
       editLandformHeight(live);
       await(
@@ -548,7 +549,7 @@ class LiveSelectionTest {
           () -> "The landform did not name its solving element");
       SwingUtilities.invokeAndWait(() -> {
         var sentence = (JTextComponent) named(view.view3dPane(), "previewSolvingElements");
-        assertEquals("Go to grade for this element’s solve controls.", sentence.getText());
+        assertEquals("Go to bay.grade for this element’s solve controls.", sentence.getText());
         assertEquals(sentence.getText(), sentence.getAccessibleContext().getAccessibleName());
         assertNotEquals(
             "Solve to make cells.", view.view3dPane().designState().preview().orElse(""));
@@ -558,7 +559,7 @@ class LiveSelectionTest {
       await(() ->
           edt(() ->
               view.elementInspector().currentMembers() != null
-                  && "grade"
+                  && "bay.grade"
                       .equals(
                           view.elementInspector().currentMembers().members().element().name())));
     } finally {
@@ -656,7 +657,7 @@ class LiveSelectionTest {
         var header = (JLabel) named(view.elementInspector(), "inspectorElementName");
         var selectedRegion = (JComponent) named(view.elementInspector(), "inspectorSelectedRegion");
         var message = (JComponent) named(view.elementInspector(), "inspectorMessage");
-        assertEquals("grade", header.getText());
+        assertEquals("bay.grade", header.getText());
         assertTrue(selectedRegion.isVisible());
         assertTrue(message.isVisible());
         assertTrue(SwingUtilities.isDescendingFrom(message, selectedRegion));
@@ -827,8 +828,10 @@ class LiveSelectionTest {
         var earthworks = earthworksContext(view);
         var range = earthworks.levelRange(PAD_LEVEL, Optional.empty());
         // Hold the real survey's answer back until the builder has clicked.
+        var localPadLevel =
+            new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
         earthworks.levelRanges((address, footprint) ->
-            ready[0] && address.equals(PAD_LEVEL) ? range : Optional.empty());
+            ready[0] && address.equals(localPadLevel) ? range : Optional.empty());
         view.view3dPane().setMode(ViewMode.ELEVATION);
         view.run("inspector.pickLevel");
         for (int pass = 0; pass < 4; pass++) layout(view);

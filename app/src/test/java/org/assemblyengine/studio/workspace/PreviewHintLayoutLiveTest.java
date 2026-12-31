@@ -26,7 +26,6 @@ import javax.swing.JLayeredPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -51,7 +50,7 @@ class PreviewHintLayoutLiveTest {
   @EnumSource(Theme.class)
   void landformHintAndCaptionFitBesideBothToolRails(Theme theme) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(theme, model);
     try {
@@ -170,14 +169,14 @@ class PreviewHintLayoutLiveTest {
                 && !view.editorPanel().isBusy(),
         "the open design file");
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("berm");
+      view.reveal("bay.berm");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     awaitState(view.view3dPane()::topCutChosenForTest, "the first cut Studio picks");
     SwingUtilities.invokeAndWait(() -> view.view3dPane().sliceView().setLayerY(0));
     awaitState(
         () ->
-            "berm".equals(InspectorTestHooks.shownElement(view.elementInspector()))
+            "bay.berm".equals(InspectorTestHooks.shownElement(view.elementInspector()))
                 && view.shapesForTest()
                     .currentShape()
                     .filter(shape -> POINTS.equals(shape.id()))

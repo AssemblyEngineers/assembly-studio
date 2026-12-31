@@ -36,7 +36,6 @@ import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -126,7 +125,7 @@ class FieldSourceRealTest {
     var site = fixture.site();
     var grade = site.resolve("grade.ae");
     Files.writeString(grade, design.apply(Files.readString(grade)));
-    var model = DemoSite.openLocal(site);
+    var model = EarthworksWorkspaceFixture.world(fixture);
     var preferences = fixture.preferences(temporary.resolve("state"));
     var window = new Focus();
     // The workspace watches Escape through the focus manager it is built under.
@@ -143,7 +142,8 @@ class FieldSourceRealTest {
     var engine = (LanguageServerSession) model.lsp();
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
     var timeout = Duration.ofSeconds(FIXTURE_TIMEOUT_SECONDS);
     EngineWaits.await(
         engine,
@@ -152,8 +152,8 @@ class FieldSourceRealTest {
                 || engine.state() == LanguageServer.State.PAUSED,
         timeout,
         () -> "The fixture engine did not become ready: " + engine.state());
-    try (var snapshots = Files.list(site.resolve(".ae/snapshots"));
-        var registries = Files.list(site.resolve(".ae/registry"))) {
+    try (var snapshots = Files.list(site.resolve(".ae-world/snapshots"));
+        var registries = Files.list(site.resolve(".ae-world/registry"))) {
       engine
           .setContext(
               LanguageContext.Change.select(selector(snapshots.toList())),
@@ -162,11 +162,11 @@ class FieldSourceRealTest {
     }
     EngineWaits.await(
         engine,
-        () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+        () -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade")),
         timeout,
         () -> "The engine never listed grade");
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("grade");
+      view.reveal("bay.grade");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     SwingTestSignals.awaitState(
@@ -213,7 +213,7 @@ class FieldSourceRealTest {
           "Area 2 in the Inspector",
           FIXTURE_TIMEOUT_SECONDS);
       var before = live.source();
-      var grade = live.site().resolve("grade.ae");
+      var grade = live.site().resolve(EarthworksWorkspaceFixture.DESIGN);
       var saved = Files.readString(grade);
       var field =
           edt(() -> {
@@ -250,8 +250,8 @@ class FieldSourceRealTest {
     }
   }
 
-  /// Reset to site value removes the override's whole line from the file, and the Slopes rows keep
-  /// their labels beside their fields whether or not one of them overrides the site.
+  /// Reset to assembly value removes the override's whole line from the file, and the Slopes rows
+  /// keep their labels beside their fields whether or not one of them overrides the assembly.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void resetToSiteValueLeavesNoLineAndSlopesKeepOneLayout(Theme theme) throws Exception {
@@ -261,7 +261,7 @@ class FieldSourceRealTest {
     try {
       SwingTestSignals.awaitState(
           () -> resetButton(view.elementInspector(), "cut_slope") != null,
-          "Reset to site value for the cut slope",
+          "Reset to assembly value for the cut slope",
           FIXTURE_TIMEOUT_SECONDS);
       var reset = edt(() -> resetButton(view.elementInspector(), "cut_slope"));
       assertNotNull(reset);
@@ -271,7 +271,7 @@ class FieldSourceRealTest {
           edt(() -> {
             for (int pass = 0; pass < 4; pass++) layout(view);
             var resetName = reset.getAccessibleContext().getAccessibleName();
-            assertTrue(resetName.startsWith("Reset to site value "), resetName);
+            assertTrue(resetName.startsWith("Reset to assembly value "), resetName);
             assertEquals(
                 beside(view, "field-fill_slope"),
                 beside(view, "field-cut_slope"),
@@ -294,7 +294,7 @@ class FieldSourceRealTest {
               named(view.elementInspector(), "source-cut_slope--1-null")
                       instanceof ValueSource source
                   && source.source() == ValueSource.Source.SITE,
-          "the Inspector to show the site value",
+          "the Inspector to show the assembly value",
           FIXTURE_TIMEOUT_SECONDS);
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
@@ -314,7 +314,7 @@ class FieldSourceRealTest {
     var live = open(theme, UnaryOperator.identity());
     var view = live.view();
     try {
-      var padLevel = new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
+      var padLevel = new Jobs.Subject("bay.grade", "pads", OptionalInt.of(0), Optional.of("level"));
       SwingTestSignals.awaitState(
           () ->
               earthworks(view).levelRange(padLevel, Optional.empty()).isPresent()
@@ -553,7 +553,7 @@ class FieldSourceRealTest {
   private static void awaitResetStatus(WorkspaceView view) throws Exception {
     try {
       SwingTestSignals.awaitState(
-          () -> view.statusBar().message().startsWith("Cut slope uses the site value"),
+          () -> view.statusBar().message().startsWith("Cut slope uses the assembly value"),
           "the cut slope reset confirmation",
           FIXTURE_TIMEOUT_SECONDS);
     } catch (AssertionError failure) {

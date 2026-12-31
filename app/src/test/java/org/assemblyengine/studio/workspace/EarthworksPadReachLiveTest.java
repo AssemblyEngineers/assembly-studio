@@ -78,7 +78,7 @@ class EarthworksPadReachLiveTest extends EarthworksPadReachSupport {
                         "level = -60 },\n"
                             + "    { box = { min = [1, -32, 2] max = [2, -20, 3] } level = -61 }\n"
                             + "  ]"));
-    var level = new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
+    var level = new Jobs.Subject("bay.grade", "pads", OptionalInt.of(0), Optional.of("level"));
     var view = live.view();
     try {
       awaitUnchecked(
@@ -116,7 +116,7 @@ class EarthworksPadReachLiveTest extends EarthworksPadReachSupport {
       solveAndAccept(live.view());
       awaitUnchecked(
           live,
-          new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level")),
+          new Jobs.Subject("bay.grade", "pads", OptionalInt.of(0), Optional.of("level")),
           "Terrace 1 can change the slopes around Pad 1. Solve to check its level.");
       ReviewScreenshotTest.shoot("pad-near-terrace-slope", theme, live.view(), WINDOW);
     } finally {

@@ -24,7 +24,6 @@ import javax.swing.AbstractButton;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
-import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions.LevelRange;
 import org.assemblyengine.studio.api.Contributions.LevelSettings;
@@ -32,7 +31,6 @@ import org.assemblyengine.studio.api.Contributions.NoLevel;
 import org.assemblyengine.studio.api.Contributions.ReachableLevels;
 import org.assemblyengine.studio.api.Contributions.UncheckedLevel;
 import org.assemblyengine.studio.api.Jobs;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.JobClient;
@@ -54,11 +52,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 class EarthworksProtectionLiveTest {
   private static final Path DESIGN = EarthworksWorkspaceFixture.DESIGN;
-  private static final Path BOUNDARY = Path.of("boundary.ae");
+  private static final Path BOUNDARY = Path.of("bay/boundary.ae");
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final String PAD = "extension.earthworks.action.pad";
   private static final Jobs.Subject PAD_LEVEL =
-      new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
+      new Jobs.Subject("bay.grade", "pads", OptionalInt.of(0), Optional.of("level"));
   private static final int GROUND = -61;
   private static final int FILL = -60;
   private static final int PLAN_LAYER = -56;
@@ -83,12 +81,11 @@ class EarthworksProtectionLiveTest {
 
   @Test
   void aSecondDesignFileWithdrawsAndRestoresTheSurveyedPadLevel() throws Exception {
-    var site = EarthworksSite.copyTo(temporary.resolve("site"), EarthworksSite.Contents.UNSOLVED);
-    Files.writeString(site.site().resolve(DESIGN), GRADE);
-    Files.writeString(site.site().resolve(BOUNDARY), "# Site protection\n");
-    var fixture =
-        new EarthworksWorkspaceFixture(site, site.preferences(temporary.resolve("state")));
-    var model = DemoSite.openLocal(fixture.site());
+    var fixture = EarthworksWorkspaceFixture.copyUnsolved(temporary);
+    var site = fixture.fixture();
+    Files.writeString(site.site().resolve(EarthworksWorkspaceFixture.SOURCE_DESIGN), GRADE);
+    Files.writeString(site.site().resolve("boundary.ae"), "# Site protection\n");
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);
     try {
@@ -98,7 +95,8 @@ class EarthworksProtectionLiveTest {
       awaitProtections(view, List.of());
       acceptFreshSurvey(view);
       assertTrue(
-          Files.isRegularFile(site.site().resolve("data/stores/earthworks/grade/ground.aeground")));
+          Files.isRegularFile(
+              site.site().resolve("bay/data/stores/earthworks/grade/ground.aeground")));
       awaitInspectorRange(view, true);
       startToolbarPad(view);
       checkToolbarPick(view, true);
@@ -157,7 +155,7 @@ class EarthworksProtectionLiveTest {
     fixture.selectStoredInputs(engine);
     EarthworksWorkspaceFixture.awaitGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("grade");
+      view.reveal("bay.grade");
       view.dockHost().showPane("inspector");
       view.view3dPane().setMode(ViewMode.PLAN);
       view.setSize(1440, 900);
@@ -263,7 +261,7 @@ class EarthworksProtectionLiveTest {
 
   private static Optional<List<Jobs.Box>> protections(WorkspaceView view) {
     return view.elementInspector()
-        .levelSettings("earthworks", "grade")
+        .levelSettings("earthworks", "bay.grade")
         .flatMap(LevelSettings::protections);
   }
 

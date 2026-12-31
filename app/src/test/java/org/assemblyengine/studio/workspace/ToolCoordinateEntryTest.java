@@ -31,7 +31,6 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.Theme;
@@ -58,13 +57,13 @@ class ToolCoordinateEntryTest {
   @Test
   void theAreaCoordinateEntryFitsTheWorkspaceBeforeAndAfterResize() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var model = fixture.world();
     var design = fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN);
     var original = Files.readString(design);
     var previous = onEdt(KeyboardFocusManager::getCurrentKeyboardFocusManager);
     var focus = new Focus();
     SwingUtilities.invokeAndWait(() -> KeyboardFocusManager.setCurrentKeyboardFocusManager(focus));
     try {
-      var model = DemoSite.openLocal(fixture.site());
       var view = fixture.open(Theme.LIGHT, model);
       try {
         loadArea(fixture, view, (LanguageServerSession) model.lsp(), focus);
@@ -104,7 +103,7 @@ class ToolCoordinateEntryTest {
     SwingUtilities.invokeAndWait(() -> {
       DrawingTestHooks.focusRequest(view.toolsForTest(), focus::grant);
       view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1);
-      view.reveal("grade");
+      view.reveal("bay.grade");
       view.dockHost().showPane("inspector");
     });
     awaitState(() -> view.elementInspector().currentAddress() != null, "grade selection", 60);

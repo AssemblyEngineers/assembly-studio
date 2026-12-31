@@ -16,9 +16,9 @@ class EarthworksPinnedSolveLiveTest extends EarthworksPadReachSupport {
     var view = live.view();
     try {
       var unpinned = offered(live);
-      select(live, "berm");
+      select(live, "bay.berm");
       SwingTestSignals.awaitState(
-          () -> "berm".equals(InspectorTestHooks.shownElement(view.elementInspector())),
+          () -> "bay.berm".equals(InspectorTestHooks.shownElement(view.elementInspector())),
           "the Inspector to show berm",
           90);
       edt(() -> {
@@ -26,10 +26,10 @@ class EarthworksPinnedSolveLiveTest extends EarthworksPadReachSupport {
         return null;
       });
 
-      select(live, "grade");
+      select(live, "bay.grade");
 
       assertEquals(unpinned, offered(live));
-      assertEquals("berm", edt(() -> InspectorTestHooks.shownElement(view.elementInspector())));
+      assertEquals("bay.berm", edt(() -> InspectorTestHooks.shownElement(view.elementInspector())));
     } finally {
       live.close();
     }
@@ -48,7 +48,7 @@ class EarthworksPinnedSolveLiveTest extends EarthworksPadReachSupport {
     SwingTestSignals.awaitState(
         () ->
             solve.isEnabled()
-                && "Solve grade".equals(solve.getText())
+                && "Solve bay.grade".equals(solve.getText())
                 && SOLVE.equals(solve.getClientProperty("studio.actionId")),
         "Solve grade to be offered",
         90);

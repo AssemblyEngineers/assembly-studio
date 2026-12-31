@@ -77,7 +77,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 /// The whole workspace distinguishes a pending solve from an invalid source file or module.
 class NeedsSolveScreenshotTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path GRADE = Path.of("grade.ae");
+  private static final Path GRADE = EarthworksWorkspaceFixture.DESIGN;
   @TempDir Path temporary;
 
   @ParameterizedTest
@@ -126,7 +126,8 @@ class NeedsSolveScreenshotTest {
       await(
           () -> {
             failOnEventException(failure);
-            return engine.elements().stream().anyMatch(element -> element.name().equals("grade"));
+            return engine.elements().stream()
+                .anyMatch(element -> element.name().equals("bay.grade"));
           },
           () -> "The engine did not publish grade on startup: " + engine.diagnostics());
       SwingUtilities.invokeAndWait(() -> {
@@ -180,7 +181,7 @@ class NeedsSolveScreenshotTest {
   private static boolean firstSelectionReady(WorkspaceView view) {
     var inspector = view.elementInspector();
     return "inspector".equals(view.dockHost().selectedTaskPane())
-        && "grade".equals(InspectorTestHooks.shownElement(inspector))
+        && "bay.grade".equals(InspectorTestHooks.shownElement(inspector))
         && new ShapeId("areas", 0, "box").equals(inspector.currentAddress())
         && named(inspector, "earthworks-solve-state") instanceof JTextComponent state
         && state.isVisible()
@@ -191,7 +192,7 @@ class NeedsSolveScreenshotTest {
         && run.isVisible()
         && run.getParent().isVisible()
         && run.isEnabled()
-        && "Solve grade".equals(run.getText())
+        && "Solve bay.grade".equals(run.getText())
         && state.getText().equals(run.getToolTipText());
   }
 
@@ -270,7 +271,7 @@ class NeedsSolveScreenshotTest {
     var run = assertInstanceOf(JButton.class, named(view, "workspaceSolve"));
     assertEquals(state.getText(), run.getToolTipText());
     assertTrue(Buttons.acts(run) && run.getWidth() > 0);
-    assertEquals("grade.ae:1", view.caretPlace());
+    assertEquals("bay/grade.ae:1", view.caretPlace());
   }
 
   private static void failOnEventException(AtomicReference<Throwable> failure) {
@@ -283,7 +284,7 @@ class NeedsSolveScreenshotTest {
     for (int row = 0; row < tree.getRowCount(); row++) {
       var path = tree.getPathForRow(row);
       var item = SiteTreeTest.item(path);
-      if (item.declaration() != null && item.declaration().name().equals("grade")) {
+      if (item.declaration() != null && item.declaration().name().equals("bay.grade")) {
         if (GraphicsEnvironment.isHeadless()) {
           tree.setSelectionPath(path);
         } else {
@@ -292,7 +293,7 @@ class NeedsSolveScreenshotTest {
         }
         return true;
       }
-      if (Path.of("grade.ae").equals(item.file())) tree.expandPath(path);
+      if (EarthworksWorkspaceFixture.DESIGN.equals(item.file())) tree.expandPath(path);
     }
     return false;
   }
@@ -302,7 +303,7 @@ class NeedsSolveScreenshotTest {
     var range = preview.yRange();
     if (range[0] > -60 || range[1] < -60) return false;
     if (preview.layerY() != -60) preview.setLayerY(-60);
-    var mark = preview.visible().stream().filter(m -> m.element().equals("grade")).findFirst();
+    var mark = preview.visible().stream().filter(m -> m.element().equals("bay.grade")).findFirst();
     if (mark.isEmpty()) return false;
     layout(view);
     preview.fit();
@@ -426,11 +427,11 @@ class NeedsSolveScreenshotTest {
             || engine.state() == LanguageServer.State.PAUSED);
     engine
         .setContext(
-            LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
-            LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
+            LanguageContext.Change.select(selector(site.resolve(".ae-world/snapshots"))),
+            LanguageContext.Change.select(selector(site.resolve(".ae-world/registry"))))
         .get(60, TimeUnit.SECONDS);
     await(
-        () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+        () -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade")),
         () ->
             "The pinned engine did not publish grade: "
                 + engine.state()
@@ -441,23 +442,26 @@ class NeedsSolveScreenshotTest {
                 + " "
                 + engine.exit());
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("grade");
+      view.reveal("bay.grade");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     await(() -> edt(() -> "Solved".equals(text(view, "earthworks-solve-state"))));
     await(() ->
         edt(() ->
             named(view, "workspaceSolve") instanceof JButton solve
-                && solve.getText().equals("Solve grade")
+                && solve.getText().equals("Solve bay.grade")
                 && solve.getToolTipText().startsWith("Solved")
-                && solve.getAccessibleContext().getAccessibleName().equals("Solve grade. Solved")));
+                && solve
+                    .getAccessibleContext()
+                    .getAccessibleName()
+                    .equals("Solve bay.grade. Solved")));
     SwingUtilities.invokeAndWait(() -> view.view3dPane().sliceView().setLayerY(-60));
     // The solve state can arrive before the preview has adopted its cells. Let Top show
     // the solved cut before editing so the pending-solve capture starts with that cut.
     SwingTestSignals.awaitState(
         () ->
             view.view3dPane().sliceView().visible().stream()
-                .anyMatch(mark -> mark.element().equals("grade")),
+                .anyMatch(mark -> mark.element().equals("bay.grade")),
         "the solved grade cells in Top at Y -60",
         30);
     return original;
@@ -472,7 +476,7 @@ class NeedsSolveScreenshotTest {
       int at = original.indexOf("[10, -56, 10]");
       assertTrue(at >= 0);
       source.replaceRange("11", at + 1, at + 3);
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
     await(
         () -> engine.diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
@@ -497,7 +501,7 @@ class NeedsSolveScreenshotTest {
       assertEquals("Changed since the last solve", FindingCopy.title(finding));
       assertTrue(FindingCopy.details(finding).startsWith("AE3005\n"));
       MenuBars.dispatch(view, "plan.again");
-      assertEquals("Solve grade first.", text(view, "statusMessage"));
+      assertEquals("Solve bay.grade first.", text(view, "statusMessage"));
       var recovery = assertInstanceOf(JButton.class, named(view, "statusRecovery"));
       assertTrue(recovery.isVisible());
       assertEquals("Solve", recovery.getText());
@@ -512,7 +516,7 @@ class NeedsSolveScreenshotTest {
     captureLayoutWidths(view, theme, "drawing");
     SwingUtilities.invokeAndWait(() -> {
       view.run("tools.cancel");
-      view.reveal("berm");
+      view.reveal("bay.berm");
     });
     await(() ->
         edt(() ->
@@ -522,7 +526,7 @@ class NeedsSolveScreenshotTest {
                     .members()
                     .element()
                     .name()
-                    .equals("berm")));
+                    .equals("bay.berm")));
     SwingUtilities.invokeAndWait(() -> {
       var slice = view.view3dPane().sliceView();
       assertEquals(-60, slice.layerY(), "Selecting the landform must not move the layer.");
@@ -538,7 +542,7 @@ class NeedsSolveScreenshotTest {
       assertFalse(hint.isVisible());
       view.run("tools.cancel");
       assertTrue(hint.isVisible(), "Cancelling restores the hint on the selected points.");
-      view.reveal("grade");
+      view.reveal("bay.grade");
       view.view3dPane().sliceView().setLayerY(-60);
     });
     await(() ->
@@ -549,7 +553,7 @@ class NeedsSolveScreenshotTest {
                     .members()
                     .element()
                     .name()
-                    .equals("grade")));
+                    .equals("bay.grade")));
     SwingUtilities.invokeAndWait(() -> {
       var solve =
           assertInstanceOf(JButton.class, named(view.elementInspector(), "earthworks-solve"));
@@ -589,7 +593,7 @@ class NeedsSolveScreenshotTest {
 
   private Earthwork openEarthwork(Theme theme, String name) throws Exception {
     var fixture = EarthworksSite.copyTo(temporary.resolve(name));
-    var model = DemoSite.openLocal(fixture.site());
+    var model = EarthworksWorkspaceFixture.world(fixture);
     return new Earthwork(
         fixture.site(),
         open(model, theme, fixture.studioModuleDigest(), fixture.engine()),
@@ -1018,7 +1022,11 @@ class NeedsSolveScreenshotTest {
         () -> edt(() -> view.unavailableReason(solveAction)));
     SolvePreviewSteps.start(view);
     await(
-        () -> edt(() -> readyMessages(view, "Pick pad level")),
+        () ->
+            edt(() ->
+                readyMessages(view, "Pick pad level")
+                    && "Solve stopped"
+                        .equals(text(view.elementInspector(), "earthworks-solve-state"))),
         () -> "The real pad stop was not addressed: " + edt(() -> text(view, "designMessageText")));
     SwingUtilities.invokeAndWait(() -> {
       var inspector = view.elementInspector();
@@ -1133,7 +1141,11 @@ class NeedsSolveScreenshotTest {
         () -> edt(() -> view.unavailableReason(solveAction)));
     SolvePreviewSteps.start(view);
     await(
-        () -> edt(() -> readyMessages(view, "Go to setting")),
+        () ->
+            edt(() ->
+                readyMessages(view, "Go to setting")
+                    && "Solve stopped"
+                        .equals(text(view.elementInspector(), "earthworks-solve-state"))),
         () ->
             "The real Area floor stop was not addressed: "
                 + edt(() -> {
@@ -1245,7 +1257,7 @@ class NeedsSolveScreenshotTest {
         assertTrue(details.getText().contains("solve state provider is incompatible"));
         var solve = assertInstanceOf(JButton.class, named(view, "workspaceSolve"));
         assertEquals(hint, solve.getToolTipText());
-        assertEquals("Solve grade. " + hint, solve.getAccessibleContext().getAccessibleName());
+        assertEquals("Solve bay.grade. " + hint, solve.getAccessibleContext().getAccessibleName());
         assertTrue(solve.isVisible());
         assertFalse(solve.isEnabled());
         assertNull(solve.getClientProperty("studio.actionId"));
@@ -1277,7 +1289,7 @@ class NeedsSolveScreenshotTest {
       int at = source.getText().indexOf(from);
       assertTrue(at >= 0, from);
       source.replaceRange(to, at, at + from.length());
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
   }
 

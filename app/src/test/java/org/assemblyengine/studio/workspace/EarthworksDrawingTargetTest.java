@@ -13,7 +13,6 @@ import java.nio.file.Path;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.Theme;
@@ -29,7 +28,7 @@ class EarthworksDrawingTargetTest {
   @Test
   void landformLineDrawsANewElementWhileTheHillStaysIntact() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var view = fixture.open(Theme.DARK, model);
     try {
       openHill(fixture, view, (LanguageServerSession) model.lsp());
@@ -37,7 +36,7 @@ class EarthworksDrawingTargetTest {
       String line = drawingAction(view, "Landform line");
       String original = onEdt(() -> view.editorPanel().currentText());
       activate(view, outline);
-      assertTrue(onEdt(() -> prompt(view).guidance()).contains("Redrawing berm."));
+      assertTrue(onEdt(() -> prompt(view).guidance()).contains("Redrawing bay.berm."));
       SwingUtilities.invokeAndWait(() -> MenuBars.dispatch(view, "tools.cancel"));
       awaitState(
           () -> view.toolsForTest().session().unavailableReason("switch") == null,
@@ -71,7 +70,7 @@ class EarthworksDrawingTargetTest {
     fixture.selectStoredInputs(engine);
     EarthworksWorkspaceFixture.awaitGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("berm");
+      view.reveal("bay.berm");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     awaitState(
@@ -81,7 +80,7 @@ class EarthworksDrawingTargetTest {
           return !tools.loading()
               && selection != null
               && !selection.readOnly()
-              && selection.members().element().name().equals("berm");
+              && selection.members().element().name().equals("bay.berm");
         },
         "retained hill settings",
         30);
@@ -108,7 +107,7 @@ class EarthworksDrawingTargetTest {
   }
 
   private static void finishLine(WorkspaceView view, String original) {
-    assertEquals("berm", view.selectedElementForTest());
+    assertEquals("bay.berm", view.selectedElementForTest());
     assertEquals(original, view.editorPanel().currentText());
     assertTrue(
         prompt(view)

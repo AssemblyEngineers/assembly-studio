@@ -34,7 +34,7 @@ class EarthworksSurveyedPadReachLiveTest extends EarthworksPadReachSupport {
     var live = open(theme, test.design(), ground);
     try {
       var level =
-          new Jobs.Subject("grade", "pads", OptionalInt.of(test.row()), Optional.of("level"));
+          new Jobs.Subject("bay.grade", "pads", OptionalInt.of(test.row()), Optional.of("level"));
       if (test.name().equals("pad-spanning-two-areas"))
         awaitUnchecked(
             live,

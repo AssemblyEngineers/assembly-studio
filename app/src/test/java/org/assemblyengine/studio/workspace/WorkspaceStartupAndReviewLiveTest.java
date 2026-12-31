@@ -5,6 +5,7 @@ import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposa
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -50,7 +51,7 @@ class WorkspaceStartupAndReviewLiveTest {
   void open() throws Exception {
     var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
     site = fixture.site();
-    model = DemoSite.openLocal(site);
+    model = EarthworksWorkspaceFixture.world(fixture);
     var preferences = fixture.preferences(temporary.resolve("state"));
     view =
         edt(() -> {
@@ -127,16 +128,17 @@ class WorkspaceStartupAndReviewLiveTest {
   /// Where the caret sits in grade.ae, then an agent's turn changes the file and Keep decides it.
   @Test
   void keepingAnAgentsChangesLeavesTheCaretWhereItWas() throws Exception {
-    WorkspaceTestSupport.awaitLoaded(view);
-    var file = Path.of("grade.ae");
+    var engine = engineWithGrade();
+    var file = EarthworksWorkspaceFixture.DESIGN;
     await(
-        () -> edt(() -> model.lsp().elements().stream().anyMatch(e -> e.name().equals("grade"))),
-        () -> "The engine did not publish grade.");
-    // The builder works on grade, then moves the caret inside it.
-    await(
-        () -> edt(() -> !view.editorPanel().isBusy()),
-        () -> "The editor did not finish its pending file operation.");
-    SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+        () ->
+            edt(() ->
+                engine.checkedWithChosenInputs()
+                    && engine.designCurrent()
+                    && !view.editorPanel().isBusy()
+                    && proposals(view.proposals()).agentTurnUnavailableReason() == null),
+        () -> "The design was not ready for the agent: " + engine.diagnostics());
+    SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
     await(
         () ->
             edt(() ->
@@ -148,23 +150,37 @@ class WorkspaceStartupAndReviewLiveTest {
 
     var turn = edt(() -> view.proposals().prepareAgentTurn()).get(30, TimeUnit.SECONDS);
     String original = Files.readString(site.resolve(file), StandardCharsets.UTF_8);
-    Files.writeString(
-        site.resolve(file),
-        original.replace("[10, -56, 10]", "[11, -56, 10]"),
-        StandardCharsets.UTF_8);
+    var changed = original.replace("[10, -56, 10]", "[11, -56, 10]");
+    Files.writeString(site.resolve(file), changed, StandardCharsets.UTF_8);
     edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(30, TimeUnit.SECONDS);
     await(
         () -> edt(() -> proposals(view.proposals()).pane().showingAgent()),
         () -> "The agent's changes never opened for review.");
 
-    SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
+    await(
+        () ->
+            edt(() ->
+                model.lsp().designCurrent()
+                    && !view.editorPanel().isBusy()
+                    && view.editorPanel().openDesignText(file).filter(changed::equals).isPresent()
+                    && !proposals(view.proposals()).busy()
+                    && view.unavailableReason("proposal.accept") == null),
+        () ->
+            "Keep is unavailable or the editor has not reloaded: "
+                + edt(() -> view.unavailableReason("proposal.accept")));
+    var messages = new LinkedHashSet<String>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.onStateChanged(() -> messages.add(view.statusBar().message()));
+      assertNull(view.unavailableReason("proposal.accept"));
+      view.run("proposal.accept");
+    });
     await(
         () ->
             edt(() ->
                 !view.proposals().isOpen()
                     && !proposals(view.proposals()).busy()
                     && !view.editorPanel().isBusy()),
-        () -> "Keep did not finish: " + allText());
+        () -> "Keep did not finish: " + edt(() -> messages.toString()) + " " + allText());
     assertEquals(file, edt(() -> view.editorPanel().currentFile()));
     assertEquals(12, edt(() -> view.editorPanel().caretLine()), "line after Keep");
     assertEquals(5, edt(() -> view.editorPanel().caretColumn()), "column after Keep");
@@ -223,7 +239,8 @@ class WorkspaceStartupAndReviewLiveTest {
     var engine = (LanguageServerSession) model.lsp();
     WorkspaceTestSupport.awaitLoaded(view);
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
     await(
         () ->
             engine.state() == LanguageServer.State.READY
@@ -231,11 +248,11 @@ class WorkspaceStartupAndReviewLiveTest {
         () -> "The engine never became ready: " + engine.state());
     engine
         .setContext(
-            LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
-            LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
+            LanguageContext.Change.select(selector(site.resolve(".ae-world/snapshots"))),
+            LanguageContext.Change.select(selector(site.resolve(".ae-world/registry"))))
         .get(60, TimeUnit.SECONDS);
     await(
-        () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+        () -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade")),
         () -> "The engine did not publish grade: " + engine.state() + " " + engine.diagnostics());
     return engine;
   }
@@ -246,7 +263,7 @@ class WorkspaceStartupAndReviewLiveTest {
       int at = source.getText().indexOf(from);
       assertTrue(at >= 0, from);
       source.replaceRange(to, at, at + from.length());
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
   }
 
@@ -270,7 +287,7 @@ class WorkspaceStartupAndReviewLiveTest {
     SwingUtilities.invokeAndWait(() -> {
       view.view3dPane().setMode(ViewMode.ELEVATION);
       view.view3dPane().setSize(900, 600);
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
     await(
         () ->
@@ -294,7 +311,11 @@ class WorkspaceStartupAndReviewLiveTest {
     SwingUtilities.invokeAndWait(() -> view.run(solve));
     SolvePreviewSteps.start(view);
     await(
-        () -> edt(() -> view.unavailableReason("proposal.accept") == null),
+        () ->
+            edt(() ->
+                model.lsp().designCurrent()
+                    && !proposals(view.proposals()).busy()
+                    && view.unavailableReason("proposal.accept") == null),
         () ->
             "The solve never opened for review: "
                 + edt(() -> view.unavailableReason("proposal.accept")));
@@ -365,7 +386,7 @@ class WorkspaceStartupAndReviewLiveTest {
       }
     });
     assertTrue(
-        wrapped.stream().anyMatch(l -> l.startsWith("checked data/solved/")),
+        wrapped.stream().anyMatch(l -> l.startsWith("checked bay/data/solved/")),
         "The solve's file names were not listed: " + wrapped);
     assertEquals(
         List.of(),

@@ -41,7 +41,6 @@ import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.EngineWaits;
@@ -65,7 +64,7 @@ abstract class EarthworksPadReachSupport {
   static final String SOLVE = "extension.earthworks.action.solve";
 
   static final Jobs.Subject PAD_TWO_LEVEL =
-      new Jobs.Subject("grade", "pads", OptionalInt.of(1), Optional.of("level"));
+      new Jobs.Subject("bay.grade", "pads", OptionalInt.of(1), Optional.of("level"));
 
   /// Every column of the two-by-two Area 2 lies on its edge. Pad 2 follows one side at the ground's
   /// height.
@@ -160,7 +159,7 @@ abstract class EarthworksPadReachSupport {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     fixture.editDesign(fixtureEdit);
     var inputs = surveyInputs(fixture, ground);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var window = new Focus();
     var view =
         edt(() -> {
@@ -198,7 +197,7 @@ abstract class EarthworksPadReachSupport {
 
   static EarthworksWorkspaceFixture.Inputs surveyInputs(
       EarthworksWorkspaceFixture fixture, GroundFixture ground) throws Exception {
-    if (ground == GroundFixture.PLAIN) return fixture.savedInputs();
+    if (ground == GroundFixture.PLAIN) return fixture.sourceInputs();
 
     var site = fixture.site();
     var snapshotFile = EarthworksSite.inputFile(site.resolve(".ae/snapshots"));
@@ -225,7 +224,7 @@ abstract class EarthworksPadReachSupport {
     live.inputs().select(live.engine());
     EarthworksWorkspaceFixture.awaitGrade(live.engine(), 90);
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("grade");
+      view.reveal("bay.grade");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     SwingTestSignals.awaitState(
@@ -388,7 +387,7 @@ abstract class EarthworksPadReachSupport {
 
   /// After closing Studio, bypass its field on the disposable site and ask the real solver.
   static void assertSolverStops(Live live, int level, String stop) throws Exception {
-    var design = live.site().resolve("grade.ae");
+    var design = live.site().resolve(EarthworksWorkspaceFixture.DESIGN);
     var source = Files.readString(design);
     var invalid = source.replace("level = -61", "level = " + level);
     assertNotEquals(source, invalid);
@@ -399,7 +398,7 @@ abstract class EarthworksPadReachSupport {
                 live.ae().toString(),
                 "--json",
                 "solve",
-                "grade",
+                "bay.grade",
                 "--component",
                 "earthworks",
                 "--solver",

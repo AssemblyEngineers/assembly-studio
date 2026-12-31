@@ -18,7 +18,6 @@ import java.util.List;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
@@ -46,7 +45,7 @@ final class EarthworksPointEditLiveTest {
       assertNotEquals(text, withAuthoredY, "The copied berm must exercise nonzero written Y");
       return withAuthoredY;
     });
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);
     try (var focus = new DesignEditUndoTest.Focus()) {
@@ -54,12 +53,12 @@ final class EarthworksPointEditLiveTest {
       onEdt(view::extensionSession).ready().get(15, SECONDS);
       fixture.selectStoredInputs(engine);
       EarthworksWorkspaceFixture.awaitGrade(engine, 60);
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       solveAndAccept(view);
 
       SwingUtilities.invokeAndWait(() -> {
         view.dockHost().showPane("inspector");
-        view.reveal("berm");
+        view.reveal("bay.berm");
       });
       var firstX = awaitPoint(view, engine, ORIGINAL);
       var source = onEdt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()));
@@ -135,7 +134,7 @@ final class EarthworksPointEditLiveTest {
     if (selected == null || selected.readOnly() || engine.checkingDesign()) return false;
     var reply = selected.members();
     var retained = reply.retained();
-    if (!reply.element().name().equals("berm")
+    if (!reply.element().name().equals("bay.berm")
         || !retained.versions().equals(engine.fileVersions())
         || engine.elementsSnapshot().filter(retained.snapshot()::equals).isEmpty()) return false;
     // A draft already shows the new X. Wait for the Engine to bind the written point before undo.

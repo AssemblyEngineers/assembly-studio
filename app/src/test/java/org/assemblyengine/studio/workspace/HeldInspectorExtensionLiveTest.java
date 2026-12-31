@@ -13,7 +13,6 @@ import java.nio.file.Path;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.shapes.LevelValidation;
 import org.assemblyengine.studio.theme.Theme;
@@ -42,7 +41,7 @@ class HeldInspectorExtensionLiveTest {
   void aHeldEarthworkKeepsItsOwnLevelCheckAndSolveState() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     Files.writeString(fixture.site().resolve(OTHER), OTHER_DESIGN);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);
     try {
@@ -54,7 +53,7 @@ class HeldInspectorExtensionLiveTest {
       fixture.selectStoredInputs(engine);
       EarthworksWorkspaceFixture.awaitGrade(engine, 60);
       SwingUtilities.invokeAndWait(() -> {
-        view.reveal("grade");
+        view.reveal("bay.grade");
         view.dockHost().showPane("inspector");
         view.setSize(1440, 900);
       });
@@ -68,32 +67,32 @@ class HeldInspectorExtensionLiveTest {
           view,
           "the held grade with nothing selected",
           () ->
-              holdNote(view).equals("Held: grade. Nothing is selected.")
-                  && "grade".equals(shown(view))
+              holdNote(view).equals("Held: bay.grade. Nothing is selected.")
+                  && "bay.grade".equals(shown(view))
                   && levelField(view));
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(LevelValidation.UNCHECKED, uncheckedNote(view), () -> describe(view));
         assertEquals(SITE_RANGE, range(view), () -> describe(view));
       });
 
-      SwingUtilities.invokeAndWait(() -> view.reveal("other"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.other"));
       await(
           view,
           "the held grade with other selected",
           () ->
-              holdNote(view).equals("Held: grade. Selected: other.")
-                  && "grade".equals(shown(view))
+              holdNote(view).equals("Held: bay.grade. Selected: bay.other.")
+                  && "bay.grade".equals(shown(view))
                   && levelField(view));
       // Let the extension read other, whose answers would otherwise reach grade's form.
       await(view, "other's solve state", () -> solveState(view) != null);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals("grade", shown(view));
+        assertEquals("bay.grade", shown(view));
         assertEquals(LevelValidation.UNCHECKED, uncheckedNote(view), () -> describe(view));
         assertEquals(SITE_RANGE, range(view), () -> describe(view));
         assertTrue(!shows(view, "earthworks-solve-state"), () -> describe(view));
       });
 
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       await(view, "grade's own range and state again", () -> gradeChecked(view));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
@@ -112,7 +111,7 @@ class HeldInspectorExtensionLiveTest {
 
   /// The range the extension allows grade's pad, and its solve state, both on show.
   private static boolean gradeChecked(WorkspaceView view) {
-    return "grade".equals(shown(view))
+    return "bay.grade".equals(shown(view))
         && levelField(view)
         && "-62 to -60".equals(range(view))
         && "Solved".equals(solveState(view))
