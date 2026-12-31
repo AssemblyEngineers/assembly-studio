@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Events of ae solve",
+  "description": "A failure opening the world emits a single failed event before any started event.",
   "oneOf": [
     {"$ref": "#/$defs/started"},
     {"$ref": "#/$defs/progress"},
@@ -87,7 +88,38 @@
         "line": {"type": "integer", "minimum": 1}, "column": {"type": "integer", "minimum": 1},
         "cells": {"type": "array", "items": {"$ref": "#/$defs/point"}},
         "cells_omitted": {"type": "integer", "minimum": 1},
-        "steps": {"$ref": "#/$defs/steps"}}
+        "steps": {"$ref": "#/$defs/steps"},
+        "explanation": {"$ref": "#/$defs/explanation"}}
+    },
+    "explanation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["standing", "category", "summary", "source", "facts", "details", "steps", "related", "fixes", "root", "references"],
+      "properties": {
+        "standing": {"enum": ["error", "warning", "pending"]},
+        "category": {"enum": ["source", "input", "component", "environment", "engine"]},
+        "summary": {"type": "string"}, "source": {"type": ["string", "null"]},
+        "facts": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+          "required": ["name", "value"], "properties": {"name": {"type": "string"}, "value": {"type": "string"}}}},
+        "details": {"type": "array", "items": {"type": "string"}},
+        "steps": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+          "required": ["text", "example"], "properties": {"text": {"type": "string"}, "example": {"type": ["string", "null"]}}}},
+        "related": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+          "required": ["path", "start", "end", "message"], "properties": {"path": {"type": "string"},
+            "start": {"$ref": "#/$defs/sourcePosition"}, "end": {"$ref": "#/$defs/sourcePosition"},
+            "message": {"type": "string"}}}},
+        "fixes": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+          "required": ["title", "effect", "preferred", "edits"], "properties": {
+            "title": {"type": "string"}, "effect": {"type": "string"}, "preferred": {"type": "boolean"},
+            "edits": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+              "required": ["path", "start", "end", "text"], "properties": {"path": {"type": "string"},
+                "start": {"$ref": "#/$defs/sourcePosition"}, "end": {"$ref": "#/$defs/sourcePosition"},
+                "text": {"type": "string"}}}}}}},
+        "root": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/finding"}]},
+        "references": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "sourcePosition": {
+      "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}
     },
     "steps": {
       "description": "The commands an ambiguous_solver finding names: one for each element the run had picked a solver for before the ambiguous one, then one for each solver of that element.",
@@ -115,27 +147,41 @@
     "edit": {
       "type": "object", "additionalProperties": false, "required": ["documentChanges"],
       "properties": {"documentChanges": {
-        "description": "A solved file for each member, the optional solver store, the edited designs, the binding table in a world and, for a guarded offer, a required final solveGuard for the entire review set.",
+        "description": "A solved file for each member, the optional solver store, the edited designs and, for a guarded offer, a required final solveGuard for the entire review set.",
         "type": "array", "minItems": 1,
         "prefixItems": [{"$ref": "#/$defs/solvedFile"}],
         "items": {"oneOf": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}, {"$ref": "#/$defs/solutionBindings"}, {"$ref": "#/$defs/solveGuard"}]},
         "allOf": [
-          {"contains": {"$ref": "#/$defs/solverStore"}, "minContains": 0, "maxContains": 1},
+          {"$ref": "#/$defs/worldChanges"},
           {"contains": {"$ref": "#/$defs/solutionBindings"}, "minContains": 0, "maxContains": 1},
+          {"contains": {"$ref": "#/$defs/solverStore"}, "minContains": 0, "maxContains": 1},
           {"contains": {"$ref": "#/$defs/solveGuard"}, "minContains": 0, "maxContains": 1}
         ]}}
+    },
+    "worldChanges": {
+      "description": "A solved file staged in a world job requires one binding table and one guard. The reader checks their order and job identity.",
+      "if": {"contains": {
+        "required": ["oldUri"],
+        "properties": {"oldUri": {"pattern": "/[.]ae-world/jobs/[0-9a-f]{64}/[^/]+(?![\\s\\S])"}}
+      }},
+      "then": {"allOf": [
+        {"contains": {"$ref": "#/$defs/solutionBindings"}},
+        {"contains": {"$ref": "#/$defs/solveGuard"}}
+      ]},
+      "else": {"not": {"contains": {"$ref": "#/$defs/solutionBindings"}}}
     },
     "solutionBindings": {
       "type": "object", "additionalProperties": false,
       "required": ["kind", "oldUri", "newUri", "previousFingerprint", "fingerprint"],
       "properties": {
         "kind": {"const": "solutionBindings"},
-        "oldUri": {"$ref": "#/$defs/localFileUri"},
-        "newUri": {"$ref": "#/$defs/localFileUri"},
+        "oldUri": {"$ref": "#/$defs/localFileUri", "pattern": "/[.]ae-world/jobs/[0-9a-f]{64}/bindings[.]json$"},
+        "newUri": {"$ref": "#/$defs/localFileUri", "pattern": "/[.]ae-world/bindings/[a-z][a-z0-9_]*[.]json$"},
         "previousFingerprint": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/storeFingerprint"}]},
         "fingerprint": {"$ref": "#/$defs/storeFingerprint"}
       }
     },
+    "elementName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)?(?![\\s\\S])"},
     "solveGuard": {
       "type": "object", "additionalProperties": false,
       "required": ["kind", "version", "job", "fingerprint"],
@@ -220,7 +266,6 @@
         "field": {"$ref": "#/$defs/designName"}
       }
     },
-    "elementName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?(?![\\s\\S])"},
     "designName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
     "stop": {
       "type": "object", "additionalProperties": false, "required": ["box", "reason"],

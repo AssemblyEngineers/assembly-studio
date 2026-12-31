@@ -50,7 +50,7 @@
       "maxLength": 64
     },
     "ElementName": {
-      "description": "The element name. It starts with a lowercase ASCII letter and can continue with lowercase ASCII letters, digits or underscores.",
+      "description": "The element identity. For a world this is the assembly and element joined by one dot.",
       "type": "string",
       "minLength": 1
     },

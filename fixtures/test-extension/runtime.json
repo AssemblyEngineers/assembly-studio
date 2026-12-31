@@ -1,19 +1,19 @@
 {
-  "source_revision": "89f8e41470391c6c3c0564757ded437f174ef46b",
+  "source_revision": "215bdb2d8539d1188e07f0933be3976e00823cf1",
   "launcher_sha256": "38d07cc50a1c1eee01fe8e0e2201b60910bafbea596f010de3a6ed3bfc5ff69d",
   "jdk_feature": "25",
   "runtime_sha256": {
-    "authoring-api.jar": "04840042ea051b9ee21d172ecd1c93146655105993419f67933debe27c6cf1ba",
-    "authoring.jar": "1a48aaf231b81b3670e425c0bf097ed86cebed0635d73fb76b90588f77b4110b",
+    "authoring-api.jar": "9d4d4c1f3bd74fb529cf78b8a3cfffe157cc59d7ed8a9e68c1893547844c0117",
+    "authoring.jar": "f4db2891e2de36995d9e8ea0e6c080a38122c9fda370a39f76aed9cb35ab6a92",
     "canonical-json.jar": "9d084d53a2ffadac0ccba14e5328f6573e23d40b6ed25c6200d861482095b897",
-    "cli.jar": "547b3f38e3d79fa32286eb220380f75f0d1b11c544aab81d93b4b053f12c94cd",
-    "engine.jar": "1cc348be27d8a69da229bb0612c71eba7158b87fd6f8df3896705f0f674ccf7b",
-    "extension-api.jar": "261ee8f5340a1c09c55428ca93c034c86777f4c01848228be9f6fdacc5ca4bee",
-    "lsp.jar": "7f47582df18cdb2630e68cb6f79005513463fcfa8eb282e7aafda9a155f737a0",
+    "cli.jar": "127e35ce0ba3e5366c0c87dffea84c75295e04dc3ad1c33fa8b57a42c33d2bbf",
+    "engine.jar": "85d3c6058648cb0f37f75c47159ce22fa28a4ea6bd2f4589a5b7e42307f049ef",
+    "extension-api.jar": "d03a7a034db3807de7ab3aeccbfd54ca78abf8e1210e01e84d52b83ed4e74f23",
+    "lsp.jar": "fc715b5b245ace34899e6a33d14b431dfd16b99baf33c3d8da80e1a4cc97b9df",
     "picocli-4.7.7.jar": "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8",
-    "serve.jar": "b135befafe04bb52bf9866f42fc6000631085963e33d97ee1566be61a4f17628",
+    "serve.jar": "2f7dd0ed9037c2f134bc84a4cdb8d762b89b69e92d25d38c05eaccc34437bb15",
     "sync-protocol.jar": "6fd1d0315b4b9d21bf5eea0a92febc731cb26a7edd24d9aee8d7a664f5bdf6a1",
-    "workspace.jar": "91971bb05309cc12cb9f3b0b4d9a378117d069308aa303c273c50cc4d85c92ad",
+    "workspace.jar": "60304fe6be5a96e8d47863667c08eadb837b0818a4a853034dcfb7fe66188157",
     "world.jar": "0560da1f0dcf5972a49227ffb05f21cb23b8ef6484aee0df3a587d7b553c3719"
   }
 }

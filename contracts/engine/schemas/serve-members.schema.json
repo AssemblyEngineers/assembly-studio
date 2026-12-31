@@ -15,7 +15,7 @@
       "required": ["name", "kind", "component"],
       "additionalProperties": false,
       "properties": {
-        "name": {"$ref": "#/$defs/name"},
+        "name": {"$ref": "#/$defs/elementName"},
         "kind": {"$ref": "#/$defs/name"},
         "component": {"type": "string", "minLength": 1}
       }
@@ -36,6 +36,7 @@
       "additionalProperties": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}
     },
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "elementName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)?(?![\\s\\S])"},
     "type": {"enum": ["BOX", "INTEGER", "RESOURCE_ID", "ELEMENT", "DATA_FILE", "POSITIONS", "CHOICE", "RECORDS", "ELEMENTS", "NUMBER", "SLOT", "INTEGERS", "PROPERTIES", "NAME"]},
     "names": {
       "description": "What a local name does: defines a thing of its scope in this element, refers to one this element defines, or names one that the design files do not define.",

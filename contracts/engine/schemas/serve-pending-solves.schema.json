@@ -26,6 +26,7 @@
   },
   "$defs": {
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
+    "elementName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)?(?![\\s\\S])"},
     "component": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*(?![\\s\\S])"
@@ -36,7 +37,7 @@
       "additionalProperties": false,
       "dependentRequired": {"component": ["solver"], "solver": ["component"]},
       "properties": {
-        "element": {"$ref": "#/$defs/name"},
+        "element": {"$ref": "#/$defs/elementName"},
         "kind": {"$ref": "#/$defs/name"},
         "component": {
           "description": "The component of the one solver that lists the kind, absent when none or several do.",

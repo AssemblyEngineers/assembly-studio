@@ -70,7 +70,7 @@
       "type": "object", "additionalProperties": false, "required": ["session", "pick", "elements"],
       "properties": {
         "session": {"$ref": "#/$defs/session"}, "pick": {"$ref": "#/$defs/name"},
-        "elements": {"type": "array", "items": {"$ref": "#/$defs/name"}}
+        "elements": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)?$"}}
       }
     },
     "rangeRequest": {

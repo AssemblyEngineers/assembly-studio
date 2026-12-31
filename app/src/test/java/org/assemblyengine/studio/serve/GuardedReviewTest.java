@@ -144,6 +144,15 @@ class GuardedReviewTest {
     var guarded = new LinkedHashMap<>(world);
     guarded.put("files", files);
     guarded.put("edit", Map.of("documentChanges", changes));
+    var schema = ContractSchema.named("serve-job");
+    schema.validate(guarded, "result");
+    var withoutBindings = new ArrayList<>(changes);
+    withoutBindings.remove(withoutBindings.size() - 2);
+    assertThrows(
+        ContractSchema.Violation.class, () -> schema.validate(withoutBindings, "solveChanges"));
+    assertThrows(
+        ContractSchema.Violation.class,
+        () -> schema.validate(changes.subList(0, changes.size() - 1), "solveChanges"));
     var result = new JobClient(StubChannel.answering(guarded)).result(JOB).get(5, TimeUnit.SECONDS);
     assertInstanceOf(
         WorkspaceEdit.SolutionBindings.class,
