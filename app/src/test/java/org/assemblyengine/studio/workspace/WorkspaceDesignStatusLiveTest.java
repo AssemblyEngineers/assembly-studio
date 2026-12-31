@@ -37,6 +37,7 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
@@ -344,13 +345,23 @@ class WorkspaceDesignStatusLiveTest {
 
     void acceptAndUndo(LastSolve saved) throws Exception {
       var preview = view.view3dPane();
-      var accept = (JButton) edt(() -> named(view, "reviewSolveAccept"));
-      SwingUtilities.invokeAndWait(accept::doClick);
+      await(
+          () ->
+              edt(() -> {
+                if (view.unavailableReason("proposal.accept") != null
+                    || !(named(view, "reviewSolveAccept") instanceof JButton accept)
+                    || !Buttons.acts(accept)) return false;
+                accept.doClick(0);
+                return true;
+              }),
+          () ->
+              "Keep did not become available: "
+                  + edt(() -> view.unavailableReason("proposal.accept")));
       await(
           () ->
               edt(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy())
                   && !Arrays.equals(saved.bytes(), Files.readAllBytes(saved.solvedFile())),
-          () -> "The reviewed solve was not saved");
+          () -> "The reviewed solve was not saved: " + edt(view.statusBar()::message));
       assertEquals(-60, edt(() -> preview.sliceView().layerY()));
       SwingUtilities.invokeAndWait(() -> {
         preview.sliceView().setLayerY(-61);
