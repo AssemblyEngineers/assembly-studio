@@ -2,6 +2,8 @@ package org.assemblyengine.studio.workspace.inspector;
 
 import java.awt.Component;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -17,6 +19,7 @@ import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.forms.DataFiles;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.kits.EngineKits;
@@ -154,7 +157,7 @@ public final class SiteDataFiles implements DataFiles {
     }
     var buffer = lsp.buffer(entry.getValue());
     files.execute(() -> {
-      var text = buffer.or(() -> text(entry.getValue())).orElse(null);
+      var text = kitText(entry.getValue(), buffer).orElse(null);
       SwingUtilities.invokeLater(() -> {
         var asked = text == null ? CompletableFuture.<Read>completedFuture(null) : read(text);
         asked.whenComplete((read, failure) ->
@@ -169,8 +172,18 @@ public final class SiteDataFiles implements DataFiles {
     });
   }
 
-  private Optional<String> text(Path relative) {
+  /// A queued look may run after the file has acquired another link. Recheck even when an open tab
+  /// supplies its text, and read world files through the observed path.
+  private Optional<String> kitText(Path relative, Optional<String> buffer) {
+    if (!openable(relative)) return Optional.empty();
+    if (buffer.isPresent()) return buffer;
     try {
+      if (scope.world() != null) {
+        var bytes = SitePath.readBytes(root, relative, MAX_BYTES);
+        if (bytes == null || !openable(relative)) return Optional.empty();
+        return Optional.of(
+            StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
+      }
       var file = root.resolve(relative);
       return Files.size(file) > MAX_BYTES ? Optional.empty() : Optional.of(Files.readString(file));
     } catch (IOException unreadable) {
@@ -214,9 +227,9 @@ public final class SiteDataFiles implements DataFiles {
 
   /// The world document loader admits only locked kits from the private library store.
   private boolean openable(Path file) {
-    return scope.world() == null
-        || !DesignFiles.inLibraryStore(file)
-        || DesignFiles.isKit(root, file, scope.dataOwner());
+    if (scope.world() == null) return true;
+    if (file.toString().endsWith(".aekit")) return DesignFiles.isKit(root, file, scope.dataOwner());
+    return !DesignFiles.inLibraryStore(file);
   }
 
   @Override
@@ -291,7 +304,7 @@ public final class SiteDataFiles implements DataFiles {
       }
       var buffer = lsp.buffer(file);
       files.execute(() -> {
-        var now = buffer.or(() -> text(file)).orElse(null);
+        var now = kitText(file, buffer).orElse(null);
         SwingUtilities.invokeLater(() -> ask(look, file, now));
       });
     }

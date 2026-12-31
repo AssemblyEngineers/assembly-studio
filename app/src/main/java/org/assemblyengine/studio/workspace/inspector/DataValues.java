@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.workspace.site.SiteScope;
@@ -97,7 +98,8 @@ final class DataValues {
             var path = data.relativize(file).toString().replace('\\', '/');
             if (attributes.isRegularFile()
                 && PATH.matcher(path).matches()
-                && (!kits || path.endsWith(".aekit"))) found.add(prefix + path);
+                && (!kits || path.endsWith(".aekit"))
+                && eligible(file)) found.add(prefix + path);
             return FileVisitResult.CONTINUE;
           }
 
@@ -114,6 +116,14 @@ final class DataValues {
         });
     found.sort(null);
     return found;
+  }
+
+  /// A kit is still a kit in a general data-file setting. Apply the same link and visibility checks
+  /// as the editor, even if the file changed after inspection.
+  private boolean eligible(Path file) {
+    return scope.world() == null
+        || !file.toString().endsWith(".aekit")
+        || DesignFiles.isKit(root, root.relativize(file), scope.dataOwner());
   }
 
   private static boolean reserved(String folder) {
@@ -154,7 +164,7 @@ final class DataValues {
   }
 
   /// Whether `file` is a file below `folder` under this very spelling, reached through no link.
-  private static boolean plainFile(Path folder, Path file) {
+  private boolean plainFile(Path folder, Path file) {
     if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return false;
     var below = folder.relativize(file);
     var walked = folder;
@@ -163,7 +173,7 @@ final class DataValues {
       if (Files.isSymbolicLink(walked)) return false;
     }
     try {
-      return file.toRealPath(LinkOption.NOFOLLOW_LINKS).endsWith(below);
+      return file.toRealPath(LinkOption.NOFOLLOW_LINKS).endsWith(below) && eligible(file);
     } catch (IOException gone) {
       return false;
     }

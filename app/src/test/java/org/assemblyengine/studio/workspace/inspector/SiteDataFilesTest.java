@@ -417,6 +417,43 @@ class SiteDataFilesTest {
   }
 
   @Test
+  void aSecondHardLinkAfterInspectionDisablesBothAssemblyAndLibraryKits() throws Exception {
+    var site = world();
+    var documents = DemoSite.openWorld(site.inspection());
+    var files = files(site, new FakeKitEngine().server());
+    var own = site.root().resolve("bay/data/kits/yard.aekit");
+    var locked = libraryKit(site.root());
+    var names = List.of("kits/yard.aekit", PLAIN);
+    var listed = new CompletableFuture<List<DataFiles.Listed>>();
+    files.list(true, listed::complete);
+    assertTrue(
+        listed.get(30, TimeUnit.SECONDS).stream()
+            .map(DataFiles.Listed::value)
+            .toList()
+            .containsAll(names));
+    Files.createLink(temporary.resolve("yard.aekit"), own);
+    Files.createLink(temporary.resolve("plain.aekit"), locked);
+    for (var kit : List.of(own, locked))
+      assertThrows(
+          IOException.class,
+          () -> StudioDocument.openWorld(documents, site.root().relativize(kit)));
+    SwingUtilities.invokeAndWait(() -> names.forEach(files::open));
+    assertTrue(opened.isEmpty());
+    for (var kits : List.of(true, false)) {
+      var result = new CompletableFuture<List<DataFiles.Listed>>();
+      files.list(kits, result::complete);
+      assertTrue(
+          result.get(30, TimeUnit.SECONDS).stream()
+              .noneMatch(entry -> names.contains(entry.value())));
+    }
+    for (var value : names)
+      assertState(
+          files,
+          value,
+          new DataFiles.State(Optional.empty(), Optional.of("No file at this path."), false));
+  }
+
+  @Test
   void libraryDataWithoutADocumentLoaderHasNoOpenAction() throws Exception {
     var site = world();
     var library = libraryKit(site.root()).getParent().getParent().getParent();
