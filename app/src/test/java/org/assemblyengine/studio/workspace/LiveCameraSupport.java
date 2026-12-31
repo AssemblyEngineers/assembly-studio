@@ -138,7 +138,11 @@ abstract class LiveCameraSupport {
   }
 
   record Earthwork(
-      WorkspaceView view, Focus window, LanguageServerSession engine, StandIns standIns, DemoSite model) {
+      WorkspaceView view,
+      Focus window,
+      LanguageServerSession engine,
+      StandIns standIns,
+      DemoSite model) {
     void close() throws Exception {
       try {
         SwingUtilities.invokeAndWait(view::dispose);
