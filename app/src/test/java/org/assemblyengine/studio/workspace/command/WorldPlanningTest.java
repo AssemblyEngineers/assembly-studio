@@ -8,9 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
@@ -182,6 +185,46 @@ class WorldPlanningTest {
     assertInstanceOf(
         PlanEvents.Invalid.class,
         PlanEvents.parse(START + failure, 1, "abc", "def", scope.world()));
+  }
+
+  @Test
+  void verifiesTheWholeLockedLibraryAndItsNamedData() throws Exception {
+    var manifest =
+        "[[\"data/kits/wall.aekit\",\"sha256:%s\"],[\"library.json\",\"sha256:%s\"],[\"panel.ae\",\"sha256:%s\"]]"
+            .formatted(hash("kit wall {}"), hash("{\"uses\":[]}"), hash("cells panel {}"));
+    var digest = hash(manifest);
+    var library = Path.of(".ae-world/libraries", digest);
+    var kit = library.resolve("data/kits/wall.aekit");
+    Files.createDirectories(root.resolve(kit).getParent());
+    Files.writeString(root.resolve(kit), "kit wall {}");
+    Files.writeString(root.resolve(library).resolve("library.json"), "{\"uses\":[]}");
+    var design = root.resolve(library).resolve("panel.ae");
+    Files.writeString(design, "cells panel {}");
+    Files.writeString(
+        root.resolve("world.lock"),
+        "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}");
+    var named = new PlanDesignInputs("sha256:" + HASH, List.of(kit.toString(), DATA));
+    var before = DesignFingerprint.prepare(scope, null);
+    var fingerprint = DesignFingerprint.read(scope, named);
+    assertEquals(fingerprint, before.settle(root, named));
+    var plan =
+        new SiteArtifacts.Plan(ID, Instant.EPOCH, false, true, HASH, HASH, null, HASH, null, named);
+    var affected = new PlanInputScope(scope.world(), List.of(), List.of(plan));
+    assertEquals(Set.of(ID), affected.affected(root, List.of(design)));
+    Files.writeString(design, "cells changed {}");
+    assertThrows(IOException.class, () -> DesignFingerprint.read(scope, named));
+    Files.writeString(design, "cells panel {}");
+    Files.writeString(root.resolve(library).resolve("extra.ae"), "cells added {}");
+    assertThrows(IOException.class, () -> DesignFingerprint.read(scope, named));
+    Files.delete(root.resolve(library).resolve("extra.ae"));
+    Files.writeString(root.resolve(kit), "kit other {}");
+    assertThrows(IOException.class, () -> DesignFingerprint.read(scope, named));
+  }
+
+  private static String hash(String text) throws Exception {
+    return HexFormat.of()
+        .formatHex(
+            MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
   }
 
   @Test

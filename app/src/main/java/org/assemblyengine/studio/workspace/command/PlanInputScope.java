@@ -74,7 +74,10 @@ public final class PlanInputScope {
   }
 
   private boolean touchesSource(String name) {
-    if (assembly != null && name.startsWith(assembly + "/data/solved/")) return true;
+    if (assembly != null
+        && (name.startsWith(assembly + "/data/solved/")
+            || name.equals(".ae-world/libraries")
+            || name.startsWith(".ae-world/libraries/"))) return true;
     if (sources.contains(name)) return true;
     var prefix = name + "/";
     var first = sources.ceiling(prefix);

@@ -1,14 +1,19 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.DigestOutputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
@@ -18,13 +23,58 @@ import org.jspecify.annotations.Nullable;
 public final class WorldPlanInputs {
   private WorldPlanInputs() {}
 
-  public static void requireLocalLock(SitePath.Observation lock) throws IOException {
+  public static Set<Path> verifyLock(WorldFormat world, SitePath.Observation lock)
+      throws IOException {
     // A lock can retain formatting from the old site. Its exact bytes are hashed separately.
     var value = read(lock, false);
     if (!value.keySet().equals(Set.of("components", "libraries"))
         || !(value.get("components") instanceof Map<?, ?>)
-        || !(value.get("libraries") instanceof Map<?, ?> libraries)
-        || !libraries.isEmpty()) throw new IOException("Cannot verify all world lock inputs.");
+        || !(value.get("libraries") instanceof Map<?, ?> libraries))
+      throw new IOException("Cannot verify all world lock inputs.");
+    var folders = new HashSet<Path>();
+    for (var entry : libraries.entrySet()) {
+      if (!(entry.getValue() instanceof String fingerprint)
+          || !ArtifactSha256.isFingerprint(fingerprint))
+        throw new IOException("Invalid library fingerprint in world.lock.");
+      var folder = Path.of(".ae-world", "libraries", fingerprint.substring(7));
+      if (folders.add(folder)) verifyLibrary(world.root(), folder, fingerprint);
+    }
+    return Set.copyOf(folders);
+  }
+
+  /// The lock pins the canonical list of paths and byte fingerprints, including designs and library
+  /// metadata that never appear in the plan's data_files.
+  private static void verifyLibrary(Path root, Path folder, String fingerprint) throws IOException {
+    var store = SitePath.observe(root, folder);
+    if (store == null || !store.attributes().isDirectory())
+      throw new IOException("Missing library: " + folder);
+    var files = new TreeMap<String, String>(CanonicalJson::compareCodePoints);
+    var directory = root.resolve(folder);
+    try (var walk = Files.walk(directory)) {
+      for (var file : (Iterable<Path>) walk::iterator) {
+        if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) continue;
+        var observed = SitePath.observe(root, root.relativize(file));
+        if (observed == null || !observed.attributes().isRegularFile())
+          throw new IOException("Invalid library file: " + file);
+        SitePath.requireSingleLink(file, file);
+        var digest =
+            observed.read(input -> {
+              var hash = ArtifactSha256.newDigest();
+              input.transferTo(new DigestOutputStream(OutputStream.nullOutputStream(), hash));
+              return ArtifactSha256.finishFingerprint(hash);
+            });
+        files.put(SitePath.slashed(directory.relativize(file)), digest);
+      }
+    } catch (java.io.UncheckedIOException failure) {
+      throw failure.getCause();
+    }
+    store.verify();
+    var pairs = new ArrayList<List<String>>();
+    files.forEach((name, digest) -> pairs.add(List.of(name, digest)));
+    var actual =
+        ArtifactSha256.fingerprint(CanonicalJson.encode(pairs).getBytes(StandardCharsets.UTF_8));
+    if (!actual.equals(fingerprint))
+      throw new IOException("Library fingerprint mismatch: " + folder);
   }
 
   /// The model includes only the table entries for data the validated manifest names.

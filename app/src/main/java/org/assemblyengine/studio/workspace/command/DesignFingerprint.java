@@ -21,6 +21,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.WorldPlanInputs;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -37,7 +38,7 @@ final class DesignFingerprint {
 
   private DesignFingerprint() {}
 
-  record Source(String designs, @Nullable String lock) {}
+  record Source(String designs, @Nullable String lock, Set<Path> libraries) {}
 
   @FunctionalInterface
   interface ChangeTime {
@@ -205,9 +206,12 @@ final class DesignFingerprint {
       var world = scope.world();
       var path = world == null ? LOCK : Path.of("world.lock");
       var lock = observe(site, path);
-      if (world != null && lock != null) WorldPlanInputs.requireLocalLock(lock);
+      var libraries =
+          world != null && lock != null ? WorldPlanInputs.verifyLock(world, lock) : Set.<Path>of();
       return new Source(
-          fingerprint, lock == null ? null : hex(sourceDigest(path, lock, beforeCommand)));
+          fingerprint,
+          lock == null ? null : hex(sourceDigest(path, lock, beforeCommand)),
+          libraries);
     }
 
     String designs(List<Path> designs) throws IOException {
@@ -254,13 +258,17 @@ final class DesignFingerprint {
             HexFormat.of().parseHex(source.lock()));
       var dataHashes = new HashMap<String, String>();
       for (var path : manifest.dataFiles()) {
-        if (world != null && !path.startsWith(world.assembly() + "/data/"))
-          throw new IOException("Cannot establish the library inputs for this plan.");
         var relative = dataPath(site, path);
+        boolean local = world != null && relative.startsWith(Path.of(world.assembly(), "data"));
+        if (world != null
+            && !local
+            && source.libraries().stream()
+                .noneMatch(folder -> relative.startsWith(folder.resolve("data"))))
+          throw new IOException("Cannot establish the library inputs for this plan.");
         var data = digest(relative, required(site, relative));
         if (prepared != null && !settled(path, data, prepared)) return null;
         include(aggregate, path, data.bytes());
-        if (world != null) dataHashes.put(path, "sha256:" + hex(data.bytes()));
+        if (local) dataHashes.put(path, "sha256:" + hex(data.bytes()));
       }
       if (world != null) {
         var path = Path.of(".ae-world", "bindings", world.assembly() + ".json");
