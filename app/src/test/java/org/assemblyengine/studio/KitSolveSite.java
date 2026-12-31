@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 
 /// A site whose `test_panel` elements are built from a kit and solved against it, with the
 /// component of `fixtures/kit-solve` compiled and locked by the pinned runtime, and the world
@@ -25,8 +26,8 @@ public final class KitSolveSite {
 
   private KitSolveSite() {}
 
-  /// Writes the site at `site`, with `panels` as its `panels.ae` and [#KIT] as a kit of one row.
-  /// `work` takes the component's build.
+  /// Writes the world at `site`, with `panels` as its `bay/panels.ae` and [#KIT] as a kit of one
+  /// row. `work` takes the component's build.
   public static Path create(Path site, Path work, String panels) throws Exception {
     Files.createDirectories(site);
     Files.writeString(
@@ -46,6 +47,8 @@ public final class KitSolveSite {
     copy(LinkSite.SNAPSHOT + ".json", site.resolve(".ae/snapshots"));
     copy(LinkSite.REGISTRY + ".json", site.resolve(".ae/registry"));
     var runtime = LinkSite.runtime();
+    Files.writeString(site.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
+    WorldServeFixture.convert(runtime.resolve("ae"), site);
     run(
         site,
         List.of(

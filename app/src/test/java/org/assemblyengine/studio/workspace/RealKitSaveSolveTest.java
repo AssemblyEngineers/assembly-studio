@@ -28,6 +28,7 @@ import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Target;
@@ -45,9 +46,9 @@ import org.junit.jupiter.api.io.TempDir;
 /// leaves both to solve, the status bar names the kit, and the action beside the message solves
 /// them. No window opens.
 class RealKitSaveSolveTest {
-  private static final Path KIT = Path.of(KitSolveSite.KIT);
+  private static final Path KIT = Path.of("bay").resolve(KitSolveSite.KIT);
   // A second kit of the site, which no element here names.
-  private static final Path SPARE = Path.of("data/kits/spare.aekit");
+  private static final Path SPARE = Path.of("bay/data/kits/spare.aekit");
 
   @TempDir Path temporary;
   private WorkspaceView view;
@@ -73,8 +74,8 @@ class RealKitSaveSolveTest {
     solve();
     until("both solved", () -> pending() == 0);
 
-    var north = site.resolve("data/solved/north.solution");
-    var south = site.resolve("data/solved/south.solution");
+    var north = site.resolve("bay/data/solved/north.solution");
+    var south = site.resolve("bay/data/solved/south.solution");
     var fitted = List.of(Files.readAllBytes(north), Files.readAllBytes(south));
     var grid = openGrid(KIT);
     until("say who uses the kit", () -> titles().contains("Kit plateau_stone.aekit · 2 elements"));
@@ -90,12 +91,12 @@ class RealKitSaveSolveTest {
     until("count the painted kit", () -> pending() == 2);
     assertEquals("", edt(this::notice), "nothing is said before the save");
 
-    var unpainted = Files.readString(site.resolve(KitSolveSite.KIT));
+    var unpainted = Files.readString(site.resolve(KIT));
     edt(() -> view.kitPanes().save(grid)).get(30, TimeUnit.SECONDS);
-    assertNotEquals(unpainted, Files.readString(site.resolve(KitSolveSite.KIT)));
+    assertNotEquals(unpainted, Files.readString(site.resolve(KIT)));
     until("name the kit", () -> notice().equals("Saved plateau_stone.aekit · 2 elements to solve"));
     assertEquals("Solve all", edt(() -> status().actionLabel("solve.out-of-date")));
-    var saved = Files.readString(site.resolve(KitSolveSite.KIT));
+    var saved = Files.readString(site.resolve(KIT));
 
     edt(() -> {
       status().runAction("solve.out-of-date");
@@ -104,7 +105,7 @@ class RealKitSaveSolveTest {
     until("list the set", () -> SolvePreviewSteps.showing(view).isPresent());
     accept();
     until("both current", () -> pending() == 0);
-    assertEquals(saved, Files.readString(site.resolve(KitSolveSite.KIT)));
+    assertEquals(saved, Files.readString(site.resolve(KIT)));
     assertFalse(Arrays.equals(fitted.get(0), Files.readAllBytes(north)), "north is solved again");
     assertFalse(Arrays.equals(fitted.get(1), Files.readAllBytes(south)), "south is solved again");
     assertEquals("", edt(this::notice), "the notice goes once the count falls");
@@ -167,7 +168,7 @@ class RealKitSaveSolveTest {
     until("count the typed kit", () -> pending() == 1);
     save();
     until("name the kit", () -> notice().equals("Saved plateau_stone.aekit · 1 element to solve"));
-    var sound = Files.readString(site.resolve(KitSolveSite.KIT));
+    var sound = Files.readString(site.resolve(KIT));
     edt(() -> {
       status().message(null);
       return null;
@@ -217,11 +218,11 @@ class RealKitSaveSolveTest {
   @Test
   void aSolveAskedAtOnceAfterAnOutsideSaveOfTheKitReadsTheSavedText() throws Exception {
     var site = solvedNorth();
-    var kit = site.resolve(KitSolveSite.KIT);
+    var kit = site.resolve(KIT);
     var fresh = Files.readString(kit).replace("\"efffe\"", "\"effee\"");
     Files.writeString(kit, fresh);
 
-    solveOneAndAccept(site.resolve("data/solved/north.solution"), fresh);
+    solveOneAndAccept(site.resolve("bay/data/solved/north.solution"), fresh);
   }
 
   /// A removal can't be judged by what is solved: the engine solves an element whose kit is gone
@@ -229,7 +230,7 @@ class RealKitSaveSolveTest {
   @Test
   void aKitMadeAgainOutsideIsKnownToASolveAskedAtOnce() throws Exception {
     var site = solvedNorth();
-    var kit = site.resolve(KitSolveSite.KIT);
+    var kit = site.resolve(KIT);
     var fresh = Files.readString(kit).replace("\"efffe\"", "\"effee\"");
     Files.delete(kit);
     until(
@@ -237,7 +238,7 @@ class RealKitSaveSolveTest {
         () -> engine.diagnostics().stream().anyMatch(found -> "AE2340".equals(found.code())));
 
     Files.writeString(kit, fresh);
-    solveOneAndAccept(site.resolve("data/solved/north.solution"), fresh);
+    solveOneAndAccept(site.resolve("bay/data/solved/north.solution"), fresh);
   }
 
   /// A site of one element, solved, with the watcher's notices of that solve over.
@@ -252,7 +253,7 @@ class RealKitSaveSolveTest {
 
   private CompletableFuture<JobClient.BoundStart> askForOne() {
     var jobs = new JobClient(ServeChannel.over((LanguageServerSession) engine));
-    var target = new Target("panels.ae", new WorkspaceEdit.Position(0, 0), Optional.empty());
+    var target = new Target("bay/panels.ae", new WorkspaceEdit.Position(0, 0), Optional.empty());
     return jobs.startForReview("fixture.kits", "panel", target);
   }
 
@@ -321,7 +322,7 @@ class RealKitSaveSolveTest {
   }
 
   private static Path library(Path site) throws Exception {
-    try (var walk = Files.walk(site.resolve(".ae/libraries"))) {
+    try (var walk = Files.walk(site.resolve(".ae-world/libraries"))) {
       return walk.filter(file -> file.endsWith("data/kits/plain.aekit")).findFirst().orElseThrow();
     }
   }
@@ -333,9 +334,8 @@ class RealKitSaveSolveTest {
         KitSolveSite.create(
             temporary.resolve("site"), Files.createDirectories(temporary.resolve("build")), panels);
     Files.writeString(
-        site.resolve(SPARE),
-        Files.readString(site.resolve(KitSolveSite.KIT)).replace("plateau_stone", "spare"));
-    var model = DemoSite.openLocal(site);
+        site.resolve(SPARE), Files.readString(site.resolve(KIT)).replace("plateau_stone", "spare"));
+    var model = DemoSite.openWorld(WorldServeFixture.scope(ae, site).inspection());
     engine = model.lsp();
     var preferences = new StudioPreferences(temporary.resolve("state/preferences.properties"));
     preferences.setSiteTrust(site, true);
