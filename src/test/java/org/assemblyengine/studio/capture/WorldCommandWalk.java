@@ -2,10 +2,13 @@ package org.assemblyengine.studio.capture;
 
 import java.awt.EventQueue;
 import java.awt.Window;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -53,10 +56,20 @@ final class WorldCommandWalk {
     return Files.writeString(preferencesFolder.resolve("servers.json"), json);
   }
 
-  /// Opens each command that changes a world, or records why it is unavailable, and cancels.
+  /// The recorded sample is expected to refuse commands. On the converted copy both reviews
+  /// must reach the confirmation and close with the world files unchanged.
   static void check(Walk walk) throws Exception {
+    check(walk, null);
+  }
+
+  static void check(Walk walk, LocalCopyRepair.Converted converted) throws Exception {
+    var world = converted == null ? null : converted.world().format().root();
+    var before = world == null ? null : files(world);
+
     for (var id : new String[] {"server.apply", "server.rollback"}) {
       var name = id.replace("server.", "world-");
+      if (world != null)
+        walk.stage().await(id + " to become available", () -> walk.refusal(id) == null);
       var opened = open(walk, id);
       // With one plan or receipt and one server, the form prepares the review itself and opens
       // on the confirmation, so the first image is named for what it shows.
@@ -70,7 +83,19 @@ final class WorldCommandWalk {
           if (confirming(walk, opened) != null) confirmationInThemes(walk, name + "-confirmation");
         }
       }
+      var submit = confirming(walk, opened);
+      var confirmation = submit == null ? "" : walk.text(opened);
       walk.step(name + "-cancelled", walk::closeWindows);
+      if (converted != null) {
+        var artifact = id.equals("server.apply") ? converted.plan() : LocalCopyRepair.RECEIPT;
+        if (!confirmation.contains(artifact))
+          throw new IllegalStateException(id + " did not reach confirmation for " + artifact);
+        if (CaptureStage.ask(opened::isShowing))
+          throw new IllegalStateException(id + " did not close on cancellation.");
+        if (!before.equals(files(world)))
+          throw new IllegalStateException(id + " changed files in the world.");
+        walk.note("  " + id + " cancelled with the world files unchanged.");
+      }
     }
     walk.step(
         "world-commands-in-palette",
@@ -80,6 +105,15 @@ final class WorldCommandWalk {
           Personas.typeInPalette(walk, "apply");
         });
     walk.step("palette-closed", walk::closeWindows);
+  }
+
+  private static Map<Path, String> files(Path root) throws IOException {
+    var files = new TreeMap<Path, String>();
+    try (var paths = Files.walk(root)) {
+      for (var path : paths.filter(Files::isRegularFile).toList())
+        files.put(path, LocalCopyRepair.sha256(Files.readAllBytes(path)));
+    }
+    return files;
   }
 
   /// Opens the command's form and returns its window, or null when the command opened nothing.
@@ -189,7 +223,8 @@ final class WorldCommandWalk {
     return walk.first(
         AbstractButton.class,
         button ->
-            CONFIRMING.contains(button.getText())
+            "mutationSubmit".equals(button.getName())
+                && CONFIRMING.contains(button.getText())
                 && SwingUtilities.getWindowAncestor(button) == window);
   }
 

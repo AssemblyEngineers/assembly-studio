@@ -249,8 +249,10 @@ persona's steps with action ids and synthetic keys, and writes one image per ste
 | `build/visual-review/motion/<change>/` | Frames of one animated change, such as `pane-collapse` or `mode-tab`. A `reduced-` folder holds the same change with Reduce motion on, which should show the end state in its first frame |
 
 The walk uses its own home folder under `build/tmp/walkthrough-home`. The `sam` walk copies the
-sample there to reach the Apply and Roll back sheets. It opens them and cancels. It never runs
-`ae`.
+railway sample there. With `AE_TEST_RUNTIME` set, it runs the local Engine to convert and inspect
+the copy and to serve Studio. It adds a current plan, opens the Apply and Roll back confirmations,
+cancels each and checks that the world files are unchanged. It sends no command to a server.
+Without the runtime the walk records how far the local site gets.
 
 The walkthrough runs with motion on. Captures and tests run with it off, so a glide that changes
 where things land shows up in the walkthrough and nowhere else. Open the step after a pane hides

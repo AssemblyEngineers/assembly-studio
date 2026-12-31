@@ -7,7 +7,13 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 
 /// Repairs the walk's own copy of the railway sample so Apply and Roll back can reach their
 /// confirmation.
@@ -41,10 +47,26 @@ final class LocalCopyRepair {
 
   private LocalCopyRepair() {}
 
-  /// Writes the missing request file, an empty ownership index and the receipt that matches both,
-  /// and adds a copy of one plan without blocking findings. Returns the new plan's ID. Refuses a
-  /// site outside the scratch home.
-  static String repair(Path site) throws IOException {
+  record Converted(WorldInspection.World world, String plan) {}
+
+  /// Conversion imports every saved plan as history. Write the current plan only after the
+  /// Engine has assigned the world and assembly names and imported the repaired receipt.
+  static Converted convert(Path engine, Path site) throws IOException {
+    repairStore(site);
+    var registry =
+        Files.readAllBytes(site.resolve(".ae/plans").resolve(SOURCE_PLAN).resolve("registry.json"));
+    WorldServeFixture.convert(engine, site);
+    var world = WorldServeFixture.scope(engine, site).inspection();
+    return new Converted(world, currentPlan(world, registry));
+  }
+
+  static void repairLegacy(Path site) throws IOException {
+    repairStore(site);
+    clearPlan(site.resolve(".ae/plans"));
+  }
+
+  private static void repairStore(Path site) throws IOException {
+    site = site.toRealPath();
     if (!site.toString().contains("/build/tmp/"))
       throw new IllegalArgumentException("Only a copy under build/tmp is repaired: " + site);
     var request = request();
@@ -54,7 +76,49 @@ final class LocalCopyRepair {
     Files.writeString(entry.resolve("receipt.json"), receipt(sha256(request), sha256(index)));
     Files.createDirectories(site.resolve("index"));
     Files.write(site.resolve("index/manifest.json"), index);
-    return clearPlan(site.resolve(".ae/plans"));
+  }
+
+  /// A single write on the fence, using the sample's block list. Keep the imported plans intact.
+  private static String currentPlan(WorldInspection.World world, byte[] registry)
+      throws IOException {
+    var format = world.format();
+    var element = format.assembly() + ".fence_rent_line";
+    var cells =
+        """
+        [{"at":[92,65,-42],"from":{"block":"minecraft:air","properties":{}},"kind":"write","owner":{"element":"%s","role":"core:base"},"to":{"block":"minecraft:spruce_fence","properties":{}}}]
+        """
+            .formatted(element)
+            .strip()
+            .getBytes(StandardCharsets.UTF_8);
+    var order = "{\"units\":[[[92,65,-42]]]}".getBytes(StandardCharsets.UTF_8);
+    var files = new TreeMap<String, String>();
+    files.put("cells/c.5.-3.json", sha256(cells));
+    files.put("order.json", sha256(order));
+    files.put("registry.json", sha256(registry));
+    var manifest = new TreeMap<String, Object>();
+    manifest.put("assembly", format.assembly());
+    manifest.put("blocking", false);
+    manifest.put("dimension", world.assembly().dimension());
+    manifest.put("elements", List.of(element));
+    manifest.put("files", files);
+    manifest.put("format", 2);
+    // The walk only reviews this fixture. No live model, Engine build or snapshot produced it.
+    var fixture = sha256(cells);
+    manifest.put("model", fixture);
+    manifest.put(
+        "roles", Map.of("core:base", new TreeMap<>(Map.of("class", "body", "scoped", false))));
+    manifest.put("world", format.world());
+    var id = "p-" + sha256(Json.encode(manifest).getBytes(StandardCharsets.UTF_8)).substring(7, 23);
+    manifest.put(
+        "info", new TreeMap<>(Map.of("engine", Map.of("build", fixture), "snapshot", fixture)));
+    manifest.put("plan_id", id);
+    var folder = format.root().resolve(".ae-world/plans").resolve(id);
+    Files.createDirectories(folder.resolve("cells"));
+    Files.write(folder.resolve("cells/c.5.-3.json"), cells);
+    Files.write(folder.resolve("order.json"), order);
+    Files.write(folder.resolve("registry.json"), registry);
+    Files.writeString(folder.resolve("manifest.json"), Json.encode(manifest));
+    return id;
   }
 
   /// One unit of four cells along the platform edge, each turning air into stone bricks.
@@ -134,7 +198,7 @@ final class LocalCopyRepair {
     return id;
   }
 
-  private static String sha256(byte[] bytes) {
+  static String sha256(byte[] bytes) {
     try {
       return "sha256:"
           + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));

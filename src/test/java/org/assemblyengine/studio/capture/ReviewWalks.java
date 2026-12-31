@@ -24,7 +24,7 @@ final class ReviewWalks {
   private ReviewWalks() {}
 
   /// Priya grades terrain with the Earthworks tools. The walk uses a copy of the generated
-  /// Earthworks fixture and the pinned Engine runtime named by the environment, read only. Without
+  /// Earthworks fixture and converts it with the pinned Engine runtime. Without
   /// them it records that it could not run rather than walking a stand-in.
   static void priya(Walkthroughs walks, WalkFocus focus) throws Exception {
     var fixture = System.getenv("AE_EARTHWORKS_FIXTURE");
@@ -197,7 +197,7 @@ final class ReviewWalks {
   }
 
   /// Sam opens a copy of the railway sample as a local site, because the sample refuses world
-  /// commands, and goes as far toward Apply and Roll back as the window allows. The copy lives in
+  /// commands. With the pinned Engine it must reach both confirmations. The copy lives in
   /// the walk's home and the engine is the pinned runtime named by `AE_TEST_RUNTIME`, when set, so
   /// the walk records what a review shows before anything runs. A servers file with one sandbox
   /// server is written to the walk's preferences folder so the forms have a server to show. The
@@ -205,11 +205,18 @@ final class ReviewWalks {
   private static void samOpensLocalCopy(Walkthroughs walks, WalkFocus focus) throws Exception {
     var preferences = walks.preferences();
     var site = walks.copy(walks.checkout().resolve("demo/sites/neotrains-east"), "neotrains-east");
-    LocalCopyRepair.repair(site);
     var runtime = System.getenv("AE_TEST_RUNTIME");
     var engine = runtime == null ? null : Path.of(runtime, "ae").toAbsolutePath();
-    if (engine != null) preferences.setEnginePath(engine);
-    var model = engine == null ? DemoSite.openLocal(site) : openWorld(engine, site);
+    DemoSite model;
+    LocalCopyRepair.Converted converted = null;
+    if (engine == null) {
+      LocalCopyRepair.repairLegacy(site);
+      model = DemoSite.openLocal(site);
+    } else {
+      preferences.setEnginePath(engine);
+      converted = LocalCopyRepair.convert(engine, site);
+      model = DemoSite.openWorld(converted.world());
+    }
     preferences.setSiteTrust(site, true);
     var servers = WorldCommandWalk.serversFile(preferences.directory(), site);
     JFrame frame =
@@ -222,7 +229,7 @@ final class ReviewWalks {
       walk.note("  servers file: " + servers + " (one sandbox server, written by the walk)");
       walk.step("local-workspace", () -> walk.focusOn(walk.frame().getRootPane()));
       walk.step("local-plan", () -> walk.shortcut("view.plan"));
-      WorldCommandWalk.check(walk);
+      WorldCommandWalk.check(walk, converted);
     } finally {
       Walkthroughs.close(frame);
     }
