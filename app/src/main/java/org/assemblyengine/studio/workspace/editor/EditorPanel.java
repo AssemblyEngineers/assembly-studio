@@ -2543,8 +2543,7 @@ public final class EditorPanel extends ToolWindow
   /// Registers the server buffer before attaching listeners that forward edits or caret changes.
   private @Nullable Tab createLocationTab(Request request, StudioDocument loaded) {
     var file = request.destination().file();
-    if (site.includeOpenedDesign(file)) disk.filesChanged();
-    boolean taken = engineTakes(file);
+    boolean taken = registerOpenedDesign(file);
     // A legacy library file can become a document while its tab is open.
     boolean follows = !site.isDemo() && DesignFiles.inLibraryStore(insideSite(file));
     // A lock change can arrive while the disk read is queued, before followLock can see a tab.
@@ -2580,6 +2579,11 @@ public final class EditorPanel extends ToolWindow
     installActionBindings(tab.editor);
     observeLocationTab(tab);
     return tab;
+  }
+
+  private boolean registerOpenedDesign(Path file) {
+    if (site.includeOpenedDesign(file)) disk.filesChanged();
+    return engineTakes(file);
   }
 
   private Path insideSite(Path file) {
