@@ -5,14 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -20,9 +18,10 @@ import java.util.concurrent.TimeUnit;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.EngineWaits;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -42,13 +41,15 @@ class RealInspectorFormTest {
   void generatedMemberAndSettingsFormsUseTheRealPrinterAndUndoItsEdits() throws Exception {
     var ae = RUNTIME.resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
-    var site = buildSite();
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site)) {
-      server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
-      awaitSourceCheck(server);
+    var root = WorldServeFixture.convert(ae, buildSite());
+    var site = DemoSite.openWorld(WorldServeFixture.scope(ae, root).inspection());
+    try (var server = WorldServeFixture.connect(ae, root)) {
+      for (var file : List.of(Path.of("world.ae"), Path.of("bay/assembly.ae")))
+        server.openDocument(file, Files.readString(root.resolve(file)));
+      EngineWaits.await(server, server::designCurrent, "the design to bind");
       var client = new WorkspaceClient(ServeChannel.over(server));
 
-      var piece = elementForm(client, "piece.ae");
+      var piece = elementForm(client, "bay/piece.ae");
       assertEquals(
           "1/6",
           piece.members().stream()
@@ -65,9 +66,11 @@ class RealInspectorFormTest {
       var settings = client.settings().get(30, TimeUnit.SECONDS).groups().getFirst();
       var siteSettings =
           new PrintableForm(
-              new WorkspaceClient.GroupTarget(settings.group()), "settings.ae", settings.members());
+              new WorkspaceClient.GroupTarget(settings.group()),
+              "bay/settings.ae",
+              settings.members());
       editAndUndo(site, client, siteSettings, "scale", "1/6");
-      editAndUndo(site, client, elementForm(client, "shed.ae"), "adopt", null);
+      editAndUndo(site, client, elementForm(client, "bay/shed.ae"), "adopt", null);
     }
   }
 
@@ -103,18 +106,6 @@ class RealInspectorFormTest {
     return site;
   }
 
-  private static void awaitSourceCheck(LiveLanguageServer server) throws Exception {
-    EngineWaits.await(
-        server,
-        () -> {
-          String source = server.status().map(status -> status.checks().get("source")).orElse("");
-          if ("problems".equals(source)) fail("Fixture source failed: " + server.diagnostics());
-          return "passed".equals(source);
-        },
-        Duration.ofSeconds(90),
-        () -> "compile did not pass: " + server.status());
-  }
-
   private record PrintableForm(
       WorkspaceClient.PrintTarget target, String file, List<Member> members) {}
 
@@ -126,10 +117,10 @@ class RealInspectorFormTest {
   }
 
   private static void editAndUndo(
-      Path site, WorkspaceClient client, PrintableForm printedForm, String member, String value)
+      DemoSite site, WorkspaceClient client, PrintableForm printedForm, String member, String value)
       throws Exception {
     var file = printedForm.file();
-    var original = Files.readString(site.resolve(file));
+    var original = Files.readString(site.root().resolve(file));
     var applied = new CompletableFuture<WorkspaceEditApplier.Outcome>();
     var printed = new CompletableFuture<WorkspaceClient.PrintResult>();
     SwingUtilities.invokeAndWait(() -> {
@@ -153,7 +144,8 @@ class RealInspectorFormTest {
                         }
                         printed.complete(result);
                         CompletableFuture.supplyAsync(() ->
-                                new WorkspaceEditApplier(site, path -> Optional.empty())
+                                new WorkspaceEditApplier(
+                                        site, path -> Optional.empty(), new java.util.HashSet<>())
                                     .apply(result.edit()))
                             .whenComplete((outcome, error) -> {
                               if (error != null) applied.completeExceptionally(error);
@@ -187,15 +179,16 @@ class RealInspectorFormTest {
         field.postActionEvent();
       }
     });
-    var edit =
-        assertInstanceOf(WorkspaceEditApplier.Applied.class, applied.get(30, TimeUnit.SECONDS));
+    var result = applied.get(30, TimeUnit.SECONDS);
+    var edit = assertInstanceOf(WorkspaceEditApplier.Applied.class, result, result::toString);
     assertEquals(Optional.ofNullable(value), printed.get().text());
-    if (value == null) assertFalse(Files.readString(site.resolve(file)).contains(member + " ="));
-    else assertTrue(Files.readString(site.resolve(file)).contains(member + " = " + value));
+    if (value == null)
+      assertFalse(Files.readString(site.root().resolve(file)).contains(member + " ="));
+    else assertTrue(Files.readString(site.root().resolve(file)).contains(member + " = " + value));
     if (value != null && value.matches("[a-z_]+"))
-      assertFalse(Files.readString(site.resolve(file)).contains("\"" + value + "\""));
+      assertFalse(Files.readString(site.root().resolve(file)).contains("\"" + value + "\""));
     assertTrue(edit.undo().isEmpty());
-    assertEquals(original, Files.readString(site.resolve(file)));
+    assertEquals(original, Files.readString(site.root().resolve(file)));
   }
 
   private static List<javax.swing.AbstractButton> buttons(Component component) {

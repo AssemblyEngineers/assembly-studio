@@ -17,7 +17,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -135,7 +137,8 @@ class GroundLevelSolveTest {
     assumeTrue(Files.isExecutable(ae), "integration runtime absent at " + ae);
     assumeTrue(Files.isDirectory(fixture), "earthworks fixture absent at " + fixture);
     var site = temporary.resolve("site");
-    copy(fixture, site);
+    FixtureSite.copy(fixture, site, FixtureSite::travels);
+    WorldServeFixture.convert(ae, site);
     String ground = groundDefault();
     var done = solve(ae, site, ground);
     assertEquals("done", done.outcome(), done.output());
@@ -149,7 +152,7 @@ class GroundLevelSolveTest {
   private record Solved(String outcome, String cut, String fill, String output) {}
 
   private Solved solve(Path ae, Path site, String level) throws Exception {
-    var design = site.resolve("grade.ae");
+    var design = site.resolve("bay/grade.ae");
     var text =
         Files.readString(design)
             .replaceAll(
@@ -161,15 +164,15 @@ class GroundLevelSolveTest {
         new ProcessBuilder(
                 ae.toString(),
                 "solve",
-                "grade",
+                "bay.grade",
                 "--component",
                 "earthworks",
                 "--solver",
                 "earthwork",
                 "--snapshot",
-                prefix(site.resolve(".ae/snapshots")),
+                prefix(site.resolve(".ae-world/snapshots")),
                 "--registry",
-                prefix(site.resolve(".ae/registry")))
+                prefix(site.resolve(".ae-world/registry")))
             .directory(site.toFile())
             .redirectErrorStream(true)
             .start();
@@ -190,16 +193,6 @@ class GroundLevelSolveTest {
       var name =
           files.map(p -> p.getFileName().toString()).filter(n -> n.endsWith(".json")).findFirst();
       return name.orElseThrow().substring(0, 8);
-    }
-  }
-
-  private static void copy(Path from, Path to) throws IOException {
-    try (Stream<Path> walk = Files.walk(from)) {
-      for (var source : (Iterable<Path>) walk::iterator) {
-        var target = to.resolve(from.relativize(source).toString());
-        if (Files.isDirectory(source)) Files.createDirectories(target);
-        else Files.copy(source, target);
-      }
     }
   }
 }

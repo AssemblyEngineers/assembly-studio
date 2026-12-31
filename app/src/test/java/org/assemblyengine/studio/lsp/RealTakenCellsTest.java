@@ -51,7 +51,7 @@ class RealTakenCellsTest {
     copyEngineState(site);
     Files.writeString(site.resolve("site.ae"), SITE);
     Files.writeString(site.resolve(WALL), WALL_TEXT);
-    try (var server = new LiveLanguageServer(List.of(AE.toString(), "serve"), site)) {
+    try (var server = WorldServeFixture.connect(AE, WorldServeFixture.convert(AE, site))) {
       EngineWaits.awaitReady(server);
       // Elements lower only against a chosen world snapshot and block list.
       server
@@ -59,25 +59,26 @@ class RealTakenCellsTest {
               LanguageContext.Change.select(SNAPSHOT_DIGEST),
               LanguageContext.Change.select(REGISTRY_DIGEST))
           .get(30, java.util.concurrent.TimeUnit.SECONDS);
-      server.openDocument(WALL, WALL_TEXT);
+      server.openDocument(Path.of("bay").resolve(WALL), WALL_TEXT);
       EngineWaits.await(
           server,
           () -> server.elements().stream().anyMatch(element -> !element.taken().isEmpty()),
           java.time.Duration.ofSeconds(20),
           () -> "no element lost cells: " + server.elements() + " " + server.diagnostics());
 
-      var wall = named(server, "wall");
-      assertEquals(List.of(new Taken("doorway", 2)), wall.taken());
-      assertTrue(named(server, "doorway").taken().isEmpty());
+      var wall = named(server, "bay.wall");
+      assertEquals(List.of(new Taken("bay.doorway", 2)), wall.taken());
+      assertTrue(named(server, "bay.doorway").taken().isEmpty());
       assertEquals(
-          "Lost 2 cells to doorway, a later element in this file.", TakenText.sentence(wall));
+          "Lost 2 cells to bay.doorway, a later element in this file.", TakenText.sentence(wall));
 
-      EngineWaits.await(server, () -> server.elementCells("wall").isPresent(), "the cells of wall");
-      var runs = server.elementCells("wall").orElseThrow().runs();
+      EngineWaits.await(
+          server, () -> server.elementCells("bay.wall").isPresent(), "the cells of wall");
+      var runs = server.elementCells("bay.wall").orElseThrow().runs();
       assertEquals(
           2,
           runs.stream()
-              .filter(run -> "doorway".equals(run.takenBy()))
+              .filter(run -> "bay.doorway".equals(run.takenBy()))
               .mapToInt(LanguageServer.Run::length)
               .sum());
       assertTrue(
@@ -85,11 +86,11 @@ class RealTakenCellsTest {
               .filter(run -> run.takenBy() == null)
               .allMatch(run -> run.x() < 5 || run.x() > 6));
       EngineWaits.await(
-          server, () -> server.elementCells("doorway").isPresent(), "the cells of doorway");
+          server, () -> server.elementCells("bay.doorway").isPresent(), "the cells of doorway");
       assertTrue(
-          server.elementCells("doorway").orElseThrow().runs().stream()
+          server.elementCells("bay.doorway").orElseThrow().runs().stream()
               .allMatch(run -> run.takenBy() == null));
-      assertNull(named(server, "doorway").taken().stream().findAny().orElse(null));
+      assertNull(named(server, "bay.doorway").taken().stream().findAny().orElse(null));
     }
   }
 

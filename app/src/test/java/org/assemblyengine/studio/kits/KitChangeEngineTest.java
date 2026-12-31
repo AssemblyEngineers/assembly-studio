@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.lsp.EngineWaits;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,7 +56,7 @@ class KitChangeEngineTest {
       """;
 
   @TempDir Path temporary;
-  private LiveLanguageServer engine;
+  private LanguageServerSession engine;
 
   @BeforeEach
   void start() throws IOException, InterruptedException {
@@ -63,7 +64,7 @@ class KitChangeEngineTest {
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
     var root = temporary.toRealPath();
     FakeKitEngine.writeSite(root, PLAIN);
-    engine = new LiveLanguageServer(List.of(ae.toString(), "serve"), root);
+    engine = WorldServeFixture.connect(ae, WorldServeFixture.convert(ae, root));
     EngineWaits.awaitReady(engine);
   }
 
@@ -342,7 +343,7 @@ class KitChangeEngineTest {
 
   @Test
   void aRoleAddedToAGridThatIsOpenGetsItsRowInThePalette() throws Exception {
-    var tab = TextGrid.open(engine, temporary.resolve("data/kits/wall.aekit"), PLAIN, null);
+    var tab = TextGrid.open(engine, temporary.resolve("bay/data/kits/wall.aekit"), PLAIN, null);
 
     change(tab, "Add role", KitChanges.addRole("lamp", "minecraft:lantern"));
 
@@ -356,7 +357,7 @@ class KitChangeEngineTest {
   }
 
   private TextGrid tab(String text) throws Exception {
-    return TextGrid.document(engine, temporary.resolve("data/kits/wall.aekit"), text);
+    return TextGrid.document(engine, temporary.resolve("bay/data/kits/wall.aekit"), text);
   }
 
   private static void change(

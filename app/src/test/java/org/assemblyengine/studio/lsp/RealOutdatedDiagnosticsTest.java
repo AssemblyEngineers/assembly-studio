@@ -10,12 +10,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.PipedInputStream;
-import java.io.PipedOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Clock;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,13 +24,16 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSiteFixture;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.WorkspaceView;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,9 +45,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 /// file becomes clean. Hold those publications while Studio edits, closes or reopens the tab.
 class RealOutdatedDiagnosticsTest {
   private static final Path AE = TestEngine.runtime().resolve("ae");
-  private static final Path FILE = Path.of("platform.ae");
-  private static final Path SITE_FILE = Path.of("site.ae");
-  private static final String SITE =
+  private static final Path FILE = Path.of("bay/platform.ae");
+  private static final Path SITE_FILE = FILE;
+  private static final String LEGACY =
       """
       site site7 {
         language = 1
@@ -75,10 +75,11 @@ class RealOutdatedDiagnosticsTest {
   @EnumSource(TabState.class)
   void theOnlyEmptyListReleasesAHeldError(TabState tab) throws Exception {
     var site = createSite(SAVED);
-    var gate = new ArrayList<HeldOutput>(1);
-    try (var server = connect(site, gate)) {
+    var output = new HeldOutput(temp);
+    var model = DemoSite.openWorld(WorldServeFixture.scope(AE, site).inspection());
+    try (var server = (LanguageServerSession) model.lsp()) {
+      WorldServeFixture.scope(AE, site).connect(server, Engine.of(output.launcher));
       EngineWaits.awaitReady(server);
-      var output = gate.getFirst();
       var opened = output.passed(statusOf(FILE, 1));
       server.openDocument(FILE, SAVED);
       awaitStatus(server, opened);
@@ -127,7 +128,7 @@ class RealOutdatedDiagnosticsTest {
       output.release();
       awaitStatus(server, checked);
 
-      assertEquals("passed", server.status().orElseThrow().checks().get("source"));
+      assertTrue(server.completedDesignCheck().orElseThrow().bound());
       assertEquals(List.of(), server.diagnostics());
       assertFalse(server.holdingBackErrors(), "the engine completed the check");
     }
@@ -138,10 +139,12 @@ class RealOutdatedDiagnosticsTest {
   void theOnlyOverlayClearOfASavedFileFindingMakesPlanAvailableAfterClose(boolean delayedDiskList)
       throws Exception {
     var site = createSite();
-    var brokenText = withoutClosingBrace(SITE);
+    var brokenText = withoutClosingBrace(SAVED);
     Files.writeString(site.resolve(SITE_FILE), brokenText);
-    var gate = new ArrayList<HeldOutput>(1);
-    try (var server = connect(site, gate)) {
+    var output = new HeldOutput(temp);
+    var model = DemoSite.openWorld(WorldServeFixture.scope(AE, site).inspection());
+    try (var server = (LanguageServerSession) model.lsp()) {
+      WorldServeFixture.scope(AE, site).connect(server, Engine.of(output.launcher));
       EngineWaits.await(
           server,
           () ->
@@ -149,20 +152,29 @@ class RealOutdatedDiagnosticsTest {
                   && server.diagnostics().stream()
                       .anyMatch(d -> d.file().equals(SITE_FILE.toString())),
           "the check reporting the saved file finding");
-      var output = gate.getFirst();
-      // The workspace opens the file automatically. Keep its first overlay finding behind the
-      // gate so the only finding Studio has seen is the one from disk.
-      output.hold();
-      if (delayedDiskList) holdFreshDiskFinding(server, output);
+      // Close the initial world header before holding the design overlay.
+      var preferences = FixtureSite.preferences(temp.resolve("state"), site, null, List.of());
       var openWorkspace =
           new FutureTask<>(() -> {
             StudioTheme.install(Theme.DARK);
-            var model = DemoSiteFixture.localWithFakeLanguage(site, server, List.of(SITE_FILE));
-            return WorkspaceView.of(model).changeTheme(theme -> {}).build();
+            return WorkspaceView.of(model)
+                .preferences(preferences)
+                .changeTheme(theme -> {})
+                .build();
           });
       SwingUtilities.invokeAndWait(openWorkspace);
       var view = openWorkspace.get();
       try {
+        WorkspaceTestSupport.awaitLoaded(view);
+        SwingUtilities.invokeAndWait(() -> view.run("file.close-tab"));
+        EngineWaits.await(
+            server,
+            () -> server.fileVersions().isEmpty() && !server.checkingDesign(),
+            "the closed world header");
+        output.hold();
+        if (delayedDiskList) holdFreshDiskFinding(server, output);
+        SwingUtilities.invokeAndWait(
+            () -> WorkspaceTestSupport.component(view, EditorPanel.class).open(SITE_FILE));
         WorkspaceTestSupport.awaitLoaded(view);
         int opened = server.fileVersions().get(SITE_FILE.toString());
         output.awaitHeld("the original overlay's status", statusOf(SITE_FILE, opened));
@@ -174,12 +186,15 @@ class RealOutdatedDiagnosticsTest {
           editor.append("\n}\n");
         });
         assertEquals(
-            SITE, server.buffer(SITE_FILE).orElseThrow(), "the editor sent the correction");
+            SAVED, server.buffer(SITE_FILE).orElseThrow(), "the editor sent the correction");
         int corrected = server.fileVersions().get(SITE_FILE.toString());
         var clear = awaitClear(output, SITE_FILE, corrected);
-        SwingUtilities.invokeAndWait(() -> view.run("file.save"));
+        SwingUtilities.invokeAndWait(() -> {
+          assertNull(view.unavailableReason("file.save"));
+          view.run("file.save");
+        });
         WorkspaceTestSupport.awaitLoaded(view);
-        assertEquals(SITE, Files.readString(site.resolve(SITE_FILE)));
+        assertEquals(SAVED, Files.readString(site.resolve(SITE_FILE)));
         SwingUtilities.invokeAndWait(() -> view.run("file.close-tab"));
         assertTrue(server.fileVersions().isEmpty(), "the workspace closed its only tab");
 
@@ -190,7 +205,7 @@ class RealOutdatedDiagnosticsTest {
     }
   }
 
-  private static void holdFreshDiskFinding(LiveLanguageServer server, HeldOutput output)
+  private static void holdFreshDiskFinding(LanguageServerSession server, HeldOutput output)
       throws Exception {
     server.watchedFileChanged(SITE_FILE, LanguageServer.FileEvent.CHANGED);
     output.awaitHeld("the repeated saved-file check", closedStatus());
@@ -201,7 +216,7 @@ class RealOutdatedDiagnosticsTest {
   }
 
   private static void assertPlanAfterClear(
-      LiveLanguageServer server,
+      LanguageServerSession server,
       HeldOutput output,
       WorkspaceView view,
       Predicate<Map<String, Object>> clear,
@@ -231,10 +246,11 @@ class RealOutdatedDiagnosticsTest {
   @Test
   void aDiskClearWaitsForTheCheckOfTheReopenedFile() throws Exception {
     var site = createSite(SAVED);
-    var gate = new ArrayList<HeldOutput>(1);
-    try (var server = connect(site, gate)) {
+    var output = new HeldOutput(temp);
+    var model = DemoSite.openWorld(WorldServeFixture.scope(AE, site).inspection());
+    try (var server = (LanguageServerSession) model.lsp()) {
+      WorldServeFixture.scope(AE, site).connect(server, Engine.of(output.launcher));
       EngineWaits.awaitReady(server);
-      var output = gate.getFirst();
       var broken = output.passed(statusOf(FILE, 1));
       server.openDocument(FILE, UNCLOSED);
       awaitStatus(server, broken);
@@ -287,23 +303,8 @@ class RealOutdatedDiagnosticsTest {
     var site = Files.createDirectories(temp.resolve("site")).toRealPath();
     Files.writeString(
         site.resolve("ae.lock"), "{\n  \"components\": {},\n  \"libraries\": {}\n}\n");
-    Files.writeString(site.resolve(SITE_FILE), SITE);
-    return site;
-  }
-
-  private static LiveLanguageServer connect(Path site, List<HeldOutput> gate) {
-    return new LiveLanguageServer(
-        List.of(AE.toString(), "serve"),
-        site,
-        null,
-        null,
-        Clock.systemUTC(),
-        builder -> {
-          var output = new HeldOutput(builder.start());
-          gate.add(output);
-          return output;
-        },
-        null);
+    Files.writeString(site.resolve("site.ae"), LEGACY);
+    return WorldServeFixture.convert(AE, site);
   }
 
   private static boolean diagnosticsFor(Map<String, Object> frame, Path file, Integer version) {
@@ -344,14 +345,15 @@ class RealOutdatedDiagnosticsTest {
 
   /// Waits until Studio has read the status the engine passed on.
   private static void awaitStatus(
-      LiveLanguageServer server, CompletableFuture<Map<String, Object>> status) throws Exception {
+      LanguageServerSession server, CompletableFuture<Map<String, Object>> status)
+      throws Exception {
     Map<String, Object> compile;
     try {
       compile = status.get(60, TimeUnit.SECONDS);
     } catch (TimeoutException timeout) {
       throw new AssertionError(
           "No matching Engine status was released. Last status: "
-              + server.status()
+              + server.completedDesignCheck()
               + ". Open versions: "
               + server.fileVersions()
               + ". Findings: "
@@ -361,19 +363,18 @@ class RealOutdatedDiagnosticsTest {
     long number = ((Number) Json.object(compile.get("params")).get("compile")).longValue();
     EngineWaits.await(
         server,
-        () -> server.status().filter(s -> s.compile() >= number).isPresent(),
+        () -> server.completedDesignCheck().filter(s -> s.compile() >= number).isPresent(),
         "Studio to process " + Json.encode(compile));
   }
 
   /// The engine's process, with its output passed on frame by frame, or held back while the test
   /// asks. Holding it stands in for a Studio that reads the engine more slowly than the builder
   /// types.
-  private static final class HeldOutput extends Process {
-    private final Process delegate;
-    private final PipedInputStream stdout = new PipedInputStream(1 << 20);
+  private static final class HeldOutput {
+    private final Path launcher;
     private final ArrayDeque<byte[]> held = new ArrayDeque<>();
     private final List<Watch> watches = new ArrayList<>();
-    private final PipedOutputStream sink;
+    private OutputStream sink;
     private boolean holding;
 
     private record Watch(
@@ -381,14 +382,32 @@ class RealOutdatedDiagnosticsTest {
         boolean onHold,
         CompletableFuture<Map<String, Object>> seen) {}
 
-    HeldOutput(Process delegate) throws IOException {
-      this.delegate = delegate;
-      sink = new PipedOutputStream(stdout);
+    HeldOutput(Path scratch) throws IOException, InterruptedException {
+      launcher = scratch.resolve("ae");
+      var incoming = scratch.resolve("incoming");
+      var outgoing = scratch.resolve("outgoing");
+      var pipes = new ProcessBuilder("mkfifo", incoming.toString(), outgoing.toString()).start();
+      assertEquals(0, pipes.waitFor());
+      Files.writeString(
+          launcher,
+          """
+          #!/bin/sh
+          if [ "$1" != serve ]; then exec %1$s "$@"; fi
+          exec 3<&0
+          %1$s "$@" <&3 > %2$s &
+          engine=$!
+          cat %3$s
+          wait "$engine"
+          """
+              .formatted(quoted(AE), quoted(incoming), quoted(outgoing)));
+      assertTrue(launcher.toFile().setExecutable(true));
       Thread.ofPlatform()
           .daemon()
           .name("held engine output")
           .start(() -> {
-            try (var in = new java.io.BufferedInputStream(delegate.getInputStream())) {
+            try (var in = new java.io.BufferedInputStream(Files.newInputStream(incoming));
+                var out = Files.newOutputStream(outgoing)) {
+              sink = out;
               while (true) {
                 byte[] frame = frame(in);
                 if (frame == null) break;
@@ -399,6 +418,10 @@ class RealOutdatedDiagnosticsTest {
               // The engine or Studio closed its end.
             }
           });
+    }
+
+    private static String quoted(Path path) {
+      return "'" + path.toAbsolutePath().toString().replace("'", "'\\''") + "'";
     }
 
     private synchronized void pass(byte[] frame) throws IOException {
@@ -463,7 +486,7 @@ class RealOutdatedDiagnosticsTest {
               .filter(frame -> frame.containsKey("method"))
               .map(Json::encode)
               .toList();
-      return "Engine running: " + delegate.isAlive() + ". Held notifications: " + receipts;
+      return "Held notifications: " + receipts;
     }
 
     /// Completes with the first matching frame passed on to Studio from now.
@@ -525,66 +548,6 @@ class RealOutdatedDiagnosticsTest {
       all.write(("Content-Length: " + length + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
       all.write(body);
       return all.toByteArray();
-    }
-
-    @Override
-    public OutputStream getOutputStream() {
-      return delegate.getOutputStream();
-    }
-
-    @Override
-    public InputStream getInputStream() {
-      return stdout;
-    }
-
-    @Override
-    public InputStream getErrorStream() {
-      return delegate.getErrorStream();
-    }
-
-    @Override
-    public int waitFor() throws InterruptedException {
-      return delegate.waitFor();
-    }
-
-    @Override
-    public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
-      return delegate.waitFor(timeout, unit);
-    }
-
-    @Override
-    public int exitValue() {
-      return delegate.exitValue();
-    }
-
-    @Override
-    public void destroy() {
-      delegate.destroy();
-    }
-
-    @Override
-    public Process destroyForcibly() {
-      return delegate.destroyForcibly();
-    }
-
-    @Override
-    public boolean isAlive() {
-      return delegate.isAlive();
-    }
-
-    @Override
-    public long pid() {
-      return delegate.pid();
-    }
-
-    @Override
-    public ProcessHandle toHandle() {
-      return delegate.toHandle();
-    }
-
-    @Override
-    public CompletableFuture<Process> onExit() {
-      return delegate.onExit().thenApply(p -> this);
     }
   }
 }

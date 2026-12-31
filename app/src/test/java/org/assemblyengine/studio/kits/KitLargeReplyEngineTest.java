@@ -17,8 +17,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.lsp.EngineWaits;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -38,7 +38,7 @@ class KitLargeReplyEngineTest {
     // A reply of about 60 million bytes, under the 64 MiB the engine sends at most.
     var near = kit(600);
     FakeKitEngine.writeSite(root, near);
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), root)) {
+    try (var server = WorldServeFixture.connect(ae, WorldServeFixture.convert(ae, root))) {
       EngineWaits.awaitReady(server);
       long connection = server.connectionGeneration();
       var kits = new EngineKits(server);

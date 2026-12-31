@@ -14,7 +14,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -24,7 +23,8 @@ import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.KitPreviewCanvas;
 import org.assemblyengine.studio.view3d.KitPreviewFixtures;
@@ -66,8 +66,8 @@ class KitPreviewEngineTest {
     var ae = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
     var root = site();
-    var list = root.resolve(".ae/registry/" + LinkSite.REGISTRY + ".json");
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), root)) {
+    var list = root.resolve(".ae-world/registry/" + LinkSite.REGISTRY + ".json");
+    try (var server = WorldServeFixture.connect(ae, WorldServeFixture.convert(ae, root))) {
       EngineWaits.awaitReady(server);
       server
           .setContext(
@@ -105,7 +105,7 @@ class KitPreviewEngineTest {
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
     var root = site();
     var full = fullList(root);
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), root)) {
+    try (var server = WorldServeFixture.connect(ae, WorldServeFixture.convert(ae, root))) {
       var preview = preview(server, root, LinkSite.REGISTRY);
       awaitState(() -> preview.note().getText().contains(LINE), "the old list to be what answered");
 
@@ -129,9 +129,9 @@ class KitPreviewEngineTest {
     var ae = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
     var root = site();
-    var old = root.resolve(".ae/registry/" + LinkSite.REGISTRY + ".json");
+    var old = root.resolve(".ae-world/registry/" + LinkSite.REGISTRY + ".json");
     var full = fullList(root);
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), root)) {
+    try (var server = WorldServeFixture.connect(ae, WorldServeFixture.convert(ae, root))) {
       var preview = preview(server, root, full);
       awaitState(
           () -> preview.wall() != null && !preview.wall().properties().isEmpty(),
@@ -149,8 +149,8 @@ class KitPreviewEngineTest {
   }
 
   /// The grid of the kit the site holds, over its text.
-  private static KitEditor grid(LiveLanguageServer server, Path root) throws Exception {
-    var file = root.resolve("data/kits/wall.aekit");
+  private static KitEditor grid(LanguageServerSession server, Path root) throws Exception {
+    var file = root.resolve("bay/data/kits/wall.aekit");
     return TextGrid.open(server, file, Files.readString(file), null).editor;
   }
 
@@ -187,11 +187,11 @@ class KitPreviewEngineTest {
     }
   }
 
-  private Preview preview(LiveLanguageServer server, Path root, String list) throws Exception {
+  private Preview preview(LanguageServerSession server, Path root, String list) throws Exception {
     EngineWaits.awaitReady(server);
     choose(server, list);
     EngineWaits.await(server, server::designCurrent, "the design to bind");
-    var chosen = new AtomicReference<>(root.resolve(".ae/registry/" + list + ".json"));
+    var chosen = new AtomicReference<>(root.resolve(".ae-world/registry/" + list + ".json"));
     var scene = new KitPreviewFixtures.Scene(KitPreviewFixtures.archive(temporary));
     var editor = grid(server, root);
     onEdt(() -> {
@@ -208,15 +208,15 @@ class KitPreviewEngineTest {
 
   /// Breaks a design file, so that no newer compile replaces the engine's, then chooses `list`.
   private static void findingThenChoose(
-      LiveLanguageServer server, Path root, Preview preview, String list) throws Exception {
-    Files.writeString(root.resolve("floor.ae"), "cells broken {", StandardOpenOption.APPEND);
+      LanguageServerSession server, Path root, Preview preview, String list) throws Exception {
+    Files.writeString(root.resolve("bay/floor.ae"), "cells broken {", StandardOpenOption.APPEND);
     server.watchedFilesChanged();
     EngineWaits.await(server, () -> !server.diagnostics().isEmpty(), "a finding");
-    preview.chosen().set(root.resolve(".ae/registry/" + list + ".json"));
+    preview.chosen().set(root.resolve(".ae-world/registry/" + list + ".json"));
     choose(server, list);
   }
 
-  private static void choose(LiveLanguageServer server, String list) throws Exception {
+  private static void choose(LanguageServerSession server, String list) throws Exception {
     server
         .setContext(
             LanguageContext.Change.select(LinkSite.SNAPSHOT), LanguageContext.Change.select(list))

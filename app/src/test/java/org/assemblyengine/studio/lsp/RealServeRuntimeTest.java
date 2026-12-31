@@ -45,14 +45,17 @@ class RealServeRuntimeTest {
     var root = Path.of(System.getProperty("studio.root", "."));
     var source = root.resolve("demo/sites/neotrains-east");
     var copy = temp.resolve(name);
-    try (Stream<Path> files = Files.walk(source)) {
+    Files.createDirectory(copy);
+    for (String file : List.of("site.ae", "ae.lock"))
+      Files.copy(source.resolve(file), copy.resolve(file));
+    try (Stream<Path> files = Files.walk(source.resolve("plots"))) {
       for (Path file : (Iterable<Path>) files::iterator) {
         var target = copy.resolve(source.relativize(file).toString());
         if (Files.isDirectory(file)) Files.createDirectories(target);
         else Files.copy(file, target);
       }
     }
-    return copy;
+    return WorldServeFixture.convert(AE, copy);
   }
 
   @Test
@@ -64,7 +67,12 @@ class RealServeRuntimeTest {
     var in = new BufferedInputStream(process.getInputStream());
     var out = process.getOutputStream();
     try {
-      send(out, request(1, "initialize", initializeParams(site)));
+      send(
+          out,
+          request(
+              1,
+              "initialize",
+              ServeHandshake.parameters(site, WorldServeFixture.scope(AE, site).inspection())));
       var init = reply(in, 1);
       var capabilities = obj(obj(init.get("result")).get("capabilities"));
       var ae = obj(obj(capabilities.get("experimental")).get("ae"));
@@ -80,7 +88,7 @@ class RealServeRuntimeTest {
       // store has nothing to select. The choices that need no stored file are still the contract's:
       // clearing is accepted without a new generation, and a selector that names nothing is
       // refused.
-      assertFalse(Files.exists(site.resolve(".ae/snapshots")));
+      assertFalse(Files.exists(site.resolve(".ae-world/snapshots")));
       var cleared =
           reply(in, send(out, request(3, "ae/setContext", nulls("snapshot", "registry"))));
       assertEquals(0L, obj(cleared.get("result")).get("generation"));
@@ -90,7 +98,7 @@ class RealServeRuntimeTest {
       assertEquals(-32803L, error.get("code"));
       assertEquals("Context rejected", error.get("message"));
 
-      var text = Files.readString(site.resolve("site.ae"));
+      var text = Files.readString(site.resolve("world.ae"));
       send(
           out,
           notification(
@@ -99,7 +107,7 @@ class RealServeRuntimeTest {
                   "textDocument",
                   Map.of(
                       "uri",
-                      site.resolve("site.ae").toUri().toString(),
+                      site.resolve("world.ae").toUri().toString(),
                       "languageId",
                       "ae",
                       "version",
@@ -126,15 +134,16 @@ class RealServeRuntimeTest {
     var site = site();
     var processes = new ServeProcessTree();
     var adjacent = new ServeProcessTree();
-    try (var neighbor = adjacent.connect(AE, site("neighbor"))) {
+    try (var neighbor =
+        adjacent.connectWorld(
+            AE, site("neighbor"), Files.createDirectory(temp.resolve("adjacent")))) {
       awaitTrue(() -> neighbor.state() != LanguageServer.State.RELOADING);
       awaitTrue(adjacent::observeDescendants);
-      try (var server = processes.connect(AE, site)) {
-        server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
+      try (var server = processes.connectWorld(AE, site, temp)) {
+        server.openDocument(Path.of("world.ae"), Files.readString(site.resolve("world.ae")));
         awaitTrue(() -> server.state() != LanguageServer.State.RELOADING);
-        assertEquals(NAMESPACES, server.serveNamespaces());
-        awaitTrue(() -> server.status().isPresent());
-        assertTrue(server.status().orElseThrow().compile() >= 1);
+        awaitTrue(() -> server.completedDesignCheck().isPresent());
+        assertTrue(server.completedDesignCheck().orElseThrow().compile() >= 1);
 
         var refused =
             assertThrows(
@@ -161,12 +170,12 @@ class RealServeRuntimeTest {
   void aForcedStopEndsTheCompileProcessAndWorkerToo() throws Exception {
     var site = site();
     var processes = new ServeProcessTree();
-    try (var server = processes.connect(AE, site)) {
+    try (var server = processes.connectWorld(AE, site, temp)) {
       awaitTrue(() -> server.state() != LanguageServer.State.RELOADING);
       awaitTrue(processes::observeDescendants);
       // A buffer Studio cannot encode stops the service by force, not through shutdown and exit.
-      server.openDocument(Path.of("site.ae"), "x");
-      server.changeDocument(Path.of("site.ae"), String.valueOf((char) 0xd800));
+      server.openDocument(Path.of("world.ae"), "x");
+      server.changeDocument(Path.of("world.ae"), String.valueOf((char) 0xd800));
       awaitTrue(() -> server.state() == LanguageServer.State.STOPPED);
       processes.assertStopped();
     }
@@ -178,20 +187,6 @@ class RealServeRuntimeTest {
         () -> {
           while (!condition.getAsBoolean()) Thread.sleep(50);
         });
-  }
-
-  private static Map<String, Object> initializeParams(Path site) {
-    var params = new LinkedHashMap<String, Object>();
-    params.put("processId", ProcessHandle.current().pid());
-    params.put("rootUri", site.toUri().toString());
-    params.put(
-        "capabilities",
-        Map.of(
-            "general",
-            Map.of("positionEncodings", List.of("utf-16")),
-            "experimental",
-            Map.of("ae", Map.of("status", true))));
-    return params;
   }
 
   private static Map<String, Object> nulls(String... names) {

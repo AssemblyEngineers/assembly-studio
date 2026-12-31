@@ -12,7 +12,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -20,7 +19,8 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.lsp.EngineWaits;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -213,7 +213,7 @@ class KitLettersEngineTest {
     }
   }
 
-  private record Open(TextGrid grid, LiveLanguageServer server) implements AutoCloseable {
+  private record Open(TextGrid grid, LanguageServerSession server) implements AutoCloseable {
     KitEditor editor() {
       return grid.editor;
     }
@@ -242,10 +242,10 @@ class KitLettersEngineTest {
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
     var root = temporary.toRealPath();
     FakeKitEngine.writeSite(root, text);
-    var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), root);
+    var server = WorldServeFixture.connect(ae, WorldServeFixture.convert(ae, root));
     try {
       EngineWaits.awaitReady(server);
-      var file = root.resolve("data/kits/wall.aekit");
+      var file = root.resolve("bay/data/kits/wall.aekit");
       return new Open(TextGrid.open(server, file, text, null), server);
     } catch (Exception | Error failure) {
       server.close();

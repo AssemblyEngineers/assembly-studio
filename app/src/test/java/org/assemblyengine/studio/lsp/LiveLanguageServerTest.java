@@ -404,7 +404,7 @@ class LiveLanguageServerTest {
   void pinnedEngineKeepsStaleCellsAndBindsAnUndoWithNewVersions() throws Exception {
     var fixture = EarthworksSite.copyTo(dir.resolve("site"));
     var site = fixture.site();
-    var file = Path.of("old\\landing.ae");
+    var file = Path.of("bay", "old\\landing.ae");
     var original =
         """
         cells landing {
@@ -412,25 +412,28 @@ class LiveLanguageServerTest {
           block = "minecraft:stone"
         }
         """;
+    WorldServeFixture.convert(fixture.engine(), site);
     Files.writeString(site.resolve(file), original);
-    try (var server =
-        servers.track(
-            new LiveLanguageServer(List.of(fixture.engine().toString(), "serve"), site))) {
+    try (var server = WorldServeFixture.connect(fixture.engine(), site)) {
       EngineWaits.awaitResponsive(server, 30);
       server
           .setContext(
-              LanguageContext.Change.select(EarthworksSite.selector(site.resolve(".ae/snapshots"))),
-              LanguageContext.Change.select(EarthworksSite.selector(site.resolve(".ae/registry"))))
+              LanguageContext.Change.select(
+                  EarthworksSite.selector(site.resolve(".ae-world/snapshots"))),
+              LanguageContext.Change.select(
+                  EarthworksSite.selector(site.resolve(".ae-world/registry"))))
           .get(30, TimeUnit.SECONDS);
       server.openDocument(file, original);
       EngineWaits.await(server, server::designCurrent, "the original open design");
 
-      var key = server.retainedTarget("landing").orElseThrow();
+      var key = server.retainedTarget("bay.landing").orElseThrow();
       assertEquals(file.toString(), key.path());
-      var originalCells = server.elementCells(key).get(30, TimeUnit.SECONDS);
+      EngineWaits.await(
+          server, () -> server.elementCells("bay.landing").isPresent(), "the original cells");
+      var originalCells = server.elementCells("bay.landing").orElseThrow();
       assertEquals(Map.of(key.path(), 1), originalCells.versions());
       assertEquals("minecraft:stone", originalCells.runs().getFirst().block());
-      assertSame(originalCells, server.elementCells("landing").orElseThrow());
+      assertSame(originalCells, server.elementCells("bay.landing").orElseThrow());
 
       server.changeDocument(file, "cells landing {");
       EngineWaits.await(
@@ -442,15 +445,15 @@ class LiveLanguageServerTest {
                       .anyMatch(finding -> finding.file().equals(key.path())),
           "the retained binding after a syntax finding");
       assertEquals(key.snapshot(), server.elementsSnapshot().orElseThrow());
-      assertSame(originalCells, server.elementCells("landing").orElseThrow());
+      assertSame(originalCells, server.elementCells("bay.landing").orElseThrow());
 
       server.changeDocument(file, original);
       EngineWaits.await(server, server::designCurrent, "the binding after undo");
       assertNotEquals(key.snapshot(), server.elementsSnapshot().orElseThrow());
-      assertTrue(server.elementCells("landing").isEmpty());
+      assertTrue(server.elementCells("bay.landing").isEmpty());
       EngineWaits.await(
-          server, () -> server.elementCells("landing").isPresent(), "the cells after undo");
-      var current = server.elementCells("landing").orElseThrow();
+          server, () -> server.elementCells("bay.landing").isPresent(), "the cells after undo");
+      var current = server.elementCells("bay.landing").orElseThrow();
       assertEquals(Map.of(key.path(), 3), current.versions());
       assertEquals(originalCells.runs(), current.runs());
     }
