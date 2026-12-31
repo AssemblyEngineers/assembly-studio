@@ -13,6 +13,7 @@ import java.awt.GraphicsEnvironment;
 import java.awt.Window;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -42,6 +43,7 @@ import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
 import org.assemblyengine.studio.artifacts.WorldInspection.Point;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shell.NewWorldDialog;
@@ -461,12 +463,23 @@ final class WelcomeActionsTest {
         welcome.get().setVisible(true);
       });
       awaitOnEdt(() -> button(welcome.get(), "openRecentSite") != null);
-      Files.move(site, temp.resolve("moved-earthworks"));
       SwingUtilities.invokeAndWait(frame::dispose);
+      frame.writerShutdown().get(10, TimeUnit.SECONDS);
+      assertTrue(LiveLanguageServer.awaitSite(site, Duration.ofSeconds(10)));
+      var panel = (WelcomePanel) welcome.get().getContentPane();
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(frame.isDisplayable());
+        assertTrue(welcome.get().isDisplayable());
+        assertEquals(List.of(site), recentPaths(preferences), "closing does not forget a site");
+      });
+      // Moving the world while the Engine can still write to it races the close-time check.
+      Files.move(site, temp.resolve("moved-earthworks"));
+      SwingUtilities.invokeAndWait(() -> panel.recheckClosedSite(site));
       awaitOnEdt(() -> button(welcome.get(), "removeMissingSite") != null);
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(welcome.get().isDisplayable());
-        assertEquals(List.of(site), recentPaths(preferences), "closing does not forget a site");
+        assertEquals(List.of(site), panel.missingSites());
+        assertEquals(List.of(site), recentPaths(preferences));
         assertNull(button(welcome.get(), "openRecentSite"));
       });
     } finally {
