@@ -57,6 +57,7 @@ import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -616,7 +617,7 @@ public final class AllFindings {
     var files =
         live.stream()
             .map(f -> liveDiagnostic(f).file())
-            .filter(file -> file.startsWith(".ae-world/libraries/"))
+            .filter(file -> DesignFiles.inLibraryStore(Path.of(file)))
             .distinct()
             .toList();
     long revision = site.lsp().designSourceRevision();
