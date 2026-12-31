@@ -11,8 +11,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.jspecify.annotations.Nullable;
 
 /// The edit that moves one block of a design file's text to the end of another file, as it is
-/// written. `site.ae` holds only the site block, and the engine's step for any other block there is
-/// to move it to a design file: this is that move, done for the builder.
+/// written. A header holds its own declaration. This move puts the rejected block in a design file.
 public final class BlockMove {
   private BlockMove() {}
 
@@ -217,10 +216,26 @@ public final class BlockMove {
     }
   }
 
+  private static final Pattern BLOCK_HEAD =
+      Pattern.compile("^\\s*[a-z_]+\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{");
+
+  /// The engine may not report an element for the rejected block, so read its declaration.
+  public static @Nullable String blockName(@Nullable String text, int line) {
+    if (text == null || line < 0) return null;
+    var lines = text.split("\n", -1);
+    if (line >= lines.length) return null;
+    var declared = BLOCK_HEAD.matcher(lines[line]);
+    return declared.find() ? declared.group(1) : null;
+  }
+
   /// The type of block a finding is about, from the engine's words, or null.
   static @Nullable String blockType(Diagnostic finding) {
-    var found = TYPE.matcher(finding.message());
-    return found.find() ? found.group(1) : null;
+    // The first line may name both the header's own block and the rejected block.
+    // Only the last type on that line is the one the diagnostic points at.
+    var found = TYPE.matcher(finding.message().lines().findFirst().orElse(""));
+    @Nullable String type = null;
+    while (found.find()) type = found.group(1);
+    return type;
   }
 
   /// Why a finding's block cannot be moved now, or null when it can.

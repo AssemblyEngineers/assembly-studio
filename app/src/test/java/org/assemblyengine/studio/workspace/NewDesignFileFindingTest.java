@@ -2,15 +2,20 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class NewDesignFileFindingTest {
   private static final String ID = "finding.move-block";
@@ -95,6 +100,67 @@ class NewDesignFileFindingTest {
               finding("site.ae", "AE2001", "several_site_blocks", "Remove this block.")))
         assertEquals("Go to source", messages.finding(other).action().label(), other.toString());
     });
+  }
+
+  @Test
+  void onlyTheInspectedHeadersOfferMovesIntoTheSelectedAssembly(@TempDir Path root)
+      throws Exception {
+    root = root.toRealPath();
+    Files.writeString(root.resolve("world.ae"), "world hall { format = 2 language = 1 }");
+    Files.createDirectory(root.resolve("bay"));
+    Files.createFile(root.resolve("bay/assembly.ae"));
+    Files.createFile(root.resolve("bay/platform.ae"));
+    Files.createDirectory(root.resolve(".ae-world"));
+    Files.writeString(root.resolve(WorldFormat.FORMAT), WorldFormat.newDeclaration("hall", "bay"));
+    var world =
+        new WorldInspection.World(
+            WorldFormat.read(root, "hall", "bay"),
+            new WorldInspection.Assembly(
+                "bay",
+                "minecraft:overworld",
+                new WorldInspection.Point(0, 0, 0),
+                new WorldInspection.Point(1, 2, 3)),
+            null);
+    var site = DemoSite.openWorld(world);
+    var messages =
+        new DesignMessages(
+            null,
+            null,
+            new UnavailableLanguageServer(),
+            null,
+            null,
+            (address, id) -> {},
+            null,
+            null,
+            f -> {});
+    var moved = new ArrayList<Path>();
+    var listed = new ArrayList<>(List.of(Path.of("other/platform.ae")));
+    messages.onNewDesignFile(site, (name, d) -> {}, listed::contains, (file, d) -> moved.add(file));
+    for (var header : List.of("world.ae", "bay/assembly.ae")) {
+      var misplaced = finding(header, "AE2002", "not_accepted", "Move to `platform.ae`.");
+      assertEquals("Move block…", messages.finding(misplaced).action().label());
+      listed.add(Path.of("bay/platform.ae"));
+      messages.finding(misplaced).action().run().run();
+      assertEquals(List.of(Path.of("bay/platform.ae")), moved);
+      moved.clear();
+      listed.remove(Path.of("bay/platform.ae"));
+    }
+    for (var name :
+        List.of(
+            "site.ae",
+            "other/assembly.ae",
+            "bay/other/assembly.ae",
+            "bay/world.ae",
+            "bay/site.ae")) {
+      var misplaced = finding(name, "AE2002", "not_accepted", "Move to `platform.ae`.");
+      assertEquals("Go to source", messages.finding(misplaced).action().label(), name);
+    }
+    Files.createDirectory(root.resolve("other"));
+    Files.createFile(root.resolve("other/assembly.ae"));
+    for (var name : List.of("world.ae", "bay/assembly.ae")) {
+      var misplaced = finding(name, "AE2002", "not_accepted", "Move to `platform.ae`.");
+      assertEquals("Go to source", messages.finding(misplaced).action().label(), name);
+    }
   }
 
   private static Findings.Finding finding(String file, String code, String cause, String step) {

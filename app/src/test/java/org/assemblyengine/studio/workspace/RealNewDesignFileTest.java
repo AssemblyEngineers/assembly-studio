@@ -18,9 +18,11 @@ import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.WorldServeFixture;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -30,9 +32,10 @@ import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// The first-use journey against the pinned engine: a block typed into `site.ae` is refused before
-/// any save, the finding moves it to the design file the engine names, saving the typed edits with
-/// it once the builder agrees, and the engine reads the new file while it keeps running.
+/// The first-use journey against the pinned engine: a block typed into the assembly header is
+/// refused before any save, the finding moves it to the design file the engine names, saving the
+/// typed edits with it once the builder agrees, and the engine reads the new file while it keeps
+/// running.
 class RealNewDesignFileTest {
   private static final Path AE = TestEngine.runtime().resolve("ae");
   private static final String SITE =
@@ -57,9 +60,10 @@ class RealNewDesignFileTest {
         block = "minecraft:stone"
       }
       """;
-  // site.ae as the builder left it: their own edit kept, the block gone.
+  // The assembly header as the builder left it: their own edit kept, the block gone.
   private String kept;
   @TempDir Path root;
+  @TempDir Path state;
   private final StandIns standIns = new StandIns();
 
   private static final Path SITE_FILE = Path.of("bay/assembly.ae");
@@ -79,8 +83,7 @@ class RealNewDesignFileTest {
     var view = openWorkspace(site, operations);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      WorldServeFixture.scope(AE, root)
-          .connect(session, org.assemblyengine.studio.cli.Engine.of(AE));
+      EngineWaits.awaitReady(session);
       typeBlockInSiteFile(view);
       EngineWaits.await(
           session,
@@ -88,7 +91,7 @@ class RealNewDesignFileTest {
               session.diagnostics().stream()
                   .anyMatch(
                       d -> d.code().equals("AE2002") && d.file().equals(SITE_FILE.toString())),
-          "the engine to refuse the block in site.ae");
+          "the engine to refuse the block in the assembly header");
       var refused =
           session.diagnostics().stream()
               .filter(d -> d.code().equals("AE2002") && d.file().equals(SITE_FILE.toString()))
@@ -97,7 +100,10 @@ class RealNewDesignFileTest {
       assertEquals("not_accepted", refused.cause());
       long connection = session.connectionGeneration();
 
-      moveBlockFromFinding(view);
+      var dialog = moveBlockFromFinding(view, site);
+      var problem = (Prose) ExtensionUiFixture.named(dialog, "moveBlockProblem");
+      awaitState(() -> dialog.dismissed() || problem.isVisible(), "the move to answer", 20);
+      assertTrue(onEdt(dialog::dismissed), () -> problem.getText() + " " + refused);
       awaitState(() -> view.caretPlace().startsWith("bay/platform.ae:"), "the new design tab", 20);
       DesignEditUndoTest.awaitIdle(operations);
       assertSavedMove(view);
@@ -136,15 +142,17 @@ class RealNewDesignFileTest {
     var view = openWorkspace(site, operations);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      WorldServeFixture.scope(AE, root)
-          .connect(session, org.assemblyengine.studio.cli.Engine.of(AE));
+      EngineWaits.awaitReady(session);
       SwingUtilities.invokeAndWait(() -> view.editorPanel().open(DESIGN_FILE));
       awaitState(() -> view.caretPlace().startsWith("bay/platform.ae:"), "the destination tab", 20);
       var destination = onEdt(() -> view.editorPanel().selectedEditor().area());
       typeBlockInSiteFile(view);
       var first =
           submitExistingMove(
-              view, "bay/assembly.ae has unsaved edits.", () -> destination.append(lateTyping));
+              view,
+              site,
+              "bay/assembly.ae has unsaved edits.",
+              () -> destination.append(lateTyping));
       var problem = (Prose) ExtensionUiFixture.named(first, "moveBlockProblem");
       awaitState(() -> first.dismissed() || problem.isVisible(), "the move to answer", 20);
       DesignEditUndoTest.awaitIdle(operations);
@@ -155,13 +163,16 @@ class RealNewDesignFileTest {
       assertEquals(
           kept + "\n" + PLATFORM,
           onEdt(() -> view.editorPanel().openDesignText(SITE_FILE).orElseThrow()));
-      assertTrue(onEdt(problem::getText).contains("review the current edits"));
+      assertTrue(onEdt(problem::getText).contains("review the current edits"), problem::getText);
 
       SwingUtilities.invokeAndWait(first::dismiss);
       var fresh =
           submitExistingMove(
-              view, "bay/assembly.ae and bay/platform.ae have unsaved edits.", () -> {});
-      awaitState(fresh::dismissed, "the confirmed move to finish", 20);
+              view, site, "bay/assembly.ae and bay/platform.ae have unsaved edits.", () -> {});
+      var freshProblem = (Prose) ExtensionUiFixture.named(fresh, "moveBlockProblem");
+      awaitState(
+          () -> fresh.dismissed() || freshProblem.isVisible(), "the confirmed move to finish", 20);
+      assertTrue(onEdt(fresh::dismissed), freshProblem::getText);
       DesignEditUndoTest.awaitIdle(operations);
       assertEquals(
           initialDestination + lateTyping + "\n" + PLATFORM,
@@ -173,7 +184,7 @@ class RealNewDesignFileTest {
   }
 
   private DialogScaffold submitExistingMove(
-      WorkspaceView view, String warning, Runnable beforeClick) throws Exception {
+      WorkspaceView view, DemoSite site, String warning, Runnable beforeClick) throws Exception {
     awaitState(
         () -> moveAction(view) != null && Buttons.acts(moveAction(view)),
         "the preview's Move block action",
@@ -185,7 +196,7 @@ class RealNewDesignFileTest {
         assertTrue(request.unsaved().startsWith(warning));
         var dialog =
             NewDesignFileDialog.moveScaffold(
-                root,
+                new NewDesignFile.Names(site),
                 request.suggested(),
                 request.existing(),
                 request.unsaved(),
@@ -208,8 +219,12 @@ class RealNewDesignFileTest {
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var runs = new MutationRuns();
+      var preferences = new StudioPreferences(state.resolve("preferences.properties"));
+      preferences.setSiteTrust(root, true);
+      preferences.setEnginePath(AE);
       return WorkspaceView.of(site)
           .changeTheme(theme -> {})
+          .preferences(preferences)
           .mutationRuns(runs)
           .operations(operations)
           .prompts(standIns.prompts())
@@ -221,7 +236,7 @@ class RealNewDesignFileTest {
   private static void typeBlockInSiteFile(WorkspaceView view) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(SITE_FILE));
     awaitState(
-        () -> view.caretPlace().startsWith("bay/assembly.ae:"), "the site.ae editor tab", 20);
+        () -> view.caretPlace().startsWith("bay/assembly.ae:"), "the assembly header tab", 20);
     SwingUtilities.invokeAndWait(() -> {
       var area = view.editorPanel().selectedEditor().area();
       area.insert("# Built in stone\n", 0);
@@ -229,14 +244,15 @@ class RealNewDesignFileTest {
     });
   }
 
-  private void moveBlockFromFinding(WorkspaceView view) throws Exception {
+  private DialogScaffold moveBlockFromFinding(WorkspaceView view, DemoSite site) throws Exception {
     awaitState(
         () -> moveAction(view) != null && Buttons.acts(moveAction(view)),
         "the preview's Move block action",
         20);
-    SwingUtilities.invokeAndWait(() -> {
+    return onEdt(() -> {
+      var prompt = new AtomicReference<DialogScaffold>();
       standIns.moveBlock.set((request, blocked, io, mover) -> {
-        assertEquals("platform.ae", request.suggested());
+        assertEquals("platform.ae", request.suggested(), () -> site.lsp().diagnostics().toString());
         assertEquals(
             "bay/assembly.ae has unsaved edits. Moving the block saves both files, so those"
                 + " edits are saved too.",
@@ -244,7 +260,7 @@ class RealNewDesignFileTest {
         assertFalse(Files.exists(root.resolve(DESIGN_FILE)), "the choice precedes file creation");
         var dialog =
             NewDesignFileDialog.moveScaffold(
-                root,
+                new NewDesignFile.Names(site),
                 request.suggested(),
                 request.existing(),
                 request.unsaved(),
@@ -252,6 +268,7 @@ class RealNewDesignFileTest {
                 blocked,
                 io,
                 mover);
+        prompt.set(dialog);
         assertEquals("Save and move", dialog.primaryButton().getText());
         dialog.primaryButton().doClick(0);
       });
@@ -259,6 +276,7 @@ class RealNewDesignFileTest {
       var repair = moveAction(view);
       assertEquals("Move block…", repair.getText());
       repair.doClick(0);
+      return prompt.get();
     });
   }
 
@@ -269,12 +287,14 @@ class RealNewDesignFileTest {
   private void assertSavedMove(WorkspaceView view) throws Exception {
     assertEquals(PLATFORM, Files.readString(root.resolve(DESIGN_FILE)));
     assertEquals(
-        kept, Files.readString(root.resolve(SITE_FILE)), "site.ae is saved, with the edit");
+        kept,
+        Files.readString(root.resolve(SITE_FILE)),
+        "the assembly header is saved, with the edit");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
           kept,
           view.editorPanel().openDesignText(SITE_FILE).orElseThrow(),
-          "the block left site.ae, in its tab, where the move can be undone");
+          "the block left the assembly header, in its tab, where the move can be undone");
       assertFalse(view.editorPanel().hasUnsavedDesignFiles(), "no tab is unsaved");
     });
   }

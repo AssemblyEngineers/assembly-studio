@@ -301,7 +301,8 @@ public final class WorkspaceEditApplier {
           if (NewerWorld.at(step.root())) return NewerWorld.SENTENCE;
         } else {
           try {
-            designs.checkLocal(step.file());
+            if (step instanceof TextStep text && text.header()) text.checkTextPath();
+            else designs.checkLocal(step.file());
           } catch (IOException e) {
             return "The world or its design files changed. Reopen the world before replaying the edit.";
           }
@@ -353,6 +354,34 @@ public final class WorkspaceEditApplier {
   /// Checks the whole edit and then applies it. An edit refused by the checks changes nothing.
   public synchronized Outcome apply(WorkspaceEdit edit) {
     return apply(edit, false);
+  }
+
+  /// A block move has already saved its destination. Only this path can remove the exact approved
+  /// block from a world header. The normal workspace edit planner still rejects headers.
+  public synchronized Outcome removeMovedBlock(
+      Path file, @Nullable Long version, String before, int start, int end, String moved) {
+    var scope = designs;
+    if (scope == null
+        || start < 0
+        || end > before.length()
+        || start >= end
+        || moved.isBlank()
+        || !before.substring(start, end).strip().equals(moved.strip()))
+      return new Refused("The block changed before the move.");
+    var after = before.substring(0, start) + before.substring(end);
+    try {
+      scope.checkMoveHeader(file, after);
+      var root = realSiteRoot();
+      var working = load(root, file, true);
+      checkVersion(working, version);
+      if (!before.equals(working.text)) return new Refused("The source changed before the move.");
+      var step = new TextStep(root, file, version, before, after, false);
+      var result = run(List.of(step), true);
+      if (result.refusal().isPresent()) return result.refusal().orElseThrow();
+      return new Applied(List.of(file), List.of(step), result.diskWrites());
+    } catch (IOException | Refusal failure) {
+      return new Refused("Studio couldn’t verify the header for this move.", failure.toString());
+    }
   }
 
   /// The print and tool contracts return a canonical block, not instructions to format the
@@ -719,6 +748,10 @@ public final class WorkspaceEditApplier {
   }
 
   private Working load(Path root, Path file) throws Refusal {
+    return load(root, file, false);
+  }
+
+  private Working load(Path root, Path file, boolean header) throws Refusal {
     var buffer = open.find(file);
     if (buffer.isPresent()) {
       if (!buffer.get().editable())
@@ -731,7 +764,10 @@ public final class WorkspaceEditApplier {
       return new Working(file, buffer.get(), text);
     }
     try {
-      var document = designs == null ? StudioDocument.openInSite(root, file) : designs.open(file);
+      var document =
+          designs == null
+              ? StudioDocument.openInSite(root, file)
+              : header ? designs.openMoveHeader(file) : designs.open(file);
       if (designs == null) requireNotInLibrary(root, root.relativize(document.path()));
       return new Working(file, null, document.text());
     } catch (IOException e) {
@@ -1041,13 +1077,14 @@ public final class WorkspaceEditApplier {
       var buffer = open.find(file).orElse(null);
       if (buffer == null) {
         if (designs == null) confined(root, file);
-        else designs.check(file);
+        else checkTextPath();
         if (!expected.equals(diskText(root.resolve(file))))
           throw new IOException("the file changed on disk");
         return Optional.of(new TextReplay(this, expected, target, null));
       }
       var current = buffer.text();
       if (current == null || !buffer.editable()) throw new IOException("the open document changed");
+      if (header() && !current.equals(expected)) return Optional.empty();
       if (current.equals(expected))
         return Optional.of(
             new TextReplay(this, current, target, TextPatch.between(current, target)));
@@ -1073,6 +1110,20 @@ public final class WorkspaceEditApplier {
       write(after, before, false, null, diskWrites);
     }
 
+    // A header TextStep can only have been created by removeMovedBlock. The repaired text
+    // remains the one approved at creation. Recheck the scope on every write and replay.
+    private boolean header() {
+      return designs != null
+          && (file.equals(Path.of("world.ae"))
+              || file.equals(designs.assembly().resolve("assembly.ae")));
+    }
+
+    private void checkTextPath() throws IOException {
+      if (designs == null) return;
+      if (header()) designs.checkMoveHeader(file, after);
+      else designs.check(file);
+    }
+
     private void write(
         String expected,
         String text,
@@ -1081,7 +1132,7 @@ public final class WorkspaceEditApplier {
         DiskWrites diskWrites)
         throws IOException {
       if (expected.equals(text)) return;
-      if (designs != null) designs.check(file);
+      if (designs != null) checkTextPath();
       var buffer = open.find(file);
       if (initial && buffer.isPresent() != (initialVersion != null))
         throw new IOException("the file was opened or closed before the edit");
@@ -1096,7 +1147,10 @@ public final class WorkspaceEditApplier {
         return;
       }
       confined(root, file);
-      var document = designs == null ? StudioDocument.openInSite(root, file) : designs.open(file);
+      var document =
+          designs == null
+              ? StudioDocument.openInSite(root, file)
+              : header() ? designs.openMoveHeader(file) : designs.open(file);
       if (!document.text().equals(expected)) throw new IOException("the file changed on disk");
       document.setText(text);
       if (document.save() == StudioDocument.SaveResult.CONFLICT)
@@ -1109,7 +1163,7 @@ public final class WorkspaceEditApplier {
       if (buffer.isPresent()) return text.equals(buffer.orElseThrow().text());
       try {
         if (designs == null) confined(root, file);
-        else designs.check(file);
+        else checkTextPath();
         return text.equals(diskText(root.resolve(file)));
       } catch (IOException ignored) {
         return false;

@@ -315,6 +315,10 @@ final class WorkspaceEditing {
     return new WorkspaceEditApplier(site, buffers, createdSettings);
   }
 
+  boolean isWorld() {
+    return site.world().isPresent();
+  }
+
   StudioDocument open(Path file) throws IOException {
     return site.world().isPresent()
         ? StudioDocument.openWorld(site, file)

@@ -36,6 +36,29 @@ public final class WorldInspection {
       return format.sameScope(other.format) && assembly.equals(other.assembly);
     }
 
+    /// A move needs a unique destination assembly. A second assembly may have appeared since
+    /// inspection, so check the physical headers again before offering or applying the repair.
+    public boolean allowsHeaderMove(Path file) {
+      var selected = Path.of(assembly.name());
+      if (!file.equals(Path.of("world.ae")) && !file.equals(selected.resolve("assembly.ae")))
+        return false;
+      try {
+        checkCurrent();
+        try (var folders = Files.newDirectoryStream(format.root())) {
+          for (var folder : folders) {
+            var name = folder.getFileName();
+            if (name.equals(selected) || name.toString().startsWith(".")) continue;
+            if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) continue;
+            if (!Files.notExists(folder.resolve("assembly.ae"), LinkOption.NOFOLLOW_LINKS))
+              return false;
+          }
+        }
+        return true;
+      } catch (IOException | java.nio.file.DirectoryIteratorException unavailable) {
+        return false;
+      }
+    }
+
     public void checkCurrent() throws IOException {
       var root = format.root();
       if (!format.assembly().equals(assembly.name()))

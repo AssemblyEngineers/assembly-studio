@@ -8,7 +8,6 @@ import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -27,9 +26,6 @@ import org.jspecify.annotations.Nullable;
 /// Creates and publishes a site's design files, including those made when moving a block. All
 /// prompts and publication are owned by one workspace on the event thread.
 final class DesignFileWorkflow {
-  private static final Pattern BLOCK_HEAD =
-      Pattern.compile("^\\s*[a-z_]+\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{");
-
   /// What the window answers and follows for design files, since the agent and the readers of the
   /// site's files are its to coordinate.
   interface Coordination {
@@ -211,7 +207,10 @@ final class DesignFileWorkflow {
       BooleanSupplier active,
       Consumer<BlockMove.Outcome> done) {
     if (closed) return;
-    var moving = blockName(offer.finding());
+    var finding = offer.finding();
+    var moving =
+        BlockMove.blockName(
+            editor.openDesignText(finding.file()).orElse(null), finding.diagnostic().line());
     editor.moveBlock(
         offer,
         destination,
@@ -247,17 +246,6 @@ final class DesignFileWorkflow {
     elements.moved(name, file);
     // The engine may have reported the destination already while keeping its last good check.
     coordination.elementMoved();
-  }
-
-  /// The engine may not report an element for the rejected block, so read its declaration.
-  private @Nullable String blockName(BlockMove.Finding move) {
-    var text = editor.openDesignText(move.file()).orElse(null);
-    int line = move.diagnostic().line();
-    if (text == null || line < 0) return null;
-    var lines = text.split("\n", -1);
-    if (line >= lines.length) return null;
-    var declared = BLOCK_HEAD.matcher(lines[line]);
-    return declared.find() ? declared.group(1) : null;
   }
 
   private void created(Path file) {

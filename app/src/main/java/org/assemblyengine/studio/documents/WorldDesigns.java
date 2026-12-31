@@ -79,6 +79,15 @@ final class WorldDesigns {
     world.checkCurrent();
   }
 
+  /// Only a move's source step can reach a header. Ordinary workspace edits always call check().
+  void checkMoveHeader(Path file, String repaired) throws IOException {
+    if (!world.allowsHeaderMove(file)) throw outside(file);
+    StudioDocument.checkWorldPath(site, file);
+    if (file.equals(Path.of("world.ae")))
+      DesignText.checkWorldHeader(repaired, world.format().world());
+    else DesignText.assemblyDimension(repaired, world.assembly().name());
+  }
+
   void check(Path file) throws IOException {
     checkName(file);
     checkPhysical(file);
@@ -123,6 +132,11 @@ final class WorldDesigns {
 
   boolean mapped(Path file) {
     return assembly.relativize(file).toString().equals(world.format().renamedDesign());
+  }
+
+  StudioDocument openMoveHeader(Path file) throws IOException {
+    if (!world.allowsHeaderMove(file)) throw outside(file);
+    return StudioDocument.openWorld(site, file);
   }
 
   StudioDocument open(Path file) throws IOException {

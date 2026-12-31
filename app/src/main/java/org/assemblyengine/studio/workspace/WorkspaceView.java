@@ -1118,7 +1118,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             prompts);
     if (!site.isDemo())
       messages.onNewDesignFile(
-          workflow::moveToNew, file -> site.designFiles().contains(file), workflow::moveToExisting);
+          site,
+          workflow::moveToNew,
+          file -> site.designFiles().contains(file),
+          workflow::moveToExisting);
     return workflow;
   }
 

@@ -65,6 +65,12 @@ final class BlockMoveTransaction {
   @SuppressWarnings("NullAway.Init") // prepare sets it before any step that reads it.
   private BlockMove.Plan plan;
 
+  @SuppressWarnings("NullAway.Init") // prepare captures the exact approved source and block.
+  private BlockMove.Source source;
+
+  @SuppressWarnings("NullAway.Init")
+  private BlockMove.Block block;
+
   private @Nullable Tab sourceTab;
 
   @SuppressWarnings("NullAway.Init") // prepare sets it before any step that reads it.
@@ -195,9 +201,9 @@ final class BlockMoveTransaction {
     }
     var finding = offer.finding().diagnostic();
     // inputProblem refused a missing file, and a finding whose block it couldn't find.
-    var source = Objects.requireNonNull(inputs.source());
+    source = Objects.requireNonNull(inputs.source());
     var type = Objects.requireNonNull(BlockMove.blockType(finding));
-    var block = Objects.requireNonNull(BlockMove.at(source.text(), finding.line(), type));
+    block = Objects.requireNonNull(BlockMove.at(source.text(), finding.line(), type));
     var tabs = owners.files().moveTabs(from(), to());
     if (!tabs.stream().allMatch(gate::canEdit)) {
       decline("Wait for the current file operation.");
@@ -320,7 +326,12 @@ final class BlockMoveTransaction {
           });
       if (problem != null) return new Removal(new WorkspaceEditApplier.Refused(problem), false);
       if (!destinationHoldsBlock()) return new Removal(null, true);
-      return new Removal(applier.apply(plan.removal()), false);
+      var outcome =
+          owners.editing().isWorld()
+              ? applier.removeMovedBlock(
+                  from(), source.version(), source.text(), block.start(), block.end(), block.text())
+              : applier.apply(plan.removal());
+      return new Removal(outcome, false);
     } catch (RuntimeException failure) {
       return new Removal(
           new WorkspaceEditApplier.Refused("Studio couldn’t apply the design edit."), false);

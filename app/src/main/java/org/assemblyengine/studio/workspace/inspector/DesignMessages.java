@@ -14,6 +14,7 @@ import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.documents.NewDesignFile;
+import org.assemblyengine.studio.documents.StudioDocument.WorldSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.forms.MemberForm;
@@ -38,6 +39,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
+import org.assemblyengine.studio.workspace.editor.BlockMove;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.run.JobReport;
@@ -79,6 +81,7 @@ public final class DesignMessages {
   private final BiConsumer<@Nullable Span, @Nullable Span> showStop;
   private final Consumer<Findings.Finding> openFinding;
   private @Nullable Consumer<Findings.Finding> showFinding;
+  private @Nullable WorldSite moveSite;
   private @Nullable BiConsumer<String, Diagnostic> newDesignFile;
   private @Nullable Predicate<Path> designFileListed;
   private @Nullable BiConsumer<Path, Diagnostic> moveToDesignFile;
@@ -150,6 +153,15 @@ public final class DesignMessages {
     newDesignFile = create;
     designFileListed = listed;
     moveToDesignFile = move;
+  }
+
+  public void onNewDesignFile(
+      WorldSite site,
+      BiConsumer<String, Diagnostic> create,
+      Predicate<Path> listed,
+      BiConsumer<Path, Diagnostic> move) {
+    moveSite = site;
+    onNewDesignFile(create, listed, move);
   }
 
   private record Key(
@@ -560,19 +572,26 @@ public final class DesignMessages {
         });
   }
 
-  /// The repair for a block that `site.ae` cannot hold, or null when the finding is another one or
+  /// The repair for a block that a header cannot hold, or null when the finding is another one or
   /// this window creates no files. The engine's step is to move the block to a design file, and the
   /// repair does that move. A repair that only made an empty file left the block where it was.
   private DesignMessage.@Nullable Action designFileRepair(Findings.Finding finding) {
     var diagnostic = finding.diagnostic();
     if (newDesignFile == null || diagnostic == null || !belongsInDesignFile(finding)) return null;
-    String suggested = suggestedDesignFile(diagnostic);
+    var site = moveSite;
+    var world = site == null ? null : site.world().orElse(null);
+    var assembly = world == null ? null : Path.of(world.assembly().name());
+    String suggested = suggestedDesignFile(diagnostic, assembly != null);
     // A name the site already has would only be refused by the dialog, so the block's new home
     // is opened instead.
+    var named = NewDesignFile.spelled(suggested);
+    var candidate =
+        named instanceof NewDesignFile.Accepted accepted
+            ? (assembly == null ? accepted.file() : assembly.resolve(accepted.file()))
+            : null;
     var existing =
-        NewDesignFile.spelled(suggested) instanceof NewDesignFile.Accepted named
-                && Objects.requireNonNull(designFileListed).test(named.file())
-            ? named.file()
+        candidate != null && Objects.requireNonNull(designFileListed).test(candidate)
+            ? candidate
             : null;
     var unavailable = moveUnavailable();
     // The label stays short, since the card can be narrow, and the tooltip names the file.
@@ -581,7 +600,7 @@ public final class DesignMessages {
             MOVE_BLOCK,
             "Move block",
             () -> Objects.requireNonNull(moveToDesignFile).accept(existing, diagnostic),
-            "Move this block to " + suggested,
+            "Move this block to " + SitePath.slashed(existing),
             unavailable)
         : new DesignMessage.Action(
             MOVE_BLOCK,
@@ -600,14 +619,17 @@ public final class DesignMessages {
         : null;
   }
 
-  /// Whether the finding is a block that `site.ae` does not accept. `site.ae` holds the site block
-  /// alone, so any other block there belongs in a design file.
-  private static boolean belongsInDesignFile(Findings.Finding finding) {
+  /// Match the full path in the active scope. A design can have the same basename as a header.
+  private boolean belongsInDesignFile(Findings.Finding finding) {
     var diagnostic = finding.diagnostic();
-    return diagnostic != null
-        && "AE2002".equals(diagnostic.code())
-        && "not_accepted".equals(diagnostic.cause())
-        && "site.ae".equals(diagnostic.file());
+    if (diagnostic == null
+        || !"AE2002".equals(diagnostic.code())
+        || !"not_accepted".equals(diagnostic.cause())) return false;
+    var site = moveSite;
+    var world = site == null ? null : site.world().orElse(null);
+    if (world == null) return "site.ae".equals(diagnostic.file());
+    var file = Path.of(diagnostic.file());
+    return SitePath.slashed(file).equals(diagnostic.file()) && world.allowsHeaderMove(file);
   }
 
   private static final java.util.regex.Pattern SUGGESTED_FILE =
@@ -619,10 +641,19 @@ public final class DesignMessages {
   /// The name is read from the step's words because the finding carries it nowhere else. That is
   /// left as it is: the name is only where the dialog starts, so a step worded another way costs
   /// the suggestion and nothing else.
-  private static String suggestedDesignFile(Diagnostic diagnostic) {
+  private String suggestedDesignFile(Diagnostic diagnostic, boolean world) {
     var named = SUGGESTED_FILE.matcher(diagnostic.step());
-    while (named.find()) if (!named.group(1).equals("site.ae")) return named.group(1);
-    return "";
+    while (named.find()) {
+      var name = named.group(1);
+      if (!name.equals("site.ae") && !name.equals("world.ae") && !name.equals("assembly.ae"))
+        return name;
+    }
+    // World diagnostics can give the instruction without an example. Use the rejected
+    // declaration when it is still visible, and let the dialog check the proposed name.
+    if (!world) return "";
+    var text = editor.openText().apply(Path.of(diagnostic.file())).orElse(null);
+    var name = BlockMove.blockName(text, diagnostic.line());
+    return name == null ? "" : name + ".ae";
   }
 
   private @Nullable DesignAddress address(@Nullable Diagnostic diagnostic) {

@@ -53,6 +53,29 @@ class WorldWorkspaceEditsTest {
     applier = new WorkspaceEditApplier(site, file -> Optional.empty(), new HashSet<>());
   }
 
+  @Test
+  void aMoveRefusesAChangedHeaderEvenAfterTheDestinationWasSaved() throws IOException {
+    var path = Path.of("bay/assembly.ae");
+    var header = Files.readString(root.resolve(path));
+    var block = "cells door {}";
+    var before = header + "\n" + block;
+    Files.writeString(root.resolve("bay/door.ae"), block);
+    Files.writeString(root.resolve(path), before + "\n# changed elsewhere");
+    assertInstanceOf(
+        Refused.class,
+        applier.removeMovedBlock(path, null, before, header.length(), before.length(), block));
+    assertEquals(before + "\n# changed elsewhere", Files.readString(root.resolve(path)));
+    assertEquals(block, Files.readString(root.resolve("bay/door.ae")));
+    assertInstanceOf(
+        Refused.class,
+        applier.apply(
+            new WorkspaceEdit(
+                List.of(local(path.toString(), before + "\n# changed elsewhere", header)))));
+    assertInstanceOf(
+        Refused.class,
+        applier.removeMovedBlock(Path.of("bay/door.ae"), null, block, 0, block.length(), block));
+  }
+
   private WorkspaceEdit.LocalFile local(String name, String before, String after) {
     return new WorkspaceEdit.LocalFile(
         root.resolve(name).toUri().toString(), null, before, before, after);
