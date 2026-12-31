@@ -606,6 +606,60 @@ class WorldOfferTest implements SolverAcceptance.Host {
   }
 
   @Test
+  void aDesignOnlySurveyReopensAndUndoesInAnAssemblyNamedData() throws IOException {
+    var design = site.resolve("data/Front-View.ae");
+    survey("data/Front-View.ae");
+    changes.removeFirst();
+    files.removeFirst();
+    useDataAssembly();
+    acceptance.accept(surveyRequest(), this);
+    assertEquals("sample", Files.readString(design));
+    var reopened = Proposal.open(root, world);
+    assertTrue(reopened.view().lastAcceptedSolve().orElseThrow().survey());
+    reopened.undoSolve();
+    assertFalse(Files.exists(design));
+  }
+
+  private void useDataAssembly() throws IOException {
+    world = WorldFormat.read(site, "hall", "data");
+    Files.move(site.resolve("bay"), site.resolve("data"));
+    proposal = Proposal.open(root, world);
+    acceptance = new SolverAcceptance(world);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"data/assembly.ae", "data/front.ae"})
+  void aChangedInputInAnAssemblyNamedDataRefusesTheStagedSolve(String input) throws IOException {
+    publisher(false);
+    useDataAssembly();
+    target = site.resolve(".ae-world/bindings/data.json");
+    solution = site.resolve("data/data/solved/front.shape");
+    solved.put("newUri", solution.toUri().toString());
+    solved.put("designUri", uri("data/front.ae"));
+    table.put("newUri", target.toUri().toString());
+    var binding = new JobClient.Binding("data/front.ae", "data.front", Set.of("shape"));
+    var request =
+        new SolverOffer.Request(
+            JOB, "test.component", binding, JobClient.Result.ofStandalone(wire()), null, check);
+    var path = Files.writeString(site.resolve(input), "{}");
+    var failure =
+        assertThrows(
+            IOException.class,
+            () ->
+                acceptance.accept(
+                    request,
+                    this,
+                    step -> {
+                      if (step.equals("staged")) Files.writeString(path, "outside");
+                    }));
+    assertTrue(failure.getMessage().contains(input), failure::getMessage);
+    assertEquals("outside", Files.readString(path));
+    assertFalse(Files.exists(target));
+    assertFalse(Files.exists(solution));
+    assertFalse(Files.exists(pending));
+  }
+
+  @Test
   void anAssemblyNamedDataUsesItsOwnStoreBoundary() throws IOException {
     var assembly = WorldFormat.read(site, "hall", "data");
     var store = site.resolve("data/data/stores/test.module/state");

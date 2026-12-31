@@ -329,7 +329,7 @@ public final class Proposal {
 
   private void discardGuardedCheckpoint() throws IOException {
     var marker = priorSolveState();
-    var previous = ProposalState.read(marker);
+    var previous = ProposalState.read(marker, world);
     previous.write(state);
     store.discardTentative();
     Files.deleteIfExists(marker);
@@ -482,7 +482,9 @@ public final class Proposal {
 
   private Optional<ProposalState> recordedReview() {
     try {
-      return Files.isRegularFile(state) ? Optional.of(ProposalState.read(state)) : Optional.empty();
+      return Files.isRegularFile(state)
+          ? Optional.of(ProposalState.read(state, world))
+          : Optional.empty();
     } catch (IOException unreadable) {
       return Optional.empty();
     }
@@ -493,7 +495,7 @@ public final class Proposal {
       if (store.isTentative()) store.discardTentative();
       return;
     }
-    var recorded = ProposalState.read(state);
+    var recorded = ProposalState.read(state, world);
     // An interrupted start may have taken a checkpoint without publishing its review.
     if (store.isTentative() && !recorded.reviews(currentId())) store.discardTentative();
     resumeState(recorded.resume(currentId(), store.previous().isPresent()));
@@ -513,7 +515,7 @@ public final class Proposal {
   }
 
   private void resumeHeldReview(Replay held) throws IOException {
-    var recorded = ProposalState.read(state);
+    var recorded = ProposalState.read(state, world);
     if (!recorded.describes(held))
       throw new IOException("The held review does not match its saved proposal.");
     open = true;

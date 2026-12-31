@@ -9,9 +9,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.proposal.Proposal.Acceptance;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
@@ -51,7 +53,7 @@ record ProposalState(
     decisions = Collections.unmodifiableMap(new LinkedHashMap<>(decisions));
   }
 
-  static ProposalState read(Path state) throws IOException {
+  static ProposalState read(Path state, @Nullable WorldFormat world) throws IOException {
     try {
       var json = Json.object(Objects.requireNonNull(Json.read(state)));
       var prior =
@@ -66,7 +68,7 @@ record ProposalState(
           Boolean.TRUE.equals(json.get("manual")),
           Boolean.TRUE.equals(json.get("agent")),
           readSource(json.get("source")),
-          readAcceptedSolve(json.get("accepted_solve")),
+          readAcceptedSolve(json.get("accepted_solve"), world),
           prior,
           readDecisions(json.get("decisions")),
           number(json.get("replay_before")),
@@ -187,21 +189,29 @@ record ProposalState(
         null);
   }
 
-  private static List<String> readAcceptedSolve(@Nullable Object value) {
+  private static List<String> readAcceptedSolve(
+      @Nullable Object value, @Nullable WorldFormat world) {
     if (!(value instanceof List<?> paths)) return List.of();
     var accepted = paths.stream().map(String.class::cast).toList();
-    if (!accepted.isEmpty() && !acceptedFirst(accepted.getFirst()))
+    if (!accepted.isEmpty() && !acceptedFirst(accepted.getFirst(), world))
       throw new IllegalArgumentException("Invalid accepted solve result path");
     return accepted;
   }
 
   /// The first file of an accepted result: a solved file, a survey's data file or a design file.
-  private static boolean acceptedFirst(String path) {
+  private static boolean acceptedFirst(String path, @Nullable WorldFormat world) {
+    if (world != null) {
+      var assembly = Path.of(world.assembly());
+      var file = Path.of(path);
+      if (!file.startsWith(assembly) || file.equals(assembly)) return false;
+      var local = assembly.relativize(file);
+      var name = SitePath.slashed(local);
+      return SolverOffer.DATA.matcher(name).matches()
+          || ProposedFiles.dataPath(name)
+          || SolverOffer.worldDesign(local);
+    }
     return SolverOffer.DATA.matcher(path).matches()
-        || path.matches("[a-z][a-z0-9_]*/data/solved/[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*")
         || ProposedFiles.dataPath(path)
-        || path.matches("[a-z][a-z0-9_]*/data/.+")
-            && ProposedFiles.dataPath(path.substring(path.indexOf('/') + 1))
         || !path.isEmpty() && SolverOffer.designPath(Path.of(path));
   }
 

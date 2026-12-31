@@ -93,11 +93,15 @@ record ReviewedDesigns(
           }
 
           private boolean worldInput(Path path, WorldFormat world) {
-            return path.equals(Path.of("world.ae"))
-                || path.equals(Path.of("world.lock"))
-                || path.startsWith(".ae-world") && path.getNameCount() > 2 && worldDirectory(path)
-                || path.startsWith(Path.of(world.assembly(), "data"))
-                || path.startsWith(world.assembly()) && SolverOffer.designPath(path);
+            var assembly = Path.of(world.assembly());
+            if (!path.startsWith(assembly))
+              return path.equals(Path.of("world.ae"))
+                  || path.equals(Path.of("world.lock"))
+                  || path.startsWith(".ae-world")
+                      && path.getNameCount() > 2
+                      && worldDirectory(path);
+            var local = assembly.relativize(path);
+            return local.startsWith("data") || SolverOffer.designPath(local);
           }
 
           private boolean siteInput(Path path) {
