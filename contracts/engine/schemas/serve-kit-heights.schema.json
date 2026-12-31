@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kit heights",
+  "type": "object",
+  "required": ["path", "kit", "registry", "surfaces", "answer"],
+  "additionalProperties": false,
+  "properties": {
+    "path": { "type": "string" },
+    "kit": {
+      "description": "The written kit, valid against kit.schema.json.",
+      "type": "object",
+      "required": ["name", "version", "roles", "legend", "braces", "sections", "parts"],
+      "properties": {
+        "name": { "$ref": "#/$defs/Name" },
+        "version": { "enum": [1, 2] }
+      }
+    },
+    "registry": { "type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$" },
+    "surfaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "variants"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/Name" },
+          "variants": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Variant" } }
+        }
+      }
+    },
+    "answer": {
+      "type": ["object", "null"],
+      "required": ["role", "requested", "actual", "difference", "fullCount", "fullBlock", "top", "stack"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "$ref": "#/$defs/Name" },
+        "requested": { "$ref": "#/$defs/Fraction" },
+        "actual": { "$ref": "#/$defs/Fraction" },
+        "difference": { "$ref": "#/$defs/Fraction" },
+        "fullCount": { "type": "integer", "minimum": 0 },
+        "fullBlock": { "$ref": "#/$defs/Block" },
+        "top": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Variant" }] },
+        "stack": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Block" } }
+      }
+    }
+  },
+  "$defs": {
+    "Name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "Property": { "type": "string", "pattern": "^[a-z0-9_]+$", "maxLength": 64 },
+    "Block": {
+      "type": "object",
+      "required": ["id", "properties"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$", "maxLength": 256 },
+        "properties": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/Property" },
+          "additionalProperties": { "$ref": "#/$defs/Property" }
+        }
+      }
+    },
+    "Fraction": { "type": "string", "pattern": "^-?[0-9]+/[1-9][0-9]*$" },
+    "Variant": {
+      "type": "object",
+      "required": ["height", "block", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "height": { "$ref": "#/$defs/Fraction" },
+        "block": { "$ref": "#/$defs/Block" },
+        "source": { "const": "declared" }
+      }
+    }
+  }
+}

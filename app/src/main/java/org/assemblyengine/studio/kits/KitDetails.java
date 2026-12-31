@@ -17,11 +17,19 @@ public record KitDetails(List<Paint> paints, List<Letter> legend, List<Spot> spo
   /// The legend takes a letter from `a` to `z`, so a kit paints with no more paints than that.
   static final int LETTERS = 26;
 
-  /// A role, with its one block, or a brace, with its flat, gentle, diagonal and steep blocks. Each
-  /// block is written as a kit file writes it.
-  public record Paint(String name, boolean brace, List<String> blocks) {
+  /// A partial height, kept as the engine's exact fraction, and the block as the kit writes it.
+  public record Variant(String height, String block) {}
+
+  /// A role with its full block and any partial heights, or a brace with its flat, gentle, diagonal
+  /// and steep blocks. Only the full block of a role paints a cell.
+  public record Paint(String name, boolean brace, List<String> blocks, List<Variant> variants) {
+    public Paint(String name, boolean brace, List<String> blocks) {
+      this(name, brace, blocks, List.of());
+    }
+
     public Paint {
       blocks = List.copyOf(blocks);
+      variants = List.copyOf(variants);
     }
 
     /// The paint's one block, or empty for a brace whose block changes with the slope.

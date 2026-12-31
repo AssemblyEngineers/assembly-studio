@@ -13,6 +13,7 @@ import java.awt.RenderingHints;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.Icon;
 import javax.swing.JLabel;
@@ -27,8 +28,8 @@ import org.jspecify.annotations.Nullable;
 /// The palette of a `.aekit` kit: the roles and then the braces, each with its swatch, name, block
 /// and legend letter, and last the empty cell. The headings are drawn by the first row of their
 /// group, so the list keeps one row for each paint and the arrow keys pass over nothing. The dock
-/// is low and a kit can have 26 paints, so a row is one line unless there is something to say of
-/// its letter.
+/// is low and a kit can have 26 paints, so a row is one line unless there are partial heights or
+/// something to say of its letter.
 final class PaintRows implements ListCellRenderer<String> {
   private static final List<String> SLOPES = List.of("Flat", "Gentle", "Diagonal", "Steep");
   private static final String SLOPED = "Changes with the slope";
@@ -65,8 +66,12 @@ final class PaintRows implements ListCellRenderer<String> {
     text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
     // Empty is always 0; only the first nine paints have a digit.
     var key = !keys ? "" : paint == null ? "0" : index < 9 ? String.valueOf(index + 1) : "";
-    text.add(line(value, paint, key));
-    if (paint != null) say(text, paint.name());
+    boolean hasHeights = paint != null && !paint.variants().isEmpty();
+    text.add(line(value, paint, key, hasHeights));
+    if (paint != null) {
+      if (hasHeights) text.add(heightRows(paint));
+      say(text, paint.name());
+    }
     row.add(text, BorderLayout.CENTER);
     var cell = new StudioPanel(new BorderLayout());
     cell.setOpaque(false);
@@ -77,7 +82,8 @@ final class PaintRows implements ListCellRenderer<String> {
   }
 
   /// The name, then the block in what room is left, then the digit at the right, on one baseline.
-  private static Component line(String name, KitDetails.@Nullable Paint paint, String key) {
+  private static Component line(
+      String name, KitDetails.@Nullable Paint paint, String key, boolean hasHeights) {
     var line = new StudioPanel(new GridBagLayout());
     line.setOpaque(false);
     line.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -87,15 +93,39 @@ final class PaintRows implements ListCellRenderer<String> {
     at.weightx = 1;
     at.fill = GridBagConstraints.HORIZONTAL;
     at.insets = new Insets(0, StudioTheme.px("space-8"), 0, 0);
-    line.add(block(paint), at);
+    line.add(
+        hasHeights
+            ? Box.createHorizontalGlue()
+            : blockLabel(paint == null ? Optional.of("") : paint.block()),
+        at);
     at.weightx = 0;
     if (!key.isEmpty()) line.add(Ui.small(key, "text-muted"), at);
     return line;
   }
 
+  /// Keep the heights in their own column so a full height of 1 cannot be mistaken for a shortcut.
+  private static Component heightRows(KitDetails.Paint paint) {
+    var rows = new StudioPanel(new GridBagLayout());
+    rows.setOpaque(false);
+    rows.setAlignmentX(Component.LEFT_ALIGNMENT);
+    heightRow(rows, "1 block", paint.blocks().getFirst());
+    for (var variant : paint.variants()) heightRow(rows, variant.height(), variant.block());
+    return rows;
+  }
+
+  private static void heightRow(StudioPanel rows, String height, String block) {
+    var at = new GridBagConstraints();
+    at.anchor = GridBagConstraints.BASELINE_LEADING;
+    rows.add(Ui.small(height, "text-secondary"), at);
+    at.weightx = 1;
+    at.fill = GridBagConstraints.HORIZONTAL;
+    at.insets = new Insets(0, StudioTheme.px("space-8"), 0, 0);
+    at.gridwidth = GridBagConstraints.REMAINDER;
+    rows.add(blockLabel(Optional.of(block)), at);
+  }
+
   /// The block of a paint as its row shows it, cut off with an ellipsis when it does not fit.
-  private static JLabel block(KitDetails.@Nullable Paint paint) {
-    var block = paint == null ? Optional.of("") : paint.block();
+  private static JLabel blockLabel(Optional<String> block) {
     var shown = block.map(id -> id.startsWith(VANILLA) ? id.substring(VANILLA.length()) : id);
     var label = Ui.small(shown.orElse(SLOPED), "text-muted");
     if (block.isPresent()) label.setFont(StudioTheme.font("code-small"));
@@ -146,9 +176,14 @@ final class PaintRows implements ListCellRenderer<String> {
     if (paint != null) {
       name.append(paint.brace() ? ", brace" : ", role").append(", ").append(spoken(paint.name()));
       var block = paint.block();
-      description =
-          block.isPresent() ? "Block " + block.get() : SLOPED + ". " + slopes(paint, ", ");
-      tip = block.orElseGet(() -> "<html>" + slopes(paint, "<br>") + "</html>");
+      if (!paint.variants().isEmpty()) {
+        description = heights(paint, ", ");
+        tip = "<html>" + heights(paint, "<br>") + "</html>";
+      } else {
+        description =
+            block.isPresent() ? "Block " + block.get() : SLOPED + ". " + slopes(paint, ", ");
+        tip = block.orElseGet(() -> "<html>" + slopes(paint, "<br>") + "</html>");
+      }
     }
     if (!key.isEmpty()) name.append(", key ").append(key);
     cell.getAccessibleContext().setAccessibleName(name.toString());
@@ -161,6 +196,17 @@ final class PaintRows implements ListCellRenderer<String> {
     var status = status(paint);
     if (status.isEmpty()) return "letter " + letters.letter(paint).orElse("");
     return status.substring(0, 1).toLowerCase(Locale.ROOT) + status.substring(1);
+  }
+
+  private static String heights(KitDetails.Paint paint, String between) {
+    var each = new StringBuilder("Height 1, full block ").append(paint.blocks().getFirst());
+    for (var variant : paint.variants())
+      each.append(between)
+          .append("Height ")
+          .append(variant.height())
+          .append(", ")
+          .append(variant.block());
+    return each.toString();
   }
 
   private static String slopes(KitDetails.Paint paint, String between) {

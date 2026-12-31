@@ -170,6 +170,8 @@ class ContractSchemaTest {
             "kit",
             "serve-kit-params",
             "serve-kit",
+            "serve-kit-heights-params",
+            "serve-kit-heights",
             "serve-paint-params",
             "serve-paint",
             "serve-pending-solves")) {

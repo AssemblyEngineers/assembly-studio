@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.kits;
 
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.HierarchyEvent;
@@ -12,6 +13,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JList;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
@@ -338,7 +340,7 @@ public final class KitView extends StudioPanel {
   }
 
   /// What the page of a kit with no section was built from.
-  private record NoSections(String held, boolean savable) {}
+  private record NoSections(String held, boolean savable, @Nullable KitDetails palette) {}
 
   /// A kit with no section, and the way to give it one.
   private void showEmpty(EngineKits.Grids grids) {
@@ -350,7 +352,9 @@ public final class KitView extends StudioPanel {
           default -> "It has " + paints + " roles and braces.";
         };
     boolean savable = readOnly == null && text.unsaved();
-    var state = new NoSections(held, savable);
+    var details = grids.details();
+    boolean hasHeights = details.paints().stream().anyMatch(paint -> !paint.variants().isEmpty());
+    var state = new NoSections(held, savable, hasHeights ? details : null);
     if (state.equals(shown)) {
       follow(emptyActions);
       return;
@@ -370,13 +374,32 @@ public final class KitView extends StudioPanel {
       emptyActions.add(copy);
       actions.add(copy);
     }
-    showState(
-        state,
-        "No sections yet",
-        // The line wraps nowhere, so a locked kit's reason takes the place of the hint.
-        readOnly != null ? readOnly : "A section is a grid of cells across the path. " + held,
-        add,
-        actions);
+    // The line wraps nowhere, so a locked kit's reason takes the place of the hint.
+    var message =
+        readOnly != null ? readOnly : "A section is a grid of cells across the path. " + held;
+    var empty = emptyState("No sections yet", message, add);
+    var content = new StudioPanel(new BorderLayout());
+    content.setOpaque(false);
+    content.add(empty, BorderLayout.CENTER);
+    if (hasHeights) content.add(heights(grids), BorderLayout.EAST);
+    show(state, content, 1, 1, actions);
+  }
+
+  /// A kit can declare heights without a grid. Its paints are there to read, without a shortcut or
+  /// a row for an empty cell.
+  private static JScrollPane heights(EngineKits.Grids grids) {
+    var fills = grids.kit().fills();
+    var details = grids.details();
+    var names = fills.stream().map(Kit.Fill::label).toArray(String[]::new);
+    var list = new JList<>(names);
+    list.setName("kitHeights");
+    list.getAccessibleContext().setAccessibleName("Paints and heights");
+    list.setCellRenderer(
+        new PaintRows(fills, details.paints(), new KitLetters(null, details, () -> {}), false));
+    var scroll = new JScrollPane(list);
+    scroll.setBorder(null);
+    scroll.setPreferredSize(new Dimension(StudioTheme.px("dock-navigation-width"), 0));
+    return scroll;
   }
 
   private JButton emptyAction(String id, JButton button) {
@@ -400,12 +423,17 @@ public final class KitView extends StudioPanel {
       @Nullable JButton action,
       List<JButton> header) {
     if (state.equals(shown)) return;
+    show(state, emptyState(title, message, action), 1, 1, header);
+  }
+
+  private static EmptyState emptyState(
+      String title, @Nullable String message, @Nullable JButton action) {
     var explanation = message == null ? null : Ui.small(message, "text-secondary");
     var empty = new EmptyState("inspect", Ui.heading(title), explanation, action);
     empty.setName("kitState");
     // The dock's bottom region is short, and the usual margin would cut the action off.
     empty.setBorder(null);
-    show(state, empty, 1, 1, header);
+    return empty;
   }
 
   private void showFindings(List<EngineKits.Finding> findings) {

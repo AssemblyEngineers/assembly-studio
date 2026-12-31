@@ -2,6 +2,7 @@ package org.assemblyengine.studio.kits;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -272,9 +273,11 @@ public final class EngineKits implements KitPainting {
     if (tooLong != null) return tooLong;
     var fills = new ArrayList<Kit.Fill>();
     var paints = new ArrayList<KitDetails.Paint>();
+    var surfaces = surfaces(kit);
     for (var group : List.of("roles", "braces"))
       for (var value : Json.array(field(kit, group))) {
-        var paint = paint(Json.object(Objects.requireNonNull(value)), group.equals("braces"));
+        var paint =
+            paint(Json.object(Objects.requireNonNull(value)), group.equals("braces"), surfaces);
         paints.add(paint);
         fills.add(new Kit.Fill(paint.name(), paint.name(), KitColors.token(fills.size())));
       }
@@ -287,10 +290,36 @@ public final class EngineKits implements KitPainting {
             sections.stream().map(EngineKits::spot).toList()));
   }
 
-  private static KitDetails.Paint paint(Map<String, @Nullable Object> paint, boolean brace) {
+  /// Older engines omit surfaces. A role keeps its place in the palette regardless of the order in
+  /// which the kit declares its partial heights.
+  private static Map<String, List<KitDetails.Variant>> surfaces(Map<String, @Nullable Object> kit) {
+    var surfaces = new HashMap<String, List<KitDetails.Variant>>();
+    var entries = kit.get("surfaces");
+    if (entries == null) return surfaces;
+    for (var entry : Json.array(entries)) {
+      var surface = Json.object(Objects.requireNonNull(entry));
+      var variants =
+          Json.array(field(surface, "variants")).stream().map(EngineKits::variant).toList();
+      surfaces.put((String) field(surface, "name"), variants);
+    }
+    return surfaces;
+  }
+
+  private static KitDetails.Variant variant(@Nullable Object entry) {
+    var variant = Json.object(Objects.requireNonNull(entry));
+    return new KitDetails.Variant(
+        (String) field(variant, "height"), block(Json.object(field(variant, "block"))));
+  }
+
+  private static KitDetails.Paint paint(
+      Map<String, @Nullable Object> paint,
+      boolean brace,
+      Map<String, List<KitDetails.Variant>> surfaces) {
     var slopes = brace ? List.of("flat", "gentle", "diagonal", "steep") : List.of("block");
     var blocks = slopes.stream().map(slope -> block(Json.object(field(paint, slope)))).toList();
-    return new KitDetails.Paint((String) field(paint, "name"), brace, blocks);
+    var name = (String) field(paint, "name");
+    return new KitDetails.Paint(
+        name, brace, blocks, brace ? List.of() : surfaces.getOrDefault(name, List.of()));
   }
 
   /// A block as a kit file writes it, such as `minecraft:lantern[hanging=false]`.

@@ -63,6 +63,7 @@ public final class FakeKitEngine {
   private volatile boolean paintsSomethingElse;
   private volatile boolean reletters;
   private volatile long bay = 1;
+  private volatile List<Map<String, Object>> surfaces = List.of();
   private final List<Map<String, Object>> sections = new CopyOnWriteArrayList<>();
   private volatile ServeRefusal sectionRefusal =
       new ServeRefusal(-32601, "Method not found", Map.of());
@@ -144,6 +145,10 @@ public final class FakeKitEngine {
   /// the list of its compile lacks.
   public void doesNotKnow(String... blocks) {
     unknown.addAll(List.of(blocks));
+  }
+
+  void surfaces(List<Map<String, Object>> surfaces) {
+    this.surfaces = List.copyOf(surfaces);
   }
 
   /// Has the kit write `properties` for the paint `name` from now on.
@@ -446,15 +451,15 @@ public final class FakeKitEngine {
     sheet
         .letters()
         .forEach((paint, letter) -> legend.add(Map.of("letter", letter, "paint", paint)));
-    return Map.of(
+    var result = new LinkedHashMap<String, Object>();
+    result.put(
         "roles",
-        sheet.roles().stream().map(name -> Map.of("name", name, "block", block(name))).toList(),
-        "braces",
-        sheet.braces().stream().map(this::brace).toList(),
-        "legend",
-        legend,
-        "sections",
-        sections);
+        sheet.roles().stream().map(name -> Map.of("name", name, "block", block(name))).toList());
+    result.put("braces", sheet.braces().stream().map(this::brace).toList());
+    result.put("legend", legend);
+    result.put("sections", sections);
+    if (!surfaces.isEmpty()) result.put("surfaces", surfaces);
+    return result;
   }
 
   private Map<String, Object> block(String id) {
