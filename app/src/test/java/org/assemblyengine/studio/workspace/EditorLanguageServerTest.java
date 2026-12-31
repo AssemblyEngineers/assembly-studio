@@ -32,6 +32,8 @@ import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -109,6 +111,47 @@ class EditorLanguageServerTest {
       assertFalse(
           SiteWatchTestSupport.isOwnWrite(server.writes, root, target),
           "restoring the saved bytes is an outside write even after Studio publishes its save");
+    } finally {
+      editor.close();
+    }
+  }
+
+  @Test
+  void definitionOpensALockedWorldLibrarySourceReadOnly() throws Exception {
+    var root = temporary.toRealPath();
+    var digest = "d".repeat(64);
+    var source = Path.of("bay/floor.ae");
+    var target = Path.of(".ae-world/libraries", digest, "deck.ae");
+    Files.createDirectories(root.resolve(target).getParent());
+    Files.createDirectories(root.resolve("bay"));
+    Files.writeString(root.resolve("world.ae"), "world hall { format = 2 language = 1 }");
+    Files.writeString(root.resolve("bay/assembly.ae"), "assembly bay {}");
+    Files.writeString(root.resolve(WorldFormat.FORMAT), WorldFormat.newDeclaration("hall", "bay"));
+    Files.writeString(
+        root.resolve("world.lock"),
+        "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}");
+    Files.writeString(root.resolve(source), ORIGINAL);
+    Files.writeString(root.resolve(target), "# deck\n");
+    var point = new WorldInspection.Point(0, 0, 0);
+    var assembly = new WorldInspection.Assembly("bay", "minecraft:overworld", point, point);
+    var site =
+        DemoSite.openWorld(
+            new WorldInspection.World(WorldFormat.read(root, "hall", "bay"), assembly, null));
+    var server = new ManualLanguageReplies();
+    var operations = new SessionOperations();
+    var editor = StandaloneEditorFixture.open(site, source, operations, server.service());
+    try {
+      var panel = editor.panel();
+      var scenario = new LanguageScenario(panel, editor.source(), operations, server);
+      var jump = scenario.requestDefinitionLoad(location(root.resolve(target), range(0, 2, 0, 6)));
+      SwingUtilities.invokeAndWait(() -> {
+        jump.run();
+        assertEquals(target, panel.currentFile());
+        assertEquals(2, panel.selectedEditor().area().getCaretPosition());
+        assertFalse(panel.selectedEditor().area().isEditable());
+        assertTrue(panel.goBack());
+        assertEquals(source, panel.currentFile());
+      });
     } finally {
       editor.close();
     }
