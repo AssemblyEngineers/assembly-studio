@@ -48,11 +48,13 @@ import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.undo.UndoManager;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -66,6 +68,7 @@ import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -78,7 +81,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class CellEditorWorkspaceTest {
   private static final String CHOOSE = "studio.choose-block";
   private static final Path DEMO = Path.of("demo/sites/neotrains-east").toAbsolutePath();
-  private static final Path BLOCKS = Path.of("blocks.ae");
+  private static final Path BLOCKS = Path.of("bay/blocks.ae");
   private static final String STONE = "minecraft:stone";
   private static final String UNLISTED = "minecraft:stnoe";
   private static final String DIRT = "minecraft:dirt";
@@ -294,7 +297,7 @@ class CellEditorWorkspaceTest {
         view.getActionMap()
             .get(action)
             .actionPerformed(new ActionEvent(block, 0, action.toString()));
-        assertEquals("blocks.ae:3", view.caretPlace());
+        assertEquals("bay/blocks.ae:3", view.caretPlace());
         assertSame(block, surface.block(), "The finding should leave the Block field mounted");
 
         var card = find(view.editorPanel(), FindingsTestHooks.CARD, null);
@@ -474,8 +477,9 @@ class CellEditorWorkspaceTest {
   @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
   void aLocalPickerRejectsChangesToItsSettingAndList(@TempDir Path site) throws Exception {
-    var local = localSite(site);
     var registry = storedRegistry(site);
+    var local = localSite(site);
+    registry = site.resolve(".ae-world/registry").resolve(registry.getFileName());
     var contents = Files.readAllBytes(registry);
     var surface = open(local, Theme.LIGHT);
     try {
@@ -530,8 +534,9 @@ class CellEditorWorkspaceTest {
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
   void choosingTheWrittenBlockReplacesOnlyTheDraftAfterVerification(
       boolean listChanged, @TempDir Path site) throws Exception {
-    var local = localSite(site);
     var registry = storedRegistry(site);
+    var local = localSite(site);
+    registry = site.resolve(".ae-world/registry").resolve(registry.getFileName());
     var surface = open(local, Theme.LIGHT);
     try {
       selectBlockList(local, registry);
@@ -716,8 +721,14 @@ class CellEditorWorkspaceTest {
           bounds = { min = [0, 0, 0] max = [15, 15, 15] }
         }
         """);
-    Files.writeString(root.resolve(BLOCKS), source);
-    return DemoSite.openLocal(root);
+    Files.writeString(root.resolve("blocks.ae"), source);
+    return world(root);
+  }
+
+  static DemoSite world(Path root) throws Exception {
+    var executable = Path.of(System.getenv("AE_TEST_RUNTIME"), "ae");
+    WorldServeFixture.convert(executable, root);
+    return DemoSite.openWorld(WorldServeFixture.scope(executable, root).inspection());
   }
 
   private static Surface openBlockFindings(Path site) throws Exception {
@@ -773,8 +784,23 @@ class CellEditorWorkspaceTest {
   static LanguageServerSession connect(DemoSite site) throws Exception {
     var session = (LanguageServerSession) site.lsp();
     var engine = Path.of(System.getenv("AE_TEST_RUNTIME"), "ae");
-    session.connect(List.of(engine.toString(), "serve"), site.root());
-    await("Engine source check", session::designCurrent);
+    if (!session.connected()) new SiteScope(site).connect(session, Engine.of(engine));
+    try {
+      await("Engine source check", session::designCurrent);
+    } catch (AssertionError failure) {
+      throw new AssertionError(
+          "Engine state "
+              + session.state()
+              + " "
+              + session.notice()
+              + " "
+              + session.noticeDetails()
+              + " "
+              + session.diagnostics()
+              + " "
+              + session.completedDesignCheck(),
+          failure);
+    }
     return session;
   }
 
@@ -783,13 +809,26 @@ class CellEditorWorkspaceTest {
   }
 
   static Surface open(DemoSite model, Theme theme, boolean capturePicker) throws Exception {
+    var preferences =
+        model.world().isEmpty()
+            ? null
+            : new StudioPreferences(
+                Files.createTempDirectory(model.root().getParent(), "studio-state")
+                    .resolve("preferences.properties"));
+    if (preferences != null) {
+      preferences.setSiteTrust(model.root(), true);
+      preferences.setEnginePath(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae"));
+    }
     return onEdt(() -> {
       StudioTheme.install(theme);
       var previous = WorkspaceView.hostFactory;
       StudioDesk.install();
       WorkspaceView view;
       try {
-        view = new WorkspaceView(model);
+        view =
+            preferences == null
+                ? new WorkspaceView(model)
+                : WorkspaceView.of(model).preferences(preferences).build();
       } finally {
         WorkspaceView.hostFactory = previous;
       }
@@ -809,14 +848,30 @@ class CellEditorWorkspaceTest {
 
   record Surface(DemoSite model, WorkspaceView view, AtomicReference<QuickPicker<String>> picker) {
     void inspect(Path file, String element) throws Exception {
+      var name = model.world().isPresent() ? "bay." + element : element;
       edt(() -> view.dockHost().showPane("site"));
-      await(element + " in the site tree", () -> selectFromTree(view, file, element));
+      await(name + " in the site tree", () -> selectFromTree(view, file, name));
       edt(() -> view.dockHost().showPane("inspector"));
-      await(
-          element + " block setting",
-          () ->
-              element.equals(InspectorTestHooks.shownElement(view.elementInspector()))
-                  && view.unavailableReason(CHOOSE) == null);
+      try {
+        await(
+            element + " block setting",
+            () ->
+                name.equals(InspectorTestHooks.shownElement(view.elementInspector()))
+                    && view.unavailableReason(CHOOSE) == null);
+      } catch (AssertionError failure) {
+        throw new AssertionError(
+            "Inspector "
+                + InspectorTestHooks.shownElement(view.elementInspector())
+                + ", block action "
+                + view.unavailableReason(CHOOSE)
+                + ", file "
+                + view.editorPanel().currentFile()
+                + ", members "
+                + view.elementInspector().currentMembers()
+                + ", diagnostics "
+                + model.lsp().diagnostics(),
+            failure);
+      }
     }
 
     JTextField block() {

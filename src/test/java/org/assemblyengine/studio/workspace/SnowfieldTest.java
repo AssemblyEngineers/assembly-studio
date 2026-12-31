@@ -36,18 +36,21 @@ import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.PlanGeneration;
 import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.cli.ServerInfo;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.ReceiptNotePanel;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
-import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.plan.WorldPlanComparison;
 import org.assemblyengine.studio.workspace.setup.SetupTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -65,13 +68,17 @@ class SnowfieldTest {
     SetupTestHooks.createStarterExample(
         site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
 
-    var inputs = StoredInputs.list(site);
+    var executable = Path.of(System.getenv("AE_TEST_RUNTIME"), "ae");
+    WorldServeFixture.convert(executable, site);
+    var scope = WorldServeFixture.scope(executable, site);
+    var inputs = StoredInputs.list(scope);
     var snapshot = CommandTestHooks.newestSnapshot(inputs).orElseThrow().digest();
     var registry = inputs.newestRegistry().orElseThrow().digest();
     var command =
-        PlanGeneration.invocation(
-            Path.of(System.getenv("AE_TEST_RUNTIME"), "ae"), site, snapshot, registry, "10");
-    var post = site.resolve("plots/post.ae");
+        PlanGeneration.invocation(executable, site, snapshot, registry, "10", scope.world())
+            .with(Engine.of(executable))
+            .inWorld(scope.inspection());
+    var post = site.resolve("bay/plots/post.ae");
     var revised = Files.readString(post);
     Files.writeString(post, revised.replace("14, 70, 99", "14, 66, 99"));
     var before = make(command);
@@ -79,12 +86,12 @@ class SnowfieldTest {
     var after = make(command);
     assertNotEquals(before, after);
 
-    var renders = renderIfAssetsAvailable(site, after, command.executable());
+    var renders = renderIfAssetsAvailable(scope, after, command.executable());
     assertReplanReusesDestination(site, after, command, renders);
-    var comparison = assertRemovedPostWrites(site, before, after);
-    assertShortenedPostCells(site, after);
+    var comparison = assertRemovedPostWrites(scope, before, after);
+    assertShortenedPostCells(scope, after);
     writeEvidence(snapshot, registry, comparison, renders);
-    if (!renders.isEmpty()) checkInspection(site, after, command.executable());
+    if (!renders.isEmpty()) checkInspection(scope, after, command.executable());
   }
 
   private static void copyCapturedInputs(Path fixture, Path site) throws Exception {
@@ -99,19 +106,30 @@ class SnowfieldTest {
     }
   }
 
-  private static Map<Path, byte[]> renderIfAssetsAvailable(Path site, String plan, Path executable)
-      throws Exception {
+  private static Map<Path, byte[]> renderIfAssetsAvailable(
+      SiteScope scope, String plan, Path executable) throws Exception {
+    var site = scope.root();
     var assets = System.getenv("STUDIO_NEXT_TEXTURES");
     if (assets == null || assets.isBlank()) return Map.of();
     var renders = new LinkedHashMap<Path, byte[]>();
     for (String view : List.of("top", "iso")) {
       var render =
           RenderGeneration.invocation(
-              executable, site, plan, Path.of(assets).toAbsolutePath().toString(), view, "change");
+                  executable,
+                  site,
+                  plan,
+                  Path.of(assets).toAbsolutePath().toString(),
+                  view,
+                  "change")
+              .inWorld(scope.inspection())
+              .with(Engine.of(executable));
       var result = new RenderGeneration().runOutcome(render);
       assertTrue(result.rendered(), result.report().summary());
       var image =
-          site.resolve(".ae/plans").resolve(plan).resolve("renders").resolve(view + ".change.png");
+          site.resolve(".ae-world/plans")
+              .resolve(plan)
+              .resolve("renders")
+              .resolve(view + ".change.png");
       assertNotNull(ImageIO.read(image.toFile()), image.toString());
       renders.put(image, Files.readAllBytes(image));
     }
@@ -124,29 +142,29 @@ class SnowfieldTest {
     for (var entry : renders.entrySet())
       assertArrayEquals(
           entry.getValue(), Files.readAllBytes(entry.getKey()), entry.getKey().toString());
-    try (var plans = Files.list(site.resolve(".ae/plans"))) {
+    try (var plans = Files.list(site.resolve(".ae-world/plans"))) {
       assertEquals(2, plans.filter(p -> p.getFileName().toString().startsWith("p-")).count());
     }
   }
 
-  private static String assertRemovedPostWrites(Path site, String before, String after)
+  private static String assertRemovedPostWrites(SiteScope scope, String before, String after)
       throws Exception {
-    var comparison = PlanTestHooks.describe(site, before, after);
+    var comparison = WorldPlanComparison.describe(scope, before, after);
     assertTrue(comparison.contains("Only in From: 4"), comparison);
     assertTrue(comparison.contains("Only in To: 0"), comparison);
     assertTrue(comparison.contains("Different in both plans: 0"), comparison);
     for (int y = 66; y < 70; y++)
       assertTrue(comparison.contains("(14, " + y + ", 99)"), comparison);
-    assertEquals(31, PlanInspection.inspect(site, before).cells().cells().size());
+    assertEquals(31, PlanInspection.inspect(scope.world(), before).cells().cells().size());
     return comparison;
   }
 
-  private static void assertShortenedPostCells(Path site, String plan) throws Exception {
+  private static void assertShortenedPostCells(SiteScope scope, String plan) throws Exception {
     var expected = new HashMap<List<Integer>, String>();
     for (int y = 70; y < 88; y++) expected.put(List.of(14, y, 99), "minecraft:stone");
     for (int x = 14; x <= 16; x++)
       for (int z = 99; z <= 101; z++) expected.put(List.of(x, 88, z), "minecraft:glass");
-    for (var cell : PlanInspection.inspect(site, plan).cells().cells()) {
+    for (var cell : PlanInspection.inspect(scope.world(), plan).cells().cells()) {
       var position = List.of(cell.x(), cell.y(), cell.z());
       assertEquals(PlanCells.Kind.WRITE, cell.kind(), position::toString);
       assertEquals("minecraft:air", cell.from().block(), position::toString);
@@ -175,17 +193,24 @@ class SnowfieldTest {
             + snapshot
             + " --registry "
             + registry
-            + " --stage 10\n"
+            + " --assembly bay --stage 10\n"
             + comparison
             + "\n"
             + attachments);
   }
 
-  private static void checkInspection(Path site, String plan, Path executable) throws Exception {
+  private static void checkInspection(SiteScope scope, String plan, Path executable)
+      throws Exception {
+    var site = scope.root();
     var preferences = new StudioPreferences(site.resolve(".studio-test/preferences.properties"));
     var defaults =
-        CommandTestHooks.loadDefaults(site, preferences, null, plan, null, SiteState.empty());
-    var top = ".ae/plans/" + plan + "/renders/top.change.png";
+        CommandTestHooks.loadDefaults(
+            scope,
+            preferences,
+            null,
+            SiteState.empty(),
+            java.util.EnumSet.allOf(CommandForm.class));
+    var top = ".ae-world/plans/" + plan + "/renders/top.change.png";
     var attempts = new AtomicInteger();
     var owner = new LocalCommandRuns();
     var dialog =
@@ -296,7 +321,7 @@ class SnowfieldTest {
   }
 
   private static String make(Invocation command) {
-    var result = new PlanGeneration().run(command);
+    var result = new PlanGeneration(command.world()).run(command);
     var plan = assertInstanceOf(CommandReport.Plan.class, result.observation(), result.summary());
     return assertInstanceOf(PlanEvents.Finished.class, plan.result(), result.summary()).planId();
   }

@@ -1362,8 +1362,8 @@ class StudioDeskTest {
     Path site = directory.toRealPath();
     var registry = writeRailYard(site);
     var original = Files.readString(site.resolve("platform_east.ae"));
-    String element = "platform_east_leg_nw";
-    var model = DemoSite.openLocal(site);
+    String element = "bay.platform_east_leg_nw";
+    var model = CellEditorWorkspaceTest.world(site);
     var session = (LanguageServerSession) model.lsp();
     var window =
         showWorkspaceWindow(
@@ -1374,8 +1374,7 @@ class StudioDeskTest {
     var owner = window.view();
     try {
       await("site loaded", () -> !owner.loading());
-      session.connect(
-          List.of(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae").toString(), "serve"), site);
+      CellEditorWorkspaceTest.connect(model);
       await(
           "engine knows the leg",
           () -> session.elements().stream().anyMatch(item -> item.name().equals(element)));
@@ -1816,7 +1815,7 @@ class StudioDeskTest {
     // A local Studio module loads after site trust even when this test needs no engine.
     preferences.setSiteTrust(site, true);
     rememberExtension(site, settings, component, "allowed");
-    var model = DemoSite.openLocal(site);
+    var model = live ? CellEditorWorkspaceTest.world(site) : DemoSite.openLocal(site);
     var create =
         new FutureTask<>(() -> {
           StudioTheme.install(Theme.DARK);
@@ -2027,11 +2026,12 @@ class StudioDeskTest {
     var preferences = new StudioPreferences(directory.resolve("settings/preferences.properties"));
     preferences.setEnginePath(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae").toAbsolutePath());
     preferences.setSiteTrust(site, true);
+    var model = CellEditorWorkspaceTest.world(site);
     var state = starter.apply(SiteState.empty().withRegion(region));
-    SiteStateStore.open(preferences.siteStatesDirectory(), site)
+    var scope = new org.assemblyengine.studio.workspace.site.SiteScope(model);
+    SiteStateStore.open(scope.windowSettings(preferences.siteStatesDirectory()), site)
         .queueSave(state)
         .get(5, TimeUnit.SECONDS);
-    var model = DemoSite.openLocal(site);
     var create =
         new FutureTask<>(() -> {
           StudioTheme.install(Theme.LIGHT);
@@ -2049,11 +2049,11 @@ class StudioDeskTest {
       await(
           "post source",
           () ->
-              Path.of("plots/post.ae").equals(owner.editorPanel().currentFile())
+              Path.of("bay/plots/post.ae").equals(owner.editorPanel().currentFile())
                   && owner.editorPanel().currentText().contains("cells post"));
       await(
           "post selected",
-          () -> "post".equals(InspectorTestHooks.shownElement(owner.elementInspector())));
+          () -> "bay.post".equals(InspectorTestHooks.shownElement(owner.elementInspector())));
       SwingUtilities.invokeAndWait(() -> {
         var eye = owner.view3dPane().camera();
         assertEquals(-1.5, eye.x());
@@ -2296,11 +2296,11 @@ class StudioDeskTest {
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
   @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
   void realCellsAndRegistry(Theme theme, @TempDir Path root) throws Exception {
-    var file = Path.of("platform_east.ae");
+    var file = Path.of("bay/platform_east.ae");
     var digest = writeRailYard(root);
     var blocks = BlockCatalog.load(root.resolve(".ae/registry").resolve(digest + ".json"));
     assertTrue(blocks.containsAll(List.of("minecraft:stone", "minecraft:glass")));
-    var local = DemoSite.openLocal(root);
+    var local = CellEditorWorkspaceTest.world(root);
     var surface = CellEditorWorkspaceTest.open(local, theme);
     try {
       CellEditorWorkspaceTest.connect(local)

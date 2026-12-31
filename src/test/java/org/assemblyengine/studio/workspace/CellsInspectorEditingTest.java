@@ -34,7 +34,6 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -50,7 +49,7 @@ import org.junit.jupiter.api.io.TempDir;
 @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
 class CellsInspectorEditingTest {
-  private static final Path DESIGN = Path.of("platform_east.ae");
+  private static final Path DESIGN = Path.of("bay/platform_east.ae");
   private static final String LEG = "platform_east_leg_nw";
   private static final String STONE = "minecraft:stone";
   private static final String GLASS = "minecraft:glass";
@@ -435,9 +434,10 @@ class CellsInspectorEditingTest {
           bounds = { min = [0, -64, 0] max = [255, 319, 255] }
         }
         """);
-    Files.writeString(site.resolve(DESIGN), SOURCE);
-    var registry = railYardRegistry(site);
-    var local = DemoSite.openLocal(site);
+    Files.writeString(site.resolve("platform_east.ae"), SOURCE);
+    var saved = railYardRegistry(site);
+    var local = CellEditorWorkspaceTest.world(site);
+    var registry = site.resolve(".ae-world/registry").resolve(saved.getFileName());
     var surface = open(local, Theme.DARK, capturePicker);
     try {
       var session = connect(local);

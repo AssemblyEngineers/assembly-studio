@@ -299,7 +299,7 @@ class StudioDeskFloatingPaneTest {
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
   void floatingFindingsReviewMovesFocusAndKeepsFindingShortcuts(@TempDir Path site)
       throws Exception {
-    var model = DemoSite.openLocal(reviewSite(site));
+    var model = CellEditorWorkspaceTest.world(reviewSite(site));
     openWorkspace(model);
     var engine = CellEditorWorkspaceTest.connect(model);
     var inputs = StoredInputs.list(site);

@@ -20,7 +20,6 @@ import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JComboBox;
 import javax.swing.JTextField;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.theme.Theme;
@@ -37,7 +36,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 class BlockPropertiesWorkspaceTest {
   private static final Path INPUTS =
       Path.of("app/src/test/resources/contracts/plan-directory/one-box");
-  private static final Path DESIGN = Path.of("door.ae");
+  private static final Path DESIGN = Path.of("bay/door.ae");
   private static final String SITE =
       """
       site example {
@@ -71,9 +70,9 @@ class BlockPropertiesWorkspaceTest {
   @EnumSource(Theme.class)
   void choosingAValueWritesOnlyThatProperty(Theme theme, @TempDir Path site) throws Exception {
     Files.writeString(site.resolve("site.ae"), SITE);
-    Files.writeString(site.resolve(DESIGN), SOURCE);
+    Files.writeString(site.resolve("door.ae"), SOURCE);
     var list = blockListWithADoor(site);
-    var model = DemoSite.openLocal(site);
+    var model = CellEditorWorkspaceTest.world(site);
     var surface = open(model, theme);
     try {
       connect(model).setContext(Change.KEEP, Change.select(list)).get(12, TimeUnit.SECONDS);
@@ -89,6 +88,9 @@ class BlockPropertiesWorkspaceTest {
       awaitSource(surface, SOURCE.replace("facing = north", "facing = east"));
       await("the edited design checked", () -> current(surface));
       edt(() -> assertEquals("East", shown(surface, "facing")));
+      await(
+          "the refreshed hinge menu",
+          () -> menu(surface, "hinge") != null && menu(surface, "hinge").isEnabled());
       edt(() -> menu(surface, "hinge").setSelectedIndex(0));
       awaitSource(
           surface, SOURCE.replace("facing = north", "facing = east").replace(" hinge = left", ""));
@@ -115,9 +117,9 @@ class BlockPropertiesWorkspaceTest {
   @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
   void focusStaysOnTheMenuThatWasChanged(@TempDir Path site) throws Exception {
     Files.writeString(site.resolve("site.ae"), SITE);
-    Files.writeString(site.resolve(DESIGN), SOURCE);
+    Files.writeString(site.resolve("door.ae"), SOURCE);
     var list = blockListWithADoor(site);
-    var model = DemoSite.openLocal(site);
+    var model = CellEditorWorkspaceTest.world(site);
     var surface = open(model, Theme.DARK);
     try {
       connect(model).setContext(Change.KEEP, Change.select(list)).get(12, TimeUnit.SECONDS);

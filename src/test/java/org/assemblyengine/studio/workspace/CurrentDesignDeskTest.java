@@ -39,8 +39,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 
 class CurrentDesignDeskTest {
-  private static final String SOLVE = "Solve grade first.";
-  private static final Path GRADE = Path.of("grade.ae");
+  private static final String SOLVE = "Solve bay.grade first.";
+  private static final Path GRADE = Path.of("bay/grade.ae");
 
   @Test
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
@@ -49,13 +49,13 @@ class CurrentDesignDeskTest {
       @TempDir Path temporary) throws Exception {
     var site = copyFixture(temporary);
     var preferences = preferences(site, temporary.resolve("settings"));
-    var model = DemoSite.openLocal(site);
+    var model = CellEditorWorkspaceTest.world(site);
     var view = open(model, preferences);
     try {
       awaitGrade(view, (LanguageServerSession) model.lsp());
-      var previous = createPlan(view, site, CommandFlow.PLAN, "5");
+      var previous = createPlan(view, model, CommandFlow.PLAN, "5");
       await("the staged plan to be current", () -> previous.equals(view.currentDesignPlan().id()));
-      var current = createPlan(view, site, CommandFlow.STAGING, "8");
+      var current = createPlan(view, model, CommandFlow.STAGING, "8");
       assertNotEquals(previous, current);
       await(
           "the plan with the new stage limit to be current",
@@ -177,17 +177,21 @@ class CurrentDesignDeskTest {
             !view.loading()
                 && view.hasPlanInputs()
                 && !engine.checkingDesign()
-                && engine.elements().stream().anyMatch(element -> "grade".equals(element.name()))
+                && engine.elements().stream()
+                    .anyMatch(element -> "bay.grade".equals(element.name()))
                 && view.primaryCommand(CommandFlow.PLAN));
   }
 
-  private static String createPlan(WorkspaceView view, Path site, String action, String stage)
+  private static String createPlan(WorkspaceView view, DemoSite model, String action, String stage)
       throws Exception {
+    var site = model.root();
     var opened = new LinkedBlockingQueue<PlanGenerationPanel>();
     SwingUtilities.invokeAndWait(() -> {
       assertNull(view.unavailableReason(action));
       view.configurePlanPanel(path -> {
-        var panel = PlanTestHooks.planGenerationPanel(path, () -> {});
+        var panel =
+            org.assemblyengine.studio.workspace.plan.WorldPlanComparison.panel(
+                new org.assemblyengine.studio.workspace.site.SiteScope(model));
         opened.add(panel);
         return panel;
       });
