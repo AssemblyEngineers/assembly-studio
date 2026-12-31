@@ -259,12 +259,7 @@ final class DesignFingerprint {
       var dataHashes = new HashMap<String, String>();
       for (var path : manifest.dataFiles()) {
         var relative = dataPath(site, path);
-        boolean local = world != null && relative.startsWith(Path.of(world.assembly(), "data"));
-        if (world != null
-            && !local
-            && source.libraries().stream()
-                .noneMatch(folder -> relative.startsWith(folder.resolve("data"))))
-          throw new IOException("Cannot establish the library inputs for this plan.");
+        boolean local = assemblyData(relative, source);
         var data = digest(relative, required(site, relative));
         if (prepared != null && !settled(path, data, prepared)) return null;
         include(aggregate, path, data.bytes());
@@ -281,6 +276,18 @@ final class DesignFingerprint {
         scope.checkCurrent();
       }
       return hex(aggregate.digest());
+    }
+
+    /// Only assembly data has solution bindings. Library data still contributes its bytes to the
+    /// plan, but must come from a folder verified against the world lock.
+    private boolean assemblyData(Path relative, Source source) throws IOException {
+      var world = scope.world();
+      if (world == null) return false;
+      if (relative.startsWith(Path.of(world.assembly(), "data"))) return true;
+      if (source.libraries().stream()
+          .noneMatch(folder -> relative.startsWith(folder.resolve("data"))))
+        throw new IOException("Cannot establish the library inputs for this plan.");
+      return false;
     }
 
     private static boolean settled(String path, FileDigest data, Prepared prepared) {
