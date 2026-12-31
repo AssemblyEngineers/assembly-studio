@@ -202,6 +202,60 @@ class RealNewDesignFileTest {
     }
   }
 
+  @Test
+  void aSecondAssemblyPreventsSavingAnAlreadyMovedBlockInADirtyTab() throws Exception {
+    assumeTrue(Files.isExecutable(AE), "pinned runtime absent at " + AE);
+    root = root.toRealPath();
+    Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
+    Files.writeString(root.resolve("site.ae"), SITE);
+    var saved = "# Destination\n";
+    Files.writeString(root.resolve("platform.ae"), saved);
+    WorldServeFixture.convert(AE, root);
+    var original = Files.readString(root.resolve(header));
+    var site = DemoSite.openWorld(WorldServeFixture.scope(AE, root).inspection());
+    var operations = new SessionOperations();
+    var view = openWorkspace(site, operations);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      EngineWaits.awaitReady((LanguageServerSession) site.lsp());
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(DESIGN_FILE));
+      awaitState(() -> view.caretPlace().startsWith("bay/platform.ae:"), "the destination tab", 20);
+      SwingUtilities.invokeAndWait(
+          () -> view.editorPanel().selectedEditor().area().append(PLATFORM));
+      typeBlockInSiteFile(view);
+      var dialog =
+          submitExistingMove(
+              view,
+              site,
+              "bay/assembly.ae and bay/platform.ae have unsaved edits.",
+              () -> {
+                try {
+                  var other = Files.createDirectory(root.resolve("other"));
+                  Files.writeString(
+                      other.resolve("assembly.ae"),
+                      original.replace("assembly bay", "assembly other"));
+                } catch (java.io.IOException error) {
+                  throw new java.io.UncheckedIOException(error);
+                }
+              });
+      var problem = (Prose) ExtensionUiFixture.named(dialog, "moveBlockProblem");
+      awaitState(
+          () -> dialog.dismissed() || problem.isVisible(), "the stale offer to be refused", 20);
+      DesignEditUndoTest.awaitIdle(operations);
+      assertTrue(onEdt(problem::getText).contains("verify the header"), problem::getText);
+      assertEquals(saved, Files.readString(root.resolve(DESIGN_FILE)));
+      assertEquals(original, Files.readString(root.resolve(header)));
+      assertEquals(
+          saved + PLATFORM,
+          onEdt(() -> view.editorPanel().openDesignText(DESIGN_FILE).orElseThrow()));
+      assertEquals(
+          "# Built in stone\n" + original + "\n" + PLATFORM,
+          onEdt(() -> view.editorPanel().openDesignText(header).orElseThrow()));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
   private DialogScaffold submitExistingMove(
       WorkspaceView view, DemoSite site, String warning, Runnable beforeClick) throws Exception {
     awaitState(

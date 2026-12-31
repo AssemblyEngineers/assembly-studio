@@ -213,8 +213,8 @@ final class BlockMoveTransaction {
     applier = owners.editing().applier(buffers::find);
     gate.setBusy(true);
     tabs.forEach(gate::hold);
-    if (plan.addition() == null) added(null);
-    else submit(this::addOnWorker, this::added, new WorkspaceEditApplier.Refused(NOT_STARTED));
+    // Even when the destination already contains the block, its tab may still need a save.
+    submit(this::addOnWorker, this::added, new WorkspaceEditApplier.Refused(NOT_STARTED));
   }
 
   private static final String NOT_STARTED = "The file operation couldn’t start. Try again.";
@@ -240,7 +240,7 @@ final class BlockMoveTransaction {
         finding.stale(lsp), lsp.diagnostics(), finding.diagnostic(), inputs.source().text());
   }
 
-  private WorkspaceEditApplier.Outcome addOnWorker() {
+  private WorkspaceEditApplier.@Nullable Outcome addOnWorker() {
     try {
       var problem =
           EditorPanel.onEventThread(() -> {
@@ -259,7 +259,8 @@ final class BlockMoveTransaction {
         var refused = applier.preflightHeaderMove(move);
         if (refused != null) return refused;
       }
-      return applier.apply(Objects.requireNonNull(plan.addition()));
+      var edit = plan.addition();
+      return edit == null ? null : applier.apply(edit);
     } catch (RuntimeException failure) {
       return new WorkspaceEditApplier.Refused("Studio couldn’t apply the design edit.");
     }
