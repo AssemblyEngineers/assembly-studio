@@ -21,6 +21,7 @@ import org.assemblyengine.studio.cli.PlanGeneration;
 import org.assemblyengine.studio.contracts.FindingCells;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -43,18 +44,19 @@ class RealFloatingPlanTest {
   void aPlanWithADoorInTheAirOpensForReview() throws Exception {
     var ae = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "Use the pinned engine");
-    var site = copySite();
+    var site = WorldServeFixture.convert(ae, copySite());
+    var scope = WorldServeFixture.scope(ae, site);
     var planned = plan(ae, site);
 
     var reported = planned.findings().stream().filter(f -> f.code().equals("AE4091")).toList();
     assertEquals(1, reported.size(), planned.findings().toString());
     assertEquals(DOOR, reported.getFirst().cells().cells());
     assertTrue(Files.exists(site.resolve(planned.path()).resolve("floating.json")));
-    var inspected = PlanInspection.inspect(site, planned.planId());
+    var inspected = PlanInspection.inspect(scope.world(), planned.planId());
     assertEquals(PlanInspection.Status.UNVERIFIED, inspected.status(), inspected.reason());
     assertFalse(inspected.manifest().blocking());
 
-    var model = DemoSite.openLocal(site);
+    var model = DemoSite.openWorld(scope.inspection());
     var preferences =
         new StudioPreferences(
             Files.createDirectories(temporary.resolve("state")).resolve("preferences.properties"));
@@ -134,17 +136,20 @@ class RealFloatingPlanTest {
   }
 
   private static PlanEvents.Finished plan(Path ae, Path site) throws IOException {
+    var scope = WorldServeFixture.scope(ae, site);
     var invocation =
         PlanGeneration.invocation(
-            ae, site, digest(site, "snapshots"), digest(site, "registry"), "");
-    var report = new PlanGeneration().run(invocation);
+            ae, site, digest(site, "snapshots"), digest(site, "registry"), "", scope.world());
+    var report =
+        new PlanGeneration(scope.inspection())
+            .run(invocation.with(org.assemblyengine.studio.cli.Engine.of(ae)));
     if (report.observation() instanceof CommandReport.Plan(var result)
         && result instanceof PlanEvents.Finished finished) return finished;
     return fail("No plan was made: " + report);
   }
 
   private static String digest(Path site, String store) throws IOException {
-    try (var files = Files.list(site.resolve(".ae").resolve(store))) {
+    try (var files = Files.list(site.resolve(".ae-world").resolve(store))) {
       return files.findFirst().orElseThrow().getFileName().toString().replace(".json", "");
     }
   }
