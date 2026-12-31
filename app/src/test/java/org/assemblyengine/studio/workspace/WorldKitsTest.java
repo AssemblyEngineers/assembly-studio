@@ -14,6 +14,7 @@ import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.NewKitFile;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.BeforeEach;
@@ -73,6 +74,27 @@ class WorldKitsTest {
     assertTrue(LibraryStore.holds(root, root.resolve(DECK)));
     Files.delete(root.resolve("world.lock"));
     assertTrue(LibraryStore.holds(root, root.resolve(DECK)));
+  }
+
+  @Test
+  void aNewKitIsCreatedBelowTheAssemblyAndCannotReplaceAFile() throws IOException {
+    var world = site.world().orElseThrow();
+    var file = Path.of("bay/data/kits/new/panel.aekit");
+    assertEquals(new NewKitFile.Accepted(file), NewKitFile.check(world, "kits/new", "panel"));
+    NewKitFile.create(world, file, "kit panel {}");
+    assertEquals("kit panel {}", Files.readString(root.resolve(file)));
+    assertTrue(Files.notExists(root.resolve("data/kits/new/panel.aekit")));
+    assertThrows(IOException.class, () -> NewKitFile.create(world, file, "kit changed {}"));
+    assertEquals("kit panel {}", Files.readString(root.resolve(file)));
+    assertThrows(IOException.class, () -> NewKitFile.create(world, DECK, "kit changed {}"));
+    assertThrows(
+        IOException.class,
+        () -> NewKitFile.create(world, Path.of("bay/data/solved/held.aekit"), "kit held {}"));
+    Files.delete(root.resolve("bay/assembly.ae"));
+    assertThrows(
+        IOException.class,
+        () -> NewKitFile.create(world, file.resolveSibling("stale.aekit"), "kit stale {}"));
+    assertTrue(Files.notExists(root.resolve(file.resolveSibling("stale.aekit"))));
   }
 
   @Test

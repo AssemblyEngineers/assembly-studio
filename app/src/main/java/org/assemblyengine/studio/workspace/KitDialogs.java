@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.event.ActionEvent;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -282,6 +283,7 @@ final class KitDialogs {
   /// @param taken the names of the kit files already in the default folder
   /// @param from the index of the kit chosen to copy, or -1 for an empty one
   static KitForm newKit(
+      Path owner,
       List<String> kits,
       Set<String> taken,
       int from,
@@ -301,7 +303,9 @@ final class KitDialogs {
             target.setText(
                 NewKitFile.spelled(folder.getText(), name.getText())
                         instanceof NewKitFile.Accepted accepted
-                    ? "Creates " + accepted.file().toString().replace('\\', '/') + "."
+                    ? "Creates "
+                        + owner.resolve(accepted.file()).toString().replace('\\', '/')
+                        + "."
                     : "");
     onEdit(name, say);
     onEdit(folder, say);

@@ -19,6 +19,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.documents.NewKitFile;
@@ -481,6 +482,7 @@ final class KitCommands {
     var made = new Path[1];
     var form =
         KitDialogs.newKit(
+            window.scope().dataOwner(),
             listing.kits().stream().map(KitFiles.Entry::shownPath).toList(),
             listing.taken(),
             from,
@@ -511,11 +513,11 @@ final class KitCommands {
       BooleanSupplier wanted,
       Consumer<Path> written) {
     var done = new CompletableFuture<Optional<String>>();
-    var root = window.root();
+    var scope = window.scope();
     // A kit that is open is copied as its tab holds it, which is what the builder sees.
     var held = from == null ? Optional.<String>empty() : window.openText(from.file());
     window.read(
-        () -> prepare(root, asked, from, held),
+        () -> prepare(scope, asked, from, held),
         prepared -> {
           if (prepared.refused() != null) done.complete(Optional.of(prepared.refused()));
           else read(prepared, from, wanted, written, done);
@@ -524,12 +526,22 @@ final class KitCommands {
   }
 
   private static Prepared prepare(
-      Path root, KitDialogs.NewKit asked, KitFiles.@Nullable Entry from, Optional<String> held) {
-    var checked = NewKitFile.check(root, asked.folder(), asked.name());
+      SiteScope scope,
+      KitDialogs.NewKit asked,
+      KitFiles.@Nullable Entry from,
+      Optional<String> held) {
+    var root = scope.root();
+    var world = scope.inspection();
+    var checked =
+        world == null
+            ? NewKitFile.check(root, asked.folder(), asked.name())
+            : NewKitFile.check(world, asked.folder(), asked.name());
     if (checked instanceof NewKitFile.Refused refused) return Prepared.refused(refused.reason());
     var file = ((NewKitFile.Accepted) checked).file();
     var name = asked.name().strip();
     if (from == null) return new Prepared(file, KitChanges.emptyKit(name), null);
+    if (world != null && !DesignFiles.isKit(root, from.file(), scope.dataOwner()))
+      return Prepared.refused("Studio couldn’t read " + from.shownPath() + ".");
     try {
       var source = root.resolve(from.file());
       long size =
@@ -588,10 +600,10 @@ final class KitCommands {
       done.complete(Optional.of(reason));
       return;
     }
-    var root = window.root();
+    var scope = window.scope();
     var file = requireNonNull(prepared.file());
     window.write(
-        () -> write(root, prepared),
+        () -> write(scope, prepared),
         attempt -> {
           if (closed) return;
           switch (attempt) {
@@ -608,11 +620,14 @@ final class KitCommands {
         });
   }
 
-  private static Attempt write(Path root, Prepared prepared) {
+  private static Attempt write(SiteScope scope, Prepared prepared) {
     var file = requireNonNull(prepared.file());
     var shown = file.toString().replace('\\', '/');
     try {
-      NewKitFile.create(root, file, requireNonNull(prepared.text()));
+      var world = scope.inspection();
+      var text = requireNonNull(prepared.text());
+      if (world == null) NewKitFile.create(scope.root(), file, text);
+      else NewKitFile.create(world, file, text);
       return new Attempt.Made();
     } catch (NewDesignFile.Incomplete incomplete) {
       return new Attempt.Refused(

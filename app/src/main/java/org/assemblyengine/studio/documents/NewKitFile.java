@@ -8,6 +8,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
 /// Names and creates a kit file under the site's `data/`, as [NewDesignFile] does a design file. A
@@ -110,6 +113,40 @@ public final class NewKitFile {
         yield taken == null ? accepted : new Refused(taken);
       }
     };
+  }
+
+  /// A world dialog takes the same names under data, and returns a physical path for the editor.
+  public static Answer check(WorldInspection.World world, String folder, String name) {
+    var assembly = Path.of(world.assembly().name());
+    var checked = check(world.format().root().resolve(assembly), folder, name);
+    return checked instanceof Accepted accepted
+        ? new Accepted(assembly.resolve(accepted.file()))
+        : checked;
+  }
+
+  /// Recheck the exact target under the world write lock, including folder spelling and links.
+  public static void create(WorldInspection.World world, Path file, String text)
+      throws IOException {
+    var format = world.format();
+    var root = format.root();
+    new SiteWriteLock(root, format)
+        .locked(() -> {
+          world.checkCurrent();
+          format.checkAssemblyFile(file);
+          var local = Path.of(format.assembly()).relativize(file);
+          var name = local.getFileName().toString();
+          if (!local.startsWith("data")
+              || local.getNameCount() < 2
+              || !name.endsWith(SUFFIX)
+              || !(check(
+                      world,
+                      SitePath.slashed(local.subpath(0, local.getNameCount() - 1)),
+                      name.substring(0, name.length() - SUFFIX.length()))
+                  instanceof Accepted accepted)
+              || !accepted.file().equals(file))
+            throw new IOException("Choose a new kit file inside the assembly’s data folder.");
+          return NewDesignFile.writeChecked(root, file, text);
+        });
   }
 
   /// Creates the kit with its text, and the folders it names that the site lacks, without opening

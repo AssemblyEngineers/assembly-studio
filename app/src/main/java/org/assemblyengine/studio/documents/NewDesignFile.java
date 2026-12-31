@@ -378,7 +378,7 @@ public final class NewDesignFile {
     return writeChecked(root, file, text);
   }
 
-  private static Created writeChecked(Path root, Path file, String text) throws IOException {
+  static Created writeChecked(Path root, Path file, String text) throws IOException {
     byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
     var made = new ArrayList<Path>();
     try {
