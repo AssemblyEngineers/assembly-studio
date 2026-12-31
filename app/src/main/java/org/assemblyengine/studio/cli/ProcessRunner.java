@@ -407,15 +407,7 @@ public final class ProcessRunner {
       if (inspection.conversion() != null) {
         inspection.conversion().checkRoot();
       } else if (inspection.world() != null) {
-        var plan = inspection.world();
-        if (plan.pending() != null
-            && !invocation.arguments().get(1).equals("check")
-            && !invocation.arguments().get(1).equals("world"))
-          throw new IOException("Settle the world before continuing.");
-        plan.checkCurrent();
-        new SiteWriteLock(root, plan.format()).checkLayout();
-        if (invocation.arguments().size() > 1 && invocation.arguments().get(1).equals("solve"))
-          plan.checkSolveLayout();
+        verifyWorld(invocation, inspection.world());
       } else if (!inspection.canInspect(root))
         throw new IOException("The world folder changed: " + root);
       return;
@@ -437,6 +429,17 @@ public final class ProcessRunner {
         || !arguments.subList(0, 2).equals(List.of("--json", "check-solve")))
       throw new NewerWorld.Refused();
     new SiteWriteLock(root, world).checkLayout();
+  }
+
+  private static void verifyWorld(Invocation invocation, WorldInspection.World world)
+      throws IOException {
+    var arguments = invocation.arguments();
+    var command = arguments.size() > 1 ? arguments.get(1) : "";
+    if (world.pending() != null && !command.equals("check") && !command.equals("world"))
+      throw new IOException("Settle the world before continuing.");
+    world.checkCurrent();
+    new SiteWriteLock(invocation.directory(), world.format()).checkLayout();
+    if (command.equals("solve")) world.checkSolveLayout();
   }
 
   private Result run(
