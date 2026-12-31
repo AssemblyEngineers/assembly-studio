@@ -169,7 +169,7 @@ class StartFromServerActionsTest {
         try {
           assertNull(available.unavailableReason(ID));
           assertEquals(
-              "Studio settings are unavailable, so you can’t start a site from a server.",
+              "Studio settings are unavailable, so you can’t start a world from a server.",
               unavailable.unavailableReason(ID));
         } finally {
           available.dispose();

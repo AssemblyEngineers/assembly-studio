@@ -52,6 +52,10 @@ public final class StreamingRunner {
   public interface Listener {
     void event(Event event);
 
+    /// A scoped read inspects the world first. Recheck its target on the worker after inspection
+    /// because the server listing or folder may have changed while the Engine was running.
+    default void checkTarget() throws IOException {}
+
     /// Called once, after the last line, with the result [StreamingRunner#run] returns.
     default void finished(ProcessRunner.Result result) {}
   }
@@ -94,6 +98,7 @@ public final class StreamingRunner {
       // Inspection runs another process. A reviewed target may change while it is running.
       if (invocation.readTarget() != null && !FetchWorld.matchesReadTarget(invocation))
         throw new IOException(FetchWorld.TARGET_CHANGED);
+      if (listener != null) listener.checkTarget();
       return run(invocation, listener, current);
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
       return new ProcessRunner.StartupFailure(

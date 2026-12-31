@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 
 /// Runs `ae info`, which asks a server for the dimensions it has.
 ///
@@ -112,7 +113,9 @@ public final class ServerInfo {
           || height < 1
           || Math.abs(minY) > Integer.MAX_VALUE
           || height > Integer.MAX_VALUE) throw bad("dimension numbers");
-      dimensions.add(new Dimension(string(dimension, "id"), minY.intValue(), height.intValue()));
+      var id = string(dimension, "id");
+      WorldInspection.checkDimension(id);
+      dimensions.add(new Dimension(id, minY.intValue(), height.intValue()));
     }
     return new EngineOutcome.Done<>(
         new Info(

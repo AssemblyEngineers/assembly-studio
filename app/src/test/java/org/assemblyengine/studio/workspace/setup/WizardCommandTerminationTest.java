@@ -32,6 +32,45 @@ class WizardCommandTerminationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  void creationKeepsItsLeaseUntilTheLastChildExits(boolean dismiss) throws Exception {
+    try (var process = new LateProcess("{\"assembly\":\"main\",\"world\":\"harbor\"}\n")) {
+      harness = new StartHarness(temp, true);
+      harness.goTo(5);
+      StartHarness.onEdt(() -> harness.journey.creationRunner = process.runner());
+      harness.click("startNext");
+      harness.await(
+          "the writer to report its children",
+          () -> mayStillBeRunning(harness.journey.log.runs().getFirst()));
+      var held = StartHarness.onEdt(() -> harness.journey.log.runs().getFirst());
+      var quit = new LocalCommandRuns(harness.journey.ownership);
+      assertEquals("Creating the world", held.title());
+      harness.click(dismiss ? "startCancel" : "startFetchCancel");
+      process.exitFirst();
+      assertTrue(process.awaitFirstExitObservation());
+      assertTrue(harness.journey.ownership.blocked(harness.site()));
+      assertFalse(quit.prepareQuit());
+      assertNull(harness.journey.world);
+      assertTrue(harness.calls().stream().noneMatch(call -> call.contains("fetch")));
+      process.exitLast();
+      harness.await("the writer's last child", () -> !harness.journey.running());
+      assertUnknown(held);
+      assertTrue(quit.prepareQuit());
+      quit.resumeAfterQuit();
+      assertNull(harness.journey.world);
+      assertTrue(harness.opened.isEmpty());
+      if (!dismiss) {
+        assertEquals("Retry fetch", harness.wizardNextLabel());
+        StartHarness.onEdt(() -> harness.journey.creationRunner = null);
+        harness.click("startNext");
+        harness.await("the explicit retry", () -> !harness.journey.running());
+        assertEquals("Open the world", harness.wizardNextLabel());
+        assertUnknown(held);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   void lateExitRequiresAnExplicitSnapshotRetry(boolean cancelDuringHold) throws Exception {
     try (var process = new LateProcess(HeldSnapshotLauncher.OUTPUT)) {
       var launcher = new HeldSnapshotLauncher(process);

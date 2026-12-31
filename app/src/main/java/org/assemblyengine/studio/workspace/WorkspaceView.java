@@ -4053,7 +4053,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 this, Objects.requireNonNull(preferences), mutationRuns.ownership(), openSite),
         () ->
             preferences == null
-                ? "Studio settings are unavailable, so you can’t start a site from a server."
+                ? "Studio settings are unavailable, so you can’t start a world from a server."
                 : null);
     commands.bind("file.open-site", this::chooseSite);
     commands.bind("file.choose-recent-site", this::showRecentSites);

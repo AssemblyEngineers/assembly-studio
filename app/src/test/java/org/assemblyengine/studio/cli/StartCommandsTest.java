@@ -44,6 +44,16 @@ class StartCommandsTest {
   }
 
   @Test
+  void infoRejectsDimensionsThatCannotNameAnAssembly() throws Exception {
+    var ae = new FakeAe(temp.resolve("bin"));
+    var invocation = ServerInfo.invocation(ae.executable(), site(), temp.resolve("s.json"), "main");
+    for (var id : List.of("missing_namespace", "test:", "test:bad path", "a:" + "b".repeat(255))) {
+      ae.info(id, "1.20.1");
+      assertInstanceOf(EngineOutcome.Invalid.class, new ServerInfo().run(invocation, null));
+    }
+  }
+
+  @Test
   void aSyncModThatIsTooOldIsARefusalWithTheEnginesFinding() throws Exception {
     var ae =
         new FakeAe(temp.resolve("bin"))

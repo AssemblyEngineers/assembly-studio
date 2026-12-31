@@ -10,6 +10,8 @@ import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
 import org.assemblyengine.studio.artifacts.WorldInspection.Point;
 import org.assemblyengine.studio.artifacts.WorldInspection.World;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.cli.WorldCreate;
 import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.SiteFile;
@@ -62,12 +64,13 @@ public record NewWorld(Path root, String world, Assembly assembly) {
   }
 
   public Creation creation(Engine engine) {
-    return new Creation(engine, null);
+    return new Creation(engine, null, null);
   }
 
   /// Server setup reserves the empty, listed folder for ae info before its bounds are known.
-  Creation inReservedFolder(Engine engine, FolderIdentity folder) {
-    return new Creation(engine, folder);
+  Creation inReservedFolder(
+      Engine engine, FolderIdentity folder, @Nullable ProcessRunner override) {
+    return new Creation(engine, folder, override);
   }
 
   /// Cancellation can stop inspection before it returns a reply. Any cleanup failures are attached
@@ -93,13 +96,20 @@ public record NewWorld(Path root, String world, Assembly assembly) {
     private boolean cancelled;
     private boolean finished;
 
-    private Creation(Engine engine, @Nullable FolderIdentity reserved) {
+    Creation(Engine engine, @Nullable FolderIdentity reserved, @Nullable ProcessRunner override) {
       this.engine = engine;
       this.reserved = reserved;
-      writer = new WorldCreate(engine, root, world, assembly);
+      writer =
+          override == null
+              ? new WorldCreate(engine, root, world, assembly)
+              : new WorldCreate(engine, root, world, assembly, override);
     }
 
     public World create() throws IOException {
+      return create(null);
+    }
+
+    World create(StreamingRunner.@Nullable Listener listener) throws IOException {
       synchronized (this) {
         if (started) throw new IllegalStateException("Creation already started.");
         started = true;
@@ -112,7 +122,7 @@ public record NewWorld(Path root, String world, Assembly assembly) {
         publication.claim(reserved);
         checkCancelled();
         publication.verify();
-        writer.run();
+        writer.run(listener);
         publication.capture(files());
         checkCancelled();
         var result = inspect.read(engine, root);

@@ -272,7 +272,7 @@ final class FetchStep implements WizardStep {
     var request = reviewed.request();
     var folder = Objects.requireNonNull(reviewed.folder());
     var inspect = new WorldInspect();
-    var creation = request.inReservedFolder(engine, folder);
+    var creation = request.inReservedFolder(engine, folder, journey.creationRunner);
     var invocation = reviewed.creation();
     var command = Objects.requireNonNull(invocation);
     boolean resume = journey.existingWorld;
@@ -285,7 +285,7 @@ final class FetchStep implements WizardStep {
         listener -> {
           try {
             if (!reviewed.sameFolder()) return new EngineOutcome.NotRun<>(SITE_FOLDER_CHANGED);
-            var result = resume ? inspect.read(engine, request.root()) : creation.create();
+            var result = resume ? inspect.read(engine, request.root()) : creation.create(listener);
             if (result instanceof World world && matches(request, world))
               return new EngineOutcome.Done<>(world);
             return new EngineOutcome.NotRun<>(

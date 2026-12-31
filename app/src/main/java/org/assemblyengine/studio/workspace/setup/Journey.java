@@ -144,6 +144,8 @@ final class Journey {
   @Nullable FetchedSnapshot fetchedSnapshot;
   @Nullable String registry;
   Supplier<FetchTiles> tileFetch = FetchTiles::new;
+  // Tests can hold the writer's children after the process returns.
+  @Nullable ProcessRunner creationRunner;
 
   private volatile boolean closed;
   private @Nullable ExampleAttempt example;
@@ -580,6 +582,7 @@ final class Journey {
 
   private final class Command<T> implements StreamingRunner.Listener {
     private final @Nullable ServerRead read;
+    private final @Nullable FolderIdentity folder = siteIdentity;
     private final Consumer<CommandResult<T>> done;
     private final @Nullable Consumer<StreamingRunner.Event> progress;
     private RunLog.@Nullable Run entry;
@@ -665,6 +668,16 @@ final class Journey {
       var empty = new ProcessRunner.Evidence(OptionalInt.empty(), new byte[0], new byte[0]);
       finished(new ProcessRunner.Cancelled(empty, ProcessRunner.Lifecycle.notLaunched()));
       returned(cancelledOutcome());
+    }
+
+    @Override
+    public void checkTarget() throws IOException {
+      if (read == null) return;
+      if (launchWithdrawn()) throw new IOException("The command was cancelled.");
+      serverProblem = read.problem();
+      if (serverProblem != null) throw new IOException(serverProblem.message());
+      if (folder == null || !folder.matches(read.invocation().directory()))
+        throw new IOException(StartProblems.SITE_FOLDER_CHANGED);
     }
 
     @Override

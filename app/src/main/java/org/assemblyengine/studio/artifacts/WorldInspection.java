@@ -50,11 +50,15 @@ public final class WorldInspection {
 
   public record Assembly(String name, String dimension, Point min, Point max) {
     public Assembly {
-      if (!dimension.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") || dimension.length() > 256)
-        throw new IllegalArgumentException("Enter a dimension resource ID.");
+      checkDimension(dimension);
       if (min.x() > max.x() || min.y() > max.y() || min.z() > max.z())
         throw new IllegalArgumentException("Each minimum must be at or below its maximum.");
     }
+  }
+
+  public static void checkDimension(String dimension) {
+    if (dimension.length() > 256 || !dimension.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))
+      throw new IllegalArgumentException("Enter a dimension resource ID.");
   }
 
   public record Point(long x, long y, long z) {}

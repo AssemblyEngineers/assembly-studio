@@ -63,6 +63,34 @@ class StartFromServerDestinationTest {
   }
 
   @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void changingTheServerDuringWorldInspectionPreventsTheNextRead(boolean resumeInfo)
+      throws Exception {
+    startAt(5);
+    failBlockList();
+    if (resumeInfo) {
+      harness.close();
+      harness = new StartHarness(temp, true, true);
+      harness.goTo(2);
+    }
+    var replacement = servers(25576, true, StartHarness.KEY, false);
+    var executable = harness.ae.executable();
+    Files.writeString(executable.resolveSibling("replacement"), replacement);
+    var script = Files.readString(executable);
+    Files.writeString(
+        executable,
+        script.replace(
+            "elif [ \"$2\" = inspect ]; then",
+            "elif [ \"$2\" = inspect ]; then\n"
+                + "    cp \"$dir/replacement\" \"$dir/../config/servers.json\""));
+    var before = calls();
+    harness.click(resumeInfo ? "startRunInfo" : "startNext");
+    harness.await("the changed target to be reported", () -> !harness.journey.running());
+    assertEquals(before, calls());
+    assertStale(resumeInfo ? "startInfoProblem" : "startFetchProblem");
+  }
+
+  @ParameterizedTest
   @EnumSource(Handoff.class)
   void aChangeDuringLaunchOrResultDeliveryEndsTheReview(Handoff handoff) throws Exception {
     startAt(handoff.info() ? 2 : 5);

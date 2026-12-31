@@ -432,8 +432,10 @@ final class ServerEditPanel extends DialogScaffold {
     // Keep the link path so the confirmation can show how the site will be listed.
     FilePickers.folder(
             this,
-            mode == Mode.ADD_WORLD ? "Choose world folder" : "Choose site folder",
-            mode == Mode.ADD_WORLD ? "Use world folder" : "Use site folder",
+            mode == Mode.ADD_WORLD || newSite != null
+                ? "Choose world folder"
+                : "Choose site folder",
+            mode == Mode.ADD_WORLD || newSite != null ? "Use world folder" : "Use site folder",
             null)
         .ifPresent(accept);
   }

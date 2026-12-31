@@ -57,6 +57,26 @@ class StartFromServerFolderIdentityTest {
   }
 
   @Test
+  void aReplacementDuringInspectionCannotReceiveTheNextFetch() throws Exception {
+    var h = atFetch(false);
+    h.ae.refuse("registry", "fetch registry", "AE6017", "unfinished", "Stopped");
+    h.click("startNext");
+    h.await("the failed fetch", () -> !h.journey.running());
+    h.ae.registry();
+    var executable = h.ae.executable();
+    var script = Files.readString(executable);
+    Files.writeString(
+        executable,
+        script.replace(
+            "elif [ \"$2\" = inspect ]; then",
+            "elif [ \"$2\" = inspect ]; then\n"
+                + "    mv ../harbor ../harbor-original\n"
+                + "    cp -R ../harbor-original ../harbor"));
+    h.click("startNext");
+    assertFetchBlocked(h, 2);
+  }
+
+  @Test
   void aLinkToTheOriginalFolderCannotReceiveTheFetch() throws Exception {
     var h = atFetch(false);
     replace(h.site(), true);

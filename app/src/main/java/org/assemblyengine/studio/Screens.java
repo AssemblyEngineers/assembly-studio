@@ -1650,7 +1650,7 @@ public final class Screens {
 
     private @Nullable String serverUnavailableReason() {
       if (preferences == null)
-        return "Studio needs its settings folder to start a site from a server.";
+        return "Studio needs its settings folder to start a world from a server.";
       if (engine.current().isPresent()) return null;
       return engine.searching()
           ? "Looking for the engine…"

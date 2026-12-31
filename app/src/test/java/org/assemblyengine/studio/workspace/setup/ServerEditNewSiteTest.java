@@ -53,7 +53,9 @@ class ServerEditNewSiteTest {
                 site,
                 ignored -> written.set(true),
                 ServersFile.Plan::write);
-        assertEquals(site, ((JTextComponent) find(panel, "serverEditSites")).getText());
+        var folders = (JTextComponent) find(panel, "serverEditSites");
+        assertEquals(site, folders.getText());
+        assertEquals("Worlds", folders.getAccessibleContext().getAccessibleName());
         ((JTextComponent) find(panel, "serverEditName")).setText("main");
         ((JTextComponent) find(panel, "serverEditPort")).setText("25575");
         ((JTextComponent) find(panel, "serverEditKey")).setText(KEY);

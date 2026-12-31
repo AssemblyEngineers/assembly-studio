@@ -18,6 +18,7 @@ import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
 import org.assemblyengine.studio.artifacts.WorldInspection.Point;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.LateProcess;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.WorldCreate;
 import org.junit.jupiter.api.Test;
@@ -219,6 +220,18 @@ class NewWorldTest {
     assertThrows(IOException.class, () -> nested.creation(engine).create());
     assertFalse(Files.exists(nested.root()));
     assertEquals("existing", Files.readString(root.resolve("world.ae")));
+  }
+
+  @Test
+  void aWriterWithLiveChildrenCannotConfirmOrCleanUpTheNewWorld() throws IOException {
+    var request = world();
+    try (var process = new LateProcess("{\"assembly\":\"bay\",\"world\":\"hall\"}\n")) {
+      var creation = request.new Creation(matching(), null, process.runner());
+      var failure = assertThrows(IOException.class, creation::create);
+      assertTrue(failure.getMessage().contains("may still be running"));
+      assertTrue(Files.isDirectory(request.root()));
+      assertTrue(failure.getSuppressed()[0].getMessage().contains(request.root().toString()));
+    }
   }
 
   @Test
