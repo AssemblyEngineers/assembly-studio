@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -35,6 +36,7 @@ final class WorldSettlementCommand {
   private @Nullable Read lastSession;
   private @Nullable Read observed;
   private @Nullable Refresh refreshing;
+  private boolean historyChangedAgain;
   private @Nullable String refreshFailure;
   private @Nullable World current;
   private @Nullable Target active;
@@ -94,6 +96,20 @@ final class WorldSettlementCommand {
 
   private record Refresh(World world, Engine engine) {}
 
+  /// The watcher can report a replaced receipt or an entire directory move. An unknown batch may
+  /// include either. Only the Engine can distinguish a completed receipt from a pending one.
+  void historyChanged(@Nullable List<Path> paths) {
+    if (current == null || closed.getAsBoolean()) return;
+    var history = current.format().root().resolve(".ae-world/history");
+    if (paths != null && paths.stream().noneMatch(path -> path.startsWith(history))) return;
+    if (refreshing != null) {
+      historyChangedAgain = true;
+      return;
+    }
+    refresh(current, engines.current().orElse(null));
+    changed.run();
+  }
+
   void worldCommandFinished(MutationRuns.Run run) {
     var world = run.review().world();
     if (world == null
@@ -123,6 +139,12 @@ final class WorldSettlementCommand {
   private void refreshed(Refresh request, @Nullable Read read, @Nullable String failure) {
     if (closed.getAsBoolean() || refreshing != request) return;
     refreshing = null;
+    if (historyChangedAgain) {
+      historyChangedAgain = false;
+      refresh(request.world(), engines.current().orElse(null));
+      changed.run();
+      return;
+    }
     refreshFailure = failure;
     if (read != null) adopt(read);
     var notice = reason();

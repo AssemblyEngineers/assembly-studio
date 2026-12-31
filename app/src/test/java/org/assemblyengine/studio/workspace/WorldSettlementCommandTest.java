@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -201,6 +202,45 @@ class WorldSettlementCommandTest {
       timer.start();
     });
     assertTrue(checked.await(10, TimeUnit.SECONDS));
+  }
+
+  @Test
+  void externalReceiptChangesRefreshSettlementUntilTheReceiptIsComplete() throws Exception {
+    Files.delete(root.resolve(".ae-world/.publish-pending"));
+    var path = ".ae-world/history/entries/r-000000000001/receipt.json";
+    var receipt = root.resolve(path);
+    Files.createDirectories(receipt.getParent());
+    for (var operation : List.of("apply", "rollback")) {
+      var pending =
+          PENDING.replace(".ae-world/.publish-pending", path).replace("publish", operation);
+      Files.writeString(temp.resolve("inspection"), pending);
+      Files.writeString(receipt, "pending");
+      SwingUtilities.invokeAndWait(() -> {
+        command.historyChanged(List.of(receipt));
+        assertTrue(command.reason().contains("Checking"));
+      });
+      awaitReason(operation);
+      Files.writeString(temp.resolve("inspection"), CLEAR);
+      Files.writeString(receipt, "completed");
+      SwingUtilities.invokeAndWait(() -> {
+        command.historyChanged(List.of(receipt));
+        assertTrue(command.reason().contains("Checking"));
+      });
+      awaitReason(null);
+    }
+  }
+
+  private void awaitReason(String expected) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    var reason = new AtomicReference<String>();
+    do {
+      SwingUtilities.invokeAndWait(() -> reason.set(command.reason()));
+      var current = reason.get();
+      if (expected == null ? current == null : current != null && current.contains(expected))
+        return;
+      Thread.sleep(10);
+    } while (System.nanoTime() < deadline);
+    throw new AssertionError("Expected " + expected + ", got " + reason.get());
   }
 
   @Test

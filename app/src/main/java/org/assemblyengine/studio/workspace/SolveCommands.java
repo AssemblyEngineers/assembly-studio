@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
-import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.StaleSolve;
@@ -157,40 +156,51 @@ final class SolveCommands {
       return;
     }
     order.forget();
-    if (preview.ask(this::outOfDateContent, this::runOutOfDate, () -> {}) == null) runOutOfDate();
-  }
-
-  private SolveContent outOfDateContent() {
-    // The engine's path is not part of the command shown. Only a test has no engine.
-    var executable =
-        engines.current().map(Engine::executable).orElseGet(() -> Path.of("ae").toAbsolutePath());
-    return SolveContent.outOfDate(
-        site.lsp(),
-        order::current,
-        StaleSolve.shown(outOfDateInvocation(executable)),
-        outOfDateReason());
-  }
-
-  private Invocation outOfDateInvocation(Path executable) {
-    var context = site.lsp().chosenContext().orElse(null);
-    return StaleSolve.invocation(
-        executable,
-        site.root(),
-        SolveContent.snapshot(context),
-        SolveContent.registry(context),
-        site.world().orElse(null));
-  }
-
-  private void runOutOfDate() {
-    var why = outOfDateReason();
-    if (why != null) {
-      status.message(why);
-      return;
+    var request = new OutOfDate();
+    if (preview.ask(request::read, request::start, () -> {}) == null) {
+      request.capture();
+      request.start();
     }
-    var engine = engines.current().orElse(null);
-    // Only a test answers the command without an engine.
-    proposals.solveOutOfDate(
-        engine == null ? null : outOfDateInvocation(engine.executable()).with(engine));
+  }
+
+  /// The preview rereads the request on confirmation. Keep that exact invocation through closing
+  /// the card, since the language server can publish another selection on its reader thread.
+  private final class OutOfDate {
+    private @Nullable Invocation reviewed;
+
+    private Invocation capture() {
+      var engine = engines.current().orElse(null);
+      var context = site.lsp().chosenContext().orElse(null);
+      var invocation =
+          StaleSolve.invocation(
+              engine == null ? Path.of("ae").toAbsolutePath() : engine.executable(),
+              site.root(),
+              SolveContent.snapshot(context),
+              SolveContent.registry(context),
+              site.world().orElse(null));
+      // Only a test answers the command without an engine.
+      reviewed = engine == null ? null : invocation.with(engine);
+      return invocation;
+    }
+
+    private SolveContent read() {
+      return SolveContent.outOfDate(
+          site.lsp(), order::current, StaleSolve.shown(capture()), outOfDateReason());
+    }
+
+    private void start() {
+      var why = outOfDateReason();
+      if (why != null) {
+        status.message(why);
+        return;
+      }
+      if (reviewed != null
+          && !engines.current().equals(java.util.Optional.ofNullable(reviewed.engine()))) {
+        status.message("The engine changed. Review the solve again.");
+        return;
+      }
+      proposals.solveOutOfDate(reviewed);
+    }
   }
 
   /// Why the solve of everything out of date can't run, apart from a solve waiting in the preview.

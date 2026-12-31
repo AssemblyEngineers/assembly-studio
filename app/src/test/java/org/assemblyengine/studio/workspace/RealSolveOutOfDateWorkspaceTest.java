@@ -25,11 +25,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -38,11 +41,15 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -60,6 +67,7 @@ class RealSolveOutOfDateWorkspaceTest {
 
   @TempDir Path temporary;
   private WorkspaceView view;
+  private DemoSite model;
   private LanguageServerSession engine;
 
   @AfterEach
@@ -188,6 +196,67 @@ class RealSolveOutOfDateWorkspaceTest {
     SolvePreviewSteps.start(view);
     until("review the new solution", () -> reason(ACCEPT) == null && !busy());
     assertTrue(paneText().contains("Linked c"), paneText());
+  }
+
+  @Test
+  void aSelectionPublishedWhileThePreviewClosesCannotChangeTheConfirmedCommand() throws Exception {
+    openWorldLinks("test_link a {}\n", "a");
+    until("offer the solve", () -> reason(SOLVE) == null);
+    var ae = LinkSite.runtime().resolve("ae").toAbsolutePath().normalize();
+    var launched = new AtomicReference<String>();
+    var bindings = new CommandBindings();
+    var onClose = new AtomicReference<Runnable>(() -> {});
+    // Use the live session with a separate preview so closing the card can deterministically
+    // publish the next selection before the solve callback runs.
+    var preview =
+        edt(() ->
+            new SolvePreview(
+                new JPanel(), () -> false, listener -> () -> {}, () -> onClose.get().run()));
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        proposals(view.proposals())
+            .staleSolveForTest(invocation -> {
+              launched.set(StaleSolve.shown(invocation));
+              return new StaleSolveEvents.ReviewSet(List.of());
+            });
+        var commands =
+            new SolveCommands(
+                model,
+                null,
+                new SolveAvailability(
+                    engine,
+                    null,
+                    null,
+                    null,
+                    () -> null,
+                    () -> ExtensionWorkspace.SolveEngine.READY,
+                    () -> null,
+                    () -> false),
+                () -> null,
+                WorkspaceEngine.fixed(Engine.of(ae)),
+                view.proposals(),
+                new StatusBar(),
+                null,
+                preview,
+                new SolveOrder(model.lsp(), preview::refresh),
+                () -> null);
+        commands.bind(bindings);
+        assertNull(bindings.dispatch(SOLVE, null, null));
+      });
+      var shown =
+          ui(() -> SolvePreviewSteps.command(SolvePreviewSteps.showing(preview).orElseThrow()));
+      assertTrue(shown.contains("--snapshot "), shown);
+      onClose.set(() ->
+          engine
+              .setContext(LanguageContext.Change.CLEAR, LanguageContext.Change.KEEP)
+              .orTimeout(10, TimeUnit.SECONDS)
+              .join());
+      SolvePreviewSteps.start(preview);
+      until("hand the command to review", () -> launched.get() != null);
+      assertEquals(shown, launched.get());
+    } finally {
+      SwingUtilities.invokeAndWait(preview::dispose);
+    }
   }
 
   @Test
@@ -512,6 +581,7 @@ class RealSolveOutOfDateWorkspaceTest {
   private void open(
       DemoSite model, Path ae, Map<String, Object> pins, String component, String element)
       throws Exception {
+    this.model = model;
     var site = model.root();
     engine = (LanguageServerSession) model.lsp();
     var state = Files.createDirectories(temporary.resolve("state"));

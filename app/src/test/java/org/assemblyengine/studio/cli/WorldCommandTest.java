@@ -15,12 +15,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.RecordFixtures;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.artifacts.WorldPlanFixtures;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.site.SiteScope;
@@ -120,6 +122,47 @@ class WorldCommandTest {
   private MutationReview rollback() throws MutationReview.ReviewException {
     return MutationReview.captureWorld(
         MutationReview.Mode.ROLLBACK, engine, world, config, "sandbox", RECEIPT);
+  }
+
+  @Test
+  void cancellationBeforeAndDuringInspectionNeverStartsASolve() throws Exception {
+    var script = engine.executable();
+    Files.writeString(
+        script,
+        """
+        #!/bin/sh
+        if test "$*" = 'world inspect --json'; then
+          echo $$ > inspecting
+          exec sleep 30
+        fi
+        echo "$*" >> log
+        """);
+    var solve = StaleSolve.invocation(script, root, null, null, world).with(engine);
+    var early = new StaleSolve();
+    early.cancel();
+    var stopped = CompletableFuture.supplyAsync(() -> early.run(solve)).get(5, TimeUnit.SECONDS);
+    assertInstanceOf(StaleSolveEvents.Cancelled.class, stopped);
+    var marker = root.resolve("inspecting");
+    assertTrue(Files.notExists(marker));
+    var run = new StaleSolve();
+    var result = CompletableFuture.supplyAsync(() -> run.run(solve));
+    try {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (!Files.exists(marker) || Files.size(marker) == 0) {
+        assertTrue(System.nanoTime() < deadline, "inspection did not start");
+        Thread.sleep(10);
+      }
+      var process =
+          ProcessHandle.of(Long.parseLong(Files.readString(marker).strip())).orElseThrow();
+      run.cancel();
+      var cancelled =
+          assertInstanceOf(StaleSolveEvents.Cancelled.class, result.get(5, TimeUnit.SECONDS));
+      assertTrue(cancelled.jobs().isEmpty());
+      assertTrue(!process.isAlive());
+      assertEquals("", Files.readString(log));
+    } finally {
+      run.cancel();
+    }
   }
 
   @Test

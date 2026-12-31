@@ -2259,7 +2259,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         });
     files.watch(
         proposals::designFileChanged,
-        paths -> plans.savedFiles().invalidate(paths),
+        paths -> {
+          plans.savedFiles().invalidate(paths);
+          runs.settlement().historyChanged(paths);
+        },
         this::siteFilesChanged,
         this::artifactWatchFailed);
     refreshArtifacts();

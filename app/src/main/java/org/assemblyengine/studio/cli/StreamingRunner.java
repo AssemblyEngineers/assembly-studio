@@ -64,6 +64,8 @@ public final class StreamingRunner {
   private static final int BATCH = 200;
 
   private final ProcessRunner runner;
+  private final WorldInspect inspection = new WorldInspect();
+  private volatile boolean cancelled;
   private final Executor eventThread;
 
   public StreamingRunner(int limit) {
@@ -78,7 +80,9 @@ public final class StreamingRunner {
   /// Ends the process and its descendants. May come from any thread; the end is reported by the
   /// result of [#run].
   public void cancel() {
+    cancelled = true;
     runner.cancel();
+    inspection.cancel();
   }
 
   /// Runs once. Does not wait for the event thread, so the listener may still be receiving the last
@@ -107,13 +111,17 @@ public final class StreamingRunner {
     var expected = invocation.world();
     if (expected == null) return run(invocation, listener);
     try {
-      var current = PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true);
+      var current = PlanGeneration.inspectWorld(inspection, invocation, expected, true);
       // Inspection runs another process. A reviewed target may change while it is running.
       if (invocation.readTarget() != null && !FetchWorld.matchesReadTarget(invocation))
         throw new IOException(FetchWorld.TARGET_CHANGED);
       if (listener != null) listener.checkTarget();
       return run(invocation, listener, current);
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      if (cancelled)
+        return new ProcessRunner.Cancelled(
+            new ProcessRunner.Evidence(java.util.OptionalInt.empty(), new byte[0], new byte[0]),
+            ProcessRunner.Lifecycle.notLaunched());
       return new ProcessRunner.StartupFailure(
           new IOException(CommandSupport.message(failure), failure),
           ProcessRunner.Lifecycle.notLaunched());
