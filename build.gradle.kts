@@ -19,6 +19,15 @@ dependencies {
     testRuntimeOnly(libs.junit.launcher)
 }
 
+// A window run may be interrupted while the daemon owns its worker. Only that run's JVMs
+// carry the marker, so the runner can stop them without touching the daemon or another build.
+providers.gradleProperty("studioWindowRun").orNull?.let { run ->
+    allprojects {
+        tasks.withType<Test>().configureEach { systemProperty("studio.windowRun", run) }
+        tasks.withType<JavaExec>().configureEach { systemProperty("studio.windowRun", run) }
+    }
+}
+
 application {
     applicationName = "assembly-studio"
     mainClass = "org.assemblyengine.studio.StudioMain"

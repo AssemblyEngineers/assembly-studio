@@ -18,6 +18,7 @@ import fcntl
 import hashlib
 import os
 import pathlib
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -283,6 +284,35 @@ def fetch(folder):
             tar.extractall(RESULTS, filter="data")
 
 
+def interrupt_run(token):
+    """Signal only the wrapper and worker JVMs carrying this run's unique argument."""
+    guest(
+        f"""
+        targets() {{
+          /bin/ps -axww -o pid= -o command= | /usr/bin/awk -v token={shlex.quote(token)} '
+            {{
+              wrapper = worker = client = child = 0
+              for (i = 2; i <= NF; ++i) {{
+                if ($i == "org.gradle.wrapper.GradleWrapperMain") wrapper = 1
+                if ($i == "worker.org.gradle.process.internal.worker.GradleWorkerMain" ||
+                    $i == "org.assemblyengine.studio.capture.WorkspaceCapture" ||
+                    $i == "org.assemblyengine.studio.capture.Walkthroughs") worker = 1
+                if ($i == "-PstudioWindowRun=" token) client = 1
+                if ($i == "-Dstudio.windowRun=" token) child = 1
+              }}
+              if ((wrapper && client) || (worker && child)) print $1
+            }}'
+        }}
+        for pid in $(targets); do kill -TERM "$pid" 2>/dev/null || true; done
+        sleep 2
+        for pid in $(targets); do kill -KILL "$pid" 2>/dev/null || true; done
+        """,
+        stdin=subprocess.DEVNULL,
+        timeout=15,
+        check=True,
+    )
+
+
 def run(tasks):
     if not exists():
         sys.exit("There is no test machine yet. Create it with tools/window-tests/run.py --setup")
@@ -294,8 +324,8 @@ def run(tasks):
         variables = send_inputs(folder)
         exports = "\n".join(f'export {key}="$HOME/{name}"' for key, name in variables.items())
         outputs = " ".join(shlex.quote(name) for name in OUTPUTS)
-        result = guest(
-            f"""
+        token = secrets.token_hex(16)
+        script = f"""
             cd {folder}/tree
             # An image or report from an earlier run must not pass for one of this run.
             rm -rf {outputs}
@@ -303,10 +333,13 @@ def run(tasks):
             {exports}
             # The machine has no graphics hardware, so the 3D view is drawn by the processor.
             export STUDIO_SOFTWARE_OPENGL=1
-            ./gradlew {shlex.join(tasks)}
-            """,
-            stdin=subprocess.DEVNULL,
-        ).returncode
+            ./gradlew -PstudioWindowRun={token} {shlex.join(tasks)}
+            """
+        try:
+            result = guest(script, stdin=subprocess.DEVNULL).returncode
+        except KeyboardInterrupt:
+            interrupt_run(token)
+            raise
         fetch(folder)
     finally:
         if process:
