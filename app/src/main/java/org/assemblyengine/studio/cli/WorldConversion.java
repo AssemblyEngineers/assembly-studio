@@ -7,6 +7,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.assemblyengine.studio.artifacts.ConversionPreview;
 import org.assemblyengine.studio.artifacts.ConversionPreview.Finding;
 import org.assemblyengine.studio.artifacts.ConversionPreview.Operation;
@@ -65,6 +69,49 @@ public final class WorldConversion {
 
   public Review undo() throws IOException {
     return prepare(Operation.UNDO, null);
+  }
+
+  /// Opening may read an undo preview but must never reserve a writer, close a session or authorize
+  /// a conversion. The result only decides whether to show an informational message.
+  public static boolean undoAvailableOnOpen(Engine engine, WorldInspection.World world) {
+    if (!world.format().converted() || world.pending() != null) return false;
+    var runner = new ProcessRunner(RecordLimits.DEFAULT.outputBytes());
+    var task = new FutureTask<>(() -> readUndoAvailability(engine, world, runner));
+    Thread.ofVirtual().start(task);
+    try {
+      return task.get(3, TimeUnit.SECONDS);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+    } catch (ExecutionException | TimeoutException unavailable) {
+      // A missing or late preview must not prevent opening the world.
+    }
+    task.cancel(true);
+    Thread.ofVirtual().start(runner::cancel);
+    return false;
+  }
+
+  private static boolean readUndoAvailability(
+      Engine engine, WorldInspection.World world, ProcessRunner runner) throws IOException {
+    var root = world.format().root();
+    var command =
+        new Invocation(
+            engine.executable(),
+            root,
+            List.of("world", "undo-conversion", "--preview", "--json"),
+            engine);
+    var result = runner.scoped(command, world, null);
+    if (!(result instanceof ProcessRunner.Completed completed)
+        || !completed.stderr().isEmpty()
+        || !completed.lifecycle().terminationConfirmed()) return false;
+    var preview =
+        ConversionPreview.read(
+            completed.stdout(), 0, root, Operation.UNDO, world.assembly().name());
+    world.checkCurrent();
+    return preview.refusals().isEmpty()
+        && world.format().world().equals(preview.world())
+        && world.assembly().dimension().equals(preview.dimension())
+        && preview.freeBytes() != null
+        && (preview.archiveBytes() == null || preview.freeBytes() >= preview.archiveBytes());
   }
 
   public Review recover() throws IOException {

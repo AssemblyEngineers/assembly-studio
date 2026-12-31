@@ -20,6 +20,7 @@ import org.assemblyengine.studio.artifacts.ConversionPreview.Finding;
 import org.assemblyengine.studio.artifacts.ConversionPreview.Operation;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.settings.SiteStateStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -314,6 +315,41 @@ class WorldConversionTest {
         "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
     Files.writeString(inspection, WORLD);
     Files.writeString(response, envelope(preview.replace("convert", "undo"), 101));
+  }
+
+  @Test
+  void anOpeningPreviewNeedsNoWriterAndIsRememberedOnlyAfterTheNotice() throws IOException {
+    prepareUndo();
+    var engine = new Engine(temp.resolve("ae"));
+    var world =
+        assertInstanceOf(WorldInspection.World.class, new WorldInspect().read(engine, root));
+    assertFalse(WorldConversion.undoAvailableOnOpen(engine, world), "an original world");
+    Files.writeString(
+        root.resolve(".ae-world/format.json"),
+        """
+        {"features":[],"format":2,"legacy":{"acceptances":0,"archive":"sha256:%s","assembly":"bay","manifest":null,"plans":{},"receipts":0},"world":"hall"}
+        """
+            .formatted("0".repeat(64))
+            .strip());
+    var converted =
+        assertInstanceOf(WorldInspection.World.class, new WorldInspect().read(engine, root));
+    var state = SiteStateStore.open(temp.resolve("state"), root);
+    assertTrue(state.needsConversionNotice(converted.format()));
+    assertTrue(WorldConversion.undoAvailableOnOpen(engine, converted));
+    assertTrue(state.needsConversionNotice(converted.format()));
+    assertFalse(closed);
+    assertTrue(reopened.isEmpty());
+    assertEquals(
+        List.of(INSPECT, INSPECT, "world undo-conversion --preview --json"),
+        Files.readAllLines(log));
+    Files.writeString(response, "malformed");
+    assertFalse(WorldConversion.undoAvailableOnOpen(engine, converted));
+    assertTrue(state.needsConversionNotice(converted.format()));
+    state.rememberConversionNotice(converted.format());
+    assertFalse(state.needsConversionNotice(converted.format()));
+    SiteStateStore.flushWrites().join();
+    assertFalse(
+        SiteStateStore.open(temp.resolve("state"), root).needsConversionNotice(converted.format()));
   }
 
   @Test

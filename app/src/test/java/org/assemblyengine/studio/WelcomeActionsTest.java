@@ -447,7 +447,6 @@ final class WelcomeActionsTest {
       SwingUtilities.invokeAndWait(() -> {
         button(welcome.get(), "openRecentSite").doClick();
       });
-      WorldWindowTest.dismissConvertedWorld();
       awaitOnEdt(() -> !welcome.get().isDisplayable());
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(frame, openWorkspace());
@@ -455,7 +454,6 @@ final class WelcomeActionsTest {
         welcome.get().setVisible(true);
         screens.openWorkspace(alias, welcome.get());
       });
-      WorldWindowTest.dismissConvertedWorld();
       awaitOnEdt(() -> !welcome.get().isDisplayable());
       SwingUtilities.invokeAndWait(() -> assertEquals(frame, openWorkspace()));
       SwingUtilities.invokeAndWait(() -> {

@@ -88,6 +88,19 @@ class RealWorldOpeningTest {
   }
 
   @Test
+  void editingAConvertedWorldEndsTheOpeningNotice() throws IOException {
+    var world = convert();
+    assertTrue(WorldConversion.undoAvailableOnOpen(engine, world));
+    Files.writeString(root.resolve("bay/changed.ae"), "# A design edit\n");
+    var edited = WorldOpening.WORLDS.read(root, preferences).world().orElseThrow();
+    assertTrue(edited.format().converted());
+    assertFalse(WorldConversion.undoAvailableOnOpen(engine, edited));
+    try (var review = conversion.undo()) {
+      assertFalse(review.refusals().isEmpty());
+    }
+  }
+
+  @Test
   void undoRestoresTheOriginalSiteAndReopensItsDocuments() throws IOException {
     var header = Files.readString(root.resolve("site.ae"));
     var documents = original.editorFiles();

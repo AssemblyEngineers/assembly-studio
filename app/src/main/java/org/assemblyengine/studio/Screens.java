@@ -672,7 +672,23 @@ public final class Screens {
     }
   }
 
-  private record OpenedSite(DemoSite site, SiteMemory.@Nullable Prepared memory) {}
+  private record OpenedSite(
+      DemoSite site, SiteMemory.@Nullable Prepared memory, boolean showConversionNotice) {}
+
+  static boolean showConversionNotice(
+      DemoSite site,
+      SiteMemory.@Nullable Prepared memory,
+      @Nullable StudioPreferences preferences) {
+    var world = site.world().orElse(null);
+    if (memory == null || world == null || !world.format().converted()) return false;
+    try {
+      return memory.store().needsConversionNotice(world.format())
+          && WorldConversion.undoAvailableOnOpen(
+              WorldOpening.engine(preferences, site.root()), world);
+    } catch (IOException | RuntimeException unavailable) {
+      return false;
+    }
+  }
 
   DemoSite readSite(SiteSelection selection) throws IOException {
     return switch (selection.mode()) {
@@ -823,17 +839,19 @@ public final class Screens {
           preferences == null || opened.isDemo()
               ? null
               : SiteMemory.prepare(preferences.siteStatesDirectory(), new SiteScope(opened));
-      return new OpenedSite(opened, memory);
+      return new OpenedSite(opened, memory, showConversionNotice(opened, memory, preferences));
     }
 
     private void siteRead(OpenedSite opened, Runnable publicationDone) {
       var world = opened.site().world().orElse(null);
-      if (world != null && world.format().converted()) {
+      var memory = opened.memory();
+      if (world != null && memory != null && opened.showConversionNotice()) {
         Messages.inform(
             loading.dialog(),
             "Converted world",
             "Undo conversion ends at the first change, including a design edit. "
                 + "Studio keeps the old site’s checkpoints and window settings for use after undo.");
+        memory.store().rememberConversionNotice(world.format());
         if (!isWaiting()) {
           publicationDone.run();
           return;

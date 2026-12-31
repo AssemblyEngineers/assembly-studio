@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -20,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.json.Json;
@@ -121,6 +123,30 @@ public final class SiteStateStore {
   /// The file that holds the state, which need not exist yet.
   public Path file() {
     return folder.resolve(FILE);
+  }
+
+  /// Keep the notice beside the world’s window state. A new conversion has its own declaration.
+  private Path conversionNotice(WorldFormat world) {
+    return folder.resolve("converted-" + world.declarationFingerprint().substring(7) + ".seen");
+  }
+
+  public boolean needsConversionNotice(WorldFormat world) {
+    var marker = conversionNotice(world);
+    return WRITES.forFile(marker).isDone() && Files.notExists(marker);
+  }
+
+  public void rememberConversionNotice(WorldFormat world) {
+    var marker = conversionNotice(world);
+    WRITES.enqueue(
+        marker,
+        () -> {
+          Files.createDirectories(folder);
+          try {
+            Files.createFile(marker);
+          } catch (FileAlreadyExistsException shown) {
+            // A second Studio may also have shown the notice.
+          }
+        });
   }
 
   /// Returns the latest accepted value without waiting for its write, or reads it from disk.
