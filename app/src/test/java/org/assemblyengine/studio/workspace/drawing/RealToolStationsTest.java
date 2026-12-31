@@ -22,7 +22,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -39,7 +39,7 @@ import org.junit.jupiter.api.io.TempDir;
 /// The test extension's span tool against the Engine: its walk gives the stations, the two that are
 /// clicked are written with the road, and the reason the tool gives for refusing others is shown.
 class RealToolStationsTest {
-  private static final String SPAN = "span.ae";
+  private static final String SPAN = "bay/span.ae";
 
   @Test
   void theRoadAndTwoClicksWriteCarriesFromAndTo(@TempDir Path temporary) throws Exception {
@@ -121,12 +121,13 @@ class RealToolStationsTest {
     var runtime = TestEngine.runtime().resolve("ae");
     assertTrue(Files.isExecutable(runtime), "The pinned Engine runtime is required");
     var site = copySite(temporary.resolve("site"));
-    Files.writeString(site.resolve(SPAN), "test_span crossing {}\n");
-    var files = List.of("site.ae", "piece.ae", "settings.ae", SPAN);
-    try (var server = new LiveLanguageServer(List.of(runtime.toString(), "serve"), site)) {
+    Files.writeString(site.resolve("span.ae"), "test_span crossing {}\n");
+    var files = List.of("bay/assembly.ae", "bay/piece.ae", "bay/settings.ae", SPAN);
+    try (var server =
+        WorldServeFixture.connect(runtime, WorldServeFixture.convert(runtime, site))) {
       for (var file : files)
         server.openDocument(Path.of(file), Files.readString(site.resolve(file)));
-      var versions = Map.of("site.ae", 1, "piece.ae", 1, "settings.ae", 1, SPAN, 1);
+      var versions = Map.of("bay/assembly.ae", 1, "bay/piece.ae", 1, "bay/settings.ae", 1, SPAN, 1);
       awaitState(
           () -> versions.equals(server.elementVersions()) && !server.elementsStale(),
           "compiled fixture documents",
@@ -171,7 +172,7 @@ class RealToolStationsTest {
         });
         awaitState(
             () -> stations.phase() == StationGesture.Phase.ELEMENT, "the pick to be asked", 20);
-        SwingUtilities.invokeAndWait(() -> stations.choose("sample"));
+        SwingUtilities.invokeAndWait(() -> stations.choose("bay.sample"));
         awaitState(() -> stations.phase() == StationGesture.Phase.FROM, "the walk", 20);
 
         then.run(ui);
