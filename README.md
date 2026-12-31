@@ -6,7 +6,7 @@
 </h1>
 
 [![CI status](https://img.shields.io/github/actions/workflow/status/AssemblyEngineers/assembly-studio/verify.yml?branch=main&label=CI)](https://github.com/AssemblyEngineers/assembly-studio/actions/workflows/verify.yml?query=branch%3Amain)
-[![Latest release](https://img.shields.io/github/v/release/AssemblyEngineers/assembly-studio?label=release&color=c93a28)](https://github.com/AssemblyEngineers/assembly-studio/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/AssemblyEngineers/assembly-studio?filter=!*api*&label=release&color=c93a28)](https://github.com/AssemblyEngineers/assembly-studio/releases)
 [![Apache License 2.0](https://img.shields.io/github/license/AssemblyEngineers/assembly-studio?label=license&color=blue)](LICENSE)
 
 Assembly Studio is the desktop app for [Assembly Engine](https://github.com/AssemblyEngineers/assembly-engine),
@@ -28,8 +28,8 @@ You need a Mac with Apple silicon and macOS 12 or later. With [Homebrew](https:/
 brew install --cask AssemblyEngineers/tap/assembly-studio
 ```
 
-Or download the disk image from the
-[latest release](https://github.com/AssemblyEngineers/assembly-studio/releases/latest) and drag
+Or download the newest disk image from the
+[releases](https://github.com/AssemblyEngineers/assembly-studio/releases) and drag
 Assembly Studio onto the Applications folder. The engine comes with the app. There is no version
 for Windows, Linux or Intel Macs yet.
 
