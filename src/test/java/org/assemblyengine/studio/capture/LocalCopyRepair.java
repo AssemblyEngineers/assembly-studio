@@ -49,8 +49,8 @@ final class LocalCopyRepair {
 
   record Converted(WorldInspection.World world, String plan) {}
 
-  /// Conversion imports every saved plan as history. Write the current plan only after the
-  /// Engine has assigned the world and assembly names and imported the repaired receipt.
+  /// Conversion imports every saved plan as history. Write the current plan only after the Engine
+  /// has assigned the world and assembly names and imported the repaired receipt.
   static Converted convert(Path engine, Path site) throws IOException {
     repairStore(site);
     var registry =

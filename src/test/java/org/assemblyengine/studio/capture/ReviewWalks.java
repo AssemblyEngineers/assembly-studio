@@ -24,8 +24,8 @@ final class ReviewWalks {
   private ReviewWalks() {}
 
   /// Priya grades terrain with the Earthworks tools. The walk uses a copy of the generated
-  /// Earthworks fixture and converts it with the pinned Engine runtime. Without
-  /// them it records that it could not run rather than walking a stand-in.
+  /// Earthworks fixture and converts it with the pinned Engine runtime. Without them it records
+  /// that it could not run rather than walking a stand-in.
   static void priya(Walkthroughs walks, WalkFocus focus) throws Exception {
     var fixture = System.getenv("AE_EARTHWORKS_FIXTURE");
     var runtime = System.getenv("AE_TEST_RUNTIME");
@@ -197,11 +197,11 @@ final class ReviewWalks {
   }
 
   /// Sam opens a copy of the railway sample as a local site, because the sample refuses world
-  /// commands. With the pinned Engine it must reach both confirmations. The copy lives in
-  /// the walk's home and the engine is the pinned runtime named by `AE_TEST_RUNTIME`, when set, so
-  /// the walk records what a review shows before anything runs. A servers file with one sandbox
-  /// server is written to the walk's preferences folder so the forms have a server to show. The
-  /// walk presses no Apply, Roll back or Dry run button, so no command reaches a server.
+  /// commands. With the pinned Engine it must reach both confirmations. The copy lives in the
+  /// walk's home and the engine is the pinned runtime named by `AE_TEST_RUNTIME`, when set, so the
+  /// walk records what a review shows before anything runs. A servers file with one sandbox server
+  /// is written to the walk's preferences folder so the forms have a server to show. The walk
+  /// presses no Apply, Roll back or Dry run button, so no command reaches a server.
   private static void samOpensLocalCopy(Walkthroughs walks, WalkFocus focus) throws Exception {
     var preferences = walks.preferences();
     var site = walks.copy(walks.checkout().resolve("demo/sites/neotrains-east"), "neotrains-east");

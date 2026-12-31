@@ -57,8 +57,8 @@ final class WorldCommandWalk {
     return Files.writeString(preferencesFolder.resolve("servers.json"), json);
   }
 
-  /// The recorded sample is expected to refuse commands. On the converted copy both reviews
-  /// must reach the confirmation and close with the world files unchanged.
+  /// The recorded sample is expected to refuse commands. On the converted copy both reviews must
+  /// reach the confirmation and close with the world files unchanged.
   static void check(Walk walk) throws Exception {
     check(walk, null);
   }
