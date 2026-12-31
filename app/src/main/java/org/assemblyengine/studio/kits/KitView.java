@@ -340,7 +340,7 @@ public final class KitView extends StudioPanel {
   }
 
   /// What the page of a kit with no section was built from.
-  private record NoSections(String held, boolean savable, List<KitDetails.Paint> paints) {}
+  private record NoSections(String held, boolean savable, @Nullable KitDetails palette) {}
 
   /// A kit with no section, and the way to give it one.
   private void showEmpty(EngineKits.Grids grids) {
@@ -354,7 +354,7 @@ public final class KitView extends StudioPanel {
     boolean savable = readOnly == null && text.unsaved();
     var details = grids.details();
     boolean hasHeights = details.paints().stream().anyMatch(paint -> !paint.variants().isEmpty());
-    var state = new NoSections(held, savable, hasHeights ? details.paints() : List.of());
+    var state = new NoSections(held, savable, hasHeights ? details : null);
     if (state.equals(shown)) {
       follow(emptyActions);
       return;

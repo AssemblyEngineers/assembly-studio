@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import javax.accessibility.AccessibleContext;
 import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -113,21 +114,7 @@ class KitPaletteTest {
     heights("1/2");
     var file = write("stone=s").path();
     var grid = TextGrid.document(engine.server(), file, "stone=s");
-    var view =
-        onEdt(() -> {
-          var pane =
-              new KitView(
-                  grid.kit,
-                  file,
-                  "wall.aekit",
-                  "Locked library",
-                  engine.server(),
-                  KitEditorTest.idle());
-          pane.start();
-          return pane;
-        });
-    awaitState(
-        () -> named((Component) view, "kitHeights") != null, "the heights of a sectionless kit");
+    var view = sectionless(grid, file, "Locked library");
     onEdt(() -> {
       assertNull(view.editor());
       assertTrue(words(view).contains("Locked library"));
@@ -139,12 +126,45 @@ class KitPaletteTest {
     awaitState(() -> heightsDescription(view).contains("Height 2/3"), "the changed height");
   }
 
+  @Test
+  void changingOnlyTheLegendRefreshesTheLetterOfASectionlessRole() throws Exception {
+    heights("1/2");
+    var file = write("stone=s").path();
+    var grid = TextGrid.document(engine.server(), file, "stone=s");
+    var view = sectionless(grid, file, "Locked library");
+    onEdt(() -> {
+      assertEquals("stone, role, letter s", heightsName(view));
+      grid.text.area().replaceRange("t", 6, 7);
+      return null;
+    });
+    awaitState(() -> heightsName(view).equals("stone, role, letter t"), "the new legend letter");
+  }
+
+  private KitView sectionless(TextGrid grid, Path file, String readOnly) throws Exception {
+    var view =
+        onEdt(() -> {
+          var pane =
+              new KitView(
+                  grid.kit, file, "wall.aekit", readOnly, engine.server(), KitEditorTest.idle());
+          pane.start();
+          return pane;
+        });
+    awaitState(
+        () -> named((Component) view, "kitHeights") != null, "the heights of a sectionless kit");
+    return view;
+  }
+
+  private static String heightsName(KitView view) {
+    return firstHeight(view).getAccessibleName();
+  }
+
   private static String heightsDescription(KitView view) {
+    return firstHeight(view).getAccessibleDescription();
+  }
+
+  private static AccessibleContext firstHeight(KitView view) {
     var list = (JList<?>) named((Component) view, "kitHeights");
-    return list.getAccessibleContext()
-        .getAccessibleChild(0)
-        .getAccessibleContext()
-        .getAccessibleDescription();
+    return list.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
   }
 
   @Test
