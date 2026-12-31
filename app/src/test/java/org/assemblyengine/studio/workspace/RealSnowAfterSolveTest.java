@@ -18,7 +18,6 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
@@ -26,10 +25,9 @@ import javax.swing.JButton;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.UrbanInfrastructureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.api.Contributions;
-import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.PlanGeneration;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -50,7 +48,7 @@ import org.junit.jupiter.api.io.TempDir;
 /// opens.
 class RealSnowAfterSolveTest {
   private static final Path DESIGN = Path.of("bay/bridge.ae");
-  private static final String ACTION = "extension.urban-infrastructure.action.solve-posts";
+  private static final String ACTION = "extension.urban-infrastructure.action.solve";
   private static final String FENCE = "minecraft:dark_oak_fence";
 
   private static final int MIN_Y = -64;
@@ -112,10 +110,6 @@ class RealSnowAfterSolveTest {
     assertEquals(List.of("AE5004"), codes(plan(snowed, registry)));
 
     selectPosts();
-    edt(() -> {
-      offerSolve();
-      return null;
-    });
     until("offer Solve", () -> solve().isEnabled());
     assertEquals(ACTION, edt(() -> solve().getClientProperty("studio.actionId")));
     edt(() -> {
@@ -127,35 +121,6 @@ class RealSnowAfterSolveTest {
     var after = plan(snowed, registry);
     assertFalse(codes(after).contains("AE5004"), after.toString());
     assertEquals(List.of(), codes(after));
-  }
-
-  /// Urban Infrastructure publishes no solve status of its own, so the test publishes one for it,
-  /// with the request that its Solve button makes. That puts the run widget's Solve on the posts.
-  private void offerSolve() {
-    var module =
-        view.extensionSession().loadedModules().stream()
-            .filter(loaded -> loaded.name().equals("urban_infrastructure"))
-            .findFirst()
-            .orElseThrow()
-            .context();
-    module.action(
-        new Contributions.Action(
-            "solve-posts",
-            "Solve posts",
-            "Propose the blocks of posts.",
-            Optional.empty(),
-            Optional.empty(),
-            Optional::empty,
-            () -> module.jobs().start(Jobs.Request.forElement("fixtures", "bay.posts", true))));
-    module.publishSolveStatus(
-        Optional.of(
-            new Contributions.SolveStatus(
-                "bay.posts",
-                Contributions.SolveStanding.SOLVED,
-                Optional.of("solve-posts"),
-                Optional.empty(),
-                Optional.empty())));
-    module.refreshActionAvailability();
   }
 
   private boolean loaded() {
@@ -319,7 +284,9 @@ class RealSnowAfterSolveTest {
   private PlanEvents.Finished plan(String snapshot, String registry) throws IOException {
     var report =
         new PlanGeneration(world)
-            .run(PlanGeneration.invocation(ae, site, snapshot, registry, "", world.format()));
+            .run(
+                PlanGeneration.invocation(ae, site, snapshot, registry, "", world.format())
+                    .with(Engine.of(ae)));
     if (report.observation() instanceof CommandReport.Plan(var result)
         && result instanceof PlanEvents.Finished finished) return finished;
     return fail("No plan was made: " + report);
