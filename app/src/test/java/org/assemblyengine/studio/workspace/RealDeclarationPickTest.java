@@ -37,6 +37,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -57,14 +58,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class RealDeclarationPickTest {
-  private static final Path DESIGN = Path.of("platform_east.ae");
-  private static final String PREFIX = "platform_east_leg_";
+  private static final Path DESIGN = Path.of("bay/platform_east.ae");
+  private static final String PREFIX = "bay.platform_east_leg_";
   private static final String REGISTRY =
       "0fd2c7aea8b8fe911e218e2fc73dfbda98a8421aa3bb9d315ae9e4d4804c40e0";
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final String OUTLINES_ONLY =
       "Showing design outlines. No compiled cells are shown.";
-  private static final Path POSTS = Path.of("yard_posts.ae");
+  private static final Path POSTS = Path.of("bay/yard_posts.ae");
   private static final String POSTS_SOURCE =
       """
       # Accès 🚧
@@ -87,10 +88,10 @@ class RealDeclarationPickTest {
         assertEquals(2, editor.caretLine());
         assertEquals(start - POSTS_SOURCE.indexOf('\n'), editor.caretColumn());
         assertEquals(start, editor.selectedEditor().area().getCaretPosition());
-        assertEquals("east_post", view.previewSlice().selected());
-        assertEquals("east_post", InspectorTestHooks.shownElement(view.elementInspector()));
+        assertEquals("bay.east_post", view.previewSlice().selected());
+        assertEquals("bay.east_post", InspectorTestHooks.shownElement(view.elementInspector()));
       });
-      awaitMembers(view, "east_post");
+      awaitMembers(view, "bay.east_post");
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -104,7 +105,7 @@ class RealDeclarationPickTest {
         pickEastPostFromClosedTab(view);
         // The disk result cannot reach Swing until this newer caret choice has taken effect.
         var area = view.editorPanel().selectedEditor().area();
-        area.setCaretPosition(area.getText().indexOf("cells " + PREFIX + "ne"));
+        area.setCaretPosition(area.getText().indexOf("cells platform_east_leg_ne"));
         assertSelected(view, "ne", 11);
       });
       awaitState(() -> !view.editorPanel().opening(), "the superseded source read", 30);
@@ -123,8 +124,9 @@ class RealDeclarationPickTest {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine), "pinned Engine runtime is required");
     var root = materializeYard();
-    Files.writeString(root.resolve(POSTS), POSTS_SOURCE);
-    var site = DemoSite.openLocal(root);
+    Files.writeString(root.resolve(POSTS.getFileName()), POSTS_SOURCE);
+    WorldServeFixture.convert(engine, root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, root).inspection());
     var view = openWorkspace(site, engine);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
@@ -180,8 +182,8 @@ class RealDeclarationPickTest {
     assertTrue(pane.editBounds().contains(pixel), pixel.toString());
     click(pane, pixel);
     assertTrue(editor.opening(), "the picked declaration needs a source read");
-    assertEquals("east_post", view.previewSlice().selected());
-    assertEquals("east_post", InspectorTestHooks.shownElement(view.elementInspector()));
+    assertEquals("bay.east_post", view.previewSlice().selected());
+    assertEquals("bay.east_post", InspectorTestHooks.shownElement(view.elementInspector()));
   }
 
   @Test
@@ -189,7 +191,8 @@ class RealDeclarationPickTest {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine), "pinned Engine runtime is required");
     var root = materializeYard();
-    var site = DemoSite.openLocal(root);
+    WorldServeFixture.convert(engine, root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, root).inspection());
     var session = (LanguageServerSession) site.lsp();
     var view = openWorkspace(site, engine);
     try {
@@ -230,11 +233,14 @@ class RealDeclarationPickTest {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine), "pinned Engine runtime is required");
     var root = materializeYard();
-    var site = DemoSite.openLocal(root);
+    WorldServeFixture.convert(engine, root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, root).inspection());
     var view = openWorkspace(site, engine);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       selectBlockList((LanguageServerSession) site.lsp());
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(DESIGN));
+      WorkspaceTestSupport.awaitLoaded(view);
       var pane = edt(view::view3dPane);
       awaitState(pane::hasSceneDeclarationsToPick, "current declaration addresses", 30);
       SwingUtilities.invokeAndWait(() -> selectNorthwestInScene(view, pane));
@@ -310,12 +316,15 @@ class RealDeclarationPickTest {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine), "pinned Engine runtime is required");
     var root = materializeYard();
-    var site = DemoSite.openLocal(root);
+    WorldServeFixture.convert(engine, root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, root).inspection());
     var session = (LanguageServerSession) site.lsp();
     var view = openWorkspace(site, engine);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       selectBlockList(session);
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(DESIGN));
+      WorkspaceTestSupport.awaitLoaded(view);
       var pane = edt(view::view3dPane);
       awaitState(pane::hasSceneDeclarationsToPick, "current declaration addresses", 30);
       SwingUtilities.invokeAndWait(() -> selectNorthwestInScene(view, pane));
@@ -378,7 +387,7 @@ class RealDeclarationPickTest {
           assertEquals(103, slice.sectionZ());
           var deckPixel = slicePoint(slice, 38.5, 70.5, 103.5);
           click(slice, deckPixel);
-          assertEquals("platform_east", slice.selected());
+          assertEquals("bay.platform_east", slice.selected());
           assertOutlineOnly(pane);
           view.reveal(PREFIX + "nw");
           return deckPixel;
@@ -688,6 +697,7 @@ class RealDeclarationPickTest {
           bounds = { min = [0, -64, 0] max = [255, 319, 255] }
         }
         """);
+    Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
     var filename = REGISTRY + ".json";
     var registry =
         Path.of("app/src/test/resources/contracts/plan-directory/one-box/.ae/registry")
@@ -696,7 +706,7 @@ class RealDeclarationPickTest {
         TestEngine.projectRoot().resolve(registry),
         Files.createDirectories(root.resolve(".ae/registry")).resolve(filename));
     Files.writeString(
-        root.resolve(DESIGN),
+        root.resolve(DESIGN.getFileName()),
         """
         cells platform_east {
           box = { min = [34, 70, 99] max = [42, 70, 107] }
