@@ -286,6 +286,10 @@ class CellEditorWorkspaceTest {
     try {
       surface.inspect(BLOCKS, "first");
       var origin = onEdt(surface::block);
+      edt(() -> surface.view().editorPanel().caret(1, 1));
+      await(
+          "the next finding command",
+          () -> surface.view().unavailableReason("go.next-finding") == null);
       edt(() -> {
         var view = surface.view();
         var block = surface.block();
@@ -299,7 +303,11 @@ class CellEditorWorkspaceTest {
             .get(action)
             .actionPerformed(new ActionEvent(block, 0, action.toString()));
       });
-      await("the first finding", () -> "bay/blocks.ae:3".equals(surface.view().caretPlace()));
+      await(
+          "the first finding",
+          () ->
+              "bay/blocks.ae:1".equals(surface.view().caretPlace())
+                  && surface.view().editorPanel().caretColumn() == 7);
       edt(() -> {
         var view = surface.view();
         var block = surface.block();
