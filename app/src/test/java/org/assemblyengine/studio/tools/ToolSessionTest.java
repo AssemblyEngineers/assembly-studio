@@ -2444,6 +2444,22 @@ class ToolSessionTest {
   }
 
   @Test
+  void worldPicksAcceptOnlyTheInspectedAssemblyAndKeepTheQualifiedName() throws Exception {
+    edt(() -> {
+      beginGestures();
+      session.pick("targets", List.of("bay.a"));
+      assertEquals(0, channel.count("ae/tool/pick"));
+      host.assembly = "bay";
+      for (var invalid : List.of("other.a", "bay.", "bay.other.a", "bay.A")) {
+        session.pick("targets", List.of(invalid));
+        assertEquals(0, channel.count("ae/tool/pick"), invalid);
+      }
+      session.pick("targets", List.of("bay.a"));
+      assertEquals(List.of("bay.a"), channel.pending("ae/tool/pick").params().get("elements"));
+    });
+  }
+
+  @Test
   void localGestureRefusalsFollowTheContractAndDoNotSendOrChangeState() throws Exception {
     edt(() -> {
       beginGestures();
@@ -3013,10 +3029,16 @@ class ToolSessionTest {
 
   private static final class Host implements ToolSession.Host {
     String text = "original";
+    String assembly;
     boolean editsDesign = true;
     boolean hold;
     Consumer<String> completion;
     final List<WorkspaceEdit> applied = new ArrayList<>();
+
+    @Override
+    public String assembly() {
+      return assembly;
+    }
 
     @Override
     public String text(String path) {

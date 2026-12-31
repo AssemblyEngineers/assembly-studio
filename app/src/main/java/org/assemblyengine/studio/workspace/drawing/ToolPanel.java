@@ -261,6 +261,11 @@ public final class ToolPanel {
           }
 
           @Override
+          public @Nullable String assembly() {
+            return assembly == null ? null : assembly.toString();
+          }
+
+          @Override
           public boolean editsDesign() {
             return ToolPanel.editsDesign(moduleToolOwner);
           }
@@ -829,6 +834,7 @@ public final class ToolPanel {
 
   public void useAssembly(Path assembly) {
     this.assembly = assembly;
+    drawn.useAssembly(assembly.toString());
   }
 
   private boolean acceptsElements(Path path) {
@@ -982,7 +988,11 @@ public final class ToolPanel {
     if (edited && file != null) {
       String buffer = text.apply(file);
       var placement = session.placement();
-      after = placement == null ? selection.snapshot() : drawn.after(points, buffer, placement);
+      // A pick-only tool can add a new element without a placement gesture.
+      after =
+          placement == null && !drawn.isScratch()
+              ? selection.snapshot()
+              : drawn.after(points, buffer, placement);
       // The buffer cannot be read while the editor is busy, and a module takes no missing text.
       if (buffer != null) design = Optional.of(new Viewport.DesignText(file, buffer));
     }

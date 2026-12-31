@@ -42,6 +42,7 @@ final class DrawnElement {
   private final DrawingSelection selection;
   private final Consumer<String> report;
   private Workspace.@Nullable Selected before;
+  private @Nullable String assembly;
   private @Nullable String element, drawingFile, kind;
   private WorkspaceClient.@Nullable Members drawingMembers;
   private @Nullable FinishedBox finishedBox;
@@ -62,6 +63,10 @@ final class DrawnElement {
 
   void onSelectElement(BiConsumer<Workspace.Element, WorkspaceEdit.Position> select) {
     selectElement = select;
+  }
+
+  void useAssembly(String assembly) {
+    this.assembly = assembly;
   }
 
   /// The callback that selects a finished drawing's element in the workspace.
@@ -100,6 +105,10 @@ final class DrawnElement {
     return before;
   }
 
+  boolean isScratch() {
+    return drawingMembers == null;
+  }
+
   /// The design file the drawing writes, or null before any tool drawing started.
   @Nullable String file() {
     return drawingFile;
@@ -109,7 +118,7 @@ final class DrawnElement {
   /// it.
   @Nullable Target target(Target original) {
     if (element == null) return Target.of(original.path(), original.start());
-    var key = lsp.retainedTarget(element).orElse(null);
+    var key = lsp.retainedTarget(workspaceName(element)).orElse(null);
     if (key != null) {
       // A draft keeps its original element and file. Coordinates belong to the new binding.
       return key.path().equals(original.path())
@@ -130,7 +139,7 @@ final class DrawnElement {
                 "(?m)^([ \t]*)"
                     + Pattern.quote(kind)
                     + "[ \t]+"
-                    + Pattern.quote(element)
+                    + Pattern.quote(localName(element))
                     + "[ \t]*\\{")
             .matcher(source);
     // If the named target was removed, EOF lets the worker refuse it instead of accidentally
@@ -148,7 +157,7 @@ final class DrawnElement {
 
   /// Reports the drawn element, selects it, and returns the workspace selection after it.
   Workspace.Selected after(
-      List<Point> points, @Nullable String buffer, ToolClient.Placement placement) {
+      List<Point> points, @Nullable String buffer, ToolClient.@Nullable Placement placement) {
     // Both starts name the element and the file together, and only a started drawing finishes.
     String element = Objects.requireNonNull(this.element);
     String drawingFile = Objects.requireNonNull(this.drawingFile);
@@ -162,10 +171,20 @@ final class DrawnElement {
               drawingMembers,
               new MemberValue.BoxValue(new Span(points.getFirst(), points.getLast())));
     else report.accept(element + " updated.");
-    var selected = new Workspace.Element(element, Optional.of(drawingFile));
+    var selected = new Workspace.Element(workspaceName(element), Optional.of(drawingFile));
     selectElement.accept(
         selected, elementStart(Target.of(drawingFile, new WorkspaceEdit.Position(0, 0))));
     return new Workspace.Selected(List.of(selected));
+  }
+
+  // Scratch starts use a declaration name. Bound members already carry the workspace identity.
+  private String workspaceName(String name) {
+    return assembly != null && drawingMembers == null ? assembly + "." + name : name;
+  }
+
+  private String localName(String name) {
+    if (assembly == null || !name.startsWith(assembly + ".")) return name;
+    return name.substring(assembly.length() + 1);
   }
 
   /// Reports a finished box once the selection's members include it.
@@ -218,7 +237,7 @@ final class DrawnElement {
   String uniqueName(String kind, String source) {
     String prefix = (kind.equals("water_body") ? "water" : kind) + "_";
     var names = new HashSet<String>();
-    for (var value : lsp.elements()) names.add(value.name());
+    for (var value : lsp.elements()) names.add(localName(value.name()));
     var words = Pattern.compile("\\b" + Pattern.quote(prefix) + "[0-9]+\\b").matcher(source);
     while (words.find()) names.add(words.group());
     int i = 1;

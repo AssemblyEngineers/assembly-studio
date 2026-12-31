@@ -66,6 +66,11 @@ public final class ToolSession implements AutoCloseable {
       return DesignFiles.acceptsElements(path);
     }
 
+    /// The inspected assembly of a world, or null for a legacy site.
+    default @Nullable String assembly() {
+      return null;
+    }
+
     /// Points-only tools may receive canonical replacement text even for an empty worker proposal.
     default boolean editsDesign() {
       return true;
@@ -1509,6 +1514,14 @@ public final class ToolSession implements AutoCloseable {
         null);
   }
 
+  private boolean validPickElement(@Nullable String element) {
+    if (element == null) return false;
+    var assembly = host.assembly();
+    if (assembly != null && element.startsWith(assembly + "."))
+      element = element.substring(assembly.length() + 1);
+    return element.matches("[a-z][a-z0-9_]*");
+  }
+
   public void pick(String name, List<String> elements) {
     pick(name, elements, null);
   }
@@ -1518,8 +1531,7 @@ public final class ToolSession implements AutoCloseable {
     if (name == null
         || !name.matches("[a-z][a-z0-9_]*")
         || elements == null
-        || elements.stream()
-            .anyMatch(element -> element == null || !element.matches("[a-z][a-z0-9_]*"))) {
+        || elements.stream().anyMatch(element -> !validPickElement(element))) {
       refuseInput(
           "The tool couldn’t use that selection. Select the elements again.", "Invalid params");
       return;
