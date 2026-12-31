@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.assemblyengine.studio.FakeAe;
-import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
 import org.assemblyengine.studio.workspace.run.RunLog;
@@ -93,8 +92,7 @@ class StartFromServerDestinationTest {
       assertEquals("Review server again", harness.wizardNextLabel());
       assertTrue(harness.enabled("startBack"));
     }
-    assertEquals(
-        SiteFile.starter("harbor"), Files.readString(harness.site().resolve(SiteFile.NAME)));
+    assertFalse(Files.exists(harness.site().resolve("site.ae")));
     assertEquals(SiteTrust.UNASKED, harness.preferences.siteTrust(harness.site()));
   }
 
@@ -139,9 +137,7 @@ class StartFromServerDestinationTest {
     assertStale("startFetchProblem");
     assertEquals(List.of("info", "fetch snapshot", "fetch registry"), calls());
     if (restoreOldEntry) writeServers(prior);
-    harness.click("startBack");
-    harness.click("startBack");
-    harness.click("startBack");
+    harness.click("startNext");
     assertEquals(2, harness.step());
     assertFalse(harness.enabled("startNext"));
     harness.click("startRunInfo");
@@ -185,7 +181,7 @@ class StartFromServerDestinationTest {
             Map.of("main", entry(25575, true, StartHarness.KEY, List.of("/another-site")))));
 
     harness.click("startNext");
-    assertTrue(harness.text("startFetchProblem").contains("main no longer lists this site"));
+    assertTrue(harness.text("startFetchProblem").contains("main no longer lists this world"));
     harness.click("startNext");
     harness.click("startRunInfo");
     assertTrue(harness.text("startInfoProblem").contains("Check the servers file"));
@@ -241,7 +237,7 @@ class StartFromServerDestinationTest {
   private void completeFetch() throws Exception {
     harness.click("startNext");
     harness.await("completed fetch", () -> !harness.journey.running());
-    assertEquals("Open the site", harness.wizardNextLabel());
+    assertEquals("Open the world", harness.wizardNextLabel());
   }
 
   private void assertStale(String component) throws Exception {

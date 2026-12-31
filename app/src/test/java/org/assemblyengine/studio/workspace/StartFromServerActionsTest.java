@@ -67,7 +67,7 @@ class StartFromServerActionsTest {
   @Test
   void theActionIsRegisteredWithAKeyAndRunsNoCommandItself() {
     var action = Actions.get(ID);
-    assertEquals("New site from a server…", action.name());
+    assertEquals("New world from a server…", action.name());
     assertNotNull(action.keyStroke(), "a command with no keyboard path is unfinished");
     assertNotNull(action.mac());
     assertNotNull(action.other());
@@ -100,7 +100,7 @@ class StartFromServerActionsTest {
         }
       }
       assertNotNull(item, "the File menu offers it");
-      assertEquals("New site from a server…", item.getText());
+      assertEquals("New world from a server…", item.getText());
       item.doClick();
       assertEquals(List.of(ID), context.ran);
 
@@ -128,7 +128,7 @@ class StartFromServerActionsTest {
       assertNotNull(button);
       assertTrue(Buttons.acts(button));
       assertEquals(ID, button.getClientProperty("studio.actionId"));
-      assertTrue(button.getText().startsWith("New site from a server…"));
+      assertTrue(button.getText().startsWith("New world from a server…"));
       button.doClick();
       assertEquals(List.of(ID), actions.ran);
 

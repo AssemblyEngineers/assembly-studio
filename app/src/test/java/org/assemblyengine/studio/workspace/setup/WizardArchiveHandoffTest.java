@@ -166,7 +166,7 @@ class WizardArchiveHandoffTest {
     harness.click("startNext");
     harness.await(
         "the site to be ready to open",
-        () -> harness.wizard.primaryButton().getText().equals("Open the site"));
+        () -> harness.wizard.primaryButton().getText().equals("Open the world"));
     harness.click("startNext");
     var site = harness.opened.getFirst();
     var registry = Files.createDirectories(site.resolve(".ae/registry"));

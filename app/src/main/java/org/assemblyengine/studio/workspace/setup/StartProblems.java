@@ -4,10 +4,10 @@ import java.util.Objects;
 import org.assemblyengine.studio.cli.EngineOutcome;
 import org.jspecify.annotations.Nullable;
 
-/// Builder-facing messages and disclosed engine details for New site from a server.
+/// Builder-facing messages and disclosed engine details for New world from a server.
 public final class StartProblems {
   static final String SITE_FOLDER_CHANGED =
-      "The site folder changed. Restore the original folder or start again with a different folder.";
+      "The world folder changed. Restore the original folder or start again with a different folder.";
 
   private StartProblems() {}
 
@@ -85,7 +85,7 @@ public final class StartProblems {
       case "AE6001 unknown_dimension" -> "The server has no dimension of that id.";
       case "AE6001 too_many_chunks" -> "Choose a smaller region.";
       case "AE8002 site_not_listed" ->
-          "The server’s entry in servers.json does not list this site’s folder.";
+          "The server’s entry in servers.json does not list this world’s folder.";
       case "AE8002 unknown" -> "servers.json has no server of that name.";
       default -> null;
     };

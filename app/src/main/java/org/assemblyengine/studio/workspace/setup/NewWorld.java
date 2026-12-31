@@ -13,6 +13,8 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.WorldCreate;
 import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.SiteFile;
+import org.assemblyengine.studio.contracts.SiteFile.FolderIdentity;
+import org.jspecify.annotations.Nullable;
 
 /// A single assembly in a new folder under an existing parent. The folder name is independent of
 /// the world identity. Present [#files] for confirmation before starting [#creation].
@@ -60,7 +62,12 @@ public record NewWorld(Path root, String world, Assembly assembly) {
   }
 
   public Creation creation(Engine engine) {
-    return new Creation(engine);
+    return new Creation(engine, null);
+  }
+
+  /// Server setup reserves the empty, listed folder for ae info before its bounds are known.
+  Creation inReservedFolder(Engine engine, FolderIdentity folder) {
+    return new Creation(engine, folder);
   }
 
   /// Cancellation can stop inspection before it returns a reply. Any cleanup failures are attached
@@ -78,6 +85,7 @@ public record NewWorld(Path root, String world, Assembly assembly) {
   public final class Creation {
     private final Engine engine;
     private final WorldCreate writer;
+    private final @Nullable FolderIdentity reserved;
     // Each process runner is single-use. Cancellation must reach whichever read is in progress.
     private final WorldInspect probe = new WorldInspect();
     private final WorldInspect inspect = new WorldInspect();
@@ -85,8 +93,9 @@ public record NewWorld(Path root, String world, Assembly assembly) {
     private boolean cancelled;
     private boolean finished;
 
-    private Creation(Engine engine) {
+    private Creation(Engine engine, @Nullable FolderIdentity reserved) {
       this.engine = engine;
+      this.reserved = reserved;
       writer = new WorldCreate(engine, root, world, assembly);
     }
 
@@ -100,7 +109,7 @@ public record NewWorld(Path root, String world, Assembly assembly) {
       try {
         probe.checkSupport(engine);
         checkCancelled();
-        publication.claim();
+        publication.claim(reserved);
         checkCancelled();
         publication.verify();
         writer.run();

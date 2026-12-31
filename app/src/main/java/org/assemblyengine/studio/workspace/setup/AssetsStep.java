@@ -429,9 +429,9 @@ final class AssetsStep implements WizardStep {
               jar,
               draftOutput.path(),
               folder);
-      shown = new ReviewedBuild(invocation, draftOutput);
+      shown = new ReviewedBuild(invocation.inWorld(journey.infoWorld), draftOutput);
     } catch (IllegalArgumentException invalid) {
-      command.show("Studio couldn’t prepare an asset build command for this site.", "");
+      command.show("Studio couldn’t prepare an asset build command for this world.", "");
       return;
     }
     var exact = CommandConfirmation.commands(List.of(shown.invocation()));

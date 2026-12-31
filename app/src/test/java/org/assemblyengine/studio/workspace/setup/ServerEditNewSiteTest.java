@@ -62,7 +62,9 @@ class ServerEditNewSiteTest {
             find(panel, "serverEditWrite") != null, "a valid form goes on to the confirmation");
         var warnings = ((JTextComponent) find(panel, "serverEditWarnings")).getText();
         assertTrue(
-            warnings.contains("Studio creates the folder " + site + " with a site.ae"), warnings);
+            warnings.contains(
+                "This lists " + site + ". Studio creates the world when you confirm the fetch."),
+            warnings);
         assertFalse(warnings.contains("is not a folder on this machine"), warnings);
         assertTrue(warnings.contains("This creates " + path), warnings);
         assertFalse(Files.exists(path), "nothing is written before the confirmation");
@@ -103,7 +105,7 @@ class ServerEditNewSiteTest {
         var back = find(panel, "serverEditBack");
         assertTrue(back == null || !back.isVisible(), "no Back to the form");
         var warnings = ((JTextComponent) find(panel, "serverEditWarnings")).getText();
-        assertTrue(warnings.contains("Studio creates the folder " + site), warnings);
+        assertTrue(warnings.contains("This lists " + site), warnings);
       } catch (Exception failure) {
         throw new AssertionError(failure);
       }

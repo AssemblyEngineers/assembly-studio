@@ -7,11 +7,11 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
-/// Runs the fetches a new site starts with: `ae fetch snapshot --region`, which stores the tiles of
-/// a region and the manifest that lists them, and `ae fetch registry`.
+/// Runs the fetches a new world starts with: `ae fetch snapshot --region`, which stores the tiles
+/// of a region and the manifest that lists them, and `ae fetch registry`.
 ///
-/// Both reach the server and write only into the site's `.ae` folder, so neither changes a world.
-/// Each streams its events to a listener while it runs, and Studio shows each before it runs.
+/// Both read from the server and store the result locally. Each streams its events to a listener
+/// while it runs, and Studio shows each before it runs.
 public final class FetchTiles {
   private static final Pattern REGION = Pattern.compile("-?[0-9]+,-?[0-9]+,[0-9]+,[0-9]+");
   private static final Pattern STORED =
@@ -82,15 +82,19 @@ public final class FetchTiles {
   public EngineOutcome<String> runSnapshot(
       Invocation invocation, StreamingRunner.Listener listener) {
     var args = invocation.arguments();
-    if (args.size() < 11 || !args.get(1).equals("fetch") || !args.get(2).equals("snapshot")) {
+    if (args.size() < 11
+        || !args.get(1).equals("fetch")
+        || !args.get(2).equals("snapshot")
+        || (invocation.world() != null && !FetchWorld.isSnapshot(args))) {
       return new EngineOutcome.NotRun<>("This is not the ae fetch snapshot command.");
     }
     var server = args.get(6);
-    return Streamed.run(
+    return Streamed.fetch(
         runner,
         invocation,
         listener,
-        (out, exit) -> outcome(FetchSnapshotEvents.parse(out, exit, server, true)));
+        (out, exit) ->
+            outcome(FetchSnapshotEvents.parse(out, exit, server, true, invocation.store())));
   }
 
   /// Runs `ae fetch registry`, built by [FetchRegistry#invocation], off the event thread. A
@@ -98,16 +102,19 @@ public final class FetchTiles {
   public EngineOutcome<String> runRegistry(
       Invocation invocation, StreamingRunner.Listener listener) {
     var args = invocation.arguments();
-    if (args.size() != 7 || !args.get(1).equals("fetch") || !args.get(2).equals("registry")) {
+    if (args.size() != 7
+        || !args.get(1).equals("fetch")
+        || !args.get(2).equals("registry")
+        || (invocation.world() != null && !FetchWorld.isRegistry(args))) {
       return new EngineOutcome.NotRun<>("This is not the ae fetch registry command.");
     }
     var server = args.get(6);
-    return Streamed.run(
+    return Streamed.fetch(
         runner,
         invocation,
         listener,
         (out, exit) -> {
-          var result = FetchRegistryEvents.parse(out, exit, server);
+          var result = FetchRegistryEvents.parse(out, exit, server, invocation.store());
           return switch (result) {
             case FetchRegistryEvents.Stored stored -> new EngineOutcome.Done<>(stored.path());
             case FetchRegistryEvents.Refused refused ->

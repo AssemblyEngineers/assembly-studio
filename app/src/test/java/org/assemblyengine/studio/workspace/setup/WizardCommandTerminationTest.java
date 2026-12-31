@@ -61,14 +61,14 @@ class WizardCommandTerminationTest {
       assertTrue(quit.prepareQuit());
       quit.resumeAfterQuit();
       assertEquals("Retry fetch", harness.wizardNextLabel());
-      assertTrue(harness.enabled("startBack"));
+      assertFalse(harness.enabled("startBack"));
 
       harness.click("startNext");
       harness.await("the explicit retry", () -> !harness.journey.running());
       assertEquals(List.of("snapshot", "snapshot", "registry"), launcher.commands());
       assertEquals(FakeAe.MANIFEST, harness.journey.fetchedSnapshot.digest());
       assertEquals(FakeAe.REGISTRY, harness.journey.registry);
-      assertEquals("Open the site", harness.wizardNextLabel());
+      assertEquals("Open the world", harness.wizardNextLabel());
       assertUnknown(held);
     }
   }
@@ -104,6 +104,11 @@ class WizardCommandTerminationTest {
     harness.click("startNext");
     StartHarness.onEdt(() -> harness.journey.tileFetch = launcher::fetchTiles);
     harness.click("startNext");
+    harness.await(
+        "the snapshot to start",
+        () ->
+            harness.journey.log.runs().stream()
+                .anyMatch(entry -> entry.title().equals("Fetch world snapshot")));
     var run =
         StartHarness.onEdt(() ->
             harness.journey.log.runs().stream()

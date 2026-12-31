@@ -18,14 +18,20 @@ public final class WorldPlanFixtures {
   private WorldPlanFixtures() {}
 
   public static String current(Path root) throws IOException {
+    return current(root, "hall", "bay");
+  }
+
+  public static String current(Path root, String world, String assembly) throws IOException {
     return writePlan(
         root.resolve(".ae-world/plans"),
         false,
-        "bay.floor",
+        assembly + ".floor",
         "minecraft:overworld",
         false,
         false,
-        false);
+        false,
+        world,
+        assembly);
   }
 
   static String writePlan(
@@ -37,7 +43,21 @@ public final class WorldPlanFixtures {
       boolean conflict,
       boolean blocking)
       throws IOException {
-    String prefix = imported ? "" : "bay.";
+    return writePlan(plans, imported, owner, dimension, staged, conflict, blocking, "hall", "bay");
+  }
+
+  private static String writePlan(
+      Path plans,
+      boolean imported,
+      String owner,
+      String dimension,
+      boolean staged,
+      boolean conflict,
+      boolean blocking,
+      String world,
+      String assembly)
+      throws IOException {
+    String prefix = imported ? "" : assembly + ".";
     var folder = Files.createDirectories(plans.resolve("staging"));
     Files.createDirectory(folder.resolve("cells"));
     Files.copy(REGISTRY, folder.resolve("registry.json"));
@@ -90,8 +110,8 @@ public final class WorldPlanFixtures {
     fields.put("roles", Map.of("sample:base", Map.of("scoped", false, "class", "body")));
     fields.put("model", HASH);
     fields.put("files", files);
-    fields.put("data_files", List.of(imported ? "data/shape.bin" : "bay/data/shape.bin"));
-    if (!imported) fields.putAll(Map.of("format", 2L, "world", "hall", "assembly", "bay"));
+    fields.put("data_files", List.of(imported ? "data/shape.bin" : assembly + "/data/shape.bin"));
+    if (!imported) fields.putAll(Map.of("format", 2L, "world", world, "assembly", assembly));
     String id =
         "p-"
             + ArtifactSha256.hexDigest(

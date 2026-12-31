@@ -15,6 +15,7 @@ import javax.swing.JTextField;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.cli.ServerInfo;
+import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.contracts.TileGrid;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -23,6 +24,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Choose the part of the world to fetch: a box of chunks, by its corner and its size, or a name
@@ -132,11 +134,17 @@ final class RegionStep implements WizardStep {
   @Override
   public void enter() {
     if (journey.memory == null) {
-      // The wizard reaches this step only after making the site.
+      // The name and assembly are fixed before choosing bounds. Save state where the opened world
+      // reads it, including named regions the person saves before confirming creation.
       var folder = Objects.requireNonNull(journey.siteFolder);
+      var settings =
+          SiteScope.worldSettings(
+              journey.preferences.siteStatesDirectory(),
+              SiteFile.blockName(folder.getFileName().toString()),
+              "main");
       journey.memory =
           SiteMemory.open(
-              SiteMemory.prepare(journey.preferences.siteStatesDirectory(), folder),
+              SiteMemory.prepare(settings, folder),
               400,
               (failure, retry) -> {
                 saveFailure = failure;
@@ -263,7 +271,7 @@ final class RegionStep implements WizardStep {
       return;
     }
     if (!journey.saved.containsKey(text) && journey.saved.size() >= SiteState.MAX_REGIONS) {
-      saveNote.setText("A site keeps at most " + SiteState.MAX_REGIONS + " saved regions.");
+      saveNote.setText("A world keeps at most " + SiteState.MAX_REGIONS + " saved regions.");
       return;
     }
     journey.saved.put(text, region);

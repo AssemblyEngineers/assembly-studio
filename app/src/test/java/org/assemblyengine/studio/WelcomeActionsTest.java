@@ -91,7 +91,7 @@ final class WelcomeActionsTest {
       assertEquals("Open world or site…", actions.actionName(Actions.get(OPEN)));
       assertEquals("Open recent folder", actions.actionName(Actions.get(OPEN_RECENT)));
       assertEquals(
-          "New site from a server…", actions.actionName(Actions.get("file.start-from-server")));
+          "New world from a server…", actions.actionName(Actions.get("file.start-from-server")));
       for (var id : List.of("file.convert-world", "file.undo-conversion", "file.recover-world"))
         assertTrue(actions.siteActions().has(id));
       assertEquals(

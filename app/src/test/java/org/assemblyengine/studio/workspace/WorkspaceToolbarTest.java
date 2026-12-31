@@ -161,7 +161,7 @@ class WorkspaceToolbarTest {
     ((JMenuItem) menu.getComponent(1)).doClick(0);
     assertEquals(List.of(other), opened);
     assertEquals("Open site…", ((JMenuItem) menu.getComponent(3)).getText());
-    assertEquals("New site from a server…", ((JMenuItem) menu.getComponent(4)).getText());
+    assertEquals("New world from a server…", ((JMenuItem) menu.getComponent(4)).getText());
     var selected = new ArrayList<StoredInputs.Stored>();
     var snapshots = bar.snapshotMenu(List.of(saved), saved.digest(), selected::add);
     var row = (JRadioButtonMenuItem) snapshots.getComponent(0);

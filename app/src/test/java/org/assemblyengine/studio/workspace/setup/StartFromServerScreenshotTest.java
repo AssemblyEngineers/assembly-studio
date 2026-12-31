@@ -325,7 +325,7 @@ class StartFromServerScreenshotTest {
     var edits = h.edits.size();
     h.click("startNext");
     assertEquals(2, h.step());
-    assertTrue(Files.isRegularFile(occupied.resolve("site.ae")));
+    assertTrue(Files.isDirectory(occupied));
     assertEquals(edits, h.edits.size());
     assertEquals(configured, Files.readString(h.servers));
   }

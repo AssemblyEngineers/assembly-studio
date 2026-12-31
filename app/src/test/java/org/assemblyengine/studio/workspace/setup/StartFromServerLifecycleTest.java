@@ -22,7 +22,6 @@ import org.assemblyengine.studio.cli.EngineOutcome;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.StreamingRunner;
-import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.junit.jupiter.api.AfterEach;
@@ -58,10 +57,6 @@ class StartFromServerLifecycleTest {
       throws Exception {
     var h = atFetch();
     var servers = Files.readString(h.servers);
-    var manifest =
-        Files.createDirectories(h.site().resolve(".ae/manifests"))
-            .resolve(FakeAe.MANIFEST + ".json");
-    Files.writeString(manifest, "{}");
     whenFinished(h, command, h.wizard::dismiss);
 
     h.click("startNext");
@@ -78,8 +73,8 @@ class StartFromServerLifecycleTest {
         commands(h));
     assertTrue(h.opened.isEmpty());
     assertEquals(servers, Files.readString(h.servers));
-    assertEquals(SiteFile.starter("harbor"), Files.readString(h.site().resolve(SiteFile.NAME)));
-    assertEquals("{}", Files.readString(manifest));
+    assertTrue(Files.isRegularFile(h.site().resolve("world.ae")));
+    assertTrue(Files.isRegularFile(h.site().resolve("main/assembly.ae")));
     assertEquals(SiteTrust.UNASKED, h.preferences.siteTrust(h.site()));
   }
 
@@ -138,7 +133,7 @@ class StartFromServerLifecycleTest {
     h.await(
         "the block list from the retry", () -> !h.journey.running() && h.journey.registry != null);
     assertEquals(List.of("info", "fetch snapshot", "fetch registry"), commands(h));
-    assertEquals("Open the site", h.wizardNextLabel());
+    assertEquals("Open the world", h.wizardNextLabel());
   }
 
   @ParameterizedTest
@@ -148,7 +143,7 @@ class StartFromServerLifecycleTest {
     var h = atFetch();
     h.click("startNext");
     h.await("the completed fetch", () -> h.journey.registry != null && !h.journey.running());
-    assertEquals("Open the site", h.wizardNextLabel());
+    assertEquals("Open the world", h.wizardNextLabel());
 
     StartHarness.onEdt(() -> {
       var next = h.find(AbstractButton.class, "startNext");

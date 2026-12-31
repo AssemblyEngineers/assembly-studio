@@ -26,20 +26,14 @@ import org.assemblyengine.studio.workspace.command.DetailSlot;
 import org.assemblyengine.studio.workspace.command.ServerFileLocation;
 import org.jspecify.annotations.Nullable;
 
-/// Choose where the new site goes and what it is called, list it under the server, and make it.
-///
-/// The Engine has no command that makes a site, and `ae fetch` refuses a site its server does not
-/// list. So this step does the two things Studio may do: it has the person confirm the change to
-/// `servers.json`, which lists the folder under the server, and then it makes the folder with a
-/// `site.ae` in it. Studio makes the folder only after the file is written, so a cancel anywhere
-/// before the confirmation leaves nothing behind, and a site that is already listed is not listed
-/// twice.
+/// Confirm the server listing and reserve an empty folder for ae info. The final fetch review
+/// confirms publication once the dimension and region are known.
 final class SiteStep implements WizardStep {
   private final Journey journey;
   private final JPanel panel;
   private final JTextField parent =
-      WizardStep.field("startSiteParent", 36, "Folder to put the site in");
-  private final JTextField name = WizardStep.field("startSiteName", 24, "Site name");
+      WizardStep.field("startSiteParent", 36, "Folder to put the world in");
+  private final JTextField name = WizardStep.field("startSiteName", 24, "World name");
   private final JButton choose = Buttons.secondary("Choose folder…");
   private final JTextArea summary = WizardStep.text("startSiteSummary", "text-secondary");
   private final JTextArea problem = WizardStep.text("startSiteProblem", "danger-text");
@@ -75,8 +69,8 @@ final class SiteStep implements WizardStep {
     panel =
         WizardStep.page(
             FormLayout.form()
-                .field("Put the site in this folder", FormLayout.inline(parent, choose))
-                .field("Name of the site", name),
+                .field("Put the world in this folder", FormLayout.inline(parent, choose))
+                .field("Name of the world", name),
             summary,
             problem,
             outcome,
@@ -84,7 +78,7 @@ final class SiteStep implements WizardStep {
     choose.addActionListener(e ->
         journey
             .browser
-            .folder(panel, "Choose the folder to put the site in", "Use folder", currentParent())
+            .folder(panel, "Choose the folder to put the world in", "Use folder", currentParent())
             .ifPresent(folder -> parent.setText(folder.toString())));
   }
 
@@ -99,14 +93,13 @@ final class SiteStep implements WizardStep {
 
   @Override
   public String title() {
-    return "Name your site";
+    return "Name your world";
   }
 
   @Override
   public String explanation() {
-    return "A site is a folder of design files. Studio makes it with a first site.ae, and lists it"
-        + " under the server in servers.json, because the Engine fetches only into a site its"
-        + " server lists.";
+    return "The server must list your world in servers.json. Studio uses its folder to read the"
+        + " dimensions, then creates the world when you confirm the fetch.";
   }
 
   @Override
@@ -139,23 +132,29 @@ final class SiteStep implements WizardStep {
   private static List<String> problems(@Nullable Path folder, String text) {
     var found = new ArrayList<String>();
     if (folder == null || !folder.isAbsolute()) {
-      found.add("Choose a folder, as an absolute path, to put the site in.");
+      found.add("Choose a folder, as an absolute path, to put the world in.");
     } else if (!Files.isDirectory(folder)) {
       found.add(folder + " is not a folder. Choose one that exists.");
     }
     if (!SiteFile.validFolderName(text)) {
       found.add(
-          "A site name is one folder name: no slashes or colons, nothing before or after it that is"
+          "A world name is one folder name: no slashes or colons, nothing before or after it that is"
               + " a space, and not starting with a dot.");
     } else if (found.isEmpty()) {
       // Nothing found yet means the folder passed the first test.
       var target = Objects.requireNonNull(folder).resolve(text);
       if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
-          && !(Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS) && isEmpty(target))) {
+          && !(Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)
+              && (isEmpty(target) || hasWorld(target)))) {
         found.add(target + " already exists and is not an empty folder.");
       }
     }
     return found;
+  }
+
+  private static boolean hasWorld(Path folder) {
+    return Files.isRegularFile(folder.resolve("world.ae"), LinkOption.NOFOLLOW_LINKS)
+        && Files.isDirectory(folder.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS);
   }
 
   private static boolean isEmpty(Path folder) {
@@ -178,7 +177,11 @@ final class SiteStep implements WizardStep {
       summary.setText("");
       problem.setText("");
       outcome.setText(
-          "Studio made " + journey.siteFolder + " and listed it under " + journey.serverName + ".");
+          "The servers file lists "
+              + journey.siteFolder
+              + " under "
+              + journey.serverName
+              + ". The listing and folder remain if you cancel.");
       journey.changed.run();
       return;
     }
@@ -194,6 +197,7 @@ final class SiteStep implements WizardStep {
     Path folder = currentParent();
     String siteName = name.getText();
     var servers = journey.serversPath;
+    var selected = journey.server();
     journey.work(
         "studio-check-site-location",
         () -> {
@@ -206,16 +210,21 @@ final class SiteStep implements WizardStep {
             errors.add(
                 "The servers file "
                     + servers
-                    + " would be in this site’s folder. A servers file holds a key and must"
-                    + " not be in a site folder. Choose another folder or name for the site.");
+                    + " would be in this world’s folder. A servers file holds a key and must"
+                    + " not be in a world folder. Choose another folder or name for the world.");
           }
           var site = errors.isEmpty() ? target(Objects.requireNonNull(folder), siteName) : null;
+          if (site != null
+              && hasWorld(site)
+              && (selected == null || !ReviewedDestination.listsSite(site, selected))) {
+            errors.add("Choose a new folder or a world already listed under this server.");
+          }
           journey.postIfOpen(() -> {
             if (sequence != validationSequence) return;
             checking = false;
-            validatedSite = site;
+            validatedSite = errors.isEmpty() ? site : null;
             problem.setText(String.join("\n", errors));
-            summary.setText(site == null ? "" : summary(site, siteName));
+            summary.setText(validatedSite == null ? "" : summary(validatedSite, siteName));
             journey.changed.run();
           });
         });
@@ -232,15 +241,15 @@ final class SiteStep implements WizardStep {
 
   private String summary(Path target, String siteName) {
     var server = journey.newServer ? "the new server" : "the server " + journey.serverName;
-    return "Studio will make "
+    return "Studio will list "
         + target
-        + " with a site.ae in it, and list the folder under "
+        + " under "
         + server
         + " in "
         + journey.serversPath
-        + ". The block in site.ae is called "
+        + ". The listing and folder remain if you cancel. When you confirm the fetch, Studio will use world "
         + SiteFile.blockName(siteName)
-        + ".";
+        + " and assembly main.";
   }
 
   /// The folder the site goes in, by its real path, which is how the Engine compares sites.
@@ -262,14 +271,14 @@ final class SiteStep implements WizardStep {
     if (checking) return "Checking the folder and the name…";
     // The first problem is the one shown first under the fields.
     var shown = problem.getText().lines().findFirst().orElse("");
-    return shown.isBlank() ? "Choose a folder and a name for the site." : shown;
+    return shown.isBlank() ? "Choose a folder and a name for the world." : shown;
   }
 
   @Override
   public String nextLabel() {
-    if (journey.siteCreated) return "Use this site";
+    if (journey.siteCreated) return "Use this world";
     if (siteCreationFailed) return "Retry";
-    return alreadyListed() ? "Create site" : "Show changes to servers file";
+    return alreadyListed() ? "Use world folder" : "Show changes to servers file";
   }
 
   private boolean alreadyListed() {
@@ -287,7 +296,7 @@ final class SiteStep implements WizardStep {
       // Making the site set both.
       if (!Objects.requireNonNull(journey.siteIdentity)
           .matches(Objects.requireNonNull(journey.siteFolder))) {
-        problem.setText("The site folder changed. Restore the original folder before continuing.");
+        problem.setText("The world folder changed. Restore the original folder before continuing.");
         return;
       }
       problem.setText("");
@@ -339,7 +348,7 @@ final class SiteStep implements WizardStep {
       journey.editor.edit(
           panel,
           file,
-          journey.newServer ? ServerEditPanel.Mode.ADD_SERVER : ServerEditPanel.Mode.ADD_SITE,
+          journey.newServer ? ServerEditPanel.Mode.ADD_SERVER : ServerEditPanel.Mode.ADD_WORLD,
           selected,
           site.toString(),
           plan -> written(site, new ReviewedDestination(file.path(), plan.serverIdentity())));
@@ -369,7 +378,7 @@ final class SiteStep implements WizardStep {
     if (server == null) {
       selectionChanged("The server " + name + " is no longer in the file.");
     } else if (!ReviewedDestination.listsSite(site, server)) {
-      selectionChanged("The server " + name + " no longer lists this site.");
+      selectionChanged("The server " + name + " no longer lists this world.");
     } else if (!confirmed.equals(ReviewedDestination.of(file.path(), server))) {
       selectionChanged(ReviewedDestination.changed(name).message());
     } else {
@@ -418,37 +427,37 @@ final class SiteStep implements WizardStep {
     journey.serversFile = file;
     journey.serverName = destination.name();
     journey.newServer = false;
-    make(site, destination);
+    reserve(site, destination);
   }
 
-  private void make(Path site, ReviewedDestination destination) {
-    var block = SiteFile.blockName(site.getFileName().toString());
-    var text = SiteFile.starter(block);
-    SiteFile.Made made;
+  private void reserve(Path site, ReviewedDestination destination) {
     try {
-      made = SiteFile.make(site, text, journey.beforeSiteFolder);
-    } catch (SiteFile.UnverifiableFolderException failure) {
-      siteCreationFailed = true;
-      outcome.setText(
-          "Studio couldn’t verify the site folder on this drive, so it did not write site.ae."
-              + " Choose a folder on another local drive.");
-      DetailSlot.show(problemDetails, "startSiteDetails", failure.toString());
-      journey.changed.run();
-      return;
+      WorldFiles.checkDestination(site, true);
+      journey.beforeSiteFolder.run();
+      boolean made = Files.notExists(site, LinkOption.NOFOLLOW_LINKS);
+      if (made) Files.createDirectory(site);
+      if (!Files.isDirectory(site, LinkOption.NOFOLLOW_LINKS))
+        throw new IOException(site + " is not a folder.");
+      var identity = SiteFile.FolderIdentity.of(site);
+      if (identity == null || !identity.matches(site))
+        throw new IOException("Studio couldn’t verify the world folder.");
+      boolean existing = hasWorld(site);
+      if (!isEmpty(site) && !existing)
+        throw new IOException("The world folder changed. Choose a new folder.");
+      journey.siteFolder = site;
+      journey.siteFolderMade = made;
+      journey.siteIdentity = identity;
+      journey.existingWorld = existing;
     } catch (IOException failure) {
       siteCreationFailed = true;
       outcome.setText(
-          "Studio couldn’t create "
+          "Studio couldn’t use "
               + site
               + ". The servers file already lists this folder. Check that Studio can create it.");
       DetailSlot.show(problemDetails, "startSiteDetails", failure.toString());
       journey.changed.run();
       return;
     }
-    journey.siteFolder = site;
-    journey.siteText = text;
-    journey.siteFolderMade = made.made();
-    journey.siteIdentity = made.identity();
     journey.siteCreated = true;
     journey.destination = destination;
     // The remaining steps only need the reviewed identity.

@@ -11,8 +11,10 @@ import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import org.assemblyengine.studio.artifacts.WorldInspection.World;
 import org.assemblyengine.studio.cli.EngineOutcome;
 import org.assemblyengine.studio.cli.ServerInfo;
+import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
@@ -202,15 +204,39 @@ final class DimensionStep implements WizardStep {
     var folder = journey.siteIdentity;
     // A runner is used once, so each run has its own.
     var info = new ServerInfo();
+    var inspect = new WorldInspect();
+    boolean existing = journey.existingWorld || journey.world != null;
+    var inspected = new java.util.concurrent.atomic.AtomicReference<World>();
     journey.runServer(
         "Server info",
         reviewed,
-        info::cancel,
-        listener ->
-            Objects.requireNonNull(folder).matches(invocation.directory())
-                ? info.run(invocation, listener)
-                : new EngineOutcome.NotRun<>(StartProblems.SITE_FOLDER_CHANGED),
-        this::finished,
+        () -> {
+          inspect.cancel();
+          info.cancel();
+        },
+        listener -> {
+          if (!Objects.requireNonNull(folder).matches(invocation.directory()))
+            return new EngineOutcome.NotRun<>(StartProblems.SITE_FOLDER_CHANGED);
+          if (!existing) return info.run(invocation, listener);
+          try {
+            var result =
+                inspect.read(Objects.requireNonNull(invocation.engine()), invocation.directory());
+            if (result instanceof World world
+                && world.pending() == null
+                && folder.matches(invocation.directory())) {
+              inspected.set(world);
+              return info.run(invocation.inWorld(world), listener);
+            }
+            return new EngineOutcome.NotRun<>("Choose a complete world to resume the fetch.");
+          } catch (java.io.IOException failure) {
+            return new EngineOutcome.NotRun<>(
+                "Studio couldn’t inspect the world.", failure.toString());
+          }
+        },
+        completion -> {
+          journey.infoWorld = inspected.get();
+          finished(completion);
+        },
         null);
     refresh();
   }

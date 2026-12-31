@@ -19,6 +19,7 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.FakeAe;
+import org.assemblyengine.studio.artifacts.WorldPlanFixtures;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.contracts.ServersFile;
@@ -26,9 +27,9 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.ui.Buttons;
-import org.assemblyengine.studio.workspace.OneBoxPlanFixture;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
@@ -66,8 +67,7 @@ class StartFromServerSelectionTest {
     assertEquals(List.of(harness.site()), harness.opened);
 
     SiteStateStore.flushWrites().get(20, TimeUnit.SECONDS);
-    var state =
-        SiteStateStore.open(harness.preferences.siteStatesDirectory(), harness.site()).load();
+    var state = SiteStateStore.open(harness.worldSettings(), harness.site()).load();
     assertEquals(harness.servers, state.serversFile());
     assertEquals("beta", state.server());
     assertEquals(new SiteState.ServerFacts(true, 25576), state.serverFacts());
@@ -142,7 +142,7 @@ class StartFromServerSelectionTest {
     writeServers(harness.site());
     reloadServers();
     chooseBetaAndNameSite();
-    assertEquals("Create site", harness.wizardNextLabel());
+    assertEquals("Use world folder", harness.wizardNextLabel());
     writeServers(null);
 
     harness.click("startNext");
@@ -256,10 +256,11 @@ class StartFromServerSelectionTest {
 
   private void checkApplyReview(SiteState state) throws Exception {
     var site = harness.opened.getFirst();
-    OneBoxPlanFixture.copyDirectoryTo(Files.createDirectories(site.resolve(".ae/plans")));
+    var scope = new SiteScope(site, harness.journey.world);
+    WorldPlanFixtures.current(site, "harbor", "main");
     var defaults =
         CommandTestHooks.loadDefaults(
-            site, harness.preferences, null, state, Set.of(CommandForm.APPLY));
+            scope, harness.preferences, null, state, Set.of(CommandForm.APPLY));
     assertEquals(List.of("alpha", "beta"), defaults.serverChoices().matching());
     assertEquals("beta", defaults.serverChoices().preferred());
     var panel =
@@ -287,7 +288,7 @@ class StartFromServerSelectionTest {
     writeServers(temp.resolve("elsewhere"));
     var changed =
         CommandTestHooks.loadDefaults(
-            site, harness.preferences, null, state, Set.of(CommandForm.APPLY));
+            scope, harness.preferences, null, state, Set.of(CommandForm.APPLY));
     assertEquals(List.of("alpha"), changed.serverChoices().matching());
     assertEquals("", changed.serverChoices().preferred());
   }

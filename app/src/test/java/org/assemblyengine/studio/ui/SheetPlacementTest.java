@@ -105,7 +105,7 @@ class SheetPlacementTest {
         content.body(details);
         content.primary("Next");
         scaffold.set(content);
-        sheet.set(content.show(owner, "New site from a server"));
+        sheet.set(content.show(owner, "New world from a server"));
       });
       waitFor(() -> sheet.get().isShowing(), "The sheet never showed.");
       SwingUtilities.invokeAndWait(() -> assertPlaced(frame.get(), sheet.get(), true));

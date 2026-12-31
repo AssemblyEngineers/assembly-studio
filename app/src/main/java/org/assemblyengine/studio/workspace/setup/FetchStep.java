@@ -15,10 +15,16 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JTextArea;
+import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
+import org.assemblyengine.studio.artifacts.WorldInspection.Point;
+import org.assemblyengine.studio.artifacts.WorldInspection.World;
 import org.assemblyengine.studio.cli.EngineOutcome;
 import org.assemblyengine.studio.cli.FetchRegistry;
 import org.assemblyengine.studio.cli.FetchTiles;
+import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.StreamingRunner;
+import org.assemblyengine.studio.cli.WorldCreate;
+import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.contracts.TileGrid;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
@@ -37,23 +43,8 @@ import org.assemblyengine.studio.workspace.setup.Journey.ServerRead;
 import org.assemblyengine.studio.workspace.setup.ReviewedDestination.Inspection;
 import org.jspecify.annotations.Nullable;
 
-/// Fetch the region: show the commands, run them in the Run pane with their progress, and when they
-/// have finished, put away what the site needs to open on its world.
-///
-/// Two commands run, one after the other: `ae fetch snapshot` for the region, which stores a tile
-/// for each part of it and a manifest that lists them, and `ae fetch registry`, which stores the
-/// server's registry dump that a design compiles against. Both read from the server and write only
-/// into the site's `.ae` folder. A fetch that is cut short keeps the tiles it stored.
-///
-/// Once both are stored Studio does what only Studio can for a site it made: it sets the site
-/// file's dimension and bounds to the region, remembers the server, region and saved names with the
-/// site, and remembers the asset archive. Last, it records the site as trusted when the folder
-/// holds only what the wizard made (see [Journey#trustMadeSite]), so the site opens without the
-/// trust question. A fetch that fails or is cancelled records nothing, and the workspace window
-/// asks when that site opens.
-///
-/// The workspace follows the newest stored context until the person pins a choice. Files already
-/// fetched stay in the site when a retry changes the region or dimension.
+/// Confirm the destination, region and exact commands together. Publish the world before fetching
+/// into its store, then keep it available for retry even if the fetch is interrupted.
 final class FetchStep implements WizardStep {
   private final Journey journey;
   private final JPanel panel;
@@ -66,8 +57,8 @@ final class FetchStep implements WizardStep {
           effect,
           commands,
           Prose.small(
-              "They read from the server and write only into this site’s .ae folder. They change"
-                  + " nothing in your world.",
+              "The fetch reads the server and saves files in your world’s .ae-world folder."
+                  + " If you stop the fetch, the world and saved tiles stay on disk.",
               "text-secondary"));
   private final JProgressBar progress = new JProgressBar(0, 1);
   private final JLabel progressText = Ui.small("", "text-secondary");
@@ -112,7 +103,7 @@ final class FetchStep implements WizardStep {
 
   @Override
   public String explanation() {
-    return "Studio fetches the region from the server into your site, then opens the site on it.";
+    return "Studio creates your world with the selected bounds, then fetches the region and block list.";
   }
 
   @Override
@@ -137,20 +128,44 @@ final class FetchStep implements WizardStep {
     var servers = destination.file();
     var server = destination.name();
     var region = Objects.requireNonNull(journey.region);
+    var dimension = Objects.requireNonNull(journey.dimension);
+    long x = (long) region.chunkX() * 16;
+    long z = (long) region.chunkZ() * 16;
+    var min = new Point(x, dimension.minY(), z);
+    var max =
+        new Point(
+            x + (long) region.countX() * 16 - 1,
+            (long) dimension.minY() + dimension.height() - 1,
+            z + (long) region.countZ() * 16 - 1);
+    var assembly = new Assembly("main", dimension.id(), min, max);
+    var request = new NewWorld(site, SiteFile.blockName(site.getFileName().toString()), assembly);
+    Invocation create = null;
+    if (journey.world == null) {
+      var args =
+          journey.existingWorld
+              ? List.of("world", "inspect", "--json")
+              : WorldCreate.arguments(request.world(), assembly);
+      create = new Invocation(engine.executable(), site, args, engine);
+    }
     var argument =
         TileGrid.argument(region.chunkX(), region.chunkZ(), region.countX(), region.countZ());
     var snapshot =
         new ServerRead(
             FetchTiles.snapshot(
-                engine, site, servers, server, region.dimension(), List.of(argument)),
+                    engine, site, servers, server, region.dimension(), List.of(argument))
+                .inWorld(journey.world),
             destination);
     var registry =
-        new ServerRead(FetchRegistry.invocation(engine, site, servers, server), destination);
+        new ServerRead(
+            FetchRegistry.invocation(engine, site, servers, server).inWorld(journey.world),
+            destination);
     var saved = journey.fetchedSnapshot;
     return new FetchReview(
         journey.siteIdentity,
+        request,
+        create,
         region,
-        Objects.requireNonNull(journey.dimension),
+        dimension,
         snapshot,
         registry,
         saved != null && saved.read().equals(snapshot) ? saved : null);
@@ -169,9 +184,13 @@ final class FetchStep implements WizardStep {
     effect.setName("startFetchEffect");
     var region = journey.region;
     effect.setText(
-        journey.destination == null || region == null
+        journey.destination == null || region == null || shown == null
             ? ""
-            : "Studio will read "
+            : (journey.existingWorld || journey.world != null
+                    ? "Studio will check the existing world and assembly, then read "
+                    : "Studio will create world "
+                        + Objects.requireNonNull(shown).request().world()
+                        + " with assembly main, then read ")
                 + region.countX()
                 + " by "
                 + region.countZ()
@@ -203,7 +222,7 @@ final class FetchStep implements WizardStep {
   @Override
   public String nextLabel() {
     if (journey.destination == null) return "Review server again";
-    if (done) return "Open the site";
+    if (done) return "Open the world";
     return journey.fetchedSnapshot != null || !problem.getText().isEmpty()
         ? "Retry fetch"
         : "Fetch world";
@@ -234,8 +253,84 @@ final class FetchStep implements WizardStep {
     tooOld.setText("");
     DetailSlot.show(problemDetails, "startFetchDetails", null);
     result.setText("");
+    if (journey.world == null) {
+      prepareWorld(reviewed);
+      return;
+    }
+    if (!matches(reviewed.request(), journey.world)) {
+      stopped(
+          new EngineOutcome.NotRun<>("Choose the original region and dimension for this world."),
+          "");
+      return;
+    }
     if (reviewed.reusable() == null) fetchSnapshot(reviewed);
     else fetchRegistry(reviewed, reviewed.reusable());
+  }
+
+  private void prepareWorld(FetchReview reviewed) {
+    var engine = Objects.requireNonNull(journey.engine);
+    var request = reviewed.request();
+    var folder = Objects.requireNonNull(reviewed.folder());
+    var inspect = new WorldInspect();
+    var creation = request.inReservedFolder(engine, folder);
+    var invocation = reviewed.creation();
+    var command = Objects.requireNonNull(invocation);
+    boolean resume = journey.existingWorld;
+    progressText.setText(resume ? "Checking the world" : "Creating the world");
+    stop.setVisible(true);
+    journey.runServer(
+        progressText.getText(),
+        new ServerRead(command, reviewed.registry().destination()),
+        resume ? inspect::cancel : creation::cancel,
+        listener -> {
+          try {
+            if (!reviewed.sameFolder()) return new EngineOutcome.NotRun<>(SITE_FOLDER_CHANGED);
+            var result = resume ? inspect.read(engine, request.root()) : creation.create();
+            if (result instanceof World world && matches(request, world))
+              return new EngineOutcome.Done<>(world);
+            return new EngineOutcome.NotRun<>(
+                "This world or assembly differs from the reviewed region.");
+          } catch (IOException | RuntimeException failure) {
+            var details = new StringBuilder(failure.toString());
+            for (var retained : failure.getSuppressed())
+              details.append("\n").append(retained.getMessage());
+            return new EngineOutcome.NotRun<>(
+                "Studio couldn’t prepare the world.", details.toString());
+          }
+        },
+        completion -> worldPrepared(reviewed, completion),
+        null);
+  }
+
+  private static boolean matches(NewWorld request, World world) {
+    return world.format().root().equals(request.root())
+        && world.format().world().equals(request.world())
+        && world.assembly().equals(request.assembly())
+        && world.pending() == null;
+  }
+
+  private void worldPrepared(FetchReview reviewed, Journey.CommandResult<World> completion) {
+    if (completion.outcome() instanceof EngineOutcome.Done<World> opened) {
+      journey.world = opened.value();
+      if (!journey.existingWorld) journey.createdWorld = reviewed.request();
+      if (!completion.cancelled()) {
+        var scoped = Objects.requireNonNull(review());
+        if (!scoped.request().equals(reviewed.request())) {
+          stopped(new EngineOutcome.NotRun<>("The reviewed region changed."), "");
+          return;
+        }
+        proceed(scoped);
+        return;
+      }
+    }
+    if (java.nio.file.Files.isRegularFile(
+        reviewed.request().root().resolve("world.ae"), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+      journey.existingWorld = true;
+    if (completion.serverProblem() != null) {
+      serverChanged(completion.serverProblem());
+      return;
+    }
+    stopped(completion.acceptedOutcome(), "Check the world folder before trying again.");
   }
 
   private void fetchSnapshot(FetchReview reviewed) {
@@ -282,7 +377,7 @@ final class FetchStep implements WizardStep {
     }
     stopped(
         completion.acceptedOutcome(),
-        "Nothing past the tiles already stored was fetched. The tiles stored stay in the site.");
+        "The world and saved tiles stay on disk. To change its bounds, start again in a new folder.");
   }
 
   private void fetchRegistry(FetchReview reviewed, FetchedSnapshot snapshot) {
@@ -325,7 +420,7 @@ final class FetchStep implements WizardStep {
         outcome,
         completion.terminationWasUnconfirmed()
             ? "Fetch the block list again to continue."
-            : "The world snapshot was saved, but the block list was not. Fetch again to finish setting up the preview.");
+            : "The snapshot was saved. Retry the block list for this world, or start again in a new folder to change its bounds.");
   }
 
   private boolean acceptResult(FetchReview reviewed, Journey.CommandResult<String> completion) {
@@ -355,7 +450,7 @@ final class FetchStep implements WizardStep {
     return false;
   }
 
-  private void stopped(EngineOutcome<String> outcome, String consequence) {
+  private void stopped(EngineOutcome<?> outcome, String consequence) {
     if (!done) showCommands();
     progress.setVisible(false);
     progressText.setText("");
@@ -373,8 +468,7 @@ final class FetchStep implements WizardStep {
       FetchReview reviewed, @Nullable String snapshot, @Nullable String registry) {
     var report = new SetupReport();
     var site = reviewed.registry().invocation().directory();
-    // Trust and the starter design both require the site file Studio wrote for this region.
-    boolean siteFinished = writeFetchedRegion(reviewed, report);
+    boolean siteFinished = journey.createdWorld != null;
     if (!checkFolder(reviewed)) return false;
     rememberRegion(site, reviewed);
     rememberArchive(site, report);
@@ -385,37 +479,6 @@ final class FetchStep implements WizardStep {
     showSetupResult(site, journey.preferences.siteTrust(real), report);
     offerExample(siteFinished, reviewed, snapshot, registry, passedStrictTrustCheck);
     return true;
-  }
-
-  private boolean writeFetchedRegion(FetchReview reviewed, SetupReport report) {
-    try {
-      var real = Objects.requireNonNull(reviewed.folder()).real();
-      var dimension = reviewed.dimension();
-      var region = reviewed.region();
-      var file = real.resolve(SiteFile.NAME);
-      var wanted =
-          SiteFile.forRegion(
-              SiteFile.blockName(real.getFileName().toString()),
-              dimension.id(),
-              dimension.minY(),
-              dimension.height(),
-              region.chunkX(),
-              region.chunkZ(),
-              region.countX(),
-              region.countZ());
-      if (!SiteFile.hasText(file, Objects.requireNonNull(journey.siteText))) {
-        report.notes.add("site.ae was changed since Studio made it, so Studio left it as it is.");
-        return false;
-      }
-      if (!reviewed.sameFolder()) return false;
-      if (!wanted.equals(journey.siteText)) SiteFile.replace(file, wanted);
-      journey.siteText = wanted;
-      report.notes.add("site.ae now has the dimension and the bounds of the region.");
-      return true;
-    } catch (IOException | RuntimeException failure) {
-      report.failed("Studio couldn’t update site.ae with the fetched region.", failure);
-      return false;
-    }
   }
 
   private void rememberRegion(Path site, FetchReview reviewed) {
@@ -438,7 +501,8 @@ final class FetchStep implements WizardStep {
     try {
       var real = site.toRealPath();
       var store =
-          AssetArchiveStore.forSite(journey.preferences, real, real.getFileName().toString());
+          AssetArchiveStore.forSite(
+              journey.preferences, real, SiteFile.blockName(real.getFileName().toString()));
       var archive = journey.archive;
       // Reaching fetch without a checked path means the builder chose to continue without textures.
       if (archive == null) {
@@ -447,9 +511,9 @@ final class FetchStep implements WizardStep {
       }
       store.save(archive);
       journey.games.remember(Objects.requireNonNull(journey.info).game(), archive);
-      report.notes.add("The asset archive is remembered for this site.");
+      report.notes.add("The asset archive is remembered for this world.");
     } catch (IOException | RuntimeException failure) {
-      report.failed("Studio couldn’t save the fetch settings for this site.", failure);
+      report.failed("Studio couldn’t save the fetch settings for this world.", failure);
     }
   }
 
@@ -457,7 +521,7 @@ final class FetchStep implements WizardStep {
     var summary =
         "Fetched the region into "
             + site
-            + ". Open the site to see it in the 3D view."
+            + ". Open the world to see it in the 3D view."
             + (trust == SiteTrust.UNASKED ? " Studio asks whether to run the engine first." : "");
     result.setText(
         summary + (report.notes.isEmpty() ? "" : "\n" + String.join("\n", report.notes)));
@@ -475,9 +539,10 @@ final class FetchStep implements WizardStep {
       if (siteFinished
           && journey.prepareExample(reviewed, snapshot, registry, passedStrictTrustCheck))
         showExample();
-      else exampleNote.setText("Open the site and check its settings before adding a design.");
+      else exampleNote.setText("Open the world and check its settings before adding a design.");
     } catch (IOException unavailable) {
-      exampleNote.setText(unavailable.getMessage() + " Open the site to start without an example.");
+      exampleNote.setText(
+          unavailable.getMessage() + " Open the world to start without an example.");
     }
   }
 
@@ -520,6 +585,6 @@ final class FetchStep implements WizardStep {
 
   @Override
   public boolean mayGoBack() {
-    return !done && !journey.running();
+    return !done && !journey.running() && (journey.world == null || journey.destination == null);
   }
 }

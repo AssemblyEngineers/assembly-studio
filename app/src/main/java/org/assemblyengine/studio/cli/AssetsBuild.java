@@ -62,7 +62,31 @@ public final class AssetsBuild {
     if (args.size() < 8 || !args.get(1).equals("assets") || !args.get(2).equals("build")) {
       return new EngineOutcome.NotRun<>("This is not the ae assets build command.");
     }
-    return Streamed.run(runner, invocation, listener, AssetsBuild::parse);
+    if (invocation.world() == null)
+      return Streamed.run(runner, invocation, listener, AssetsBuild::parse);
+    if (!reviewedBuild(invocation))
+      return new EngineOutcome.NotRun<>("This is not the reviewed asset build command.");
+    return Streamed.fetch(runner, invocation, listener, AssetsBuild::parse);
+  }
+
+  private static boolean reviewedBuild(Invocation command) {
+    var args = command.arguments();
+    var engine = command.engine();
+    if (engine == null || (args.size() != 9 && args.size() != 11)) return false;
+    try {
+      var mods = args.size() == 11 ? Path.of(args.get(8)) : null;
+      var expected =
+          invocation(
+              engine,
+              command.directory(),
+              args.get(4),
+              Path.of(args.get(6)),
+              Path.of(args.getLast()),
+              mods);
+      return command.equals(expected.inWorld(command.world()));
+    } catch (IllegalArgumentException invalid) {
+      return false;
+    }
   }
 
   /// Reads the whole stream of an `ae assets build` run.

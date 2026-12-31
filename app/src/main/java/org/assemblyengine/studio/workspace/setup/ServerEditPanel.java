@@ -233,7 +233,7 @@ final class ServerEditPanel extends DialogScaffold {
     sites.setName("serverEditSites");
     site.setName("serverEditSite");
     key.getAccessibleContext().setAccessibleName("Key");
-    sites.getAccessibleContext().setAccessibleName("Sites");
+    sites.getAccessibleContext().setAccessibleName(newSite == null ? "Sites" : "Worlds");
 
     var form = FormLayout.form();
     if (mode.addsFolder()) {
@@ -281,10 +281,12 @@ final class ServerEditPanel extends DialogScaffold {
       field(
           form,
           Field.SITES,
-          "Sites",
+          newSite == null ? "Sites" : "Worlds",
           scroll,
           sites,
-          "One absolute path per line, e.g. /sites/harbor.");
+          newSite == null
+              ? "One absolute path per line, e.g. /sites/harbor."
+              : "One absolute path per line, e.g. /worlds/harbor.");
       form.full(Ui.row(StudioTheme.px("space-8"), add, Box.createHorizontalGlue()));
       if (mode == Mode.EDIT_SERVER) {
         var saved = selected();
@@ -496,9 +498,7 @@ final class ServerEditPanel extends DialogScaffold {
     for (var warning : made.warnings()) {
       shown.add(
           newSite != null && warning.equals(newSite + " is not a folder on this machine.")
-              ? "Studio creates the folder "
-                  + newSite
-                  + " with a site.ae once you write this change."
+              ? "This lists " + newSite + ". Studio creates the world when you confirm the fetch."
               : warning);
     }
     return shown;

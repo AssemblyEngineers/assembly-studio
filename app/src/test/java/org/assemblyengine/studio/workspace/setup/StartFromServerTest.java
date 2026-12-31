@@ -35,7 +35,6 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.FakeAe;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.ServersFile;
-import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
@@ -52,6 +51,7 @@ import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -82,7 +82,7 @@ class StartFromServerTest {
 
   private static SiteState state(StartHarness h) throws Exception {
     SiteStateStore.flushWrites().get(20, TimeUnit.SECONDS);
-    return SiteStateStore.open(h.preferences.siteStatesDirectory(), h.site()).load();
+    return SiteStateStore.open(h.worldSettings(), h.site()).load();
   }
 
   private static String commands(List<String> calls) {
@@ -144,7 +144,7 @@ class StartFromServerTest {
     fetchConfirmedWorld(h);
     assertSavedSite(h, archive);
 
-    assertEquals("Open the site", h.wizardNextLabel());
+    assertEquals("Open the world", h.wizardNextLabel());
     assertTrue(h.opened.isEmpty());
     h.click("startNext");
     assertEquals(List.of(h.site()), h.opened);
@@ -198,13 +198,13 @@ class StartFromServerTest {
     h.set("startSiteParent", h.sites.toString());
     h.set("startSiteName", "harbor");
     assertFalse(Files.exists(h.site()));
-    assertTrue(h.text("startSiteSummary").contains("site.ae"));
+    assertTrue(h.text("startSiteSummary").contains("assembly main"));
     h.click("startNext");
-    assertEquals(List.of("ADD_SITE " + h.site()), h.edits);
+    assertEquals(List.of("ADD_WORLD " + h.site()), h.edits);
     assertEquals(2, h.step());
 
-    // The folder holds a site.ae the language accepts, and the file lists it under the server.
-    assertEquals(SiteFile.starter("harbor"), Files.readString(h.site().resolve("site.ae")));
+    // The server lists an empty folder until the region has been confirmed.
+    assertTrue(Files.notExists(h.site().resolve("world.ae")));
     var listed = ServersFile.open(h.servers).configuration().servers().get(0).sites();
     assertTrue(listed.contains(h.site().toString()), listed.toString());
     assertTrue(listed.contains(temp.resolve("elsewhere").toAbsolutePath().toString()));
@@ -278,7 +278,7 @@ class StartFromServerTest {
         shown);
     assertTrue(shown.contains("fetch registry --servers " + h.servers + " --server main"), shown);
     assertEquals(
-        "Studio will read 20 by 10 chunks of minecraft:overworld from main, starting at chunk 5,"
+        "Studio will create world harbor with assembly main, then read 20 by 10 chunks of minecraft:overworld from main, starting at chunk 5,"
             + " -3, then the server’s block list.",
         h.text("startFetchEffect"),
         "the sentence names what the folded command holds");
@@ -291,6 +291,12 @@ class StartFromServerTest {
 
     var calls = h.calls();
     assertEquals(4, calls.size(), commands(calls));
+    assertEquals(
+        List.of(
+            h.site()
+                + " world create harbor --assembly main --dimension minecraft:overworld"
+                + " --min 80,-64,-48 --max 399,319,111 --json"),
+        h.ae.worldCalls().stream().filter(call -> call.contains("world create")).toList());
     var site = h.site().toString();
     assertTrue(calls.get(0).startsWith(site + " --json info "), calls.get(0));
     assertTrue(calls.get(1).startsWith(site + " --json assets build "), calls.get(1));
@@ -299,14 +305,21 @@ class StartFromServerTest {
     assertTrue(calls.get(3).startsWith(site + " --json fetch registry "), calls.get(3));
     var titles = h.journey.log.runs().stream().map(RunLog.Run::title).toList();
     assertEquals(
-        List.of("Fetch block list", "Fetch world snapshot", "Asset archive", "Server info"),
+        List.of(
+            "Fetch block list",
+            "Fetch world snapshot",
+            "Creating the world",
+            "Asset archive",
+            "Server info"),
         titles);
     assertTrue(h.journey.log.runs().get(1).command().contains("--region"));
   }
 
   private void assertSavedSite(StartHarness h, Path archive) throws Exception {
     // What the site keeps: the region's bounds in site.ae, and what the window opens on.
-    var siteFile = Files.readString(h.site().resolve("site.ae"));
+    assertFalse(Files.exists(h.site().resolve("site.ae")));
+    assertTrue(Files.isRegularFile(h.site().resolve("world.ae")));
+    var siteFile = Files.readString(h.site().resolve("main/assembly.ae"));
     assertTrue(siteFile.contains("min = [80, -64, -48]"), siteFile);
     assertTrue(siteFile.contains("max = [399, 319, 111]"), siteFile);
     var remembered = state(h);
@@ -349,7 +362,8 @@ class StartFromServerTest {
     h.confirm = true;
     h.click("startNext");
     assertEquals(2, h.step());
-    assertTrue(Files.isRegularFile(h.site().resolve("site.ae")));
+    assertTrue(Files.isDirectory(h.site()));
+    assertTrue(Files.notExists(h.site().resolve("world.ae")));
   }
 
   /// What is on disk under the test's folder, other than the stand-in's own files.
@@ -388,7 +402,7 @@ class StartFromServerTest {
       assertTrue(servers.contains("elsewhere") && !servers.contains("harbor"));
     } else {
       assertTrue(servers.contains("harbor"));
-      assertEquals(SiteFile.starter("harbor"), Files.readString(h.site().resolve("site.ae")));
+      assertTrue(Files.notExists(h.site().resolve("world.ae")));
     }
   }
 
@@ -396,7 +410,7 @@ class StartFromServerTest {
     var expected =
         new ArrayList<>(
             List.of("config", "config/preferences.properties", "config/servers.json", "sites"));
-    if (step >= 2) expected.addAll(List.of("sites/harbor", "sites/harbor/site.ae"));
+    if (step >= 2) expected.addAll(List.of("sites/harbor"));
     if (step >= 5) {
       var output = temp.relativize(archive);
       var games = Path.of("config/asset-archives/games");
@@ -585,12 +599,21 @@ class StartFromServerTest {
     // The stand-in reports what it stored without storing it, so store it as the engine does: the
     // tiles first, then the manifest that lists them.
     var site = h.site();
-    store(site, ".ae/snapshots/" + "6".repeat(64) + ".json", 100);
-    store(site, ".ae/manifests/" + FakeAe.MANIFEST + ".json", 200);
-    store(site, ".ae/registry/" + FakeAe.REGISTRY + ".json", 200);
+    store(site, ".ae-world/snapshots/" + "6".repeat(64) + ".json", 100);
+    store(site, ".ae-world/manifests/" + FakeAe.MANIFEST + ".json", 200);
+    store(site, ".ae-world/registry/" + FakeAe.REGISTRY + ".json", 200);
     h.preferences.setSiteTrust(site, true);
 
     var engine = StandInServe.install(temp.resolve("serve"), temp, temp.resolve("received.jsonl"));
+    var script = Files.readString(engine.executable());
+    var end = script.indexOf('\n') + 1;
+    Files.writeString(
+        engine.executable(),
+        script.substring(0, end)
+            + "if [ \"$1\" = world ]; then exec \""
+            + h.ae.executable()
+            + "\" \"$@\"; fi\n"
+            + script.substring(end));
     var foreground = Executors.newSingleThreadExecutor();
     var session = new LanguageServerSession();
     var startup =
@@ -606,12 +629,13 @@ class StartFromServerTest {
             foreground,
             ignored -> {});
     try {
+      startup.bindWorld(new SiteScope(site, h.journey.world), () -> true);
       foreground.submit(startup::begin).get();
       h.await("the first fetch shown", () -> selected(session, FakeAe.MANIFEST));
 
       // Fetch world in the open site stores a newer manifest of the same region.
       var later = "7".repeat(64);
-      store(site, ".ae/manifests/" + later + ".json", 300);
+      store(site, ".ae-world/manifests/" + later + ".json", 300);
       foreground.submit(() -> startup.fetched(later, null)).get();
 
       h.await("the later fetch shown", () -> selected(session, later));
@@ -670,14 +694,14 @@ class StartFromServerTest {
     assertFalse(h.text("startFetchProblem").contains("AE6017"));
     h.click("startFetchDetails");
     assertTrue(h.text("startFetchDetailsOutput").contains("AE6017 unfinished"));
-    assertTrue(h.text("startFetchProblem").contains("The tiles stored stay in the site"));
+    assertTrue(h.text("startFetchProblem").contains("The world and saved tiles stay on disk"));
     assertEquals("Retry fetch", h.wizardNextLabel());
     assertTrue(h.opened.isEmpty());
 
     h.ae.snapshot(2);
     h.click("startNext");
     h.await("the registry", () -> h.journey.registry != null && !h.journey.running());
-    assertEquals("Open the site", h.wizardNextLabel());
+    assertEquals("Open the world", h.wizardNextLabel());
     assertEquals("", h.text("startFetchProblem"));
   }
 
@@ -734,12 +758,13 @@ class StartFromServerTest {
     h.click("startNext");
     h.set("startSiteParent", h.sites.toString());
     h.set("startSiteName", "harbor");
-    assertEquals("Create site", h.wizardNextLabel());
+    assertEquals("Use world folder", h.wizardNextLabel());
     h.click("startNext");
     assertEquals(List.of(), h.edits);
     assertEquals(before, Files.readString(h.servers));
     assertEquals(2, h.step());
-    assertTrue(Files.isRegularFile(h.site().resolve("site.ae")));
+    assertTrue(Files.isDirectory(h.site()));
+    assertTrue(Files.notExists(h.site().resolve("world.ae")));
   }
 
   @Test
@@ -1098,14 +1123,14 @@ class StartFromServerTest {
               queried.set(query);
               probedSite.set(site);
               readOnEdt.set(SwingUtilities.isEventDispatchThread());
-              var jobs = Files.createDirectories(site.resolve(".ae/jobs"));
+              var jobs = Files.createDirectories(site.resolve(".ae-world/jobs"));
               Files.createFile(jobs.resolve("serve-1"));
               return StarterExampleTest.flatGround(query, groundY);
             });
     fetchForExample(h);
     var calls = h.calls().size();
     assertNull(queried.get());
-    assertTrue(Files.notExists(h.site().resolve("plots")));
+    assertTrue(Files.notExists(h.site().resolve("main/plots")));
     assertTrue(h.text("startExampleNote").contains("plots/post.ae and plots/east.ae"));
     h.click("startAddExample");
     h.await("example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
@@ -1114,19 +1139,19 @@ class StartFromServerTest {
     assertEquals(h.site(), probedSite.get());
     assertEquals("sha256:" + FakeAe.MANIFEST, queried.get().snapshot());
     assertEquals("sha256:" + FakeAe.REGISTRY, queried.get().registry());
-    assertTrue(Files.isRegularFile(h.site().resolve(".ae/jobs/serve-1")));
+    assertTrue(Files.isRegularFile(h.site().resolve(".ae-world/jobs/serve-1")));
     long base = groundY + 1;
-    var post = Files.readString(h.site().resolve("plots/post.ae"));
-    var canopy = Files.readString(h.site().resolve("plots/east.ae"));
+    var post = Files.readString(h.site().resolve("main/plots/post.ae"));
+    var canopy = Files.readString(h.site().resolve("main/plots/east.ae"));
     assertTrue(post.contains("min = [13, %d, 13] max = [13, 87, 13]".formatted(base)));
     assertTrue(canopy.contains("min = [13, 88, 13] max = [15, 88, 15]"));
     assertTrue(h.text("startExampleNote").contains("from Y %d through Y 87".formatted(base)));
     h.click("startNext");
     assertEquals(List.of(h.site()), h.opened);
     var opened = state(h);
-    assertEquals("plots/post.ae", opened.tabs().active());
+    assertEquals("main/plots/post.ae", opened.tabs().active());
     assertEquals(
-        List.of("plots/post.ae", "plots/east.ae"),
+        List.of("main/plots/post.ae", "main/plots/east.ae"),
         opened.tabs().open().stream().map(SiteState.OpenTab::file).toList());
     assertEquals("post", opened.view().selection().element());
     assertEquals("SCENE", opened.view().mode());
@@ -1146,25 +1171,25 @@ class StartFromServerTest {
               probeCalled.set(true);
               return StarterExampleTest.flatGround(query, 63);
             });
-    Files.writeString(h.site().resolve("site.ae"), "# changed elsewhere\n");
+    Files.writeString(h.site().resolve("main/assembly.ae"), "# changed elsewhere\n");
     h.click("startAddExample");
-    h.await("site changed", () -> h.shown("startExampleNote").contains("site changed"));
+    h.await("world changed", () -> h.shown("startExampleNote").contains("world changed"));
     assertFalse(probeCalled.get());
-    assertTrue(Files.notExists(h.site().resolve("plots")));
+    assertTrue(Files.notExists(h.site().resolve("main/plots")));
   }
 
   @Test
   void anOlderEngineOffersTheOriginalHeightAsASeparateChoice() throws Exception {
     var h = fetchForExample();
     offerExampleWithOlderEngine(h);
-    assertTrue(Files.notExists(h.site().resolve("plots")));
-    assertEquals("Open the site", h.wizardNextLabel());
+    assertTrue(Files.notExists(h.site().resolve("main/plots")));
+    assertEquals("Open the world", h.wizardNextLabel());
     assertEquals(
         "Add example at Y 70",
         StartHarness.onEdt(() -> h.find(JButton.class, "startAddExample").getText()));
     h.click("startAddExample");
     h.await("example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
-    assertTrue(Files.readString(h.site().resolve("plots/post.ae")).contains("[13, 70, 13]"));
+    assertTrue(Files.readString(h.site().resolve("main/plots/post.ae")).contains("[13, 70, 13]"));
   }
 
   @Test
@@ -1203,7 +1228,8 @@ class StartFromServerTest {
         () -> assertTrue(reviewReady, "server review is available while the probe is held"),
         () -> assertFalse(probe.worker.isDone(), "neither activation starts a probe"),
         () ->
-            assertTrue(Files.notExists(h.site().resolve("plots")), "no design files were written"));
+            assertTrue(
+                Files.notExists(h.site().resolve("main/plots")), "no design files were written"));
     assertTrue(h.opened.isEmpty());
     h.click("startNext");
     assertEquals(2, h.step());
@@ -1227,10 +1253,11 @@ class StartFromServerTest {
       throws Exception {
     var h = fetchForExample();
     var site = h.site();
-    if (history == ProbeHistory.UNRELATED_JOBS) Files.createDirectories(site.resolve(".ae/jobs"));
+    if (history == ProbeHistory.UNRELATED_JOBS)
+      Files.createDirectories(site.resolve(".ae-world/jobs"));
     else offerExampleWithOlderEngine(h);
-    assertTrue(Files.isDirectory(site.resolve(".ae/jobs")));
-    assertTrue(Files.notExists(site.resolve("plots")));
+    assertTrue(Files.isDirectory(site.resolve(".ae-world/jobs")));
+    assertTrue(Files.notExists(site.resolve("main/plots")));
     var trust = SiteTrust.TRUSTED;
     if (history == ProbeHistory.WIZARD_PROBE_WITH_TRUST_CLEARED) {
       h.preferences.forgetSiteTrust(site);
@@ -1260,7 +1287,7 @@ class StartFromServerTest {
                 offersExample,
                 StartHarness.onEdt(() -> h.find(JButton.class, "startAddExample").isVisible())));
     if (offersExample) checkExampleUsesNewSnapshot(h, newManifest);
-    else assertTrue(Files.notExists(site.resolve("plots")));
+    else assertTrue(Files.notExists(site.resolve("main/plots")));
   }
 
   private static void checkExampleUsesNewSnapshot(StartHarness h, String manifest)
@@ -1276,7 +1303,7 @@ class StartFromServerTest {
     h.await(
         "the fitted example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
     assertEquals("sha256:" + manifest, queried.get().snapshot());
-    assertTrue(Files.isRegularFile(h.site().resolve("plots/east.ae")));
+    assertTrue(Files.isRegularFile(h.site().resolve("main/plots/east.ae")));
   }
 
   private static void changeServerPort(StartHarness h) throws IOException {
@@ -1287,10 +1314,10 @@ class StartFromServerTest {
   void theFixedHeightChoiceRechecksFilesAfterTheOffer() throws Exception {
     var h = fetchForExample();
     offerExampleWithOlderEngine(h);
-    Files.createFile(h.site().resolve(".ae/jobs/other"));
+    Files.createFile(h.site().resolve(".ae-world/jobs/other"));
     h.click("startAddExample");
-    h.await("site changed", () -> h.shown("startExampleNote").contains("site changed"));
-    assertTrue(Files.notExists(h.site().resolve("plots")));
+    h.await("world changed", () -> h.shown("startExampleNote").contains("world changed"));
+    assertTrue(Files.notExists(h.site().resolve("main/plots")));
     assertTrue(h.enabled("startNext"));
   }
 
@@ -1298,7 +1325,7 @@ class StartFromServerTest {
     StartHarness.onEdt(() ->
         h.journey.starterProbe =
             (engine, site, query) -> {
-              Files.createDirectories(site.resolve(".ae/jobs"));
+              Files.createDirectories(site.resolve(".ae-world/jobs"));
               throw ServeError.of(-32601, "Method not found", Map.of());
             });
     h.click("startAddExample");
@@ -1318,7 +1345,7 @@ class StartFromServerTest {
     h.await(
         "read failure", () -> h.shown("startExampleNote").contains("couldn’t check the fetched"));
     assertFalse(StartHarness.onEdt(() -> h.find(JButton.class, "startAddExample").isVisible()));
-    assertTrue(Files.notExists(h.site().resolve("plots")));
+    assertTrue(Files.notExists(h.site().resolve("main/plots")));
     h.click("startNext");
     assertEquals(List.of(h.site()), h.opened);
     assertTrue(state(h).tabs().open().isEmpty());
@@ -1336,13 +1363,13 @@ class StartFromServerTest {
       probe.worker.get(10, TimeUnit.SECONDS);
       Files.move(site, original);
       Files.createDirectory(site);
-      Files.copy(original.resolve(SiteFile.NAME), site.resolve(SiteFile.NAME));
+      Files.copy(original.resolve("world.ae"), site.resolve("world.ae"));
     } finally {
       probe.release.complete(null);
     }
-    h.await("site changed", () -> h.shown("startExampleNote").contains("site changed"));
-    assertTrue(Files.notExists(site.resolve("plots")));
-    assertTrue(Files.notExists(original.resolve("plots")));
+    h.await("world changed", () -> h.shown("startExampleNote").contains("world changed"));
+    assertTrue(Files.notExists(site.resolve("main/plots")));
+    assertTrue(Files.notExists(original.resolve("main/plots")));
   }
 
   @Test
@@ -1362,7 +1389,7 @@ class StartFromServerTest {
     }
     assertTrue(worker.join(Duration.ofSeconds(10)));
     assertTrue(h.closed);
-    assertTrue(Files.notExists(h.site().resolve("plots")));
+    assertTrue(Files.notExists(h.site().resolve("main/plots")));
     assertTrue(state(h).tabs().open().isEmpty());
   }
 

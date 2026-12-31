@@ -134,16 +134,16 @@ final class StarterFit {
     throw new IOException(
         "Studio couldn’t fit the example in the checked spots. "
             + problem
-            + " Open the site to start without an example.");
+            + " Open the world to start without an example.");
   }
 
   private Map<Column, Answer> answers(Result result) throws IOException {
     if (!dimension.id().equals(result.dimension()))
       throw new IOException(
-          "The world snapshot is for another dimension. Open the site to check the fetch.");
+          "The world snapshot is for another dimension. Open the world to check the fetch.");
     if (result.blocks().stream().anyMatch(block -> !block.listed()))
       throw new IOException(
-          "The fetched block list is missing stone or glass. Open the site to start without an example.");
+          "The fetched block list is missing stone or glass. Open the world to start without an example.");
     var indexed = new HashMap<Column, Answer>();
     for (var answer : result.columns()) indexed.put(answer.column(), answer);
     return indexed;
@@ -160,7 +160,7 @@ final class StarterFit {
       return new IOException(
           "The world snapshot cannot confirm "
               + problem
-              + " Open the site to check the fetched area.");
+              + " Open the world to check the fetched area.");
     }
   }
 

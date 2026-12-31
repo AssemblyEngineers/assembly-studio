@@ -39,7 +39,7 @@ final class StartRoutes extends StudioPanel {
   static final String SAMPLE_ROUTE =
       "Works offline with recorded data. Edits are temporary until you quit.";
   static final String OPEN_ROUTE = "Choose a folder that contains site.ae.";
-  private static final String SERVER_LABEL = "New site from a server…";
+  private static final String SERVER_LABEL = "New world from a server…";
   private static final int SPACE_8 = StudioTheme.px("space-8");
   private static final int SPACE_12 = StudioTheme.px("space-12");
   private static final int SPACE_16 = StudioTheme.px("space-16");
@@ -120,7 +120,7 @@ final class StartRoutes extends StudioPanel {
         new RouteLine(
             RouteLine.icon("server", "text-primary"),
             "text-primary",
-            "New site from a server",
+            "New world from a server",
             SERVER_ROUTE,
             server,
             width);

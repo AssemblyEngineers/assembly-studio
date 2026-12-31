@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.assemblyengine.studio.cli.EngineOutcome;
 import org.junit.jupiter.api.Test;
 
-/// What New site from a server says of a command that did not finish.
+/// What New world from a server says of a command that did not finish.
 class StartProblemsTest {
   @Test
   void aCommandThatStoppedBeforeItBeganShowsItsExitCodeAndStandardError() {

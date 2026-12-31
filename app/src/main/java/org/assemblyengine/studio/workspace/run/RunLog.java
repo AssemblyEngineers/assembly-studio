@@ -274,6 +274,11 @@ public final class RunLog {
       end(State.FAILED);
     }
 
+    /// A verified command with a single reply has no progress stream to finish the entry.
+    public void completedWithoutEvents() {
+      if (state == State.RUNNING) end(State.FINISHED);
+    }
+
     /// Ends a run whose command reported nothing, such as one refused before it launched. Call it
     /// from a task queued after the command's own, so a result already on its way is not lost.
     public void settle(String reason) {

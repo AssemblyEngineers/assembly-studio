@@ -31,7 +31,7 @@ final class ExampleAttempt {
   private String note =
       "Fit a stone post and glass canopy to the fetched terrain in "
           + StarterExample.FILES
-          + ". Or open the site without a design.";
+          + ". Or open the world without a design.";
   private boolean running;
   private volatile @Nullable Thread reader;
   private volatile boolean cancelled;
@@ -121,13 +121,13 @@ final class ExampleAttempt {
       var design = fitted.orElseThrow();
       // The final check admits the local write. Cancellation still discards its UI continuation.
       checkCancelled();
-      design.write(site.real());
+      design.write(site.world());
       deliver(() -> exampleAdded(design, terrain), changed);
     } catch (IOException | RuntimeException failure) {
       var message = failure instanceof IOException ? failure.getMessage() : null;
       var refusal =
           message == null || message.isBlank()
-              ? "Studio couldn’t add the example. Open the site to continue."
+              ? "Studio couldn’t add the example. Open the world to continue."
               : message;
       deliver(() -> finish(refusal, Choice.NONE), changed);
     }
@@ -142,7 +142,7 @@ final class ExampleAttempt {
       checkCancelled();
       // A first probe must pass the strict check before its session can explain a jobs directory.
       admittedProbe = true;
-      fitted = probe.withSession(engine, site.real(), this::readExample);
+      fitted = probe.withSession(engine, site.world(), this::readExample);
     } finally {
       reader = null;
     }
@@ -154,7 +154,7 @@ final class ExampleAttempt {
     checkCancelled();
     if (!site.trustedForExample(journey.preferences, admittedProbe))
       throw new IOException(
-          "The site changed or is no longer trusted. Open it and review its files before adding a design.");
+          "The world changed or is no longer trusted. Open it and review its files before adding a design.");
     checkCancelled();
   }
 
@@ -189,7 +189,7 @@ final class ExampleAttempt {
   private static IOException unreadableGround(IOException failure) {
     return new IOException(
         "Studio couldn’t check the fetched world snapshot and block list."
-            + " Open the site to check the fetch before adding a design.",
+            + " Open the world to check the fetch before adding a design.",
         failure);
   }
 
@@ -200,24 +200,26 @@ final class ExampleAttempt {
           limitation
               + " Add the example in "
               + StarterExample.FILES
-              + " with the post starting at Y 70, or open the site without a design."
+              + " with the post starting at Y 70, or open the world without a design."
               + " Check the findings before creating a plan.",
           Choice.FIXED_HEIGHT);
     } else {
       finish(
           limitation
               + " The dimension has no room for a post at Y 70 and a canopy at Y 88."
-              + " Open the site to start without an example.",
+              + " Open the world to start without an example.",
           Choice.NONE);
     }
   }
 
   private void exampleAdded(StarterExample design, boolean checked) {
-    if (journey.memory != null) journey.memory.update(design::firstView);
+    if (journey.memory != null)
+      journey.memory.update(state -> design.firstView(state, site.world().assembly().name() + "/"));
     var description = design.description();
     if (!checked) description += " The engine could not check the ground or clearance.";
     finish(
-        description + " Open the site and check the findings before creating a plan.", Choice.NONE);
+        description + " Open the world and check the findings before creating a plan.",
+        Choice.NONE);
   }
 
   private void finish(String message, Choice next) {

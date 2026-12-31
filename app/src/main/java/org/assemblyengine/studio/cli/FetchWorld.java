@@ -94,7 +94,7 @@ public final class FetchWorld {
     return snapshot;
   }
 
-  private static boolean isSnapshot(List<String> args) {
+  static boolean isSnapshot(List<String> args) {
     return args.size() == 11
         && fetchPrefix(args, "snapshot")
         && args.get(7).equals("--dimension")
@@ -102,7 +102,7 @@ public final class FetchWorld {
         && REGION.matcher(args.get(10)).matches();
   }
 
-  private static boolean isRegistry(List<String> args) {
+  static boolean isRegistry(List<String> args) {
     return args.size() == 7 && fetchPrefix(args, "registry");
   }
 

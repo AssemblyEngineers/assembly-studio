@@ -20,7 +20,7 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// A site New site from a server made opens without the trust question; any other site, including
+/// A site New world from a server made opens without the trust question; any other site, including
 /// one the wizard put in a folder it did not make or that holds something it did not write, is
 /// asked about as before.
 class StartFromServerTrustTest {
@@ -59,7 +59,7 @@ class StartFromServerTrustTest {
     h.goTo(5);
     h.click("startNext");
     h.await("the fetch", () -> h.journey.registry != null && !h.journey.running());
-    assertEquals("Open the site", h.wizardNextLabel());
+    assertEquals("Open the world", h.wizardNextLabel());
   }
 
   /// Runs the fetch and says whether the site ends up trusted.
@@ -77,10 +77,10 @@ class StartFromServerTrustTest {
         StudioPreferences.SiteTrust.UNASKED,
         h.preferences.siteTrust(h.site()),
         "a site that is not finished is not trusted");
-    // The stores the engine's fetch writes are the wizard's own.
-    for (var store : List.of("snapshots", "registry", "manifests", "fetches"))
-      Files.createDirectories(h.site().resolve(".ae").resolve(store));
     assertTrue(fetchedAndTrusted(h));
+    for (var store : List.of("snapshots", "registry", "manifests", "fetches"))
+      Files.createDirectories(h.site().resolve(".ae-world").resolve(store));
+    assertTrue(StartHarness.onEdt(h.journey::trustMadeSite));
 
     var result = h.text("startFetchResult");
     assertTrue(result.startsWith("Fetched the region into " + h.site()), result);
@@ -114,9 +114,8 @@ class StartFromServerTrustTest {
     h.set("startRegionCountZ", "1");
     fetch(h);
 
-    assertEquals(
-        SiteFile.forRegion("harbor", "minecraft:overworld", -64, 384, 0, 0, 1, 1),
-        Files.readString(h.site().resolve(SiteFile.NAME)));
+    assertTrue(
+        Files.readString(h.site().resolve("main/assembly.ae")).contains("max = [15, 319, 15]"));
     assertEquals(StudioPreferences.SiteTrust.UNASKED, h.preferences.siteTrust(h.site()));
     assertTrue(h.text("startFetchResult").contains("Studio asks whether to run the engine first."));
     h.click("startNext");
@@ -176,9 +175,10 @@ class StartFromServerTrustTest {
   void somethingAddedToTheFolderDuringTheWizardLeavesTheSiteToBeAsked() throws Exception {
     var h = new StartHarness(temp, true);
     h.goTo(5);
+    assertTrue(fetchedAndTrusted(h));
+    h.preferences.forgetSiteTrust(h.site());
     Files.writeString(h.site().resolve("ae.lock"), "{}");
-
-    assertFalse(fetchedAndTrusted(h));
+    assertFalse(StartHarness.onEdt(h.journey::trustMadeSite));
     assertEquals(1, questionsWhenOpened(h, h.site()));
   }
 
@@ -186,10 +186,11 @@ class StartFromServerTrustTest {
   void componentsInTheSitesAeFolderLeaveTheSiteToBeAsked() throws Exception {
     var h = new StartHarness(temp, true);
     h.goTo(5);
-    Files.createDirectories(h.site().resolve(".ae/snapshots"));
-    Files.createDirectories(h.site().resolve(".ae/components"));
-
-    assertFalse(fetchedAndTrusted(h));
+    assertTrue(fetchedAndTrusted(h));
+    h.preferences.forgetSiteTrust(h.site());
+    Files.createDirectories(h.site().resolve(".ae-world/snapshots"));
+    Files.createDirectories(h.site().resolve(".ae-world/components"));
+    assertFalse(StartHarness.onEdt(h.journey::trustMadeSite));
     assertEquals(1, questionsWhenOpened(h, h.site()));
   }
 
@@ -197,7 +198,9 @@ class StartFromServerTrustTest {
   void aSiteFileThatIsNotStudiosIsNotTrusted() throws Exception {
     var h = new StartHarness(temp, true);
     h.goTo(5);
-    var file = h.site().resolve(SiteFile.NAME);
+    assertTrue(fetchedAndTrusted(h));
+    h.preferences.forgetSiteTrust(h.site());
+    var file = h.site().resolve("main/assembly.ae");
     var written = Files.readString(file);
     // Asked directly, since the fetch step already leaves a changed site.ae alone untrusted.
     Files.writeString(file, "site harbor { language = 1 }\n");
@@ -214,8 +217,11 @@ class StartFromServerTrustTest {
     h.goTo(5);
     Files.writeString(h.site().resolve(SiteFile.NAME), "site harbor { language = 1 }\n");
 
-    assertFalse(fetchedAndTrusted(h));
-    assertTrue(h.text("startFetchResult").contains("Studio left it as it is"));
+    h.click("startNext");
+    h.await("the refused creation", () -> !h.journey.running());
+    assertTrue(h.text("startFetchProblem").contains("couldn’t prepare"));
+    assertEquals(
+        "site harbor { language = 1 }\n", Files.readString(h.site().resolve(SiteFile.NAME)));
     assertEquals(1, questionsWhenOpened(h, h.site()));
   }
 

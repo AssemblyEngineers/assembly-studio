@@ -11,9 +11,11 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldInspection.World;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.ColumnProbeClient;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
@@ -47,6 +49,10 @@ interface StarterProbe {
     return work.run(query -> read(engine, site, query));
   }
 
+  default <T> T withSession(Engine engine, World world, SessionWork<T> work) throws IOException {
+    return withSession(engine, world.format().root(), work);
+  }
+
   static StarterProbe local() {
     return local(Duration.ofSeconds(30));
   }
@@ -67,7 +73,16 @@ interface StarterProbe {
           throw new IllegalStateException("Read the ground off the event thread.");
         if (!site.isAbsolute())
           throw new IllegalArgumentException("The site path must be absolute.");
-        try (var session = new LocalSession(engine, site, budget)) {
+        try (var session = new LocalSession(engine, site, null, budget)) {
+          return work.run(session);
+        }
+      }
+
+      @Override
+      public <T> T withSession(Engine engine, World world, SessionWork<T> work) throws IOException {
+        if (SwingUtilities.isEventDispatchThread())
+          throw new IllegalStateException("Read the ground off the event thread.");
+        try (var session = new LocalSession(engine, world.format().root(), world, budget)) {
           return work.run(session);
         }
       }
@@ -78,14 +93,16 @@ interface StarterProbe {
     private final Engine engine;
     private final Path site;
     private final long budget;
-    private @Nullable LiveLanguageServer server;
+    private final @Nullable World world;
+    private @Nullable LanguageServerSession server;
     private long generation;
     private @Nullable ColumnProbeClient client;
     private boolean closed;
 
-    private LocalSession(Engine engine, Path site, long budget) {
+    private LocalSession(Engine engine, Path site, @Nullable World world, long budget) {
       this.engine = engine;
       this.site = site;
+      this.world = world;
       this.budget = budget;
     }
 
@@ -114,7 +131,9 @@ interface StarterProbe {
         throws IOException, InterruptedException, TimeoutException {
       if (server == null) {
         var command = List.of(engine.executable().toString(), "serve");
-        server = new LiveLanguageServer(command, site, engine.environment(), null);
+        server = new LanguageServerSession();
+        if (world == null) server.connect(command, site, engine.environment());
+        else server.connectWorld(command, site, engine.environment(), world, WorldInspect::new);
         generation = server.connectionGeneration();
       }
       if (client == null) {

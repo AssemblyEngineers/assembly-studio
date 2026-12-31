@@ -47,10 +47,11 @@ public record SiteScope(Path root, WorldInspection.@Nullable World inspection) {
   /// Old settings belong to the original site. Keep them available only after undo.
   public Path windowSettings(Path directory) {
     if (inspection == null) return directory;
-    return directory
-        .resolve("worlds")
-        .resolve(inspection.format().world())
-        .resolve(inspection.assembly().name());
+    return worldSettings(directory, inspection.format().world(), inspection.assembly().name());
+  }
+
+  public static Path worldSettings(Path directory, String world, String assembly) {
+    return directory.resolve("worlds").resolve(world).resolve(assembly);
   }
 
   /// A manifest lists every tile in one fetch, which may cover a custom region.

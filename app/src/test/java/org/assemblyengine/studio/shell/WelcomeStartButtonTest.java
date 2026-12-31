@@ -106,7 +106,7 @@ class WelcomeStartButtonTest {
       StudioTheme.install(Theme.DARK);
       var panel = new WelcomePanel(List.of(), new WelcomePanelTest.Recording());
       var start = button(panel, "startFromServer");
-      assertEquals("New site from a server", start.getAccessibleContext().getAccessibleName());
+      assertEquals("New world from a server", start.getAccessibleContext().getAccessibleName());
       assertEquals(AccessibleRole.PUSH_BUTTON, start.getAccessibleContext().getAccessibleRole());
       var plan = button(panel, "openPlanDirectory");
       assertEquals("Open plan folder", plan.getAccessibleContext().getAccessibleName());

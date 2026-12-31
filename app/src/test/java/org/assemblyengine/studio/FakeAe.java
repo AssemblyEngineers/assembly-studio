@@ -37,6 +37,36 @@ public final class FakeAe {
         """
         #!/bin/sh
         dir="$(dirname "$0")"
+        if [ "$1" = world ]; then
+          echo "$PWD $*" >> "$dir/world.log"
+          set -e
+          if [ "$2" = create ]; then
+            [ "$4" = --assembly ] && [ "$6" = --dimension ] && [ "$8" = --min ]
+            [ "${10}" = --max ] && [ "${12}" = --json ]
+            mkdir .ae-world "$5"
+            printf '{"features":[],"format":2,"world":"%s"}' "$3" > .ae-world/format.json
+            min=$(echo "$9" | sed 's/,/, /g')
+            max=$(echo "${11}" | sed 's/,/, /g')
+            printf 'assembly %s {\\n  dimension = "%s"\\n  bounds = { min = [%s] max = [%s] }\\n}\\n' "$5" "$7" "$min" "$max" > "$5/assembly.ae"
+            printf 'world %s {\\n  format = 2\\n  language = 1\\n}\\n' "$3" > world.ae
+            printf '{"assembly":"%s","world":"%s"}\\n' "$5" "$3"
+          elif [ "$2" = inspect ]; then
+            facts='"engine":{"features":[],"read":[2],"write":[2]},"features":[]'
+            if [ ! -f world.ae ]; then
+              printf '{"assemblies":[],%s,"kind":"invalid","operation":null,"path":"world.ae","reason":"Missing header","settlement":null,"world":null}\\n' "$facts"
+            else
+              world=$(awk 'NR == 1 {print $2}' world.ae)
+              assembly=$(awk 'NR == 1 {print $2}' main/assembly.ae)
+              dimension=$(awk 'NR == 2 {print $3}' main/assembly.ae)
+              min=$(awk 'NR == 3 {print $6 $7 $8}' main/assembly.ae)
+              max=$(awk 'NR == 3 {print $11 $12 $13}' main/assembly.ae)
+              printf '{"assemblies":[{"bounds":{"max":%s,"min":%s},"dimension":%s,"name":"%s"}],%s,"kind":"world","operation":null,"path":"world.ae","reason":null,"settlement":null,"world":"%s"}\\n' "$max" "$min" "$dimension" "$assembly" "$facts" "$world"
+            fi
+          else
+            exit 2
+          fi
+          exit
+        fi
         echo "$PWD $*" >> "$dir/calls.log"
         case "$2" in
           info) kind=info ;;
@@ -57,7 +87,11 @@ public final class FakeAe {
           if [ -n "$out" ]; then cp "$archive" "$out" 2>/dev/null || touch "$out"; fi
         fi
         sleep "$(cat "$dir/$kind.sleep" 2>/dev/null || echo 0)"
-        cat "$dir/$kind.out" 2>/dev/null
+        if [ -f world.ae ] && [ "$1" = --json ] && [ "$2" = fetch ]; then
+          sed 's|".ae/|".ae-world/|g' "$dir/$kind.out" 2>/dev/null
+        else
+          cat "$dir/$kind.out" 2>/dev/null
+        fi
         status="$(cat "$dir/$kind.exit" 2>/dev/null)"
         exit "${status:-0}"
         """);
@@ -77,6 +111,11 @@ public final class FakeAe {
   /// The calls so far, one per line: the working directory, a space, then the arguments.
   public List<String> calls() throws IOException {
     var log = directory.resolve("calls.log");
+    return Files.exists(log) ? Files.readAllLines(log) : List.of();
+  }
+
+  public List<String> worldCalls() throws IOException {
+    var log = directory.resolve("world.log");
     return Files.exists(log) ? Files.readAllLines(log) : List.of();
   }
 

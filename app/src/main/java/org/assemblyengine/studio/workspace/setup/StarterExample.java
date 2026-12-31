@@ -6,6 +6,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import org.assemblyengine.studio.artifacts.WorldInspection.World;
 import org.assemblyengine.studio.cli.ServerInfo;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.settings.SiteState;
@@ -30,6 +31,10 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
   /// Use the regular workspace restore path so a slow design check cannot move the camera after the
   /// builder has already started looking around.
   SiteState firstView(SiteState state) {
+    return firstView(state, "");
+  }
+
+  SiteState firstView(SiteState state, String prefix) {
     if (state.view() != null || !state.tabs().open().isEmpty()) return state;
     var direction = Camera.initial();
     var eye =
@@ -40,7 +45,7 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
             direction.pitch());
     var camera =
         new SiteState.Camera(eye.x(), eye.y(), eye.z(), eye.yaw(), eye.pitch(), eye.distance());
-    var selection = new SiteState.Selection(POST, "post", null, -1, null);
+    var selection = new SiteState.Selection(prefix + POST, "post", null, -1, null);
     var view =
         new SiteState.View(
             camera,
@@ -51,8 +56,11 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
             null,
             null,
             selection);
-    var tabs = List.of(new SiteState.OpenTab(POST, 1, 7), new SiteState.OpenTab(CANOPY, 1, 7));
-    return state.withView(view).withTabs(new SiteState.Tabs(tabs, POST));
+    var tabs =
+        List.of(
+            new SiteState.OpenTab(prefix + POST, 1, 7),
+            new SiteState.OpenTab(prefix + CANOPY, 1, 7));
+    return state.withView(view).withTabs(new SiteState.Tabs(tabs, prefix + POST));
   }
 
   String description() {
@@ -78,17 +86,26 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
   /// another writer arrives after the check.
   void write(Path site) throws IOException {
     NewerWorld.requireOlderForm(site);
+    writeDesign(site);
+  }
+
+  void write(World world) throws IOException {
+    world.checkCurrent();
+    writeDesign(world.format().root().resolve(world.assembly().name()));
+  }
+
+  private void writeDesign(Path site) throws IOException {
     var plots = site.resolve("plots");
     if (Files.exists(plots, LinkOption.NOFOLLOW_LINKS)) {
       if (!Files.isDirectory(plots, LinkOption.NOFOLLOW_LINKS))
-        throw new IOException("plots is not a site folder.");
+        throw new IOException("Choose a different folder for plots.");
     } else Files.createDirectory(plots);
     var post = site.resolve(POST);
     var east = site.resolve(CANOPY);
     if (Files.exists(post, LinkOption.NOFOLLOW_LINKS)
         || Files.exists(east, LinkOption.NOFOLLOW_LINKS))
       throw new IOException(
-          "plots/post.ae or plots/east.ae already exists. Open the site to use your files.");
+          "plots/post.ae or plots/east.ae already exists. Open the world to use your files.");
     Files.writeString(
         post,
         box("post", x, postMinY, z, x, roofY - 1, z, STONE),
@@ -103,7 +120,7 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
     } catch (IOException failure) {
       throw new IOException(
           "Studio created plots/post.ae but could not create plots/east.ae. "
-              + "Open the site to review the file.",
+              + "Open the world to review the file.",
           failure);
     }
   }

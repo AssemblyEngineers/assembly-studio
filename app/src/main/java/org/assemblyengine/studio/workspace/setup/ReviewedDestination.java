@@ -55,7 +55,7 @@ record ReviewedDestination(Path file, Identity identity) {
         return new Inspection.Problem("The server " + name + " is no longer in the servers file.");
       }
       if (!listsSite(site, server)) {
-        return new Inspection.Problem("The server " + name + " no longer lists this site.");
+        return new Inspection.Problem("The server " + name + " no longer lists this world.");
       }
       return new Inspection.Found(of(file, server));
     } catch (ServerConfiguration.ReadException | SecurityException failure) {

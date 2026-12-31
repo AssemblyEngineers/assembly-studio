@@ -106,12 +106,19 @@ class SiteServersTest {
     h.click("startNext");
     h.await("the fetch", () -> h.journey.registry != null && !h.journey.running());
 
-    var state = SiteMemory.prepare(h.preferences.siteStatesDirectory(), h.site()).saved();
+    var state = SiteMemory.prepare(h.worldSettings(), h.site()).saved();
     assertEquals(file, state.serversFile());
     assertEquals("main", state.server());
     assertEquals(new SiteState.ServerFacts(true, 25575), state.serverFacts());
 
-    var defaults = CommandTestHooks.loadDefaults(h.site(), h.preferences, null, null, null, state);
+    var scope = new org.assemblyengine.studio.workspace.site.SiteScope(h.site(), h.journey.world);
+    var defaults =
+        CommandTestHooks.loadDefaults(
+            scope,
+            h.preferences,
+            null,
+            state,
+            java.util.EnumSet.allOf(org.assemblyengine.studio.workspace.command.CommandForm.class));
     assertNull(defaults.serverChoices().problem());
     onEdt(() -> {
       for (var form : forms(h.site(), h.preferences)) {

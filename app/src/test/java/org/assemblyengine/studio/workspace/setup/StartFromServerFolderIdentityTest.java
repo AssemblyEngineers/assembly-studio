@@ -12,7 +12,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.junit.jupiter.api.AfterEach;
@@ -84,8 +83,7 @@ class StartFromServerFolderIdentityTest {
     h.click("startNext");
     assertFetchBlocked(h, handoff.fetches);
     assertTrue(replaced.get());
-    assertEquals(
-        SiteFile.starter("harbor"), Files.readString(original(site).resolve(SiteFile.NAME)));
+    assertTrue(Files.isRegularFile(original(site).resolve("world.ae")));
   }
 
   @Test
@@ -93,16 +91,16 @@ class StartFromServerFolderIdentityTest {
     var h = atFetch(false);
     h.click("startNext");
     h.await("the finished fetch", () -> h.journey.registry != null && !h.journey.running());
-    assertEquals("Open the site", h.wizardNextLabel());
+    assertEquals("Open the world", h.wizardNextLabel());
 
     var site = h.site();
     replace(site, false);
     h.click("startNext");
     assertTrue(h.opened.isEmpty());
     assertFalse(h.closed);
-    assertTrue(h.text("startFetchProblem").contains("site folder changed"));
+    assertTrue(h.text("startFetchProblem").contains("world folder changed"));
 
-    Files.delete(site.resolve(SiteFile.NAME));
+    Files.delete(site.resolve("world.ae"));
     Files.delete(site);
     Files.move(original(site), site);
     h.click("startNext");
@@ -131,13 +129,17 @@ class StartFromServerFolderIdentityTest {
     var h = new StartHarness(temp, true);
     harness = h;
     h.goTo(5);
-    var file = h.site().resolve(SiteFile.NAME);
+    h.ae.refuse("registry", "fetch registry", "AE6017", "unfinished", "Stopped");
+    h.click("startNext");
+    h.await("the failed fetch", () -> !h.journey.running());
+    h.ae.registry();
+    var file = h.site().resolve("world.ae");
     Files.setLastModifiedTime(file, FileTime.fromMillis(10_000));
     var before = Files.getLastModifiedTime(file);
 
     h.click("startNext");
     h.await("the finished fetch", () -> h.journey.registry != null && !h.journey.running());
-    assertEquals("Open the site", h.wizardNextLabel());
+    assertEquals("Open the world", h.wizardNextLabel());
     assertEquals(before, Files.getLastModifiedTime(file));
     assertEquals(SiteTrust.TRUSTED, h.preferences.siteTrust(h.site()));
   }
@@ -145,16 +147,21 @@ class StartFromServerFolderIdentityTest {
   @Test
   void setupLeavesALinkedSiteFileAloneEvenWhenItsBytesMatch() throws Exception {
     var h = atFetch(false);
-    var file = h.site().resolve(SiteFile.NAME);
+    h.ae.refuse("registry", "fetch registry", "AE6017", "unfinished", "Stopped");
+    h.click("startNext");
+    h.await("the failed fetch", () -> !h.journey.running());
+    h.ae.registry();
+    var file = h.site().resolve("world.ae");
+    var original = Files.readString(file);
     var outside = Files.move(file, temp.resolve("original.ae"));
     Files.createSymbolicLink(file, outside);
 
     h.click("startNext");
-    h.await("the finished fetch", () -> h.journey.registry != null && !h.journey.running());
-    assertEquals("Open the site", h.wizardNextLabel());
-    assertTrue(h.text("startFetchResult").contains("Studio left it as it is"));
+    h.await("the refused fetch", () -> !h.journey.running());
+    assertEquals("Retry fetch", h.wizardNextLabel());
+    assertNull(h.journey.registry);
     assertTrue(Files.isSymbolicLink(file));
-    assertEquals(SiteFile.starter("harbor"), Files.readString(outside));
+    assertEquals(original, Files.readString(outside));
     assertEquals(SiteTrust.UNASKED, h.preferences.siteTrust(h.site()));
   }
 
@@ -179,7 +186,8 @@ class StartFromServerFolderIdentityTest {
         Files.createSymbolicLink(site, original);
       } else {
         Files.createDirectory(site);
-        Files.copy(original.resolve(SiteFile.NAME), site.resolve(SiteFile.NAME));
+        if (Files.exists(original.resolve("world.ae")))
+          Files.copy(original.resolve("world.ae"), site.resolve("world.ae"));
       }
     } catch (IOException failure) {
       throw new UncheckedIOException(failure);
@@ -190,13 +198,13 @@ class StartFromServerFolderIdentityTest {
     h.await("the fetch to settle", () -> !h.journey.running());
     assertEquals(
         fetches, h.calls().stream().filter(call -> call.contains(" --json fetch ")).count());
-    assertTrue(h.text("startFetchProblem").contains("site folder changed"));
+    assertTrue(h.text("startFetchProblem").contains("world folder changed"));
     assertEquals("Retry fetch", h.wizardNextLabel());
     assertNull(h.journey.registry);
     assertEquals("", h.text("startFetchResult"));
     assertTrue(h.opened.isEmpty());
     assertEquals(SiteTrust.UNASKED, h.preferences.siteTrust(h.site()));
-    assertEquals(SiteFile.starter("harbor"), Files.readString(h.site().resolve(SiteFile.NAME)));
+    assertFalse(Files.exists(h.site().resolve("site.ae")));
     assertFalse(Files.exists(h.site().resolve(".ae")));
   }
 }

@@ -18,6 +18,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldInspection.World;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineOutcome;
 import org.assemblyengine.studio.cli.FetchTiles;
@@ -98,8 +99,11 @@ final class Journey {
   Runnable beforeSiteFolder = () -> {};
   // The account Studio runs as, which must own the site's folder. A test gives another.
   Supplier<String> currentUser = () -> System.getProperty("user.name");
-  // The text written to site.ae, so a later rewrite leaves a file the person changed alone.
-  @Nullable String siteText;
+  // An already listed world may be resumed after inspecting its exact scope.
+  boolean existingWorld;
+  @Nullable World world;
+  @Nullable World infoWorld;
+  @Nullable NewWorld createdWorld;
 
   ServerInfo.@Nullable Info info;
   ServerInfo.@Nullable Dimension dimension;
@@ -118,12 +122,15 @@ final class Journey {
   /// the first command only if it belongs to that same read.
   record FetchReview(
       @Nullable FolderIdentity folder,
+      NewWorld request,
+      @Nullable Invocation creation,
       SiteState.Region region,
       ServerInfo.Dimension dimension,
       ServerRead snapshot,
       ServerRead registry,
       @Nullable FetchedSnapshot reusable) {
     List<Invocation> commands() {
+      if (creation != null) return List.of(creation, snapshot.invocation(), registry.invocation());
       return reusable == null
           ? List.of(snapshot.invocation(), registry.invocation())
           : List.of(registry.invocation());
@@ -307,21 +314,13 @@ final class Journey {
     example = null;
   }
 
-  /// The stores the fetch writes into the site's `.ae` folder. Anything else there, such as the
+  /// The stores the fetch writes into the world’s `.ae` folder. Anything else there, such as the
   /// components an `ae.lock` names, was not put there by this wizard.
   private static final Set<String> FETCH_STORES =
       Set.of("snapshots", "registry", "manifests", "fetches");
 
-  /// Records the site as trusted, as the Trust this site button does, once the wizard has finished
-  /// making it. Returns whether it did.
-  ///
-  /// Trust lets the engine run code from the site's extensions, so it is given only to a folder
-  /// that holds nothing but what this wizard put there: the site step made the folder itself, it is
-  /// still that folder at the same real path, the person running Studio owns it, nobody else can
-  /// replace it (see [#safelyHeld]), `site.ae` is still the text Studio wrote, and nothing is
-  /// beside it but the `.ae` folder holding only the stores the fetch writes. Anything else, such
-  /// as an `ae.lock`, a `.ae/components` folder or a changed `site.ae`, leaves the site to be asked
-  /// about when it opens.
+  /// Only a freshly created world with the exact reviewed files and the fetch stores may be trusted
+  /// automatically. A resumed world or an adopted folder must be reviewed by the user.
   boolean trustMadeSite() {
     try {
       var site = madeSite();
@@ -343,13 +342,15 @@ final class Journey {
 
   /// Captures what the wizard made so a worker can recheck it without reading mutable step state.
   @Nullable MadeSite madeSite() {
-    if (!siteCreated || !siteFolderMade || siteIdentity == null || siteText == null) return null;
+    if (!siteFolderMade || siteIdentity == null || createdWorld == null || world == null)
+      return null;
     // Making the site sets the folder together with its identity.
     var folder = Objects.requireNonNull(siteFolder);
-    return new MadeSite(folder, siteIdentity, siteText, currentUser.get());
+    return new MadeSite(folder, siteIdentity, createdWorld, world, currentUser.get());
   }
 
-  record MadeSite(Path folder, FolderIdentity identity, String text, String user) {
+  record MadeSite(
+      Path folder, FolderIdentity identity, NewWorld request, World world, String user) {
     Path real() {
       return identity.real();
     }
@@ -373,31 +374,46 @@ final class Journey {
         return identity.matches(folder)
             && Files.getOwner(real(), LinkOption.NOFOLLOW_LINKS).getName().equals(user)
             && safelyHeld(real(), user)
-            && hasOnlyWizardFiles(real(), text, user, afterProbe);
+            && hasOnlyWizardFiles(request, user, afterProbe);
       } catch (IOException | RuntimeException unreadable) {
         return false;
       }
     }
   }
 
-  private static boolean hasOnlyWizardFiles(Path real, String text, String user, boolean afterProbe)
+  private static boolean hasOnlyWizardFiles(NewWorld request, String user, boolean afterProbe)
       throws IOException {
-    var file = real.resolve(SiteFile.NAME);
-    if (!SiteFile.hasText(file, text)) return false;
-    var stores = real.resolve(".ae");
+    var real = request.root();
+    var stores = real.resolve(".ae-world");
+    var assembly = real.resolve(request.assembly().name());
+    if (!Files.isDirectory(stores, LinkOption.NOFOLLOW_LINKS)
+        || !Files.isDirectory(assembly, LinkOption.NOFOLLOW_LINKS)
+        || !ownedAndHeld(stores, user)
+        || !ownedAndHeld(assembly, user)) return false;
+    for (var file : request.files()) {
+      if (!SiteFile.hasText(file.path(), file.text())) return false;
+    }
     try (var entries = Files.list(real)) {
       if (!entries.allMatch(
           entry ->
-              entry.equals(file)
-                  || (entry.equals(stores) && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS))))
-        return false;
+              entry.equals(real.resolve("world.ae"))
+                  || entry.equals(assembly)
+                  || entry.equals(stores))) return false;
     }
-    if (!Files.exists(stores, LinkOption.NOFOLLOW_LINKS)) return true;
+    try (var entries = Files.list(assembly)) {
+      if (!entries.allMatch(entry -> entry.equals(assembly.resolve("assembly.ae")))) return false;
+    }
+    return hasOnlyStores(stores, user, afterProbe);
+  }
+
+  private static boolean hasOnlyStores(Path stores, String user, boolean afterProbe)
+      throws IOException {
     try (var entries = Files.list(stores)) {
       var paths = entries.iterator();
       while (paths.hasNext()) {
         var entry = paths.next();
         var name = entry.getFileName().toString();
+        if (name.equals("format.json")) continue;
         if (!Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) return false;
         if (FETCH_STORES.contains(name)) continue;
         if (!afterProbe || !name.equals("jobs") || !hasOnlyProbeLedger(entry, user)) return false;
@@ -623,7 +639,7 @@ final class Journey {
     private EngineOutcome<T> launch(Function<StreamingRunner.Listener, EngineOutcome<T>> work) {
       if (lease == null) {
         return new EngineOutcome.NotRun<>(
-            "Another command is using this site. Wait for it to finish.");
+            "Another command is using this world. Wait for it to finish.");
       }
       return serverProblem == null
           ? work.apply(this)
@@ -689,6 +705,8 @@ final class Journey {
       // A late exit releases the site. It cannot make previously captured output usable.
       try {
         if (uncertain) entry().finishWithUnknownOutcome();
+        else if (settled instanceof EngineOutcome.Done<?> && lifecycle == null)
+          entry().completedWithoutEvents();
         else entry().settle("The command did not start.");
       } catch (RuntimeException | Error failure) {
         command = null;

@@ -48,7 +48,7 @@ public final class Actions {
     // shown first and runs in the Run pane; the fetch is read-only, so this has a key and the fetch
     // has none beyond the dialog's own buttons.
     addKeyedLocal(
-        "file.start-from-server", "New site from a server…", "shift meta O", "ctrl shift O");
+        "file.start-from-server", "New world from a server…", "shift meta O", "ctrl shift O");
     // Creates an empty file in the site folder, which is a local document, and runs no command.
     addKeyedLocal("file.new-design", "New design file…", "meta N", "ctrl N", "create add");
     addLocal("file.refresh-site", "Refresh site files");

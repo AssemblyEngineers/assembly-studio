@@ -75,6 +75,16 @@ public final class CommandTestHooks {
     return CommandDefaults.load(site, preferences, accepted, state, forms);
   }
 
+  public static CommandDefaults loadDefaults(
+      org.assemblyengine.studio.workspace.site.SiteScope scope,
+      StudioPreferences preferences,
+      LanguageContext accepted,
+      SiteState state,
+      Set<CommandForm> forms)
+      throws IOException {
+    return CommandDefaults.load(scope, preferences, accepted, state, forms, true);
+  }
+
   public static CommandDefaults.LocalFiles localFiles(Path site, StudioPreferences preferences) {
     return CommandDefaults.LocalFiles.read(site, preferences);
   }

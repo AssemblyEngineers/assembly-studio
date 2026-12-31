@@ -25,10 +25,12 @@ import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.serve.ServeError;
+import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.plan.ArtifactBrowserTest;
 import org.assemblyengine.studio.workspace.plan.PlanGenerationPanel;
@@ -82,7 +84,7 @@ class StarterPlacementWizardTest {
       fetch(wizard, new Terrain(-64, 384, !mode.equals("placement-clear")));
       var wire = useProbeFixture(wizard, mode);
       wizard.click("startAddExample");
-      var note = changeSite ? "site changed" : "Added plots/post.ae";
+      var note = changeSite ? "world changed" : "Added plots/post.ae";
       wizard.await("the placement decision", () -> wizard.shown("startExampleNote").contains(note));
       assertTrue(LiveLanguageServer.awaitClosed(Duration.ofSeconds(8)));
       var methods =
@@ -98,8 +100,8 @@ class StarterPlacementWizardTest {
       expected.addAll(Collections.nCopies(probes, "ae/scene/probeColumns"));
       expected.addAll(List.of("shutdown", "exit"));
       assertEquals(expected, methods);
-      if (changeSite) assertTrue(Files.notExists(wizard.site().resolve("plots")));
-      else assertTrue(Files.isRegularFile(wizard.site().resolve(CANOPY)));
+      if (changeSite) assertTrue(Files.notExists(wizard.site().resolve("main/plots")));
+      else assertTrue(Files.isRegularFile(wizard.site().resolve("main").resolve(CANOPY)));
     } finally {
       wizard.close();
     }
@@ -112,6 +114,15 @@ class StarterPlacementWizardTest {
       Files.copy(fixture, executable);
     }
     assertTrue(executable.toFile().setExecutable(true));
+    var source = Files.readString(executable);
+    var end = source.indexOf('\n') + 1;
+    Files.writeString(
+        executable,
+        source.substring(0, end)
+            + "import os, sys\nif sys.argv[1:2] == ['world']:\n    os.execv('"
+            + wizard.ae.executable()
+            + "', ['ae'] + sys.argv[1:])\n"
+            + source.substring(end));
     Files.writeString(folder.resolve("mode"), mode);
     StartHarness.onEdt(() -> wizard.useEngine(Engine.of(executable)));
     return folder.resolve("wire.jsonl");
@@ -130,7 +141,7 @@ class StarterPlacementWizardTest {
           () -> wizard.shown("startExampleNote").contains("cannot check"));
       assertFalse(
           StartHarness.onEdt(() -> wizard.find(JButton.class, "startAddExample").isVisible()));
-      assertTrue(Files.notExists(wizard.site().resolve("plots")));
+      assertTrue(Files.notExists(wizard.site().resolve("main/plots")));
     } finally {
       wizard.close();
     }
@@ -142,7 +153,12 @@ class StarterPlacementWizardTest {
     Inputs inputs;
     try {
       inputs = fetch(wizard, terrain);
-      StartHarness.onEdt(() -> wizard.useEngine(Engine.of(AE)));
+      var legacy = wizard.site().resolveSibling("fixture");
+      Files.writeString(
+          legacy.resolve("site.ae"),
+          SiteFile.forRegion(
+              "harbor", "minecraft:overworld", terrain.minY(), terrain.height(), -1, -1, 1, 1));
+      StartHarness.onEdt(() -> wizard.useLegacyProbe(legacy, Engine.of(AE)));
       var offered = wizard.text("startExampleNote");
       assertTrue(
           StartHarness.onEdt(() -> wizard.find(JButton.class, "startAddExample").isVisible()),
@@ -155,10 +171,10 @@ class StarterPlacementWizardTest {
       var note = wizard.text("startExampleNote");
       assertTrue(note.contains("Added plots/post.ae"), note);
       assertTrue(
-          Files.readString(site.resolve(POST))
+          Files.readString(site.resolve("main").resolve(POST))
               .contains("min = [%d, 64, %d] max = [%d, %d, %d]".formatted(x, z, x, roof - 1, z)));
       assertTrue(
-          Files.readString(site.resolve(CANOPY))
+          Files.readString(site.resolve("main").resolve(CANOPY))
               .contains(
                   "min = [%d, %d, %d] max = [%d, %d, %d]"
                       .formatted(x, roof, z, x + 2, roof, z + 2)));
@@ -167,7 +183,22 @@ class StarterPlacementWizardTest {
     } finally {
       wizard.close();
     }
-    openAndPlan(wizard, DemoSite.openLocal(wizard.opened.getFirst()), inputs);
+    var world = wizard.opened.getFirst();
+    var legacy = world.resolveSibling("fixture");
+    var stateDir = wizard.preferences.siteStatesDirectory();
+    var state = SiteStateStore.open(wizard.worldSettings(), world).load();
+    state =
+        state.withTabs(
+            new org.assemblyengine.studio.settings.SiteState.Tabs(
+                List.of(
+                    new org.assemblyengine.studio.settings.SiteState.OpenTab(POST.toString(), 1, 7),
+                    new org.assemblyengine.studio.settings.SiteState.OpenTab(
+                        CANOPY.toString(), 1, 7)),
+                POST.toString()));
+    SiteStateStore.open(stateDir, legacy).queueSave(state).get();
+    wizard.preferences.setSiteTrust(legacy, true);
+    Files.move(world.resolve("main/plots"), legacy.resolve("plots"));
+    openAndPlan(wizard, DemoSite.openLocal(legacy), inputs);
   }
 
   private static Inputs fetch(StartHarness wizard, Terrain terrain) throws Exception {
@@ -186,13 +217,21 @@ class StarterPlacementWizardTest {
     wizard.set("startRegionCountZ", "1");
     wizard.click("startNext");
     wizard.click("startNext");
-    var inputs = terrain.save(wizard.site());
+    var inputs = terrain.save(Files.createDirectory(wizard.site().resolveSibling("fixture")));
     Files.writeString(bin.resolve("snapshot.out"), fetchEvents("snapshot", inputs.snapshot()));
     Files.writeString(bin.resolve("registry.out"), fetchEvents("registry", inputs.registry()));
     wizard.click("startNext");
     wizard.await(
         "fetch completion",
-        () -> "Open the site".equals(wizard.find(JButton.class, "startNext").getText()));
+        () -> "Open the world".equals(wizard.find(JButton.class, "startNext").getText()));
+    try (var stores = Files.walk(wizard.site().resolveSibling("fixture/.ae"))) {
+      for (var file : stores.filter(Files::isRegularFile).toList()) {
+        var relative = wizard.site().resolveSibling("fixture/.ae").relativize(file);
+        var target = wizard.site().resolve(".ae-world").resolve(relative);
+        Files.createDirectories(target.getParent());
+        Files.copy(file, target);
+      }
+    }
     return inputs;
   }
 

@@ -82,6 +82,12 @@ public final class StartHarness {
     journey.engine = engine;
   }
 
+  /// The pinned legacy Engine still exercises its real terrain reader against a separate fixture.
+  public void useLegacyProbe(Path legacy, Engine engine) {
+    var probe = StarterProbe.local();
+    journey.starterProbe = (ignored, site, query) -> probe.read(engine, legacy, query);
+  }
+
   /// Makes the journey's starter probe fail with this error, for tests outside the start package.
   public void failStarterProbe(Supplier<? extends IOException> failure) {
     journey.starterProbe =
@@ -173,7 +179,7 @@ public final class StartHarness {
     if (!confirm) return;
     try {
       var plan =
-          mode == ServerEditPanel.Mode.ADD_SITE
+          mode.addsFolder()
               ? file.addSite(selected.name(), newSite)
               : file.add(new Server("main", 25575, true, List.of(newSite), new ServerKey(KEY)));
       assertTrue(plan.valid(), plan.problems().toString());
@@ -318,6 +324,11 @@ public final class StartHarness {
   }
 
   /// The folder the new site goes in, by its real path, as the Engine compares sites.
+  public Path worldSettings() {
+    return org.assemblyengine.studio.workspace.site.SiteScope.worldSettings(
+        preferences.siteStatesDirectory(), "harbor", "main");
+  }
+
   public Path site() throws Exception {
     return sites.toRealPath().resolve("harbor");
   }

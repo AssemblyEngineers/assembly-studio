@@ -28,21 +28,11 @@ import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.jspecify.annotations.Nullable;
 
-/// The way from a server to a site on screen: a dialog of six steps that takes a person who has a
-/// server and no site to their world in the 3D view.
-///
-/// The steps are choosing the server, naming the site (which lists it under the server and makes
-/// it), choosing a dimension with `ae info`, choosing a region, getting the asset archive, and
-/// fetching. Every command that reaches the server is shown before it runs and runs in the Run pane
-/// beside the step. The only things Studio writes before the last step are the two that the person
-/// confirms: the entry in `servers.json`, and the site's folder. When the fetch finishes, Studio
-/// records the folder it made as trusted, so the site opens without asking.
-///
-/// The dialog is not tied to a window. It is given a function that opens a site, which it calls
-/// when the person chooses to open the one they fetched.
+/// Guided setup lists the folder in servers.json and uses ae info to choose a dimension. Confirming
+/// the fetch creates a world with one assembly and saves the region and block list.
 public final class StartFromServer extends DialogScaffold {
   private static final String CARD_PREFIX = "step";
-  private static final String TITLE = "New site from a server";
+  private static final String TITLE = "New world from a server";
 
   /// Why a step cannot go on while one of its commands runs.
   static final String WAIT_FOR_COMMAND = "Wait for the command in the Run pane to finish.";
@@ -115,9 +105,9 @@ public final class StartFromServer extends DialogScaffold {
     journey.owner = this;
   }
 
-  /// Opens the dialog over `parent`. It closes itself when the person cancels or opens the site.
+  /// Opens the dialog over `parent`. It closes itself when the person cancels or opens the world.
   ///
-  /// @param openSite called with the site's folder when the person chooses to open it
+  /// @param openSite called with the world’s folder when the person chooses to open it
   public static JDialog show(
       @Nullable Component parent, StudioPreferences preferences, Consumer<Path> openSite) {
     return show(parent, preferences, new SiteCommandOwnership(), openSite);
@@ -248,14 +238,18 @@ public final class StartFromServer extends DialogScaffold {
     // Blocked, not disabled: a keyboard user reaches the button and hears why.
     Buttons.block(next, running ? WAIT_FOR_COMMAND : step.blocker());
     back.setEnabled(index > 0 && step.mayGoBack() && !running);
-    boolean opens = index == steps.size() - 1 && next.getText().equals("Open the site");
+    back.setToolTipText(
+        index == steps.size() - 1 && journey.world != null
+            ? "This world already has its bounds. Start again in a new folder to choose another region."
+            : null);
+    boolean opens = index == steps.size() - 1 && next.getText().equals("Open the world");
     closeLabel(opens ? "Close" : "Cancel");
     revalidate();
     repaint();
   }
 
   /// Ends what is running, saves what the person asked to keep, and closes the dialog. Nothing is
-  /// undone: the site and the entry in servers.json exist once they were confirmed.
+  /// undone: confirmed changes to servers.json and a completed world can survive cancellation.
   void close() {
     journey.close();
   }

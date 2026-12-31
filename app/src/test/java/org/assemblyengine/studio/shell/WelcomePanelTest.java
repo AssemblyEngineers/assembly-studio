@@ -105,7 +105,7 @@ final class WelcomePanelTest {
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(hasLabel(panel, "Open or start a site"));
       assertTrue(hasLabel(panel, "Open a site"));
-      assertTrue(hasLabel(panel, "New site from a server"));
+      assertTrue(hasLabel(panel, "New world from a server"));
       assertFalse(hasLabel(panel, "No engine found"));
       assertFalse(hasLabel(panel, "Recent sites"));
       assertNull(named(panel, JTextField.class, "recentSiteFilter"));

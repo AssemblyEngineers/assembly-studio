@@ -67,7 +67,23 @@ public final class ServerInfo {
       return new EngineOutcome.NotRun<>("This is not the ae info command.");
     }
     var server = args.get(5);
-    return Streamed.run(runner, invocation, listener, (out, exit) -> parse(out, exit, server));
+    if (invocation.world() == null)
+      return Streamed.run(runner, invocation, listener, (out, exit) -> parse(out, exit, server));
+    if (!reviewedInfo(invocation))
+      return new EngineOutcome.NotRun<>("This is not the reviewed world’s info command.");
+    return Streamed.fetch(runner, invocation, listener, (out, exit) -> parse(out, exit, server));
+  }
+
+  private static boolean reviewedInfo(Invocation command) {
+    var args = command.arguments();
+    var engine = command.engine();
+    if (engine == null) return false;
+    try {
+      var expected = invocation(engine, command.directory(), Path.of(args.get(3)), args.get(5));
+      return command.equals(expected.inWorld(command.world()));
+    } catch (IllegalArgumentException invalid) {
+      return false;
+    }
   }
 
   /// Reads the whole stream of an `ae info` run.

@@ -31,6 +31,23 @@ final class Streamed {
       Invocation invocation,
       StreamingRunner.Listener listener,
       BiFunction<String, Integer, EngineOutcome<T>> parse) {
+    return run(runner::run, invocation, listener, parse);
+  }
+
+  /// Only the validated fetch adapters may request a fresh world inspection before launch.
+  static <T> EngineOutcome<T> fetch(
+      StreamingRunner runner,
+      Invocation invocation,
+      StreamingRunner.Listener listener,
+      BiFunction<String, Integer, EngineOutcome<T>> parse) {
+    return run(runner::fetch, invocation, listener, parse);
+  }
+
+  private static <T> EngineOutcome<T> run(
+      BiFunction<Invocation, StreamingRunner.Listener, ProcessRunner.Result> launch,
+      Invocation invocation,
+      StreamingRunner.Listener listener,
+      BiFunction<String, Integer, EngineOutcome<T>> parse) {
     if (SwingUtilities.isEventDispatchThread()) {
       return new EngineOutcome.NotRun<>("A command does not run on the event thread.");
     }
@@ -38,7 +55,7 @@ final class Streamed {
     if (pathError != null) {
       return new EngineOutcome.NotRun<>("Studio can’t run this command: " + pathError);
     }
-    var result = runner.run(invocation, listener);
+    var result = launch.apply(invocation, listener);
     if (result.lifecycle().releaseBlocked()) {
       return EngineOutcome.NotRun.terminationUnconfirmed();
     }

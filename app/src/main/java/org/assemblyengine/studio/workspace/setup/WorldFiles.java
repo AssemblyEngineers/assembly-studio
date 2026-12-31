@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.SequencedMap;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SiteFile;
+import org.assemblyengine.studio.contracts.SiteFile.FolderIdentity;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
@@ -20,15 +21,21 @@ final class WorldFiles {
   private record Entry(Object key, @Nullable String text) {}
 
   private final Path root;
+  private boolean removeRoot;
   private final SequencedMap<Path, Entry> entries = new LinkedHashMap<>();
 
   WorldFiles(Path root) {
     this.root = root;
   }
 
-  void claim() throws IOException {
-    checkDestination();
-    Files.createDirectory(root);
+  void claim(@Nullable FolderIdentity reserved) throws IOException {
+    checkDestination(root, reserved != null);
+    if (reserved == null) {
+      Files.createDirectory(root);
+      removeRoot = true;
+    } else if (!reserved.matches(root)) {
+      throw new IOException("The world folder changed: " + root);
+    }
     try {
       entries.put(root, new Entry(key(root, true), null));
     } catch (IOException | RuntimeException failure) {
@@ -50,7 +57,7 @@ final class WorldFiles {
     entries.putAll(candidate);
   }
 
-  private void checkDestination() throws IOException {
+  static void checkDestination(Path root, boolean allowExisting) throws IOException {
     Path parent = Objects.requireNonNull(root.getParent());
     if (!Files.isDirectory(parent) || !parent.toRealPath().toString().equals(parent.toString()))
       throw new IOException("Choose an existing folder without links: " + parent);
@@ -66,7 +73,9 @@ final class WorldFiles {
     NewerWorld.checkConversion(root);
     try (var children = Files.list(parent)) {
       if (children.anyMatch(
-          path -> path.getFileName().toString().equalsIgnoreCase(root.getFileName().toString())))
+          path ->
+              path.getFileName().toString().equalsIgnoreCase(root.getFileName().toString())
+                  && !(allowExisting && path.equals(root))))
         throw new IOException("Choose a new folder. This name is already in use: " + root);
     }
   }
@@ -128,6 +137,7 @@ final class WorldFiles {
     }
     for (var item : entries.reversed().entrySet()) {
       Path path = item.getKey();
+      if (path.equals(root) && !removeRoot) return;
       try {
         for (Path folder = path;
             folder != null && folder.startsWith(root);

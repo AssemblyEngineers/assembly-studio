@@ -65,7 +65,7 @@ final class ServerStep implements WizardStep {
     var note = WizardStep.text("startServersNote", "text-secondary");
     note.setText(
         "The review of changes to servers.json never shows keys. If you add a server, you enter"
-            + " its details after naming the site and review the changes before anything is written.");
+            + " its details after naming the world and review the changes before anything is written.");
     panel =
         WizardStep.page(
             FormLayout.form()
@@ -85,7 +85,7 @@ final class ServerStep implements WizardStep {
         + (server.sandbox() ? ", sandbox" : "")
         + ", "
         + server.sites().size()
-        + (server.sites().size() == 1 ? " site" : " sites");
+        + (server.sites().size() == 1 ? " folder" : " folders");
   }
 
   /// Where the servers file is read from unless the person chooses: the one they chose in the
@@ -108,7 +108,7 @@ final class ServerStep implements WizardStep {
   @Override
   public String explanation() {
     return "The server holds the world you start from. Studio reads it and stores a copy of the part"
-        + " you choose in your own site.";
+        + " you choose in your own world.";
   }
 
   @Override

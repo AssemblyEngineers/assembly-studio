@@ -74,7 +74,7 @@ def serve(mode, log, first):
             if mode == "slow-both":
                 time.sleep(1.8)
             if mode == "placement-change-site":
-                Path("site.ae").write_text("# Edited\n")
+                Path("main/assembly.ae").write_text("# Edited\n")
             result = answer(message["params"], mode)
             if mode == "malformed":
                 result["snapshot"] = "sha256:" + "0" * 64

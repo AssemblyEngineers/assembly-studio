@@ -8,7 +8,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.PathText;
 
 /// The question Studio asks before it starts a site's Engine or loads its approved extensions. A
-/// site that New site from a server made and finished is not asked about: the wizard records trust
+/// site that New world from a server made and finished is not asked about: the wizard records trust
 /// for it when it finishes.
 public final class TrustDialog {
   private static final String RUN = "Trust this site";
