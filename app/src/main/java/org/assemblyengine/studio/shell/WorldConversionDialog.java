@@ -29,7 +29,7 @@ public enum WorldConversionDialog {
       "Convert site",
       "Convert files",
       "Planning, applying and rolling back with the new Engine require conversion. "
-          + "Version 0.5.1 is the last client for the original files. Finish outstanding work there. "
+          + "Version 0.5.2 is the last client for the original files. Finish outstanding work there. "
           + "Close all other editors and older clients. Keep a separate copy. "
           + "Undo ends at the first change, including a design edit. Studio keeps the old site’s "
           + "checkpoints and window settings for use after undo."),
@@ -37,7 +37,7 @@ public enum WorldConversionDialog {
       "file.undo-conversion",
       "Undo conversion",
       "Restore original files",
-      "Restore the original site files for 0.5.1. This leaves blocks, server records and "
+      "Restore the original site files for 0.5.2. This leaves blocks, server records and "
           + "server policy unchanged. Undo ends at the first change, including a design edit. "
           + "Close all other editors and clients first."),
   RECOVER(
@@ -76,13 +76,17 @@ public enum WorldConversionDialog {
     return title;
   }
 
+  String intro(Path root) {
+    return root + "\n" + effect;
+  }
+
   public @Nullable String chooseAssembly(Component owner, Path root) {
     var field = new TextField("Assembly name", "");
     var error = Prose.small("", "danger-text");
     var dialog =
         new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
             .heading("Choose an assembly name")
-            .intro(root + "\n" + effect)
+            .intro(intro(root))
             .body(FormLayout.form().field("Assembly name", field))
             .buttonNote(error)
             .closeLabel("Cancel")
@@ -117,7 +121,7 @@ public enum WorldConversionDialog {
     var dialog =
         new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.WORLD_OR_SERVER)
             .heading(review.refusals().isEmpty() ? title + "?" : title + " unavailable")
-            .intro(review.invocation().directory() + "\n" + effect)
+            .intro(intro(review.invocation().directory()))
             .fill(new JScrollPane(details), 10)
             .command(command)
             .closeLabel("Cancel")

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.shell;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import org.assemblyengine.studio.artifacts.ConversionPreview;
@@ -10,6 +11,20 @@ import org.assemblyengine.studio.artifacts.ConversionPreview.Finding;
 import org.junit.jupiter.api.Test;
 
 class WorldConversionDialogTest {
+  @Test
+  void conversionAndUndoNameTheLastClientForOriginalFiles() {
+    var site = Path.of("hall");
+    assertTrue(
+        WorldConversionDialog.CONVERT
+            .intro(site)
+            .contains(
+                "Version 0.5.2 is the last client for the original files. Finish outstanding work there."));
+    assertTrue(
+        WorldConversionDialog.UNDO
+            .intro(site)
+            .contains("Restore the original site files for 0.5.2."));
+  }
+
   @Test
   void previewKeepsTheFullInventoryAndShowsClientRefusalsOutsideIt() {
     var preview =
