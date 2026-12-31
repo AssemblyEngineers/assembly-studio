@@ -466,15 +466,31 @@ final class WelcomeActionsTest {
       SwingUtilities.invokeAndWait(frame::dispose);
       frame.writerShutdown().get(10, TimeUnit.SECONDS);
       assertTrue(LiveLanguageServer.awaitSite(site, Duration.ofSeconds(10)));
-      var panel = (WelcomePanel) welcome.get().getContentPane();
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(frame.isDisplayable());
         assertTrue(welcome.get().isDisplayable());
         assertEquals(List.of(site), recentPaths(preferences), "closing does not forget a site");
+        welcome.get().dispose();
       });
-      // Moving the world while the Engine can still write to it races the close-time check.
+
+      // Reopen without Engine writers. A fresh Welcome finishes its initial check before the
+      // move, so only the workspace's windowClosed callback can discover the missing folder.
+      preferences.setSiteTrust(site, false);
+      SwingUtilities.invokeAndWait(() -> screens.openWorkspace(site, null));
+      awaitOnEdt(() -> openWorkspace() != null);
+      var readOnly = openWorkspace();
+      WorkspaceTestSupport.awaitLoaded((WorkspaceView) readOnly.getContentPane());
+      SwingUtilities.invokeAndWait(() -> {
+        welcome.set(screens.welcome());
+        welcome.get().setVisible(true);
+      });
+      var panel = (WelcomePanel) welcome.get().getContentPane();
+      panel.recentsReady().toCompletableFuture().get(10, TimeUnit.SECONDS);
+      awaitOnEdt(() -> button(welcome.get(), "openRecentSite") != null);
       Files.move(site, temp.resolve("moved-earthworks"));
-      SwingUtilities.invokeAndWait(() -> panel.recheckClosedSite(site));
+      SwingUtilities.invokeAndWait(readOnly::dispose);
+      readOnly.writerShutdown().get(10, TimeUnit.SECONDS);
+      assertFalse(Files.exists(site));
       awaitOnEdt(() -> button(welcome.get(), "removeMissingSite") != null);
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(welcome.get().isDisplayable());
