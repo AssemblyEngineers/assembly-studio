@@ -2,6 +2,8 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -16,12 +18,12 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.FocusEvent;
 import java.awt.image.BufferedImage;
-import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -35,9 +37,14 @@ import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.Target;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -61,7 +68,8 @@ class RealInspectorRefreshTest {
   @Test
   void workspaceUndoAndEditorChangesRefreshTheSelectedElementsFields() throws Exception {
     assumeTrue(Files.isExecutable(AE), "pinned runtime absent at " + AE);
-    root = root.toRealPath();
+    var state = root.resolve("state");
+    root = Files.createDirectory(root.resolve("site")).toRealPath();
     Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
     Files.writeString(
         root.resolve("site.ae"),
@@ -87,31 +95,26 @@ class RealInspectorRefreshTest {
         }
         """;
     Files.writeString(root.resolve("crossing.ae"), original);
-    var site = DemoSite.openLocal(root);
+    WorldServeFixture.convert(AE, root);
+    var scope = WorldServeFixture.scope(AE, root);
+    var site = DemoSite.openWorld(scope.inspection());
     var session = (LanguageServerSession) site.lsp();
+    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
+    preferences.setEnginePath(AE);
+    preferences.setSiteTrust(root, true);
     var viewRef = new AtomicReference<WorkspaceView>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      viewRef.set(new WorkspaceView(site));
+      viewRef.set(
+          WorkspaceView.of(site).changeTheme(ignored -> {}).preferences(preferences).build());
     });
     var view = viewRef.get();
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      var bound = new CompletableFuture<Void>();
-      var unsubscribe =
-          session.onChange(() -> {
-            if (session.elements().stream().anyMatch(element -> element.name().equals("crossing")))
-              bound.complete(null);
-          });
-      try {
-        session.connect(List.of(AE.toString(), "serve"), root);
-        bound.get(60, TimeUnit.SECONDS);
-      } finally {
-        unsubscribe.run();
-      }
+      awaitElement(session, "bay.crossing");
       var inspector = edt(() -> find(view, ElementInspector.class));
       String stone = "minecraft:stone", dirt = "minecraft:dirt";
-      SwingUtilities.invokeAndWait(() -> view.reveal("crossing"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.crossing"));
       var originalForm = new FormValues(stone, "3×1×3", "802");
       awaitForm(view, inspector, originalForm);
       WorkspaceTestSupport.awaitLoaded(view);
@@ -135,7 +138,7 @@ class RealInspectorRefreshTest {
         editor.setCaretPosition(caret);
       });
       awaitForm(view, inspector, new FormValues(dirt, "5×1×3", "804"));
-      assertEquals("crossing", edt(() -> InspectorTestHooks.shownElement(inspector)));
+      assertEquals("bay.crossing", edt(() -> InspectorTestHooks.shownElement(inspector)));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -146,16 +149,16 @@ class RealInspectorRefreshTest {
   void savedSolveBecomesStaleAndNotifiesTheLoadedExtensionAfterAnEdit(Theme theme)
       throws Exception {
     assumeTrue(Files.isExecutable(AE), "pinned runtime absent at " + AE);
-    var open = ExtensionUiFixture.open(root.resolve(theme.id()), theme, null, AE);
+    var open = ExtensionUiFixture.openWorld(root.resolve(theme.id()), theme, AE);
     var view = open.view();
     try {
       var site = open.site().root();
-      installTraceSolution(site);
       var session = (LanguageServerSession) open.site().lsp();
-      var settings = Path.of("settings.ae");
+      awaitElement(session, "bay.sample");
+      installTraceSolution(view, session, site);
+      var settings = Path.of("bay/settings.ae");
       String text = Files.readString(site.resolve(settings));
-      session.openDocument(settings, text);
-      awaitElement(session, "sample");
+
       WorkspaceTestSupport.awaitLoaded(view);
       var current = new CompletableFuture<Void>();
       var stale = new CompletableFuture<Void>();
@@ -174,7 +177,7 @@ class RealInspectorRefreshTest {
                     case null, default -> {}
                   }
                 });
-            view.reveal("sample");
+            view.reveal("bay.sample");
             var selected = selection.current();
             if (selected.elements().size() == 1) {
               var element = selected.elements().getFirst();
@@ -185,8 +188,10 @@ class RealInspectorRefreshTest {
           });
       try {
         current.get(30, TimeUnit.SECONDS);
-        SwingUtilities.invokeAndWait(
-            () -> session.changeDocument(settings, text.replace("0.5", "0.75")));
+        SwingUtilities.invokeAndWait(() -> {
+          session.openDocument(settings, text);
+          session.changeDocument(settings, text.replace("0.5", "0.75"));
+        });
         stale.get(30, TimeUnit.SECONDS);
         ExtensionUiFixture.edt(() -> {
           var context = view.extensionSession().loadedModules().getFirst().context();
@@ -212,16 +217,16 @@ class RealInspectorRefreshTest {
     var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
     Files.createDirectories(output);
     for (var theme : Theme.values()) {
-      var open = ExtensionUiFixture.open(root.resolve(theme.id()), theme, null, AE);
+      var open = ExtensionUiFixture.openWorld(root.resolve(theme.id()), theme, AE);
       var site = open.site().root();
       var view = open.view();
       try {
         var session = (LanguageServerSession) open.site().lsp();
-        awaitElement(session, "sample");
+        awaitElement(session, "bay.sample");
         WorkspaceTestSupport.awaitLoaded(view);
         var inspector =
             edt(() -> {
-              view.reveal("sample");
+              view.reveal("bay.sample");
               return find(view, ElementInspector.class);
             });
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
@@ -371,41 +376,28 @@ class RealInspectorRefreshTest {
     return result;
   }
 
-  private static void installTraceSolution(Path site) throws Exception {
-    var output = site.resolve("solve.log");
-    var process =
-        new ProcessBuilder(
-                AE.toString(),
-                "--json",
-                "solve",
-                "sample",
-                "--component",
-                "fixture.test",
-                "--solver",
-                "trace")
-            .directory(site.toFile())
-            .redirectErrorStream(true)
-            .redirectOutput(output.toFile())
-            .start();
-    try {
-      assertTrue(process.waitFor(30, TimeUnit.SECONDS), "fixture solve timed out");
-      var events = Files.readAllLines(output);
-      assertEquals(0, process.exitValue(), () -> String.join("\n", events));
-      var event = Json.object(Json.parse(events.getLast()));
-      var result = Json.object(event.get("result"));
-      assertEquals("done", result.get("outcome"));
-      var edit = Json.object(result.get("edit"));
-      var file = Json.object(Json.array(edit.get("documentChanges")).getFirst());
-      assertEquals("solvedFile", file.get("kind"));
-      var from = Path.of(URI.create((String) file.get("oldUri")));
-      var to = Path.of(URI.create((String) file.get("newUri")));
-      assertEquals(site.toRealPath().resolve("data/solved/sample.solution"), to);
-      Files.createDirectories(to.getParent());
-      Files.copy(from, to);
-    } finally {
-      process.destroyForcibly();
-      Files.deleteIfExists(output);
-    }
+  /// Accept through Studio so the solved file and the world's binding table agree.
+  private static void installTraceSolution(
+      WorkspaceView view, LanguageServerSession session, Path site) throws Exception {
+    var jobs = new JobClient(ServeChannel.over(session));
+    var target = new Target("bay/piece.ae", new WorkspaceEdit.Position(0, 0), Optional.empty());
+    var started = jobs.startForReview("fixture.test", "trace", target).get(60, TimeUnit.SECONDS);
+    var job = started.started().job();
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().jobStarted(job, "fixture.test", started.binding()));
+    awaitState(() -> view.unavailableReason("job.preview-result") == null, "the trace result", 30);
+    SwingUtilities.invokeAndWait(() -> {
+      proposals(view.proposals()).jobChoiceForTest(suggested -> Optional.of(job));
+      view.run("job.preview-result");
+    });
+    awaitState(() -> view.unavailableReason("proposal.accept") == null, "the trace review", 30);
+    SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
+    awaitState(
+        () ->
+            Files.isRegularFile(site.resolve("bay/data/solved/sample.solution"))
+                && !view.proposals().isOpen(),
+        "the accepted trace",
+        30);
   }
 
   private record FormValues(String block, String boxSize, String maximumX) {}
