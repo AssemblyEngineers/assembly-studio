@@ -174,6 +174,7 @@ final class MemberInputs {
           case INTEGER, NUMBER -> numbers.create(binding);
           case CHOICE -> choice(binding);
           case ELEMENT -> references.element(binding);
+          case ELEMENTS -> references.list(binding);
           default ->
               ValueControl.create(
                   field.name(),

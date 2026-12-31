@@ -159,6 +159,40 @@ class MemberFormNewPicturesTest {
   }
 
   @Test
+  void aNestedReferenceListWritesAnArrayEvenWhenTheOptionalFieldWasAbsent() throws Exception {
+    edt(() -> {
+      elements = List.of("yard.arch", "catalog.beam");
+      spellings = Map.of("yard.arch", "arch");
+      var rows =
+          List.of(
+              Map.<String, MemberValue>of(
+                  "sources", new MemberValue.ElementsValue(List.of("catalog.beam"))),
+              Map.<String, MemberValue>of());
+      open(
+          new Member(
+              "parts",
+              MemberType.RECORDS,
+              true,
+              List.of(),
+              List.of(new Member.Field("sources", MemberType.ELEMENTS, false, List.of())),
+              Optional.of(EarthworkFixture.written(new MemberValue.RecordsValue(rows)))));
+      form.onPickReference((picked, cancelled) -> {
+        picked.accept("yard.arch");
+        return () -> {};
+      });
+      var list = find(form, "field-parts-1-sources", ReferenceList.class);
+      list.runAction("inspector.pickReference");
+      assertEquals(
+          Optional.of(
+              new MemberValue.RecordsValue(
+                  List.of(
+                      rows.getFirst(),
+                      Map.of("sources", new MemberValue.ElementsValue(List.of("arch")))))),
+          writes.getLast().value());
+    });
+  }
+
+  @Test
   void aFormBuiltBeforeThePicturesArrivedTurnsToTilesAndBack() throws Exception {
     edt(() -> {
       open(element("flat_beam"));

@@ -147,6 +147,7 @@ public final class MemberForm extends StudioPanel {
     }
 
     String identity(String name) {
+      if (name.indexOf('.') >= 0) return name;
       for (var entry : spellings.entrySet())
         if (entry.getValue().equals(name)) return entry.getKey();
       return name;

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import javax.swing.AbstractAction;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
@@ -59,6 +60,7 @@ public final class ReferenceList extends StudioPanel implements Refusable {
   private Consumer<Boolean> pickHandler = active -> {};
   private Runnable chosen = () -> {};
   private List<Reference> candidates = List.of();
+  private UnaryOperator<String> identity = UnaryOperator.identity();
   private int hovered = -1;
   private boolean pending;
   private @Nullable String disabledReason;
@@ -278,7 +280,13 @@ public final class ReferenceList extends StudioPanel implements Refusable {
   }
 
   public void setCandidates(List<Reference> values) {
+    setCandidates(values, UnaryOperator.identity());
+  }
+
+  /// Resolve an exact design spelling before choosing among substring matches.
+  public void setCandidates(List<Reference> values, UnaryOperator<String> identity) {
     candidates = List.copyOf(values);
+    this.identity = identity;
   }
 
   public void setEmptyMessage(String text) {
@@ -484,7 +492,9 @@ public final class ReferenceList extends StudioPanel implements Refusable {
                     .toLowerCase(Locale.ROOT)
                     .contains(query))
             .toList();
-    popup.showMatches(found, null);
+    var exact = identity.apply(query);
+    var preferred = found.stream().filter(ref -> ref.name().equals(exact)).findFirst();
+    popup.showMatches(found, preferred.orElse(null));
   }
 
   private void acceptReference(ChoicePopup<Reference> popup) {

@@ -43,9 +43,12 @@ import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.kit.ReferenceList;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SiteSettingsPageTest {
   private static final String COMPONENT = "terrain";
@@ -57,6 +60,63 @@ class SiteSettingsPageTest {
       List.of(
           new Element("grade", "pad", COMPONENT, "grade.ae", 0, 2, null),
           new Element("berm", "pad", COMPONENT, "berm.ae", 0, 2, null));
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void assemblySettingsPrintReferencesInDesignSpelling(boolean record) throws Exception {
+    var elements =
+        List.of(
+            new Element("yard.grade", "pad", COMPONENT, "yard/grade.ae", 0, 2, null),
+            new Element(
+                "catalog.berm",
+                "pad",
+                COMPONENT,
+                ".ae-world/libraries/digest/berm.ae",
+                0,
+                2,
+                null));
+    try (var fixture = onEdt(() -> new Fixture(false, elements))) {
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.inspector.useAssemblySettings("yard");
+        fixture.inspector.onPickReference((picked, cancelled) -> {
+          picked.accept("yard.grade");
+          return () -> {};
+        });
+        fixture.deliverSettings(
+            "",
+            "",
+            record
+                ? """
+                {"name":"rows","type":"RECORDS","presence":"optional","words":null,
+                 "fields":[{"name":"source","type":"ELEMENT","words":null}],
+                 "value":[{"source":"catalog.berm"},{"source":"catalog.berm"}],
+                 "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},
+                 "effectiveValue":[{"source":"catalog.berm"},{"source":"catalog.berm"}],"valueSource":"written"}
+                """
+                : """
+                {"name":"sources","type":"ELEMENTS","presence":"optional","words":null,"fields":null,
+                 "value":["catalog.berm"],
+                 "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},
+                 "effectiveValue":["catalog.berm"],"valueSource":"written"}
+                """);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.openSiteSettings();
+        var list =
+            assertInstanceOf(
+                ReferenceList.class,
+                named(fixture.siteTab(), record ? "field-rows-0-source" : "field-sources"));
+        list.runAction("inspector.pickReference");
+        var print = fixture.prints.getFirst().parameters();
+        assertEquals(Map.of("group", "layout"), print.get("target"));
+        var expected =
+            record
+                ? List.of(Map.of("source", "grade"), Map.of("source", "catalog.berm"))
+                : List.of("catalog.berm", "grade");
+        assertEquals(expected, print.get("value"));
+      });
+    }
+  }
 
   @Test
   void aSiteTextSaveDeclinedDuringAnElementSaveCanRetryOnBlur(@TempDir Path site) throws Exception {
@@ -434,13 +494,19 @@ class SiteSettingsPageTest {
     private final ElementSelection selection = new ElementSelection();
     private final ElementInspector inspector;
     private final boolean withDataFile;
+    private final List<Element> elements;
 
     Fixture() {
       this(false);
     }
 
     Fixture(boolean withDataFile) {
+      this(withDataFile, ELEMENTS);
+    }
+
+    Fixture(boolean withDataFile, List<Element> elements) {
       this.withDataFile = withDataFile;
+      this.elements = elements;
       StudioTheme.install(Theme.DARK);
       inspector =
           new ElementInspector(
@@ -450,7 +516,7 @@ class SiteSettingsPageTest {
               new WorkspaceClient(this),
               (edit, done) -> fail("A superseded print must never apply an edit."),
               id -> fail("Unexpected action " + id));
-      select("grade");
+      select(elements.getFirst().name());
     }
 
     private LanguageServer language() {
@@ -461,7 +527,7 @@ class SiteSettingsPageTest {
               (proxy, method, args) ->
                   switch (method.getName()) {
                     case "state" -> LanguageServer.State.READY;
-                    case "elements" -> ELEMENTS;
+                    case "elements" -> elements;
                     case "elementsSnapshot" -> Optional.of(snapshot());
                     case "elementsRevision" -> (long) revision;
                     case "designCheckRevision" -> designCheckRevision;

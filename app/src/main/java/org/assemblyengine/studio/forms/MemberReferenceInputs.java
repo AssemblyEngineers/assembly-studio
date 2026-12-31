@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Optional;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.ui.kit.PicturePicker;
 import org.assemblyengine.studio.ui.kit.ReferenceList;
@@ -84,7 +85,8 @@ final class MemberReferenceInputs {
     var references = new ReferenceList(field.presentation().label());
     references.setName(field.name());
     references.setPickPrompt(pickPrompt(field.presentation()));
-    references.setCandidates(options.elements().stream().map(this::reference).toList());
+    references.setCandidates(
+        options.elements().stream().map(this::candidate).toList(), options::identity);
     references.setReferences(names(field.referenceValue()).stream().map(this::reference).toList());
     if (binding.disabledReason() != null) references.setDisabledReason(binding.disabledReason());
     references.setPickDisabledReason(options.picker() == null ? "The view is unavailable." : null);
@@ -110,7 +112,7 @@ final class MemberReferenceInputs {
     if (!binding.isOpen()) return;
     binding.edited(references);
     var field = binding.field;
-    boolean multiple = field.written() instanceof MemberValue.ElementsValue;
+    boolean multiple = field.type() == MemberType.ELEMENTS;
     var nextNames = values.stream().map(value -> options.designName(value.name())).toList();
     MemberValue next =
         multiple
@@ -164,7 +166,10 @@ final class MemberReferenceInputs {
   }
 
   private ReferenceList.Reference reference(String name) {
-    name = options.identity(name);
+    return candidate(options.identity(name));
+  }
+
+  private ReferenceList.Reference candidate(String name) {
     var detail = options.details().get(name);
     return detail != null
         ? detail

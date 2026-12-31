@@ -851,7 +851,7 @@ final class KitControlsTest {
               Optional.of(EarthworkFixture.written(new MemberValue.TextValue("arch"))));
       var references =
           new MemberForm.References(
-              List.of("yard.arch", "yard.wall", "catalog.beam"),
+              List.of("catalog.arch", "other.yard.wall", "yard.arch", "yard.wall", "catalog.beam"),
               Map.of(),
               MemberForm.SettingPictures.NONE,
               null,
@@ -877,13 +877,14 @@ final class KitControlsTest {
               null);
       try {
         var list = (ReferenceList) ExtensionUiFixture.named(form, "field-type");
-        for (var name : List.of("yard.wall", "arch", "catalog.beam", "other.wall", "missing")) {
+        for (var name :
+            List.of("yard.wall", "arch", "catalog.arch", "catalog.beam", "other.wall", "missing")) {
           var search = (JTextField) list.createSearchPopup().getClientProperty("kit.search");
           search.setText(name);
           invoke(search, "accept");
         }
         assertEquals(
-            List.of("wall", "arch", "catalog.beam", "other.wall", "missing"),
+            List.of("wall", "arch", "catalog.arch", "catalog.beam", "other.wall", "missing"),
             writes.stream()
                 .map(value -> ((MemberValue.TextValue) value.orElseThrow()).text())
                 .toList());
