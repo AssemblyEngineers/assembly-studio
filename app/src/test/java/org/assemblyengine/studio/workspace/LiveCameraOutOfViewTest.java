@@ -47,8 +47,9 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
       await(() -> edt(view.view3dPane()::cameraFramed));
       SwingUtilities.invokeAndWait(
           () -> view.view3dPane().moveTo(new Camera(400, 0, 400, AWAY_FROM_SITE, 0.5, 20)));
+      var marker = Path.of("bay/marker.ae");
       Files.writeString(
-          fixture.site().resolve("bay/marker.ae"),
+          fixture.site().resolve(marker),
           """
           cells marker {
             box = { min = [2, -64, 2] max = [4, -64, 4] }
@@ -56,12 +57,22 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
           }
           """);
       live.engine().watchedFilesChanged();
-      await(() -> live.engine().elements().stream().anyMatch(e -> e.name().equals("bay.marker")));
-      // The site's list of files learns of the new file a little after the engine does.
+      awaitReported(live, List.of("bay.marker"), List.of());
+      // The file list can lag behind the check. Repeating a reveal replaces its pending read.
       await(
           () ->
               edt(() -> {
+                var editor = view.editorPanel();
+                if (!live.model().designFiles().contains(marker)
+                    || editor.opening()
+                    || editor.isBusy()) return false;
                 view.reveal("bay.marker");
+                return true;
+              }),
+          () -> "The editor was not ready to reveal " + marker);
+      await(
+          () ->
+              edt(() -> {
                 var members = view.elementInspector().currentMembers();
                 return members != null && members.members().element().name().equals("bay.marker");
               }),
