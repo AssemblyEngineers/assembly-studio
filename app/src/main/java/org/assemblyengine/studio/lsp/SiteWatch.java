@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.lsp.DocumentLifecycle.Buffer;
 import org.assemblyengine.studio.lsp.LanguageServer.FileEvent;
 import org.jspecify.annotations.Nullable;
@@ -49,6 +50,8 @@ final class SiteWatch {
   }
 
   private final Path site;
+  private final @Nullable Path assembly;
+  private final Path lock;
   private final SavedDocumentWrites written;
   private final Function<Path, @Nullable Buffer> openBuffer;
   private final Changes changes;
@@ -59,10 +62,13 @@ final class SiteWatch {
   /// @param openBuffer the buffer open for a site-relative path, read under the server's lock
   SiteWatch(
       Path site,
+      @Nullable Path assembly,
       SavedDocumentWrites written,
       Function<Path, @Nullable Buffer> openBuffer,
       Changes changes) {
     this.site = site;
+    this.assembly = assembly;
+    this.lock = site.resolve(LibraryStore.lock(assembly != null));
     this.written = written;
     this.openBuffer = openBuffer;
     this.changes = changes;
@@ -75,12 +81,14 @@ final class SiteWatch {
       var active =
           new SiteWatcher(
               site,
+              assembly,
               reported -> {
                 changed(reported, epoch);
                 if (reported.isEmpty()) registered.complete(null);
               },
               () -> changes.fault(epoch, p, true),
-              failure -> changes.fault(epoch, p, false));
+              failure -> changes.fault(epoch, p, false),
+              false);
       if (!changes.adopt(epoch, p, () -> watcher = active)) {
         active.close();
         return;
@@ -156,14 +164,14 @@ final class SiteWatch {
   /// A design file, a kit or the site's lock: what Studio writes small and the engine compiles.
   private boolean designSource(Path file) {
     String name = file.getFileName().toString();
-    return name.endsWith(".ae") || name.endsWith(".aekit") || file.equals(site.resolve("ae.lock"));
+    return name.endsWith(".ae") || name.endsWith(".aekit") || file.equals(lock);
   }
 
   private boolean designSourceEvent(Map<String, Object> change) {
     var file = Path.of(URI.create((String) change.get("uri")));
     String name = file.getFileName().toString();
     if (!name.endsWith(".ae") && !name.endsWith(".aekit"))
-      return name.equals("ae.lock") || name.endsWith(".jar");
+      return file.equals(lock) || name.endsWith(".jar");
     var open = openBuffer.apply(site.relativize(file));
     // Studio saving an already checked open buffer is not a second source edit.
     if (open == null || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return true;

@@ -19,13 +19,18 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
+import org.jspecify.annotations.Nullable;
 
 /// Disk events for site inputs and artifacts, excluding engine and Studio scratch outputs. Call
 /// [#run()] on a worker thread; callbacks run on that thread.
 public final class SiteWatcher implements AutoCloseable {
   private final Path cwd;
+  private final @Nullable Path assembly;
+  private final Path lock;
+  private final Path data;
   private final WatchService service;
   private final Consumer<List<Map<String, Object>>> changes;
   private final Runnable overflow;
@@ -39,7 +44,7 @@ public final class SiteWatcher implements AutoCloseable {
       Runnable overflow,
       Consumer<Exception> failure)
       throws IOException {
-    this(cwd, changes, overflow, failure, false);
+    this(cwd, null, changes, overflow, failure, false);
   }
 
   /// The editor also follows ordinary files. Their events never go to the engine's watcher.
@@ -49,17 +54,31 @@ public final class SiteWatcher implements AutoCloseable {
       Runnable overflow,
       Consumer<Exception> failure)
       throws IOException {
-    return new SiteWatcher(cwd, changes, overflow, failure, true);
+    return forWorkspace(cwd, null, changes, overflow, failure);
   }
 
-  private SiteWatcher(
+  public static SiteWatcher forWorkspace(
       Path cwd,
+      @Nullable Path assembly,
+      Consumer<List<Map<String, Object>>> changes,
+      Runnable overflow,
+      Consumer<Exception> failure)
+      throws IOException {
+    return new SiteWatcher(cwd, assembly, changes, overflow, failure, true);
+  }
+
+  SiteWatcher(
+      Path cwd,
+      @Nullable Path assembly,
       Consumer<List<Map<String, Object>>> changes,
       Runnable overflow,
       Consumer<Exception> failure,
       boolean watchWorkspaceFiles)
       throws IOException {
     this.cwd = cwd.toAbsolutePath().normalize();
+    this.assembly = assembly;
+    this.lock = LibraryStore.lock(assembly != null);
+    this.data = assembly == null ? Path.of("data") : assembly.resolve("data");
     this.service = cwd.getFileSystem().newWatchService();
     this.changes = changes;
     this.overflow = overflow;
@@ -103,8 +122,9 @@ public final class SiteWatcher implements AutoCloseable {
       }
       var file = directory.resolve((Path) event.context());
       var relative = file.startsWith(cwd) ? cwd.relativize(file) : null;
-      if (relative != null && SitePath.caseVariant(relative)) {
-        namespaceChanged |= namespaceRoot(relative);
+      var local = relative == null ? null : local(relative);
+      if (local != null && SitePath.caseVariant(local)) {
+        namespaceChanged |= namespaceRoot(local);
         continue;
       }
       if (folderEvent(kind, file)) continue;
@@ -113,6 +133,12 @@ public final class SiteWatcher implements AutoCloseable {
       }
     }
     return new Batch(lostEvents, namespaceChanged, files);
+  }
+
+  private Path local(Path relative) {
+    return assembly != null && relative.startsWith(assembly)
+        ? assembly.relativize(relative)
+        : relative;
   }
 
   private static boolean namespaceRoot(Path relative) {
@@ -166,13 +192,12 @@ public final class SiteWatcher implements AutoCloseable {
   boolean relevant(Path file) {
     if (!file.startsWith(cwd)) return file.toString().endsWith(".jar");
     Path relative = cwd.relativize(file);
-    if (SitePath.caseVariant(relative)) return false;
+    if (SitePath.caseVariant(local(relative))) return false;
     String name = SitePath.slashed(relative);
     if (SitePath.scratch(name) || unwatched(relative)) return false;
-    return name.equals("ae.lock")
+    return relative.equals(lock)
         || watchedAnywhere(name)
-        || name.equals("data")
-        || name.startsWith("data/")
+        || relative.startsWith(data)
         || relative.startsWith(".ae")
         || relative.startsWith(".ae-world")
         || name.equals("receipts")
@@ -205,13 +230,13 @@ public final class SiteWatcher implements AutoCloseable {
 
   private void registerExternalComponents(WatchService service, Map<WatchKey, Path> directories)
       throws IOException {
-    Path lock = cwd.resolve("ae.lock");
-    if (!Files.isRegularFile(lock) || Files.size(lock) > 8 * 1024 * 1024) return;
+    var file = cwd.resolve(lock);
+    if (!Files.isRegularFile(file) || Files.size(file) > 8 * 1024 * 1024) return;
     try {
       // A lock without components is refused by the language server, which says so.
-      if (!(Json.parse(Files.readString(lock)) instanceof Map<?, ?> site)
+      if (!(Json.parse(Files.readString(file)) instanceof Map<?, ?> site)
           || !(site.get("components") instanceof Map<?, ?> components)) return;
-      var store = Files.exists(cwd.resolve(".ae-world")) ? ".ae-world" : ".ae";
+      var store = assembly == null ? ".ae" : ".ae-world";
       for (Object value : components.values()) {
         if (!(value instanceof String digest) || !digest.matches("sha256:[0-9a-f]{64}")) continue;
         Path jar = cwd.resolve(store).resolve("components").resolve(digest.substring(7) + ".jar");
@@ -259,14 +284,14 @@ public final class SiteWatcher implements AutoCloseable {
           public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
               throws IOException {
             var relative = cwd.relativize(directory);
-            if (SitePath.caseVariant(relative)
+            if (SitePath.caseVariant(local(relative))
                 || SitePath.scratch(SitePath.slashed(relative))
                 || unwatched(relative)) return FileVisitResult.SKIP_SUBTREE;
             beforeWatching.accept(directory);
             // The walk has seen the folder, and it can be gone, or a file by now, before it is
             // looked at again here. As with a name that is gone, there is nothing to watch.
             try {
-              if (relative.startsWith("data")) {
+              if (relative.startsWith(data)) {
                 var observed = SitePath.observe(cwd, relative);
                 if (observed == null || !observed.attributes().isDirectory())
                   return FileVisitResult.SKIP_SUBTREE;

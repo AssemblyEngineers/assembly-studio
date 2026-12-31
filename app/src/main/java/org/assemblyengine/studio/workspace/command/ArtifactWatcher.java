@@ -133,6 +133,16 @@ public final class ArtifactWatcher implements AutoCloseable {
       Runnable endDates,
       Consumer<Exception> failure)
       throws IOException {
+    this(root, null, writtenAt, endDates, failure);
+  }
+
+  ArtifactWatcher(
+      Path root,
+      @Nullable Path assembly,
+      Function<Path, OptionalLong> writtenAt,
+      Runnable endDates,
+      Consumer<Exception> failure)
+      throws IOException {
     this.root = root;
     this.writtenAt = writtenAt;
     this.endDates = endDates;
@@ -146,6 +156,7 @@ public final class ArtifactWatcher implements AutoCloseable {
     watcher =
         SiteWatcher.forWorkspace(
             root,
+            assembly,
             changes -> {
               if (registering) {
                 registering = false;

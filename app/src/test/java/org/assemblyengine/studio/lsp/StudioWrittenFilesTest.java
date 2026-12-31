@@ -30,6 +30,7 @@ class StudioWrittenFilesTest {
   private SiteWatch watch(Path site, SavedDocumentWrites writes) {
     return new SiteWatch(
         site,
+        null,
         writes,
         open::get,
         new SiteWatch.Changes() {

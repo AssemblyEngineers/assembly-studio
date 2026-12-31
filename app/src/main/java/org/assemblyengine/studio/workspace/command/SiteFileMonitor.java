@@ -41,6 +41,7 @@ public final class SiteFileMonitor implements AutoCloseable {
             var opened =
                 new ArtifactWatcher(
                     site.root(),
+                    site.world().map(world -> Path.of(world.assembly().name())).orElse(null),
                     writes::writtenAt,
                     writes::endDates,
                     failure -> watchFailed(failure, failed));

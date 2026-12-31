@@ -182,6 +182,33 @@ class SiteDataFilesTest {
             Optional.empty(), Optional.of("The site locks no library named fixture.test."), false));
   }
 
+  @Test
+  void removingAndRestoringTheWorldLockRefreshesAnOpenKitSetting() throws Exception {
+    var site = world();
+    try (var server = serve(site)) {
+      var latest = new AtomicReference<DataFiles.State>();
+      var watch = new AtomicReference<DataFiles.Watch>();
+      SwingUtilities.invokeAndWait(
+          () -> watch.set(files(site, server).watch(PLAIN, true, latest::set)));
+      try {
+        await(latest, found -> found.equals(state("plain", null, true)));
+        var lock = site.root().resolve("world.lock");
+        var saved = Files.readString(lock);
+        Files.delete(lock);
+        await(
+            latest,
+            found ->
+                found
+                    .problem()
+                    .equals(Optional.of("The site locks no library named fixture.test.")));
+        Files.writeString(lock, saved);
+        await(latest, found -> found.equals(state("plain", null, true)));
+      } finally {
+        SwingUtilities.invokeAndWait(() -> watch.get().close());
+      }
+    }
+  }
+
   // Plant: a locked library's kit that has been edited and reads as fine.
   @Test
   void saysWhenALibraryKitsFilesDifferFromTheLock() throws Exception {

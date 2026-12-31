@@ -411,6 +411,7 @@ public final class LiveLanguageServer implements LanguageServer {
     this.siteWatch =
         new SiteWatch(
             site,
+            launch == null ? null : Path.of(launch.expected().assembly().name()),
             written,
             relative -> {
               synchronized (this) {
@@ -1477,7 +1478,7 @@ public final class LiveLanguageServer implements LanguageServer {
         worldLaunch == null
             ? List.of(Path.of("ae.lock"), Path.of("site.ae"))
             : List.of(
-                Path.of("ae.lock"),
+                Path.of("world.lock"),
                 Path.of("world.ae"),
                 Path.of(worldLaunch.expected().assembly().name(), "assembly.ae"));
     var changes = new ArrayList<Map<String, Object>>();

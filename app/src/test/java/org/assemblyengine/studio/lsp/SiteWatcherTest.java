@@ -17,6 +17,18 @@ class SiteWatcherTest {
   @TempDir Path site;
 
   @Test
+  void onlyTheInspectedWorldLockAndAssemblyDataCountAsInputs() throws Exception {
+    try (var watcher =
+        new SiteWatcher(site, Path.of("bay"), ignored -> {}, () -> {}, ignored -> {}, false)) {
+      assertTrue(watcher.relevant(site.resolve("world.lock")));
+      assertFalse(watcher.relevant(site.resolve("ae.lock")));
+      assertTrue(watcher.relevant(site.resolve("bay/data/shape.bin")));
+      assertFalse(watcher.relevant(site.resolve("data/shape.bin")));
+      assertFalse(watcher.relevant(site.resolve("bay/Data/shape.bin")));
+    }
+  }
+
+  @Test
   void generatedOutputsNeverInvalidateTheirOwnDesign() throws Exception {
     try (var watcher = new SiteWatcher(site, ignored -> {}, () -> {}, ignored -> {})) {
       for (String path :
