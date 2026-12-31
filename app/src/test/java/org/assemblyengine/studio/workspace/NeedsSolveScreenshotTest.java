@@ -77,7 +77,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 /// The whole workspace distinguishes a pending solve from an invalid source file or module.
 class NeedsSolveScreenshotTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path GRADE = EarthworksWorkspaceFixture.DESIGN;
+  private static final Path GRADE = EarthworksWorkspaceFixture.WORLD_DESIGN;
   @TempDir Path temporary;
 
   @ParameterizedTest
@@ -293,7 +293,7 @@ class NeedsSolveScreenshotTest {
         }
         return true;
       }
-      if (EarthworksWorkspaceFixture.DESIGN.equals(item.file())) tree.expandPath(path);
+      if (EarthworksWorkspaceFixture.WORLD_DESIGN.equals(item.file())) tree.expandPath(path);
     }
     return false;
   }

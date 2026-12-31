@@ -25,8 +25,8 @@ import org.assemblyengine.studio.workspace.editor.SessionOperations;
 
 /// Gives each scenario its own site and consent while using the pinned engine with local inputs.
 record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences preferences) {
-  static final Path SOURCE_DESIGN = Path.of("grade.ae");
-  static final Path DESIGN = Path.of("bay").resolve(SOURCE_DESIGN);
+  static final Path DESIGN = Path.of("grade.ae");
+  static final Path WORLD_DESIGN = Path.of("bay").resolve(DESIGN);
 
   static EarthworksWorkspaceFixture copy(Path temporary) throws IOException {
     return copyTo(temporary.resolve("site"), temporary.resolve("state"));
@@ -110,25 +110,40 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
     savedInputs().select(engine);
   }
 
+  void selectWorldInputs(LanguageServerSession engine) throws Exception {
+    EngineWaits.awaitResponsive(engine, 60);
+    worldInputs().select(engine);
+  }
+
   static void awaitGrade(LanguageServerSession engine, int timeoutSeconds)
+      throws InterruptedException {
+    awaitElement(engine, "grade", timeoutSeconds);
+  }
+
+  static void awaitWorldGrade(LanguageServerSession engine, int timeoutSeconds)
+      throws InterruptedException {
+    awaitElement(engine, "bay.grade", timeoutSeconds);
+  }
+
+  private static void awaitElement(LanguageServerSession engine, String name, int timeoutSeconds)
       throws InterruptedException {
     EngineWaits.await(
         engine,
-        () -> engine.elements().stream().anyMatch(element -> element.name().equals("bay.grade")),
+        () -> engine.elements().stream().anyMatch(element -> element.name().equals(name)),
         Duration.ofSeconds(timeoutSeconds),
-        () -> "The engine did not publish grade");
+        () -> "The engine did not publish " + name);
   }
 
   void editDesign(UnaryOperator<String> edit) throws IOException {
-    var design = site().resolve(SOURCE_DESIGN);
+    var design = site().resolve(DESIGN);
     Files.writeString(design, edit.apply(Files.readString(design)));
   }
 
-  Inputs sourceInputs() throws IOException {
+  Inputs savedInputs() throws IOException {
     return inputs(".ae");
   }
 
-  Inputs savedInputs() throws IOException {
+  Inputs worldInputs() throws IOException {
     return inputs(".ae-world");
   }
 

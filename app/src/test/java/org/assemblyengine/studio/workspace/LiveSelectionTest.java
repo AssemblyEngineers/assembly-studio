@@ -147,7 +147,7 @@ class LiveSelectionTest {
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
     SwingUtilities.invokeAndWait(
-        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
     await(() ->
         engine.state() == LanguageServer.State.READY
             || engine.state() == LanguageServer.State.PAUSED);

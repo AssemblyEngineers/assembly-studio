@@ -58,7 +58,7 @@ class ToolCoordinateEntryTest {
   void theAreaCoordinateEntryFitsTheWorkspaceBeforeAndAfterResize() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     var model = fixture.world();
-    var design = fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN);
+    var design = fixture.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN);
     var original = Files.readString(design);
     var previous = onEdt(KeyboardFocusManager::getCurrentKeyboardFocusManager);
     var focus = new Focus();
@@ -98,11 +98,11 @@ class ToolCoordinateEntryTest {
       throws Exception {
     onEdt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
-    fixture.selectStoredInputs(engine);
-    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    fixture.selectWorldInputs(engine);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
       DrawingTestHooks.focusRequest(view.toolsForTest(), focus::grant);
-      view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1);
+      view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1);
       view.reveal("bay.grade");
       view.dockHost().showPane("inspector");
     });

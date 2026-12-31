@@ -54,7 +54,8 @@ class EarthworksDrawingTargetTest {
         assertNull(view.toolsForTest().session().notice());
       });
       assertEquals(
-          original, Files.readString(fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN)));
+          original,
+          Files.readString(fixture.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN)));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -66,9 +67,9 @@ class EarthworksDrawingTargetTest {
     WorkspaceTestSupport.awaitLoaded(view);
     onEdt(view::extensionSession).ready().get(15, SECONDS);
     SwingUtilities.invokeAndWait(
-        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
-    fixture.selectStoredInputs(engine);
-    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
+    fixture.selectWorldInputs(engine);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
       view.reveal("bay.berm");
       view.view3dPane().setMode(ViewMode.PLAN);

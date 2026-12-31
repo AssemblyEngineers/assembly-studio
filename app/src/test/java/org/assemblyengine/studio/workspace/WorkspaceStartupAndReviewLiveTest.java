@@ -129,7 +129,7 @@ class WorkspaceStartupAndReviewLiveTest {
   @Test
   void keepingAnAgentsChangesLeavesTheCaretWhereItWas() throws Exception {
     var engine = engineWithGrade();
-    var file = EarthworksWorkspaceFixture.DESIGN;
+    var file = EarthworksWorkspaceFixture.WORLD_DESIGN;
     await(
         () ->
             edt(() ->
@@ -240,7 +240,7 @@ class WorkspaceStartupAndReviewLiveTest {
     WorkspaceTestSupport.awaitLoaded(view);
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(
-        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
     await(
         () ->
             engine.state() == LanguageServer.State.READY

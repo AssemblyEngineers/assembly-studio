@@ -197,7 +197,7 @@ abstract class EarthworksPadReachSupport {
 
   static EarthworksWorkspaceFixture.Inputs surveyInputs(
       EarthworksWorkspaceFixture fixture, GroundFixture ground) throws Exception {
-    if (ground == GroundFixture.PLAIN) return fixture.sourceInputs();
+    if (ground == GroundFixture.PLAIN) return fixture.savedInputs();
 
     var site = fixture.site();
     var snapshotFile = EarthworksSite.inputFile(site.resolve(".ae/snapshots"));
@@ -219,10 +219,10 @@ abstract class EarthworksPadReachSupport {
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
     SwingUtilities.invokeAndWait(
-        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
     EngineWaits.awaitResponsive(live.engine(), 90);
     live.inputs().select(live.engine());
-    EarthworksWorkspaceFixture.awaitGrade(live.engine(), 90);
+    EarthworksWorkspaceFixture.awaitWorldGrade(live.engine(), 90);
     SwingUtilities.invokeAndWait(() -> {
       view.reveal("bay.grade");
       view.view3dPane().setMode(ViewMode.PLAN);
@@ -387,7 +387,7 @@ abstract class EarthworksPadReachSupport {
 
   /// After closing Studio, bypass its field on the disposable site and ask the real solver.
   static void assertSolverStops(Live live, int level, String stop) throws Exception {
-    var design = live.site().resolve(EarthworksWorkspaceFixture.DESIGN);
+    var design = live.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN);
     var source = Files.readString(design);
     var invalid = source.replace("level = -61", "level = " + level);
     assertNotEquals(source, invalid);

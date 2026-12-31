@@ -155,10 +155,10 @@ class WorkspaceStateRestorationLiveTest {
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
     SwingUtilities.invokeAndWait(
-        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
     EngineWaits.awaitResponsive(live.engine(), 90);
-    fixture.savedInputs().select(live.engine());
-    EarthworksWorkspaceFixture.awaitGrade(live.engine(), 90);
+    fixture.worldInputs().select(live.engine());
+    EarthworksWorkspaceFixture.awaitWorldGrade(live.engine(), 90);
     SwingUtilities.invokeAndWait(() -> {
       if (selectGrade) view.reveal("bay.grade");
       view.view3dPane().setMode(ViewMode.PLAN);
@@ -453,7 +453,7 @@ class WorkspaceStateRestorationLiveTest {
       assertFalse(edt(() -> texts(view.view3dPane()).contains("Solve to make cells.")));
       ReviewScreenshotTest.shoot("caret-outside-solved-design", theme, view, WINDOW);
 
-      var grade = live.site().resolve(EarthworksWorkspaceFixture.DESIGN);
+      var grade = live.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN);
       var engine = live.engine();
       var beforeReload = engine.fileVersions();
       Files.writeString(grade, Files.readString(grade) + "# external change 1\n");

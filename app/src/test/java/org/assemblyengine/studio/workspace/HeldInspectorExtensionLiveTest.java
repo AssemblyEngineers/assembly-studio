@@ -48,10 +48,10 @@ class HeldInspectorExtensionLiveTest {
       WorkspaceTestSupport.awaitLoaded(view);
       onEdt(view::extensionSession).ready().get(15, SECONDS);
       SwingUtilities.invokeAndWait(
-          () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+          () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
       WorkspaceTestSupport.awaitLoaded(view);
-      fixture.selectStoredInputs(engine);
-      EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+      fixture.selectWorldInputs(engine);
+      EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
       SwingUtilities.invokeAndWait(() -> {
         view.reveal("bay.grade");
         view.dockHost().showPane("inspector");

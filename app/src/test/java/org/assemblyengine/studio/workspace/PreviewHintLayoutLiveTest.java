@@ -155,17 +155,17 @@ class PreviewHintLayoutLiveTest {
       throws Exception {
     WorkspaceTestSupport.awaitLoaded(view);
     onEdt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-    fixture.selectStoredInputs(engine);
-    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    fixture.selectWorldInputs(engine);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
       view.setSize(FULL_WORKSPACE);
       layout(view);
-      view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN);
+      view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN);
       view.dockHost().showPane("inspector");
     });
     awaitState(
         () ->
-            EarthworksWorkspaceFixture.DESIGN.equals(view.editorPanel().currentFile())
+            EarthworksWorkspaceFixture.WORLD_DESIGN.equals(view.editorPanel().currentFile())
                 && !view.editorPanel().isBusy(),
         "the open design file");
     SwingUtilities.invokeAndWait(() -> {

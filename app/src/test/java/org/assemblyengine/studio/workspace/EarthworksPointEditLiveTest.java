@@ -1,7 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
-import static org.assemblyengine.studio.workspace.EarthworksWorkspaceFixture.DESIGN;
+import static org.assemblyengine.studio.workspace.EarthworksWorkspaceFixture.WORLD_DESIGN;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
@@ -51,8 +51,8 @@ final class EarthworksPointEditLiveTest {
     try (var focus = new DesignEditUndoTest.Focus()) {
       WorkspaceTestSupport.awaitLoaded(view);
       onEdt(view::extensionSession).ready().get(15, SECONDS);
-      fixture.selectStoredInputs(engine);
-      EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+      fixture.selectWorldInputs(engine);
+      EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
       SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       solveAndAccept(view);
 
@@ -62,7 +62,7 @@ final class EarthworksPointEditLiveTest {
       });
       var firstX = awaitPoint(view, engine, ORIGINAL);
       var source = onEdt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()));
-      assertEquals(DESIGN, onEdt(() -> view.editorPanel().currentFile()));
+      assertEquals(WORLD_DESIGN, onEdt(() -> view.editorPanel().currentFile()));
       var original = onEdt(source::getText);
       var edited =
           original.replace(

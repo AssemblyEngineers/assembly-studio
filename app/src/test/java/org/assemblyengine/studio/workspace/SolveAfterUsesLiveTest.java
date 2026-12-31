@@ -32,10 +32,10 @@ class SolveAfterUsesLiveTest {
   void anAddedUsesLineOffersSolve() throws Exception {
     var fixture = unsolved();
     var model = fixture.world();
-    var design = Files.readString(fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN));
+    var design = Files.readString(fixture.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN));
     var declared = Files.readString(fixture.site().resolve(SITE));
     assertTrue(declared.contains(USES), declared);
-    Files.writeString(fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN), "");
+    Files.writeString(fixture.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN), "");
     Files.writeString(fixture.site().resolve(SITE), declared.replace(USES, ""));
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);
@@ -45,7 +45,7 @@ class SolveAfterUsesLiveTest {
 
       Files.writeString(fixture.site().resolve(SITE), declared);
       awaitState(engine::designCurrent, "the engine to check the uses line", 20);
-      Files.writeString(fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN), design);
+      Files.writeString(fixture.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN), design);
       select(view, fixture, engine);
 
       awaitState(() -> offers(view), "Solve after the uses line was added", 20);
@@ -94,16 +94,16 @@ class SolveAfterUsesLiveTest {
       throws Exception {
     WorkspaceTestSupport.awaitLoaded(view);
     onEdt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-    fixture.selectStoredInputs(engine);
+    fixture.selectWorldInputs(engine);
     awaitState(engine::designCurrent, "the engine to check the site", 20);
   }
 
   private static void select(
       WorkspaceView view, EarthworksWorkspaceFixture fixture, LanguageServerSession engine)
       throws Exception {
-    EarthworksWorkspaceFixture.awaitGrade(engine, 20);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 20);
     onEdt(() -> {
-      view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN);
+      view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN);
       view.reveal("bay.grade");
       return null;
     });

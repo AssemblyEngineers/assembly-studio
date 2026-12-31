@@ -31,7 +31,7 @@ final class EarthworksBoxFieldTest {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     var model = fixture.world();
     var view = fixture.open(Theme.DARK, model);
-    var file = fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN);
+    var file = fixture.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN);
     var original = Files.readString(file);
     try {
       openGrade(fixture, view, (LanguageServerSession) model.lsp());
@@ -67,8 +67,8 @@ final class EarthworksBoxFieldTest {
       throws Exception {
     WorkspaceTestSupport.awaitLoaded(view);
     onEdt(view::extensionSession).ready().get(15, SECONDS);
-    fixture.selectStoredInputs(engine);
-    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    fixture.selectWorldInputs(engine);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
     awaitState(
         () -> area(view) != null && area(view).maximum().axis(0).input().isEnabled(),

@@ -143,7 +143,7 @@ class FieldSourceRealTest {
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
     SwingUtilities.invokeAndWait(
-        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
     var timeout = Duration.ofSeconds(FIXTURE_TIMEOUT_SECONDS);
     EngineWaits.await(
         engine,
@@ -213,7 +213,7 @@ class FieldSourceRealTest {
           "Area 2 in the Inspector",
           FIXTURE_TIMEOUT_SECONDS);
       var before = live.source();
-      var grade = live.site().resolve(EarthworksWorkspaceFixture.DESIGN);
+      var grade = live.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN);
       var saved = Files.readString(grade);
       var field =
           edt(() -> {

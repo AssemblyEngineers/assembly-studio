@@ -51,7 +51,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class EarthworksProtectionLiveTest {
-  private static final Path DESIGN = EarthworksWorkspaceFixture.DESIGN;
+  private static final Path DESIGN = EarthworksWorkspaceFixture.WORLD_DESIGN;
   private static final Path BOUNDARY = Path.of("bay/boundary.ae");
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final String PAD = "extension.earthworks.action.pad";
@@ -83,7 +83,7 @@ class EarthworksProtectionLiveTest {
   void aSecondDesignFileWithdrawsAndRestoresTheSurveyedPadLevel() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copyUnsolved(temporary);
     var site = fixture.fixture();
-    Files.writeString(site.site().resolve(EarthworksWorkspaceFixture.SOURCE_DESIGN), GRADE);
+    Files.writeString(site.site().resolve(EarthworksWorkspaceFixture.DESIGN), GRADE);
     Files.writeString(site.site().resolve("boundary.ae"), "# Site protection\n");
     var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
@@ -152,8 +152,8 @@ class EarthworksProtectionLiveTest {
     assertEquals("# Site protection\n", onEdt(boundary::getText));
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(DESIGN, 1, 1));
     WorkspaceTestSupport.awaitLoaded(view);
-    fixture.selectStoredInputs(engine);
-    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    fixture.selectWorldInputs(engine);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
       view.reveal("bay.grade");
       view.dockHost().showPane("inspector");
