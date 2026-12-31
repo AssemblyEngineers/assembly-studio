@@ -16,6 +16,7 @@ import javax.swing.JFrame;
 import org.assemblyengine.studio.Screens;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -230,7 +231,8 @@ public final class WorkspaceCapture {
   private JFrame withEngine(Path folder, Path engine, StudioPreferences preferences)
       throws IOException {
     preferences.setEnginePath(engine);
-    var site = DemoSite.openLocal(folder);
+    var world = WorldServeFixture.convert(ae(), folder);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, world).inspection());
     preferences.setSiteTrust(site.root(), true);
     return workspace(site, preferences);
   }

@@ -108,7 +108,10 @@ public final class Walkthroughs {
     var target = home.resolve("sites").resolve(name);
     try (var files = Files.walk(source)) {
       for (var file : files.toList()) {
-        var copy = target.resolve(source.relativize(file).toString());
+        var relative = source.relativize(file);
+        if (relative.startsWith(".ae/jobs")
+            || relative.startsWith(".ae/plans") && name.equals("earthworks")) continue;
+        var copy = target.resolve(relative.toString());
         if (Files.isDirectory(file)) Files.createDirectories(copy);
         else Files.copy(file, copy);
       }

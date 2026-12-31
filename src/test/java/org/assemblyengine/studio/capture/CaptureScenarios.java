@@ -421,7 +421,7 @@ final class CaptureScenarios {
         stage -> {
           selectDeck(stage, "broken_deck");
           // Another program writes a legend that names a role the kit lacks.
-          var kit = stage.folder().resolve("sites/test-extension/data/kits/broken.aekit");
+          var kit = stage.folder().resolve("sites/test-extension/bay/data/kits/broken.aekit");
           Files.writeString(kit, Files.readString(kit).replace("e = edge }", "e = edge q = rim }"));
           awaitSaid(stage, "broken_deck", "finding");
         });
@@ -433,7 +433,7 @@ final class CaptureScenarios {
         stage -> {
           selectDeck(stage, "gone_deck");
           // Another program deletes it.
-          Files.delete(stage.folder().resolve("sites/test-extension/data/kits/gone.aekit"));
+          Files.delete(stage.folder().resolve("sites/test-extension/bay/data/kits/gone.aekit"));
           awaitSaid(stage, "gone_deck", "No file");
         });
     add(
@@ -562,7 +562,7 @@ final class CaptureScenarios {
     stage.await(
         "the settings of " + deck,
         () -> {
-          stage.workspace().reveal(deck);
+          stage.workspace().reveal("bay." + deck);
           return stage.named(JComponent.class, "field-kit") != null
               || stage.named(AbstractButton.class, "addSetting") != null;
         });
@@ -647,7 +647,7 @@ final class CaptureScenarios {
 
   /// Picks the sample through the pick editor, as a person who selects it in Site would.
   private static void pickSample(CaptureStage stage) throws Exception {
-    stage.edt(() -> stage.workspace().reveal("sample"));
+    stage.edt(() -> stage.workspace().reveal("bay.sample"));
     stage.await("the pick command", () -> canRun(stage, "tools.pick"));
     stage.run("tools.pick");
     stage.await("the selected road", () -> canRun(stage, "tools.pick-selected"));
@@ -668,7 +668,7 @@ final class CaptureScenarios {
       WorkspaceParts.maximize(stage.workspace(), "view3d");
       pane.moveTo(new Camera(8, 4, 9, Math.toRadians(195), Math.toRadians(55), 24));
     });
-    stage.edt(() -> stage.workspace().reveal("crossing"));
+    stage.edt(() -> stage.workspace().reveal("bay.crossing"));
     var actions = stage.workspace().siteActions();
     stage.await(
         "the span tool",
@@ -760,7 +760,7 @@ final class CaptureScenarios {
   private static void seeThroughRun(CaptureStage stage) throws Exception {
     var pane = WorkspaceParts.preview(stage.workspace());
     stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
-    select(stage, "rail_tunnel");
+    select(stage, "bay.rail_tunnel");
     stage.edt(() -> WorkspaceParts.maximize(stage.workspace(), "view3d"));
     stage.run("scene.mode-3d");
     stage.edt(
@@ -1388,7 +1388,7 @@ final class CaptureScenarios {
   private static void openEmptyKit(CaptureStage stage) throws Exception {
     var root = CaptureStage.ask(() -> WorkspaceParts.root(stage.workspace()));
     Files.writeString(
-        root.resolve("data/kits/blank.aekit"),
+        root.resolve("bay/data/kits/blank.aekit"),
         "kit blank {\n  version = 1\n  roles = {}\n  legend = {}\n}\n");
     stage.run("file.refresh-site");
     openKit(stage, "blank");
@@ -1405,7 +1405,16 @@ final class CaptureScenarios {
   private static void askOfNamedWall(CaptureStage stage, String command) throws Exception {
     openKit(stage, "wall");
     awaitKit(stage, "kitGrid");
-    stage.edt(() -> WorkspaceParts.writeBridge(stage.workspace(), "kits/wall.aekit", "wall"));
+    var root = CaptureStage.ask(() -> WorkspaceParts.root(stage.workspace()));
+    Files.writeString(
+        root.resolve("bay/bridges.ae"),
+        """
+        structure main_span {
+          kit = "kits/wall.aekit"
+          section = wall
+        }
+        """);
+    stage.run("file.refresh-site");
     stage.open(command);
     // The file is listed a moment after it is written, so a dialog opened before that is asked
     // again.
@@ -1459,7 +1468,7 @@ final class CaptureScenarios {
         stage -> {
           openKit(stage, "arch");
           awaitKit(stage, "kitFinding");
-          var file = Path.of("data/kits/arch.aekit");
+          var file = Path.of("bay/data/kits/arch.aekit");
           stage.edt(() -> WorkspaceParts.openText(stage.workspace(), file));
           stage.await("the tab's mark", () -> saysErrors(stage.frame()));
         });
@@ -1505,7 +1514,7 @@ final class CaptureScenarios {
   }
 
   private static void openWallText(CaptureStage stage) throws Exception {
-    var file = Path.of("data/kits/wall.aekit");
+    var file = Path.of("bay/data/kits/wall.aekit");
     stage.edt(() -> WorkspaceParts.openText(stage.workspace(), file));
     stage.await("the kit's text", () -> WorkspaceParts.showsText(stage.workspace(), file));
   }

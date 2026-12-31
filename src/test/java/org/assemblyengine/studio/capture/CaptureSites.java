@@ -431,7 +431,7 @@ final class CaptureSites {
     var store = site.resolve(".ae/libraries").resolve(fingerprint);
     Files.createDirectories(store.resolve("data/kits"));
     Files.writeString(store.resolve("library.json"), LIBRARY);
-    Files.writeString(site.resolve(libraryKit()), LIBRARY_KIT);
+    Files.writeString(store.resolve("data/kits/deck.aekit"), LIBRARY_KIT);
     Files.writeString(
         site.resolve("ae.lock"),
         "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:%s\"}}\n"
@@ -439,9 +439,9 @@ final class CaptureSites {
     return site;
   }
 
-  /// The locked library's kit, as a path in the site [#kits] writes.
+  /// The locked library's kit after the Engine converts the site [#kits] writes.
   static Path libraryKit() {
-    return Path.of(".ae/libraries", libraryFingerprint(), "data/kits/deck.aekit");
+    return Path.of(".ae-world/libraries", libraryFingerprint(), "data/kits/deck.aekit");
   }
 
   private static String libraryFingerprint() {

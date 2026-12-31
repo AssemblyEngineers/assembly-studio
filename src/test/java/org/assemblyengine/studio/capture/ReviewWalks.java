@@ -10,6 +10,7 @@ import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JList;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
@@ -38,18 +39,14 @@ final class ReviewWalks {
     }
     var preferences = walks.preferences();
     var site = walks.copy(Path.of(fixture), "earthworks");
-    preferences.setEnginePath(Path.of(runtime, "ae").toAbsolutePath());
+    var engine = Path.of(runtime, "ae").toAbsolutePath();
+    preferences.setEnginePath(engine);
     preferences.setSiteTrust(site, true);
     allowEarthworks(site, preferences);
+    var model = openWorld(engine, site);
     JFrame frame =
         CaptureStage.ask(() ->
-            new WorkspaceFrame(
-                DemoSite.openLocal(site),
-                path -> {},
-                StudioTheme::switchTo,
-                null,
-                null,
-                preferences));
+            new WorkspaceFrame(model, path -> {}, StudioTheme::switchTo, null, null, preferences));
     var stage = walks.workspace(frame);
     var walk = new Walk(folder, focus, stage);
     try {
@@ -166,6 +163,11 @@ final class ReviewWalks {
     return text == null || text.isBlank() ? String.valueOf(button.getToolTipText()) : text;
   }
 
+  private static DemoSite openWorld(Path engine, Path site) throws java.io.IOException {
+    var world = WorldServeFixture.convert(engine, site);
+    return DemoSite.openWorld(WorldServeFixture.scope(engine, world).inspection());
+  }
+
   private static void allowEarthworks(Path site, StudioPreferences preferences) throws Exception {
     var lock = Files.readString(site.resolve("ae.lock"));
     var digest = EARTHWORKS_DIGEST.matcher(lock);
@@ -205,18 +207,14 @@ final class ReviewWalks {
     var site = walks.copy(walks.checkout().resolve("demo/sites/neotrains-east"), "neotrains-east");
     LocalCopyRepair.repair(site);
     var runtime = System.getenv("AE_TEST_RUNTIME");
-    if (runtime != null) preferences.setEnginePath(Path.of(runtime, "ae").toAbsolutePath());
+    var engine = runtime == null ? null : Path.of(runtime, "ae").toAbsolutePath();
+    if (engine != null) preferences.setEnginePath(engine);
+    var model = engine == null ? DemoSite.openLocal(site) : openWorld(engine, site);
     preferences.setSiteTrust(site, true);
     var servers = WorldCommandWalk.serversFile(preferences.directory(), site);
     JFrame frame =
         CaptureStage.ask(() ->
-            new WorkspaceFrame(
-                DemoSite.openLocal(site),
-                path -> {},
-                StudioTheme::switchTo,
-                null,
-                null,
-                preferences));
+            new WorkspaceFrame(model, path -> {}, StudioTheme::switchTo, null, null, preferences));
     var walk = new Walk(walks.output("walkthrough", "sam-local"), focus, walks.workspace(frame));
     try {
       walk.note(
