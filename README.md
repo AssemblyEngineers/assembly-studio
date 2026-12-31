@@ -1,193 +1,73 @@
-# Assembly Studio
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/assembly-studio-dark.svg">
+    <img src="docs/images/assembly-studio-light.svg" alt="Assembly Studio" height="72">
+  </picture>
+</h1>
 
-Assembly Studio is a Java 25 desktop app for Assembly Engine sites. Edit `.ae` design files beside a preview, inspect findings and plans, and review proposed edits from tools or agents.
+[![CI status](https://img.shields.io/github/actions/workflow/status/AssemblyEngineers/assembly-studio/verify.yml?branch=main&label=CI)](https://github.com/AssemblyEngineers/assembly-studio/actions/workflows/verify.yml?query=branch%3Amain)
+[![Latest release](https://img.shields.io/github/v/release/AssemblyEngineers/assembly-studio?label=release&color=c93a28)](https://github.com/AssemblyEngineers/assembly-studio/releases/latest)
+[![Apache License 2.0](https://img.shields.io/github/license/AssemblyEngineers/assembly-studio?label=license&color=blue)](LICENSE)
 
-## Run Studio
+Assembly Studio is the desktop app for [Assembly Engine](https://github.com/AssemblyEngineers/assembly-engine),
+which builds in Minecraft from code. It shows your design files next to a 3D view of the terrain,
+so you can see what a line of text will build before a single block changes.
 
-From the repository root, run `./launch` and choose **Open sample** in Welcome. Explore the
-pavilion in 3D and Top, and inspect its elements beside their source. The preview uses recorded
-Engine data and stays fixed as you edit. Saved edits live in a temporary copy until you quit.
-You can also open a local site that contains a `site.ae` file.
+[Website](https://assemblyengine.org) ·
+[Install Studio](https://assemblyengine.org/docs/latest/guides/install-studio/) ·
+[Documentation](https://assemblyengine.org/docs/latest/) ·
+[Releases](https://github.com/AssemblyEngineers/assembly-studio/releases)
 
-```sh
-./launch
-./launch --site /path/to/site
-```
+<img src="docs/images/studio.jpg" alt="Assembly Studio with the design file of a teahouse on the left and the teahouse beside a lake in 3D on the right">
 
-The Gradle wrapper builds the app and uses a Java 25 toolchain. To replay recorded data for a named
-site folder, use `./launch --demo-site demo/sites/neotrains-east`. The packaged 3D preview currently
-includes native libraries for macOS on Apple silicon.
+## Install
 
-For live checks and commands, choose a runnable `ae` executable in **Settings > Engine**, or use `./studio --site /path/to/site` to install the pinned Engine before launching. The installer uses Git, Python 3 and an [Assembly Engine](https://github.com/AssemblyEngineers/assembly-engine) checkout named `assembly-engine` beside this one. Set `AE_ENGINE_CHECKOUT` to select a different checkout. The installed runtime goes under `~/.config/assembly-studio/runtimes/`. Studio also discovers `ae` on `PATH`.
-
-New installations include the Vanilla 1.20.1 physics pack beside the launcher at `packs/vanilla-1.20.1/vanilla-1.20.1.jar`. The installer records SHA-256 hashes for the launcher, libraries and bundled pack and checks them before reusing that installation. Earlier installations use their saved module inventory.
-
-Run `./gradlew :installDist` to build the distribution in `build/install/assembly-studio/`.
-
-On macOS, run `tools/macos-app/install.sh` from the checkout you want to open from Finder,
-Spotlight or the Dock. The installer signs the app bundle in `~/Applications`, and its launcher
-opens the distribution in that checkout. Ordinary builds refresh the distribution and leave the
-app bundle alone. Rerun the installer after moving the checkout or changing the native launcher,
-bundle metadata or Java toolchain. To point the app at a different checkout, run the installer there.
-
-### The Mac app people download
-
-`tools/macos-app/package.py` builds an app that needs no checkout and no Java, for Macs with Apple
-silicon on macOS 12 or later. It takes the packaged `ae` for `macos-arm64` from an
-[Assembly Engine release](https://github.com/AssemblyEngineers/assembly-engine/releases), and Studio
-runs on the Java runtime in that package. `studioVersion` in `gradle.properties` is its version.
+You need a Mac with Apple silicon and macOS 12 or later. With [Homebrew](https://brew.sh):
 
 ```sh
-tools/macos-app/package.py --engine ae-0.5.0-macos-arm64.tar.gz
+brew install --cask AssemblyEngineers/tap/assembly-studio
 ```
 
-This writes an app for trying the packaging to `build/mac-app`. For a disk image that opens on any
-Mac, sign with a Developer ID Application certificate and have Apple notarize it. Save the
-credentials for that in your keychain once with `xcrun notarytool store-credentials assembly-studio`.
+Or download the disk image from the
+[latest release](https://github.com/AssemblyEngineers/assembly-studio/releases/latest) and drag
+Assembly Studio onto the Applications folder. The engine comes with the app. There is no version
+for Windows, Linux or Intel Macs yet.
 
-```sh
-tools/macos-app/package.py --engine ae-0.5.0-macos-arm64.tar.gz \
-  --sign "Developer ID Application" --notarize assembly-studio
-```
+Then choose **Open sample** on the welcome screen. It opens a small pavilion that you can explore
+without a Minecraft server.
 
-The downloaded app uses the `ae` it comes with unless you choose another in **Settings > Engine**.
+## What you can do with it
 
-`tools/macos-app/try_download.py` tries a notarized disk image on a clean virtual Mac. To release the
-app, follow [Releasing](docs/releasing.md).
+- Edit design files beside a 3D view. Click a block to select the element it belongs to, and jump
+  from one problem to the next.
+- Review a plan before it touches the world. Studio shows which blocks would change, and asks you
+  to confirm before the engine applies anything.
+- Draw in the 3D view with tools from [extensions](https://assemblyengine.org/extensions/). Studio
+  writes the design file for you.
+- Pin notes to a place in the build.
+- Work with a coding agent. Studio shows you its edits, and you keep or undo them.
 
-## Work in a site
+To build in your own world, [connect a server](https://assemblyengine.org/docs/latest/guides/connect-a-server/).
 
-- Open **Explore** or the command palette to find actions and extension tools. Edit design files beside the preview and use **Findings** to return to the affected source.
-- Use **Plan** to see what the plan would change, and its History for what was applied to the world. Use **Notes** to pin a comment to a cell or discuss it with an agent.
-- Studio delegates server access and world changes to `ae`. Review the effective command and confirm before it runs. Studio checks and previews designs through `ae serve`.
-- Studio loads an extension's Studio module after you review its identity and fingerprints and give consent. Modules run in the Studio process. Agents run in separate processes with their own permissions.
+## Status
 
-## Build and verify
+Assembly Studio is under active development. Try it on a copy of your world first, and keep a
+backup.
 
-```sh
-./gradlew assemble
-./gradlew spotlessCheck javaQuality :test :app:offlineTest :studio-api:check :studio-testkit:check
-```
+## Working on Studio
 
-The commands above use the bundled fixtures. With Python 3, run `python3 -B -m unittest discover -s tools/engine-runtime` to check Engine runtime tooling.
+You need Java 25. From a checkout, `./launch` builds and opens the app.
 
-Compiling main source also runs [NullAway](https://github.com/uber/NullAway). A value in Studio's own
-packages is non-null unless marked with `@Nullable`, and the build fails where null can reach one
-that isn't marked. Tests and test fixtures aren't checked.
+- [Working on Assembly Studio](docs/development.md): running, building, testing and layout
+- [Design system](docs/design-system.md): colors, type and spacing
+- [Releasing](docs/releasing.md): how a version goes out
+- [Studio modules](https://assemblyengine.org/docs/latest/extensions/studio-module/): how an
+  extension adds its own tools to Studio
+- [Contributor instructions](AGENTS.md): the rules of this repository
 
-To build a pinned Engine candidate with Python 3.12 or later, run `python3 tools/engine-runtime/build.py --help` for the source, JDK, profile and output arguments. The selected profile pins the source archive, build inputs and the hashes of the runtime it must produce. Any host with a JDK of the profile's `jdk_feature` release can build and verify it.
+Report a bug or suggest an idea in the
+[issues](https://github.com/AssemblyEngineers/assembly-studio/issues).
 
-The following command prepares a source pin on any platform.
+## License
 
-```sh
-python3 -B tools/engine-runtime/update_pin.py --engine-repo "$engine_repo" \
-  --revision "$engine_commit" > engine-pin.patch
-```
-
-Use a full Engine commit SHA. The script compares every schema under `contracts/engine/schemas` byte for byte with that commit before proposing the source and schema revision pins. Schema changes need their own review. The candidate profile and test extension keep their separately verified runtime in this mode.
-
-Studio also reads guarded solve offers from engines that support `ae check-solve`. In
-`app/src/main/resources/org/assemblyengine/studio/serve/schemas/guarded`, the `check-solve`
-and `serve-job` schemas come from Engine commit `3f77e827f8234846390858d21fd51b9d90b5b478`.
-The `solve-events` schema includes deferred solves from Engine commit
-`f96b916eccc47381802dd1fc6c6eea654d270f5a`. Keep the three schemas in step with the
-guarded Engine when updating the pin. To accept such an offer, keep the same engine, world
-snapshot and block list. Studio checks the entire review against the open documents and site
-before saving any files. If it refuses, resolve the reported condition and solve again.
-
-For a candidate and test extension update, add `--runtime "$installed_runtime" --work build/engine-pin-review` to the same command. Use Python 3.12 or a Python release with the tar data filter. The work directory must be new. The script checks that the installation's JDK is of the pinned feature release and that its launcher is the approved one, rebuilds the exact Engine archive with the approved wrapper, distribution and dependency verification metadata, and compares the JARs and physics pack with the supplied installation. It emits a patch only after verification passes. The build log and archive stay in the work directory.
-
-Review the patch, then run `git apply --check engine-pin.patch` and `git apply engine-pin.patch`. Run the test extension lifecycle with `AE_TEST_RUNTIME` set to the verified installation and `./gradlew :app:test --tests '*RealToolSessionTest' -PrealTerrain=absent`. Use the strict candidate builder for independent verification of the reviewed candidate profile.
-
-For live Engine tests, install the pinned runtime with `./gradlew :app:installEngine`. It lands in
-the directory under `~/.config/assembly-studio/runtimes/` that
-`tools/engine-runtime/runtime-revision` names, which is where the tests look for it.
-
-### Fixture sites
-
-Some tests run against a site that a sibling extension checkout generates. Each test copies the
-site first and never writes to it. Both builds need a Java 25 JDK, Python 3.10 or newer, the pinned
-Engine runtime and the Engine and Studio API packages.
-
-| Site | Build it | Studio finds it in | Or name it with |
-| --- | --- | --- | --- |
-| Earthworks | `./gradlew fixtureSite` in `assembly-earthworks` | `../assembly-earthworks/build/fixture` | `AE_EARTHWORKS_FIXTURE` |
-| Urban Infrastructure, which also holds Earthworks | `./gradlew fixtureSite` in `assembly-urban-infrastructure` | `../assembly-urban-infrastructure/build/fixture` | `AE_URBAN_INFRASTRUCTURE_FIXTURE` |
-
-A test that needs a site you have not built is skipped. A variable that names a missing directory,
-or a site whose component does not match the digest in its `ae.lock`, fails the test instead. The
-two paths under `../` are relative to the Studio checkout, so set the variables when you work in a
-Git worktree somewhere else. For each sibling's package credentials and runtime setup, see
-[Earthworks integration checks](https://github.com/AssemblyEngineers/assembly-earthworks#offline-integration-checks)
-and [Urban Infrastructure build and check](https://github.com/AssemblyEngineers/assembly-urban-infrastructure#build-and-check).
-
-`AE_TEST_RUNTIME` names another runtime directory for the live tests, and `AE_EARTHWORKS_RUNTIME`
-does so for the Earthworks tests when `AE_TEST_RUNTIME` is unset. `AE_EARTHWORKS_COMPONENT` names
-an Earthworks component jar for the tests that only load its Studio module.
-
-The app's `:app:shellScreenshots` suite and workspace responsiveness benchmark both need the
-Earthworks site.
-
-`./gradlew check` leaves out the tests that open windows, because they cover the screen and take the
-keyboard focus. On an Apple silicon Mac they can run in a hidden virtual machine instead:
-
-```sh
-tools/window-tests/run.py --setup   # once: downloads a clean macOS image of about 34 GB
-tools/window-tests/run.py           # runs :app:shellScreenshots
-```
-
-Any arguments are passed to Gradle in the machine, such as `screenshots -Pscenario=selected`.
-The 3D view is drawn without graphics hardware there, so its captures are slow and can time out.
-Reports and images come back to `build/window-tests/`. `--setup` needs [Tart](https://tart.run) and
-leaves a machine named `studio-window-tests`; `tart delete` removes it.
-
-To run everything on your own screen, with keyboard focus available, run
-`./gradlew check -PstudioDisplay`.
-The root `:test` suite defaults to headless even in a desktop session. `-PstudioDisplay` enables
-its window tests. Tests that require environment variables can still skip. Optional root
-Earthworks tests read `STUDIO_NEXT_EARTHWORKS` for the fixture directory and `AE_TEST_RUNTIME`
-for the Engine runtime directory. The app's `:app:test` runs headless, and with
-`-PstudioDisplay` the `check` task runs the app's window tests through `:app:shellScreenshots`.
-Screenshots go to `app/build/screenshots/`.
-
-On a headless machine, run `./gradlew check`. If the optional saved terrain captures are unavailable, add
-`-PrealTerrain=absent` to either `check` command to skip and report tests with missing captures.
-The `:app:test` task still schedules terrain asset preparation, which can download the Minecraft
-client on a cold cache. See [the test extension fixture](fixtures/test-extension/README.md) for its
-independently pinned runtime.
-
-`:app:queuedTest` runs the same tests as `:app:test`, about four times as fast on a computer with
-many cores:
-
-```sh
-./gradlew check -x :app:test :app:queuedTest -PtestForks=20
-```
-
-Its processes each take the next test class when they are free, and share three running engines and,
-on macOS, a disk in memory for temporary files. The engines can take 40 GB of memory between them.
-A class that fails runs once more with engines of its own. The task fails if the class fails again,
-and otherwise names it as unreliable. `:app:test` starts an engine for each test and stays the one
-to believe when the two disagree. An installed Engine without a `test-host` folder has no engine to
-share, and its tests start their own.
-
-A run ends its engines and removes that disk when it is done or cancelled, and also when the Gradle
-daemon is stopped. A disk can still be left when every process is killed at once. While no run is
-going, `hdiutil info` lists such a disk as a `ram://` image, and `hdiutil detach /dev/diskN -force`
-removes it.
-
-Run the opt-in workspace responsiveness benchmark separately from `check` in the Studio checkout.
-
-```sh
-./gradlew :app:workspaceResponsiveness
-```
-
-The benchmark measures Swing event dispatch latency offscreen on a temporary copy of the fixture.
-
-## Project layout
-
-- [Desktop application](src/main/java/org/assemblyengine/studio) and [shared Studio library](app) contain the workspace, editor, previews and command integration.
-- [Studio API](studio-api) defines extension contributions. [Studio testkit](studio-testkit) checks module cleanup and token use, runs actions, answers a module's questions, reads back overlays and profiles, and renders panes, profiles, overlays and pictures without a window. Use matching versions of both. Run `./gradlew publishAllPublicationsToStagingRepository` to stage them in `build/api-repository/`.
-- [Contracts](contracts) contains the annotations schema and the Engine schemas used by Studio.
-- [Design tokens](app/src/main/resources/org/assemblyengine/studio/theme/tokens.json) define colors, typography, spacing and sizes for all three themes. The [design system](docs/design-system.md) explains how to use them, and [visual review](docs/visual-review.md) covers the screenshot tasks.
-
-Assembly Studio is licensed under the [Apache License 2.0](LICENSE).
+[Apache License 2.0](LICENSE)

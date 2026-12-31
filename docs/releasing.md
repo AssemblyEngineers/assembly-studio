@@ -27,7 +27,7 @@ These are in [assembly-engine](https://github.com/AssemblyEngineers/assembly-eng
 ## 2. Studio
 
 1. Move the pinned Engine to the commit of the `ae` you published, as the
-   [README](../README.md#build-and-verify) describes. Studio's live tests then run with the engine
+   [Working on Assembly Studio](development.md#build-and-verify) describes. Studio's live tests then run with the engine
    that people get.
 2. Check that `studioVersion` in `gradle.properties` on `main` is the version you want, and wait for
    the checks of that commit.
