@@ -9,8 +9,8 @@ import java.util.List;
 import org.assemblyengine.studio.artifacts.ConversionPreview;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
-import org.assemblyengine.studio.cli.Invocation;
-import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.WorldConversion;
 import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.workspace.site.SiteScope;
 
@@ -25,39 +25,27 @@ public final class WorldServeFixture {
   public static Path convert(Path executable, Path site, String assembly) throws IOException {
     var root = site.toRealPath();
     var engine = Engine.of(executable);
-    var preview =
-        ConversionPreview.read(
-            run(
-                engine,
-                root,
-                List.of("world", "convert", "--assembly", assembly, "--preview", "--json")),
-            0,
-            root,
-            ConversionPreview.Operation.CONVERT,
-            assembly);
-    assertEquals(List.of(), preview.refusals());
-    var result =
-        run(
-            engine,
-            root,
-            List.of(
-                "world",
-                "convert",
-                "--assembly",
-                assembly,
-                "--confirm",
-                preview.fingerprint(),
-                "--json"));
-    assertEquals("converted", ConversionPreview.report(result, 0, "converted").status());
+    var conversion = new WorldConversion(engine, root, new MutationRuns(), new DisposableSite());
+    try (var review = conversion.convert(assembly)) {
+      assertEquals(List.of(), review.refusals());
+      assertEquals("converted", review.confirm().report().orElseThrow().status());
+    }
     assertEquals(assembly, scope(executable, root).inspection().assembly().name());
     return root;
   }
 
-  private static String run(Engine engine, Path root, List<String> arguments) {
-    var result =
-        new ProcessRunner(16 * 1024 * 1024)
-            .run(new Invocation(engine.executable(), root, arguments, engine));
-    return assertInstanceOf(ProcessRunner.Completed.class, result).stdout();
+  /// A newly copied fixture has no open editors, pending commands or saved preferences.
+  private static final class DisposableSite implements WorldConversion.Session {
+    @Override
+    public void closeAndWait(Path root) {}
+
+    @Override
+    public List<ConversionPreview.Finding> refusals(Path root) {
+      return List.of();
+    }
+
+    @Override
+    public void reopen(WorldConversion.Layout layout, WorldInspection.Result inspection) {}
   }
 
   public static SiteScope scope(Path executable, Path selected) throws IOException {
