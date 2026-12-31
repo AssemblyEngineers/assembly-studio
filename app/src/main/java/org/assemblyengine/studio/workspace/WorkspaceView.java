@@ -4509,8 +4509,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (proposals == null) return null;
     var waiting = proposals.restoreReason();
     if (waiting == null) return null;
-    if (site.world().isPresent() && (id.equals("language.start") || id.equals("language.restart")))
-      return waiting;
+    if (site.world().isPresent()
+        && (id.equals("language.trust")
+            || id.equals("language.start")
+            || id.equals("language.restart"))) return waiting;
     return siteActions.has(id) || RestoreCommands.blocked(id) ? waiting : null;
   }
 

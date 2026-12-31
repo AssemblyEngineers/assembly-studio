@@ -686,6 +686,7 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     unavailable(restart, restartReason);
     trustSite.setVisible(!trusted);
     if (actions != null) {
+      Buttons.block(trustSite, actions.unavailableReason("language.trust"));
       var reason = actions.unavailableReason("server.fetch-world");
       Buttons.block(fetchWorld, reason);
     }
@@ -769,9 +770,12 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     var message = session.notice().orElseGet(() -> engineStatus(connected, state));
     say(status, message);
     status.setVisible(!message.isEmpty());
-    unavailable(connect, executableProblem);
-    say(startReason, executableProblem == null ? "" : executableProblem);
-    startReason.setVisible(!connected && executableProblem != null);
+    var reason = executableProblem;
+    if (reason == null && !connected && scope.world() != null && actions != null)
+      reason = actions.unavailableReason("language.start");
+    unavailable(connect, reason);
+    say(startReason, reason == null ? "" : reason);
+    startReason.setVisible(!connected && reason != null);
     var engineOutput = session.exit().map(exit -> String.join("\n", exit.stderr())).orElse(null);
     showDetails(
         engineDetails, "engineProblemDetails", session.noticeDetails().orElse(engineOutput));

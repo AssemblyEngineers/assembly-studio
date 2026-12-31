@@ -38,6 +38,7 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
@@ -416,9 +417,13 @@ class WorkspaceStartupStatusTest {
         }
         var panel = view.engineConnection();
         try {
-          var start = startButton(panel);
-          assertNotNull(start);
-          start.doClick(0);
+          for (var id : java.util.List.of("language.start", "language.trust")) {
+            var button = actionButton(panel, id);
+            assertNotNull(button);
+            assertFalse(Buttons.acts(button));
+            assertEquals(reason, button.getToolTipText());
+            button.doClick(0);
+          }
           assertFalse(((LanguageServerSession) local.lsp()).connected());
         } finally {
           EngineTestHooks.close(panel);
@@ -429,12 +434,12 @@ class WorkspaceStartupStatusTest {
     });
   }
 
-  private static JButton startButton(Component component) {
-    if (component instanceof JButton button && "Start engine".equals(button.getText()))
-      return button;
+  private static JButton actionButton(Component component, String id) {
+    if (component instanceof JButton button
+        && id.equals(button.getClientProperty("studio.actionId"))) return button;
     if (component instanceof Container container)
       for (var child : container.getComponents()) {
-        var button = startButton(child);
+        var button = actionButton(child, id);
         if (button != null) return button;
       }
     return null;
@@ -461,6 +466,9 @@ class WorkspaceStartupStatusTest {
         var reason = view.proposals().restoreReason();
         assertEquals(reason, view.proposals().unavailableReason("checkpoint.recover"));
         view.proposals().run("checkpoint.recover");
+        assertEquals(reason, view.unavailableReason("language.trust"));
+        view.run("language.trust");
+        assertEquals(reason, view.statusBar().message());
         for (var id : java.util.List.of("server.rollback", "server.apply", "plan.again")) {
           var settlement = view.unavailableReason(id);
           assertTrue(settlement.contains("ae world settle"));
