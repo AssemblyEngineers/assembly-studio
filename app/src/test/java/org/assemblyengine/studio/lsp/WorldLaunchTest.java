@@ -111,6 +111,8 @@ class WorldLaunchTest {
                   send(i,error={'code':-32602,'message':'World identity mismatch.'})
                 else:
                   send(i,result={'capabilities':{'positionEncoding':'utf-16'}})
+              elif method == 'workspace/didChangeWatchedFiles':
+                Path('watched').write_text(json.dumps(message['params']['changes']))
               elif method in ('ae/job/start','ae/job/discard'): send(i,result=method)
               elif method == 'shutdown': send(i,result=None)
               elif method == 'test/stop': sys.exit(1)
@@ -148,6 +150,22 @@ class WorldLaunchTest {
     assertTrue(session.world().isEmpty());
     assertTrue(session.connection().isEmpty());
     return session.refusal().orElseThrow().message();
+  }
+
+  @Test
+  void rescanReportsBothWorldHeadersAndTheLock() throws Exception {
+    connect(assembly);
+    session.watchedFilesChanged();
+    session.request("ae/job/start", Map.of()).get(3, TimeUnit.SECONDS);
+    var changes = Json.array(Json.read(root.resolve("watched")));
+    assertEquals(
+        List.of("ae.lock", "world.ae", "bay/assembly.ae"),
+        changes.stream()
+            .map(change -> {
+              var uri = (String) Json.object(change).get("uri");
+              return root.relativize(Path.of(java.net.URI.create(uri))).toString();
+            })
+            .toList());
   }
 
   @Test

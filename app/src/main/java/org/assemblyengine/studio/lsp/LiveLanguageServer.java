@@ -1473,13 +1473,16 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private void rescanSite(long epoch) {
-    reportWatchedChanges(
-        List.of(
-            Map.of("uri", uri(Path.of("ae.lock")), "type", 2),
-            Map.of("uri", uri(Path.of("site.ae")), "type", 2)),
-        false,
-        epoch,
-        () -> {});
+    var files =
+        worldLaunch == null
+            ? List.of(Path.of("ae.lock"), Path.of("site.ae"))
+            : List.of(
+                Path.of("ae.lock"),
+                Path.of("world.ae"),
+                Path.of(worldLaunch.expected().assembly().name(), "assembly.ae"));
+    var changes = new ArrayList<Map<String, Object>>();
+    for (var file : files) changes.add(Map.of("uri", uri(file), "type", 2));
+    reportWatchedChanges(changes, false, epoch, () -> {});
   }
 
   @Override
