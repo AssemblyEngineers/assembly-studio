@@ -31,9 +31,8 @@ import javax.swing.Timer;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Jobs;
-import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.Engine;
-import org.assemblyengine.studio.workspace.site.SiteScope;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -49,6 +48,7 @@ import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -137,7 +137,8 @@ class SolveAndCheckpointReviewLiveTest {
         () ->
             engine.designCurrent()
                 && engine.diagnostics().stream()
-                    .anyMatch(d -> "bay.grade".equals(d.namedPart()) && SolveStanding.of(d).needed()),
+                    .anyMatch(
+                        d -> "bay.grade".equals(d.namedPart()) && SolveStanding.of(d).needed()),
         () -> "The edit was not checked: " + engine.diagnostics());
     return original;
   }
@@ -455,7 +456,8 @@ class SolveAndCheckpointReviewLiveTest {
   }
 
   private void reportGrade() {
-    engine.watchedFileChanged(EarthworksWorkspaceFixture.WORLD_DESIGN, LanguageServer.FileEvent.CHANGED);
+    engine.watchedFileChanged(
+        EarthworksWorkspaceFixture.WORLD_DESIGN, LanguageServer.FileEvent.CHANGED);
   }
 
   // Plant: a survey starts beside a solve that waits for the check, which then runs into it.
@@ -595,7 +597,8 @@ class SolveAndCheckpointReviewLiveTest {
         edt(() ->
             ReviewTestHooks.waiting(view.proposals().previews(), engine.connectionGeneration())));
     assertTrue(
-        edt(() -> statusText().contains("Solve bay.grade replaced the out-of-date solve.")), state());
+        edt(() -> statusText().contains("Solve bay.grade replaced the out-of-date solve.")),
+        state());
     // Solve also waits while the editor reads the design file the new result selects, so its
     // reason is awaited rather than read once Accept is ready.
     await(
@@ -623,7 +626,8 @@ class SolveAndCheckpointReviewLiveTest {
     assertTrue(chip.startsWith("World snapshot · "), chip);
     // An engine that never answers stays in its start, as a slow one does for its first minute.
     var stall = Files.createFile(temporary.resolve("stall"));
-    var wrapper = stallingEngine(Path.of(engine.connection().orElseThrow().command().getFirst()), stall);
+    var wrapper =
+        stallingEngine(Path.of(engine.connection().orElseThrow().command().getFirst()), stall);
     new SiteScope(site, engine.world().orElseThrow()).connect(engine, Engine.of(wrapper));
     await(
         () -> engine.state() == LanguageServer.State.RELOADING,
@@ -848,7 +852,8 @@ class SolveAndCheckpointReviewLiveTest {
   private void loadGrade() throws Exception {
     WorkspaceTestSupport.awaitLoaded(view);
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
     await(
         () ->
             engine.state() == LanguageServer.State.READY
