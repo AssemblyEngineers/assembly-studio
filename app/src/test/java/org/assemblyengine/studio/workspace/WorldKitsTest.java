@@ -95,6 +95,15 @@ class WorldKitsTest {
   }
 
   @Test
+  void aLockedWorldLibraryDesignHasANameOnlyWhileItsLibraryIsLocked() throws IOException {
+    var source = Path.of(".ae-world/libraries", DIGEST, "designs/deck.ae");
+    write(source, "# deck");
+    assertEquals("fixture.halls:designs/deck.ae", LibraryStore.shownPath(root, source));
+    Files.delete(root.resolve("world.lock"));
+    assertEquals(source.toString(), LibraryStore.shownPath(root, source));
+  }
+
+  @Test
   void theWorldStoreStaysLockedEvenWhenTheLockDisappears() throws IOException {
     assertTrue(LibraryStore.holds(root, root.resolve(DECK)));
     Files.delete(root.resolve("world.lock"));

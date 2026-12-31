@@ -68,7 +68,7 @@ class WorldWorkspaceEditsTest {
 
     var document = StudioDocument.openWorld(site, source);
     assertEquals("# library\n", document.text());
-    assertTrue(document.readOnlyReason().contains("locked libraries"));
+    assertTrue(document.readOnlyReason().contains("locked library fixture.halls"));
     document.setText("# changed\n");
     assertThrows(IOException.class, document::save);
     assertEquals("# library\n", Files.readString(root.resolve(source)));

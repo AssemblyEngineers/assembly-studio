@@ -58,20 +58,28 @@ public final class LibraryStore {
         + ", so Studio opens it read-only.";
   }
 
-  /// A library data file's name in a design. If the lock no longer names it, show its path.
+  /// Show the locked library ID with a data or design path. Keep the physical path for files that
+  /// the lock no longer names.
   public static String shownPath(Path root, Path relative) {
     var library = libraryOf(root, root.resolve(relative));
-    var path = library == null ? relative : relative.subpath(4, relative.getNameCount());
+    var path = relative;
+    if (library != null) {
+      int first = relative.getName(3).toString().equals("data") ? 4 : 3;
+      path = relative.subpath(first, relative.getNameCount());
+    }
     return (library == null ? "" : library + ":") + path.toString().replace('\\', '/');
   }
 
-  /// The id of the locked library whose data holds `file`, or null when the lock names none.
+  /// The ID of the locked library holding a data file or world design source.
   public static @Nullable String libraryOf(Path root, Path file) {
     boolean world = file.startsWith(root.resolve(WORLD_FOLDER));
     var store = root.resolve(world ? WORLD_FOLDER : FOLDER);
     if (!file.startsWith(store)) return null;
     var relative = store.relativize(file);
-    if (relative.getNameCount() < 3 || !relative.getName(1).toString().equals("data")) return null;
+    if (relative.getNameCount() < 2) return null;
+    boolean data = relative.getName(1).toString().equals("data");
+    if (data && relative.getNameCount() < 3) return null;
+    if (!data && (!world || !relative.toString().endsWith(".ae"))) return null;
     var digest = relative.getName(0).toString();
     for (var library : libraries(root, world).entrySet())
       if (library.getValue().equals(digest)) return library.getKey();
