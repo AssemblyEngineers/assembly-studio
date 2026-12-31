@@ -429,7 +429,7 @@ class KitEditorTest {
   }
 
   /// A workspace that offers every action and does none of them.
-  private static KitView.Host idle() {
+  static KitView.Host idle() {
     return new KitView.Host() {
       @Override
       public String unavailableReason(String actionId) {

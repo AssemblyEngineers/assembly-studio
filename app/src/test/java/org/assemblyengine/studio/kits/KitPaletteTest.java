@@ -46,6 +46,107 @@ class KitPaletteTest {
   @TempDir Path temporary;
   private final FakeKitEngine engine = new FakeKitEngine();
 
+  private void heights(String height) {
+    engine.surfaces(
+        List.of(
+            Map.of(
+                "name",
+                "stone",
+                "variants",
+                List.of(
+                    Map.of(
+                        "height",
+                        "1/8",
+                        "block",
+                        Map.of("id", "demo:layer", "properties", Map.of("count", "1"))),
+                    Map.of(
+                        "height",
+                        height,
+                        "block",
+                        Map.of(
+                            "id",
+                            "minecraft:stone_slab",
+                            "properties",
+                            Map.of("type", "bottom")))))));
+  }
+
+  @Test
+  void heightsStayWithTheirRoleAndRefreshWithoutChangingTheChosenPaint() throws Exception {
+    heights("1/2");
+    var grid = TextGrid.open(engine.server(), write(KIT).path(), KIT, null);
+    var editor = grid.editor;
+    onEdt(() -> {
+      assertEquals(
+          List.of(
+              "stone",
+              "1",
+              "1 block",
+              "fake:stone",
+              "1/8",
+              "demo:layer[count=1]",
+              "1/2",
+              "stone_slab[type=bottom]"),
+          words(cell(editor, 0)).stream().filter(word -> !word.equals("Roles")).toList());
+      assertEquals(
+          "Height 1, full block fake:stone, Height 1/8, demo:layer[count=1], Height 1/2, minecraft:stone_slab[type=bottom]",
+          described(editor, 0));
+      assertTrue(cell(editor, 0).getToolTipText().contains("minecraft:stone_slab[type=bottom]"));
+      assertEquals("Block fake:lamp", described(editor, 1));
+      assertTrue(described(editor, 2).contains("Flat: fake:tie_flat"));
+      assertEquals(5, editor.palette().getModel().getSize());
+      editor.chooseFill("stone");
+      heights("2/3");
+      grid.text.area().insert("# changed height\n", 0);
+      return null;
+    });
+    awaitState(() -> described(editor, 0).contains("Height 2/3"), "the changed height");
+    onEdt(() -> {
+      assertEquals("stone", editor.palette().getSelectedValue());
+      assertFalse(words(cell(editor, 0)).contains("1/2"));
+      assertTrue(words(cell(editor, 0)).contains("2/3"));
+      return null;
+    });
+  }
+
+  @Test
+  void aLockedKitWithoutSectionsShowsHeightsAndRefreshesThem() throws Exception {
+    heights("1/2");
+    var file = write("stone=s").path();
+    var grid = TextGrid.document(engine.server(), file, "stone=s");
+    var view =
+        onEdt(() -> {
+          var pane =
+              new KitView(
+                  grid.kit,
+                  file,
+                  "wall.aekit",
+                  "Locked library",
+                  engine.server(),
+                  KitEditorTest.idle());
+          pane.start();
+          return pane;
+        });
+    awaitState(
+        () -> named((Component) view, "kitHeights") != null, "the heights of a sectionless kit");
+    onEdt(() -> {
+      assertNull(view.editor());
+      assertTrue(words(view).contains("Locked library"));
+      assertTrue(heightsDescription(view).contains("Height 1/2"));
+      heights("2/3");
+      grid.text.area().insert("# changed height\n", 0);
+      return null;
+    });
+    awaitState(() -> heightsDescription(view).contains("Height 2/3"), "the changed height");
+  }
+
+  private static String heightsDescription(KitView view) {
+    var list = (JList<?>) named((Component) view, "kitHeights");
+    return list.getAccessibleContext()
+        .getAccessibleChild(0)
+        .getAccessibleContext()
+        .getAccessibleDescription();
+  }
+
   @Test
   void eachPaintSaysWhatItIsItsBlockAndItsLetter() throws Exception {
     var editor = open(KIT);
