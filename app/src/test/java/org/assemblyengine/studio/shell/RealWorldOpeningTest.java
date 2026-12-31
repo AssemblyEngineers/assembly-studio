@@ -3,6 +3,7 @@ package org.assemblyengine.studio.shell;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -26,9 +27,11 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.workspace.ConversionSession;
 import org.assemblyengine.studio.workspace.WorkspaceWriters;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -98,6 +101,36 @@ class RealWorldOpeningTest {
     try (var review = conversion.undo()) {
       assertFalse(review.refusals().isEmpty());
     }
+  }
+
+  @Test
+  void reconversionAfterAnEditGetsItsOwnNotice() throws IOException {
+    var first = convert();
+    var state =
+        SiteMemory.prepare(preferences.siteStatesDirectory(), new SiteScope(root, first)).store();
+    assertTrue(state.needsConversionNotice(first.format()));
+    assertTrue(WorldConversion.undoAvailableOnOpen(engine, first));
+    assertTrue(state.claimConversionNotice(first.format()));
+    assertFalse(state.claimConversionNotice(first.format()));
+    assertFalse(state.needsConversionNotice(first.format()));
+    state.rememberConversionNotice(first.format());
+    SiteStateStore.flushWrites().join();
+
+    try (var review = conversion.undo()) {
+      assertEquals("restored", review.confirm().report().orElseThrow().status());
+    }
+    Files.writeString(root.resolve("changed.ae"), "# A site edit\n");
+    var second = convert();
+    var reopened =
+        SiteMemory.prepare(preferences.siteStatesDirectory(), new SiteScope(root, second)).store();
+    assertEquals(state.directory(), reopened.directory());
+    assertNotEquals(
+        first.format().declarationFingerprint(), second.format().declarationFingerprint());
+    assertFalse(reopened.needsConversionNotice(first.format()));
+    assertTrue(reopened.needsConversionNotice(second.format()));
+    assertTrue(WorldConversion.undoAvailableOnOpen(engine, second));
+    assertTrue(reopened.claimConversionNotice(second.format()));
+    assertFalse(reopened.needsConversionNotice(second.format()));
   }
 
   @Test

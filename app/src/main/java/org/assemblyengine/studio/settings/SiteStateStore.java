@@ -58,6 +58,9 @@ public final class SiteStateStore {
   private static final SaveQueue WRITES = new SaveQueue("studio-site-state-");
   private static final ConcurrentHashMap<Path, PendingState> PENDING = new ConcurrentHashMap<>();
 
+  // A modal dialog can run another opening before its own notice has been acknowledged.
+  private static final Set<Path> SHOWN_NOTICES = ConcurrentHashMap.newKeySet();
+
   private static final class PendingState {
     final SiteState state;
 
@@ -132,7 +135,15 @@ public final class SiteStateStore {
 
   public boolean needsConversionNotice(WorldFormat world) {
     var marker = conversionNotice(world);
-    return WRITES.forFile(marker).isDone() && Files.notExists(marker);
+    return !SHOWN_NOTICES.contains(marker)
+        && WRITES.forFile(marker).isDone()
+        && Files.notExists(marker);
+  }
+
+  /// Reserves the notice on the EDT after a successful preview. A second opening may already have
+  /// read the unmarked state, so use the same declaration key as the persistent marker.
+  public boolean claimConversionNotice(WorldFormat world) {
+    return SHOWN_NOTICES.add(conversionNotice(world));
   }
 
   public void rememberConversionNotice(WorldFormat world) {
