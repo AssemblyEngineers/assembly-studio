@@ -119,6 +119,9 @@ public final class Screens {
   private final Runnable exit;
   private final @Nullable Runnable hardExit;
   private final Set<SiteOpening> opening = new LinkedHashSet<>();
+  // A modal dialog runs a nested event loop. A second opening may have already read the same
+  // unmarked state before the first notice was acknowledged.
+  private final Set<Path> conversionNotices = new LinkedHashSet<>();
   private final Map<WorkspaceFrame, OpenSite> openSites = new LinkedHashMap<>();
   private final ReopenAfterQuit reopenAfterQuit;
   private boolean starting;
@@ -675,7 +678,7 @@ public final class Screens {
   private record OpenedSite(
       DemoSite site, SiteMemory.@Nullable Prepared memory, boolean showConversionNotice) {}
 
-  static boolean showConversionNotice(
+  private static boolean showConversionNotice(
       DemoSite site,
       SiteMemory.@Nullable Prepared memory,
       @Nullable StudioPreferences preferences) {
@@ -845,7 +848,10 @@ public final class Screens {
     private void siteRead(OpenedSite opened, Runnable publicationDone) {
       var world = opened.site().world().orElse(null);
       var memory = opened.memory();
-      if (world != null && memory != null && opened.showConversionNotice()) {
+      if (world != null
+          && memory != null
+          && opened.showConversionNotice()
+          && conversionNotices.add(memory.store().directory())) {
         Messages.inform(
             loading.dialog(),
             "Converted world",

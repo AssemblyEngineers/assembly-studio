@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -12,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -324,15 +326,7 @@ class WorldConversionTest {
     var world =
         assertInstanceOf(WorldInspection.World.class, new WorldInspect().read(engine, root));
     assertFalse(WorldConversion.undoAvailableOnOpen(engine, world), "an original world");
-    Files.writeString(
-        root.resolve(".ae-world/format.json"),
-        """
-        {"features":[],"format":2,"legacy":{"acceptances":0,"archive":"sha256:%s","assembly":"bay","manifest":null,"plans":{},"receipts":0},"world":"hall"}
-        """
-            .formatted("0".repeat(64))
-            .strip());
-    var converted =
-        assertInstanceOf(WorldInspection.World.class, new WorldInspect().read(engine, root));
+    var converted = convertedWorld(engine);
     var state = SiteStateStore.open(temp.resolve("state"), root);
     assertTrue(state.needsConversionNotice(converted.format()));
     assertTrue(WorldConversion.undoAvailableOnOpen(engine, converted));
@@ -350,6 +344,30 @@ class WorldConversionTest {
     SiteStateStore.flushWrites().join();
     assertFalse(
         SiteStateStore.open(temp.resolve("state"), root).needsConversionNotice(converted.format()));
+  }
+
+  private WorldInspection.World convertedWorld(Engine engine) throws IOException {
+    Files.writeString(
+        root.resolve(".ae-world/format.json"),
+        """
+        {"features":[],"format":2,"legacy":{"acceptances":0,"archive":"sha256:%s","assembly":"bay","manifest":null,"plans":{},"receipts":0},"world":"hall"}
+        """
+            .formatted("0".repeat(64))
+            .strip());
+    return assertInstanceOf(WorldInspection.World.class, new WorldInspect().read(engine, root));
+  }
+
+  @Test
+  void aLatePreviewDoesNotHoldUpOpeningOrConsumeTheNotice() throws IOException {
+    prepareUndo();
+    var engine = new Engine(temp.resolve("ae"));
+    var world = convertedWorld(engine);
+    var slow = Files.writeString(temp.resolve("slow"), "#!/bin/sh\nsleep 30\ncat response\n");
+    assertTrue(slow.toFile().setExecutable(true));
+    assertTimeout(
+        Duration.ofSeconds(8),
+        () -> assertFalse(WorldConversion.undoAvailableOnOpen(new Engine(slow), world)));
+    assertTrue(WorldConversion.undoAvailableOnOpen(engine, world));
   }
 
   @Test
