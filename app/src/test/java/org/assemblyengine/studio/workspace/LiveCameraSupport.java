@@ -47,6 +47,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -137,7 +138,7 @@ abstract class LiveCameraSupport {
   }
 
   record Earthwork(
-      WorkspaceView view, Focus window, LanguageServerSession engine, StandIns standIns) {
+      WorkspaceView view, Focus window, LanguageServerSession engine, StandIns standIns, DemoSite model) {
     void close() throws Exception {
       try {
         SwingUtilities.invokeAndWait(view::dispose);
@@ -243,7 +244,7 @@ abstract class LiveCameraSupport {
           .get(60, TimeUnit.SECONDS);
     }
     await(() -> opened.test(engine));
-    return new Earthwork(view, window, engine, standIns);
+    return new Earthwork(view, window, engine, standIns, model);
   }
 
   Earthwork open(Theme theme) throws Exception {
@@ -629,7 +630,7 @@ abstract class LiveCameraSupport {
           .moveBlock
           .set((request, blocked, io, mover) ->
               NewDesignFileDialog.moveScaffold(
-                      fixture.site(),
+                      new NewDesignFile.Names(live.model()),
                       request.suggested(),
                       request.existing(),
                       request.unsaved(),
