@@ -24,11 +24,13 @@ import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.SceneClient;
@@ -65,10 +67,10 @@ class RealProposalTest {
 
   @Test
   void anEditToThePieceShowsAsChangedCellsAndARejectPutsTheFileBack() throws Exception {
-    var fixture = copyPieceSite();
-    var piece = fixture.root().resolve("piece.ae");
+    var fixture = copyPieceSite(null);
+    var piece = fixture.root().resolve("bay/piece.ae");
     var original = Files.readString(piece, StandardCharsets.UTF_8);
-    var local = DemoSite.openLocal(fixture.root());
+    var local = DemoSite.openWorld(WorldServeFixture.scope(AE, fixture.root()).inspection());
     var session = (LanguageServerSession) local.lsp();
     var view = openWorkspace(local);
     try {
@@ -100,12 +102,11 @@ class RealProposalTest {
   // writes, or Undo Accept puts back only the solved file.
   @Test
   void aSolvesProtectionIsShownAndAcceptedWithItsSolvedFile() throws Exception {
-    var fixture = copyPieceSite();
-    var links = fixture.root().resolve("links.ae");
-    var solved = fixture.root().resolve("data/solved/a.solution");
     var original = "test_link a {\n  guard = { min = [10, 4, 2] max = [14, 6, 5] }\n}\n";
-    Files.writeString(links, original);
-    var local = DemoSite.openLocal(fixture.root());
+    var fixture = copyPieceSite(original);
+    var links = fixture.root().resolve("bay/links.ae");
+    var solved = fixture.root().resolve("bay/data/solved/a.solution");
+    var local = DemoSite.openWorld(WorldServeFixture.scope(AE, fixture.root()).inspection());
     var session = (LanguageServerSession) local.lsp();
     var view = openWorkspace(local);
     try {
@@ -149,7 +150,7 @@ class RealProposalTest {
   /// Solves link `a` with a job on `ae serve`, and waits for it to end.
   private static String link(WorkspaceView view, LanguageServerSession session) throws Exception {
     var jobs = new JobClient(ServeChannel.over(session));
-    var target = new Target("links.ae", new WorkspaceEdit.Position(0, 0), Optional.empty());
+    var target = new Target("bay/links.ae", new WorkspaceEdit.Position(0, 0), Optional.empty());
     var started = jobs.startForReview("fixture.test", "link", target).get(120, TimeUnit.SECONDS);
     var job = started.started().job();
     SwingUtilities.invokeAndWait(
@@ -187,7 +188,7 @@ class RealProposalTest {
 
   private record PieceSite(Path root, String snapshot, String registry) {}
 
-  private PieceSite copyPieceSite() throws Exception {
+  private PieceSite copyPieceSite(String links) throws Exception {
     assertTrue(Files.isExecutable(AE), "Build the pinned Engine runtime at " + AE);
     assertTrue(
         Files.isRegularFile(SITE.resolve("ae.lock")),
@@ -199,13 +200,15 @@ class RealProposalTest {
     var real = site.toRealPath();
     var snapshot = copyInput(real, "snapshots");
     var registry = copyInput(real, "registry");
-    return new PieceSite(real, snapshot, registry);
+    if (links != null) Files.writeString(real.resolve("links.ae"), links);
+    return new PieceSite(WorldServeFixture.convert(AE, real), snapshot, registry);
   }
 
   private WorkspaceView openWorkspace(DemoSite local) throws Exception {
     var preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
     // The test supplies the service, so the workspace must not start one as well.
     preferences.setSiteTrust(local.root(), false);
+    preferences.setEnginePath(AE);
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var view = WorkspaceView.of(local).changeTheme(theme -> {}).preferences(preferences).build();
@@ -217,7 +220,7 @@ class RealProposalTest {
 
   private static void connectAndLower(LanguageServerSession session, PieceSite fixture)
       throws Exception {
-    session.connect(List.of(AE.toString(), "serve"), fixture.root());
+    WorldServeFixture.scope(AE, fixture.root()).connect(session, Engine.of(AE));
     awaitState(
         () ->
             session.state() == LanguageServer.State.READY
@@ -272,9 +275,9 @@ class RealProposalTest {
     var checkpoint = onEdt(() -> proposals(view.proposals()).proposal().checkpoint()).orElseThrow();
     assertTrue(checkpoint.hasDesignCells(), "the Engine's design cells were kept");
     assertFalse(checkpoint.designCells().orElseThrow().runs().isEmpty());
-    assertEquals(List.of("piece.ae"), review.files().stream().map(f -> f.path()).toList());
+    assertEquals(List.of("bay/piece.ae"), review.files().stream().map(f -> f.path()).toList());
     var changed = review.design().orElseThrow().elements();
-    assertEquals(List.of("sample"), changed.stream().map(e -> e.name()).toList());
+    assertEquals(List.of("bay.sample"), changed.stream().map(e -> e.name()).toList());
     assertEquals(10, changed.getFirst().cellsAdded());
   }
 }
