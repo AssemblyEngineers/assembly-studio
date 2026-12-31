@@ -55,7 +55,8 @@ class SavedTextTabReachesEngineTest {
   }
 
   // The lock stands for the files the engine reads and Studio opens as text. A broken one is a
-  // finding only the engine can withdraw.
+  // finding only the engine can withdraw. This is a legacy control: world.lock is outside the
+  // world editor's document scope, and the format 2 Engine refuses to serve a legacy site.
   @Test
   void theEngineChecksAgainAfterTheLockIsMendedInItsTab() throws Exception {
     var ae = TestEngine.runtime().resolve("ae");

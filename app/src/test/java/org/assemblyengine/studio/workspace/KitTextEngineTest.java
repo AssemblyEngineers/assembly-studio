@@ -25,10 +25,12 @@ import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.LanguageLocation;
@@ -41,7 +43,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /// A kit open as text, against the engine Studio is pinned to.
 class KitTextEngineTest {
-  private static final Path KIT = Path.of("data/kits/wall.aekit");
+  private static final Path KIT = Path.of("bay/data/kits/wall.aekit");
   private static final String TEXT =
       """
       kit wall {
@@ -181,7 +183,7 @@ class KitTextEngineTest {
         library(root, Map.of("data/kits/deck.aekit", LIBRARY_KIT.replace("t = top", "t = edge")));
     var file = root.relativize(library.folder().resolve("data/kits/deck.aekit"));
     Files.writeString(root.resolve("ae.lock"), library.lock());
-    try (var kit = open(root, file)) {
+    try (var kit = openLegacy(root, file)) {
       EngineWaits.await(
           kit.server(),
           () ->
@@ -195,9 +197,10 @@ class KitTextEngineTest {
 
   @Test
   void aKitNoMemberNamesStopsNoPlanOrSolveHoweverBrokenItIs() throws Exception {
-    var spare = Path.of("data/kits/spare.aekit");
+    var spare = Path.of("bay/data/kits/spare.aekit");
     var root = design();
-    write(root.resolve(spare), LIBRARY_KIT.replace("t = top", "t = edge"));
+    write(
+        root.resolve(Path.of("bay").relativize(spare)), LIBRARY_KIT.replace("t = top", "t = edge"));
     try (var kit = open(root, spare)) {
       var server = kit.server();
       EngineWaits.await(
@@ -214,7 +217,7 @@ class KitTextEngineTest {
     var file = Path.of(path);
     var root = design();
     write(root.resolve(file), LIBRARY_KIT);
-    try (var kit = open(root, file)) {
+    try (var kit = openLegacy(root, file)) {
       assertFalse(onEdt(kit.editor().panel()::currentIsDesignFile));
       assertEquals(Map.of(), kit.server().fileVersions());
       // The engine refuses the whole site over a stray file among the solved ones.
@@ -234,7 +237,7 @@ class KitTextEngineTest {
     var lock = root.resolve("ae.lock");
     var locked = library.lock();
     Files.writeString(lock, locked);
-    try (var kit = open(root, file)) {
+    try (var kit = openLegacy(root, file)) {
       var server = kit.server();
       var panel = kit.editor().panel();
       EngineWaits.await(
@@ -271,7 +274,7 @@ class KitTextEngineTest {
     var file = root.relativize(library.folder().resolve("data/kits/deck.aekit"));
     var lock = root.resolve("ae.lock");
     Files.writeString(lock, refused.formatted(library.digest()));
-    try (var kit = open(root, file)) {
+    try (var kit = openLegacy(root, file)) {
       var server = kit.server();
       EngineWaits.await(
           server,
@@ -319,7 +322,7 @@ class KitTextEngineTest {
     }
   }
 
-  private static void relock(LiveLanguageServer server, EditorPanel panel, Path lock, String text)
+  private static void relock(LanguageServer server, EditorPanel panel, Path lock, String text)
       throws Exception {
     Files.writeString(lock, text);
     server.filesWritten(List.of(Path.of("ae.lock")));
@@ -344,7 +347,7 @@ class KitTextEngineTest {
     return root;
   }
 
-  private record Open(LiveLanguageServer server, StandaloneEditorFixture editor)
+  private record Open(LanguageServer server, StandaloneEditorFixture editor)
       implements AutoCloseable {
     org.fife.ui.rsyntaxtextarea.RSyntaxTextArea source() {
       return editor.source();
@@ -368,11 +371,29 @@ class KitTextEngineTest {
   private Open open(Path root, Path file) throws Exception {
     var ae = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
-    var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), root);
+    Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
+    WorldServeFixture.convert(ae, root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(ae, root).inspection());
+    return open(site, file, WorldServeFixture.connect(ae, root));
+  }
+
+  // The original editor could open locks, stored library sources and files in solved and
+  // stores. Those paths are outside a world's editor scope. These legacy controls require an
+  // Engine that still serves a site.ae root. The format 2 Engine refuses such a root.
+  private Open openLegacy(Path root, Path file) throws Exception {
+    var ae = TestEngine.runtime().resolve("ae");
+    assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
+    return open(
+        DemoSite.openLocal(root),
+        file,
+        new LiveLanguageServer(List.of(ae.toString(), "serve"), root));
+  }
+
+  private static Open open(DemoSite site, Path file, LanguageServer server) throws Exception {
     try {
       EngineWaits.awaitReady(server);
       return new Open(
-          server, StandaloneEditorFixture.open(root, file, new SessionOperations(), server));
+          server, StandaloneEditorFixture.open(site, file, new SessionOperations(), server));
     } catch (Exception | Error failure) {
       server.close();
       throw failure;
@@ -390,8 +411,7 @@ class KitTextEngineTest {
           bounds = { min = [0, 0, 0] max = [15, 15, 15] }
         }
         """);
-    Files.createDirectories(root.resolve(KIT).getParent());
-    Files.writeString(root.resolve(KIT), kit);
+    write(root.resolve(Path.of("bay").relativize(KIT)), kit);
     return root;
   }
 
