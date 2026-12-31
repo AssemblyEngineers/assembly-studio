@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.concurrent.Callable;
+import java.util.function.Function;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
@@ -14,7 +15,9 @@ import org.assemblyengine.studio.theme.StudioTheme;
 /// A module's profile source, with every call into it inside the guard that stops one failing
 /// module without the others. A part that fails, or that the chart cannot draw, is left empty and
 /// the rest of the source is still drawn.
-record GuardedProfile(String component, String id, ProfileSource source) implements ProfileSource {
+record GuardedProfile(
+    String component, String id, ProfileSource source, Function<String, String> qualified)
+    implements ProfileSource {
   @Override
   public List<Line> lines() {
     return read(() -> drawableLines(List.copyOf(source.lines())), List.of());
@@ -32,7 +35,7 @@ record GuardedProfile(String component, String id, ProfileSource source) impleme
 
   @Override
   public Optional<String> element() {
-    return read(() -> Objects.requireNonNull(source.element()), Optional.empty());
+    return read(() -> Objects.requireNonNull(source.element()).map(qualified), Optional.empty());
   }
 
   @Override

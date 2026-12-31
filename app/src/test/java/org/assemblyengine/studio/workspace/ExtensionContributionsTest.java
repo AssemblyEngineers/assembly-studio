@@ -50,6 +50,8 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.ProfileSource;
+import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedServe;
@@ -83,6 +85,47 @@ class ExtensionContributionsTest {
   @Test
   void catalogueIncludesRealTestExtension() throws Exception {
     auditCatalogue(null);
+  }
+
+  @Test
+  void aProfileNamedAsInTheDesignFollowsTheWorldSelection() throws Exception {
+    var engine = TestEngine.runtime().resolve("ae");
+    assumeTrue(Files.isExecutable(engine));
+    var view = ExtensionUiFixture.openWorld(temporary, Theme.DARK, engine).view();
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      ExtensionUiFixture.edt(() -> {
+        var context = view.extensionSession().loadedModules().getFirst().context();
+        context.profile(
+            "section",
+            new ProfileSource() {
+              @Override
+              public Optional<String> element() {
+                return Optional.of("sample");
+              }
+
+              @Override
+              public List<Line> lines() {
+                return List.of(new Line("Section", List.of(new Point(0, 1), new Point(9, 1))));
+              }
+
+              @Override
+              public Registration listen(Runnable changed) {
+                return () -> {};
+              }
+            });
+        view.view3dPane().selectElement(WORLD_SAMPLE);
+        view.run("scene.mode-profile");
+        return null;
+      });
+      var readout = ExtensionUiFixture.edt(() -> view.view3dPane().readoutText());
+      assertTrue(readout.contains("2 profile lines, 1 band, 4 markers."), readout);
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
   }
 
   @Test

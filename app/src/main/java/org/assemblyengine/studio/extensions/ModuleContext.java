@@ -139,7 +139,8 @@ public final class ModuleContext implements StudioContext {
         }
       };
 
-  private String qualified(String element) {
+  /// The workspace identity for an element named by this module.
+  public String qualified(String element) {
     return worldFiles == null ? element : worldFiles.qualified(element);
   }
 

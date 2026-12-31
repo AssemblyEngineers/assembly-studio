@@ -229,7 +229,9 @@ final class ExtensionPresentation implements AutoCloseable {
     private Registration profile(String id, ProfileSource source) {
       return places
           .profiles()
-          .add(componentId + "/" + id, new GuardedProfile(componentId, id, source));
+          .add(
+              componentId + "/" + id,
+              new GuardedProfile(componentId, id, source, context::qualified));
     }
 
     private Registration action(Contributions.Action action) {

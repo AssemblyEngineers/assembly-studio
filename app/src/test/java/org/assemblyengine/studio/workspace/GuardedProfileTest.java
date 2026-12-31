@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.function.Function;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
@@ -26,7 +27,8 @@ class GuardedProfileTest {
         ExtensionCalls.listen("guarded.profile", notice -> reports.add(notice.details()));
     try {
       SwingUtilities.invokeAndWait(() -> {
-        var guarded = new GuardedProfile("guarded.profile", "cut", new Broken());
+        var guarded =
+            new GuardedProfile("guarded.profile", "cut", new Broken(), Function.identity());
         assertEquals(1, guarded.lines().size(), "the sound part still draws");
         assertEquals(List.of(), guarded.bands());
         assertEquals(List.of(), guarded.markers());
@@ -50,7 +52,8 @@ class GuardedProfileTest {
     var listening = ExtensionCalls.listen("guarded.color", notice -> reports.add(notice.details()));
     try {
       SwingUtilities.invokeAndWait(() -> {
-        var guarded = new GuardedProfile("guarded.color", "cut", new MiscoloredLine());
+        var guarded =
+            new GuardedProfile("guarded.color", "cut", new MiscoloredLine(), Function.identity());
         assertEquals(List.of(), guarded.lines());
         assertEquals(1, guarded.bands().size());
       });
