@@ -92,7 +92,8 @@ class StoppedCommandTest {
 
   @Test
   void aSolveThatExitsWithAnErrorAndPrintsNothingFailed() throws Exception {
-    var outcome = new StaleSolve().run(StaleSolve.invocation(ae("", HOME, 1), site(), null, null));
+    var outcome =
+        new StaleSolve().run(StaleSolve.invocation(ae("", HOME, 1), site(), null, null, null));
     var failed = assertInstanceOf(StaleSolveEvents.Failed.class, outcome);
     assertEquals(CommandSupport.STOPPED_FACT + "\nExit code 1\n" + HOME, failed.message());
   }

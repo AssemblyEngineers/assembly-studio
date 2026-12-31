@@ -147,7 +147,7 @@ class RealSolveOutOfDateWorkspaceTest {
   @Test
   void aChainOfLinksIsSolvedThroughTheWorkspaceInOrder() throws Exception {
     var site =
-        openLinks(
+        openWorldLinks(
             "test_link c {\n  from = b\n}\n\ntest_link a {}\n\ntest_link b {\n  from = a\n}\n",
             "c");
     until(
@@ -176,6 +176,79 @@ class RealSolveOutOfDateWorkspaceTest {
     until(
         "find nothing out of date",
         () -> statusText().contains("Nothing is out of date. No files changed."));
+
+    edit(site, "bay/links.ae", "from = b", "from = a");
+    until(
+        "the edit makes c stale",
+        () ->
+            engine.diagnostics().stream()
+                .anyMatch(d -> org.assemblyengine.studio.lsp.SolveStanding.of(d).needed()));
+    runWhenAvailable(SOLVE);
+    assertEquals(List.of("bay.c"), listed(1).elements());
+    SolvePreviewSteps.start(view);
+    until("review the new solution", () -> reason(ACCEPT) == null && !busy());
+    assertTrue(paneText().contains("Linked c"), paneText());
+  }
+
+  @Test
+  void aSecondAssemblyDisablesTheSolveBeforeLaunch() throws Exception {
+    var site = openWorldLinks("test_link a {}\n", "a");
+    until("offer the solve", () -> reason(SOLVE) == null);
+    var other = Files.createDirectory(site.resolve("pier"));
+    Files.copy(site.resolve("bay/assembly.ae"), other.resolve("assembly.ae"));
+    var refusal = reason(SOLVE);
+    assertNotNull(refusal);
+    assertTrue(refusal.contains("assembly"), refusal);
+    SwingUtilities.invokeAndWait(() -> view.run(SOLVE));
+    assertNull(staleCommand());
+    assertTrue(ui(() -> SolvePreviewSteps.showing(view).isEmpty()));
+  }
+
+  @Test
+  void pendingPublicationDisablesTheSolveBeforeLaunch() throws Exception {
+    var site = openWorldLinks("test_link a {}\n", "a");
+    until("offer the solve", () -> reason(SOLVE) == null);
+    Files.createFile(site.resolve(".ae-world/.publish-pending"));
+    var refusal = reason(SOLVE);
+    assertNotNull(refusal);
+    assertTrue(refusal.contains("pending"), refusal);
+    SwingUtilities.invokeAndWait(() -> view.run(SOLVE));
+    assertNull(staleCommand());
+    assertTrue(ui(() -> SolvePreviewSteps.showing(view).isEmpty()));
+  }
+
+  @Test
+  void theWorldPreviewShowsTheExactCommandThatRuns() throws Exception {
+    openWorldLinks("test_link a {\n  hold = 60\n}\n", "a");
+    runWhenAvailable(SOLVE);
+    var command = listed(1).command();
+    SolvePreviewSteps.start(view);
+    until("start the worker", () -> statusText().contains("1 of 60 done."));
+    try {
+      var process = staleRun().getFirst();
+      // The runtime launcher may replace itself with Java, which has its own options.
+      var args = List.of(process.info().arguments().orElseThrow());
+      assertEquals(
+          command, "ae " + String.join(" ", args.subList(args.indexOf("--json"), args.size())));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> view.run("solve.cancel"));
+    }
+    until("stop the worker", () -> !busy());
+  }
+
+  private Path openWorldLinks(String links, String element) throws Exception {
+    var ae = LinkSite.runtime().resolve("ae").toAbsolutePath().normalize();
+    assertTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
+    var site = LinkSite.create(temporary.resolve("links"), links);
+    var pins = pins(site);
+    WorldServeFixture.convert(ae, site);
+    open(
+        DemoSite.openWorld(WorldServeFixture.scope(ae, site).inspection()),
+        ae,
+        pins,
+        "fixture.test",
+        "bay." + element);
+    return site;
   }
 
   // Plants: the preview keeps the order it was opened with while the design moves under it; one
@@ -429,9 +502,17 @@ class RealSolveOutOfDateWorkspaceTest {
   }
 
   private void open(Path site, Path ae, String component, String element) throws Exception {
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    WorldServeFixture.convert(ae, site);
-    var model = DemoSite.openWorld(WorldServeFixture.scope(ae, site).inspection());
+    open(DemoSite.openLocal(site), ae, pins(site), component, element);
+  }
+
+  private static Map<String, Object> pins(Path site) throws Exception {
+    return Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
+  }
+
+  private void open(
+      DemoSite model, Path ae, Map<String, Object> pins, String component, String element)
+      throws Exception {
+    var site = model.root();
     engine = (LanguageServerSession) model.lsp();
     var state = Files.createDirectories(temporary.resolve("state"));
     var consent = Files.createDirectories(state.resolve("extension-consent"));
@@ -465,8 +546,8 @@ class RealSolveOutOfDateWorkspaceTest {
       until(
           "publish " + element,
           () ->
-              engine.elements().stream().anyMatch(e -> e.name().equals("bay." + element))
-                  && engine.retainedTarget("bay." + element).isPresent());
+              engine.elements().stream().anyMatch(e -> e.name().equals(element))
+                  && engine.retainedTarget(element).isPresent());
   }
 
   /// The solve jobs the engine has written for the site. `ae serve` keeps a directory of its own

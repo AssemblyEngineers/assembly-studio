@@ -94,7 +94,8 @@ class SolveCommandsTest {
                 public void cancelled() {}
               },
               preview,
-              null);
+              null,
+              () -> null);
       commands.bind(bindings);
       actions.register(SiteAction.of(SOLVE, "Solve grade", this::startAsTheHostDoes));
     });

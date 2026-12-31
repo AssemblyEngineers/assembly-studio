@@ -45,7 +45,7 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
   void prepare() throws IOException {
     site = Files.createDirectory(temp.resolve("site")).toRealPath();
     var engine = new Engine(temp.resolve("ae"));
-    var solve = StaleSolve.invocation(engine.executable(), site, "12", "34").with(engine);
+    var solve = StaleSolve.invocation(engine.executable(), site, "12", "34", null).with(engine);
     check = CheckSolve.forBatch(solve);
     acceptance = new SolverAcceptance(site);
     launcher("printf '%s\\n' '" + APPROVAL + "'");

@@ -820,7 +820,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             status,
             new SolveUpdates(),
             solvePreview,
-            new SolveOrder(lsp, solvePreview::refresh));
+            new SolveOrder(lsp, solvePreview::refresh),
+            this::settlementReason);
     var solveOptions =
         new SolveOptions(
             solves::options,

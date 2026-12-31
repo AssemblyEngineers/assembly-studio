@@ -89,8 +89,21 @@ public final class StreamingRunner {
     return run(invocation, listener, null);
   }
 
-  /// Only validated fetch adapters request the scoped path. A generic caller cannot opt in.
+  /// A generic invocation cannot opt in to a world launch by carrying an inspection.
+  ProcessRunner.Result staleSolve(Invocation invocation, Listener listener) {
+    if (!StaleSolve.matches(invocation))
+      return new ProcessRunner.StartupFailure(
+          new IOException("Choose the solve for the open assembly again."),
+          ProcessRunner.Lifecycle.notLaunched());
+    return inspected(invocation, listener);
+  }
+
   ProcessRunner.Result fetch(Invocation invocation, @Nullable Listener listener) {
+    return inspected(invocation, listener);
+  }
+
+  /// Only adapters that have validated their arguments may request the inspected path.
+  private ProcessRunner.Result inspected(Invocation invocation, @Nullable Listener listener) {
     var expected = invocation.world();
     if (expected == null) return run(invocation, listener);
     try {

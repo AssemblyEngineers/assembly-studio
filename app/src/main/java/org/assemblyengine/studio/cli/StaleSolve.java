@@ -6,12 +6,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.jspecify.annotations.Nullable;
 
 /// Runs `ae --json solve --stale`, which solves every element that is out of date in the order of
-/// their digest reads and saves the results as one review set. It writes only under `.ae/jobs/`;
-/// accepting the set is Studio's own step.
+/// their digest reads and saves the results as one review set. It writes only under the job store.
+/// Accepting the set is Studio's own step.
 public final class StaleSolve {
   // A result names its files, so a large set can be long; the bound only guards a runaway stream.
   private static final int OUTPUT_LIMIT = 64 * 1024 * 1024;
@@ -23,11 +24,20 @@ public final class StaleSolve {
   ///
   /// @param snapshot the selected snapshot's digest, or null for none
   /// @param registry the selected block list's digest, or null for none
+  /// @param world the inspected world and assembly, or null for a legacy site
   public static Invocation invocation(
-      Path executable, Path site, @Nullable String snapshot, @Nullable String registry) {
+      Path executable,
+      Path site,
+      @Nullable String snapshot,
+      @Nullable String registry,
+      WorldInspection.@Nullable World world) {
     var args = new ArrayList<>(List.of("--json", "solve", "--stale"));
+    if (world != null) {
+      args.add("--assembly");
+      args.add(world.format().assembly());
+    }
     addInputs(args, snapshot, registry);
-    return new Invocation(executable, site, args);
+    return new Invocation(executable, site, args).inWorld(world);
   }
 
   /// The command as the builder reads it.
@@ -59,12 +69,6 @@ public final class StaleSolve {
       Invocation invocation, Consumer<StaleSolveEvents.Progress> progress) {
     if (SwingUtilities.isEventDispatchThread())
       throw new IllegalStateException("A solve runs off the event thread.");
-    var args = invocation.arguments();
-    if (args.size() < 3
-        || !args.subList(0, 3).equals(List.of("--json", "solve", "--stale"))
-        || args.contains("--component")
-        || args.contains("--solver"))
-      return new StaleSolveEvents.Invalid("the command is not a solve of out of date elements");
     var listener =
         new StreamingRunner.Listener() {
           private StaleSolveEvents.@Nullable Progress now;
@@ -76,7 +80,7 @@ public final class StaleSolve {
             now = next;
           }
         };
-    var result = runner.run(invocation, listener);
+    var result = runner.staleSolve(invocation, listener);
     return switch (result) {
       case ProcessRunner.Completed done -> ended(done.stdout(), 0, done.stderr());
       case ProcessRunner.Nonzero ended -> ended(ended.stdout(), ended.exitCode(), ended.stderr());
@@ -93,6 +97,32 @@ public final class StaleSolve {
                   + result.getClass().getSimpleName()
                   + stderr(result));
     };
+  }
+
+  /// Only the exact reviewed command can use the scoped launch. In particular, a second selector
+  /// must never override the assembly checked against the world.
+  static boolean matches(Invocation invocation) {
+    var args = invocation.arguments();
+    if (args.size() < 3 || !args.subList(0, 3).equals(List.of("--json", "solve", "--stale")))
+      return false;
+    int next = inputStart(invocation);
+    var world = invocation.world();
+    if (world != null) {
+      if (args.size() < 5
+          || !args.get(3).equals("--assembly")
+          || !args.get(4).equals(world.format().assembly())) return false;
+    }
+    for (var flag : List.of("--snapshot", "--registry")) {
+      if (next < args.size() && args.get(next).equals(flag)) {
+        if (next + 1 >= args.size() || !args.get(next + 1).matches("[0-9a-f]{1,64}")) return false;
+        next += 2;
+      }
+    }
+    return next == args.size();
+  }
+
+  static int inputStart(Invocation invocation) {
+    return invocation.world() == null ? 3 : 5;
   }
 
   /// Reads a run that ended. One that stopped with an error before it reported anything failed, and

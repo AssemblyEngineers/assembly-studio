@@ -414,6 +414,8 @@ public final class ProcessRunner {
           throw new IOException("Settle the world before continuing.");
         plan.checkCurrent();
         new SiteWriteLock(root, plan.format()).checkLayout();
+        if (invocation.arguments().size() > 1 && invocation.arguments().get(1).equals("solve"))
+          plan.checkSolveLayout();
       } else if (!inspection.canInspect(root))
         throw new IOException("The world folder changed: " + root);
       return;

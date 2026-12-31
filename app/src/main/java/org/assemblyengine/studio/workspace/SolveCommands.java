@@ -1,9 +1,11 @@
 package org.assemblyengine.studio.workspace;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.PlanEvents;
@@ -14,6 +16,7 @@ import org.assemblyengine.studio.workspace.extension.ElementSolveWorkflow;
 import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.review.StaleSolves;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.jspecify.annotations.Nullable;
 
@@ -50,6 +53,7 @@ final class SolveCommands {
   private final Updates updates;
   private final SolvePreview preview;
   private final SolveOrder order;
+  private final Supplier<@Nullable String> settlement;
 
   /// @param extensions the site's extensions, or null for a site that loads none or before they
   ///   load
@@ -57,6 +61,7 @@ final class SolveCommands {
   /// @param proposals the review, which runs and holds a solve of everything out of date
   /// @param preview shows what a solve will run before it runs
   /// @param order what the engine says a solve of everything out of date would run
+  /// @param settlement why the world must wait before any new work, or null when clear
   SolveCommands(
       DemoSite site,
       ElementSolveWorkflow solves,
@@ -67,7 +72,8 @@ final class SolveCommands {
       StatusBar status,
       Updates updates,
       SolvePreview preview,
-      SolveOrder order) {
+      SolveOrder order,
+      Supplier<@Nullable String> settlement) {
     this.site = site;
     this.solves = solves;
     this.availability = availability;
@@ -78,6 +84,7 @@ final class SolveCommands {
     this.updates = updates;
     this.preview = preview;
     this.order = order;
+    this.settlement = settlement;
   }
 
   void bind(CommandBindings commands) {
@@ -167,10 +174,19 @@ final class SolveCommands {
   private Invocation outOfDateInvocation(Path executable) {
     var context = site.lsp().chosenContext().orElse(null);
     return StaleSolve.invocation(
-        executable, site.root(), SolveContent.snapshot(context), SolveContent.registry(context));
+        executable,
+        site.root(),
+        SolveContent.snapshot(context),
+        SolveContent.registry(context),
+        site.world().orElse(null));
   }
 
   private void runOutOfDate() {
+    var why = outOfDateReason();
+    if (why != null) {
+      status.message(why);
+      return;
+    }
     var engine = engines.current().orElse(null);
     // Only a test answers the command without an engine.
     proposals.solveOutOfDate(
@@ -180,6 +196,19 @@ final class SolveCommands {
   /// Why the solve of everything out of date can't run, apart from a solve waiting in the preview.
   private @Nullable String outOfDateReason() {
     if (site.isDemo()) return "Solving requires a local site. The demo changes no files.";
+    var waiting = settlement.get();
+    if (waiting != null) return waiting;
+    try {
+      var scope = new SiteScope(site);
+      new SiteWriteLock(scope.root(), scope.world()).checkLayout();
+      var world = scope.inspection();
+      if (world != null) {
+        world.checkCurrent();
+        world.checkSolveLayout();
+      }
+    } catch (IOException | SecurityException changed) {
+      return "The site or assembly changed. Reopen it before solving. " + changed.getMessage();
+    }
     return proposals.solveOutOfDateReason(engines.current().isPresent());
   }
 

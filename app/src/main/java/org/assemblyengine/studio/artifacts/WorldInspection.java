@@ -46,6 +46,27 @@ public final class WorldInspection {
         throw new IOException("Competing site header: " + root.resolve(SiteFile.NAME));
       format.checkCurrent();
     }
+
+    /// Check markers that can appear after the last inspection without changing the declaration.
+    /// The Engine still decides settlement and assembly identity on a fresh inspection.
+    public void checkSolveLayout() throws IOException {
+      for (var marker : List.of(".ae-world/.publish-pending", ".ae-world/ownership/pending.json")) {
+        if (!Files.notExists(format.root().resolve(marker), LinkOption.NOFOLLOW_LINKS))
+          throw new IOException("Settle the world before solving. Pending work at " + marker);
+      }
+      // Format 2 admits only one assembly.
+      try (var entries = Files.newDirectoryStream(format.root())) {
+        for (var entry : entries) {
+          var name = entry.getFileName().toString();
+          if (name.startsWith(".")
+              || name.equals(assembly.name())
+              || !Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) continue;
+          var header = entry.resolve("assembly.ae");
+          if (!Files.notExists(header, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("This version supports one assembly. Found another at " + header);
+        }
+      }
+    }
   }
 
   public record Assembly(String name, String dimension, Point min, Point max) {

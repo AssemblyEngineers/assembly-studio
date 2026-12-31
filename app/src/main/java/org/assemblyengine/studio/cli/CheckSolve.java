@@ -27,11 +27,10 @@ public final class CheckSolve {
   /// Keep the selectors the standalone command actually used, including an omitted selection.
   public static @Nullable Invocation forBatch(Invocation solve) {
     var args = solve.arguments();
-    if (solve.engine() == null
-        || args.size() < 3
-        || !args.subList(0, 3).equals(List.of("--json", "solve", "--stale"))) return null;
+    if (solve.engine() == null || !StaleSolve.matches(solve)) return null;
     var check = new ArrayList<>(List.of("--json", "check-solve"));
-    check.addAll(args.subList(3, args.size()));
+    // check-solve takes the assembly from the guarded results, under the world's site lock.
+    check.addAll(args.subList(StaleSolve.inputStart(solve), args.size()));
     return new Invocation(solve.executable(), solve.directory(), check, solve.engine());
   }
 
