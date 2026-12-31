@@ -15,9 +15,6 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.event.MouseEvent;
-import java.io.IOException;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -25,8 +22,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -37,16 +32,14 @@ import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.EngineWaits;
-import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
 import org.assemblyengine.studio.workspace.findings.FindingCount;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
@@ -114,42 +107,23 @@ class WorkspaceDesignStatusLiveTest {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     var model = fixture.world();
     try (var engine = (LanguageServerSession) model.lsp()) {
-      fixture.connect(engine);
-      var catalog = new CompletableFuture<Object>();
-      var view = fixture.open(Theme.DARK, withHeldCatalog(model, catalog));
+      var catalog = new HeldSolverCatalog(temporary.resolve("catalog"));
+      var view =
+          fixture.open(
+              Theme.DARK, model, catalog.launcher(fixture.executable()), new SessionOperations());
       try {
-        // The test transport supplies the connection, so start the already trusted module here.
-        SwingUtilities.invokeAndWait(((ExtensionWorkspace) view.extensions())::startNowForTest);
         var scenario = new DesignWords(Theme.DARK, fixture.site(), view, engine);
         scenario.openSolvedDesign(fixture.worldInputs());
-        assertRerun(view, "Solved. Loading solve options for grade.", null);
+        assertRerun(view, "Solved. Loading solve options for bay.grade.", null);
         edit(view, "level = -60", "level = -61");
         scenario.awaitInspector("Needs solve");
-        assertRerun(view, "Needs solve. Loading solve options for grade.", null);
-        outcome.answer(catalog, engine);
+        assertRerun(view, "Needs solve. Loading solve options for bay.grade.", null);
+        catalog.release(outcome.name());
         assertRerun(view, outcome.hint, outcome.action);
       } finally {
         SwingUtilities.invokeAndWait(view::dispose);
       }
     }
-  }
-
-  private static DemoSite withHeldCatalog(DemoSite model, CompletableFuture<Object> catalog) {
-    var language =
-        (LanguageServer)
-            Proxy.newProxyInstance(
-                LanguageServer.class.getClassLoader(),
-                new Class<?>[] {LanguageServer.class},
-                (proxy, method, args) -> {
-                  if (method.getName().equals("request") && "ae/job/list".equals(args[0]))
-                    return catalog;
-                  try {
-                    return method.invoke(model.lsp(), args);
-                  } catch (InvocationTargetException failure) {
-                    throw failure.getCause();
-                  }
-                });
-    return DemoSiteFixture.localWithFakeLanguage(model.root(), language, model.designFiles());
   }
 
   private static void assertRerun(WorkspaceView view, String hint, String action) throws Exception {
@@ -164,13 +138,13 @@ class WorkspaceDesignStatusLiveTest {
       assertEquals(action, solve.getClientProperty("studio.actionId"));
       assertEquals(action != null, solve.isEnabled());
       assertEquals(action != null, view.unavailableReason("solve.options") == null);
-      assertEquals("Solve grade. " + hint, solve.getAccessibleContext().getAccessibleName());
+      assertEquals("Solve bay.grade. " + hint, solve.getAccessibleContext().getAccessibleName());
     });
   }
 
   private enum CatalogOutcome {
-    FAILED("Needs solve. Studio couldn’t load solve options for grade.", null),
-    NO_SOLVER("Needs solve. The engine offers no solver for grade.", null),
+    FAILED("Needs solve. Studio couldn’t load solve options for bay.grade.", null),
+    NO_SOLVER("Needs solve. The engine offers no solver for bay.grade.", null),
     CURRENT("Needs solve", "extension.earthworks.action.solve");
 
     private final String hint;
@@ -179,26 +153,6 @@ class WorkspaceDesignStatusLiveTest {
     CatalogOutcome(String hint, String action) {
       this.hint = hint;
       this.action = action;
-    }
-
-    void answer(CompletableFuture<Object> catalog, LanguageServerSession engine) throws Exception {
-      switch (this) {
-        case FAILED -> catalog.completeExceptionally(new IOException("Solve catalog unavailable"));
-        case NO_SOLVER ->
-            catalog.complete(
-                Map.of(
-                    "jobs",
-                    List.of(
-                        Map.of(
-                            "component",
-                            "other",
-                            "name",
-                            "grade",
-                            "kinds",
-                            List.of("earthwork")))));
-        case CURRENT ->
-            catalog.complete(engine.request("ae/job/list", null).get(20, TimeUnit.SECONDS));
-      }
     }
   }
 
