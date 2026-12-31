@@ -12,6 +12,7 @@ import java.util.Set;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
+import org.assemblyengine.studio.checkpoint.SiteFiles;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.jspecify.annotations.Nullable;
@@ -231,6 +232,7 @@ public record Review(
   /// @param before the text at the checkpoint, or null when the file was added or has no text
   /// @param after the text now, or null when the file was deleted or has no text
   /// @param lost whether the checkpoint's copy of the file is gone, which leaves no text to compare
+  /// @param requiresWholeCheckpoint whether the scoped store requires a whole checkpoint decision
   public record FileDiff(
       String path,
       FileChange.Kind kind,
@@ -239,7 +241,30 @@ public record Review(
       @Nullable String before,
       @Nullable String after,
       String digest,
-      boolean lost) {
+      boolean lost,
+      boolean requiresWholeCheckpoint) {
+    /// A row supplied without assembly scope uses site-relative paths.
+    public FileDiff(
+        String path,
+        FileChange.Kind kind,
+        boolean data,
+        boolean text,
+        @Nullable String before,
+        @Nullable String after,
+        String digest,
+        boolean lost) {
+      this(
+          path,
+          kind,
+          data,
+          text,
+          before,
+          after,
+          digest,
+          lost,
+          SiteFiles.requiresWholeCheckpoint(path, null));
+    }
+
     public FileDiff(
         String path,
         FileChange.Kind kind,

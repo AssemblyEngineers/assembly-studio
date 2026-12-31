@@ -588,6 +588,66 @@ class WorldOfferTest implements SolverAcceptance.Host {
   }
 
   @Test
+  void undoneAssemblyDataStaysDataWhenReviewReopens() throws IOException {
+    publisher(true);
+    var kit = site.resolve("bay/data/parts/sample.aekit");
+    Files.createDirectories(kit.getParent());
+    Files.writeString(kit, "before");
+    proposal.startAgentTurn(Optional.empty());
+    Files.writeString(kit, "after");
+    Files.writeString(site.resolve("bay/front.ae"), "changed");
+    var file = proposal.review(Optional.empty(), "").files().getFirst();
+    assertEquals("bay/data/parts/sample.aekit", file.path());
+    assertTrue(file.data());
+    proposal.decide(List.of(file), false, false);
+    assertEquals("before", Files.readString(kit));
+    var reopened = Proposal.open(root, world).review(Optional.empty(), "").files().getFirst();
+    assertEquals(file, reopened);
+  }
+
+  @Test
+  void anAssemblyNamedDataUsesItsOwnStoreBoundary() throws IOException {
+    var assembly = WorldFormat.read(site, "hall", "data");
+    var store = site.resolve("data/data/stores/test.module/state");
+    var design = site.resolve("data/stores/part.ae");
+    Files.createDirectories(store.getParent());
+    Files.createDirectories(design.getParent());
+    Files.writeString(store, "before");
+    Files.writeString(design, "before");
+    var agent = Proposal.open(site.resolve("history"), assembly);
+    agent.startAgentTurn(Optional.empty());
+    Files.writeString(store, "after");
+    Files.writeString(design, "after");
+    var files = agent.review(Optional.empty(), "").files();
+    assertEquals(
+        List.of("data/data/stores/test.module/state", "data/stores/part.ae"),
+        files.stream().map(Review.FileDiff::path).toList());
+    assertTrue(files.getFirst().requiresWholeCheckpoint());
+    assertFalse(files.getLast().requiresWholeCheckpoint());
+  }
+
+  @Test
+  void aWorldStoreRequiresAWholeCheckpointEvenIfOnlyADesignIsSelected() throws IOException {
+    publisher(true);
+    var store = site.resolve("bay/data/stores/test.module/state");
+    Files.createDirectories(store.getParent());
+    Files.writeString(store, "before");
+    proposal.startAgentTurn(Optional.empty());
+    Files.writeString(store, "after");
+    Files.writeString(site.resolve("bay/front.ae"), "changed");
+    var review = proposal.review(Optional.empty(), "");
+    var design = review.files().getLast();
+    assertEquals("bay/front.ae", design.path());
+    assertThrows(
+        IOException.class, () -> proposal.keepReviewedFiles(review, List.of(design), false));
+    assertThrows(
+        IOException.class, () -> proposal.decide(List.of(review.files().getFirst()), false, false));
+    assertTrue(proposal.decidedFiles().isEmpty());
+    assertEquals("after", Files.readString(store));
+    proposal.acceptForHistory(review, Optional.empty());
+  }
+
+  @Test
   void aProposalReviewsPrivateStoreChangesAsDataWithTheWholeCheckpoint() throws IOException {
     publisher(true);
     var directory = ".ae-world/studio/bay/test.module";

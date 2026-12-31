@@ -815,6 +815,24 @@ class ProposalTest {
   }
 
   @Test
+  void aNestedLegacyKitAndDesignCanBeReviewedSeparately() throws IOException {
+    var proposal = open();
+    var kit = "data/data/stores/sample.aekit";
+    var design = "plots/data/stores/part.ae";
+    write(kit, "before");
+    write(design, "before");
+    proposal.startAgentTurn(Optional.empty());
+    write(kit, "after");
+    write(design, "after");
+    var review = proposal.review(Optional.empty(), "");
+    assertFalse(file(review, kit).requiresWholeCheckpoint());
+    assertFalse(file(review, design).requiresWholeCheckpoint());
+    proposal.decide(List.of(file(review, kit)), false, false);
+    assertEquals("before", read(kit));
+    assertEquals("after", read(design));
+  }
+
+  @Test
   void acceptingTheWholeCheckpointLeavesAnUndoneAgentFileAtItsBaseline() throws Exception {
     var proposal = open();
     proposal.setCheckpointStores(List.of(".ae/example"));

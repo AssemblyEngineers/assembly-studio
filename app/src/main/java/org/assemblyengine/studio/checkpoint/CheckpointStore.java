@@ -946,7 +946,7 @@ public final class CheckpointStore {
       throw new IOException("Restore the solved files and their bindings together.");
     if (!finalDecision && paths.size() != 1) throw new Refused("Choose one file to restore.");
     for (var path : paths)
-      if (SiteFiles.extensionStore(path))
+      if (requiresWholeCheckpoint(path))
         throw new IOException("An extension store must be restored with its checkpoint.");
     var pending = plan();
     if (!pending.written().containsAll(scope.written())
@@ -1616,6 +1616,15 @@ public final class CheckpointStore {
   /// @throws IOException if a file cannot be read
   public synchronized List<FileChange> changes() throws IOException {
     return restoreScope.changes(plan());
+  }
+
+  /// Classify a saved decision with the same assembly scope as the live comparison.
+  public boolean dataLike(String path) {
+    return restoreScope.dataLike(path);
+  }
+
+  public boolean requiresWholeCheckpoint(String path) {
+    return SiteFiles.requiresWholeCheckpoint(path, world == null ? null : world.world().assembly());
   }
 
   /// Previously unnamed inputs are dependencies of Accept, never targets of Reject.

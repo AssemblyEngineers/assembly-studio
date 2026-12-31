@@ -903,7 +903,7 @@ class MutationReviewTest {
       for (Path path : walk.filter(path -> !path.equals(site)).toList()) {
         boolean unread = false;
         for (Path part = site.relativize(path); part != null; part = part.getParent())
-          unread |= MutationReview.unread(part.toString(), PLAN);
+          unread |= new MutationReview.Inputs(PLAN, false).unread(part.toString());
         if (unread) continue;
         entries++;
         if (Files.isRegularFile(path)) checked += Files.size(path);
@@ -1181,7 +1181,7 @@ class MutationReviewTest {
             ".ae/plans/" + PLAN + "/renders",
             ".git",
             // Where the agent's runtime keeps files while a turn runs. No engine command reads it.
-            ".claude")) assertTrue(MutationReview.unread(name, PLAN), name);
+            ".claude")) assertTrue(new MutationReview.Inputs(PLAN, false).unread(name), name);
     for (var name :
         java.util.List.of(
             ".ae",
@@ -1200,10 +1200,10 @@ class MutationReviewTest {
             "site.ae",
             "ae.lock",
             "data/.git",
-            "snapshots")) assertFalse(MutationReview.unread(name, PLAN), name);
+            "snapshots")) assertFalse(new MutationReview.Inputs(PLAN, false).unread(name), name);
     // A rollback reads no plan file but its renders, which the live gate checks against the
     // inspection record the review keeps.
-    assertTrue(MutationReview.unread(".ae/plans/" + PLAN, null));
+    assertTrue(new MutationReview.Inputs(null, false).unread(".ae/plans/" + PLAN));
   }
 
   @Test

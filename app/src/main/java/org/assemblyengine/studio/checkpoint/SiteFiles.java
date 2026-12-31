@@ -365,6 +365,13 @@ public final class SiteFiles {
     return path.startsWith(STORES) || path.startsWith(".ae-world/studio/");
   }
 
+  /// A private store must be reviewed with its checkpoint. An assembly can itself be named data, so
+  /// even a path beginning with data/data has no fixed meaning without the scope.
+  public static boolean requiresWholeCheckpoint(String path, @Nullable String assembly) {
+    if (assembly == null) return path.startsWith(STORES) || path.startsWith("data/stores/");
+    return path.startsWith(".ae-world/") || path.startsWith(assembly + "/data/stores/");
+  }
+
   static List<String> storePaths(List<String> directories) {
     var sorted = new TreeSet<String>();
     for (var directory : directories) sorted.add(checkpointStorePath(directory));

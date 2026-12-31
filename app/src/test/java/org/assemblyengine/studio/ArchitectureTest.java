@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.constantpool.StringEntry;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import javax.tools.ToolProvider;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.testkit.FakeStudioContext;
@@ -22,6 +25,116 @@ import org.junit.jupiter.api.io.TempDir;
 
 class ArchitectureTest {
   private static final String STUDIO = "org.assemblyengine.studio";
+
+  // Count compiled literals, including inlined constants and string concatenations. A display
+  // sentence mentioning a file is not a path. The bare "libraries" catches split Path.of calls.
+  private static final Pattern LAYOUT_NAME =
+      Pattern.compile("(?:^|/)(?:ae\\.lock|site\\.ae|data|libraries)(?:/|$)");
+
+  private static final Set<String> LAYOUT_OWNERS =
+      Set.of(
+          // Detecting a legacy site, opening a recording or checking a conversion boundary.
+          "artifacts.SiteWriteLock",
+          "artifacts.WorldFormat",
+          "artifacts.WorldInspection",
+          "cli.WorldInspect",
+          "contracts.NewerWorld",
+          "contracts.SiteFile",
+          "demo.DemoSite",
+          "demo.RecordedSite",
+          "shell.FolderChecks",
+          "workspace.setup.WorldFiles",
+          // File formats, spelling rules and physical paths inside an inspected assembly.
+          "api.Jobs",
+          "artifacts.PlanManifestSchema",
+          "artifacts.WorldPlanInputs",
+          "contracts.DesignFiles",
+          "contracts.LibraryStore",
+          "contracts.SitePath",
+          "demo.WorldDocuments",
+          "documents.NewDesignFile",
+          "documents.NewKitFile",
+          "documents.StudioDocument",
+          "documents.WorkspaceEditApplier",
+          "documents.WorldDesigns",
+          "extensions.WorldModuleFiles",
+          "extensions.ModuleContext",
+          "extensions.LockedModules",
+          "extensions.ExtensionSession",
+          // Review and recovery use both physical paths and paths local to a site or assembly.
+          "checkpoint.CheckpointStore",
+          "checkpoint.RestoreScope",
+          "checkpoint.SiteFiles",
+          "checkpoint.SiteRestore",
+          "checkpoint.WorldCheckpoint",
+          "proposal.ProposalState",
+          "proposal.ProposedFiles",
+          "proposal.ReviewedDesigns",
+          "proposal.SolverAcceptance",
+          "proposal.SolverOffer",
+          "workspace.review.JobPreviews",
+          // Agent permissions, engine watches and plan input selection.
+          "agent.AgentGate",
+          "agent.AgentPolicy",
+          "cli.MutationReview",
+          "lsp.LiveLanguageServer",
+          "lsp.SiteWatch",
+          "lsp.SiteWatcher",
+          "workspace.command.CommandDefaults",
+          "workspace.command.DesignFingerprint",
+          "workspace.command.PlanInputScope",
+          "workspace.site.SiteComponents",
+          "workspace.site.SnapshotExtent",
+          // Kit and data resolution, header diagnostics and the legacy-only element rename.
+          "workspace.KitCommands",
+          "workspace.KitFiles",
+          "workspace.editor.EditorPanel",
+          "workspace.editor.ElementRename",
+          "workspace.inspector.DataValues",
+          "workspace.inspector.DesignMessages",
+          "workspace.inspector.SiteDataFiles");
+
+  // These classes use "data" as a JSON key. They get no exception for a path.
+  private static final Set<String> DATA_KEYS =
+      Set.of(
+          "agent.AgentClient",
+          "checkpoint.Checkpoint",
+          "demo.DemoLanguageServer",
+          "demo.RecordedServe",
+          "lsp.DiagnosticDecoder",
+          "lsp.RepairLocation",
+          "lsp.ServeRefusal",
+          "tools.ToolSession",
+          "workspace.drawing.DrawingToolCatalog");
+
+  @Test
+  void onlyFormatOwnersNameSiteAndWorldPaths() throws Exception {
+    var violations = new java.util.TreeSet<String>();
+    for (var classes :
+        List.of(
+            Path.of(Screens.class.getProtectionDomain().getCodeSource().getLocation().toURI()),
+            Path.of(StudioModule.class.getProtectionDomain().getCodeSource().getLocation().toURI()),
+            Path.of(System.getProperty("studio.desktop.compileJava")))) {
+      try (var jar =
+              Files.isDirectory(classes) ? null : java.nio.file.FileSystems.newFileSystem(classes);
+          var files = Files.walk(jar == null ? classes : jar.getPath("/"))) {
+        for (var file : files.filter(path -> path.toString().endsWith(".class")).toList()) {
+          var type = ClassFile.of().parse(Files.readAllBytes(file));
+          var name = type.thisClass().asInternalName().replace('/', '.');
+          if (!name.startsWith(STUDIO + ".")) continue;
+          var owner = name.substring(STUDIO.length() + 1).split("\\$", 2)[0];
+          if (LAYOUT_OWNERS.contains(owner)) continue;
+          for (var entry : type.constantPool()) {
+            if (!(entry instanceof StringEntry string)) continue;
+            var value = string.stringValue().replace('\\', '/');
+            if (value.equals("data") && DATA_KEYS.contains(owner)) continue;
+            if (LAYOUT_NAME.matcher(value).find()) violations.add(name + " uses " + value);
+          }
+        }
+      }
+    }
+    assertTrue(violations.isEmpty(), () -> "Use the open scope for " + violations);
+  }
 
   @Test
   void productionPackagesAreAcyclicAndNeitherSourceSetLinksEngine() throws Exception {

@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.workspace.inspector;
 
+import java.nio.file.Path;
 import java.util.Objects;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.SolveStanding;
@@ -60,8 +62,7 @@ final class SettingsAccess {
   }
 
   static boolean locked(String path) {
-    var portable = path.replace('\\', '/');
-    return portable.startsWith(".ae/libraries/") || portable.startsWith(".ae-world/libraries/");
+    return DesignFiles.inLibraryStore(Path.of(path.replace('\\', '/')));
   }
 
   static String lockedReason(String path) {

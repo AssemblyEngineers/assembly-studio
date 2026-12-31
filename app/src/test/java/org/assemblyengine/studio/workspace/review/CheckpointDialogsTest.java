@@ -370,12 +370,24 @@ class CheckpointDialogsTest {
     var state = view(true, Optional.empty(), Map.of());
     for (var path :
         List.of(".ae-world/studio/bay/notes/manifest", "bay/data/stores/example/settings")) {
-      var files = List.of(changed("bay/gate.ae"), changed(path));
+      var files =
+          List.of(
+              changed("bay/gate.ae"),
+              new FileDiff(
+                  path, Kind.CHANGED, true, true, "before", "after", "digest", false, true));
       var decision = undoDecision(state, files, Command.UNDO_CHANGES, null);
       assertEquals(ReviewDecisions.Target.CHECKPOINT, decision.target());
       assertTrue(decision.rejection(Review.restorationFor(files)).wholeCheckpoint());
     }
     var design = undoDecision(state, List.of(changed("bay/gate.ae")), Command.UNDO_CHANGES, null);
     assertEquals(ReviewDecisions.Target.FILES, design.target());
+  }
+
+  @Test
+  void nestedLegacyDesignDoesNotRequireAWholeCheckpointDecision() {
+    var state = view(true, Optional.empty(), Map.of());
+    var files = List.of(changed("plots/data/stores/part.ae"));
+    var decision = undoDecision(state, files, Command.UNDO_CHANGES, null);
+    assertEquals(ReviewDecisions.Target.FILES, decision.target());
   }
 }

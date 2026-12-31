@@ -25,6 +25,7 @@ import javax.swing.AbstractAction;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
 import org.assemblyengine.studio.forms.MemberPresentation;
@@ -270,8 +271,7 @@ public final class HandleLayer {
       WorkspaceClient.@Nullable Members members,
       boolean readOnly,
       Set<String> uneditableMembers) {
-    boolean locked =
-        readOnly || target == null || target.path().replace('\\', '/').startsWith(".ae/libraries/");
+    boolean locked = readOnly || target == null || inLibrary(target.path());
     boolean sameBinding = sameBinding(target, members);
     if (sameBinding && keepsPreview(members, locked, uneditableMembers)) return;
     if (gripEdit != null) gripEdit.inspect(target, members);
@@ -685,9 +685,13 @@ public final class HandleLayer {
   }
 
   private String readOnlyReason() {
-    return path != null && path.replace('\\', '/').startsWith(".ae/libraries/")
+    return path != null && inLibrary(path)
         ? "Shapes in a locked library cannot be edited."
         : "Fix the findings before editing these out-of-date shapes.";
+  }
+
+  private static boolean inLibrary(String path) {
+    return DesignFiles.inLibraryStore(Path.of(path.replace('\\', '/')));
   }
 
   private String noEditableGrip() {

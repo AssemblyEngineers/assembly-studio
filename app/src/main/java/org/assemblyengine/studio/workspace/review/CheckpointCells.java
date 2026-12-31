@@ -111,7 +111,7 @@ final class CheckpointCells {
   }
 
   private static boolean canSupplyCheckpointText(Review.FileDiff file) {
-    return !file.data() && file.text() && !ReviewDecisions.privateStore(file.path());
+    return !file.data() && file.text() && !file.requiresWholeCheckpoint();
   }
 
   private boolean needsRead(Key key) {

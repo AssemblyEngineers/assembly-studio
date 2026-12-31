@@ -32,7 +32,7 @@ import org.jspecify.annotations.Nullable;
 
 /** Captures bounded change-detection evidence; it neither confirms nor launches a mutation. */
 public final class MutationReview {
-  // Sized for a real site once its caches and content-named stores are left out (see [#unread]);
+  // Sized for a real site once its caches and content-named stores are left out (see Inputs);
   // a guard against a runaway folder, not a measure of a normal one.
   // The receipts are among the files, and each holds every cell of its change.
   static final Limits LIMITS = new Limits(50_000, 128, RecordLimits.DEFAULT.siteBytes());
@@ -41,10 +41,10 @@ public final class MutationReview {
 
   /// Stores whose files are named by the digest of their bytes, or a directory of them by the
   /// digest of its own, so their content cannot change without their name changing. The engine
-  /// checks the digest of what it reads from them. Apply and rollback read only `.ae/components`
-  /// among them, through `ae.lock`, which names the digests and is checked.
+  /// checks the digest of what it reads from them. Apply and rollback read only components among
+  /// them, through the lock, which names the digests and is checked.
   private static final List<String> CONTENT_NAMED =
-      List.of(".ae/snapshots", ".ae/manifests", ".ae/registry", ".ae/components", ".ae/libraries");
+      List.of("snapshots", "manifests", "registry", "components", "libraries");
 
   /// How much of the site a review may check: files and folders, folder depth and bytes. How many
   /// records of applied changes Studio reads. And the bytes and cells of the largest request the
@@ -457,7 +457,8 @@ public final class MutationReview {
             ? null
             : inspectWorld(expected, new Invocation(executable, site, List.of(), engine));
     var format = world == null ? null : world.format();
-    var captured = captureFiles(executable, site, config, plan, limits);
+    var inputs = new Inputs(plan, world != null);
+    var captured = captureFiles(executable, site, config, inputs, limits);
     var selected = selectServer(mode, server, captured.configBytes);
     var artifacts = inspectArtifacts(mode, site, artifact, format);
     if (world != null) validateWorldCommand(world, selected, artifacts, artifact);
@@ -466,7 +467,7 @@ public final class MutationReview {
         plan == null
             ? ApplyRequestSize.Result.FITS
             : fits(site, plan, Objects.requireNonNull(artifacts.plan()), limits, format);
-    var afterInspection = captureFiles(executable, site, config, plan, limits).snapshot;
+    var afterInspection = captureFiles(executable, site, config, inputs, limits).snapshot;
     if (!sameSnapshot(captured.snapshot, afterInspection))
       throw new ReviewException(Failure.CHANGED);
     return new MutationReview(
@@ -776,27 +777,30 @@ public final class MutationReview {
   ///
   /// @throws ReviewException if the files can no longer be read as a review reads them
   public @Nullable Part changed() throws ReviewException {
-    var current =
-        captureFiles(executable, site, config, mode == Mode.APPLY ? artifact : null, limits)
-            .snapshot;
+    var current = captureFiles(executable, site, config, inputs(), limits).snapshot;
     if (sameSnapshot(snapshot, current)) return null;
     return same(snapshot.site, current.site) ? Part.OUTSIDE : Part.SITE;
   }
 
   /// Whether a change to `path` cannot change what this review froze: a path in the site that the
-  /// review leaves out, as [#unread] says, or one under a folder it leaves out. A path outside the
-  /// site is never said to be left out, since the servers file and the engine are frozen too.
+  /// review leaves out, as [Inputs#unread] says, or one under a folder it leaves out. A path
+  /// outside the site is never said to be left out, since the servers file and the engine are
+  /// frozen too.
   public boolean leavesOut(Path path) {
     Path changed = path.toAbsolutePath().normalize();
     Path root = site.toAbsolutePath().normalize();
     if (changed.equals(root) || !changed.startsWith(root)) return false;
-    String plan = mode == Mode.APPLY ? artifact : null;
+    var inputs = inputs();
     Path within = null;
     for (Path name : root.relativize(changed)) {
       within = within == null ? name : within.resolve(name);
-      if (unread(SitePath.slashed(within), plan)) return true;
+      if (inputs.unread(SitePath.slashed(within))) return true;
     }
     return false;
+  }
+
+  private Inputs inputs() {
+    return new Inputs(mode == Mode.APPLY ? artifact : null, world != null);
   }
 
   private static boolean sameSnapshot(Snapshot a, Snapshot b) {
@@ -826,8 +830,7 @@ public final class MutationReview {
       if (config.toRealPath().startsWith(root.toRealPath()))
         throw new IOException("Choose a servers file outside the world.");
       try {
-        var snapshot =
-            captureFiles(invocation.executable(), root, config, null, LIMITS, true).snapshot;
+        var snapshot = captureFiles(invocation.executable(), root, config, null, LIMITS).snapshot;
         var digest = snapshot.site.get(Path.of(pending).toString());
         if (digest == null || digest.length == 0) throw new IOException("Pending work is missing.");
         return new SettlementInputs(snapshot);
@@ -844,19 +847,9 @@ public final class MutationReview {
   /// @param bytes the bytes of the site's files that were checked
   private record Captured(Snapshot snapshot, byte[] configBytes, long bytes) {}
 
+  // Settlement must freeze every input, including all plans, so it supplies no exclusions.
   private static Captured captureFiles(
-      Path executable, Path site, Path config, @Nullable String plan, Limits limits)
-      throws ReviewException {
-    return captureFiles(executable, site, config, plan, limits, false);
-  }
-
-  private static Captured captureFiles(
-      Path executable,
-      Path site,
-      Path config,
-      @Nullable String plan,
-      Limits limits,
-      boolean settlement)
+      Path executable, Path site, Path config, @Nullable Inputs inputs, Limits limits)
       throws ReviewException {
     requireBackground();
     try {
@@ -869,7 +862,7 @@ public final class MutationReview {
       byte[] cfg = read(config, MAX_CONFIG, "The servers file is larger than 1 MB: " + config);
       var entries = new TreeMap<String, byte[]>();
       long[] total = {0};
-      inventory(site, site, plan, limits, entries, total, 0, settlement);
+      inventory(site, site, inputs, limits, entries, total, 0);
       return new Captured(new Snapshot(engine, hash(cfg), entries), cfg, total[0]);
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
       throw new ReviewException(Failure.UNAVAILABLE);
@@ -898,7 +891,7 @@ public final class MutationReview {
   ///
   /// - engine job files and Studio's caches and annotations, as the compile watch leaves them out;
   /// - the stores named by their content, [#CONTENT_NAMED];
-  /// - `.ae/fetches`, the journals of unfinished fetches, which only a fetch reads;
+  /// - fetches, the journals of unfinished fetches, which only a fetch reads;
   /// - every plan but the one an apply names. A plan's id is the digest of what it says, and the
   ///   engine refuses a plan whose files no longer match it. Rollback reads no plan file but its
   ///   renders, and those only as below;
@@ -912,29 +905,33 @@ public final class MutationReview {
   ///   Apply review as a change to the site.
   ///
   /// @param plan the plan an apply names, or null for a rollback
-  static boolean unread(String name, @Nullable String plan) {
-    if (SitePath.scratch(name)) return true;
-    if (name.equals(".git") || name.equals(".claude") || name.equals(".ae/fetches")) return true;
-    for (String store : CONTENT_NAMED) if (name.equals(store)) return true;
-    if (name.equals(".ae-world/history/legacy/plans")) return true;
-    var plans = name.startsWith(".ae-world/plans/") ? ".ae-world/plans/" : ".ae/plans/";
-    if (!name.startsWith(plans)) return false;
-    String within = name.substring(plans.length());
-    int slash = within.indexOf('/');
-    String id = slash < 0 ? within : within.substring(0, slash);
-    if (!id.equals(plan)) return true;
-    return slash >= 0 && within.substring(slash + 1).equals("renders");
+  record Inputs(@Nullable String plan, boolean world) {
+    boolean unread(String name) {
+      if (SitePath.scratch(name)) return true;
+      if (name.equals(".git") || name.equals(".claude")) return true;
+      var prefix = world ? ".ae-world/" : ".ae/";
+      if (!name.startsWith(prefix)) return false;
+      var local = name.substring(prefix.length());
+      if (local.equals("fetches") || CONTENT_NAMED.contains(local)) return true;
+      if (world && local.equals("history/legacy/plans")) return true;
+      var plans = prefix + "plans/";
+      if (!name.startsWith(plans)) return false;
+      String within = name.substring(plans.length());
+      int slash = within.indexOf('/');
+      String id = slash < 0 ? within : within.substring(0, slash);
+      if (!id.equals(plan)) return true;
+      return slash >= 0 && within.substring(slash + 1).equals("renders");
+    }
   }
 
   private static void inventory(
       Path root,
       Path dir,
-      @Nullable String plan,
+      @Nullable Inputs inputs,
       Limits limits,
       Map<String, byte[]> entries,
       long[] total,
-      int depth,
-      boolean settlement)
+      int depth)
       throws IOException, ReviewException {
     if (depth > limits.depth()) {
       Path nested = root.relativize(dir);
@@ -949,7 +946,7 @@ public final class MutationReview {
     try (var children = Files.newDirectoryStream(dir)) {
       for (Path child : children) {
         String key = root.relativize(child).toString();
-        if (!settlement && unread(SitePath.slashed(root.relativize(child)), plan)) continue;
+        if (inputs != null && inputs.unread(SitePath.slashed(root.relativize(child)))) continue;
         if (entries.size() >= limits.entries())
           throw new ReviewException(
               Failure.LIMIT,
@@ -961,7 +958,7 @@ public final class MutationReview {
         if (Files.isSymbolicLink(child)) throw new ReviewException(child);
         if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
           entries.put(key, new byte[0]);
-          inventory(root, child, plan, limits, entries, total, depth + 1, settlement);
+          inventory(root, child, inputs, limits, entries, total, depth + 1);
         } else entries.put(key, hashSiteFile(root, child, limits.bytes(), total));
       }
     }

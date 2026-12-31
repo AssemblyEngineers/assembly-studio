@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -334,6 +335,20 @@ class WorldCommandTest {
             .renders()
             .getFirst()
             .hash());
+  }
+
+  @Test
+  void reviewsFreezeTheWorldLockButLeaveOutContentNamedStores() throws Exception {
+    var lock = Files.writeString(root.resolve("world.lock"), "{}");
+    var library = Files.createDirectories(root.resolve(".ae-world/libraries/hash"));
+    var file = Files.writeString(library.resolve("piece.ae"), "before");
+    var review = rollback();
+    assertTrue(review.leavesOut(file));
+    assertFalse(review.leavesOut(lock));
+    Files.writeString(file, "after");
+    assertNull(review.changed());
+    Files.writeString(lock, "changed");
+    assertEquals(MutationReview.Part.SITE, review.changed());
   }
 
   @Test

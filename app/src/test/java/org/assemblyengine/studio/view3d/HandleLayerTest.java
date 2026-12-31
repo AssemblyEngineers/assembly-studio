@@ -48,6 +48,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class HandleLayerTest {
   private static final WorkspaceClient.ElementTarget TARGET =
@@ -1028,8 +1029,9 @@ class HandleLayerTest {
     }
   }
 
-  @Test
-  void lockedLibraryShowsDisabledHandlesWithoutAllowingEdits() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {".ae/libraries/hash/piece.ae", ".ae-world/libraries/hash/piece.ae"})
+  void lockedLibraryShowsDisabledHandlesWithoutAllowingEdits(String libraryFile) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.HIGH_CONTRAST);
       var pane = pane();
@@ -1041,13 +1043,15 @@ class HandleLayerTest {
                 (member, value, unchanged, done) -> fail("Locked member must not print"));
         var blank = paint(layer, pane);
         layer.show(
-            new WorkspaceClient.ElementTarget(".ae/libraries/hash/piece.ae", TARGET.start()),
+            new WorkspaceClient.ElementTarget(libraryFile, TARGET.start()),
             TypedHandlesTest.extension(),
             false);
         assertTrue(
             differences(blank, paint(layer, pane)) > 0,
             "Read-only grips stay visible in their disabled state.");
-        assertNotNull(layer.unavailableReason("handles.right"));
+        assertEquals(
+            "Shapes in a locked library cannot be edited.",
+            layer.unavailableReason("handles.right"));
         assertTrue(pane.getFocusTraversalKeysEnabled());
       } finally {
         pane.close();

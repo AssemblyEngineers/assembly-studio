@@ -992,8 +992,7 @@ public final class Proposal {
     var archive = store.savedVersions(decision.saved());
     if (!archive.resolve(path).normalize().startsWith(archive))
       throw new IOException("Invalid saved file path.");
-    return diff(
-        checkpoint, new FileChange(path, decision.kind(), path.startsWith("data/")), archive);
+    return diff(checkpoint, new FileChange(path, decision.kind(), store.dataLike(path)), archive);
   }
 
   /// Persists only the obsolete decisions that still belong to the compared proposal. A failed
@@ -1049,7 +1048,15 @@ public final class Proposal {
       after = null;
     }
     return new Review.FileDiff(
-        path, change.kind(), change.data(), text, before, after, digest, lost);
+        path,
+        change.kind(),
+        change.data(),
+        text,
+        before,
+        after,
+        digest,
+        lost,
+        store.requiresWholeCheckpoint(path));
   }
 
   static String digest(byte[] bytes) {
@@ -1201,7 +1208,7 @@ public final class Proposal {
 
   private List<FileChange> requireKeepVersion(FileDiff file) throws IOException {
     var live = store.changes();
-    if (live.stream().anyMatch(change -> SiteFiles.extensionStore(change.path())))
+    if (live.stream().anyMatch(change -> store.requiresWholeCheckpoint(change.path())))
       throw new StaleReview("Review the extension store with the whole checkpoint.");
     if (live.stream()
             .noneMatch(change -> change.path().equals(file.path()) && change.kind() == file.kind())
@@ -1244,10 +1251,9 @@ public final class Proposal {
       throws IOException {
     if (!isTentativeAgentReview() || expected.isEmpty())
       throw new IllegalStateException("No agent file selected.");
-    for (var file : expected)
-      if (SiteFiles.extensionStore(file.path()))
-        throw new IOException("Review an extension store with the whole checkpoint.");
     var compared = compare(Optional.empty(), "");
+    if (compared.review().files().stream().anyMatch(Review.FileDiff::requiresWholeCheckpoint))
+      throw new IOException("Review the extension store with the whole checkpoint.");
     applyInvalidations(compared.invalidations());
     var live =
         compared.review().files().stream()

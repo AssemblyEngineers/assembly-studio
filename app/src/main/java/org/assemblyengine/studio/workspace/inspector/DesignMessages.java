@@ -693,8 +693,7 @@ public final class DesignMessages {
   }
 
   private boolean currentChoice(Diagnostic diagnostic, String member) {
-    if (editor == null || Path.of(diagnostic.file()).startsWith(Path.of(".ae", "libraries")))
-      return false;
+    if (editor == null || SettingsAccess.locked(diagnostic.file())) return false;
     var version = lsp.fileVersions().get(diagnostic.file());
     return version != null
         && editor

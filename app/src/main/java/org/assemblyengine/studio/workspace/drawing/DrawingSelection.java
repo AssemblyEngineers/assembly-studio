@@ -1,10 +1,12 @@
 package org.assemblyengine.studio.workspace.drawing;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.ToolClient;
@@ -108,8 +110,7 @@ final class DrawingSelection {
   String readOnlyReason(String object) {
     var held = held();
     var path = held.target().path();
-    var portable = path.replace('\\', '/');
-    if (portable.startsWith(".ae/libraries/") || portable.startsWith(".ae-world/libraries/"))
+    if (DesignFiles.inLibraryStore(Path.of(path.replace('\\', '/'))))
       return held.members().element().name() + " is in a locked library.";
     if (lsp.checkingDesign()) return path + " changed. Wait for the preview to update.";
     return "Fix the findings in the design before editing this " + object + ".";
