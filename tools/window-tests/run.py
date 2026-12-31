@@ -284,24 +284,30 @@ def fetch(folder):
             tar.extractall(RESULTS, filter="data")
 
 
+RUN_PROCESSES = r'''
+{
+  if ($2 !~ /(^|\/)java$/) next
+  wrapper = worker = client = child = 0
+  for (i = 2; i <= NF; ++i) {
+    if ($i == "-jar" && $(i+1) ~ /(^|\/)gradle-wrapper[.]jar$/) wrapper = 1
+    if ($i == "worker.org.gradle.process.internal.worker.GradleWorkerMain" ||
+        $i == "org.assemblyengine.studio.capture.WorkspaceCapture" ||
+        $i == "org.assemblyengine.studio.capture.Walkthroughs") worker = 1
+    if ($i == "-PstudioWindowRun=" token) client = 1
+    if ($i == "-Dstudio.windowRun=" token) child = 1
+  }
+  if ((wrapper && client) || (worker && child)) print $1
+}
+'''
+
+
 def interrupt_run(token):
     """Signal only the wrapper and worker JVMs carrying this run's unique argument."""
     guest(
         f"""
         targets() {{
           /bin/ps -axww -o pid= -o command= | /usr/bin/awk -v token={shlex.quote(token)} '
-            {{
-              wrapper = worker = client = child = 0
-              for (i = 2; i <= NF; ++i) {{
-                if ($i == "org.gradle.wrapper.GradleWrapperMain") wrapper = 1
-                if ($i == "worker.org.gradle.process.internal.worker.GradleWorkerMain" ||
-                    $i == "org.assemblyengine.studio.capture.WorkspaceCapture" ||
-                    $i == "org.assemblyengine.studio.capture.Walkthroughs") worker = 1
-                if ($i == "-PstudioWindowRun=" token) client = 1
-                if ($i == "-Dstudio.windowRun=" token) child = 1
-              }}
-              if ((wrapper && client) || (worker && child)) print $1
-            }}'
+{RUN_PROCESSES}'
         }}
         for pid in $(targets); do kill -TERM "$pid" 2>/dev/null || true; done
         sleep 2
