@@ -35,6 +35,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Target;
@@ -157,7 +158,9 @@ class RealSolveOutOfDateWorkspaceTest {
                     .count()
                 == 3);
     runWhenAvailable(SOLVE);
-    assertEquals(List.of("a", "b", "c"), listed(3).elements());
+    var preview = listed(3);
+    assertEquals(List.of("bay.a", "bay.b", "bay.c"), preview.elements());
+    assertTrue(preview.command().contains("--assembly bay"), preview.command());
     SolvePreviewSteps.start(view);
     until("open the set for review", () -> reason(ACCEPT) == null && !busy());
     var review = paneText();
@@ -168,7 +171,7 @@ class RealSolveOutOfDateWorkspaceTest {
     runWhenAvailable(ACCEPT);
     until("accept the set", () -> statusText().contains("Solve accepted."));
     for (var element : List.of("a", "b", "c"))
-      assertTrue(Files.isRegularFile(site.resolve("data/solved/" + element + ".solution")));
+      assertTrue(Files.isRegularFile(site.resolve("bay/data/solved/" + element + ".solution")));
     startSolve();
     until(
         "find nothing out of date",
@@ -427,7 +430,8 @@ class RealSolveOutOfDateWorkspaceTest {
 
   private void open(Path site, Path ae, String component, String element) throws Exception {
     var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var model = DemoSite.openLocal(site);
+    WorldServeFixture.convert(ae, site);
+    var model = DemoSite.openWorld(WorldServeFixture.scope(ae, site).inspection());
     engine = (LanguageServerSession) model.lsp();
     var state = Files.createDirectories(temporary.resolve("state"));
     var consent = Files.createDirectories(state.resolve("extension-consent"));
@@ -461,8 +465,8 @@ class RealSolveOutOfDateWorkspaceTest {
       until(
           "publish " + element,
           () ->
-              engine.elements().stream().anyMatch(e -> e.name().equals(element))
-                  && engine.retainedTarget(element).isPresent());
+              engine.elements().stream().anyMatch(e -> e.name().equals("bay." + element))
+                  && engine.retainedTarget("bay." + element).isPresent());
   }
 
   /// The solve jobs the engine has written for the site. `ae serve` keeps a directory of its own
