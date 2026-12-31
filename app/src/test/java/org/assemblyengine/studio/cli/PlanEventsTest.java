@@ -27,6 +27,12 @@ class PlanEventsTest {
       String output = new String(input.readAllBytes(), StandardCharsets.UTF_8);
       assertEquals(START + FINISH, output);
       assertInstanceOf(PlanEvents.Finished.class, parse(output, 0));
+      assertInstanceOf(
+          PlanEvents.Invalid.class,
+          parse(output.replace(START, START.replace("{", "{\"extra\":1,")), 0));
+      assertInstanceOf(
+          PlanEvents.Invalid.class,
+          parse(output.replace(FINISH, FINISH.replace("{", "{\"extra\":1,")), 0));
     }
   }
 

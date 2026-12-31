@@ -38,6 +38,49 @@ class JobClientTest {
   }
 
   @Test
+  void readsEveryPendingFindingMemberAndRejectsUnknownMembers() throws Exception {
+    var step = Map.of("text", "Choose a solver", "example", "ae solve trunk --solver lay");
+    var finding =
+        new java.util.LinkedHashMap<String, Object>(
+            Map.of(
+                "code",
+                "AE8029",
+                "cause",
+                "ambiguous_solver",
+                "message",
+                "Choose a solver",
+                "path",
+                "bay/trunk.ae",
+                "line",
+                1L,
+                "column",
+                2L,
+                "name",
+                "bay.trunk",
+                "steps",
+                List.of(step, step)));
+    var solve =
+        Map.of(
+            "element",
+            "bay.trunk",
+            "kind",
+            "deck",
+            "component",
+            "fixture.gate",
+            "solver",
+            "lay",
+            "finding",
+            finding);
+    var reply = Map.of("snapshot", NOBODY, "pending", List.of(solve), "refused", List.of(finding));
+    var pending = new JobClient(StubChannel.answering(reply));
+    var result = get(pending.pending());
+    assertEquals(result.refused().getFirst(), result.solves().orElseThrow().getFirst().finding());
+    assertEquals("bay.trunk", result.refused().getFirst().name());
+    finding.put("extra", 1L);
+    assertInstanceOf(MalformedReply.class, failure(pending.pending()));
+  }
+
+  @Test
   void theSolverListHasComponentNameAndKinds() throws Exception {
     assertEquals(
         List.of(new JobClient.Solver("fixture.gate", "profile", List.of("deck"))),

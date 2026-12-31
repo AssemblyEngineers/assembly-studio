@@ -30,7 +30,7 @@ class ContractSchemaTest {
       // Compare the closed member lists without discarding those extra checks.
       if (file.equals("serve-job")) {
         var shapes = closedShapes(guarded);
-        shapes.remove("surveyGuard");
+        shapes.remove("/$defs/surveyGuard");
         assertEquals(closedShapes(pinned), shapes, file);
       } else assertEquals(pinned, guarded, file);
     }
@@ -38,13 +38,48 @@ class ContractSchemaTest {
 
   private static Map<String, Set<String>> closedShapes(Map<String, Object> schema) {
     var shapes = new LinkedHashMap<String, Set<String>>();
-    Json.object(schema.get("$defs"))
-        .forEach((name, value) -> {
-          var definition = Json.object(value);
-          if (Boolean.FALSE.equals(definition.get("additionalProperties")))
-            shapes.put(name, Json.object(definition.get("properties")).keySet());
-        });
+    collectClosedShapes(schema, "", shapes);
     return shapes;
+  }
+
+  private static void collectClosedShapes(
+      Object node, String path, Map<String, Set<String>> shapes) {
+    if (node instanceof Map<?, ?> fields) {
+      if (Boolean.FALSE.equals(fields.get("additionalProperties")))
+        shapes.put(path, Set.copyOf(Json.object(fields.get("properties")).keySet()));
+      fields.forEach((name, child) -> collectClosedShapes(child, path + "/" + name, shapes));
+    } else if (node instanceof List<?> list) {
+      for (int i = 0; i < list.size(); i++)
+        collectClosedShapes(list.get(i), path + "/" + i, shapes);
+    }
+  }
+
+  @Test
+  void newMembersInsideAJobReportOrStopChangeTheComparedShapes() throws IOException {
+    var pinned = schema("serve-job");
+    var before = closedShapes(pinned);
+    var result = Json.object(Json.object(pinned.get("$defs")).get("result"));
+    var report = Json.object(Json.object(result.get("properties")).get("report"));
+    var stops = Json.object(Json.object(report.get("properties")).get("stops"));
+    var stop = Json.object(stops.get("items"));
+    for (var object : List.of(report, stop)) {
+      var properties = Json.object(object.get("properties"));
+      properties.put("newMember", Map.of("type", "string"));
+      org.junit.jupiter.api.Assertions.assertNotEquals(before, closedShapes(pinned));
+      properties.remove("newMember");
+    }
+  }
+
+  @Test
+  void pendingSolveFindingsMatchThePinnedShape() throws IOException {
+    var shapes = closedShapes(schema("serve-pending-solves"));
+    assertEquals(
+        Set.of("code", "cause", "message", "path", "line", "column", "name", "steps"),
+        shapes.get("/$defs/finding"));
+    assertEquals(Set.of("text", "example"), shapes.get("/$defs/finding/properties/steps/items"));
+    assertEquals(
+        Set.of("element", "kind", "component", "solver", "finding"), shapes.get("/$defs/solve"));
+    assertEquals(Set.of("snapshot", "pending", "refused"), shapes.get(""));
   }
 
   private Map<String, Object> schema(String file) throws IOException {

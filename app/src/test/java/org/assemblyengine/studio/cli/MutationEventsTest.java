@@ -197,6 +197,23 @@ class MutationEventsTest {
   }
 
   @Test
+  void eachRecordedApplyAndRollbackEventRejectsAnExtraMember() throws Exception {
+    checkClosedEvents("apply-applied-staged-json", MutationReview.Mode.APPLY, PLAN);
+    checkClosedEvents(
+        "rollback-rolled-back-stages-json", MutationReview.Mode.ROLLBACK_STAGED, "r-000000000002");
+  }
+
+  private static void checkClosedEvents(String capture, MutationReview.Mode mode, String id)
+      throws Exception {
+    var stream = fixture(capture);
+    for (var event : stream.lines().toList()) {
+      var changed = stream.replace(event, "{\"extra\":1," + event.substring(1));
+      assertEquals(
+          MutationEvents.Status.INCOMPLETE, parse(changed, 0, mode, id, true).status(), event);
+    }
+  }
+
+  @Test
   void partialEvidenceSurvivesMalformedTailAndIncompleteCapture() throws Exception {
     String stream = fixture("apply-applied-staged-json");
     var badTail = parse(stream + "garbage\n", 0, MutationReview.Mode.APPLY, PLAN, true);

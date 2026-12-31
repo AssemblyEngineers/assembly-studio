@@ -20,6 +20,20 @@ class CheckEventsTest {
   }
 
   @Test
+  void recordedCheckEventsRejectAnExtraMember() throws Exception {
+    try (var in =
+        getClass()
+            .getResourceAsStream("/cli/check/check-not-checked-failed-not-put-back-capped.jsonl")) {
+      var stream = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      assertInstanceOf(CheckEvents.NotChecked.class, CheckEvents.parse(stream, 0, RECEIPT, "3490"));
+      for (var event : stream.lines().toList()) {
+        var changed = stream.replace(event, "{\"extra\":1," + event.substring(1));
+        assertInstanceOf(CheckEvents.Invalid.class, CheckEvents.parse(changed, 0, RECEIPT, "3490"));
+      }
+    }
+  }
+
+  @Test
   void verdictsAndCountsAreDistinct() {
     assertInstanceOf(
         CheckEvents.Landed.class,

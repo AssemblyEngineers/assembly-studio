@@ -31,6 +31,34 @@ class DiagnosticDecoderTest {
   }
 
   @Test
+  void diagnosticDataCanCarryAdditionalExplanationFields() {
+    var data =
+        Map.<String, Object>of(
+            "cause",
+            "not_accepted",
+            "name",
+            "platform",
+            "summary",
+            "A block is misplaced",
+            "facts",
+            List.of(),
+            "details",
+            List.of("More"),
+            "references",
+            List.of(),
+            "steps",
+            List.of(Map.of("text", "Move the block.")),
+            "future",
+            "new detail");
+    var diagnostic = finding(1, data);
+    diagnostic.put("newMember", true);
+    var decoded = decode(diagnostic);
+    assertEquals("not_accepted", decoded.cause());
+    assertEquals("Move the block.", decoded.step());
+    assertEquals("Something is wrong.", decoded.message());
+  }
+
+  @Test
   void severityThreeIsAcceptedOnlyAsAPendingStanding() {
     assertEquals(3, decode(finding(3, Map.of("standing", "pending"))).severity());
     assertThrows(IllegalArgumentException.class, () -> decode(finding(3, Map.of())));
