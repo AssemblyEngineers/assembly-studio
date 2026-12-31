@@ -27,6 +27,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.artifacts.WorldInspection;
@@ -410,6 +411,10 @@ class WorkspaceStartupStatusTest {
       try {
         var reason = view.proposals().restoreReason();
         assertTrue(reason.contains("no folder for checkpoints"));
+        var rename = "Renaming elements isn’t available in a world yet.";
+        assertEquals(rename, view.unavailableReason(ElementRenameWorkflow.ACTION));
+        view.run(ElementRenameWorkflow.ACTION);
+        assertEquals(rename, view.statusBar().message());
         for (var id :
             java.util.List.of("language.start", "language.restart", "checkpoint.recover")) {
           assertEquals(reason, view.unavailableReason(id));
@@ -445,6 +450,18 @@ class WorkspaceStartupStatusTest {
     return null;
   }
 
+  private static String visibleStartMessage(Component component) {
+    if (!component.isVisible()) return null;
+    if (component instanceof JTextArea text && "languageEngineStartReason".equals(text.getName()))
+      return text.getText();
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var message = visibleStartMessage(child);
+        if (message != null) return message;
+      }
+    return null;
+  }
+
   @Test
   void failedWorldOpenCannotRecoverAndDispatchRechecksSettlement() throws Exception {
     var local = world();
@@ -469,6 +486,7 @@ class WorkspaceStartupStatusTest {
         assertEquals(reason, view.unavailableReason("language.trust"));
         view.run("language.trust");
         assertEquals(reason, view.statusBar().message());
+        assertStartReason(view, reason);
         for (var id : java.util.List.of("server.rollback", "server.apply", "plan.again")) {
           var settlement = view.unavailableReason(id);
           assertTrue(settlement.contains("ae world settle"));
@@ -478,6 +496,34 @@ class WorkspaceStartupStatusTest {
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aRecoveredWorldWithoutAnEngineOffersEngineSelection() throws Exception {
+    var local = world();
+    var preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
+    preferences.setSiteTrust(local.root(), true);
+    var view =
+        openWithForeground(local, preferences, WorkspaceEngine.none(), SwingUtilities::invokeLater);
+    try {
+      await(() -> onEventThread(() -> view.proposals().restoreReason() == null));
+      SwingUtilities.invokeAndWait(() -> assertStartReason(view, "Choose an engine in Settings."));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void assertStartReason(WorkspaceView view, String reason) {
+    var panel = view.engineConnection();
+    try {
+      var start = actionButton(panel, "language.start");
+      assertNotNull(start);
+      assertFalse(Buttons.acts(start));
+      assertEquals(reason, start.getToolTipText());
+      assertEquals(reason, visibleStartMessage(panel));
+    } finally {
+      EngineTestHooks.close(panel);
     }
   }
 

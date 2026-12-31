@@ -131,7 +131,12 @@ public final class LanguageConnectionPanel extends DialogScaffold {
   /// controls.
   public record AssetArchive(Supplier<Optional<Path>> current, Runnable choose, Runnable clear) {}
 
-  public record SiteTrust(BooleanSupplier trusted, Runnable request) {}
+  public record SiteTrust(
+      BooleanSupplier trusted, Runnable request, Supplier<@Nullable String> recoveryReason) {
+    public SiteTrust(BooleanSupplier trusted, Runnable request) {
+      this(trusted, request, () -> null);
+    }
+  }
 
   /// Which inputs keep a file the user chose for the site, and a way to let them follow the newest
   /// fetch again. Without it the choosers offer only files.
@@ -770,9 +775,8 @@ public final class LanguageConnectionPanel extends DialogScaffold {
     var message = session.notice().orElseGet(() -> engineStatus(connected, state));
     say(status, message);
     status.setVisible(!message.isEmpty());
-    var reason = executableProblem;
-    if (reason == null && !connected && scope.world() != null && actions != null)
-      reason = actions.unavailableReason("language.start");
+    var reason = !connected && scope.world() != null ? trust.recoveryReason().get() : null;
+    if (reason == null) reason = executableProblem;
     unavailable(connect, reason);
     say(startReason, reason == null ? "" : reason);
     startReason.setVisible(!connected && reason != null);

@@ -2939,7 +2939,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 Objects.requireNonNull(localScene)::selectedArchive,
                 () -> run("scene.choose-assets"),
                 () -> run("scene.clear-assets")),
-            new LanguageConnectionPanel.SiteTrust(this::engineTrusted, () -> run("language.trust")),
+            new LanguageConnectionPanel.SiteTrust(
+                this::engineTrusted,
+                () -> run("language.trust"),
+                () -> entryRefusal("language.start")),
             this);
     if (startup != null)
       panel.following(
@@ -4509,6 +4512,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (proposals == null) return null;
     var waiting = proposals.restoreReason();
     if (waiting == null) return null;
+    // Recovery can lift a temporary block, but renaming stays unavailable in a world.
+    if (site.world().isPresent() && ElementRenameWorkflow.ACTION.equals(id))
+      return commands.unavailableReason(id);
     if (site.world().isPresent()
         && (id.equals("language.trust")
             || id.equals("language.start")
