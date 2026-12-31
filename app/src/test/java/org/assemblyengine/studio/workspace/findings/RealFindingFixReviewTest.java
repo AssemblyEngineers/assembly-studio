@@ -14,10 +14,11 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.workspace.StandaloneEditorFixture;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.FindingFix;
@@ -26,9 +27,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class RealFindingFixReviewTest {
-  private static final Path SITE = Path.of("site.ae");
-  private static final Path FLOOR = Path.of("floor.ae");
-  private static final Path WALL = Path.of("wall.ae");
+  private static final Path SITE = Path.of("bay/assembly.ae");
+  private static final Path FLOOR = Path.of("bay/floor.ae");
+  private static final Path WALL = Path.of("bay/wall.ae");
   private static final String STONE = "minecraft:stone";
   private static final String TYPO = "minecraft:stnoe";
   private static final String REGISTRY =
@@ -45,9 +46,10 @@ class RealFindingFixReviewTest {
     assumeTrue(Files.isExecutable(ae), "The pinned Engine runtime is required");
     var root = directory.toRealPath();
     String original = writeSite(root);
-    try (var engine = new LiveLanguageServer(List.of(ae.toString(), "serve"), root)) {
+    try (var engine = WorldServeFixture.connect(ae, WorldServeFixture.convert(ae, root))) {
       var operations = new SessionOperations();
-      var fixture = StandaloneEditorFixture.open(root, SITE, operations, engine);
+      var site = DemoSite.openWorld(WorldServeFixture.scope(ae, root).inspection());
+      var fixture = StandaloneEditorFixture.open(site, SITE, operations, engine);
       try {
         awaitFixes(engine);
         reviewAndApply(root, original, fixture.panel(), engine);
@@ -58,7 +60,7 @@ class RealFindingFixReviewTest {
   }
 
   private static String writeSite(Path root) throws Exception {
-    Files.copy(FIXTURE.resolve(SITE), root.resolve(SITE));
+    Files.copy(FIXTURE.resolve("site.ae"), root.resolve("site.ae"));
     for (var input :
         List.of(
             Path.of(".ae", "registry", REGISTRY + ".json"),
@@ -67,9 +69,9 @@ class RealFindingFixReviewTest {
       Files.copy(FIXTURE.resolve(input), root.resolve(input));
     }
     Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
-    var original = Files.readString(FIXTURE.resolve(FLOOR)).replace(STONE, TYPO);
-    Files.writeString(root.resolve(FLOOR), original);
-    Files.writeString(root.resolve(WALL), original.replace("floor", "wall"));
+    var original = Files.readString(FIXTURE.resolve(FLOOR.getFileName())).replace(STONE, TYPO);
+    Files.writeString(root.resolve(FLOOR.getFileName()), original);
+    Files.writeString(root.resolve(WALL.getFileName()), original.replace("floor", "wall"));
     return original;
   }
 

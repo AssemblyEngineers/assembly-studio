@@ -29,6 +29,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -45,7 +46,7 @@ class RealCheckpointEvidenceTest {
   private static final Path ENGINE = TestEngine.runtime().resolve("ae");
   private static final String REGISTRY =
       "0fd2c7aea8b8fe911e218e2fc73dfbda98a8421aa3bb9d315ae9e4d4804c40e0";
-  private static final Path DESIGN = Path.of("floor.ae");
+  private static final Path DESIGN = Path.of("bay/floor.ae");
   private static final Path FIXTURE =
       TestEngine.projectRoot().resolve("app/src/test/resources/contracts/plan-directory/one-box");
 
@@ -56,7 +57,7 @@ class RealCheckpointEvidenceTest {
   void reviewOpensTheSavedFileDiffWhenNoSnapshotIsChosen(Theme theme) throws Exception {
     assumeTrue(Files.isExecutable(ENGINE), "The pinned Engine runtime is required");
     var root = registryOnlySite().toRealPath();
-    var site = DemoSite.openLocal(root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(ENGINE, root).inspection());
     var engine = (LanguageServerSession) site.lsp();
     var preferences = new StudioPreferences(temporary.resolve("settings/preferences.properties"));
     preferences.setSiteTrust(root, true);
@@ -246,9 +247,10 @@ class RealCheckpointEvidenceTest {
   private Path registryOnlySite() throws Exception {
     var root = Files.createDirectory(temporary.resolve("site"));
     Files.copy(FIXTURE.resolve("site.ae"), root.resolve("site.ae"));
-    Files.copy(FIXTURE.resolve(DESIGN), root.resolve(DESIGN));
+    Files.copy(FIXTURE.resolve(DESIGN.getFileName()), root.resolve(DESIGN.getFileName()));
+    Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
     copyInput(root, Path.of(".ae", "registry", REGISTRY + ".json"));
-    return root;
+    return WorldServeFixture.convert(ENGINE, root);
   }
 
   private static void copyInput(Path root, Path input) throws Exception {

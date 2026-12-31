@@ -12,7 +12,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -21,15 +20,17 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.DesignChanges;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -41,7 +42,7 @@ class RealCheckpointReviewTest {
       "0fd2c7aea8b8fe911e218e2fc73dfbda98a8421aa3bb9d315ae9e4d4804c40e0";
   private static final String SNAPSHOT =
       "bda553f67f242b910b86c6b2b82363ecbf609b26942769601719cf945125a3a7";
-  private static final Path DESIGN = Path.of("floor.ae");
+  private static final Path DESIGN = Path.of("bay/floor.ae");
   private static final Path FIXTURE =
       TestEngine.projectRoot().resolve("app/src/test/resources/contracts/plan-directory/one-box");
 
@@ -51,11 +52,11 @@ class RealCheckpointReviewTest {
   void aBlockListAloneLeavesAReviewableFileChange() throws Exception {
     assumeTrue(Files.isExecutable(ENGINE), "The pinned Engine runtime is required");
     var root = registryOnlySite();
-    var site = DemoSite.openLocal(root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(ENGINE, root).inspection());
     var engine = (LanguageServerSession) site.lsp();
     try (engine) {
       var before = Files.readString(root.resolve(DESIGN));
-      chooseBlockList(engine, root, before);
+      chooseBlockList(engine, site, before);
       var checkpoints =
           new CheckpointReview(
               site,
@@ -99,7 +100,7 @@ class RealCheckpointReviewTest {
   void choosingASnapshotRebuildsBeforeFromTheCheckpointRevision() throws Exception {
     assumeTrue(Files.isExecutable(ENGINE), "The pinned Engine runtime is required");
     var root = registryOnlySite();
-    var site = DemoSite.openLocal(root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(ENGINE, root).inspection());
     var engine = (LanguageServerSession) site.lsp();
     var changed = new Semaphore(0);
     var held = new HeldSceneRequest(engine);
@@ -107,11 +108,15 @@ class RealCheckpointReviewTest {
         new CheckpointReview(
             site,
             held.server(),
-            inputs -> new LiveLanguageServer(List.of(ENGINE.toString(), "serve"), root, inputs),
+            inputs -> {
+              var second = new LanguageServerSession();
+              new SiteScope(site).connect(second, Engine.of(ENGINE));
+              return second;
+            },
             changed::release);
     try (engine) {
       var before = Files.readString(root.resolve(DESIGN));
-      chooseBlockList(engine, root, before);
+      chooseBlockList(engine, site, before);
       var proposal = checkpoints.open(temporary.resolve("checkpoints")).proposal();
       long saved = checkpoints.save(proposal);
       var after = before.replace("minecraft:stone", "minecraft:dirt");
@@ -148,7 +153,11 @@ class RealCheckpointReviewTest {
       var inFlight = worker.submit(() -> checkpoints.read(proposal));
       try {
         var previous = held.requested.get(30, TimeUnit.SECONDS);
-        copyInput(root, Path.of(".ae", "snapshots", SNAPSHOT + ".json"));
+        var snapshotFile = Path.of("snapshots", SNAPSHOT + ".json");
+        Files.createDirectories(root.resolve(".ae-world/snapshots"));
+        Files.copy(
+            FIXTURE.resolve(".ae").resolve(snapshotFile),
+            root.resolve(".ae-world").resolve(snapshotFile));
         engine
             .setContext(LanguageContext.Change.select(SNAPSHOT), LanguageContext.Change.KEEP)
             .get(30, TimeUnit.SECONDS);
@@ -248,9 +257,9 @@ class RealCheckpointReviewTest {
     }
   }
 
-  private static void chooseBlockList(LanguageServerSession engine, Path root, String text)
+  private static void chooseBlockList(LanguageServerSession engine, DemoSite site, String text)
       throws Exception {
-    engine.connect(List.of(ENGINE.toString(), "serve"), root);
+    new SiteScope(site).connect(engine, Engine.of(ENGINE));
     EngineWaits.awaitResponsive(engine, 30);
     selectBlockList(engine);
     engine.openDocument(DESIGN, text);
@@ -278,9 +287,10 @@ class RealCheckpointReviewTest {
   private Path registryOnlySite() throws Exception {
     var root = Files.createDirectory(temporary.resolve("site"));
     Files.copy(FIXTURE.resolve("site.ae"), root.resolve("site.ae"));
-    Files.copy(FIXTURE.resolve(DESIGN), root.resolve(DESIGN));
+    Files.copy(FIXTURE.resolve(DESIGN.getFileName()), root.resolve(DESIGN.getFileName()));
+    Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
     copyInput(root, Path.of(".ae", "registry", REGISTRY + ".json"));
-    return root;
+    return WorldServeFixture.convert(ENGINE, root);
   }
 
   private static void copyInput(Path root, Path input) throws Exception {

@@ -20,7 +20,12 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 public record StandaloneEditorFixture(EditorPanel panel, RSyntaxTextArea source) {
   public static StandaloneEditorFixture open(
       Path root, Path file, SessionOperations operations, LanguageServer server) throws Exception {
-    var site = DemoSite.openLocal(root);
+    return open(DemoSite.openLocal(root), file, operations, server);
+  }
+
+  public static StandaloneEditorFixture open(
+      DemoSite site, Path file, SessionOperations operations, LanguageServer server)
+      throws Exception {
     var opened = new CountDownLatch(1);
     var panel =
         onEdt(() -> {
