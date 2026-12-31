@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import javax.swing.AbstractButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.MenuBars;
@@ -83,13 +84,15 @@ final class WorldCommandWalk {
           if (confirming(walk, opened) != null) confirmationInThemes(walk, name + "-confirmation");
         }
       }
-      var submit = confirming(walk, opened);
-      var confirmation = submit == null ? "" : walk.text(opened);
-      walk.step(name + "-cancelled", walk::closeWindows);
+      try {
+        if (converted != null) {
+          var artifact = id.equals("server.apply") ? converted.plan() : LocalCopyRepair.RECEIPT;
+          verifyConfirmation(walk, opened, id, artifact);
+        }
+      } finally {
+        walk.step(name + "-cancelled", walk::closeWindows);
+      }
       if (converted != null) {
-        var artifact = id.equals("server.apply") ? converted.plan() : LocalCopyRepair.RECEIPT;
-        if (!confirmation.contains(artifact))
-          throw new IllegalStateException(id + " did not reach confirmation for " + artifact);
         if (CaptureStage.ask(opened::isShowing))
           throw new IllegalStateException(id + " did not close on cancellation.");
         if (!before.equals(files(world)))
@@ -105,6 +108,25 @@ final class WorldCommandWalk {
           Personas.typeInPalette(walk, "apply");
         });
     walk.step("palette-closed", walk::closeWindows);
+  }
+
+  /// Leave Details collapsed for the screenshots. Only its exact facts show the full ID.
+  private static void verifyConfirmation(Walk walk, Window window, String id, String artifact)
+      throws Exception {
+    if (confirming(walk, window) == null)
+      throw new IllegalStateException(id + " did not reach its confirmation.");
+    var details =
+        CaptureStage.ask(() -> CaptureStage.named(window, AbstractButton.class, "mutationExact"));
+    if (details == null) throw new IllegalStateException(id + " has no Details toggle.");
+    if (!CaptureStage.ask(details::isSelected)) walk.click(details);
+    walk.stage()
+        .await(
+            id + " confirmation for " + artifact,
+            () -> {
+              var facts = CaptureStage.named(window, JComponent.class, "mutationExactFacts");
+              return facts != null && CaptureStage.mentions(facts, artifact);
+            });
+    walk.note("  " + id + " shows the full ID " + artifact + " in Details.");
   }
 
   private static Map<Path, String> files(Path root) throws IOException {
