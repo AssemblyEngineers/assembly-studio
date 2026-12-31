@@ -2,14 +2,15 @@ package org.assemblyengine.studio.lsp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.TimeUnit;
+import java.util.List;
+import org.assemblyengine.studio.artifacts.ConversionPreview;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.workspace.site.SiteScope;
 
@@ -17,32 +18,46 @@ import org.assemblyengine.studio.workspace.site.SiteScope;
 public final class WorldServeFixture {
   private WorldServeFixture() {}
 
-  public static Path convert(Path executable, Path site) throws IOException, InterruptedException {
+  public static Path convert(Path executable, Path site) throws IOException {
     return convert(executable, site, "bay");
   }
 
-  public static Path convert(Path executable, Path site, String assembly)
-      throws IOException, InterruptedException {
+  public static Path convert(Path executable, Path site, String assembly) throws IOException {
     var root = site.toRealPath();
-    var log = Files.createTempFile("world-conversion", ".log");
-    try {
-      var process =
-          new ProcessBuilder(
-                  executable.toString(), "world", "convert", "--assembly", assembly, "--json")
-              .directory(root.toFile())
-              .redirectErrorStream(true)
-              .redirectOutput(log.toFile())
-              .start();
-      try {
-        assertTrue(process.waitFor(120, TimeUnit.SECONDS), "World conversion timed out");
-        assertEquals(0, process.exitValue(), Files.readString(log));
-      } finally {
-        process.destroyForcibly();
-      }
-    } finally {
-      Files.deleteIfExists(log);
-    }
+    var engine = Engine.of(executable);
+    var preview =
+        ConversionPreview.read(
+            run(
+                engine,
+                root,
+                List.of("world", "convert", "--assembly", assembly, "--preview", "--json")),
+            0,
+            root,
+            ConversionPreview.Operation.CONVERT,
+            assembly);
+    assertEquals(List.of(), preview.refusals());
+    var result =
+        run(
+            engine,
+            root,
+            List.of(
+                "world",
+                "convert",
+                "--assembly",
+                assembly,
+                "--confirm",
+                preview.fingerprint(),
+                "--json"));
+    assertEquals("converted", ConversionPreview.report(result, 0, "converted").status());
+    assertEquals(assembly, scope(executable, root).inspection().assembly().name());
     return root;
+  }
+
+  private static String run(Engine engine, Path root, List<String> arguments) {
+    var result =
+        new ProcessRunner(16 * 1024 * 1024)
+            .run(new Invocation(engine.executable(), root, arguments, engine));
+    return assertInstanceOf(ProcessRunner.Completed.class, result).stdout();
   }
 
   public static SiteScope scope(Path executable, Path selected) throws IOException {
