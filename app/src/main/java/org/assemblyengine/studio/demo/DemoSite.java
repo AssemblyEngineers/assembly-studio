@@ -288,6 +288,14 @@ public final class DemoSite implements WorldSite {
     inventory = inventory(designs, textFiles);
   }
 
+  /// A successful scoped read can reach a new design before the watcher publishes its listing.
+  /// Include it before the editor decides whether to serve it and allow edits.
+  public synchronized boolean includeOpenedDesign(Path file) {
+    if (world == null || !world.isDesign(file) || inventory.designs().contains(file)) return false;
+    addDesignFile(file);
+    return true;
+  }
+
   /// Lists a design file Studio has just created, without waiting for a scan of the folder.
   ///
   /// A scan that started before the file existed is then never published, so it cannot take the

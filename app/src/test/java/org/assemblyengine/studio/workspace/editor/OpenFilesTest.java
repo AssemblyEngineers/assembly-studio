@@ -85,7 +85,17 @@ class OpenFilesTest {
     var point = new WorldInspection.Point(0, 0, 0);
     var assembly = new WorldInspection.Assembly("data", "minecraft:overworld", point, point);
     var world = new WorldInspection.World(WorldFormat.read(root, "hall", "data"), assembly, null);
-    open(DemoSite.openWorld(world), header, design);
+    var site = DemoSite.openWorld(world);
+    var before = site.discoverDesignFiles();
+    var other = Path.of("data/other.ae");
+    Files.writeString(root.resolve(other), TEXT);
+    open(site, header, design, other);
+    site.publishDesignFiles(before);
+    assertTrue(site.designFiles().contains(other));
+    assertTrue(panel.solveBuffers().containsKey("data/other.ae"));
+    Files.delete(root.resolve(other));
+    site.publishDesignFiles(site.discoverDesignFiles());
+    assertFalse(site.designFiles().contains(other));
     assertEquals(Set.of("data/assembly.ae", "data/front.ae"), panel.solveBuffers().keySet());
   }
 

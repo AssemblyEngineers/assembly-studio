@@ -141,6 +141,29 @@ class WorldDocumentsTest {
   }
 
   @Test
+  void openingADesignBeforeTheScanKeepsItsPhysicalPathAndScope() throws IOException {
+    var site = DemoSite.openWorld(inspected);
+    var old = site.discoverDesignFiles();
+    var file = Path.of("bay/parts/new.ae");
+    write(file.toString(), "design");
+    assertTrue(site.includeOpenedDesign(file));
+    site.publishDesignFiles(old);
+    assertEquals(List.of(file), site.designFiles());
+    for (var path :
+        List.of(
+            "other/new.ae",
+            "bay/assembly.ae",
+            "bay/data/solved/new.ae",
+            "bay/.private/new.ae",
+            ".ae-world/libraries/abc/new.ae",
+            "bay/notes.txt")) assertFalse(site.includeOpenedDesign(Path.of(path)), path);
+    var renamed = file.resolveSibling("renamed.ae");
+    Files.move(root.resolve(file), root.resolve(renamed));
+    site.publishDesignFiles(site.discoverDesignFiles());
+    assertEquals(List.of(renamed), site.designFiles());
+  }
+
+  @Test
   void stopsWhenEitherHeaderGoesMissingOrTheDeclarationChanges() throws IOException {
     var site = DemoSite.openWorld(inspected);
     for (var file : List.of("world.ae", "bay/assembly.ae", ".ae-world/format.json")) {

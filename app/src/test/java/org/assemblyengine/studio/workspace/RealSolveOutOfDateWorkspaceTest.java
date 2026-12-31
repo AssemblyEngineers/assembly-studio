@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,12 +24,14 @@ import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.CheckSolve;
@@ -54,6 +57,8 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// Solve everything out of date in a real window against the pinned engine: the command runs
 /// through `ae solve --stale`, each result is bound to its element through `ae serve`, Accept saves
@@ -308,6 +313,81 @@ class RealSolveOutOfDateWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> view.run("solve.cancel"));
     }
     until("stop the worker", () -> !busy());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void openedDesignCanBeSolvedAndAcceptedWithoutTyping(boolean addedAfterInspection)
+      throws Exception {
+    var source = "test_link a {\n  guard = { min = [10, 4, 2] max = [14, 6, 5] }\n}\n";
+    var site =
+        openWorldLinks(
+            addedAfterInspection ? "test_link b {}\n" : source, addedAfterInspection ? "b" : "a");
+    var file = Path.of(addedAfterInspection ? "bay/other.ae" : "bay/links.ae");
+    if (addedAfterInspection) {
+      Files.writeString(site.resolve("bay/extra.ae"), "test_link c {}\n");
+      Files.writeString(site.resolve(file), source);
+    }
+    var editor = view.editorPanel();
+    SwingUtilities.invokeAndWait(() -> editor.open(file));
+    until(
+        "open the saved design",
+        () -> ui(() -> file.equals(editor.currentFile()) && !editor.opening()));
+    until(
+        "publish the declaration",
+        () -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.a")));
+    assertTrue(edt(editor::currentIsDesignFile));
+    assertNull(edt(editor::currentReadOnlyReason));
+    assertEquals(source, edt(() -> editor.editBuffer(file).orElseThrow().text()));
+    assertTrue(edt(editor::solveBuffers).containsKey(file.toString()));
+    until("select the declaration", () -> ui(() -> "bay.a".equals(view.selectedElementForTest())));
+    until("show the design in the world tree", () -> reason("file.show-in-site-tree") == null);
+    if (addedAfterInspection)
+      until("list both new designs", () -> model.designFiles().contains(Path.of("bay/extra.ae")));
+    var job = new AtomicReference<Jobs.OwnedJob>();
+    until("read the selected element", () -> ui(() -> !view.extensionHost().solveElementLoading()));
+    SwingUtilities.invokeAndWait(() -> {
+      var module = view.extensionSession().loadedModules().getFirst().context();
+      var selected = module.selection().current();
+      assertEquals("a", selected.elements().getFirst().id());
+      assertEquals(
+          file.getFileName().toString(), selected.elements().getFirst().file().orElseThrow());
+      module.action(
+          new Contributions.Action(
+              "solve-a",
+              "Solve a",
+              "Propose a protection.",
+              Optional.empty(),
+              Optional.empty(),
+              Optional::empty,
+              () -> job.set(module.jobs().start(Jobs.Request.forElement("link", "a")))));
+      module.publishSolveStatus(
+          Optional.of(
+              new Contributions.SolveStatus(
+                  "a",
+                  Contributions.SolveStanding.NEEDS_SOLVE,
+                  Optional.of("solve-a"),
+                  Optional.empty(),
+                  Optional.empty())));
+      module.refreshActionAvailability();
+    });
+    var solve = edt(() -> (JButton) named(view, "workspaceSolve"));
+    until(
+        "offer Solve for the selected declaration",
+        () ->
+            ui(() ->
+                solve.isEnabled()
+                    && "extension.fixture.test.action.solve-a"
+                        .equals(solve.getClientProperty("studio.actionId"))));
+    SwingUtilities.invokeAndWait(() -> solve.doClick(0));
+    until("start the module solve", () -> job.get() != null);
+    SolvePreviewSteps.start(view);
+    until("solve", () -> ui(() -> job.get().current().state()).equals("done"));
+    until("review the result", () -> reason(ACCEPT) == null && !busy());
+    assertEquals(source, Files.readString(site.resolve(file)));
+    runWhenAvailable(ACCEPT);
+    until("write the solution", () -> Files.exists(site.resolve("bay/data/solved/a.solution")));
+    assertTrue(Files.readString(site.resolve(file)).contains("protection a_guard {"));
   }
 
   private Path openWorldLinks(String links, String element) throws Exception {

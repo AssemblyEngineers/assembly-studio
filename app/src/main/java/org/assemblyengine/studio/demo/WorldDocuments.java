@@ -126,7 +126,7 @@ final class WorldDocuments {
         && !local.startsWith(Path.of("data", "stores"));
   }
 
-  private boolean isDesign(Path path) {
+  boolean isDesign(Path path) {
     return path.startsWith(assembly)
         && visible(path)
         && !headers.contains(path)
