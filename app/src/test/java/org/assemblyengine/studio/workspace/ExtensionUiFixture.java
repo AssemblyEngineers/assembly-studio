@@ -13,6 +13,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -80,6 +81,25 @@ public final class ExtensionUiFixture {
     return openSite(site, preferences, theme, engine, prompts, deliveries);
   }
 
+  static Open openWorld(Path temporary, Theme theme, Path engine) throws Exception {
+    var site = copySite(temporary.resolve("site"));
+    var state = temporary.resolve("state");
+    rememberConsent(site, state);
+    WorldServeFixture.convert(engine, site);
+    var model = DemoSite.openWorld(WorldServeFixture.scope(engine, site).inspection());
+    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
+    preferences.setEnginePath(engine);
+    var open =
+        startSite(
+            model,
+            preferences,
+            theme,
+            engine,
+            WorkspacePrompts.DIALOGS,
+            WorkspaceDeliveries.IMMEDIATE);
+    return awaitModules(open);
+  }
+
   /// Opens a window on a site the test has prepared, which it trusts, and waits for its modules.
   static Open openSite(
       Path site, StudioPreferences preferences, Theme theme, Path engine, StandIns standIns)
@@ -95,7 +115,10 @@ public final class ExtensionUiFixture {
       WorkspacePrompts prompts,
       WorkspaceDeliveries deliveries)
       throws Exception {
-    var open = startSite(site, preferences, theme, engine, prompts, deliveries);
+    return awaitModules(startSite(site, preferences, theme, engine, prompts, deliveries));
+  }
+
+  private static Open awaitModules(Open open) throws Exception {
     edt(open.view()::extensionSession).ready().get(10, TimeUnit.SECONDS);
     return open;
   }
@@ -114,7 +137,17 @@ public final class ExtensionUiFixture {
       WorkspacePrompts prompts,
       WorkspaceDeliveries deliveries)
       throws Exception {
-    DemoSite model = DemoSite.openLocal(site);
+    return startSite(DemoSite.openLocal(site), preferences, theme, engine, prompts, deliveries);
+  }
+
+  private static Open startSite(
+      DemoSite model,
+      StudioPreferences preferences,
+      Theme theme,
+      Path engine,
+      WorkspacePrompts prompts,
+      WorkspaceDeliveries deliveries)
+      throws Exception {
     preferences.setSiteTrust(model.root(), true);
     WorkspaceView view =
         edt(() -> {

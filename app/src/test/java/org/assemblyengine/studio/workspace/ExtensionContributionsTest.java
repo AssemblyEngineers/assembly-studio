@@ -70,10 +70,9 @@ import org.junit.jupiter.api.io.TempDir;
 @Timeout(30)
 class ExtensionContributionsTest {
   private static final Duration ENGINE_WAIT = Duration.ofSeconds(20);
-  private static final Path PIECE = Path.of("piece.ae");
+  private static final Path WORLD_PIECE = Path.of("bay/piece.ae");
+  private static final String WORLD_SAMPLE = "bay.sample";
   private static final String NO_OPTIONS = "Studio has no solve options for sample.";
-  private static final String NO_STUDIO_SOLVE =
-      "The extension doesn’t offer Solve in Studio for sample.";
   private static final String ELEMENT_LOADING =
       "Loading sample. Solve is offered when it has loaded.";
   private static final LanguageServer.Element SAMPLE =
@@ -90,13 +89,13 @@ class ExtensionContributionsTest {
   void liveTestExtensionReportsSolveOptionsAfterEngineIsReady() throws Exception {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine));
-    var opened = ExtensionUiFixture.open(temporary, Theme.DARK, null, engine);
+    var opened = ExtensionUiFixture.openWorld(temporary, Theme.DARK, engine);
     var view = opened.view();
     var language = opened.site().lsp();
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       ExtensionUiFixture.edt(() -> {
-        view.editorPanel().open(PIECE);
+        view.editorPanel().open(WORLD_PIECE);
         return null;
       });
       EngineWaits.await(
@@ -104,11 +103,11 @@ class ExtensionContributionsTest {
           () ->
               language.elements().stream()
                   .anyMatch(e ->
-                      e.name().equals(SAMPLE.name()) && e.component().equals(SAMPLE.component())),
+                      e.name().equals(WORLD_SAMPLE) && e.component().equals(SAMPLE.component())),
           ENGINE_WAIT,
-          () -> "The engine did not publish sample");
+          () -> "The engine did not publish " + WORLD_SAMPLE);
       ExtensionUiFixture.edt(() -> {
-        view.reveal("sample");
+        view.reveal(WORLD_SAMPLE);
         return null;
       });
       assertTrue(
@@ -134,11 +133,12 @@ class ExtensionContributionsTest {
                   + ", solvers: "
                   + solvers);
       assertEquals(
-          NO_OPTIONS,
+          "Studio has no solve options for bay.sample.",
           ExtensionUiFixture.edt(() -> view.unavailableReason("solve.options")),
           "engine=" + language.state() + ", solvers=" + solvers);
+      var noStudioSolve = "The extension doesn’t offer Solve in Studio for bay.sample.";
       assertEquals(
-          NO_STUDIO_SOLVE,
+          noStudioSolve,
           ExtensionUiFixture.edt(() -> view.unavailableReason("solve.last-element")));
       var solveButton =
           assertInstanceOf(
@@ -147,7 +147,7 @@ class ExtensionContributionsTest {
       assertFalse(ExtensionUiFixture.edt(solveButton::isEnabled));
       assertNull(ExtensionUiFixture.edt(() -> solveButton.getClientProperty("studio.actionId")));
       assertEquals(
-          "Needs solve. " + NO_STUDIO_SOLVE, ExtensionUiFixture.edt(solveButton::getToolTipText));
+          "Needs solve. " + noStudioSolve, ExtensionUiFixture.edt(solveButton::getToolTipText));
       ExtensionUiFixture.edt(() -> {
         assertPublishedTestExtensionDetail(view);
         return null;
@@ -165,7 +165,7 @@ class ExtensionContributionsTest {
     module.publishSolveStatus(
         Optional.of(
             new Contributions.SolveStatus(
-                SAMPLE.name(),
+                WORLD_SAMPLE,
                 Contributions.SolveStanding.NEEDS_SOLVE,
                 Optional.empty(),
                 Optional.of("greet"),
@@ -196,9 +196,9 @@ class ExtensionContributionsTest {
         solvers.contains(new JobClient.Solver("fixture.test", "link", List.of("test_link"))));
     ExtensionUiFixture.edt(() -> {
       var selected = view.elementInspector().currentMembers();
-      assertEquals(PIECE.toString(), selected.target().path());
+      assertEquals(WORLD_PIECE.toString(), selected.target().path());
       var element = selected.members().element();
-      assertEquals(SAMPLE.name(), element.name());
+      assertEquals(WORLD_SAMPLE, element.name());
       assertEquals(SAMPLE.kind(), element.kind());
       assertEquals(SAMPLE.component(), element.component());
       var module =
