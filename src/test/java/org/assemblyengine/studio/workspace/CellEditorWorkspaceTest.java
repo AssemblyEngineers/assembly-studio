@@ -285,6 +285,7 @@ class CellEditorWorkspaceTest {
     var surface = openBlockFindings(site);
     try {
       surface.inspect(BLOCKS, "first");
+      var origin = onEdt(surface::block);
       edt(() -> {
         var view = surface.view();
         var block = surface.block();
@@ -297,8 +298,12 @@ class CellEditorWorkspaceTest {
         view.getActionMap()
             .get(action)
             .actionPerformed(new ActionEvent(block, 0, action.toString()));
-        assertEquals("bay/blocks.ae:3", view.caretPlace());
-        assertSame(block, surface.block(), "The finding should leave the Block field mounted");
+      });
+      await("the first finding", () -> "bay/blocks.ae:3".equals(surface.view().caretPlace()));
+      edt(() -> {
+        var view = surface.view();
+        var block = surface.block();
+        assertSame(origin, block, "The finding should leave the Block field mounted");
 
         var card = find(view.editorPanel(), FindingsTestHooks.CARD, null);
         assertNotNull(card);
@@ -462,7 +467,7 @@ class CellEditorWorkspaceTest {
     var current = surface.view().elementInspector().currentMembers();
     var field = surface.block();
     return current != null
-        && element.equals(current.members().element().name())
+        && surface.name(element).equals(current.members().element().name())
         && field != null
         && field.isShowing()
         && field.isEditable()
@@ -479,7 +484,7 @@ class CellEditorWorkspaceTest {
   void aLocalPickerRejectsChangesToItsSettingAndList(@TempDir Path site) throws Exception {
     var registry = storedRegistry(site);
     var local = localSite(site);
-    registry = site.resolve(".ae-world/registry").resolve(registry.getFileName());
+    registry = local.root().resolve(".ae-world/registry").resolve(registry.getFileName());
     var contents = Files.readAllBytes(registry);
     var surface = open(local, Theme.LIGHT);
     try {
@@ -536,7 +541,7 @@ class CellEditorWorkspaceTest {
       boolean listChanged, @TempDir Path site) throws Exception {
     var registry = storedRegistry(site);
     var local = localSite(site);
-    registry = site.resolve(".ae-world/registry").resolve(registry.getFileName());
+    registry = local.root().resolve(".ae-world/registry").resolve(registry.getFileName());
     var surface = open(local, Theme.LIGHT);
     try {
       selectBlockList(local, registry);
@@ -598,12 +603,14 @@ class CellEditorWorkspaceTest {
   private static void rejectsChangedElement(Surface surface) throws Exception {
     edt(() -> {
       surface.choose().doClick(0);
-      surface.view().reveal("second");
+      surface.view().reveal(surface.name("second"));
     });
     await(
         "second element selected",
         () ->
-            "second".equals(InspectorTestHooks.shownElement(surface.view().elementInspector()))
+            surface
+                    .name("second")
+                    .equals(InspectorTestHooks.shownElement(surface.view().elementInspector()))
                 && surface.view().unavailableReason(CHOOSE) == null);
     edt(() -> {
       assertNull(surface.picker().get());
@@ -804,21 +811,21 @@ class CellEditorWorkspaceTest {
     return session;
   }
 
+  static StudioPreferences preferences(DemoSite model) throws IOException {
+    if (model.world().isEmpty()) return null;
+    var preferences =
+        new StudioPreferences(model.root().resolve(".studio-test/preferences.properties"));
+    preferences.setSiteTrust(model.root(), true);
+    preferences.setEnginePath(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae"));
+    return preferences;
+  }
+
   static Surface open(DemoSite model, Theme theme) throws Exception {
     return open(model, theme, true);
   }
 
   static Surface open(DemoSite model, Theme theme, boolean capturePicker) throws Exception {
-    var preferences =
-        model.world().isEmpty()
-            ? null
-            : new StudioPreferences(
-                Files.createTempDirectory(model.root().getParent(), "studio-state")
-                    .resolve("preferences.properties"));
-    if (preferences != null) {
-      preferences.setSiteTrust(model.root(), true);
-      preferences.setEnginePath(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae"));
-    }
+    var preferences = preferences(model);
     return onEdt(() -> {
       StudioTheme.install(theme);
       var previous = WorkspaceView.hostFactory;
@@ -847,8 +854,18 @@ class CellEditorWorkspaceTest {
   }
 
   record Surface(DemoSite model, WorkspaceView view, AtomicReference<QuickPicker<String>> picker) {
+    String name(String element) {
+      return model.world().map(world -> world.assembly().name() + "." + element).orElse(element);
+    }
+
     void inspect(Path file, String element) throws Exception {
-      var name = model.world().isPresent() ? "bay." + element : element;
+      var name = name(element);
+      if (model.world().isPresent()) {
+        edt(() -> view.editorPanel().open(file));
+        await(
+            "the design tab",
+            () -> file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy());
+      }
       edt(() -> view.dockHost().showPane("site"));
       await(name + " in the site tree", () -> selectFromTree(view, file, name));
       edt(() -> view.dockHost().showPane("inspector"));

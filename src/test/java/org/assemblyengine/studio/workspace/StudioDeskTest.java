@@ -1365,12 +1365,13 @@ class StudioDeskTest {
     String element = "bay.platform_east_leg_nw";
     var model = CellEditorWorkspaceTest.world(site);
     var session = (LanguageServerSession) model.lsp();
+    var preferences = CellEditorWorkspaceTest.preferences(model);
     var window =
         showWorkspaceWindow(
             "Assembly Studio block edit",
             Theme.DARK,
             new Dimension(1440, 900),
-            () -> new WorkspaceView(model));
+            () -> WorkspaceView.of(model).preferences(preferences).build());
     var owner = window.view();
     try {
       await("site loaded", () -> !owner.loading());
@@ -1403,12 +1404,13 @@ class StudioDeskTest {
     SwingUtilities.invokeAndWait(() -> {
       find(owner.elementInspector(), JTextField.class, "field-block")
           .setText("minecraft:gold_block");
-      owner.reveal("platform_east_leg_ne");
+      owner.reveal("bay.platform_east_leg_ne");
     });
     await(
         "other support has its own block",
         () ->
-            "platform_east_leg_ne".equals(InspectorTestHooks.shownElement(owner.elementInspector()))
+            "bay.platform_east_leg_ne"
+                    .equals(InspectorTestHooks.shownElement(owner.elementInspector()))
                 && blockIs(owner, "minecraft:stone"));
     SwingUtilities.invokeAndWait(() -> owner.reveal(element));
     await("return to the uncommitted block", () -> blockIs(owner, "minecraft:gold_block"));
@@ -1441,7 +1443,8 @@ class StudioDeskTest {
           }
           return false;
         });
-    int start = original.indexOf("minecraft:stone", original.indexOf(element));
+    int start =
+        original.indexOf("minecraft:stone", original.indexOf(element.substring("bay.".length())));
     String changed =
         original.substring(0, start)
             + original.substring(start).replaceFirst("minecraft:stone", "minecraft:glass");
@@ -1993,9 +1996,9 @@ class StudioDeskTest {
               session.diagnostics().toString().contains("unsupported_api"),
               () -> engine + " cannot load this fixture: " + session.diagnostics());
           return session.elements().stream()
-              .anyMatch(item -> item.name().equals("grade") && item.kind().equals("earthwork"));
+              .anyMatch(item -> item.name().equals("bay.grade") && item.kind().equals("earthwork"));
         });
-    SwingUtilities.invokeAndWait(() -> owner.reveal("grade"));
+    SwingUtilities.invokeAndWait(() -> owner.reveal("bay.grade"));
     await(
         "Earthworks tools ready",
         () -> {
@@ -2027,7 +2030,26 @@ class StudioDeskTest {
     preferences.setEnginePath(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae").toAbsolutePath());
     preferences.setSiteTrust(site, true);
     var model = CellEditorWorkspaceTest.world(site);
-    var state = starter.apply(SiteState.empty().withRegion(region));
+    var original = starter.apply(SiteState.empty().withRegion(region));
+    var view = original.view();
+    var selection = new SiteState.Selection("bay/plots/post.ae", "bay.post", null, -1, null);
+    var tabs =
+        original.tabs().open().stream()
+            .map(tab -> new SiteState.OpenTab("bay/" + tab.file(), tab.line(), tab.column()))
+            .toList();
+    var state =
+        original
+            .withTabs(new SiteState.Tabs(tabs, selection.file()))
+            .withView(
+                new SiteState.View(
+                    view.camera(),
+                    view.framingGeneration(),
+                    view.mode(),
+                    view.seeThrough(),
+                    view.cutHeight(),
+                    view.top(),
+                    view.side(),
+                    selection));
     var scope = new org.assemblyengine.studio.workspace.site.SiteScope(model);
     SiteStateStore.open(scope.windowSettings(preferences.siteStatesDirectory()), site)
         .queueSave(state)

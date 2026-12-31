@@ -415,7 +415,7 @@ class CellsInspectorEditingTest {
     var selected = surface.view().elementInspector().currentMembers();
     return surface.model().lsp().designCurrent()
         && selected != null
-        && LEG.equals(selected.members().element().name())
+        && surface.name(LEG).equals(selected.members().element().name())
         && selected.members().retained().versions().equals(surface.model().lsp().fileVersions());
   }
 
@@ -437,7 +437,7 @@ class CellsInspectorEditingTest {
     Files.writeString(site.resolve("platform_east.ae"), SOURCE);
     var saved = railYardRegistry(site);
     var local = CellEditorWorkspaceTest.world(site);
-    var registry = site.resolve(".ae-world/registry").resolve(saved.getFileName());
+    var registry = local.root().resolve(".ae-world/registry").resolve(saved.getFileName());
     var surface = open(local, Theme.DARK, capturePicker);
     try {
       var session = connect(local);

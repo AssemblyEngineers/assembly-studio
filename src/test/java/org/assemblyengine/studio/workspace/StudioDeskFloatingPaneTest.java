@@ -302,7 +302,7 @@ class StudioDeskFloatingPaneTest {
     var model = CellEditorWorkspaceTest.world(reviewSite(site));
     openWorkspace(model);
     var engine = CellEditorWorkspaceTest.connect(model);
-    var inputs = StoredInputs.list(site);
+    var inputs = StoredInputs.list(new org.assemblyengine.studio.workspace.site.SiteScope(model));
     engine
         .setContext(
             Change.select(CommandTestHooks.newestSnapshot(inputs).orElseThrow().digest()),
@@ -415,13 +415,17 @@ class StudioDeskFloatingPaneTest {
   }
 
   private void openWorkspace(DemoSite model) throws Exception {
+    var preferences = CellEditorWorkspaceTest.preferences(model);
     var loaded = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var previousHost = WorkspaceView.hostFactory;
       StudioDesk.install();
       try {
-        view = new WorkspaceView(model);
+        view =
+            preferences == null
+                ? new WorkspaceView(model)
+                : WorkspaceView.of(model).preferences(preferences).build();
       } finally {
         WorkspaceView.hostFactory = previousHost;
       }
