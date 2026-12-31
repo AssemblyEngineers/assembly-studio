@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.assemblyengine.studio.contracts.ContractSchema;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
 

@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.serve;
+package org.assemblyengine.studio.contracts;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -24,7 +24,7 @@ import org.jspecify.annotations.Nullable;
 /// live one.
 public final class ContractSchema {
   /// A value that does not satisfy a schema, with where in the value the first failure is.
-  static final class Violation extends IllegalArgumentException {
+  public static final class Violation extends IllegalArgumentException {
     Violation(String message) {
       super(message);
     }
@@ -81,7 +81,7 @@ public final class ContractSchema {
   }
 
   /// The vendored schema in `<file>.schema.json`.
-  static ContractSchema named(String file) {
+  public static ContractSchema named(String file) {
     return LOADED.computeIfAbsent(file, ContractSchema::load);
   }
 
@@ -135,7 +135,7 @@ public final class ContractSchema {
   /// Checks `value` against the whole schema.
   ///
   /// @throws Violation if the value does not satisfy it
-  void validate(@Nullable Object value) {
+  public void validate(@Nullable Object value) {
     String failure = check(root, value, "");
     if (failure != null) throw new Violation(name + ": " + failure);
   }
@@ -143,7 +143,7 @@ public final class ContractSchema {
   /// Checks `value` against one entry of the schema's `$defs`.
   ///
   /// @throws Violation if the value does not satisfy it
-  void validate(@Nullable Object value, String definition) {
+  public void validate(@Nullable Object value, String definition) {
     var defs = Json.object(Objects.requireNonNull(root.get("$defs")));
     if (!defs.containsKey(definition))
       throw new IllegalStateException(name + " has no definition " + definition);

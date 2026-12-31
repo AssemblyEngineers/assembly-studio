@@ -12,6 +12,7 @@ import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.contracts.ContractSchema;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;

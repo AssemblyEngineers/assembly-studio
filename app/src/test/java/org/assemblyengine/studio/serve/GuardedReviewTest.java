@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import org.assemblyengine.studio.contracts.ContractSchema;
 import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.Test;
 

@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import org.assemblyengine.studio.contracts.ContractSchema;
 
 /// Reads columns and block membership from a saved snapshot and block list through `ae serve`.
 public final class ColumnProbeClient {

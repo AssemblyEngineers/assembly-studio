@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.contracts.ContractSchema;
 import org.jspecify.annotations.Nullable;
 
 /// A tile file of the scene store: the quads of one 64 by 64 column of cells in one layer, which a

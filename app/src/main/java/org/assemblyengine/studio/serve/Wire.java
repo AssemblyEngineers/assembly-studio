@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import org.assemblyengine.studio.contracts.ContractSchema;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
 

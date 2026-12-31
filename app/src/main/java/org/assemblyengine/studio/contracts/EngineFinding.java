@@ -3,7 +3,6 @@ package org.assemblyengine.studio.contracts;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.assemblyengine.studio.serve.ContractSchema;
 import org.jspecify.annotations.Nullable;
 
 /** A finding from the pinned Engine event and render contracts. */

@@ -15,6 +15,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import org.assemblyengine.studio.contracts.ContractSchema;
 
 /// The `ae/scene/` namespace of `ae serve`: the tile files a scene view draws and the cells the
 /// design plans to set. The engine writes the files under `.ae/scene/` or the corresponding world

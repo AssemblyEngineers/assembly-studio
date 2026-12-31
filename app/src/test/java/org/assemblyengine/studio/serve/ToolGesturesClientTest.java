@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import org.assemblyengine.studio.contracts.ContractSchema;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.junit.jupiter.api.Test;

@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.serve;
+package org.assemblyengine.studio.contracts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

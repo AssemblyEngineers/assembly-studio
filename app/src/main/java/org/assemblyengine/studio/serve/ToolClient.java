@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
+import org.assemblyengine.studio.contracts.ContractSchema;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
 

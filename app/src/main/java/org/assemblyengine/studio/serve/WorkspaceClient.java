@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Workspace.SolveState;
+import org.assemblyengine.studio.contracts.ContractSchema;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
 
