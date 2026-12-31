@@ -15,6 +15,7 @@ import java.util.concurrent.Executor;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.forms.DataFiles;
 import org.assemblyengine.studio.json.Json;
@@ -208,7 +209,14 @@ public final class SiteDataFiles implements DataFiles {
 
   @Override
   public void open(String value) {
-    known().resolve(value, false).file().ifPresent(opening);
+    known().resolve(value, false).file().filter(this::openable).ifPresent(opening);
+  }
+
+  /// The world document loader admits only locked kits from the private library store.
+  private boolean openable(Path file) {
+    return scope.world() == null
+        || !DesignFiles.inLibraryStore(file)
+        || DesignFiles.isKit(root, file, scope.dataOwner());
   }
 
   @Override
@@ -274,7 +282,7 @@ public final class SiteDataFiles implements DataFiles {
       if (closed || look != looks) return;
       var file = target.file().orElse(null);
       if (file == null || target.problem().isPresent()) {
-        shown.accept(new State(Optional.empty(), target.problem(), file != null));
+        shown.accept(new State(Optional.empty(), target.problem(), file != null && openable(file)));
         return;
       }
       if (!file.toString().endsWith(".aekit") || EngineKits.unready(state) != null) {
@@ -320,7 +328,7 @@ public final class SiteDataFiles implements DataFiles {
           new State(
               answer == null ? Optional.empty() : answer.name(),
               libraryProblem(file).or(() -> counted),
-              true));
+              openable(file)));
     }
 
     @Override

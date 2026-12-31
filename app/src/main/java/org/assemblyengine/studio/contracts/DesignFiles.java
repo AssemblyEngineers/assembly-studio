@@ -54,6 +54,7 @@ public final class DesignFiles {
   /// World kit names are physical paths below the inspected assembly or a locked world library.
   public static boolean isKit(Path site, Path file, @Nullable Path assembly) {
     var path = file.normalize();
+    if (assembly != null && !path.equals(file)) return false;
     if (!path.toString().endsWith(".aekit")) return false;
     var below = assembly == null ? below(site, path) : worldKit(site, path, assembly);
     if (below == null || below.getNameCount() < 2 || !below.startsWith("data")) return false;
@@ -62,7 +63,7 @@ public final class DesignFiles {
     boolean reserved =
         below.getNameCount() > 2
             && (folder.equalsIgnoreCase("solved")
-                || below.equals(path) && folder.equalsIgnoreCase("stores"));
+                || (assembly != null || below.equals(path)) && folder.equalsIgnoreCase("stores"));
     return !reserved;
   }
 
@@ -73,13 +74,19 @@ public final class DesignFiles {
     else if (path.startsWith(".ae-world")
         && LibraryStore.libraryOf(root, root.resolve(path)) != null) owner = path.subpath(0, 3);
     else return null;
+    var local = owner.relativize(path);
+    for (var part : local) if (part.toString().startsWith(".")) return null;
     try {
       var file = SitePath.observe(root, path);
       if (file == null || !file.attributes().isRegularFile()) return null;
+      var physical = root.resolve(path);
+      SitePath.requireSingleLink(physical, physical);
+      if (!physical.toRealPath(LinkOption.NOFOLLOW_LINKS).toString().equals(physical.toString()))
+        return null;
     } catch (IOException unavailable) {
       return null;
     }
-    return owner.relativize(path);
+    return local;
   }
 
   /// Whether the engine takes the text of the file at `file`, a path relative to `site`, as a

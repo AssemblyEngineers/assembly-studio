@@ -159,7 +159,7 @@ class WorldLaunchTest {
     session.request("ae/job/start", Map.of()).get(3, TimeUnit.SECONDS);
     var changes = Json.array(Json.read(root.resolve("watched")));
     assertEquals(
-        List.of("ae.lock", "world.ae", "bay/assembly.ae"),
+        List.of("world.lock", "world.ae", "bay/assembly.ae"),
         changes.stream()
             .map(change -> {
               var uri = (String) Json.object(change).get("uri");

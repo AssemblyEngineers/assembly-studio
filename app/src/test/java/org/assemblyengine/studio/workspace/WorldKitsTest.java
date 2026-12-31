@@ -70,6 +70,31 @@ class WorldKitsTest {
   }
 
   @Test
+  void onlyVisibleUnlinkedKitsCanBeListedCopiedOrOpened() throws IOException {
+    var scope = new SiteScope(site);
+    var nested = Path.of("bay/data/kits/nested/panel.aekit");
+    write(nested, "kit panel {}");
+    var store = Path.of("bay/data/stores/fixture/held.aekit");
+    write(store, "kit held {}");
+    var hidden = Path.of("bay/data/.hidden/wall.aekit");
+    var privateKit = DECK.resolveSibling(".private/wall.aekit");
+    write(hidden, "kit hidden {}");
+    write(privateKit, "kit hidden {}");
+    var linked = WALL.resolveSibling("linked.aekit");
+    Files.createSymbolicLink(root.resolve(linked), root.resolve(WALL));
+    var alias = DECK.resolveSibling("alias.aekit");
+    Files.createLink(root.resolve(alias), root.resolve(DECK));
+    assertEquals(
+        List.of(nested, WALL), KitFiles.list(scope).stream().map(KitFiles.Entry::file).toList());
+    for (var file : List.of(store, hidden, privateKit, linked, alias, DECK)) {
+      assertTrue(!DesignFiles.isKit(root, file, scope.dataOwner()), file.toString());
+      assertThrows(IOException.class, () -> StudioDocument.openWorld(site, file));
+    }
+    assertTrue(DesignFiles.isKit(root, nested, scope.dataOwner()));
+    assertEquals("kit panel {}", StudioDocument.openWorld(site, nested).text());
+  }
+
+  @Test
   void theWorldStoreStaysLockedEvenWhenTheLockDisappears() throws IOException {
     assertTrue(LibraryStore.holds(root, root.resolve(DECK)));
     Files.delete(root.resolve("world.lock"));

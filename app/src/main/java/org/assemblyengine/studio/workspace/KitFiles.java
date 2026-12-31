@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
@@ -41,24 +43,31 @@ final class KitFiles {
     if (scope.world() != null) scope.checkCurrent();
     var owner = root.resolve(scope.dataOwner());
     for (var file : walk(root, owner)) {
-      var local = scope.world() == null ? file : scope.dataOwner().relativize(file);
-      if (!local.toString().startsWith(".")
-          && (scope.world() == null || local.startsWith("data") && !reserved(local)))
-        entries.add(listed(root, file));
+      if (visible(scope, file)) entries.add(listed(root, file));
     }
     for (var folder : LibraryStore.folders(root, scope.world() != null).values()) {
       var data = folder.resolve("data");
+      if (scope.world() != null && !worldDirectory(root, data)) continue;
       if (Files.isDirectory(data))
-        for (var file : walk(root, data)) {
-          var local = folder.relativize(root.resolve(file));
-          if (scope.world() == null || !reserved(local)) entries.add(describe(root, file));
-        }
+        for (var file : walk(root, data))
+          if (scope.world() == null || visible(scope, file)) entries.add(describe(root, file));
     }
     return entries;
   }
 
-  private static boolean reserved(Path local) {
-    return local.startsWith("data/solved") || local.startsWith("data/stores");
+  private static boolean visible(SiteScope scope, Path file) {
+    return scope.world() == null
+        ? !file.toString().startsWith(".")
+        : DesignFiles.isKit(scope.root(), file, scope.dataOwner());
+  }
+
+  private static boolean worldDirectory(Path root, Path folder) {
+    try {
+      var directory = SitePath.observe(root, root.relativize(folder));
+      return directory != null && directory.attributes().isDirectory();
+    } catch (IOException unavailable) {
+      return false;
+    }
   }
 
   /// The listed kit that a design names `kit`: `library:path` under a locked library's `data`, and

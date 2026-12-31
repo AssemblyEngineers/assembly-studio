@@ -1,9 +1,14 @@
 package org.assemblyengine.studio.workspace.inspector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -19,6 +24,10 @@ import java.util.function.Predicate;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.LinkSite;
+import org.assemblyengine.studio.artifacts.WorldPlanInputs;
+import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.forms.DataFiles;
 import org.assemblyengine.studio.kits.FakeKitEngine;
 import org.assemblyengine.studio.lsp.EngineWaits;
@@ -408,6 +417,30 @@ class SiteDataFilesTest {
   }
 
   @Test
+  void libraryDataWithoutADocumentLoaderHasNoOpenAction() throws Exception {
+    var site = world();
+    var library = libraryKit(site.root()).getParent().getParent().getParent();
+    var notes = Files.writeString(library.resolve("data/notes.txt"), "Notes");
+    var documents = DemoSite.openWorld(site.inspection());
+    assertThrows(
+        IOException.class,
+        () -> StudioDocument.openWorld(documents, site.root().relativize(notes)));
+    var files = files(site, new FakeKitEngine().server());
+    var latest = new AtomicReference<DataFiles.State>();
+    var value = "fixture.test:notes.txt";
+    var watch = new AtomicReference<DataFiles.Watch>();
+    SwingUtilities.invokeAndWait(() -> watch.set(files.watch(value, false, latest::set)));
+    try {
+      await(latest, state -> state.problem().isEmpty());
+      assertFalse(latest.get().openable());
+      SwingUtilities.invokeAndWait(() -> files.open(value));
+      assertTrue(opened.isEmpty());
+    } finally {
+      SwingUtilities.invokeAndWait(() -> watch.get().close());
+    }
+  }
+
+  @Test
   void opensTheFileAValueNames() throws Exception {
     var site = world();
     try (var server = serve(site)) {
@@ -426,6 +459,14 @@ class SiteDataFilesTest {
       assertTrue(opened.getFirst().startsWith(".ae-world/libraries"), () -> opened.toString());
       assertTrue(opened.getFirst().endsWith("data/kits/plain.aekit"), () -> opened.toString());
       assertEquals(Path.of("bay/data/kits/yard.aekit"), opened.getLast());
+      var library = opened.getFirst().subpath(0, 3);
+      assertTrue(
+          WorldPlanInputs.verifyLock(
+                  site.world(), SitePath.observe(site.root(), Path.of("world.lock")))
+              .contains(library));
+      var documents = DemoSite.openWorld(site.inspection());
+      assertNotNull(StudioDocument.openWorld(documents, opened.getFirst()).readOnlyReason());
+      assertNull(StudioDocument.openWorld(documents, opened.getLast()).readOnlyReason());
     }
   }
 

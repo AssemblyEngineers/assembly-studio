@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -96,12 +97,15 @@ final class TabBuffers {
     return onEventThread(() -> {
       var versions = lsp.fileVersions();
       var buffers = new TreeMap<String, SolverAcceptance.Buffer>();
+      var assembly = site.world().map(world -> Path.of(world.assembly().name())).orElse(null);
+      var documents = assembly == null ? Set.<Path>of() : Set.copyOf(site.documentFiles());
       for (var tab : openTabs) {
         if (!tab.editor.isDesignFile()) continue;
         var file = tab.editor.file().normalize();
         if (file.isAbsolute() && file.startsWith(root)) file = root.relativize(file);
-        var assembly = site.world().map(world -> Path.of(world.assembly().name())).orElse(null);
-        if (!DesignFiles.isDesign(root, file) && !DesignFiles.isKit(root, file, assembly)) continue;
+        boolean design =
+            assembly == null ? DesignFiles.isDesign(root, file) : documents.contains(file);
+        if (!design && !DesignFiles.isKit(root, file, assembly)) continue;
         var path = SitePath.slashed(file);
         var version = versions.get(path);
         if (version == null

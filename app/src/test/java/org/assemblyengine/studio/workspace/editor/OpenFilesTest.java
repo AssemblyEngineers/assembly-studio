@@ -14,11 +14,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -66,6 +69,24 @@ class OpenFilesTest {
     SwingUtilities.invokeAndWait(() -> panel.openForDrawing(B, () -> opened.complete(null)));
     opened.get(5, TimeUnit.SECONDS);
     assertThrows(IllegalStateException.class, panel::solveBuffers);
+  }
+
+  @Test
+  void anAssemblyNamedDataSuppliesItsHeaderAndDesignBuffers() throws Exception {
+    root = root.toRealPath();
+    Files.createDirectory(root.resolve("data"));
+    Files.createDirectory(root.resolve(".ae-world"));
+    Files.writeString(root.resolve(WorldFormat.FORMAT), WorldFormat.newDeclaration("hall", "data"));
+    Files.writeString(root.resolve("world.ae"), "world hall {}");
+    var header = Path.of("data/assembly.ae");
+    var design = Path.of("data/front.ae");
+    Files.writeString(root.resolve(header), "assembly data {}");
+    Files.writeString(root.resolve(design), TEXT);
+    var point = new WorldInspection.Point(0, 0, 0);
+    var assembly = new WorldInspection.Assembly("data", "minecraft:overworld", point, point);
+    var world = new WorldInspection.World(WorldFormat.read(root, "hall", "data"), assembly, null);
+    open(DemoSite.openWorld(world), header, design);
+    assertEquals(Set.of("data/assembly.ae", "data/front.ae"), panel.solveBuffers().keySet());
   }
 
   @Test
@@ -152,12 +173,15 @@ class OpenFilesTest {
     root = root.toRealPath();
     Files.writeString(root.resolve("site.ae"), "site sample {}\n");
     for (var file : files) Files.writeString(root.resolve(file), TEXT);
+    open(DemoSite.openLocal(root), files);
+  }
+
+  private void open(DemoSite site, Path... files) throws Exception {
     var operations = new SessionOperations();
     panel =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new EditorPanel(
-              DemoSite.openLocal(root), ignored -> {}, ignored -> null, operations, server(files));
+          return new EditorPanel(site, ignored -> {}, ignored -> null, operations, server(files));
         });
     for (var file : files) {
       var opened = new CompletableFuture<Void>();

@@ -212,16 +212,12 @@ public final class StudioDocument {
   }
 
   static void checkWorldPath(WorldSite site, Path relative) throws IOException {
-    if (relative.startsWith(Path.of(".ae-world", "libraries"))
-        && relative.toString().endsWith(".aekit")
-        && LibraryStore.libraryOf(site.root(), site.root().resolve(relative)) != null) {
-      site.world().orElseThrow().checkCurrent();
-      var file = SitePath.observe(site.root(), relative);
-      if (file == null || !file.attributes().isRegularFile())
-        throw new NoSuchFileException(relative.toString());
-      var path = site.root().resolve(relative);
-      SitePath.requireSingleLink(path, path);
-      return;
+    if (relative.toString().endsWith(".aekit")) {
+      var world = site.world().orElseThrow();
+      world.checkCurrent();
+      if (!DesignFiles.isKit(site.root(), relative, Path.of(world.assembly().name())))
+        throw new SiteFileFailure("Not a world kit: " + relative);
+      if (DesignFiles.inLibraryStore(relative)) return;
     }
     try {
       site.resolve(relative);
