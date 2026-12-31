@@ -66,22 +66,30 @@ final class HeldSolverCatalog {
                 reply['result'] = {'jobs': [{'component': 'other', 'name': 'grade', 'kinds': ['earthwork']}]}
             publish(reply)
 
-        def replies():
+        def requests():
+            try:
+                # A blocked reader must not hold Python's standard input lock at shutdown.
+                with os.fdopen(os.dup(sys.stdin.fileno()), 'rb') as source:
+                    for request in messages(source):
+                        if request.get('method') == 'ae/job/list':
+                            pending.add(request['id'])
+                        write(child.stdin, request)
+            except BrokenPipeError:
+                pass
+            finally:
+                child.terminate()
+
+        # ServeTransport can keep its input pipe open after the Engine closes its output.
+        threading.Thread(target=requests, daemon=True).start()
+        try:
             for reply in messages(child.stdout):
                 if reply.get('id') in pending and 'method' not in reply:
                     threading.Thread(target=hold, args=(reply,), daemon=True).start()
                 else:
                     publish(reply)
-
-        threading.Thread(target=replies, daemon=True).start()
-        try:
-            for request in messages(sys.stdin.buffer):
-                if request.get('method') == 'ae/job/list':
-                    pending.add(request['id'])
-                write(child.stdin, request)
         finally:
-            child.terminate()
             child.wait()
+        sys.exit(child.returncode)
         """
             .formatted(Base64.getEncoder().encodeToString(engine.toString().getBytes(UTF_8))));
     Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"));

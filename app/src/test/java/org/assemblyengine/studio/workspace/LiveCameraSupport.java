@@ -846,8 +846,8 @@ abstract class LiveCameraSupport {
         () -> "No " + label + " button: " + outOfView(view));
   }
 
-  /// Moves the marker out of site.ae with its finding's Move block while the camera is far out, and
-  /// waits for the notice that names it as new and too far away to see.
+  /// Moves the marker out of bay/assembly.ae with its finding's Move block while the camera is far
+  /// out, and waits for the notice that names it as new and too far away to see.
   void moveTheMarkerFromFarAway(Earthwork live, Camera far, int move) throws Exception {
     var view = live.view();
     await(
@@ -857,7 +857,7 @@ abstract class LiveCameraSupport {
         () ->
             "Move "
                 + move
-                + ": no finding for the block in site.ae: "
+                + ": no finding for the block in bay/assembly.ae: "
                 + live.engine().diagnostics());
     SwingUtilities.invokeAndWait(() -> view.view3dPane().moveTo(far));
     // The finding can arrive before its buffer version is confirmed. Click the enabled
@@ -908,10 +908,10 @@ abstract class LiveCameraSupport {
                     .toList()
                 + " / selected "
                 + edt(view::selectedElementForTest)
-                + " / site.ae "
+                + " / bay/assembly.ae "
                 + edt(() ->
                     view.editorPanel().openDesignText(Path.of("bay/assembly.ae")).orElse("closed"))
-                + " / marker.ae tab "
+                + " / bay/marker.ae tab "
                 + edt(() ->
                     view.editorPanel().openDesignText(Path.of("bay/marker.ae")).orElse("closed")));
   }
