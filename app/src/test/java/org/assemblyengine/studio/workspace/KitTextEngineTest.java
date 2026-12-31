@@ -23,7 +23,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.DesignState;
@@ -31,6 +33,9 @@ import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.lsp.WorldServeFixture;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.LanguageLocation;
@@ -85,6 +90,116 @@ class KitTextEngineTest {
       """;
 
   @TempDir Path temporary;
+
+  private LanguageServer worldServer;
+
+  private WorkspaceView worldView(Path root, String lock) throws Exception {
+    var ae = TestEngine.runtime().resolve("ae");
+    Files.writeString(root.resolve("ae.lock"), lock);
+    WorldServeFixture.convert(ae, root);
+    var world = DemoSite.openWorld(WorldServeFixture.scope(ae, root).inspection());
+    var preferences = new StudioPreferences(temporary.resolve("state/preferences.properties"));
+    preferences.setEnginePath(ae);
+    preferences.setSiteTrust(root, true);
+    var view =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return WorkspaceView.of(world)
+              .changeTheme(ignored -> {})
+              .preferences(preferences)
+              .build();
+        });
+    WorkspaceTestSupport.awaitLoaded(view);
+    worldServer = world.lsp();
+    EngineWaits.awaitReady(worldServer);
+    return view;
+  }
+
+  @Test
+  void unlinkingAWorldLibraryClosesItsReadOnlySourceAndKitGrid() throws Exception {
+    var root = design();
+    var library = library(root, Map.of("data/kits/deck.aekit", TEXT, "deck.ae", "# deck\n"));
+    var view = worldView(root, library.lock());
+    try {
+      var file = Path.of(".ae-world/libraries", library.digest(), "deck.ae");
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+      WorkspaceTestSupport.awaitLoaded(view);
+      assertEquals(file, onEdt(() -> view.editorPanel().currentFile()));
+      assertFalse(onEdt(() -> view.editorPanel().selectedEditor().area().isEditable()));
+      assertEquals("# deck\n", onEdt(() -> view.editorPanel().currentText()));
+      EngineWaits.await(
+          worldServer,
+          () -> worldServer.fileVersions().containsKey(file.toString()),
+          "the library source");
+      EngineWaits.await(worldServer, worldServer::designCurrent, "the library check");
+      var kit = file.getParent().resolve("data/kits/deck.aekit");
+      onEdt(() -> view.kitPanes().openKit(kit, true))
+          .get(15, java.util.concurrent.TimeUnit.SECONDS);
+      SwingTestSignals.awaitState(() -> !view.kitPanes().editors().isEmpty(), "a library grid");
+      assertEquals(
+          "fixture.halls:kits/deck.aekit",
+          onEdt(() -> view.kitPanes().editors().getFirst().shownPath()));
+      assertTrue(onEdt(() -> view.editorPanel().hasTab(kit)));
+      Files.writeString(root.resolve("world.lock"), "{\"components\":{},\"libraries\":{}}\n");
+      SwingTestSignals.awaitState(
+          () ->
+              view.kitPanes().editors().isEmpty()
+                  && !view.editorPanel().hasTab(kit)
+                  && !view.editorPanel().hasTab(file),
+          "the removed library to close");
+      assertTrue(Files.isRegularFile(root.resolve(kit)));
+      EngineWaits.await(
+          worldServer,
+          () ->
+              !worldServer.fileVersions().containsKey(kit.toString())
+                  && !worldServer.fileVersions().containsKey(file.toString()),
+          "the library buffers to close");
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{",
+        "{\"libraries\":{}}",
+        "{\"components\":{\"Bad-Id\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"},\"libraries\":{}}"
+      })
+  void findingsExplainABrokenWorldLockAndClearAfterExternalRepair(String damaged) throws Exception {
+    var root = design();
+    var locked = "{\"components\":{},\"libraries\":{}}\n";
+    var view = worldView(root, locked);
+    try {
+      var server = worldServer;
+      var lock = root.resolve("world.lock");
+      Files.writeString(lock, damaged);
+      EngineWaits.await(server, () -> !server.diagnostics().isEmpty(), "bad world.lock");
+
+      SwingUtilities.invokeAndWait(() -> view.run("view.findings"));
+      SwingTestSignals.awaitState(
+          () -> view.allFindings().listed().stream().anyMatch(f -> "AE8005".equals(f.code())),
+          "the lock finding");
+      var finding =
+          onEdt(() ->
+              view.allFindings().listed().stream()
+                  .filter(f -> "AE8005".equals(f.code()))
+                  .findFirst()
+                  .orElseThrow());
+      assertEquals("world.lock:1:1", finding.place());
+      assertTrue(finding.message().contains("Fix `world.lock`"));
+      assertTrue(finding.message().contains("`components` and `libraries`"));
+      Files.writeString(lock, locked);
+      EngineWaits.await(
+          server,
+          () -> server.diagnostics().isEmpty() && server.designCurrent(),
+          "repaired world.lock");
+      SwingTestSignals.awaitState(
+          () -> view.allFindings().listed().isEmpty(), "the lock finding to clear");
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
 
   @Test
   void anUndeclaredRoleTypedIntoAPartIsFoundAtThatWord() throws Exception {

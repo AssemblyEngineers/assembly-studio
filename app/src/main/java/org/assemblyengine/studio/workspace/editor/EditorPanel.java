@@ -2588,10 +2588,19 @@ public final class EditorPanel extends ToolWindow
   /// changed and when a server starts.
   private void followLock() {
     if (site.isDemo()) return;
-    for (var tab : openTabs) {
+    for (var tab : List.copyOf(openTabs)) {
       var file = tab.editor.file();
       if (!DesignFiles.inLibraryStore(insideSite(file))) continue;
       boolean taken = engineTakes(file);
+      if (site.world().isPresent() && !taken) {
+        // A world library tab is read-only. Its grid belongs to the same tab and must go too.
+        removeTab(tab);
+        reportHistory(
+            "Closed "
+                + file.getFileName()
+                + " because its library is no longer available in world.lock.");
+        continue;
+      }
       if (taken == tab.editor.isDesignFile()) continue;
       tab.editor.served(taken);
       if (tab.editor.isDesignFile()) lsp.openDocument(file, tab.buffer.liveText());
