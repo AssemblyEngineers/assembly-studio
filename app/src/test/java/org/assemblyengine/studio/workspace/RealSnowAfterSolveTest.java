@@ -28,6 +28,7 @@ import org.assemblyengine.studio.UrbanInfrastructureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.PlanGeneration;
@@ -36,6 +37,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.AfterEach;
@@ -47,7 +49,7 @@ import org.junit.jupiter.api.io.TempDir;
 /// Infrastructure's fixture site with a design and a flat world of this test's own. No window
 /// opens.
 class RealSnowAfterSolveTest {
-  private static final Path DESIGN = Path.of("bridge.ae");
+  private static final Path DESIGN = Path.of("bay/bridge.ae");
   private static final String ACTION = "extension.urban-infrastructure.action.solve-posts";
   private static final String FENCE = "minecraft:dark_oak_fence";
 
@@ -61,6 +63,7 @@ class RealSnowAfterSolveTest {
   private LanguageServer engine;
   private Path ae;
   private Path site;
+  private WorldInspection.World world;
 
   private record Cell(int x, int y, int z) {}
 
@@ -143,11 +146,11 @@ class RealSnowAfterSolveTest {
             Optional.empty(),
             Optional.empty(),
             Optional::empty,
-            () -> module.jobs().start(Jobs.Request.forElement("fixtures", "posts", true))));
+            () -> module.jobs().start(Jobs.Request.forElement("fixtures", "bay.posts", true))));
     module.publishSolveStatus(
         Optional.of(
             new Contributions.SolveStatus(
-                "posts",
+                "bay.posts",
                 Contributions.SolveStanding.SOLVED,
                 Optional.of("solve-posts"),
                 Optional.empty(),
@@ -177,8 +180,10 @@ class RealSnowAfterSolveTest {
     }
     Files.createDirectories(site.resolve("data/kits"));
     Files.writeString(site.resolve("data/kits/posts.aekit"), KIT);
-    Files.writeString(site.resolve(DESIGN), row(3));
-    var model = DemoSite.openLocal(site);
+    Files.writeString(site.resolve(DESIGN.getFileName()), row(3));
+    WorldServeFixture.convert(ae, site);
+    world = WorldServeFixture.scope(ae, site).inspection();
+    var model = DemoSite.openWorld(world);
     engine = model.lsp();
     var preferences = fixture.consentedPreferences(temporary.resolve("state"));
     preferences.setSiteTrust(model.root(), true);
@@ -285,10 +290,11 @@ class RealSnowAfterSolveTest {
 
   private void selectPosts() throws Exception {
     until(
-        "name the posts", () -> engine.elements().stream().anyMatch(e -> e.name().equals("posts")));
+        "name the posts",
+        () -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.posts")));
     edt(() -> {
       view.editorPanel().open(DESIGN);
-      view.reveal("posts");
+      view.reveal("bay.posts");
       return null;
     });
     until("read the posts", () -> !view.extensionHost().solveElementLoading());
@@ -312,7 +318,8 @@ class RealSnowAfterSolveTest {
 
   private PlanEvents.Finished plan(String snapshot, String registry) throws IOException {
     var report =
-        new PlanGeneration().run(PlanGeneration.invocation(ae, site, snapshot, registry, ""));
+        new PlanGeneration(world)
+            .run(PlanGeneration.invocation(ae, site, snapshot, registry, "", world.format()));
     if (report.observation() instanceof CommandReport.Plan(var result)
         && result instanceof PlanEvents.Finished finished) return finished;
     return fail("No plan was made: " + report);
@@ -461,7 +468,7 @@ class RealSnowAfterSolveTest {
       throws IOException, NoSuchAlgorithmException {
     var bytes = Json.encode(value).getBytes(StandardCharsets.UTF_8);
     var digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-    var directory = Files.createDirectories(site.resolve(".ae").resolve(kind));
+    var directory = Files.createDirectories(site.resolve(".ae-world").resolve(kind));
     Files.write(directory.resolve(digest + ".json"), bytes);
     return digest;
   }
