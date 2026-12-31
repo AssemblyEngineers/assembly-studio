@@ -58,6 +58,13 @@ public final class LibraryStore {
         + ", so Studio opens it read-only.";
   }
 
+  /// A library data file's name in a design. If the lock no longer names it, show its path.
+  public static String shownPath(Path root, Path relative) {
+    var library = libraryOf(root, root.resolve(relative));
+    var path = library == null ? relative : relative.subpath(4, relative.getNameCount());
+    return (library == null ? "" : library + ":") + path.toString().replace('\\', '/');
+  }
+
   /// The id of the locked library whose data holds `file`, or null when the lock names none.
   public static @Nullable String libraryOf(Path root, Path file) {
     boolean world = file.startsWith(root.resolve(WORLD_FOLDER));

@@ -20,8 +20,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
@@ -56,6 +58,7 @@ import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
@@ -179,6 +182,9 @@ public final class AllFindings {
       };
   private final Popover popover;
   private List<Row> rows = List.of();
+  private List<String> libraryFiles = List.of();
+  private long libraryRevision;
+  private Map<String, String> libraryNames = Map.of();
   private @Nullable Filter shownFilter;
   private List<Finding> live = List.of();
   private @Nullable Finding selected;
@@ -584,6 +590,7 @@ public final class AllFindings {
   public void refresh() {
     var all = new ArrayList<Row>();
     live = Findings.of(site, Findings.Source.LIVE);
+    refreshLibraryNames();
     for (var f : live) all.add(new Row(f, "Live", null));
     if (site.isDemo()) {
       for (var f : Findings.of(site, Findings.Source.PLAN)) all.add(new Row(f, "Saved plan", null));
@@ -600,6 +607,33 @@ public final class AllFindings {
     rows = List.copyOf(all);
     filterRows();
     shown.accept(rows.stream().map(Row::finding).toList());
+  }
+
+  /// A finding still navigates by the Engine's exact path. Read the lock off the EDT, once for the
+  /// current set of library findings, and discard replies from a superseded check.
+  private void refreshLibraryNames() {
+    if (site.world().isEmpty()) return;
+    var files =
+        live.stream()
+            .map(f -> liveDiagnostic(f).file())
+            .filter(file -> file.startsWith(".ae-world/libraries/"))
+            .distinct()
+            .toList();
+    long revision = site.lsp().designSourceRevision();
+    if (files.equals(libraryFiles) && (files.isEmpty() || libraryRevision == revision)) return;
+    libraryFiles = files;
+    libraryRevision = revision;
+    libraryNames = Map.of();
+    if (files.isEmpty()) return;
+    Thread.startVirtualThread(() -> {
+      var names = new HashMap<String, String>();
+      for (var file : files) names.put(file, LibraryStore.shownPath(site.root(), Path.of(file)));
+      SwingUtilities.invokeLater(() -> {
+        if (libraryFiles != files) return;
+        libraryNames = names;
+        filterRows();
+      });
+    });
   }
 
   private void addReport(
@@ -774,7 +808,11 @@ public final class AllFindings {
   }
 
   private String place(Row row) {
-    return row.live() ? row.place(sourceRange(row.finding())) : row.place();
+    if (!row.live()) return row.place();
+    var file = liveDiagnostic(row.finding()).file();
+    var range = sourceRange(row.finding());
+    var name = libraryNames.get(file);
+    return name == null ? row.place(range) : name + ":" + (range.line() + 1);
   }
 
   private SourceRange sourceRange(Finding finding) {
@@ -1156,6 +1194,7 @@ public final class AllFindings {
   }
 
   public void close() {
+    libraryFiles = List.of();
     popover.dismiss();
   }
 }

@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
+import javax.swing.JList;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
@@ -40,6 +41,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.LanguageLocation;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.plan.PlanSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -113,6 +115,46 @@ class KitTextEngineTest {
     worldServer = world.lsp();
     EngineWaits.awaitReady(worldServer);
     return view;
+  }
+
+  @Test
+  void aBrokenInstalledKitIsNamedInFindingsAndOpensReadOnly() throws Exception {
+    var root = design();
+    var library =
+        library(root, Map.of("data/kits/deck.aekit", LIBRARY_KIT.replace("t = top", "t = edge")));
+    var view = worldView(root, library.lock());
+    try {
+      var path = Path.of(".ae-world/libraries", library.digest(), "data/kits/deck.aekit");
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(path));
+      WorkspaceTestSupport.awaitLoaded(view);
+      EngineWaits.await(worldServer, () -> found(worldServer, "AE2602"), "library kit finding");
+      SwingUtilities.invokeAndWait(() -> view.run("view.findings"));
+      SwingTestSignals.awaitState(
+          () -> findingLabel(view).contains("fixture.halls:kits/deck.aekit:7"),
+          "a named library kit finding");
+      var finding = onEdt(() -> view.allFindings().listed().getFirst());
+      assertEquals("AE2602", finding.code());
+      assertEquals(path.toString(), finding.diagnostic().file());
+      assertTrue(finding.message().contains("Tell the library's author"));
+      SwingUtilities.invokeAndWait(() -> view.goTo(finding.diagnostic()));
+      WorkspaceTestSupport.awaitLoaded(view);
+      assertEquals(path, onEdt(() -> view.editorPanel().currentFile()));
+      assertFalse(onEdt(() -> view.editorPanel().selectedEditor().area().isEditable()));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static String findingLabel(WorkspaceView view) {
+    return rowLabel((JList<?>) FindingsTestHooks.listFocusTarget(view.allFindings()));
+  }
+
+  private static <T> String rowLabel(JList<T> list) {
+    if (list.getModel().getSize() == 0) return "";
+    return list.getCellRenderer()
+        .getListCellRendererComponent(list, list.getModel().getElementAt(0), 0, false, false)
+        .getAccessibleContext()
+        .getAccessibleName();
   }
 
   @Test

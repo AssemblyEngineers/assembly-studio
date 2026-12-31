@@ -112,11 +112,7 @@ final class KitFiles {
   /// How the file at `relative`, a path inside the site with no link left in it, opens.
   static Entry describe(Path root, Path relative) {
     var file = root.resolve(relative);
-    var library = LibraryStore.libraryOf(root, file);
-    var shown =
-        library == null
-            ? shown(relative)
-            : library + ":" + shown(relative.subpath(4, relative.getNameCount()));
+    var shown = LibraryStore.shownPath(root, relative);
     return new Entry(relative, shown, LibraryStore.readOnlyReason(root, file));
   }
 
