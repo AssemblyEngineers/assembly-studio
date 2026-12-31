@@ -334,7 +334,7 @@ val prepareRealTerrainAssets = tasks.register("prepareRealTerrainAssets") {
 /// One `ae serve` of a site, spoken to over its standard streams.
 ///
 /// @param seconds how long one answer may take, after which the engine is ended
-class EngineServe(command: ProcessBuilder, site: File, log: File, private val seconds: Long) : AutoCloseable {
+class EngineServe(command: ProcessBuilder, site: File, world: String, log: File, private val seconds: Long) : AutoCloseable {
     private val process = command.directory(site)
         .redirectError(ProcessBuilder.Redirect.appendTo(log)).start()
     private val toEngine = process.outputStream
@@ -346,7 +346,8 @@ class EngineServe(command: ProcessBuilder, site: File, log: File, private val se
         call("initialize", mapOf(
             "processId" to ProcessHandle.current().pid(),
             "rootUri" to site.toURI().toString(),
-            "capabilities" to mapOf<String, Any>()))
+            "capabilities" to mapOf<String, Any>(),
+            "initializationOptions" to mapOf("ae" to mapOf("worldFormat" to 2, "world" to world, "assembly" to "bay"))))
         send(mapOf("jsonrpc" to "2.0", "method" to "initialized", "params" to mapOf<String, Any>()))
     }
 
@@ -450,10 +451,31 @@ val realTerrainSites = listOf(
     }),
 )
 
+// Only the inputs of a capture travel. Convert in a disposable folder, never in the source cache.
+fun prepareTerrainWorld(ae: File, site: TerrainSite, folder: File, log: File): String {
+    val source = realTerrainCache.resolve(site.name)
+    for (input in site.inputs()) {
+        val dest = folder.resolve(input.relativeTo(source))
+        dest.parentFile.mkdirs()
+        Files.copy(input.toPath(), dest.toPath())
+    }
+    val launcher = javaToolchains.launcherFor(java.toolchain).get()
+    val convert = ProcessBuilder(
+        launcher.executablePath.asFile.absolutePath, "-cp", sourceSets.test.get().runtimeClasspath.asPath,
+        "org.assemblyengine.studio.RealTerrainFixture", ae.absolutePath, folder.absolutePath)
+        .redirectError(ProcessBuilder.Redirect.appendTo(log)).start()
+    if (!convert.waitFor(realTerrainEngineSeconds, TimeUnit.SECONDS)) {
+        endAll(convert)
+        throw GradleException("Terrain conversion timed out. See $log")
+    }
+    check(convert.exitValue() == 0) { "Could not convert the terrain capture. See $log" }
+    return convert.inputStream.bufferedReader().use { it.readText().trim() }
+}
+
 val prepareRealTerrainTiles = tasks.register("prepareRealTerrainTiles") {
     group = "verification"
     description = "Has the pinned Engine build the tiles of the saved real terrain that the tests draw."
-    dependsOn(prepareRealTerrainAssets)
+    dependsOn(prepareRealTerrainAssets, tasks.testClasses)
     // What there is to do is found by looking, which costs a second, so the task always runs.
     outputs.upToDateWhen { false }
     doLast { withRealTerrainLock {
@@ -463,7 +485,7 @@ val prepareRealTerrainTiles = tasks.register("prepareRealTerrainTiles") {
         // runtime, which is named for its build, and the digest of its command.
         val runtime = "${ae.parentFile.name} ${sha256(ae).take(16)}"
         for (site in realTerrainSites) {
-            val folder = realTerrainCache.resolve(site.name)
+            val folder = realTerrainCache.resolve("${site.name}-world")
             val missing = site.inputs().filter { !it.isFile }
             if (missing.isNotEmpty()) {
                 // A capture of a world cannot be made here. The tests that draw it say so, and they
@@ -478,7 +500,7 @@ val prepareRealTerrainTiles = tasks.register("prepareRealTerrainTiles") {
             // The note of what was built: the request, then the file of each tile. While it is as
             // the request would be and every file is there, there is nothing to do.
             val tiles = site.tiles()
-            val note = realTerrainCache.resolve("${site.name}.detail-0-tiles")
+            val note = realTerrainCache.resolve("${site.name}-world.detail-0-tiles")
             val asked = "snapshot ${site.snapshot} tiles ${tiles.first} to ${tiles.last} " +
                 "assets $realTerrainArchiveHash runtime $runtime"
             if (note.isFile) {
@@ -489,33 +511,42 @@ val prepareRealTerrainTiles = tasks.register("prepareRealTerrainTiles") {
             var built = 0
             val log = layout.buildDirectory.file("real-terrain/${site.name}.log").get().asFile
             log.parentFile.mkdirs()
-            EngineServe(engineCommand(ae.absolutePath, "serve"), folder, log, realTerrainEngineSeconds).use { engine ->
-                // A request is for at most 25 tiles, so one is made for each block of 5 by 5, as
-                // Studio makes them. The engine does not build a tile that is already there.
-                for (bz in Math.floorDiv(tiles.first, 5)..Math.floorDiv(tiles.last, 5)) {
-                    for (bx in Math.floorDiv(tiles.first, 5)..Math.floorDiv(tiles.last, 5)) {
-                        val result = engine.call("ae/scene/tiles", mapOf(
-                            "assets" to archive.absolutePath,
-                            "compile" to null,
-                            "detail" to 0,
-                            "layers" to listOf("world"),
-                            "region" to mapOf(
-                                "min" to listOf(64 * maxOf(5 * bx, tiles.first), 0, 64 * maxOf(5 * bz, tiles.first)),
-                                "max" to listOf(
-                                    64 * minOf(5 * bx + 4, tiles.last) + 63, 0, 64 * minOf(5 * bz + 4, tiles.last) + 63)),
-                            "registry" to null,
-                            "snapshot" to site.snapshot.take(12)))
-                        for (tile in result["tiles"] as List<*>) {
-                            tile as Map<*, *>
-                            paths.add(tile["path"] as String)
-                            if (tile["built"] == true) built++
+            val scratch = Files.createTempDirectory(realTerrainCache.toPath(), "${site.name}-").toFile()
+            try {
+                val world = prepareTerrainWorld(ae, site, scratch, log)
+                EngineServe(engineCommand(ae.absolutePath, "serve"), scratch, world, log, realTerrainEngineSeconds).use { engine ->
+                    // A request is for at most 25 tiles, so one is made for each block of 5 by 5, as
+                    // Studio makes them. The engine does not build a tile that is already there.
+                    for (bz in Math.floorDiv(tiles.first, 5)..Math.floorDiv(tiles.last, 5)) {
+                        for (bx in Math.floorDiv(tiles.first, 5)..Math.floorDiv(tiles.last, 5)) {
+                            val result = engine.call("ae/scene/tiles", mapOf(
+                                "assets" to archive.absolutePath,
+                                "compile" to null,
+                                "detail" to 0,
+                                "layers" to listOf("world"),
+                                "region" to mapOf(
+                                    "min" to listOf(64 * maxOf(5 * bx, tiles.first), 0, 64 * maxOf(5 * bz, tiles.first)),
+                                    "max" to listOf(
+                                        64 * minOf(5 * bx + 4, tiles.last) + 63, 0, 64 * minOf(5 * bz + 4, tiles.last) + 63)),
+                                "registry" to null,
+                                "snapshot" to site.snapshot.take(12)))
+                            for (tile in result["tiles"] as List<*>) {
+                                tile as Map<*, *>
+                                paths.add(tile["path"] as String)
+                                if (tile["built"] == true) built++
+                            }
                         }
                     }
                 }
-            }
-            val side = tiles.last - tiles.first + 1
-            check(paths.size == side * side) {
-                "The engine named ${paths.size} tiles of ${site.name} where ${side * side} were asked for; see $log"
+                val side = tiles.last - tiles.first + 1
+                check(paths.size == side * side) {
+                    "The engine named ${paths.size} tiles of ${site.name} where ${side * side} were asked for; see $log"
+                }
+                check(paths.all { scratch.resolve(it).isFile }) { "Missing generated tiles. See $log" }
+                Folders.delete(folder.toPath())
+                Files.move(scratch.toPath(), folder.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                Folders.delete(scratch.toPath())
             }
             // The note is written whole under a name no other build has and then moved into place,
             // so a reader sees the old note or the new one.

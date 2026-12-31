@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -19,6 +18,7 @@ import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
@@ -26,8 +26,9 @@ import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.command.GameAssets;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
-import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,7 +38,7 @@ import org.junit.jupiter.api.io.TempDir;
 class RealLocalSceneTest {
   private static final Path RUNTIME = TestEngine.runtime();
   private static final Path AE = RUNTIME.resolve("ae");
-  private static final Path SITE = RealTerrainFixture.localSite();
+  private static final Path SITE = RealTerrainFixture.localWorld();
   private static final Path ARCHIVE = RealTerrainFixture.archive();
   private static final String SNAPSHOT = "276b5a7c77be";
 
@@ -45,8 +46,8 @@ class RealLocalSceneTest {
 
   @Test
   void aLocalSiteWithASnapshotAndAnArchiveDrawsRealTerrain() throws Exception {
-    var site = copyCapture();
-    try (var session = new LanguageServerSession()) {
+    var site = WorldServeFixture.scope(AE, copyCapture());
+    try (var session = WorldServeFixture.connect(AE, site.root())) {
       var captureExtent = selectCapture(session, site);
       var store = new AssetArchiveStore(temp.resolve("config/asset-archives/click.txt"));
       var preview = edt(() -> openPreview(site, session, store));
@@ -79,7 +80,7 @@ class RealLocalSceneTest {
     assertTrue(Files.isExecutable(AE), "Install the pinned Engine runtime at " + AE);
     assertTrue(Files.isRegularFile(ARCHIVE), RealTerrainFixture.instructions());
 
-    // APFS copy-on-write keeps the Engine's changes under .ae away from the saved capture.
+    // APFS copy-on-write keeps the Engine's changes under .ae-world away from the saved capture.
     var site = temp.resolve("click-site");
     var copy =
         new ProcessBuilder("cp", "-cR", SITE.toString(), site.toString()).inheritIO().start();
@@ -87,16 +88,17 @@ class RealLocalSceneTest {
     return site;
   }
 
-  private static SnapshotExtent selectCapture(LanguageServerSession session, Path site)
+  private static SnapshotExtent selectCapture(LanguageServerSession session, SiteScope site)
       throws Exception {
-    session.connect(List.of(AE.toString(), "serve"), site);
     EngineWaits.awaitResponsive(session, 180);
     session
         .setContext(LanguageContext.Change.select(SNAPSHOT), LanguageContext.Change.KEEP)
         .get(120, TimeUnit.SECONDS);
     String selector = session.context().orElseThrow().snapshot().selector();
     assertTrue(selector.startsWith(SNAPSHOT), selector);
-    return SnapshotExtent.initial(site, selector).orElseThrow();
+    return SnapshotExtent.read(site, selector)
+        .or(() -> SnapshotExtent.extent(SnapshotExtent.readSiteBounds(site)))
+        .orElseThrow();
   }
 
   private record Preview(
@@ -106,13 +108,20 @@ class RealLocalSceneTest {
       Runnable unsubscribe) {}
 
   private static Preview openPreview(
-      Path site, LanguageServerSession session, AssetArchiveStore store) {
+      SiteScope site, LanguageServerSession session, AssetArchiveStore store) {
     StudioTheme.install(Theme.DARK);
     var switching = new SwitchingScene(null);
     var pane = new View3dPane(switching, text -> {});
     var scene =
-        PreviewTestHooks.localScene(
-            site, session, store, pane, switching, LocalScene.Streamers.over(session), 20);
+        new LocalScene(
+            site,
+            session,
+            store,
+            GameAssets.in(null),
+            pane,
+            switching,
+            LocalScene.Streamers.over(session),
+            20);
     var unsubscribe = session.onChange(() -> SwingUtilities.invokeLater(scene::reconcile));
     scene.chooseWith(() -> Optional.of(ARCHIVE));
     return new Preview(pane, scene, scene.chooseArchive(), unsubscribe);

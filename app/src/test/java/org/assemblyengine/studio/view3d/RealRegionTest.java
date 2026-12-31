@@ -43,7 +43,7 @@ import org.junit.jupiter.api.Test;
 /// What it checks is that every one of the 625 tiles is planned and shown from the distance that
 /// frames the region, while frames stay under the budget: 16 ms at p95 and none over 50 ms.
 class RealRegionTest {
-  private static final Path SITE = RealTerrainFixture.regionSite();
+  private static final Path SITE = RealTerrainFixture.regionWorld();
   private static final Path ARCHIVE = RealTerrainFixture.archive();
   private static final int GRID = 25;
   private static final int WARMUP_FRAMES = 5;
@@ -111,7 +111,7 @@ class RealRegionTest {
   /// detail, read from the first and last bytes of each file.
   private static Map<String, Stored> index() throws IOException {
     var all = new ArrayList<Stored>();
-    try (var files = Files.list(SITE.resolve(".ae/scene/tiles"))) {
+    try (var files = Files.list(SITE.resolve(".ae-world/scene/tiles"))) {
       for (var file : files.toList()) {
         String head;
         String tail;
@@ -178,7 +178,7 @@ class RealRegionTest {
             one.put("detail", (long) detail);
             one.put("key", "sha256:" + stored.file().replace(".json", ""));
             one.put("layer", "world");
-            one.put("path", ".ae/scene/tiles/" + stored.file());
+            one.put("path", ".ae-world/scene/tiles/" + stored.file());
             one.put("quads", stored.quads());
             one.put("tx", tx);
             one.put("tz", tz);
@@ -316,7 +316,8 @@ class RealRegionTest {
       // The build prepares the tile store. A missing store is an error even when the capture
       // exists.
       RealTerrainFixture.requireRegionCapture();
-      requireFixture(Files.isDirectory(SITE.resolve(".ae/scene/tiles")), "no tiles at " + SITE);
+      requireFixture(
+          Files.isDirectory(SITE.resolve(".ae-world/scene/tiles")), "no tiles at " + SITE);
       requireFixture(Files.isRegularFile(ARCHIVE), "no asset archive at " + ARCHIVE);
       var store = index();
       long detail0 =

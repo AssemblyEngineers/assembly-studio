@@ -33,6 +33,7 @@ import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.RealTerrainFixture;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -54,7 +55,7 @@ import org.junit.jupiter.api.io.TempDir;
 /// closed on every side.
 class RealZoomOutTest {
   private static final Path AE = LinkSite.runtime().resolve("ae");
-  private static final Path SITE = RealTerrainFixture.localSite();
+  private static final Path SITE = RealTerrainFixture.localWorld();
   private static final Path ARCHIVE = RealTerrainFixture.archive();
   private static final String SNAPSHOT = RealTerrainFixture.LOCAL_SNAPSHOT;
   private static final Pattern BOX =
@@ -83,7 +84,8 @@ class RealZoomOutTest {
     RealTerrainFixture.requireLocalCapture();
     assertTrue(Files.isExecutable(AE), "Install the pinned Engine runtime at " + AE);
     assertTrue(Files.isRegularFile(ARCHIVE), RealTerrainFixture.instructions());
-    // A clone, so the engine's writes under `.ae` never touch the saved site. `cp -cR` makes it
+    // A clone, so the engine's writes under `.ae-world` never touch the saved site. `cp -cR` makes
+    // it
     // with copy-on-write on APFS.
     site = temp.resolve("site");
     var copy =
@@ -91,7 +93,8 @@ class RealZoomOutTest {
     assertEquals(0, copy.waitFor(), "cp -cR");
     String head;
     try (var in =
-        new RandomAccessFile(site.resolve(".ae/snapshots/" + SNAPSHOT + ".json").toFile(), "r")) {
+        new RandomAccessFile(
+            site.resolve(".ae-world/snapshots/" + SNAPSHOT + ".json").toFile(), "r")) {
       byte[] first = new byte[200];
       in.readFully(first);
       head = new String(first, StandardCharsets.ISO_8859_1);
@@ -103,8 +106,7 @@ class RealZoomOutTest {
     minX = 16 * Integer.parseInt(box.group(3));
     minZ = 16 * Integer.parseInt(box.group(4));
 
-    session = new LanguageServerSession();
-    session.connect(List.of(AE.toString(), "serve"), site);
+    session = WorldServeFixture.connect(AE, site);
     EngineWaits.awaitResponsive(session, 300);
   }
 

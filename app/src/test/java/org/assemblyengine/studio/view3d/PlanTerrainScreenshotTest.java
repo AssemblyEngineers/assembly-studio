@@ -20,7 +20,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 /// A plan over real ground with the game's textures: a pit, a path laid in the grass and a deck.
 class PlanTerrainScreenshotTest {
-  private static final Path SITE = RealTerrainFixture.regionSite();
+  private static final Path SITE = RealTerrainFixture.regionWorld();
 
   private record Terrain(AtlasBuilder builder, List<TileMesh> meshes) implements SceneSource {
     @Override
@@ -44,7 +44,7 @@ class PlanTerrainScreenshotTest {
   private static Terrain terrain() throws IOException {
     RealTerrainFixture.requireRegionCapture();
     List<Path> files;
-    try (var all = Files.list(SITE.resolve(".ae/scene/tiles"))) {
+    try (var all = Files.list(SITE.resolve(".ae-world/scene/tiles"))) {
       files =
           all.filter(file -> file.getFileName().toString().endsWith(".json"))
               .sorted(Comparator.naturalOrder())

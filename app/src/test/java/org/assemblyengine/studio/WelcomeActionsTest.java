@@ -42,6 +42,7 @@ import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
 import org.assemblyengine.studio.artifacts.WorldInspection.Point;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shell.NewWorldDialog;
 import org.assemblyengine.studio.shell.WelcomePanel;
@@ -419,7 +420,10 @@ final class WelcomeActionsTest {
     var runtime = TestEngine.earthworksRuntime();
     assertTrue(Files.isRegularFile(fixture.resolve("ae.lock")), "Build the Earthworks fixture");
     assertTrue(Files.isExecutable(runtime.resolve("ae")), "Build the pinned Earthworks runtime");
-    var site = copySite(fixture);
+    var site =
+        WorldServeFixture.convert(
+            runtime.resolve("ae"),
+            FixtureSite.copy(fixture, temp.resolve("earthworks"), FixtureSite::travels));
     var alias = Files.createSymbolicLink(temp.resolve("same-site"), site);
     var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
     preferences.setEnginePath(runtime.resolve("ae"));
@@ -456,7 +460,7 @@ final class WelcomeActionsTest {
         welcome.get().setVisible(true);
       });
       awaitOnEdt(() -> button(welcome.get(), "openRecentSite") != null);
-      Files.delete(site.resolve("site.ae"));
+      Files.move(site, temp.resolve("moved-earthworks"));
       SwingUtilities.invokeAndWait(frame::dispose);
       awaitOnEdt(() -> button(welcome.get(), "removeMissingSite") != null);
       SwingUtilities.invokeAndWait(() -> {
@@ -536,18 +540,6 @@ final class WelcomeActionsTest {
 
   private static List<Path> recentPaths(StudioPreferences preferences) {
     return preferences.recentSites().stream().map(StudioPreferences.RecentSite::path).toList();
-  }
-
-  private Path copySite(Path source) throws Exception {
-    var site = temp.toRealPath().resolve("earthworks");
-    try (var tree = Files.walk(source)) {
-      for (var file : tree.toList()) {
-        var target = site.resolve(source.relativize(file));
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    return site;
   }
 
   static WorkspaceFrame openWorkspace() {

@@ -8,6 +8,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.junit.jupiter.api.Assumptions;
 
 /// Terrain tests read saved sites and snapshots from the fixture cache. The captures are inputs to
@@ -47,6 +48,22 @@ public final class RealTerrainFixture {
 
   public static Path localSite() {
     return root().resolve("local-site");
+  }
+
+  /// The build converts only the copied inputs. Its tile requests then use this world identity.
+  public static void main(String[] arguments) throws IOException {
+    var engine = Path.of(arguments[0]);
+    var site = Path.of(arguments[1]);
+    var world = WorldServeFixture.convert(engine, site);
+    System.out.println(WorldServeFixture.scope(engine, world).world().world());
+  }
+
+  public static Path regionWorld() {
+    return root().resolve("region-site-world");
+  }
+
+  public static Path localWorld() {
+    return root().resolve("local-site-world");
   }
 
   public static String instructions() {

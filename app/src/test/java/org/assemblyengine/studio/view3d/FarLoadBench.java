@@ -19,6 +19,7 @@ import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.RealTerrainFixture;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.SceneTile;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -42,12 +43,12 @@ class FarLoadBench {
     RealTerrainFixture.requireRegionCapture();
     var site = temp.resolve("site");
     var copy =
-        new ProcessBuilder("cp", "-cR", RealTerrainFixture.regionSite().toString(), site.toString())
+        new ProcessBuilder(
+                "cp", "-cR", RealTerrainFixture.regionWorld().toString(), site.toString())
             .inheritIO()
             .start();
     assertEquals(0, copy.waitFor());
-    try (var session = new LanguageServerSession()) {
-      session.connect(List.of(AE.toString(), "serve"), site);
+    try (var session = WorldServeFixture.connect(AE, site)) {
       EngineWaits.awaitResponsive(session, 120);
       for (int run = 1; run <= 2; run++) measure(session, site, run);
     }

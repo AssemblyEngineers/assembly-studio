@@ -17,8 +17,8 @@ import org.junit.jupiter.api.Test;
 
 /// Meshes of real terrain tiles from the saved 10,000 chunk region.
 class RealTilesTest {
-  private static final Path SITE = RealTerrainFixture.regionSite();
-  private static final Path TILES = SITE.resolve(".ae/scene/tiles");
+  private static final Path SITE = RealTerrainFixture.regionWorld();
+  private static final Path TILES = SITE.resolve(".ae-world/scene/tiles");
   private static final Path ARCHIVE = RealTerrainFixture.archive();
 
   @Test
