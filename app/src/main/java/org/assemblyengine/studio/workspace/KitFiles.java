@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.LibraryStore;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// The `.aekit` files a builder can open: the site's own, and those of the libraries its lock
@@ -31,39 +32,64 @@ final class KitFiles {
 
   /// The site's own kits, then those of its locked libraries, each in path order.
   static List<Entry> list(Path root) throws IOException {
+    return list(SiteScope.legacy(root));
+  }
+
+  static List<Entry> list(SiteScope scope) throws IOException {
+    var root = scope.root();
     var entries = new ArrayList<Entry>();
-    for (var file : walk(root, root))
-      if (!file.toString().startsWith(".")) entries.add(listed(root, file));
-    for (var folder : LibraryStore.folders(root).values()) {
+    if (scope.world() != null) scope.checkCurrent();
+    var owner = root.resolve(scope.dataOwner());
+    for (var file : walk(root, owner)) {
+      var local = scope.world() == null ? file : scope.dataOwner().relativize(file);
+      if (!local.toString().startsWith(".")
+          && (scope.world() == null || local.startsWith("data") && !reserved(local)))
+        entries.add(listed(root, file));
+    }
+    for (var folder : LibraryStore.folders(root, scope.world() != null).values()) {
       var data = folder.resolve("data");
       if (Files.isDirectory(data))
-        for (var file : walk(root, data)) entries.add(describe(root, file));
+        for (var file : walk(root, data)) {
+          var local = folder.relativize(root.resolve(file));
+          if (scope.world() == null || !reserved(local)) entries.add(describe(root, file));
+        }
     }
     return entries;
   }
 
+  private static boolean reserved(Path local) {
+    return local.startsWith("data/solved") || local.startsWith("data/stores");
+  }
+
   /// The listed kit that a design names `kit`: `library:path` under a locked library's `data`, and
   /// otherwise a path under the site's own.
-  static Optional<Entry> named(Path root, String kit) throws IOException {
-    return list(root).stream().filter(entry -> kit.equals(written(entry))).findFirst();
+  static Optional<Entry> named(SiteScope scope, String kit) throws IOException {
+    return list(scope).stream().filter(entry -> kit.equals(written(scope, entry))).findFirst();
   }
 
   /// The text a design writes for a listed kit, or null when no design can name it.
-  private static @Nullable String written(Entry entry) {
+  private static @Nullable String written(SiteScope scope, Entry entry) {
     var file = entry.file();
     // The site's own list leaves out every dot folder, so only a library's file starts with one.
-    if (file.startsWith(".ae")) return entry.shownPath();
-    return file.startsWith("data") && file.getNameCount() > 1
-        ? shown(file.subpath(1, file.getNameCount()))
-        : null;
+    if (file.startsWith(".ae") || file.startsWith(".ae-world")) return entry.shownPath();
+    return localName(scope, file).orElse(null);
+  }
+
+  static Optional<String> localName(SiteScope scope, Path file) {
+    var data = scope.dataOwner().resolve("data");
+    return file.startsWith(data) && !file.equals(data)
+        ? Optional.of(shown(data.relativize(file)))
+        : Optional.empty();
   }
 
   /// Where the file a design names `kit` would be, relative to the site, or empty when it names a
   /// library the site doesn't lock. It says nothing of whether the file is there, or listed.
-  static Optional<Path> at(Path root, String kit) {
+  static Optional<Path> at(SiteScope scope, String kit) {
     int colon = kit.indexOf(':');
-    if (colon < 0) return Optional.of(Path.of("data").resolve(kit));
-    return Optional.ofNullable(LibraryStore.folders(root).get(kit.substring(0, colon)))
+    var root = scope.root();
+    if (colon < 0) return Optional.of(scope.dataOwner().resolve("data").resolve(kit));
+    return Optional.ofNullable(
+            LibraryStore.folders(root, scope.world() != null).get(kit.substring(0, colon)))
         .map(folder -> root.relativize(folder).resolve("data").resolve(kit.substring(colon + 1)));
   }
 

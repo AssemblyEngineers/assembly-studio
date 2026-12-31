@@ -354,7 +354,7 @@ public final class EditorPanel extends ToolWindow
             navigation);
     buffers =
         new TabBuffers(
-            site.root(),
+            site,
             languageServer,
             openFiles,
             navigation,
@@ -608,14 +608,13 @@ public final class EditorPanel extends ToolWindow
   /// Calls `told` with the path of each kit file a tab saved, before the engine hears of the save.
   public void onKitSaved(Consumer<Path> told) {
     fileOperations.onSaved(file -> {
-      if (DesignFiles.isKit(site.root(), file)) told.accept(site.root().resolve(file));
+      if (isKit(file)) told.accept(site.root().resolve(file));
     });
   }
 
   /// Whether any open kit holds changes its file does not.
   public boolean unsavedKit() {
-    return openTabs.stream()
-        .anyMatch(tab -> tab.buffer.dirty() && DesignFiles.isKit(site.root(), tab.editor.file()));
+    return openTabs.stream().anyMatch(tab -> tab.buffer.dirty() && isKit(tab.editor.file()));
   }
 
   /// Calls `listener` whenever the files open, the selected tab or a caret may have changed, which
@@ -2566,18 +2565,23 @@ public final class EditorPanel extends ToolWindow
     return file.isAbsolute() && file.startsWith(root) ? root.relativize(file) : file;
   }
 
+  private boolean isKit(Path file) {
+    var assembly = site.world().map(world -> Path.of(world.assembly().name())).orElse(null);
+    return DesignFiles.isKit(site.root(), insideSite(file), assembly);
+  }
+
   /// Whether the file is one the language server takes as a document. It serves a kit as it does a
   /// design file, so a kit's tab is a document in all that follows.
   private boolean engineTakes(Path file) {
     var inside = insideSite(file);
+    if (isKit(inside)) return true;
     if (site.world().isPresent()) return site.documentFiles().contains(inside);
-    if (DesignFiles.isKit(site.root(), inside)) return true;
     return file.toString().endsWith(".ae")
         && (site.designFiles().contains(file) || !site.editorFiles().contains(file))
         && (site.isDemo() || DesignFiles.isDesign(site.root(), inside));
   }
 
-  /// The server refuses a library's file once `ae.lock` no longer names its library, and a refused
+  /// The server refuses a library's file once the lock no longer names its library, and a refused
   /// document would hold every design check back. So this is asked again when the lock can have
   /// changed and when a server starts.
   private void followLock() {

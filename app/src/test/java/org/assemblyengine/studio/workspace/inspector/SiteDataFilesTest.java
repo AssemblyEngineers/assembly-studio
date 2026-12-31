@@ -23,7 +23,9 @@ import org.assemblyengine.studio.forms.DataFiles;
 import org.assemblyengine.studio.kits.FakeKitEngine;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -69,7 +71,7 @@ class SiteDataFilesTest {
   // Plant: a kit with findings or a path with no file that reads like any other.
   @Test
   void namesAKitCountsItsFindingsAndSaysWhenThereIsNoFile() throws Exception {
-    var site = site();
+    var site = world();
     try (var server = serve(site)) {
       var files = files(site, server);
 
@@ -183,7 +185,7 @@ class SiteDataFilesTest {
   // Plant: a locked library's kit that has been edited and reads as fine.
   @Test
   void saysWhenALibraryKitsFilesDifferFromTheLock() throws Exception {
-    var site = site();
+    var site = world();
     try (var server = serve(site)) {
       var latest = new AtomicReference<DataFiles.State>();
       var watch = new AtomicReference<DataFiles.Watch>();
@@ -191,7 +193,7 @@ class SiteDataFilesTest {
           () -> watch.set(files(site, server).watch(PLAIN, true, latest::set)));
       await(latest, found -> found.equals(state("plain", null, true)));
 
-      var kit = libraryKit(site);
+      var kit = libraryKit(site.root());
       Files.writeString(kit, Files.readString(kit).replace("kit plain", "kit edited"));
 
       var changed = "The library fixture.test has changed since the site locked it.";
@@ -203,10 +205,10 @@ class SiteDataFilesTest {
   // Plant: a note or a list that reads the disk while the kit is open with other text.
   @Test
   void readsAnOpenKitAsItIsBeingEdited() throws Exception {
-    var site = site();
+    var site = world();
     try (var server = serve(site)) {
       server.openDocument(
-          Path.of("data/kits/yard.aekit"), GOOD.formatted("edited", "minecraft:stone"));
+          Path.of("bay/data/kits/yard.aekit"), GOOD.formatted("edited", "minecraft:stone"));
       var files = files(site, server);
       assertState(files, "kits/yard.aekit", state("edited", null, true));
 
@@ -323,7 +325,7 @@ class SiteDataFilesTest {
   }
 
   private static Path libraryKit(Path site) throws Exception {
-    try (var all = Files.walk(site.resolve(".ae/libraries"))) {
+    try (var all = Files.walk(site.resolve(".ae-world/libraries"))) {
       return all.filter(file -> file.endsWith("data/kits/plain.aekit")).findFirst().orElseThrow();
     }
   }
@@ -343,7 +345,7 @@ class SiteDataFilesTest {
   // Plant: a value read once, so a kit mended in place keeps its old findings.
   @Test
   void aMendedKitIsReadAgain() throws Exception {
-    var site = site();
+    var site = world();
     try (var server = serve(site)) {
       var latest = new AtomicReference<DataFiles.State>();
       var watch = new AtomicReference<DataFiles.Watch>();
@@ -352,7 +354,8 @@ class SiteDataFilesTest {
       await(latest, found -> found.problem().isPresent());
 
       Files.writeString(
-          site.resolve("data/kits/spare.aekit"), GOOD.formatted("spare", "minecraft:stone"));
+          site.root().resolve("bay/data/kits/spare.aekit"),
+          GOOD.formatted("spare", "minecraft:stone"));
       SwingUtilities.invokeAndWait(() -> watch.get().refresh());
 
       await(latest, found -> found.equals(state("spare", null, true)));
@@ -362,7 +365,7 @@ class SiteDataFilesTest {
 
   @Test
   void listsTheKitsWithTheNamesTheEngineReads() throws Exception {
-    var site = site();
+    var site = world();
     try (var server = serve(site)) {
       var latest = new AtomicReference<List<DataFiles.Listed>>();
       SwingUtilities.invokeAndWait(() -> files(site, server).list(true, latest::set));
@@ -379,7 +382,7 @@ class SiteDataFilesTest {
 
   @Test
   void opensTheFileAValueNames() throws Exception {
-    var site = site();
+    var site = world();
     try (var server = serve(site)) {
       var files = files(site, server);
       // A library's file has a folder only once the lock is read, which every listing does first.
@@ -393,19 +396,19 @@ class SiteDataFilesTest {
       });
 
       assertEquals(2, opened.size(), () -> opened.toString());
-      assertTrue(opened.getFirst().startsWith(".ae/libraries"), () -> opened.toString());
+      assertTrue(opened.getFirst().startsWith(".ae-world/libraries"), () -> opened.toString());
       assertTrue(opened.getFirst().endsWith("data/kits/plain.aekit"), () -> opened.toString());
-      assertEquals(Path.of("data/kits/yard.aekit"), opened.getLast());
+      assertEquals(Path.of("bay/data/kits/yard.aekit"), opened.getLast());
     }
   }
 
   @Test
   void aChosenFileGivesItsValueOrWhyNot() throws Exception {
-    var site = site();
+    var site = world();
     var outside = Files.writeString(temporary.resolve("outside.aekit"), "\n");
     try (var server = serve(site)) {
       var files = files(site, server);
-      chosen.set(site.resolve("data/kits/yard.aekit"));
+      chosen.set(site.root().resolve("bay/data/kits/yard.aekit"));
       assertEquals(
           Optional.of(new DataFiles.Browsed.Value("kits/yard.aekit")),
           files.browse(new JPanel(), true));
@@ -416,7 +419,8 @@ class SiteDataFilesTest {
               && refused.reason().startsWith("That file is outside this site."));
       chosen.set(null);
       assertEquals(Optional.empty(), files.browse(new JPanel(), true));
-      assertTrue(Files.notExists(site.resolve("data/outside.aekit")), "nothing was copied");
+      assertTrue(
+          Files.notExists(site.root().resolve("bay/data/outside.aekit")), "nothing was copied");
     }
   }
 
@@ -445,18 +449,33 @@ class SiteDataFilesTest {
     return site;
   }
 
-  private static LiveLanguageServer serve(Path site) throws Exception {
+  private SiteScope world() throws Exception {
     var ae = LinkSite.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
-    var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site);
-    server.openDocument(DESIGN, Files.readString(site.resolve(DESIGN)));
+    return WorldServeFixture.scope(ae, WorldServeFixture.convert(ae, site()));
+  }
+
+  private static LanguageServerSession serve(SiteScope site) throws Exception {
+    var server = WorldServeFixture.connect(LinkSite.runtime().resolve("ae"), site.root());
+    var design = site.dataOwner().resolve(DESIGN);
+    server.openDocument(design, Files.readString(site.root().resolve(design)));
     // The broken kit is a finding of the check, so it never passes.
     EngineWaits.await(
         server,
-        () -> server.status().map(status -> status.checks().get("source")).isPresent(),
+        () -> server.completedDesignCheck().isPresent(),
         Duration.ofSeconds(60),
-        () -> "the site was not checked: " + server.status());
+        () -> "the world was not checked: " + server.diagnostics());
     return server;
+  }
+
+  private SiteDataFiles files(SiteScope site, LanguageServer server) {
+    return new SiteDataFiles(
+        site,
+        site.dataOwner().resolve(DESIGN),
+        server,
+        opened::add,
+        work -> Thread.ofVirtual().start(work),
+        (parent, kit) -> Optional.ofNullable(chosen.get()));
   }
 
   private SiteDataFiles files(Path site, LanguageServer server) {

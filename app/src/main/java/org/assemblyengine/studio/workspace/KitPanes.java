@@ -43,6 +43,7 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.kits.EngineKits;
 import org.assemblyengine.studio.kits.KitDocument;
@@ -56,6 +57,7 @@ import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
 import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Opens the site's `.aekit` files in Studio's grid editor, through the Engine. Each open kit is a
@@ -102,6 +104,7 @@ final class KitPanes implements AutoCloseable {
 
   private final KitPlaces places;
   private final Path root;
+  private final DemoSite site;
   // StudioDocument resolves the path inside the site before we compare editable targets.
   private final SequencedMap<Path, OpenKit> open = new LinkedHashMap<>();
   private @Nullable KitEditor last;
@@ -128,9 +131,10 @@ final class KitPanes implements AutoCloseable {
     }
   }
 
-  KitPanes(KitPlaces places, Path root) {
+  KitPanes(KitPlaces places, DemoSite site) {
+    this.site = site;
     this.places = places;
-    this.root = root.toAbsolutePath().normalize();
+    this.root = site.root().toAbsolutePath().normalize();
     uses = new KitUseTitles(places.language(), places.users(), this::retitle);
     stopFollowing =
         places
@@ -169,7 +173,7 @@ final class KitPanes implements AutoCloseable {
 
   private List<KitFiles.Entry> siteKits() {
     try {
-      return KitFiles.list(root);
+      return KitFiles.list(new SiteScope(site));
     } catch (IOException failure) {
       throw new UncheckedIOException(failure);
     }
@@ -781,7 +785,9 @@ final class KitPanes implements AutoCloseable {
     try {
       if (Files.size(file) > MAX_BYTES) throw new IOException("Too large");
       // The same document a design file uses, so saving checks the file on disk first.
-      return StudioDocument.openInSite(root, relative);
+      return site.world().isPresent()
+          ? StudioDocument.openWorld(site, relative)
+          : StudioDocument.openInSite(root, relative);
     } catch (IOException failure) {
       throw new UncheckedIOException(failure);
     }

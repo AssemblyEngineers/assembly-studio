@@ -1529,7 +1529,8 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private boolean libraryChange(Map<String, Object> change) {
     var file = site.relativize(Path.of(URI.create((String) change.get("uri"))));
-    return file.equals(Path.of("ae.lock")) || DesignFiles.inLibraryStore(file);
+    return file.equals(Path.of(worldLaunch == null ? "ae.lock" : "world.lock"))
+        || DesignFiles.inLibraryStore(file);
   }
 
   /// The server takes a library's document only while the lock and the library's files allow it,

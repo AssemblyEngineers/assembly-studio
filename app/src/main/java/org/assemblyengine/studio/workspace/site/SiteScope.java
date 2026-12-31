@@ -59,6 +59,11 @@ public record SiteScope(Path root, WorldInspection.@Nullable World inspection) {
     return inspection == null ? "Whole site" : "Full fetch";
   }
 
+  /// The folder whose data the workspace's designs name, relative to the root.
+  public Path dataOwner() {
+    return inspection == null ? Path.of("") : Path.of(inspection.assembly().name());
+  }
+
   public String store() {
     return inspection == null ? ".ae" : ".ae-world";
   }

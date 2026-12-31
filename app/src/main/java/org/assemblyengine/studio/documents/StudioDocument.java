@@ -195,6 +195,8 @@ public final class StudioDocument {
   /// legacy paths. The world's document walk excludes generated records and private stores.
   public static StudioDocument openWorld(WorldSite site, Path relative) throws IOException {
     if (site.world().isEmpty()) throw new SiteFileFailure("Open an inspected world first.");
+    if (relative.isAbsolute() || !relative.normalize().equals(relative))
+      throw new SiteFileFailure("Choose a file inside this world.");
     var bytes = readWorld(site, relative);
     var target = site.root().resolve(relative);
     return new StudioDocument(target, site.root(), target, bytes, decode(bytes), site);
@@ -210,6 +212,17 @@ public final class StudioDocument {
   }
 
   static void checkWorldPath(WorldSite site, Path relative) throws IOException {
+    if (relative.startsWith(Path.of(".ae-world", "libraries"))
+        && relative.toString().endsWith(".aekit")
+        && LibraryStore.libraryOf(site.root(), site.root().resolve(relative)) != null) {
+      site.world().orElseThrow().checkCurrent();
+      var file = SitePath.observe(site.root(), relative);
+      if (file == null || !file.attributes().isRegularFile())
+        throw new NoSuchFileException(relative.toString());
+      var path = site.root().resolve(relative);
+      SitePath.requireSingleLink(path, path);
+      return;
+    }
     try {
       site.resolve(relative);
     } catch (UncheckedIOException e) {
@@ -280,11 +293,15 @@ public final class StudioDocument {
 
   /// Why this file takes no edits, or null when it can be saved.
   public @Nullable String readOnlyReason() {
-    if (world != null)
-      return world.documentFiles().contains(world.root().relativize(path))
-          ? null
-          : "Only the world headers and design files can be edited here.";
-    return siteRoot == null ? null : LibraryStore.readOnlyReason(siteRoot, path);
+    if (siteRoot == null) return null;
+    var locked = LibraryStore.readOnlyReason(siteRoot, path);
+    if (locked != null || world == null) return locked;
+    var relative = world.root().relativize(path);
+    var data = Path.of(world.world().orElseThrow().assembly().name(), "data");
+    if (relative.startsWith(data) && relative.toString().endsWith(".aekit")) return null;
+    return world.documentFiles().contains(relative)
+        ? null
+        : "Only the world headers and design files can be edited here.";
   }
 
   public boolean dirty() {

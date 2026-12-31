@@ -11,6 +11,10 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
+import org.assemblyengine.studio.contracts.LibraryStore;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -48,6 +52,27 @@ class DataValuesTest {
 
   private DataValues values() {
     return new DataValues(site, Path.of("deck.ae"));
+  }
+
+  @Test
+  void anAssemblyDesignNamesItsOwnDataAndLibrariesOfTheWorld() throws IOException {
+    site = site.toRealPath();
+    write(site, "world.ae");
+    write(site, "bay/assembly.ae");
+    write(site, "bay/data/kits/panel.aekit");
+    Files.move(site.resolve("ae.lock"), site.resolve("world.lock"));
+    Files.move(site.resolve(".ae"), site.resolve(".ae-world"));
+    write(site, WorldFormat.FORMAT);
+    Files.writeString(site.resolve(WorldFormat.FORMAT), WorldFormat.newDeclaration("hall", "bay"));
+    var point = new WorldInspection.Point(0, 0, 0);
+    var assembly = new WorldInspection.Assembly("bay", "minecraft:overworld", point, point);
+    var world = new WorldInspection.World(WorldFormat.read(site, "hall", "bay"), assembly, null);
+    var scope = new SiteScope(site, world);
+    var values = new DataValues(scope, Path.of("bay/door.ae"), LibraryStore.folders(site, true));
+    assertEquals(List.of("kits/panel.aekit", "fixture.halls:kits/deck.aekit"), values.list(true));
+    var path = Path.of("bay/data/kits/panel.aekit");
+    assertEquals(Optional.of(path), values.resolve("kits/panel.aekit", true).file());
+    assertEquals(Optional.of("kits/panel.aekit"), values.name(site.resolve(path), true).value());
   }
 
   // Plant: a list that offers solver files, a file under another spelling or a library without

@@ -22,6 +22,7 @@ import org.assemblyengine.studio.kits.EngineKits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.ui.FilePickers;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// The data files of a local site, for the settings of one design file. Files and the lock are read
@@ -30,7 +31,7 @@ import org.jspecify.annotations.Nullable;
 public final class SiteDataFiles implements DataFiles {
   private static final String READ = "ae/workspace/kit";
   private static final long MAX_BYTES = 1 << 20;
-  private static final Path STORE = Path.of(".ae", "libraries");
+  private final SiteScope scope;
 
   /// What the engine reads in a kit's text: its name, or how many findings stop it reading.
   private record Read(Optional<String> name, int findings) {}
@@ -49,8 +50,12 @@ public final class SiteDataFiles implements DataFiles {
   /// @param design the design file whose settings are shown, relative to the site
   /// @param opening opens a file given relative to the site
   public SiteDataFiles(Path root, Path design, LanguageServer lsp, Consumer<Path> opening) {
+    this(SiteScope.legacy(root), design, lsp, opening);
+  }
+
+  public SiteDataFiles(SiteScope scope, Path design, LanguageServer lsp, Consumer<Path> opening) {
     this(
-        root,
+        scope,
         design,
         lsp,
         opening,
@@ -60,7 +65,7 @@ public final class SiteDataFiles implements DataFiles {
                 parent,
                 kit ? "Choose a kit" : "Choose a data file",
                 "Choose",
-                root.resolve("data"),
+                scope.root().resolve(scope.dataOwner()).resolve("data"),
                 kit ? new String[] {"aekit"} : new String[0]));
   }
 
@@ -71,7 +76,18 @@ public final class SiteDataFiles implements DataFiles {
       Consumer<Path> opening,
       Executor files,
       BiFunction<@Nullable Component, Boolean, Optional<Path>> chooser) {
-    this.root = root;
+    this(SiteScope.legacy(root), design, lsp, opening, files, chooser);
+  }
+
+  SiteDataFiles(
+      SiteScope scope,
+      Path design,
+      LanguageServer lsp,
+      Consumer<Path> opening,
+      Executor files,
+      BiFunction<@Nullable Component, Boolean, Optional<Path>> chooser) {
+    this.scope = scope;
+    this.root = scope.root();
     this.design = design;
     this.lsp = lsp;
     this.opening = opening;
@@ -82,15 +98,15 @@ public final class SiteDataFiles implements DataFiles {
 
   /// The rules for this design, from the lock as it is now. Not for the event thread.
   private DataValues read() {
-    var locked = LibraryStore.folders(root);
+    var locked = LibraryStore.folders(root, scope.world() != null);
     libraries = locked;
-    return new DataValues(root, design, locked);
+    return new DataValues(scope, design, locked);
   }
 
   /// The rules for this design, from the lock as last read.
   private DataValues known() {
     var locked = libraries;
-    return new DataValues(root, design, locked == null ? Map.of() : locked);
+    return new DataValues(scope, design, locked == null ? Map.of() : locked);
   }
 
   @Override
@@ -318,9 +334,10 @@ public final class SiteDataFiles implements DataFiles {
   /// What the engine holds against the locked library of `file`, which it places on the library's
   /// folder and not on any file in it.
   private Optional<String> libraryProblem(Path file) {
-    if (!file.startsWith(STORE) || file.getNameCount() <= STORE.getNameCount() + 1)
+    var store = Path.of(scope.store(), "libraries");
+    if (!file.startsWith(store) || file.getNameCount() <= store.getNameCount() + 1)
       return Optional.empty();
-    var folder = file.subpath(0, STORE.getNameCount() + 1);
+    var folder = file.subpath(0, store.getNameCount() + 1);
     var placed = folder.toString().replace('\\', '/');
     var finding =
         lsp.diagnostics().stream()

@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.kits.EngineKits;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// The two commands an extension runs on a kit it names as a design does: open it, and add a
@@ -44,16 +45,16 @@ final class NamedKits {
       window.say(refused);
       return;
     }
-    var root = window.root();
-    window.read(() -> find(root, kit), found -> open(command, kit, found));
+    var scope = window.scope();
+    window.read(() -> find(scope, kit), found -> open(command, kit, found));
   }
 
   /// The kit that the chooser lists under the name `kit`, or why there is none.
   private record Found(@Nullable Path file, boolean unlisted) {}
 
-  private static Found find(Path root, String kit) {
+  private static Found find(SiteScope scope, String kit) {
     try {
-      return new Found(KitFiles.named(root, kit).map(KitFiles.Entry::file).orElse(null), false);
+      return new Found(KitFiles.named(scope, kit).map(KitFiles.Entry::file).orElse(null), false);
     } catch (IOException | RuntimeException failure) {
       return new Found(null, true);
     }
@@ -74,7 +75,8 @@ final class NamedKits {
   private Optional<Path> at(String kit) {
     var root = window.root();
     try {
-      return KitFiles.at(root, kit).filter(file -> Files.isRegularFile(root.resolve(file)));
+      return KitFiles.at(window.scope(), kit)
+          .filter(file -> Files.isRegularFile(root.resolve(file)));
     } catch (InvalidPathException unusable) {
       return Optional.empty();
     }

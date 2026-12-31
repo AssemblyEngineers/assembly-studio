@@ -10,10 +10,16 @@ import java.util.regex.Pattern;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
 
-/// The store of a site's locked libraries, `.ae/libraries`. A library's files are fixed by its
+/// The store of a site's or world's locked libraries. A library's files are fixed by its
 /// fingerprint, so Studio reads them and never writes them.
 public final class LibraryStore {
   private static final Path FOLDER = Path.of(".ae", "libraries");
+  private static final Path WORLD_FOLDER = Path.of(".ae-world", "libraries");
+
+  public static Path lock(boolean world) {
+    return Path.of(world ? "world.lock" : "ae.lock");
+  }
+
   private static final Pattern FINGERPRINT = Pattern.compile("sha256:([0-9a-f]{64})");
 
   private LibraryStore() {}
@@ -21,15 +27,19 @@ public final class LibraryStore {
   /// Whether `file` is in the store of the site at `root`. Give the file's real path, so that a
   /// link which leads into the store counts.
   public static boolean holds(Path root, Path file) {
+    return holds(root, file, FOLDER) || holds(root, file, WORLD_FOLDER);
+  }
+
+  private static boolean holds(Path root, Path file, Path folder) {
     if (file.startsWith(root)) {
       var relative = root.relativize(file);
       if (relative.getNameCount() > 1
-          && relative.getName(0).toString().equalsIgnoreCase(".ae")
+          && relative.getName(0).toString().equalsIgnoreCase(folder.getName(0).toString())
           && relative.getName(1).toString().equalsIgnoreCase("libraries")) return true;
     }
     // The store may itself be a link to another folder.
     try {
-      return file.startsWith(root.resolve(FOLDER).toRealPath());
+      return file.startsWith(root.resolve(folder).toRealPath());
     } catch (IOException missing) {
       return false;
     }
@@ -50,12 +60,13 @@ public final class LibraryStore {
 
   /// The id of the locked library whose data holds `file`, or null when the lock names none.
   public static @Nullable String libraryOf(Path root, Path file) {
-    var store = root.resolve(FOLDER);
+    boolean world = file.startsWith(root.resolve(WORLD_FOLDER));
+    var store = root.resolve(world ? WORLD_FOLDER : FOLDER);
     if (!file.startsWith(store)) return null;
     var relative = store.relativize(file);
     if (relative.getNameCount() < 3 || !relative.getName(1).toString().equals("data")) return null;
     var digest = relative.getName(0).toString();
-    for (var library : libraries(root).entrySet())
+    for (var library : libraries(root, world).entrySet())
       if (library.getValue().equals(digest)) return library.getKey();
     return null;
   }
@@ -65,22 +76,29 @@ public final class LibraryStore {
   static @Nullable Path libraryFolderOf(Path root, Path file) {
     var relative = FOLDER.relativize(file);
     var digest = relative.getName(0).toString();
-    return libraries(root).containsValue(digest) ? FOLDER.resolve(digest) : null;
+    return libraries(root, false).containsValue(digest) ? FOLDER.resolve(digest) : null;
   }
 
   /// Each locked library's id and the folder its files are in.
   public static Map<String, Path> folders(Path root) {
+    return folders(root, false);
+  }
+
+  public static Map<String, Path> folders(Path root, boolean world) {
+    var store = root.resolve(world ? WORLD_FOLDER : FOLDER);
     var folders = new TreeMap<String, Path>();
-    libraries(root).forEach((id, digest) -> folders.put(id, root.resolve(FOLDER).resolve(digest)));
+    libraries(root, world).forEach((id, digest) -> folders.put(id, store.resolve(digest)));
     return folders;
   }
 
   /// Each locked library's id and the digest that names its folder. A missing or unreadable lock
   /// names none.
-  private static Map<String, String> libraries(Path root) {
+  private static Map<String, String> libraries(Path root, boolean world) {
     var found = new TreeMap<String, String>();
     try {
-      var parsed = Json.parse(Files.readString(root.resolve("ae.lock")));
+      var path = lock(world);
+      if (world && SitePath.observe(root, path) == null) return Map.of();
+      var parsed = Json.parse(Files.readString(root.resolve(path)));
       // A lock of the wrong shape ends in the catch below, as an unreadable one does.
       var lock = Json.object(Objects.requireNonNull(parsed));
       for (var entry : Json.object(Objects.requireNonNull(lock.get("libraries"))).entrySet()) {

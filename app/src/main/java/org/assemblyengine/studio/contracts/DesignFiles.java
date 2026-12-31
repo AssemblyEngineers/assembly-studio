@@ -48,9 +48,14 @@ public final class DesignFiles {
   /// is. The server refuses any other, and a document it refused never gets the version a design
   /// check waits for.
   public static boolean isKit(Path site, Path file) {
+    return isKit(site, file, null);
+  }
+
+  /// World kit names are physical paths below the inspected assembly or a locked world library.
+  public static boolean isKit(Path site, Path file, @Nullable Path assembly) {
     var path = file.normalize();
     if (!path.toString().endsWith(".aekit")) return false;
-    var below = below(site, path);
+    var below = assembly == null ? below(site, path) : worldKit(site, path, assembly);
     if (below == null || below.getNameCount() < 2 || !below.startsWith("data")) return false;
     // Another spelling of a reserved folder is refused as the folder itself is.
     var folder = below.getName(1).toString();
@@ -59,6 +64,22 @@ public final class DesignFiles {
             && (folder.equalsIgnoreCase("solved")
                 || below.equals(path) && folder.equalsIgnoreCase("stores"));
     return !reserved;
+  }
+
+  private static @Nullable Path worldKit(Path root, Path path, Path assembly) {
+    if (path.isAbsolute()) return null;
+    Path owner;
+    if (path.startsWith(assembly)) owner = assembly;
+    else if (path.startsWith(".ae-world")
+        && LibraryStore.libraryOf(root, root.resolve(path)) != null) owner = path.subpath(0, 3);
+    else return null;
+    try {
+      var file = SitePath.observe(root, path);
+      if (file == null || !file.attributes().isRegularFile()) return null;
+    } catch (IOException unavailable) {
+      return null;
+    }
+    return owner.relativize(path);
   }
 
   /// Whether the engine takes the text of the file at `file`, a path relative to `site`, as a
@@ -91,7 +112,8 @@ public final class DesignFiles {
   /// Whether `file`, relative to a site, is in its store of libraries, where what the engine takes
   /// follows `ae.lock`.
   public static boolean inLibraryStore(Path file) {
-    return file.normalize().startsWith(LIBRARIES);
+    return file.normalize().startsWith(LIBRARIES)
+        || file.normalize().startsWith(Path.of(".ae-world", "libraries"));
   }
 
   /// `path` below the site, or below the folder of the locked library that holds it. Null when the

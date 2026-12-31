@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.contracts.LibraryStore;
+import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// How a data file is written in a design and where that leads, as the engine reads it: a path is
@@ -33,20 +35,22 @@ final class DataValues {
   record Named(Optional<String> value, Optional<String> refusal) {}
 
   private final Path root;
+  private final SiteScope scope;
   private final Map<String, Path> libraries;
   private final Path holder;
 
   /// @param root the site's folder
   /// @param design the design file whose settings are read, relative to the site
   DataValues(Path root, Path design) {
-    this(root, design, LibraryStore.folders(root));
+    this(SiteScope.legacy(root), design, LibraryStore.folders(root));
   }
 
   /// @param libraries each locked library's id and folder, as [LibraryStore#folders] read them
-  DataValues(Path root, Path design, Map<String, Path> libraries) {
-    this.root = root;
+  DataValues(SiteScope scope, Path design, Map<String, Path> libraries) {
+    this.scope = scope;
+    this.root = scope.root();
     this.libraries = libraries;
-    holder = holder(design);
+    holder = holder(design, root.resolve(scope.dataOwner()));
   }
 
   /// The folder a value that names no library is read from.
@@ -56,14 +60,15 @@ final class DataValues {
 
   /// The folder whose `data` a path with no library stands under: a library's own, when its design
   /// file is read, and the site otherwise.
-  private Path holder(Path design) {
+  private Path holder(Path design, Path owner) {
     for (var folder : libraries.values())
       if (root.resolve(design).startsWith(folder)) return folder;
-    return root;
+    return owner;
   }
 
   /// The values the setting can take from the files that are there: its own, then each library's.
   List<String> list(boolean kits) throws IOException {
+    if (scope.world() != null) scope.checkCurrent();
     var values = new ArrayList<>(under(holder, "", kits));
     for (var library : libraries.entrySet())
       if (!library.getValue().equals(holder))
@@ -71,9 +76,11 @@ final class DataValues {
     return values;
   }
 
-  private static List<String> under(Path folder, String prefix, boolean kits) throws IOException {
+  private List<String> under(Path folder, String prefix, boolean kits) throws IOException {
     var data = folder.resolve("data");
     var found = new ArrayList<String>();
+    if (scope.world() != null && SitePath.observe(root, root.relativize(data)) == null)
+      return found;
     if (!Files.isDirectory(data, LinkOption.NOFOLLOW_LINKS)) return found;
     Files.walkFileTree(
         data,
@@ -126,6 +133,15 @@ final class DataValues {
     if (slash > 0 && reserved(path.substring(0, slash)))
       return problem("A setting can’t name a file under data/solved or data/stores.");
     var file = folder.resolve("data").resolve(path);
+    if (scope.world() != null) {
+      try {
+        scope.checkCurrent();
+        if (SitePath.observe(root, root.relativize(file)) == null)
+          return problem("No file at this path.");
+      } catch (IOException unreadable) {
+        return problem("No file at this path.");
+      }
+    }
     if (!plainFile(folder, file)) return problem("No file at this path.");
     var relative = Optional.of(root.relativize(file));
     if (kit && !path.endsWith(".aekit"))

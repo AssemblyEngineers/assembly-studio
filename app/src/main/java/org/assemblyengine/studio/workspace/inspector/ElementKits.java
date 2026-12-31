@@ -22,6 +22,7 @@ import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Which kit files elements use: the ones their settings name, written or taken by default, as the
@@ -41,8 +42,8 @@ public final class ElementKits {
   /// every element costs the event thread time in proportion to their number.
   private final class Count {
     private final long connection = lsp.connectionGeneration();
-    private final Object lock = stamp(Path.of("ae.lock"));
-    private final Map<String, Path> libraries = LibraryStore.folders(root);
+    private final Object lock = stamp(LibraryStore.lock(scope.world() != null));
+    private final Map<String, Path> libraries = LibraryStore.folders(root, scope.world() != null);
     private final Map<String, Object> texts = new HashMap<>();
     // Keyed by the folder a value is read from and the value.
     private final Map<Map.Entry<Path, String>, Optional<Path>> files = new HashMap<>();
@@ -50,13 +51,19 @@ public final class ElementKits {
 
   private final LanguageServer lsp;
   private final Path root;
+  private final SiteScope scope;
   private final WorkspaceClient engine;
   private final Map<Id, Named> named = new HashMap<>();
 
   /// @param root the site's folder
   public ElementKits(LanguageServer lsp, Path root) {
+    this(lsp, SiteScope.legacy(root));
+  }
+
+  public ElementKits(LanguageServer lsp, SiteScope scope) {
     this.lsp = lsp;
-    this.root = root;
+    this.scope = scope;
+    this.root = scope.root();
     engine = new WorkspaceClient(ServeChannel.inBackground(lsp));
   }
 
@@ -140,7 +147,7 @@ public final class ElementKits {
   }
 
   private Set<Path> files(LanguageServer.Element element, Set<String> values, Count count) {
-    var reading = new DataValues(root, Path.of(element.path()), count.libraries);
+    var reading = new DataValues(scope, Path.of(element.path()), count.libraries);
     var files = new LinkedHashSet<Path>();
     for (var value : values)
       count

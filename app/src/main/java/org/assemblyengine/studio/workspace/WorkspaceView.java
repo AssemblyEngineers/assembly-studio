@@ -1128,8 +1128,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The window as the commands that make and change kits see it.
   private final class KitWindow implements KitCommands.Window {
     @Override
-    public Path root() {
-      return site.root();
+    public SiteScope scope() {
+      return WorkspaceView.this.scope();
     }
 
     @Override
@@ -1261,7 +1261,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private ElementKits elementKits() {
-    if (elementKits == null) elementKits = new ElementKits(lsp, site.root());
+    if (elementKits == null) elementKits = new ElementKits(lsp, scope());
     return elementKits;
   }
 
@@ -1914,8 +1914,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.elementPictures(extensions::pictures);
     extensions.onPicturesChanged(inspector::refreshPictures);
     if (!site.isDemo())
-      inspector.dataFiles(
-          design -> new SiteDataFiles(site.root(), design, lsp, this::openSiteFile));
+      inspector.dataFiles(design -> new SiteDataFiles(scope(), design, lsp, this::openSiteFile));
     inspector.configureGripFocus(this::previewGripUnavailable);
     inspector.onDesignEdit(this::notice);
     inspector.onDesignEditWithdrawn(this::clearStatus);
@@ -4848,7 +4847,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The open kit panes, made on first use so a site where no kit is opened has none.
   KitPanes kitPanes() {
-    if (kitPanes == null) kitPanes = new KitPanes(kitPlaces(), site.root());
+    if (kitPanes == null) kitPanes = new KitPanes(kitPlaces(), site);
     return kitPanes;
   }
 

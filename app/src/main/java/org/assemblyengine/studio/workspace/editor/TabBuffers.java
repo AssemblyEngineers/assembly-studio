@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 import javax.swing.text.DefaultCaret;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -29,6 +30,7 @@ import org.jspecify.annotations.Nullable;
 /// runs on the calling thread.
 final class TabBuffers {
   private final Path root;
+  private final DemoSite site;
   private final LanguageServer lsp;
   private final OpenFiles files;
   private final List<Tab> openTabs;
@@ -41,7 +43,7 @@ final class TabBuffers {
 
   /// @param refresh redraws a tab's banner and marks after a buffer put it back in the strip
   TabBuffers(
-      Path root,
+      DemoSite site,
       LanguageServer lsp,
       OpenFiles files,
       EditorNavigation navigation,
@@ -50,7 +52,8 @@ final class TabBuffers {
       EditorGate gate,
       EditorEditingState editing,
       Consumer<Tab> refresh) {
-    this.root = root;
+    this.site = site;
+    this.root = site.root();
     this.lsp = lsp;
     this.files = files;
     this.openTabs = files.all();
@@ -97,7 +100,8 @@ final class TabBuffers {
         if (!tab.editor.isDesignFile()) continue;
         var file = tab.editor.file().normalize();
         if (file.isAbsolute() && file.startsWith(root)) file = root.relativize(file);
-        if (!DesignFiles.isDesign(root, file) && !DesignFiles.isKit(root, file)) continue;
+        var assembly = site.world().map(world -> Path.of(world.assembly().name())).orElse(null);
+        if (!DesignFiles.isDesign(root, file) && !DesignFiles.isKit(root, file, assembly)) continue;
         var path = SitePath.slashed(file);
         var version = versions.get(path);
         if (version == null

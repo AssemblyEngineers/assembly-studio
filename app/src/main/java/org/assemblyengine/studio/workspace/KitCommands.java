@@ -31,6 +31,7 @@ import org.assemblyengine.studio.kits.KitUses;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// The commands that make a kit and change its sections and roles: New kit, New section, Duplicate,
@@ -58,7 +59,11 @@ final class KitCommands {
   /// What the commands need of the window.
   interface Window {
     /// The site's folder.
-    Path root();
+    SiteScope scope();
+
+    default Path root() {
+      return scope().root();
+    }
 
     boolean demo();
 
@@ -365,17 +370,18 @@ final class KitCommands {
   private void findUses(Asked asked, KitUsesPanel uses) {
     var file = asked.target().file();
     // A design names a kit by its path under data, so no design names a kit outside it.
-    if (file.getNameCount() < 2 || !file.getName(0).toString().equals("data")) {
+    var named = KitFiles.localName(window.scope(), file);
+    if (named.isEmpty()) {
       uses.show(new KitUses.Found(List.of(), List.of()));
       return;
     }
-    var named = file.subpath(1, file.getNameCount()).toString().replace('\\', '/');
     var designs = window.designFiles();
     var opened = new java.util.HashMap<Path, String>();
     for (var design : designs) window.openText(design).ifPresent(text -> opened.put(design, text));
     var root = window.root();
     var section = asked.section();
-    window.read(() -> KitUses.of(sources(root, designs, opened), named, section), uses::show);
+    window.read(
+        () -> KitUses.of(sources(root, designs, opened), named.orElseThrow(), section), uses::show);
   }
 
   private static List<KitUses.Source> sources(
@@ -446,16 +452,16 @@ final class KitCommands {
       window.say(reason);
       return;
     }
-    var root = window.root();
-    window.read(() -> listing(root), listing -> askNewKit(listing, source));
+    var scope = window.scope();
+    window.read(() -> listing(scope), listing -> askNewKit(listing, source));
   }
 
-  private static Listing listing(Path root) {
+  private static Listing listing(SiteScope scope) {
     var taken = new HashSet<String>();
     try {
-      var kits = KitFiles.list(root);
+      var kits = KitFiles.list(scope);
       for (var kit : kits)
-        if (kit.file().startsWith("data/kits"))
+        if (kit.file().startsWith(scope.dataOwner().resolve("data/kits")))
           taken.add(kit.file().getFileName().toString().replaceFirst("\\.aekit$", ""));
       return new Listing(kits, taken, false);
     } catch (IOException | RuntimeException failure) {
