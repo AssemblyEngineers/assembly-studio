@@ -10,16 +10,21 @@ import org.jspecify.annotations.Nullable;
 /// showed, so opening a notes file or a snapshot keeps drawing into the design file the builder was
 /// working in.
 final class DrawingFile {
+  private final @Nullable Path assembly;
   private @Nullable Path last;
+
+  DrawingFile(@Nullable Path assembly) {
+    this.assembly = assembly;
+  }
 
   /// Notes the file the editor now shows, or null.
   void shown(@Nullable Path file) {
-    if (file != null && DesignFiles.acceptsElements(file)) last = file;
+    if (file != null && DesignFiles.acceptsElements(file, assembly)) last = file;
   }
 
   /// The file to draw into when `open` is the editor's file, as the Engine names paths, or null.
   @Nullable String enginePath(@Nullable Path open) {
-    var file = open != null && DesignFiles.acceptsElements(open) ? open : last;
+    var file = open != null && DesignFiles.acceptsElements(open, assembly) ? open : last;
     // Engine paths use forward slashes on every platform.
     return file == null ? null : file.toString().replace(file.getFileSystem().getSeparator(), "/");
   }

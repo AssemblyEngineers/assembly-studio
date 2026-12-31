@@ -29,6 +29,19 @@ public final class DesignFiles {
         && !normalized.startsWith(Path.of(".ae", "libraries"));
   }
 
+  /// A world drawing uses a physical path in the selected assembly. A nested design may share a
+  /// header's basename, so test the full path in that scope.
+  public static boolean acceptsElements(Path path, @Nullable Path assembly) {
+    if (assembly == null) return acceptsElements(path);
+    if (!path.normalize().equals(path) || !path.startsWith(assembly) || path.equals(assembly))
+      return false;
+    var local = assembly.relativize(path);
+    if (local.getName(0).toString().equalsIgnoreCase("assembly.ae")
+        || local.getName(0).toString().equalsIgnoreCase("data")) return false;
+    for (var part : local) if (part.toString().startsWith(".")) return false;
+    return acceptsElements(local);
+  }
+
   /// Whether the engine reads the file at `file`, a path relative to `site`, as a kit (R-LSP-178):
   /// an `.aekit` among the data files of the site or of a locked library, outside the solver's
   /// stores and the solved files. Such a file is opened with the language server as a design file

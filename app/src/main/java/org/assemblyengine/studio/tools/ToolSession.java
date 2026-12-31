@@ -62,6 +62,10 @@ public final class ToolSession implements AutoCloseable {
 
     @Nullable String text(String path);
 
+    default boolean acceptsElements(Path path) {
+      return DesignFiles.acceptsElements(path);
+    }
+
     /// Points-only tools may receive canonical replacement text even for an empty worker proposal.
     default boolean editsDesign() {
       return true;
@@ -1320,7 +1324,7 @@ public final class ToolSession implements AutoCloseable {
       @Nullable String snapshot,
       Runnable opened) {
     if (!available("scratch")) return;
-    if (!DesignFiles.acceptsElements(Path.of(path))) {
+    if (!host.acceptsElements(Path.of(path))) {
       refuse("Open a design file other than site.ae before drawing.");
       return;
     }

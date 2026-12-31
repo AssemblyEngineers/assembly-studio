@@ -94,6 +94,7 @@ public final class ToolPanel {
   private Supplier<@Nullable String> activeFile = () -> null;
   private final DrawingFocus focus;
   private Supplier<List<Path>> designFiles = List::of;
+  private @Nullable Path assembly;
   private @Nullable Consumer<Path> openDesignFile;
   private @Nullable BiConsumer<Path, Runnable> openDesignFileForDrawing;
   private @Nullable ScratchDrawingForm scratchForm;
@@ -252,6 +253,11 @@ public final class ToolPanel {
           @Override
           public @Nullable String text(String path) {
             return text.apply(path);
+          }
+
+          @Override
+          public boolean acceptsElements(Path path) {
+            return ToolPanel.this.acceptsElements(path);
           }
 
           @Override
@@ -819,6 +825,14 @@ public final class ToolPanel {
 
   public void openDesignFileForDrawing(BiConsumer<Path, Runnable> open) {
     openDesignFileForDrawing = open;
+  }
+
+  public void useAssembly(Path assembly) {
+    this.assembly = assembly;
+  }
+
+  private boolean acceptsElements(Path path) {
+    return DesignFiles.acceptsElements(path, assembly);
   }
 
   public void designFiles(Supplier<List<Path>> files) {
@@ -1450,16 +1464,14 @@ public final class ToolPanel {
     var selected = selection.current();
     if (selected != null && selection.isCurrent()) {
       String path = selected.target().path();
-      if (!selected.readOnly()
-          && DesignFiles.acceptsElements(Path.of(path))
-          && text.apply(path) != null) return path;
+      if (!selected.readOnly() && acceptsElements(Path.of(path)) && text.apply(path) != null)
+        return path;
     }
     String active = activeFile.get();
-    if (active != null
-        && DesignFiles.acceptsElements(Path.of(active))
-        && text.apply(active) != null) return active;
+    if (active != null && acceptsElements(Path.of(active)) && text.apply(active) != null)
+      return active;
     return designFiles.get().stream()
-        .filter(DesignFiles::acceptsElements)
+        .filter(this::acceptsElements)
         .map(path -> path.toString().replace(path.getFileSystem().getSeparator(), "/"))
         .findFirst()
         .orElse("");
@@ -1467,8 +1479,10 @@ public final class ToolPanel {
 
   private @Nullable String scratchReason(String path, String element) {
     if (path.isEmpty() || element.isEmpty()) return "Enter a design file and a new element name.";
-    if (!DesignFiles.acceptsElements(Path.of(path)))
-      return "Open a design file other than site.ae before drawing.";
+    if (!acceptsElements(Path.of(path)))
+      return assembly == null
+          ? "Open a design file other than site.ae before drawing."
+          : "Open a design file in " + assembly + " before drawing.";
     if (!element.matches("[a-z][a-z0-9_]*"))
       return "Start the element name with a lowercase letter, then use lowercase letters, digits"
           + " and underscores.";
