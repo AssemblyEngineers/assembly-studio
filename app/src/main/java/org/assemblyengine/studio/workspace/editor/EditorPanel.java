@@ -2319,9 +2319,12 @@ public final class EditorPanel extends ToolWindow
     var request = attempt.request();
     var file = request.destination().file();
     var tab = openOrRecoverTab(file, read.document());
-    if (tab != null) request.finish(Outcome.OPENED);
-    else
-      mountInBackground(request, createLocationTab(file, Objects.requireNonNull(read.document())));
+    if (tab != null) {
+      request.finish(Outcome.OPENED);
+      return;
+    }
+    var created = createLocationTab(request, Objects.requireNonNull(read.document()));
+    if (created != null) mountInBackground(request, created);
   }
 
   private @Nullable Tab openOrRecoverTab(Path file, @Nullable StudioDocument disk) {
@@ -2377,7 +2380,8 @@ public final class EditorPanel extends ToolWindow
   private void mountLocation(OpenAttempt attempt, StudioDocument loaded, Location location) {
     var request = attempt.request();
     long selection = navigation.selectionRevision();
-    var tab = createLocationTab(request.destination().file(), loaded);
+    var tab = createLocationTab(request, loaded);
+    if (tab == null) return;
     if (request instanceof EditorOpen.Behind) {
       mountInBackground(request, tab);
       return;
@@ -2526,10 +2530,16 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// Registers the server buffer before attaching listeners that forward edits or caret changes.
-  private Tab createLocationTab(Path file, StudioDocument loaded) {
+  private @Nullable Tab createLocationTab(Request request, StudioDocument loaded) {
+    var file = request.destination().file();
     boolean taken = engineTakes(file);
-    // A library's file can come to be a document while its tab is open, so it is built as one.
+    // A legacy library file can become a document while its tab is open.
     boolean follows = !site.isDemo() && DesignFiles.inLibraryStore(insideSite(file));
+    // A lock change can arrive while the disk read is queued, before followLock can see a tab.
+    if (follows && site.world().isPresent() && !taken) {
+      refuseOpen(request, Outcome.UNAVAILABLE);
+      return null;
+    }
     var tab =
         new Tab(
             taken || follows

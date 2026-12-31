@@ -49,6 +49,8 @@ import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class EditorLanguageServerTest {
   private static final Path SITE = Path.of("site.ae");
@@ -116,8 +118,10 @@ class EditorLanguageServerTest {
     }
   }
 
-  @Test
-  void definitionOpensALockedWorldLibrarySourceReadOnly() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void definitionOpensOnlyAStillLockedWorldLibrarySource(boolean unlinkBeforeDelivery)
+      throws Exception {
     var root = temporary.toRealPath();
     var digest = "d".repeat(64);
     var source = Path.of("bay/floor.ae");
@@ -144,6 +148,17 @@ class EditorLanguageServerTest {
       var panel = editor.panel();
       var scenario = new LanguageScenario(panel, editor.source(), operations, server);
       var jump = scenario.requestDefinitionLoad(location(root.resolve(target), range(0, 2, 0, 6)));
+      if (unlinkBeforeDelivery) {
+        Files.writeString(root.resolve("world.lock"), "{\"components\":{},\"libraries\":{}}");
+        SwingUtilities.invokeAndWait(() -> {
+          jump.run();
+          assertEquals(source, panel.currentFile());
+          assertFalse(panel.hasTab(target));
+          assertFalse(panel.isBusy());
+        });
+        assertFalse(server.saw("openDocument", target, "# deck\n"));
+        return;
+      }
       SwingUtilities.invokeAndWait(() -> {
         jump.run();
         assertEquals(target, panel.currentFile());
