@@ -10,11 +10,16 @@ import org.jspecify.annotations.Nullable;
 /// showed, so opening a notes file or a snapshot keeps drawing into the design file the builder was
 /// working in.
 final class DrawingFile {
-  private final @Nullable Path assembly;
+  private @Nullable Path assembly;
   private @Nullable Path last;
 
   DrawingFile(@Nullable Path assembly) {
     this.assembly = assembly;
+  }
+
+  void useAssembly(Path assembly) {
+    this.assembly = assembly;
+    last = null;
   }
 
   /// Notes the file the editor now shows, or null.

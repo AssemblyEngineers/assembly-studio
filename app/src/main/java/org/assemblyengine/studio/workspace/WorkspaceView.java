@@ -281,7 +281,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final DemoSite site;
   private final @Nullable RecordedSite recording;
   private final LayoutStore layoutStore;
-  private final DrawingFile drawingFile;
+  private final DrawingFile drawingFile = new DrawingFile(null);
   private final WorkspaceEngineIssues engineIssues;
   private final @Nullable StudioPreferences preferences;
   private final MutationRuns mutationRuns;
@@ -576,8 +576,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       this.changeTheme = changeTheme;
       this.appQuit = appQuit;
       this.site = site;
-      drawingFile =
-          new DrawingFile(site.world().map(w -> Path.of(w.assembly().name())).orElse(null));
       recording = site.recording().orElse(null);
       layoutStore = LayoutStore.forSite(preferences, new SiteScope(site), site.name());
       this.files = new SiteFileMonitor(site);
@@ -1895,7 +1893,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     tools.openDesignFile(editor::open);
     tools.openDesignFileForDrawing(editor::openForDrawing);
     tools.designFiles(site::designFiles);
-    site.world().ifPresent(w -> tools.useAssembly(Path.of(w.assembly().name())));
+    site.world()
+        .ifPresent(w -> {
+          var assembly = Path.of(w.assembly().name());
+          drawingFile.useAssembly(assembly);
+          tools.useAssembly(assembly);
+        });
     return tools;
   }
 

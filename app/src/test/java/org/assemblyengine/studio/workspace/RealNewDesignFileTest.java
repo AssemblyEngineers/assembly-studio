@@ -31,6 +31,8 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// The first-use journey against the pinned engine: a block typed into the assembly header is
 /// refused before any save, the finding moves it to the design file the engine names, saving the
@@ -66,17 +68,20 @@ class RealNewDesignFileTest {
   @TempDir Path state;
   private final StandIns standIns = new StandIns();
 
-  private static final Path SITE_FILE = Path.of("bay/assembly.ae");
+  private Path header = Path.of("bay/assembly.ae");
   private static final Path DESIGN_FILE = Path.of("bay/platform.ae");
 
-  @Test
-  void aBlockRefusedInSiteAeMovesToANewDesignFileTheRunningEngineReads() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"world.ae", "bay/assembly.ae"})
+  void aBlockRefusedInAHeaderMovesToANewDesignFileTheRunningEngineReads(String file)
+      throws Exception {
+    header = Path.of(file);
     assumeTrue(Files.isExecutable(AE), "pinned runtime absent at " + AE);
     root = root.toRealPath();
     Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
     Files.writeString(root.resolve("site.ae"), SITE);
     WorldServeFixture.convert(AE, root);
-    kept = "# Built in stone\n" + Files.readString(root.resolve(SITE_FILE));
+    kept = "# Built in stone\n" + Files.readString(root.resolve(header));
     var site = DemoSite.openWorld(WorldServeFixture.scope(AE, root).inspection());
     var session = (LanguageServerSession) site.lsp();
     var operations = new SessionOperations();
@@ -89,12 +94,11 @@ class RealNewDesignFileTest {
           session,
           () ->
               session.diagnostics().stream()
-                  .anyMatch(
-                      d -> d.code().equals("AE2002") && d.file().equals(SITE_FILE.toString())),
+                  .anyMatch(d -> d.code().equals("AE2002") && d.file().equals(header.toString())),
           "the engine to refuse the block in the assembly header");
       var refused =
           session.diagnostics().stream()
-              .filter(d -> d.code().equals("AE2002") && d.file().equals(SITE_FILE.toString()))
+              .filter(d -> d.code().equals("AE2002") && d.file().equals(header.toString()))
               .findFirst()
               .orElseThrow();
       assertEquals("not_accepted", refused.cause());
@@ -119,7 +123,22 @@ class RealNewDesignFileTest {
       assertEquals(connection, session.connectionGeneration(), "the engine was not restarted");
       assertTrue(session.connected());
 
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(header));
+      awaitState(() -> view.caretPlace().startsWith(header + ":"), "the repaired header", 20);
+      assertTrue(onEdt(() -> view.editorPanel().closeCurrent()));
+      var blocked = onEdt(() -> view.editorPanel().replayDesign(false));
+      assertEquals(
+          Optional.of("Reopen " + header + " before undoing the move."),
+          blocked.get(20, TimeUnit.SECONDS));
+      assertEquals(PLATFORM, Files.readString(root.resolve(DESIGN_FILE)));
+      assertEquals(kept, Files.readString(root.resolve(header)));
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(header));
+      awaitState(() -> view.caretPlace().startsWith(header + ":"), "the reopened header", 20);
       undoMove(view);
+      var redone = onEdt(() -> view.editorPanel().replayDesign(true));
+      assertEquals(Optional.empty(), redone.get(20, TimeUnit.SECONDS));
+      assertEquals(PLATFORM, Files.readString(root.resolve(DESIGN_FILE)));
+      assertEquals(kept, onEdt(() -> view.editorPanel().openDesignText(header).orElseThrow()));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -135,7 +154,7 @@ class RealNewDesignFileTest {
     String lateTyping = "# Typed after the dialog opened\n";
     Files.writeString(root.resolve("platform.ae"), initialDestination);
     WorldServeFixture.convert(AE, root);
-    kept = "# Built in stone\n" + Files.readString(root.resolve(SITE_FILE));
+    kept = "# Built in stone\n" + Files.readString(root.resolve(header));
     var site = DemoSite.openWorld(WorldServeFixture.scope(AE, root).inspection());
     var session = (LanguageServerSession) site.lsp();
     var operations = new SessionOperations();
@@ -158,11 +177,11 @@ class RealNewDesignFileTest {
       DesignEditUndoTest.awaitIdle(operations);
       assertEquals(initialDestination, Files.readString(root.resolve(DESIGN_FILE)));
       assertEquals(
-          kept.substring("# Built in stone\n".length()), Files.readString(root.resolve(SITE_FILE)));
+          kept.substring("# Built in stone\n".length()), Files.readString(root.resolve(header)));
       assertEquals(initialDestination + lateTyping, onEdt(destination::getText));
       assertEquals(
           kept + "\n" + PLATFORM,
-          onEdt(() -> view.editorPanel().openDesignText(SITE_FILE).orElseThrow()));
+          onEdt(() -> view.editorPanel().openDesignText(header).orElseThrow()));
       assertTrue(onEdt(problem::getText).contains("review the current edits"), problem::getText);
 
       SwingUtilities.invokeAndWait(first::dismiss);
@@ -177,7 +196,7 @@ class RealNewDesignFileTest {
       assertEquals(
           initialDestination + lateTyping + "\n" + PLATFORM,
           Files.readString(root.resolve(DESIGN_FILE)));
-      assertEquals(kept, Files.readString(root.resolve(SITE_FILE)));
+      assertEquals(kept, Files.readString(root.resolve(header)));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -233,10 +252,9 @@ class RealNewDesignFileTest {
     });
   }
 
-  private static void typeBlockInSiteFile(WorkspaceView view) throws Exception {
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(SITE_FILE));
-    awaitState(
-        () -> view.caretPlace().startsWith("bay/assembly.ae:"), "the assembly header tab", 20);
+  private void typeBlockInSiteFile(WorkspaceView view) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(header));
+    awaitState(() -> view.caretPlace().startsWith(header + ":"), "the assembly header tab", 20);
     SwingUtilities.invokeAndWait(() -> {
       var area = view.editorPanel().selectedEditor().area();
       area.insert("# Built in stone\n", 0);
@@ -254,7 +272,8 @@ class RealNewDesignFileTest {
       standIns.moveBlock.set((request, blocked, io, mover) -> {
         assertEquals("platform.ae", request.suggested(), () -> site.lsp().diagnostics().toString());
         assertEquals(
-            "bay/assembly.ae has unsaved edits. Moving the block saves both files, so those"
+            header
+                + " has unsaved edits. Moving the block saves both files, so those"
                 + " edits are saved too.",
             request.unsaved());
         assertFalse(Files.exists(root.resolve(DESIGN_FILE)), "the choice precedes file creation");
@@ -288,12 +307,12 @@ class RealNewDesignFileTest {
     assertEquals(PLATFORM, Files.readString(root.resolve(DESIGN_FILE)));
     assertEquals(
         kept,
-        Files.readString(root.resolve(SITE_FILE)),
+        Files.readString(root.resolve(header)),
         "the assembly header is saved, with the edit");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
           kept,
-          view.editorPanel().openDesignText(SITE_FILE).orElseThrow(),
+          view.editorPanel().openDesignText(header).orElseThrow(),
           "the block left the assembly header, in its tab, where the move can be undone");
       assertFalse(view.editorPanel().hasUnsavedDesignFiles(), "no tab is unsaved");
     });
@@ -305,6 +324,6 @@ class RealNewDesignFileTest {
     assertFalse(Files.exists(root.resolve(DESIGN_FILE)), "the new file goes with the move");
     assertEquals(
         kept + "\n" + PLATFORM,
-        onEdt(() -> view.editorPanel().openDesignText(SITE_FILE).orElseThrow()));
+        onEdt(() -> view.editorPanel().openDesignText(header).orElseThrow()));
   }
 }

@@ -16,6 +16,7 @@ import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Applied;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier.HeaderMove;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.junit.jupiter.api.BeforeEach;
@@ -63,7 +64,8 @@ class WorldWorkspaceEditsTest {
     Files.writeString(root.resolve(path), before + "\n# changed elsewhere");
     assertInstanceOf(
         Refused.class,
-        applier.removeMovedBlock(path, null, before, header.length(), before.length(), block));
+        applier.removeMovedBlock(
+            new HeaderMove(path, Path.of("bay/door.ae"), null, MovedBlock.at(before, 1, "cells"))));
     assertEquals(before + "\n# changed elsewhere", Files.readString(root.resolve(path)));
     assertEquals(block, Files.readString(root.resolve("bay/door.ae")));
     assertInstanceOf(
@@ -73,7 +75,52 @@ class WorldWorkspaceEditsTest {
                 List.of(local(path.toString(), before + "\n# changed elsewhere", header)))));
     assertInstanceOf(
         Refused.class,
-        applier.removeMovedBlock(Path.of("bay/door.ae"), null, block, 0, block.length(), block));
+        applier.removeMovedBlock(
+            new HeaderMove(
+                Path.of("bay/door.ae"),
+                Path.of("bay/door.ae"),
+                null,
+                MovedBlock.at(block, 0, "cells"))));
+  }
+
+  @Test
+  void preflightRefusesASecondBlockAndAnAssemblyAddedSinceTheOffer() throws IOException {
+    var file = Path.of("world.ae");
+    var target = Path.of("bay/new.ae");
+    var header = Files.readString(root.resolve(file));
+    var block = "cells door {}\n";
+    var before = header + "\n" + block;
+    var offer = new HeaderMove(file, target, null, MovedBlock.at(before, 1, "cells"));
+    Files.writeString(root.resolve(file), before);
+    assertEquals(null, applier.preflightHeaderMove(offer));
+    assertInstanceOf(Refused.class, applier.removeMovedBlock(offer), "the destination is absent");
+    var two = before + "cells gate {}\n";
+    Files.writeString(root.resolve(file), two);
+    var incomplete = new HeaderMove(file, target, null, MovedBlock.at(two, 1, "cells"));
+    assertInstanceOf(Refused.class, applier.preflightHeaderMove(incomplete));
+    Files.writeString(root.resolve(file), before);
+    Files.createDirectory(root.resolve("other"));
+    Files.createFile(root.resolve("other/assembly.ae"));
+    assertInstanceOf(Refused.class, applier.preflightHeaderMove(offer));
+    assertEquals(before, Files.readString(root.resolve(file)));
+    assertFalse(Files.exists(root.resolve(target)));
+  }
+
+  @Test
+  void aMoveCannotSelectHeaderFieldsOrRemoveFromAClosedHeaderOnUndo() throws IOException {
+    var file = Path.of("world.ae");
+    var target = Path.of("bay/door.ae");
+    var header = Files.readString(root.resolve(file));
+    var before = header + "\ncells door {}\n";
+    assertEquals(null, MovedBlock.at("world hall {\n uses = []\n}\ncells door {}", 1, "uses"));
+    assertEquals(null, MovedBlock.at("world hall {\n uses = []\n}\ncells door {}", 1, "uses = []"));
+    Files.writeString(root.resolve(file), before);
+    Files.writeString(root.resolve(target), "cells door {}\n");
+    var move = new HeaderMove(file, target, null, MovedBlock.at(before, 1, "cells"));
+    var applied = assertInstanceOf(Applied.class, applier.removeMovedBlock(move));
+    assertEquals("Reopen world.ae before undoing the move.", applied.undo().orElseThrow());
+    assertEquals(move.block().after(), Files.readString(root.resolve(file)));
+    assertEquals("cells door {}\n", Files.readString(root.resolve(target)));
   }
 
   private WorkspaceEdit.LocalFile local(String name, String before, String after) {

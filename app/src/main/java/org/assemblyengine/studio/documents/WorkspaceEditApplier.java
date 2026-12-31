@@ -301,8 +301,11 @@ public final class WorkspaceEditApplier {
           if (NewerWorld.at(step.root())) return NewerWorld.SENTENCE;
         } else {
           try {
-            if (step instanceof TextStep text && text.header()) text.checkTextPath();
-            else designs.checkLocal(step.file());
+            if (step instanceof TextStep text && text.header()) {
+              if (!undone && text.closed())
+                return "Reopen " + text.name() + " before undoing the move.";
+              text.checkTextPath();
+            } else designs.checkLocal(step.file());
           } catch (IOException e) {
             return "The world or its design files changed. Reopen the world before replaying the edit.";
           }
@@ -356,29 +359,45 @@ public final class WorkspaceEditApplier {
     return apply(edit, false);
   }
 
-  /// A block move has already saved its destination. Only this path can remove the exact approved
-  /// block from a world header. The normal workspace edit planner still rejects headers.
-  public synchronized Outcome removeMovedBlock(
-      Path file, @Nullable Long version, String before, int start, int end, String moved) {
-    var scope = designs;
-    if (scope == null
-        || start < 0
-        || end > before.length()
-        || start >= end
-        || moved.isBlank()
-        || !before.substring(start, end).strip().equals(moved.strip()))
-      return new Refused("The block changed before the move.");
-    var after = before.substring(0, start) + before.substring(end);
+  /// An approved source snapshot and its physical destination. The block scanner alone can select a
+  /// removal, so a workspace edit cannot supply arbitrary offsets into a header.
+  public record HeaderMove(
+      Path source, Path destination, @Nullable Long version, MovedBlock block) {}
+
+  /// Before the destination changes, check the exact source, the entire repaired header and the
+  /// current world scope. Repeat these checks after the destination has been saved.
+  public synchronized @Nullable Refused preflightHeaderMove(HeaderMove move) {
     try {
-      scope.checkMoveHeader(file, after);
-      var root = realSiteRoot();
-      var working = load(root, file, true);
-      checkVersion(working, version);
-      if (!before.equals(working.text)) return new Refused("The source changed before the move.");
-      var step = new TextStep(root, file, version, before, after, false);
+      prepareHeaderMove(move);
+      return null;
+    } catch (IOException | Refusal failure) {
+      return new Refused("Studio couldn’t verify the header for this move.", failure.toString());
+    }
+  }
+
+  private TextStep prepareHeaderMove(HeaderMove move) throws IOException, Refusal {
+    var scope = designs;
+    if (scope == null) throw new Refusal("Open the world before moving the block.");
+    var block = move.block();
+    scope.checkMoveHeader(move.source(), block.after());
+    scope.check(move.destination());
+    var root = realSiteRoot();
+    var working = load(root, move.source(), true);
+    checkVersion(working, move.version());
+    if (!block.before().equals(working.text))
+      throw new Refusal("The source changed before the move.");
+    return new TextStep(root, move.source(), move.version(), block.before(), block.after(), false);
+  }
+
+  public synchronized Outcome removeMovedBlock(HeaderMove move) {
+    try {
+      var step = prepareHeaderMove(move);
+      var saved = Objects.requireNonNull(designs).open(move.destination());
+      if (!MovedBlock.holds(saved.text(), move.block().text()))
+        return new Refused("The destination no longer holds the block.");
       var result = run(List.of(step), true);
       if (result.refusal().isPresent()) return result.refusal().orElseThrow();
-      return new Applied(List.of(file), List.of(step), result.diskWrites());
+      return new Applied(List.of(move.source()), List.of(step), result.diskWrites());
     } catch (IOException | Refusal failure) {
       return new Refused("Studio couldn’t verify the header for this move.", failure.toString());
     }
@@ -1118,6 +1137,10 @@ public final class WorkspaceEditApplier {
               || file.equals(designs.assembly().resolve("assembly.ae")));
     }
 
+    private boolean closed() {
+      return open.find(file).isEmpty();
+    }
+
     private void checkTextPath() throws IOException {
       if (designs == null) return;
       if (header()) designs.checkMoveHeader(file, after);
@@ -1146,6 +1169,13 @@ public final class WorkspaceEditApplier {
           throw new IOException("the open text changed");
         return;
       }
+      writeClosed(expected, text, diskWrites);
+    }
+
+    private void writeClosed(String expected, String text, DiskWrites diskWrites)
+        throws IOException {
+      if (header() && text.equals(before))
+        throw new IOException("Reopen " + name() + " before undoing the move.");
       confined(root, file);
       var document =
           designs == null

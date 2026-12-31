@@ -65,11 +65,7 @@ final class BlockMoveTransaction {
   @SuppressWarnings("NullAway.Init") // prepare sets it before any step that reads it.
   private BlockMove.Plan plan;
 
-  @SuppressWarnings("NullAway.Init") // prepare captures the exact approved source and block.
-  private BlockMove.Source source;
-
-  @SuppressWarnings("NullAway.Init")
-  private BlockMove.Block block;
+  private WorkspaceEditApplier.@Nullable HeaderMove headerMove;
 
   private @Nullable Tab sourceTab;
 
@@ -201,15 +197,17 @@ final class BlockMoveTransaction {
     }
     var finding = offer.finding().diagnostic();
     // inputProblem refused a missing file, and a finding whose block it couldn't find.
-    source = Objects.requireNonNull(inputs.source());
+    var source = Objects.requireNonNull(inputs.source());
     var type = Objects.requireNonNull(BlockMove.blockType(finding));
-    block = Objects.requireNonNull(BlockMove.at(source.text(), finding.line(), type));
+    var block = Objects.requireNonNull(BlockMove.at(source.text(), finding.line(), type));
     var tabs = owners.files().moveTabs(from(), to());
     if (!tabs.stream().allMatch(gate::canEdit)) {
       decline("Wait for the current file operation.");
       return;
     }
     plan = BlockMove.plan(source, block, Objects.requireNonNull(inputs.destination()));
+    if (owners.editing().isWorld())
+      headerMove = new WorkspaceEditApplier.HeaderMove(from(), to(), source.version(), block);
     sourceTab = owners.files().tab(from());
     buffers = new MoveBuffers(tabs, offer.revisions());
     applier = owners.editing().applier(buffers::find);
@@ -255,10 +253,13 @@ final class BlockMoveTransaction {
                 ? "The finding changed before the move. Wait for the check to finish, then try again."
                 : null;
           });
-      return problem == null
-          // The worker is only given a plan that adds the block.
-          ? applier.apply(Objects.requireNonNull(plan.addition()))
-          : new WorkspaceEditApplier.Refused(problem);
+      if (problem != null) return new WorkspaceEditApplier.Refused(problem);
+      var move = headerMove;
+      if (move != null) {
+        var refused = applier.preflightHeaderMove(move);
+        if (refused != null) return refused;
+      }
+      return applier.apply(Objects.requireNonNull(plan.addition()));
     } catch (RuntimeException failure) {
       return new WorkspaceEditApplier.Refused("Studio couldn’t apply the design edit.");
     }
@@ -326,11 +327,8 @@ final class BlockMoveTransaction {
           });
       if (problem != null) return new Removal(new WorkspaceEditApplier.Refused(problem), false);
       if (!destinationHoldsBlock()) return new Removal(null, true);
-      var outcome =
-          owners.editing().isWorld()
-              ? applier.removeMovedBlock(
-                  from(), source.version(), source.text(), block.start(), block.end(), block.text())
-              : applier.apply(plan.removal());
+      var move = headerMove;
+      var outcome = move == null ? applier.apply(plan.removal()) : applier.removeMovedBlock(move);
       return new Removal(outcome, false);
     } catch (RuntimeException failure) {
       return new Removal(

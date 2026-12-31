@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.documents.MovedBlock;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -194,14 +195,6 @@ public final class BlockMove {
     }
   }
 
-  /// Where a block is in its file's text.
-  ///
-  /// @param start the offset of the first line of the block, or of the comments just above it
-  /// @param end the offset after the line that closes it, and after one blank line that would
-  ///   otherwise be left doubled
-  /// @param text the block as it is to be written to the other file, ending in a line break
-  record Block(int start, int end, String text) {}
-
   /// A file's text as the move found it.
   ///
   /// @param uri its `file:` URI
@@ -264,38 +257,8 @@ public final class BlockMove {
     return text.contains("\r\n") ? "\r\n" : "\n";
   }
 
-  /// The block of `type` that starts on a line, with the comment lines just above it, or null when
-  /// the line starts with something else or its braces do not close.
-  ///
-  /// @param line the 0-based line the engine's finding gives for the block
-  static @Nullable Block at(String text, int line, String type) {
-    var lines = text.split("\n", -1);
-    if (line < 0 || line >= lines.length) return null;
-    // `site s {} cells p {` has a block of the finding's type on its line, but not first: moving
-    // from the line's start would take the site block too.
-    if (!lines[line].matches("\\s*" + Pattern.quote(type) + "(\\s.*|\\{.*|)\\r?")) return null;
-    int last = closingLine(lines, line);
-    if (last < 0) return null;
-    int first = line;
-    // Comments written just above the block are about it, so they go with it.
-    while (first > 0 && lines[first - 1].strip().startsWith("#")) first--;
-    int start = offset(lines, first);
-    int end = Math.min(text.length(), offset(lines, last + 1));
-    var block = text.substring(start, end);
-    if (!block.endsWith("\n")) block += lineEnding(text);
-    // The blank line after the block goes too when one is left before it, so none is doubled.
-    boolean blankBefore = first == 0 || lines[first - 1].isBlank();
-    if (blankBefore && last + 1 < lines.length - 1 && lines[last + 1].isBlank())
-      end = offset(lines, last + 2);
-    // A block last in its file takes the blank lines before it along, so the file does not end in
-    // the gap that set the block apart.
-    if (text.substring(end).isBlank()) {
-      int kept = first;
-      while (kept > 0 && lines[kept - 1].isBlank()) kept--;
-      start = offset(lines, kept);
-      end = text.length();
-    }
-    return new Block(start, end, block);
+  static @Nullable MovedBlock at(String text, int line, String type) {
+    return MovedBlock.at(text, line, type);
   }
 
   /// The two halves of a move, in the order they must reach disk.
@@ -308,7 +271,7 @@ public final class BlockMove {
 
   /// The edits that take the block out of one file and add it at the end of the other, in the line
   /// ending the other file uses.
-  static Plan plan(Source from, Block block, Source to) {
+  static Plan plan(Source from, MovedBlock block, Source to) {
     String ending = to.text().contains("\n") ? lineEnding(to.text()) : lineEnding(from.text());
     String moved = block.text().replace("\r\n", "\n").replace("\n", ending);
     String gap =
@@ -338,12 +301,8 @@ public final class BlockMove {
     return new Plan(addition, removal, moved);
   }
 
-  /// Whether a file's text has the block, starting on a line of its own, in either line ending. A
-  /// second copy of the same block would only make the engine report two elements of one name, so
-  /// finding it means an earlier move already added it.
   static boolean holds(String text, String block) {
-    var lines = "\n" + text.replace("\r\n", "\n");
-    return lines.contains("\n" + block.replace("\r\n", "\n"));
+    return MovedBlock.holds(text, block);
   }
 
   /// An open file takes the text edit at its buffer's version. A file that is not open is replaced
@@ -354,39 +313,6 @@ public final class BlockMove {
     return file.version() != null
         ? new WorkspaceEdit.FileEdit(file.uri(), file.version(), List.of(edit))
         : new WorkspaceEdit.LocalFile(file.uri(), null, file.text(), file.text(), after);
-  }
-
-  /// The line whose `}` closes the first `{` from `line` on, or -1. Braces in strings and after a
-  /// `#` comment are not counted.
-  private static int closingLine(String[] lines, int line) {
-    int depth = 0;
-    boolean opened = false;
-    for (int i = line; i < lines.length; i++) {
-      boolean quoted = false;
-      var text = lines[i];
-      for (int c = 0; c < text.length(); c++) {
-        char ch = text.charAt(c);
-        if (quoted) {
-          if (ch == '\\') c++;
-          else if (ch == '"') quoted = false;
-        } else if (ch == '"') quoted = true;
-        else if (ch == '#') break;
-        else if (ch == '{') {
-          depth++;
-          opened = true;
-        } else if (ch == '}') {
-          if (--depth < 0) return -1;
-          if (opened && depth == 0) return i;
-        }
-      }
-    }
-    return -1;
-  }
-
-  private static int offset(String[] lines, int line) {
-    int offset = 0;
-    for (int i = 0; i < line && i < lines.length; i++) offset += lines[i].length() + 1;
-    return offset;
   }
 
   private static WorkspaceEdit.Position position(String text, int offset) {

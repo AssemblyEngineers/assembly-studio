@@ -408,7 +408,7 @@ public final class StudioDocument {
 
   /// The world lock is held here for both saves and approved overwrites. Only the exact header
   /// paths have these rules. An ordinary design can use the same block names.
-  private void checkHeader(WorldSite site) throws IOException {
+  void checkHeader(WorldSite site) throws IOException {
     var scope = site.world().orElseThrow();
     var relative = site.root().relativize(path);
     if (relative.equals(site.initialFile())) {

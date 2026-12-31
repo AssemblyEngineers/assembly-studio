@@ -81,11 +81,9 @@ final class WorldDesigns {
 
   /// Only a move's source step can reach a header. Ordinary workspace edits always call check().
   void checkMoveHeader(Path file, String repaired) throws IOException {
-    if (!world.allowsHeaderMove(file)) throw outside(file);
-    StudioDocument.checkWorldPath(site, file);
-    if (file.equals(Path.of("world.ae")))
-      DesignText.checkWorldHeader(repaired, world.format().world());
-    else DesignText.assemblyDimension(repaired, world.assembly().name());
+    var document = openMoveHeader(file);
+    document.setText(repaired);
+    document.checkHeader(site);
   }
 
   void check(Path file) throws IOException {
