@@ -161,6 +161,10 @@ final class CaptureStage {
     await(what, ready, WAIT_MILLIS);
   }
 
+  void awaitScene(String what, View3dPane pane) throws Exception {
+    await(what, () -> ready(pane), SCENE_WAIT_MILLIS);
+  }
+
   private void await(String what, Callable<Boolean> ready, long millis) throws Exception {
     long deadline = System.nanoTime() + millis * 1_000_000;
     while (!ask(ready)) {

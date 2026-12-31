@@ -766,8 +766,10 @@ final class CaptureScenarios {
     stage.edt(
         () -> pane.moveTo(new Camera(128, 40, 31, Math.toRadians(20), Math.toRadians(32), 190)));
     stage.await("the run to check", () -> pane.seeThroughSelectionUnavailable() == null);
-    stage.run("scene.see-through-selection");
+    // Finish the terrain upload before asking the renderer for a second view through it.
     stage.await("the world to load", () -> !available(stage, "scene.cancel-loading"));
+    stage.awaitScene("the terrain before see-through", pane);
+    stage.run("scene.see-through-selection");
     stage.await("the element's cells", () -> PreviewReadiness.seesElement(pane));
   }
 
