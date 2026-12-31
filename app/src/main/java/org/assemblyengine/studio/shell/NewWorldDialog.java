@@ -7,6 +7,7 @@ import java.util.stream.Collectors;
 import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
 import org.assemblyengine.studio.artifacts.WorldInspection.Point;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.WorldCreate;
 import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
@@ -72,9 +73,12 @@ public final class NewWorldDialog {
         new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
             .heading("Create this world?")
             .intro(
-                "Studio will create a new folder and these files, then run ae world inspect --json with "
+                "Studio will create a new folder and run these commands with "
                     + engine.executable()
-                    + ".")
+                    + ".\n"
+                    + "ae "
+                    + String.join(" ", WorldCreate.arguments(proposed.world(), proposed.assembly()))
+                    + "\nae world inspect --json")
             .body(Prose.mono(publication(proposed), "text-primary"))
             .closeLabel("Cancel")
             .cancelByDefault();

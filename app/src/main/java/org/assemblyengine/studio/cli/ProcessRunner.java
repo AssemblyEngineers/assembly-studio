@@ -360,6 +360,12 @@ public final class ProcessRunner {
     return run(invocation, null, null, null, new Inspection(environment, null, null, probe));
   }
 
+  /// Only a confirmed creation can use the empty-folder permission for a write.
+  Result create(WorldCreate command) {
+    var invocation = command.invocation();
+    return run(invocation, null, null, null, new Inspection(Engine.ENVIRONMENT, null, null, true));
+  }
+
   /// Only a reviewed conversion can supply the command. Ordinary invocations still require the
   /// original layout, including when their arguments resemble a conversion.
   Result conversion(WorldConversion.Command command) {
@@ -418,8 +424,9 @@ public final class ProcessRunner {
       var words = arguments.stream().filter(arg -> !arg.startsWith("-")).limit(2).toList();
       if (words.size() == 2
           && words.getFirst().equals("world")
-          && List.of("convert", "undo-conversion", "recover", "settle").contains(words.getLast()))
-        throw new IOException("Review world conversion, undo or recovery before running it.");
+          && List.of("create", "convert", "undo-conversion", "recover", "settle")
+              .contains(words.getLast()))
+        throw new IOException("Review the world command before running it.");
       NewerWorld.requireOlderForm(root);
       return;
     }

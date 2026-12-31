@@ -10,6 +10,7 @@ import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
 import org.assemblyengine.studio.artifacts.WorldInspection.Point;
 import org.assemblyengine.studio.artifacts.WorldInspection.World;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.WorldCreate;
 import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.SiteFile;
 
@@ -26,7 +27,8 @@ public record NewWorld(Path root, String world, Assembly assembly) {
     WorldFormat.newDeclaration(world, assembly.name());
   }
 
-  /// The exact files to create, in publication order. Only the last one identifies a world root.
+  /// Expected Engine output in publication order. Studio uses these bytes for review and
+  /// verification.
   public record File(Path path, String text) {}
 
   public List<File> files() {
@@ -39,20 +41,18 @@ public record NewWorld(Path root, String world, Assembly assembly) {
   }
 
   private String assemblyHeader() {
+    String min = corner(assembly.min());
+    String max = corner(assembly.max());
+    String bounds = "  bounds = { min = " + min + " max = " + max + " }";
+    if (bounds.length() > 120)
+      bounds = "  bounds = {\n    min = " + min + "\n    max = " + max + "\n  }";
     return "assembly "
         + assembly.name()
-        + " {\n"
-        + "  dimension = \""
+        + " {\n  dimension = \""
         + assembly.dimension()
         + "\"\n"
-        + "  bounds = {\n"
-        + "    min = "
-        + corner(assembly.min())
-        + "\n"
-        + "    max = "
-        + corner(assembly.max())
-        + "\n"
-        + "  }\n}\n";
+        + bounds
+        + "\n}\n";
   }
 
   private static String corner(Point point) {
@@ -77,6 +77,7 @@ public record NewWorld(Path root, String world, Assembly assembly) {
   /// inspection. The caller can open the returned world through the normal session handshake.
   public final class Creation {
     private final Engine engine;
+    private final WorldCreate writer;
     // Each process runner is single-use. Cancellation must reach whichever read is in progress.
     private final WorldInspect probe = new WorldInspect();
     private final WorldInspect inspect = new WorldInspect();
@@ -86,6 +87,7 @@ public record NewWorld(Path root, String world, Assembly assembly) {
 
     private Creation(Engine engine) {
       this.engine = engine;
+      writer = new WorldCreate(engine, root, world, assembly);
     }
 
     public World create() throws IOException {
@@ -97,7 +99,12 @@ public record NewWorld(Path root, String world, Assembly assembly) {
       var publication = new WorldFiles(root);
       try {
         probe.checkSupport(engine);
-        publication.write(files(), this::checkCancelled);
+        checkCancelled();
+        publication.claim();
+        checkCancelled();
+        publication.verify();
+        writer.run();
+        publication.capture(files());
         checkCancelled();
         var result = inspect.read(engine, root);
         if (!(result instanceof World opened)) throw refused(result);
@@ -117,10 +124,10 @@ public record NewWorld(Path root, String world, Assembly assembly) {
         if (failedAfterCancellation() && !(failure instanceof Cancelled)) {
           var stopped = new Cancelled();
           stopped.initCause(failure);
-          publication.undo(stopped);
+          publication.undo(stopped, writer.terminationConfirmed());
           throw stopped;
         }
-        publication.undo(failure);
+        publication.undo(failure, writer.terminationConfirmed());
         throw failure;
       }
     }
@@ -152,6 +159,7 @@ public record NewWorld(Path root, String world, Assembly assembly) {
       Thread.ofVirtual()
           .start(() -> {
             probe.cancel();
+            writer.cancel();
             inspect.cancel();
           });
     }

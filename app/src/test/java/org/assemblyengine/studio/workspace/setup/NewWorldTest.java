@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -18,7 +17,9 @@ import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.artifacts.WorldInspection.Assembly;
 import org.assemblyengine.studio.artifacts.WorldInspection.Point;
 import org.assemblyengine.studio.cli.Engine;
-import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.WorldCreate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -39,6 +40,28 @@ class NewWorldTest {
       "kind":"invalid","operation":null,"path":"world.ae","reason":"Missing header","settlement":null,"world":null}
       """;
 
+  private static final String CREATE =
+      "world create hall --assembly bay --dimension minecraft:overworld --min 0,-1,0 --max 15,15,15 --json";
+  private static final String PUBLISH =
+      """
+      mkdir .ae-world bay
+      printf '%s' '{"features":[],"format":2,"world":"hall"}' > .ae-world/format.json
+      cat > bay/assembly.ae <<'END'
+      assembly bay {
+        dimension = "minecraft:overworld"
+        bounds = { min = [0, -1, 0] max = [15, 15, 15] }
+      }
+      END
+      cat > world.ae <<'END'
+      world hall {
+        format = 2
+        language = 1
+      }
+      END
+      """;
+  private static final String CONFIRM =
+      "printf '%s\\n' '{\"assembly\":\"bay\",\"world\":\"hall\"}'";
+
   @TempDir Path temporary;
 
   private NewWorld world() throws IOException {
@@ -50,14 +73,29 @@ class NewWorldTest {
   }
 
   private Engine inspector(String probe, String command) throws IOException {
+    return engine(probe, PUBLISH + CONFIRM, command);
+  }
+
+  private Engine writer(String command) throws IOException {
+    return engine("printf '%s' '" + EMPTY + "'", command, "touch ../inspected; exit 2");
+  }
+
+  private Engine engine(String probe, String create, String inspect) throws IOException {
     Path executable = temporary.resolve("ae");
     Files.writeString(
         executable,
-        "#!/bin/sh\nset -eu\n[ \"$*\" = 'world inspect --json' ]\n"
+        "#!/bin/sh\nset -eu\n"
+            + "if [ \"$*\" = '"
+            + CREATE
+            + "' ]; then\n"
+            + "[ -z \"$(ls -A)\" ]\n"
+            + create
+            + "\nexit\nfi\n"
+            + "[ \"$*\" = 'world inspect --json' ]\n"
             + "if [ ! -f world.ae ]; then "
             + probe
             + "; exit; fi\n"
-            + command);
+            + inspect);
     assertTrue(executable.toFile().setExecutable(true));
     return Engine.of(executable);
   }
@@ -80,10 +118,7 @@ class NewWorldTest {
                 """
                 assembly bay {
                   dimension = "minecraft:overworld"
-                  bounds = {
-                    min = [0, -1, 0]
-                    max = [15, 15, 15]
-                  }
+                  bounds = { min = [0, -1, 0] max = [15, 15, 15] }
                 }
                 """),
             new NewWorld.File(
@@ -111,13 +146,40 @@ class NewWorldTest {
   @Test
   void thePinnedLegacyEngineCannotOpenTheNewWorld() throws IOException {
     var runtime = TestEngine.runtime();
-    assumeTrue(runtime.endsWith("9fc6bcc4c27d2eb00dce095c9c89d367d05639c3"));
+    assumeTrue(
+        runtime.endsWith("9fc6bcc4c27d2eb00dce095c9c89d367d05639c3")
+            || runtime.endsWith("89f8e41470391c6c3c0564757ded437f174ef46b"));
     assumeTrue(Files.isExecutable(runtime.resolve("ae")));
     var request = world();
     var creation = request.creation(Engine.of(runtime));
     var refusal = assertThrows(IOException.class, creation::create);
     assertTrue(refusal.getMessage().contains("world format 2"));
     assertFalse(Files.exists(request.root()));
+  }
+
+  @Test
+  void realEngineCreatesTheReviewedFilesWhenSupplied() throws IOException {
+    var runtime = System.getenv("AE_WORLD_CREATE_RUNTIME");
+    assumeTrue(runtime != null && !runtime.isBlank());
+    var request = world();
+    var opened = request.creation(Engine.of(Path.of(runtime))).create();
+    assertEquals(BAY, opened.assembly());
+    for (var file : request.files()) assertEquals(file.text(), Files.readString(file.path()));
+  }
+
+  @Test
+  void theReviewedCommandUsesTheActualValuesAndRequiresCreationPermission() throws IOException {
+    var assembly = new Assembly("shed", "test:lower", new Point(-9, -8, -7), new Point(4, 5, 6));
+    assertEquals(
+        "world create yard --assembly shed --dimension test:lower --min -9,-8,-7 --max 4,5,6 --json",
+        String.join(" ", WorldCreate.arguments("yard", assembly)));
+    var engine = matching();
+    var root = Files.createDirectory(world().root());
+    var invocation =
+        new Invocation(engine.executable(), root, WorldCreate.arguments("hall", BAY), engine);
+    var result = new ProcessRunner(1024).run(invocation);
+    assertTrue(result instanceof ProcessRunner.StartupFailure);
+    assertFalse(Files.exists(root.resolve("world.ae")));
   }
 
   @Test
@@ -160,23 +222,22 @@ class NewWorldTest {
   }
 
   @Test
-  void cancelBeforeWritingAndDuringPublicationLeavesNoWorld() throws Exception {
+  void cancelBeforeWritingLeavesNoWorld() throws IOException {
     var request = world();
     var first = request.creation(matching());
     first.cancel();
     assertThrows(InterruptedIOException.class, first::create);
     assertFalse(Files.exists(request.root()));
-    var second = request.creation(matching());
-    var steps =
-        new Steps() {
-          @Override
-          public void forceFile(Path path) {
-            second.cancel();
-          }
-        };
-    ScopedValue.where(DurableFiles.STEPS, steps)
-        .run(() -> assertThrows(InterruptedIOException.class, second::create));
-    assertFalse(Files.exists(request.root()));
+  }
+
+  @Test
+  void cancellationDuringCreationRetainsUnconfirmedFilesAndReportsTheFolder() throws Exception {
+    var request = world();
+    var marker = temporary.resolve("creating");
+    var engine = writer("printf partial > world.ae\ntouch ../creating\nexec sleep 12\n");
+    var stopped = cancelWhenStarted(request.creation(engine), marker);
+    assertEquals("partial", Files.readString(request.root().resolve("world.ae")));
+    assertTrue(stopped.getSuppressed()[0].getMessage().contains(request.root().toString()));
   }
 
   @Test
@@ -196,6 +257,11 @@ class NewWorldTest {
     var marker = temporary.resolve("inspecting");
     Files.deleteIfExists(marker);
     var creation = request.creation(inspector(edit + "touch ../inspecting\nexec sleep 12\n"));
+    return cancelWhenStarted(creation, marker);
+  }
+
+  private NewWorld.Cancelled cancelWhenStarted(NewWorld.Creation creation, Path marker)
+      throws Exception {
     var result =
         CompletableFuture.supplyAsync(
             () -> assertThrows(NewWorld.Cancelled.class, creation::create));
@@ -210,24 +276,47 @@ class NewWorldTest {
   }
 
   @Test
-  void failedPublicationRemovesOnlyItsOwnFiles() throws Exception {
+  void failedOrMalformedCreationNeverStartsInspection() throws IOException {
     var request = world();
-    var creation = request.creation(matching());
-    var steps =
-        new Steps() {
-          @Override
-          public void forceFile(Path path) throws IOException {
-            if (path.endsWith("assembly.ae")) {
-              Files.writeString(request.root().resolve("world.ae"), "someone else");
-              throw new IOException("disk full");
-            }
-          }
-        };
-    ScopedValue.where(DurableFiles.STEPS, steps)
-        .run(() -> assertThrows(IOException.class, creation::create));
-    assertEquals("someone else", Files.readString(request.root().resolve("world.ae")));
-    assertFalse(Files.exists(request.root().resolve("bay")));
-    assertFalse(Files.exists(request.root().resolve(".ae-world")));
+    for (var command :
+        List.of(
+            "printf '%s\\n' '{\"error\":\"refused\"}'; exit 1",
+            "exit 2",
+            "exit 4",
+            "echo malformed",
+            CONFIRM.replace("hall", "other"),
+            CONFIRM.replace("bay", "shed"),
+            CONFIRM + "; echo unexpected >&2",
+            CONFIRM + "; exit 1",
+            CONFIRM.replace("%s\\n", "%s"),
+            CONFIRM)) {
+      assertThrows(IOException.class, () -> request.creation(writer(command)).create());
+      assertFalse(Files.exists(request.root()));
+      assertFalse(Files.exists(temporary.resolve("inspected")));
+    }
+  }
+
+  @Test
+  void unconfirmedOrChangedFilesSurviveAndAreReported() throws IOException {
+    for (var command :
+        List.of(
+            "mkdir bay; printf incomplete > bay/assembly.ae; exit 4",
+            PUBLISH + "exit 1",
+            PUBLISH + CONFIRM.replace("hall", "other"),
+            PUBLISH + "printf changed > bay/assembly.ae\n" + CONFIRM,
+            PUBLISH + "printf foreign > keep\n" + CONFIRM,
+            PUBLISH + "rm world.ae\n" + CONFIRM)) {
+      var request =
+          new NewWorld(
+              Files.createTempDirectory(temporary, "case").toRealPath().resolve("world"),
+              "hall",
+              BAY);
+      var failure =
+          assertThrows(IOException.class, () -> request.creation(writer(command)).create());
+      assertTrue(failure.getSuppressed()[0].getMessage().contains(request.root().toString()));
+      assertTrue(Files.exists(request.root().resolve("bay/assembly.ae")));
+      assertFalse(Files.exists(request.root().resolveSibling("inspected")));
+    }
   }
 
   @Test
@@ -235,17 +324,8 @@ class NewWorldTest {
     var request = world();
     var marker = temporary.resolve("probing");
     var creation = request.creation(inspector("touch '" + marker + "'; exec sleep 12", "exit 2"));
-    var result =
-        CompletableFuture.supplyAsync(
-            () -> assertThrows(NewWorld.Cancelled.class, creation::create));
-    try {
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-      while (!Files.exists(marker) && System.nanoTime() < deadline) Thread.sleep(10);
-      assertTrue(Files.exists(marker));
-    } finally {
-      creation.cancel();
-    }
-    assertEquals(0, result.get(5, TimeUnit.SECONDS).getSuppressed().length);
+    var stopped = cancelWhenStarted(creation, marker);
+    assertEquals(0, stopped.getSuppressed().length);
     assertFalse(Files.exists(request.root()));
   }
 
@@ -254,18 +334,8 @@ class NewWorldTest {
     var request = world();
     for (var probe : List.of("malformed", EMPTY.replace("[2]", "[1]"), INSPECTION)) {
       var creation = request.creation(inspector("printf '%s' '" + probe + "'", "exit 2"));
-      var steps =
-          new Steps() {
-            @Override
-            public void forceFile(Path path) {
-              throw new AssertionError("Unexpected publication of " + path);
-            }
-          };
-      ScopedValue.where(DurableFiles.STEPS, steps)
-          .run(() -> {
-            var failure = assertThrows(IOException.class, creation::create);
-            assertTrue(failure.getMessage().contains("world format 2"));
-          });
+      var failure = assertThrows(IOException.class, creation::create);
+      assertTrue(failure.getMessage().contains("world format 2"));
       assertFalse(Files.exists(request.root()));
     }
   }
@@ -299,33 +369,18 @@ class NewWorldTest {
   @Test
   void replacingTheFolderDuringPublicationNeverDeletesItsReplacement() throws IOException {
     var request = world();
-    var creation = request.creation(matching());
     var moved = request.root().resolveSibling("moved");
-    var steps =
-        new Steps() {
-          @Override
-          public void forceFile(Path path) throws IOException {
-            Files.move(request.root(), moved);
-            Files.createDirectory(request.root());
-            Files.writeString(request.root().resolve("keep"), "other");
-          }
-        };
-    ScopedValue.where(DurableFiles.STEPS, steps)
-        .run(() -> assertThrows(IOException.class, creation::create));
+    var engine =
+        writer(
+            PUBLISH
+                + "mv '../First world' ../moved\n"
+                + "mkdir '../First world'\n"
+                + "printf other > '../First world/keep'\n"
+                + CONFIRM);
+    var failure = assertThrows(IOException.class, () -> request.creation(engine).create());
+    assertTrue(failure.getSuppressed()[0].getMessage().contains(request.root().toString()));
     assertEquals("other", Files.readString(request.root().resolve("keep")));
     assertTrue(Files.exists(moved.resolve(".ae-world/format.json")));
     assertFalse(Files.exists(request.root().resolve("world.ae")));
-  }
-
-  private abstract static class Steps implements DurableFiles.Steps {
-    @Override
-    public void move(Path temporary, Path target, CopyOption... options) {
-      throw new AssertionError();
-    }
-
-    @Override
-    public void forceFolder(Path folder) {
-      throw new AssertionError();
-    }
   }
 }
