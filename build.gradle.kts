@@ -114,6 +114,10 @@ tasks.test {
     inputs.file(studioDistribution)
     systemProperty("studio.test.distribution", studioDistribution.get().asFile.absolutePath)
     systemProperty("java.awt.headless", !providers.gradleProperty("studioDisplay").isPresent)
+    if (providers.gradleProperty("studioDisplay").isPresent) {
+        systemProperty("junit.jupiter.extensions.autodetection.enabled", "true")
+        systemProperty("studio.displayWatchdog", "true")
+    }
 }
 
 // Draws the shipped workspace in known states, for looking at before and after a visual change.

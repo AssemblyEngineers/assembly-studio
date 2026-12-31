@@ -1066,6 +1066,7 @@ val shellScreenshots = tasks.register<Test>("shellScreenshots") {
     }
     exposeRuntimeClasspath()
     systemProperty("java.awt.headless", "false")
+    systemProperty("studio.displayWatchdog", "true")
     jvmArgs(
         "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
         "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
