@@ -390,6 +390,33 @@ class RealSolveOutOfDateWorkspaceTest {
     assertTrue(Files.readString(site.resolve(file)).contains("protection a_guard {"));
   }
 
+  @Test
+  void refreshingAfterAnExternalRenameWithdrawsTheOpenDesignButKeepsItsText() throws Exception {
+    var source = "test_link a {}\n";
+    var site = openWorldLinks(source, "a");
+    var file = Path.of("bay/links.ae");
+    var moved = Path.of("bay/renamed.ae");
+    var editor = view.editorPanel();
+    SwingUtilities.invokeAndWait(() -> editor.open(file));
+    until(
+        "open the design", () -> ui(() -> file.equals(editor.currentFile()) && !editor.opening()));
+    assertTrue(engine.fileVersions().containsKey("bay/links.ae"));
+    Files.move(site.resolve(file), site.resolve(moved));
+    runWhenAvailable("file.refresh-site");
+    until(
+        "withdraw the missing file",
+        () ->
+            !engine.fileVersions().containsKey("bay/links.ae")
+                && reason("file.show-in-site-tree") != null
+                && model.designFiles().contains(moved));
+    assertFalse(model.designFiles().contains(file));
+    assertFalse(edt(editor::solveBuffers).containsKey("bay/links.ae"));
+    assertEquals(source, edt(editor::currentText));
+    SwingUtilities.invokeAndWait(() -> editor.open(moved));
+    until("serve the renamed design", () -> engine.fileVersions().containsKey("bay/renamed.ae"));
+    assertTrue(edt(editor::solveBuffers).containsKey("bay/renamed.ae"));
+  }
+
   private Path openWorldLinks(String links, String element) throws Exception {
     var ae = LinkSite.runtime().resolve("ae").toAbsolutePath().normalize();
     assertTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);

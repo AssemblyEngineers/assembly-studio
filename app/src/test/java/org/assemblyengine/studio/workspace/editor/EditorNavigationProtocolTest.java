@@ -13,6 +13,7 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -23,6 +24,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -51,18 +54,65 @@ class EditorNavigationProtocolTest {
   private List<LanguageServer.Element> elements = List.of(RENAME_SUBJECT);
   private final SessionOperations operations = new SessionOperations();
   private final HeldOpenDelivery delivery = new HeldOpenDelivery();
+  private final HashMap<String, Integer> versions = new HashMap<>();
 
   @BeforeEach
   void openSite() throws Exception {
     for (Path file : List.of(SITE, TARGET, OTHER)) Files.writeString(root.resolve(file), DESIGN);
     var site = DemoSite.openLocal(root);
+    openEditor(site);
+    openTab(SITE);
+  }
+
+  private void openEditor(DemoSite site) throws Exception {
     editor =
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
           return new EditorPanel(
               site, ignored -> {}, ignored -> null, operations, language(), delivery);
         });
-    openTab(SITE);
+  }
+
+  @Test
+  void aDelayedWorldReadCannotBringBackARenamedDesign() throws Exception {
+    closeSite();
+    versions.clear();
+    root = root.toRealPath();
+    Files.delete(root.resolve(SITE));
+    Files.createDirectory(root.resolve("bay"));
+    Files.createDirectory(root.resolve(".ae-world"));
+    Files.writeString(root.resolve(WorldFormat.FORMAT), WorldFormat.newDeclaration("hall", "bay"));
+    Files.writeString(root.resolve("world.ae"), "world hall {}");
+    Files.writeString(root.resolve("bay/assembly.ae"), "assembly bay {}");
+    var point = new WorldInspection.Point(0, 0, 0);
+    var assembly = new WorldInspection.Assembly("bay", "minecraft:overworld", point, point);
+    var world = new WorldInspection.World(WorldFormat.read(root, "hall", "bay"), assembly, null);
+    var site = DemoSite.openWorld(world);
+    openEditor(site);
+    openTab(Path.of("world.ae"));
+    var original = Path.of("bay/target.ae");
+    var renamed = Path.of("bay/other.ae");
+    Files.writeString(root.resolve(original), DESIGN);
+    var earlierScan = site.discoverDesignFiles();
+    SwingUtilities.invokeAndWait(() -> editor.open(original));
+    var held = delivery();
+    Files.move(root.resolve(original), root.resolve(renamed));
+    site.publishDesignFiles(site.discoverDesignFiles());
+    site.publishDesignFiles(earlierScan);
+    SwingUtilities.invokeAndWait(held);
+    SwingUtilities.invokeAndWait(delivery());
+    assertEquals(List.of(renamed), site.designFiles());
+    assertFalse(versions.containsKey("bay/target.ae"));
+    assertFalse(editor.solveBuffers().containsKey("bay/target.ae"));
+    assertTrue(onEdt(() -> editor.openTab(original) == null));
+    openTab(renamed);
+    assertTrue(versions.containsKey("bay/other.ae"));
+    Files.delete(root.resolve(renamed));
+    site.publishDesignFiles(site.discoverDesignFiles());
+    SwingUtilities.invokeAndWait(editor::followDocuments);
+    assertFalse(versions.containsKey("bay/other.ae"));
+    assertFalse(editor.solveBuffers().containsKey("bay/other.ae"));
+    assertEquals(DESIGN, onEdt(editor::currentText));
   }
 
   @AfterEach
@@ -282,6 +332,9 @@ class EditorNavigationProtocolTest {
             new Class<?>[] {LanguageServer.class},
             (proxy, method, args) ->
                 switch (method.getName()) {
+                  case "fileVersions" -> versions;
+                  case "openDocument" -> versions.put(args[0].toString(), 1);
+                  case "closeDocument" -> versions.remove(args[0].toString());
                   case "elements", "shownElements" -> elements;
                   case "retainedTarget" ->
                       Optional.of(new LanguageServer.ElementKey("target.ae", 0, 0, "binding"));

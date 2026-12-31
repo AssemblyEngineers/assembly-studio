@@ -24,6 +24,7 @@ final class ReviewSiteAccess implements ReviewSite {
   private final LanguageServer lsp;
   private final WorkspaceEngine engines;
   private final BooleanSupplier disposed;
+  private final Runnable followDocuments;
 
   /// @param disposed whether the window has been disposed, read on the thread that asks
   ReviewSiteAccess(
@@ -31,18 +32,21 @@ final class ReviewSiteAccess implements ReviewSite {
       SiteTree tree,
       LanguageServer lsp,
       WorkspaceEngine engines,
-      BooleanSupplier disposed) {
+      BooleanSupplier disposed,
+      Runnable followDocuments) {
     this.site = site;
     this.tree = tree;
     this.lsp = lsp;
     this.engines = engines;
     this.disposed = disposed;
+    this.followDocuments = followDocuments;
   }
 
   @Override
   public void published(DemoSite.Listing files) {
     if (disposed.getAsBoolean()) return;
     site.publishDesignFiles(files);
+    followDocuments.run();
     tree.refresh();
     lsp.watchedFilesChanged();
   }

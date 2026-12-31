@@ -2046,7 +2046,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private ProposalController createReview() {
     var scene = new ReviewScene(view3d, layers, marks);
-    var reviewSite = new ReviewSiteAccess(site, tree, lsp, engines, () -> disposed);
+    var reviewSite =
+        new ReviewSiteAccess(site, tree, lsp, engines, () -> disposed, editor::followDocuments);
     var review =
         new ProposalController(
             site,
@@ -3326,6 +3327,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void refreshArtifactViews(SiteArtifactReads.Catalog state) {
     site.publishDesignFiles(state.designs());
+    editor.followDocuments();
     tree.setDeclaredComponents(state.components());
     tree.refresh();
     siteCommands.engineConnection().refreshStored();

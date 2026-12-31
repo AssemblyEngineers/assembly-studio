@@ -288,10 +288,24 @@ public final class DemoSite implements WorldSite {
     inventory = inventory(designs, textFiles);
   }
 
+  /// A listing published after this point can supersede a read still waiting for delivery.
+  public synchronized long beforeDocumentRead() {
+    return published;
+  }
+
+  public boolean isWorldDesign(Path file) {
+    return world != null && world.isDesign(file);
+  }
+
+  /// A newer listing that omitted the design may have observed its removal or rename.
+  public synchronized boolean needsFreshRead(Path file, long beforeRead) {
+    return published > beforeRead && isWorldDesign(file) && !inventory.designs().contains(file);
+  }
+
   /// A successful scoped read can reach a new design before the watcher publishes its listing.
   /// Include it before the editor decides whether to serve it and allow edits.
   public synchronized boolean includeOpenedDesign(Path file) {
-    if (world == null || !world.isDesign(file) || inventory.designs().contains(file)) return false;
+    if (!isWorldDesign(file) || inventory.designs().contains(file)) return false;
     addDesignFile(file);
     return true;
   }

@@ -1850,6 +1850,11 @@ public final class EditorPanel extends ToolWindow
     public void remove(Tab tab) {
       removeTab(tab);
     }
+
+    @Override
+    public void followDocuments() {
+      EditorPanel.this.followDocuments();
+    }
   }
 
   public List<Tab> openTabs() {
@@ -1896,13 +1901,13 @@ public final class EditorPanel extends ToolWindow
 
   /// Has the open tabs follow the disk.
   public void followDisk() {
-    followLock();
+    followDocuments();
     fileOperations.followDisk(operations);
   }
 
   /// Follows the disk as [#followDisk] does, and then has the engine check again.
   public void refreshOpenFilesFromDisk() {
-    followLock();
+    followDocuments();
     fileOperations.refreshOpenFilesFromDisk(operations);
   }
 
@@ -2281,6 +2286,12 @@ public final class EditorPanel extends ToolWindow
       OpenAttempt attempt,
       EditorNavigation.PendingOpen pending,
       EditorFileOperations.OpenResult read) {
+    if (read.document() != null
+        && navigation.loading(pending)
+        && site.needsFreshRead(pending.file(), read.beforeRead())) {
+      startLocationRead(attempt, pending);
+      return;
+    }
     var disposition = navigation.finishLoading(pending);
     var request = attempt.request();
     if (gate.closing() || disposition == Destination.ABANDON) {
@@ -2594,16 +2605,18 @@ public final class EditorPanel extends ToolWindow
         && (site.isDemo() || DesignFiles.isDesign(site.root(), inside));
   }
 
-  /// The server refuses a library's file once the lock no longer names its library, and a refused
-  /// document would hold every design check back. So this is asked again when the lock can have
-  /// changed and when a server starts.
-  private void followLock() {
+  /// Keep the tab and its edits, but withdraw an overlay when a world design disappears or a
+  /// library leaves the lock. A returning design must also have a successful disk read.
+  public void followDocuments() {
     if (site.isDemo()) return;
     for (var tab : List.copyOf(openTabs)) {
       var file = tab.editor.file();
-      if (!DesignFiles.inLibraryStore(insideSite(file))) continue;
-      boolean taken = engineTakes(file);
-      if (site.world().isPresent() && !taken) {
+      var inside = insideSite(file);
+      boolean worldDesign = site.isWorldDesign(inside);
+      boolean library = DesignFiles.inLibraryStore(inside);
+      if (!library && !worldDesign) continue;
+      boolean taken = engineTakes(file) && (!worldDesign || !tab.unreadable());
+      if (library && site.world().isPresent() && !taken) {
         // A world library tab is read-only. Its grid belongs to the same tab and must go too.
         removeTab(tab);
         reportHistory(
@@ -2962,7 +2975,7 @@ public final class EditorPanel extends ToolWindow
 
   /// Refreshes diagnostics, banners and tab marks without replacing document text.
   public void refresh(boolean selectionMissing) {
-    followLock();
+    followDocuments();
     markSelectedElement();
     for (var tab : openTabs) {
       tab.editor.refresh();

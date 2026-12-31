@@ -56,6 +56,8 @@ final class EditorFileOperations {
 
     /// Closes a tab without asking.
     void remove(Tab tab);
+
+    void followDocuments();
   }
 
   private final EditorFileQueue queue;
@@ -138,23 +140,25 @@ final class EditorFileOperations {
     saved = told;
   }
 
-  record OpenResult(@Nullable StudioDocument document, @Nullable IOException error) {}
+  record OpenResult(
+      @Nullable StudioDocument document, @Nullable IOException error, long beforeRead) {}
 
   void open(DemoSite site, Path file, Consumer<Runnable> dispatcher, Consumer<OpenResult> done) {
     queue.read(() -> readOpen(site, file), dispatcher, done);
   }
 
   private static OpenResult readOpen(DemoSite site, Path file) {
+    long beforeRead = site.beforeDocumentRead();
     try {
       var document =
           site.world().isPresent()
               ? StudioDocument.openWorld(site, file)
               : StudioDocument.openInSite(site.root(), file);
-      return new OpenResult(document, null);
+      return new OpenResult(document, null, beforeRead);
     } catch (IOException error) {
-      return new OpenResult(null, error);
+      return new OpenResult(null, error, beforeRead);
     } catch (UncheckedIOException error) {
-      return new OpenResult(null, error.getCause());
+      return new OpenResult(null, error.getCause(), beforeRead);
     }
   }
 
@@ -792,6 +796,7 @@ final class EditorFileOperations {
       if (staged != null)
         reloaded |= settleDisk(tab, target.document(), staged) == DiskCheck.RELOADED;
     }
+    display.followDocuments();
     if (reloaded) gate.changed();
     return superseded;
   }
