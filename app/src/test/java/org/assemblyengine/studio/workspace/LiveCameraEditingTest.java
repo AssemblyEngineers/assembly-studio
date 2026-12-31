@@ -89,7 +89,7 @@ class LiveCameraEditingTest extends LiveCameraSupport {
     var view = live.view();
     try {
       show(view, ViewMode.PLAN);
-      SwingUtilities.invokeAndWait(() -> view.reveal("berm"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.berm"));
       await(() ->
           edt(() -> {
             var address = view.elementInspector().currentAddress();

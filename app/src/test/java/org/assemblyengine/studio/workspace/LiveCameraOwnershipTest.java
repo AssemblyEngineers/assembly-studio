@@ -50,7 +50,7 @@ class LiveCameraOwnershipTest extends LiveCameraSupport {
       show(view, ViewMode.PLAN);
       assertView(view, top, camera, -56, 8, area, "Top to 3D and straight back");
 
-      SwingUtilities.invokeAndWait(() -> view.reveal("berm"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.berm"));
       await(() ->
           edt(() -> {
             var id = inspector.currentAddress();
@@ -58,7 +58,7 @@ class LiveCameraOwnershipTest extends LiveCameraSupport {
           }));
       var berm = edt(inspector::currentAddress);
       assertView(view, top, camera, -56, 8, berm, "Select berm");
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       await(() -> area.equals(edt(inspector::currentAddress)));
       assertView(view, top, camera, -56, 8, area, "Select grade again");
 

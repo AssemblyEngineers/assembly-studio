@@ -42,13 +42,13 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
     var live = openWorkspace(Theme.DARK, fixture);
     var view = live.view();
     try {
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       layoutWindow(view);
       await(() -> edt(view.view3dPane()::cameraFramed));
       SwingUtilities.invokeAndWait(
           () -> view.view3dPane().moveTo(new Camera(400, 0, 400, AWAY_FROM_SITE, 0.5, 20)));
       Files.writeString(
-          fixture.site().resolve("marker.ae"),
+          fixture.site().resolve("bay/marker.ae"),
           """
           cells marker {
             box = { min = [2, -64, 2] max = [4, -64, 4] }
@@ -56,21 +56,21 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
           }
           """);
       live.engine().watchedFilesChanged();
-      await(() -> live.engine().elements().stream().anyMatch(e -> e.name().equals("marker")));
+      await(() -> live.engine().elements().stream().anyMatch(e -> e.name().equals("bay.marker")));
       // The site's list of files learns of the new file a little after the engine does.
       await(
           () ->
               edt(() -> {
-                view.reveal("marker");
+                view.reveal("bay.marker");
                 var members = view.elementInspector().currentMembers();
-                return members != null && members.members().element().name().equals("marker");
+                return members != null && members.members().element().name().equals("bay.marker");
               }),
           () -> "Marker was not selected: " + outOfView(view));
       assertDistantMarkerHasShowAction(view);
       SwingUtilities.invokeAndWait(
           () -> view.view3dPane().moveTo(new Camera(400, 0, 400, AWAY_FROM_SITE, 0.5, 20)));
       await(
-          () -> "The new element marker is out of view".equals(outOfView(view)),
+          () -> "The new element bay.marker is out of view".equals(outOfView(view)),
           () ->
               "No new element notice: "
                   + outOfView(view)
@@ -78,7 +78,7 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
                   + edt(view.view3dPane()::selectionOutOfView)
                   + " / "
                   + live.engine().elements().stream()
-                      .filter(e -> e.name().equals("marker"))
+                      .filter(e -> e.name().equals("bay.marker"))
                       .findFirst()
                       .map(e -> String.valueOf(e.box()))
                       .orElse("none")
@@ -107,12 +107,12 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
           () -> outOfView(view) != null && !outOfView(view).startsWith("The new element"),
           () -> "Still new after it was shown: " + outOfView(view));
       // Grade was there when the site opened, so it is never new.
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       await(
           () -> outOfView(view) != null && !outOfView(view).startsWith("The new element"),
           () -> "Grade named new: " + outOfView(view));
       // An element the builder has seen is left alone however far away they take the camera.
-      SwingUtilities.invokeAndWait(() -> view.reveal("marker"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.marker"));
       SwingUtilities.invokeAndWait(
           () -> view.view3dPane().moveTo(new Camera(3, -64, 3, 2, 0.5, 4000)));
       await(
@@ -145,7 +145,7 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
           // Undo puts the block back in site.ae, unsaved, ready to be moved a second time.
           var undone = edt(() -> view.editorPanel().replayDesign(false)).get(20, TimeUnit.SECONDS);
           assertEquals(Optional.empty(), undone);
-          await(() -> !Files.exists(fixture.site().resolve("marker.ae")));
+          await(() -> !Files.exists(fixture.site().resolve("bay/marker.ae")));
           await(
               () ->
                   edt(() ->
@@ -166,13 +166,13 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
       awaitAgentPlan(live);
       keepAgentPosts(view);
       // Keep preserves the selection and reports the agent's unseen elements.
-      assertEquals("marker", edt(view::selectedElementForTest));
+      assertEquals("bay.marker", edt(view::selectedElementForTest));
       await(
           () -> "2 new elements are too far away to see".equals(outOfView(view)),
           () -> "The agent's new elements were not named: " + outOfView(view));
       // Move the caret away from marker before clearing its selection so the plan stands alone.
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("site.ae")));
-      await(() -> edt(() -> view.caretPlace().startsWith("site.ae:")));
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("bay/assembly.ae")));
+      await(() -> edt(() -> view.caretPlace().startsWith("bay/assembly.ae:")));
       SwingUtilities.invokeAndWait(() -> view.selectElementForTest(null));
       await(
           () -> edt(view::selectedPlanId) != null && edt(view::selectedElementForTest) == null,
@@ -222,7 +222,7 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
       });
       var undone = edt(() -> view.editorPanel().replayDesign(false)).get(20, TimeUnit.SECONDS);
       assertEquals(Optional.empty(), undone);
-      await(() -> !Files.exists(fixture.site().resolve("marker.ae")));
+      await(() -> !Files.exists(fixture.site().resolve("bay/marker.ae")));
       await(
           () -> outOfView(view) == null,
           () ->
@@ -236,12 +236,12 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
       // Redo puts back an element the builder already saw, so it stays out of the notice.
       var redone = edt(() -> view.editorPanel().replayDesign(true)).get(20, TimeUnit.SECONDS);
       assertEquals(Optional.empty(), redone);
-      awaitReported(live, List.of("grade", "marker"), List.of());
+      awaitReported(live, List.of("bay.grade", "bay.marker"), List.of());
       var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
       SwingUtilities.invokeAndWait(() -> view.editorPanel().saveAll(saved::complete));
       assertNull(saved.get(20, TimeUnit.SECONDS).error(), "the design was not saved");
       await(() -> !edt(() -> view.editorPanel().isBusy()));
-      awaitReported(live, List.of("grade", "marker"), List.of());
+      awaitReported(live, List.of("bay.grade", "bay.marker"), List.of());
       assertNull(outOfView(view), "Redo named the block again");
 
       openAgentPosts(view, fixture, false);
@@ -276,16 +276,16 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
       layoutWindow(view);
       SwingUtilities.invokeAndWait(() -> view.view3dPane().moveTo(far));
       // The builder fixes grade.ae: its elements were there all along.
-      Files.writeString(site.resolve("grade.ae"), grade);
-      awaitReported(live, List.of("grade", "marker"), List.of());
+      Files.writeString(site.resolve("bay/grade.ae"), grade);
+      awaitReported(live, List.of("bay.grade", "bay.marker"), List.of());
       // The builder renames marker: it is the same element.
       Files.writeString(
-          site.resolve("marker.ae"), MARKER.strip().replace("marker", "beacon") + "\n");
-      awaitReported(live, List.of("grade", "beacon"), List.of("marker"));
+          site.resolve("bay/marker.ae"), MARKER.strip().replace("marker", "beacon") + "\n");
+      awaitReported(live, List.of("bay.grade", "bay.beacon"), List.of("bay.marker"));
       assertNull(outOfView(view), "an element that was there before is named as new");
       // Only an element that was not there before is new.
       Files.writeString(
-          site.resolve("posts.ae"),
+          site.resolve("bay/posts.ae"),
           """
           cells east_post {
             box = { min = [12, -64, 2] max = [12, -62, 2] }
@@ -293,19 +293,19 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
           }
           """);
       await(
-          () -> "The new element east_post is too far away to see".equals(outOfView(view)),
+          () -> "The new element bay.east_post is too far away to see".equals(outOfView(view)),
           () -> "Not only the new element was named: " + outOfView(view));
       // A new element written where a deleted one started, as the agent writes one in place of a
       // block, is new: it is not the same thing renamed.
       Files.writeString(
-          site.resolve("marker.ae"),
+          site.resolve("bay/marker.ae"),
           """
           cells tower {
             box = { min = [2, -64, 2] max = [2, -60, 2] }
             block = "minecraft:stone"
           }
           """);
-      awaitReported(live, List.of("grade", "tower"), List.of("beacon"));
+      awaitReported(live, List.of("bay.grade", "bay.tower"), List.of("bay.beacon"));
       await(
           () -> "2 new elements are too far away to see".equals(outOfView(view)),
           () -> "The element written in place of another was not named new: " + outOfView(view));

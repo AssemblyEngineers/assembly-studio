@@ -50,6 +50,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -172,20 +173,20 @@ abstract class LiveCameraSupport {
     }
   }
 
-  record Fixture(Path site, StudioPreferences preferences) {}
+  record Fixture(Path site, StudioPreferences preferences, Path executable) {}
 
   Fixture fixture() throws Exception {
     var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
     var site = fixture.site();
     var preferences = fixture.preferences(temporary.resolve("state"));
-    return new Fixture(site, preferences);
+    return new Fixture(site, preferences, fixture.engine());
   }
 
   Earthwork openWorkspace(Theme theme, Fixture fixture) throws Exception {
     return openWorkspace(
         Theme.DARK,
         fixture,
-        engine -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")));
+        engine -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade")));
   }
 
   /// Opens the fixture's site and waits until `opened` holds of its engine.
@@ -203,7 +204,9 @@ abstract class LiveCameraSupport {
       Consumer<WorkspaceView> made)
       throws Exception {
     var site = fixture.site();
-    var model = DemoSite.openLocal(site);
+    var ae = fixture.executable();
+    if (Files.exists(site.resolve("site.ae"))) WorldServeFixture.convert(ae, site);
+    var model = DemoSite.openWorld(WorldServeFixture.scope(ae, site).inspection());
     var window = new Focus();
     var standIns = new StandIns();
     var view =
@@ -231,8 +234,8 @@ abstract class LiveCameraSupport {
             engine.state() == LanguageServer.State.READY
                 || engine.state() == LanguageServer.State.PAUSED,
         () -> "The fixture engine did not become ready: " + engine.state());
-    try (var snapshots = Files.list(site.resolve(".ae/snapshots"));
-        var registries = Files.list(site.resolve(".ae/registry"))) {
+    try (var snapshots = Files.list(site.resolve(".ae-world/snapshots"));
+        var registries = Files.list(site.resolve(".ae-world/registry"))) {
       engine
           .setContext(
               LanguageContext.Change.select(selector(snapshots.toList())),
@@ -247,7 +250,7 @@ abstract class LiveCameraSupport {
     var live = openWorkspace(Theme.DARK, fixture());
     var view = live.view();
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("grade");
+      view.reveal("bay.grade");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     await(() -> edt(() -> view.elementInspector().currentAddress() != null));
@@ -559,7 +562,7 @@ abstract class LiveCameraSupport {
     SwingUtilities.invokeAndWait(
         () -> view.view3dPane().moveTo(new Camera(3, -64, 3, 2, 0.5, 4000)));
     await(
-        () -> "The new element marker is too far away to see".equals(outOfView(view)),
+        () -> "The new element bay.marker is too far away to see".equals(outOfView(view)),
         () ->
             "No notice for a new element too small to see: "
                 + outOfView(view)
@@ -618,7 +621,7 @@ abstract class LiveCameraSupport {
 
   static void prepareMarkerMove(Earthwork live, Fixture fixture) throws Exception {
     var view = live.view();
-    SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+    SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
     layoutWindow(view);
     await(() -> edt(view.view3dPane()::cameraFramed));
     SwingUtilities.invokeAndWait(() -> {
@@ -636,9 +639,9 @@ abstract class LiveCameraSupport {
                       mover)
                   .primaryButton()
                   .doClick());
-      view.editorPanel().open(Path.of("site.ae"));
+      view.editorPanel().open(Path.of("bay/assembly.ae"));
     });
-    await(() -> edt(() -> view.caretPlace().startsWith("site.ae:")));
+    await(() -> edt(() -> view.caretPlace().startsWith("bay/assembly.ae:")));
     SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append(MARKER));
   }
 
@@ -651,7 +654,7 @@ abstract class LiveCameraSupport {
                 + edt(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
     var turn = edt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
     Files.writeString(
-        fixture.site().resolve("posts.ae"),
+        fixture.site().resolve("bay/posts.ae"),
         """
         cells east_post {
           box = { min = [12, -64, 2] max = [12, -62, 2] }
@@ -745,8 +748,8 @@ abstract class LiveCameraSupport {
   static void makePlan(Fixture fixture) throws Exception {
     var site = fixture.site();
     String snapshot, registry;
-    try (var snapshots = Files.list(site.resolve(".ae/snapshots"));
-        var registries = Files.list(site.resolve(".ae/registry"))) {
+    try (var snapshots = Files.list(site.resolve(".ae-world/snapshots"));
+        var registries = Files.list(site.resolve(".ae-world/registry"))) {
       snapshot =
           snapshots
               .map(path -> path.getFileName().toString())
@@ -759,7 +762,15 @@ abstract class LiveCameraSupport {
     var ae = fixture.preferences().enginePath().orElseThrow();
     var process =
         new ProcessBuilder(
-                ae.toString(), "--json", "plan", "--snapshot", snapshot, "--registry", registry)
+                ae.toString(),
+                "--json",
+                "plan",
+                "--snapshot",
+                snapshot,
+                "--registry",
+                registry,
+                "--assembly",
+                "bay")
             .directory(site.toFile())
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start();
@@ -837,7 +848,7 @@ abstract class LiveCameraSupport {
     await(
         () ->
             live.engine().diagnostics().stream()
-                .anyMatch(d -> d.code().equals("AE2002") && d.file().equals("site.ae")),
+                .anyMatch(d -> d.code().equals("AE2002") && d.file().equals("bay/assembly.ae")),
         () ->
             "Move "
                 + move
@@ -878,7 +889,7 @@ abstract class LiveCameraSupport {
                 + live.engine().diagnostics());
 
     await(
-        () -> "The new element marker is too far away to see".equals(outOfView(view)),
+        () -> "The new element bay.marker is too far away to see".equals(outOfView(view)),
         () ->
             "Move "
                 + move
@@ -893,10 +904,11 @@ abstract class LiveCameraSupport {
                 + " / selected "
                 + edt(view::selectedElementForTest)
                 + " / site.ae "
-                + edt(() -> view.editorPanel().openDesignText(Path.of("site.ae")).orElse("closed"))
+                + edt(() ->
+                    view.editorPanel().openDesignText(Path.of("bay/assembly.ae")).orElse("closed"))
                 + " / marker.ae tab "
                 + edt(() ->
-                    view.editorPanel().openDesignText(Path.of("marker.ae")).orElse("closed")));
+                    view.editorPanel().openDesignText(Path.of("bay/marker.ae")).orElse("closed")));
   }
 
   record NavigationFrames(Frame top, Frame side, Frame scene, Camera camera) {}
@@ -967,7 +979,7 @@ abstract class LiveCameraSupport {
       int at = source.getText().indexOf(from);
       assertTrue(at >= 0);
       source.replaceRange("[4, -64, 6]", at, at + from.length());
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
     pickMember(live, area);
     var solve = "extension.earthworks.action.solve";

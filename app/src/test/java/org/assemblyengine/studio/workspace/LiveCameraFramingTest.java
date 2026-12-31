@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -25,6 +26,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.Test;
 
 /// Each view frames the design on the first visit and returns to its own frame later.
@@ -136,7 +138,7 @@ class LiveCameraFramingTest extends LiveCameraSupport {
         openWorkspace(
             Theme.DARK,
             fixture(),
-            engine -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+            engine -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade")),
             workspace ->
                 workspace
                     .view3dPane()
@@ -164,7 +166,7 @@ class LiveCameraFramingTest extends LiveCameraSupport {
       for (var camera : cameras) assertAreaFilled(view, camera, "at " + camera);
       assertAreaFilled(view, "first");
       var first = edt(view.view3dPane()::camera);
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       await(() -> edt(() -> view.elementInspector().currentAddress() != null));
       layoutWindow(view);
       assertEquals(first, edt(view.view3dPane()::camera), "Selecting grade reframed the view");
@@ -248,7 +250,7 @@ class LiveCameraFramingTest extends LiveCameraSupport {
     Frame side;
     Camera camera;
     try {
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       await(() -> edt(() -> named(view.elementInspector(), "shape-areas-1-box")) != null);
       layoutWindow(view);
       assertEquals(ViewMode.SCENE, edt(view.view3dPane()::mode), "A new site opens on 3D");
@@ -279,20 +281,21 @@ class LiveCameraFramingTest extends LiveCameraSupport {
             Theme.DARK,
             new Fixture(
                 fixture.site(),
-                new StudioPreferences(temporary.resolve("state/preferences.properties"))));
+                new StudioPreferences(temporary.resolve("state/preferences.properties")),
+                fixture.executable()));
     var restored = reopened.view();
     try {
       await(() -> pad.equals(edt(restored.elementInspector()::currentAddress)));
       layoutWindow(restored);
       assertView(restored, side, camera, -56, 8, pad, "Reopened in Side");
       assertEquals(
-          "grade",
+          "bay.grade",
           edt(() -> restored.elementInspector().currentMembers().members().element().name()));
-      assertEquals(Path.of("grade.ae"), edt(restored.editorPanel()::currentFile));
+      assertEquals(Path.of("bay/grade.ae"), edt(restored.editorPanel()::currentFile));
       assertEquals(6, edt(restored.editorPanel()::caretLine));
       assertEquals(11, edt(restored.editorPanel()::caretColumn));
       assertEquals(
-          List.of("site.ae", "grade.ae"),
+          List.of("world.ae", "bay/grade.ae"),
           edt(() ->
               restored.editorPanel().places().open().stream().map(tab -> tab.file()).toList()));
       ReviewScreenshotTest.shootEveryTheme("view-reopened-side", restored, WINDOW);
@@ -313,7 +316,12 @@ class LiveCameraFramingTest extends LiveCameraSupport {
         fixture.site().resolve("east.ae"),
         "cells east {\n  box = { min = [13, -60, 13] max = [15, -60, 15] }\n"
             + "  block = \"minecraft:stone\"\n}\n");
-    SiteStateStore.open(fixture.preferences().siteStatesDirectory(), fixture.site())
+    var root = WorldServeFixture.convert(fixture.executable(), fixture.site());
+    var scope =
+        new SiteScope(
+            fixture.site(), WorldServeFixture.scope(fixture.executable(), root).inspection());
+    SiteStateStore.open(
+            scope.windowSettings(fixture.preferences().siteStatesDirectory()), fixture.site())
         .save(
             SiteState.empty()
                 .withView(
@@ -325,16 +333,16 @@ class LiveCameraFramingTest extends LiveCameraSupport {
                         null,
                         null,
                         null,
-                        new SiteState.Selection("east.ae", "east", null, -1, null)))
+                        new SiteState.Selection("bay/east.ae", "bay.east", null, -1, null)))
                 .withTabs(
                     new SiteState.Tabs(
-                        List.of(new SiteState.OpenTab("east.ae", 1, 1)), "east.ae")));
+                        List.of(new SiteState.OpenTab("bay/east.ae", 1, 1)), "bay/east.ae")));
     var narrow = new Dimension(1280, 900);
     var live =
         openWorkspace(
             Theme.DARK,
             fixture,
-            engine -> engine.elements().stream().anyMatch(e -> e.name().equals("east")),
+            engine -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.east")),
             workspace -> {
               workspace.setSize(narrow);
               for (int pass = 0; pass < 6; pass++) layout(workspace);
@@ -345,7 +353,7 @@ class LiveCameraFramingTest extends LiveCameraSupport {
           () ->
               edt(() ->
                   view.elementInspector().currentMembers() != null
-                      && "east"
+                      && "bay.east"
                           .equals(
                               view.elementInspector().currentMembers().members().element().name())),
           () -> "The selection was not put back");
