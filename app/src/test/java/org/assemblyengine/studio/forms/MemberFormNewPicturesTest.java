@@ -142,31 +142,31 @@ class MemberFormNewPicturesTest {
   @Test
   void listsKeepLibraryAndForeignNamesWhenPickingAnAssemblyName() throws Exception {
     edt(() -> {
-      elements = List.of("yard.arch", "catalog.arch", "other.arch");
-      spellings = Map.of("yard.arch", "arch");
-      var existing = List.of("catalog.arch", "other.arch");
+      elements = List.of("yard.arch", "yard.beam", "other.arch");
+      spellings = Map.of("yard.arch", "arch", "yard.beam", "beam");
+      var existing = List.of("beam", "other.arch");
       open(member("type", MemberType.ELEMENTS, true, new MemberValue.ElementsValue(existing)));
       form.onPickReference((picked, cancelled) -> () -> {});
       var list = list();
       list.runAction("inspector.pickReference");
       list.acceptPicked(new ReferenceList.Reference("yard.arch", "", "", false));
       assertEquals(
-          Optional.of(new MemberValue.ElementsValue(List.of("catalog.arch", "other.arch", "arch"))),
+          Optional.of(new MemberValue.ElementsValue(List.of("beam", "other.arch", "arch"))),
           writes.getLast().value());
       writes.getLast().done().accept(MemberForm.Submission.APPLIED);
-      assertEquals(List.of("catalog.arch", "other.arch", "yard.arch"), referenceNames(list));
+      assertEquals(List.of("yard.beam", "other.arch", "yard.arch"), referenceNames(list));
     });
   }
 
   @Test
   void aNestedReferenceListWritesAnArrayEvenWhenTheOptionalFieldWasAbsent() throws Exception {
     edt(() -> {
-      elements = List.of("yard.arch", "catalog.beam");
-      spellings = Map.of("yard.arch", "arch");
+      elements = List.of("yard.arch", "yard.beam");
+      spellings = Map.of("yard.arch", "arch", "yard.beam", "beam");
       var rows =
           List.of(
               Map.<String, MemberValue>of(
-                  "sources", new MemberValue.ElementsValue(List.of("catalog.beam"))),
+                  "sources", new MemberValue.ElementsValue(List.of("beam"))),
               Map.<String, MemberValue>of());
       open(
           new Member(

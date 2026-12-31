@@ -5,7 +5,6 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.ui.kit.ReferenceList.Reference;
 import org.jspecify.annotations.Nullable;
@@ -14,23 +13,16 @@ import org.jspecify.annotations.Nullable;
 final class DesignNames {
   private DesignNames() {}
 
-  /// Only declarations in this assembly lose its prefix. A library namespace can have the same
-  /// spelling as the assembly, and a foreign declaration can have the same local name.
+  /// The Engine qualifies every element of this assembly, including installed library elements.
+  /// Their storage paths govern edit access, while the element ID governs reference spelling.
   static Map<String, String> spellings(List<Element> elements, @Nullable String assembly) {
     if (assembly == null) return Map.of();
     var prefix = assembly + ".";
-    var root = Path.of(assembly);
     var spellings = new LinkedHashMap<String, String>();
     for (var element : elements) {
       if (!element.name().startsWith(prefix)) continue;
       var local = element.name().substring(prefix.length());
-      if (!local.matches("[a-z][a-z0-9_]*")) continue;
-      try {
-        if (DesignFiles.acceptsElements(Path.of(element.path()), root))
-          spellings.put(element.name(), local);
-      } catch (InvalidPathException ignored) {
-        // A path we cannot identify as local cannot justify dropping the namespace.
-      }
+      if (local.matches("[a-z][a-z0-9_]*")) spellings.put(element.name(), local);
     }
     return Map.copyOf(spellings);
   }

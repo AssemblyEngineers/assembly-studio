@@ -70,6 +70,8 @@ def main():
                         help="Destination site; defaults to the checked-in fixture")
     parser.add_argument("--world", action="store_true",
                         help="Write a new disposable world with assembly bay at --site")
+    parser.add_argument("--library", type=Path, default=HERE / "library",
+                        help="Pack this library into the disposable test component")
     parser.add_argument("--studio-api", type=Path,
                         default=ROOT / "studio-api/build/libs/studio-api-2.3.0.jar",
                         help="Compiled Studio API jar or class directory, never the app classpath")
@@ -111,9 +113,9 @@ def main():
         entries["META-INF/assembly/authoring.jar"] = archive(classes(work / "authoring"))
         entries["META-INF/assembly/studio.jar"] = archive(classes(work / "studio"))
         # A component's library is what it packs below META-INF/assembly/library/.
-        for source in sorted((HERE / "library").rglob("*")):
+        for source in sorted(args.library.rglob("*")):
             if source.is_file():
-                name = source.relative_to(HERE / "library").as_posix()
+                name = source.relative_to(args.library).as_posix()
                 entries["META-INF/assembly/library/" + name] = source.read_bytes()
         component = work / "test-extension.jar"
         component.write_bytes(archive(entries))

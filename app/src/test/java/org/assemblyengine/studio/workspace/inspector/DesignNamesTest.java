@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 
 class DesignNamesTest {
   @Test
-  void onlyTheOpenAssemblysDeclarationsHaveLocalSpellings() {
+  void assemblyIdsIncludeInstalledLibraryElementsRegardlessOfSourcePath() {
     var elements =
         List.of(
             element("yard.arch", "yard/parts/base.ae"),
@@ -17,7 +17,8 @@ class DesignNamesTest {
             element("yard.beam", ".ae-world/libraries/digest/base.ae"),
             element("yard.catalog.arch", "yard/base.ae"),
             element("catalog.arch", ".ae-world/libraries/digest/base.ae"));
-    assertEquals(Map.of("yard.arch", "arch"), DesignNames.spellings(elements, "yard"));
+    assertEquals(
+        Map.of("yard.arch", "arch", "yard.beam", "beam"), DesignNames.spellings(elements, "yard"));
     assertEquals(Map.of(), DesignNames.spellings(elements, null));
     assertEquals("yard.arch", DesignNames.references(elements).get("yard.arch").name());
   }

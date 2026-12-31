@@ -68,13 +68,7 @@ class SiteSettingsPageTest {
         List.of(
             new Element("yard.grade", "pad", COMPONENT, "yard/grade.ae", 0, 2, null),
             new Element(
-                "catalog.berm",
-                "pad",
-                COMPONENT,
-                ".ae-world/libraries/digest/berm.ae",
-                0,
-                2,
-                null));
+                "yard.berm", "pad", COMPONENT, ".ae-world/libraries/digest/berm.ae", 0, 2, null));
     try (var fixture = onEdt(() -> new Fixture(false, elements))) {
       SwingUtilities.invokeAndWait(() -> {
         fixture.inspector.useAssemblySettings("yard");
@@ -89,15 +83,15 @@ class SiteSettingsPageTest {
                 ? """
                 {"name":"rows","type":"RECORDS","presence":"optional","words":null,
                  "fields":[{"name":"source","type":"ELEMENT","words":null}],
-                 "value":[{"source":"catalog.berm"},{"source":"catalog.berm"}],
+                 "value":[{"source":"berm"},{"source":"berm"}],
                  "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},
-                 "effectiveValue":[{"source":"catalog.berm"},{"source":"catalog.berm"}],"valueSource":"written"}
+                 "effectiveValue":[{"source":"berm"},{"source":"berm"}],"valueSource":"written"}
                 """
                 : """
                 {"name":"sources","type":"ELEMENTS","presence":"optional","words":null,"fields":null,
-                 "value":["catalog.berm"],
+                 "value":["berm"],
                  "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},
-                 "effectiveValue":["catalog.berm"],"valueSource":"written"}
+                 "effectiveValue":["berm"],"valueSource":"written"}
                 """);
       });
       SwingUtilities.invokeAndWait(() -> {
@@ -111,8 +105,8 @@ class SiteSettingsPageTest {
         assertEquals(Map.of("group", "layout"), print.get("target"));
         var expected =
             record
-                ? List.of(Map.of("source", "grade"), Map.of("source", "catalog.berm"))
-                : List.of("catalog.berm", "grade");
+                ? List.of(Map.of("source", "grade"), Map.of("source", "berm"))
+                : List.of("berm", "grade");
         assertEquals(expected, print.get("value"));
       });
     }
