@@ -57,6 +57,21 @@ class DrawnElementTest {
   }
 
   @Test
+  void aWorldDrawingSelectsTheQualifiedElementAtItsLocalDeclaration() {
+    var selected = new ArrayList<String>();
+    var drawn = new DrawnElement(language(), path -> source, null, ignored -> {});
+    drawn.useAssembly("bay");
+    drawn.onSelectElement((element, position) -> {
+      selected.add(element.id());
+      assertEquals(new WorkspaceEdit.Position(3, 2), position);
+    });
+    drawn.scratch("earthwork", "bay/piece.ae", "earthwork_2");
+    var after = drawn.after(List.of(), source, new ToolClient.Box());
+    assertEquals(List.of("bay.earthwork_2"), selected);
+    assertEquals("bay.earthwork_2", after.elements().getFirst().id());
+  }
+
+  @Test
   void aFinishedDrawingReportsAndSelectsTheElementItAdded() {
     var reports = new ArrayList<String>();
     var selected = new ArrayList<WorkspaceEdit.Position>();
