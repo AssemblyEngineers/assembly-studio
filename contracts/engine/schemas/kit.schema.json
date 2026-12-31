@@ -5,6 +5,9 @@
   "type": "object",
   "required": ["name", "version", "roles", "legend", "braces", "sections", "parts"],
   "additionalProperties": false,
+  "if": { "properties": { "version": { "const": 2 } } },
+  "then": { "required": ["surfaces"] },
+  "else": { "not": { "required": ["surfaces"] } },
   "properties": {
     "name": {
       "description": "The name of the kit entry.",
@@ -12,7 +15,37 @@
     },
     "version": {
       "description": "The version of the kit format the file is written in.",
-      "const": 1
+      "enum": [1, 2]
+    },
+    "surfaces": {
+      "description": "Partial heights in file order. Each name identifies a role whose block supplies height 1.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "variants"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/Name" },
+          "variants": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["block", "height"],
+              "additionalProperties": false,
+              "properties": {
+                "block": { "$ref": "#/$defs/Block" },
+                "height": {
+                  "description": "A reduced fraction strictly between 0 and 1.",
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*/[1-9][0-9]*$"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "roles": {
       "description": "The roles of the kit, each a name for a block. The engine gives the names no meaning. The schema does not state that they are distinct.",
