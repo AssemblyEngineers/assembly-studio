@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -21,6 +20,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -58,26 +58,29 @@ class RealNewDesignFileTest {
       }
       """;
   // site.ae as the builder left it: their own edit kept, the block gone.
-  private static final String KEPT = "# Built in stone\n" + SITE;
+  private String kept;
   @TempDir Path root;
   private final StandIns standIns = new StandIns();
 
-  private static final Path SITE_FILE = Path.of("site.ae");
-  private static final Path DESIGN_FILE = Path.of("platform.ae");
+  private static final Path SITE_FILE = Path.of("bay/assembly.ae");
+  private static final Path DESIGN_FILE = Path.of("bay/platform.ae");
 
   @Test
   void aBlockRefusedInSiteAeMovesToANewDesignFileTheRunningEngineReads() throws Exception {
     assumeTrue(Files.isExecutable(AE), "pinned runtime absent at " + AE);
     root = root.toRealPath();
     Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
-    Files.writeString(root.resolve(SITE_FILE), SITE);
-    var site = DemoSite.openLocal(root);
+    Files.writeString(root.resolve("site.ae"), SITE);
+    WorldServeFixture.convert(AE, root);
+    kept = "# Built in stone\n" + Files.readString(root.resolve(SITE_FILE));
+    var site = DemoSite.openWorld(WorldServeFixture.scope(AE, root).inspection());
     var session = (LanguageServerSession) site.lsp();
     var operations = new SessionOperations();
     var view = openWorkspace(site, operations);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      session.connect(List.of(AE.toString(), "serve"), root);
+      WorldServeFixture.scope(AE, root)
+          .connect(session, org.assemblyengine.studio.cli.Engine.of(AE));
       typeBlockInSiteFile(view);
       EngineWaits.await(
           session,
@@ -95,7 +98,7 @@ class RealNewDesignFileTest {
       long connection = session.connectionGeneration();
 
       moveBlockFromFinding(view);
-      awaitState(() -> view.caretPlace().startsWith("platform.ae:"), "the new design tab", 20);
+      awaitState(() -> view.caretPlace().startsWith("bay/platform.ae:"), "the new design tab", 20);
       DesignEditUndoTest.awaitIdle(operations);
       assertSavedMove(view);
       EngineWaits.await(
@@ -104,8 +107,8 @@ class RealNewDesignFileTest {
               session.diagnostics().isEmpty()
                   && session.elements().stream()
                       .anyMatch(element ->
-                          element.name().equals("platform")
-                              && element.path().equals("platform.ae")),
+                          element.name().equals("bay.platform")
+                              && element.path().equals("bay/platform.ae")),
           "the running engine to read platform in the new file");
       assertEquals(connection, session.connectionGeneration(), "the engine was not restarted");
       assertTrue(session.connected());
@@ -121,43 +124,49 @@ class RealNewDesignFileTest {
     assumeTrue(Files.isExecutable(AE), "pinned runtime absent at " + AE);
     root = root.toRealPath();
     Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
-    Files.writeString(root.resolve(SITE_FILE), SITE);
+    Files.writeString(root.resolve("site.ae"), SITE);
     String initialDestination = "# Destination\n";
     String lateTyping = "# Typed after the dialog opened\n";
-    Files.writeString(root.resolve(DESIGN_FILE), initialDestination);
-    var site = DemoSite.openLocal(root);
+    Files.writeString(root.resolve("platform.ae"), initialDestination);
+    WorldServeFixture.convert(AE, root);
+    kept = "# Built in stone\n" + Files.readString(root.resolve(SITE_FILE));
+    var site = DemoSite.openWorld(WorldServeFixture.scope(AE, root).inspection());
     var session = (LanguageServerSession) site.lsp();
     var operations = new SessionOperations();
     var view = openWorkspace(site, operations);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      session.connect(List.of(AE.toString(), "serve"), root);
+      WorldServeFixture.scope(AE, root)
+          .connect(session, org.assemblyengine.studio.cli.Engine.of(AE));
       SwingUtilities.invokeAndWait(() -> view.editorPanel().open(DESIGN_FILE));
-      awaitState(() -> view.caretPlace().startsWith("platform.ae:"), "the destination tab", 20);
+      awaitState(() -> view.caretPlace().startsWith("bay/platform.ae:"), "the destination tab", 20);
       var destination = onEdt(() -> view.editorPanel().selectedEditor().area());
       typeBlockInSiteFile(view);
       var first =
           submitExistingMove(
-              view, "site.ae has unsaved edits.", () -> destination.append(lateTyping));
+              view, "bay/assembly.ae has unsaved edits.", () -> destination.append(lateTyping));
       var problem = (Prose) ExtensionUiFixture.named(first, "moveBlockProblem");
       awaitState(() -> first.dismissed() || problem.isVisible(), "the move to answer", 20);
       DesignEditUndoTest.awaitIdle(operations);
       assertEquals(initialDestination, Files.readString(root.resolve(DESIGN_FILE)));
-      assertEquals(SITE, Files.readString(root.resolve(SITE_FILE)));
+      assertEquals(
+          kept.substring("# Built in stone\n".length()), Files.readString(root.resolve(SITE_FILE)));
       assertEquals(initialDestination + lateTyping, onEdt(destination::getText));
       assertEquals(
-          KEPT + "\n" + PLATFORM,
+          kept + "\n" + PLATFORM,
           onEdt(() -> view.editorPanel().openDesignText(SITE_FILE).orElseThrow()));
       assertTrue(onEdt(problem::getText).contains("review the current edits"));
 
       SwingUtilities.invokeAndWait(first::dismiss);
-      var fresh = submitExistingMove(view, "site.ae and platform.ae have unsaved edits.", () -> {});
+      var fresh =
+          submitExistingMove(
+              view, "bay/assembly.ae and bay/platform.ae have unsaved edits.", () -> {});
       awaitState(fresh::dismissed, "the confirmed move to finish", 20);
       DesignEditUndoTest.awaitIdle(operations);
       assertEquals(
           initialDestination + lateTyping + "\n" + PLATFORM,
           Files.readString(root.resolve(DESIGN_FILE)));
-      assertEquals(KEPT, Files.readString(root.resolve(SITE_FILE)));
+      assertEquals(kept, Files.readString(root.resolve(SITE_FILE)));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -211,7 +220,8 @@ class RealNewDesignFileTest {
 
   private static void typeBlockInSiteFile(WorkspaceView view) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(SITE_FILE));
-    awaitState(() -> view.caretPlace().startsWith("site.ae:"), "the site.ae editor tab", 20);
+    awaitState(
+        () -> view.caretPlace().startsWith("bay/assembly.ae:"), "the site.ae editor tab", 20);
     SwingUtilities.invokeAndWait(() -> {
       var area = view.editorPanel().selectedEditor().area();
       area.insert("# Built in stone\n", 0);
@@ -228,7 +238,7 @@ class RealNewDesignFileTest {
       standIns.moveBlock.set((request, blocked, io, mover) -> {
         assertEquals("platform.ae", request.suggested());
         assertEquals(
-            "site.ae has unsaved edits. Moving the block saves both files, so those"
+            "bay/assembly.ae has unsaved edits. Moving the block saves both files, so those"
                 + " edits are saved too.",
             request.unsaved());
         assertFalse(Files.exists(root.resolve(DESIGN_FILE)), "the choice precedes file creation");
@@ -259,10 +269,10 @@ class RealNewDesignFileTest {
   private void assertSavedMove(WorkspaceView view) throws Exception {
     assertEquals(PLATFORM, Files.readString(root.resolve(DESIGN_FILE)));
     assertEquals(
-        KEPT, Files.readString(root.resolve(SITE_FILE)), "site.ae is saved, with the edit");
+        kept, Files.readString(root.resolve(SITE_FILE)), "site.ae is saved, with the edit");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
-          KEPT,
+          kept,
           view.editorPanel().openDesignText(SITE_FILE).orElseThrow(),
           "the block left site.ae, in its tab, where the move can be undone");
       assertFalse(view.editorPanel().hasUnsavedDesignFiles(), "no tab is unsaved");
@@ -274,7 +284,7 @@ class RealNewDesignFileTest {
     assertEquals(Optional.empty(), undone.get(20, TimeUnit.SECONDS));
     assertFalse(Files.exists(root.resolve(DESIGN_FILE)), "the new file goes with the move");
     assertEquals(
-        KEPT + "\n" + PLATFORM,
+        kept + "\n" + PLATFORM,
         onEdt(() -> view.editorPanel().openDesignText(SITE_FILE).orElseThrow()));
   }
 }
