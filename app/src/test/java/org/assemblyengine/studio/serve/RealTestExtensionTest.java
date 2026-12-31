@@ -24,8 +24,10 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.EngineWaits;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -50,7 +52,24 @@ class RealTestExtensionTest {
         server.openDocument(Path.of(name), Files.readString(site.resolve(name)));
       EngineWaits.await(
           server,
-          server::designCurrent,
+          () ->
+              server.designCurrent()
+                  && server
+                      .completedDesignCheck()
+                      .filter(LanguageServer.DesignCheck::bound)
+                      .isPresent()
+                  && server
+                      .elementVersions()
+                      .equals(
+                          Map.of(
+                              "world.ae",
+                              1,
+                              "bay/assembly.ae",
+                              1,
+                              "bay/piece.ae",
+                              1,
+                              "bay/settings.ae",
+                              1)),
           Duration.ofSeconds(90),
           () -> "Source compile did not pass: " + server.diagnostics());
       var channel = ServeChannel.over(server);
@@ -63,9 +82,9 @@ class RealTestExtensionTest {
       assertEquals(original, Files.readString(piece), "Cancelled sessions leave the design intact");
     }
     if ("1".equals(System.getenv("AE_RECORD_TEST_EXTENSION"))) {
-      var recordings = fixture().resolve("recordings");
-      Files.createDirectories(recordings);
-      Files.write(recordings.resolve("observed.jsonl"), exchanges);
+      var recordings = fixture().resolve("recordings/world");
+      TestExtensionContractTest.writeWorldRecording(site, recordings, exchanges);
+      assertContract(new RecordedServe(recordings), "bay/");
     }
   }
 
@@ -175,7 +194,7 @@ class RealTestExtensionTest {
                           "source",
                           "Engine runtime "
                               + RUNTIME.getFileName()
-                              + "; fixtures/test-extension/site")));
+                              + "; disposable test_site world, assembly bay")));
               return result;
             });
       }

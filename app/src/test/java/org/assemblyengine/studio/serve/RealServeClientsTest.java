@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -19,7 +20,9 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.SharedEngine;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.ServeProcessTree;
 import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -64,7 +67,8 @@ class RealServeClientsTest {
   void aSiteWhoseComponentsAreMissingIsAnsweredWithContentModified() throws Exception {
     var site = site();
     var world = WorldServeFixture.convert(AE, site);
-    try (var server = WorldServeFixture.connect(AE, world)) {
+    var processes = new ServeProcessTree();
+    try (var server = processes.connectWorld(AE, world, temp)) {
       server.openDocument(Path.of("world.ae"), Files.readString(world.resolve("world.ae")));
       await(() -> !server.diagnostics().isEmpty());
       assertEquals("AE8006", server.diagnostics().get(0).code());
@@ -74,8 +78,10 @@ class RealServeClientsTest {
       assertInstanceOf(ServeError.ContentModified.class, failure(new JobClient(channel).list()));
       assertInstanceOf(
           ServeError.ContentModified.class, failure(new WorkspaceClient(channel).settings()));
+      processes.observeDescendants();
     }
     assertTrue(LiveLanguageServer.awaitSite(world, Duration.ofSeconds(30)));
+    processes.assertStopped();
   }
 
   /// The same copy with no component pinned and its design written in the kernel's own words, which
@@ -115,9 +121,13 @@ class RealServeClientsTest {
         }
         """);
     var world = WorldServeFixture.convert(AE, site);
-    try (var server = WorldServeFixture.connect(AE, world)) {
+    var processes = new ServeProcessTree();
+    try (var server = processes.connectWorld(AE, world, temp)) {
       server.openDocument(Path.of("world.ae"), Files.readString(world.resolve("world.ae")));
-      await(server::designCurrent);
+      await(() ->
+          server.designCurrent()
+              && server.completedDesignCheck().filter(LanguageServer.DesignCheck::bound).isPresent()
+              && server.elementVersions().equals(Map.of("world.ae", 1)));
       var channel = ServeChannel.over(server);
 
       assertEquals(List.of(), new ToolClient(channel).list().get(120, TimeUnit.SECONDS));
@@ -152,8 +162,10 @@ class RealServeClientsTest {
                           "nothing",
                           Target.of("world.ae", new WorkspaceEdit.Position(0, 0)))));
       assertEquals("tool", unknown.subject());
+      processes.observeDescendants();
     }
     assertTrue(LiveLanguageServer.awaitSite(world, Duration.ofSeconds(30)));
+    processes.assertStopped();
   }
 
   private static Throwable failure(CompletableFuture<?> future) {

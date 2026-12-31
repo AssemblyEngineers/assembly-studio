@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +33,16 @@ class TestExtensionContractTest {
     return StubChannel.root().resolve("fixtures/test-extension");
   }
 
+  static void writeWorldRecording(Path world, Path directory, List<String> exchanges)
+      throws IOException {
+    // Keep the Engine's exact relative paths without capturing a machine-specific temporary root.
+    String root = world.toRealPath().toUri().toString();
+    Files.createDirectories(directory);
+    Files.write(
+        directory.resolve("observed.jsonl"),
+        exchanges.stream().map(line -> line.replace(root, "file:///test_site/")).toList());
+  }
+
   static <T> T get(CompletableFuture<T> future) throws Exception {
     return future.get(120, TimeUnit.SECONDS);
   }
@@ -39,6 +50,11 @@ class TestExtensionContractTest {
   @Test
   void recordedResponsesUseTheSameClientsAndValidationAsTheRuntime() throws Exception {
     assertContract(new RecordedServe(fixture().resolve("recordings")), "");
+  }
+
+  @Test
+  void recordedWorldResponsesUseQualifiedNamesAndAssemblyPaths() throws Exception {
+    assertContract(new RecordedServe(fixture().resolve("recordings/world")), "bay/");
   }
 
   @Test

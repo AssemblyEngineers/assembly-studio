@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -20,6 +21,41 @@ public final class ServeProcessTree {
 
   private final Set<ProcessHandle> servers = ConcurrentHashMap.newKeySet();
   private final Set<ProcessHandle> descendants = ConcurrentHashMap.newKeySet();
+
+  /// The world session owns its launcher. Record each serve PID before exec so the test can follow
+  /// the actual process tree independently, including children that outlive their parent.
+  public LanguageServerSession connectWorld(Path executable, Path world, Path scratch)
+      throws IOException {
+    var launcher = scratch.resolve("ae");
+    var pids = scratch.resolve("serve-pids");
+    Files.writeString(
+        launcher,
+        """
+        #!/bin/sh
+        if [ "$1" = serve ]; then echo "$$" >> %s || exit 1; fi
+        exec %s "$@"
+        """
+            .formatted(quoted(pids), quoted(executable)));
+    if (!launcher.toFile().setExecutable(true)) throw new IOException("Cannot run " + launcher);
+    var session = WorldServeFixture.connect(launcher, world);
+    session.onChange(() -> observeWorldProcesses(pids));
+    return session;
+  }
+
+  private static String quoted(Path path) {
+    return "'" + path.toAbsolutePath().toString().replace("'", "'\\''") + "'";
+  }
+
+  private void observeWorldProcesses(Path pids) {
+    if (!Files.exists(pids)) return;
+    try {
+      for (var pid : Files.readAllLines(pids))
+        ProcessHandle.of(Long.parseLong(pid)).ifPresent(servers::add);
+      observeDescendants();
+    } catch (IOException failure) {
+      throw new java.io.UncheckedIOException(failure);
+    }
+  }
 
   public LiveLanguageServer connect(Path executable, Path site) {
     return new LiveLanguageServer(

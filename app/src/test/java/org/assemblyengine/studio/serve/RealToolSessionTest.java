@@ -108,29 +108,36 @@ class RealToolSessionTest {
       assertEquals(original, Files.readString(site.resolve("bay/piece.ae")));
     }
     if (capture) {
-      var directory = fixture().resolve("recordings/tool-lifecycle");
-      Files.createDirectories(directory);
+      var directory = fixture().resolve("recordings/world/tool-lifecycle");
       synchronized (exchanges) {
-        Files.write(directory.resolve("observed.jsonl"), exchanges);
+        TestExtensionContractTest.writeWorldRecording(site, directory, exchanges);
       }
+      replayLifecycle(directory, WORLD_TARGET, "bay.sample");
     }
   }
 
   @Test
   void recordedLifecycleReplaysThroughTheSameValidatedClients() throws Exception {
-    var recording = new RecordedServe(fixture().resolve("recordings/tool-lifecycle"));
+    replayLifecycle(fixture().resolve("recordings/tool-lifecycle"), RECORDED_TARGET, "sample");
+  }
+
+  @Test
+  void recordedWorldLifecycleReplaysThroughTheSameValidatedClients() throws Exception {
+    replayLifecycle(
+        fixture().resolve("recordings/world/tool-lifecycle"), WORLD_TARGET, "bay.sample");
+  }
+
+  private static void replayLifecycle(Path directory, Target target, String sample)
+      throws Exception {
+    var recording = new RecordedServe(directory);
     var tools = new ToolClient(recording);
-    lifecycle(
-        tools,
-        RECORDED_TARGET,
-        "sample",
-        () -> assertEquals(1, recording.replay("ae/tool/preview")));
+    lifecycle(tools, target, sample, () -> assertEquals(1, recording.replay("ae/tool/preview")));
     get(tools.cancel("2"));
-    var scratch = get(tools.scratch(COMPONENT, "reshape", "piece.ae", "test_piece", "draft"));
+    var scratch = get(tools.scratch(COMPONENT, "reshape", target.path(), "test_piece", "draft"));
     assertEquals("3", scratch.session());
     assertTrue(scratch.handles().isEmpty());
     get(tools.cancel(scratch.session()));
-    handlesOnly(tools, RECORDED_TARGET, "piece.ae");
+    handlesOnly(tools, target, target.path());
     assertInstanceOf(ServeError.ContentModified.class, failure(tools.commit("5")));
     assertInstanceOf(ServeError.Unknown.class, failure(tools.cancel("5")));
   }
@@ -355,6 +362,8 @@ class RealToolSessionTest {
     Runnable observe =
         () -> {
           if (server.state() == LanguageServer.State.READY
+              && server.completedDesignCheck().filter(LanguageServer.DesignCheck::bound).isPresent()
+              && server.designCurrent()
               && !server.elementsStale()
               && server
                   .elementVersions()
