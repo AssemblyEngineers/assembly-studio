@@ -8,11 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -23,11 +25,14 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
@@ -55,15 +60,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 
-@EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_SNOWFIELD", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
 class SnowfieldTest {
   @Test
   void shorteningThePostRemovesExactlyFourWritesAndReplanningReusesTheDestination(
       @TempDir Path directory) throws Exception {
     var site = directory.toRealPath();
-    copyCapturedInputs(Path.of(System.getenv("STUDIO_NEXT_SNOWFIELD")), site);
-    var region = new SiteState.Region("minecraft:overworld", 0, 0, 16, 16);
+    // Two chunks span the canopy. Their 129 snow layers from Y -64 end at Y 65.
+    copyCapturedInputs(Path.of("src/test/resources/snowfield"), site);
+    var region = new SiteState.Region("minecraft:overworld", 0, 6, 2, 1);
     SetupTestHooks.createStarterExample(
         site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
 
@@ -90,7 +95,8 @@ class SnowfieldTest {
     var comparison = assertRemovedPostWrites(scope, before, after);
     assertShortenedPostCells(scope, after);
     writeEvidence(snapshot, registry, comparison, renders);
-    if (!renders.isEmpty()) checkInspection(scope, after);
+    if (renders.isEmpty()) installInspectionImages(site, after);
+    checkInspection(scope, after);
   }
 
   private static void copyCapturedInputs(Path fixture, Path site) throws Exception {
@@ -198,6 +204,34 @@ class SnowfieldTest {
             + attachments);
   }
 
+  // The stale selection check only needs two published images, independent of Engine rendering.
+  private static void installInspectionImages(Path site, String plan) throws Exception {
+    var directory =
+        Files.createDirectories(site.resolve(".ae-world/plans").resolve(plan).resolve("renders"));
+    var entries = new ArrayList<String>();
+    for (var view : List.of("iso", "top")) {
+      var image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+      image.setRGB(0, 0, view.equals("iso") ? 0xffffff : 0);
+      var file = directory.resolve(view + ".change.png");
+      assertTrue(ImageIO.write(image, "png", file.toFile()));
+      var digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file));
+      entries.add(
+          """
+          {"assets":"sha256:%s","fallbacks":0,"frame":{"max":[16,88,101],"min":[14,70,99]},
+           "image":"change","plan_fallbacks":0,"sha256":"sha256:%s","unknown":0,
+           "unknown_margin":0,"view":"%s"}
+          """
+              .formatted("0".repeat(64), HexFormat.of().formatHex(digest), view));
+    }
+    Files.writeString(
+        directory.resolve("renders.json"),
+        """
+        {"images":[%s],"plan_id":"%s"}
+        """
+            .formatted(String.join(",", entries), plan)
+            .replaceAll("\\s+", ""));
+  }
+
   private static void checkInspection(SiteScope scope, String plan) throws Exception {
     var site = scope.root();
     var preferences = new StudioPreferences(site.resolve(".studio-test/preferences.properties"));
@@ -225,12 +259,17 @@ class SnowfieldTest {
           LocalCommandPanel.withOwner(panel, owner);
           LocalCommandPanel.withEngine(panel, WorkspaceEngine.fixed(Engine.of(executable)));
           LocalCommandPanel.withDefaults(panel, defaults);
+          StudioDeskTest.find(panel, JComboBox.class, "receiptNotePlanPicker")
+              .setSelectedItem(plan);
+          StudioDeskTest.find(panel, JTextField.class, "receiptNoteBy").setText("inspector");
           return panel;
         });
     SwingUtilities.invokeAndWait(dialog);
     var panel = dialog.get();
     try {
       var renders = CommandTestHooks.savedRenders(defaults, plan);
+      assertEquals(
+          2, renders.size(), () -> RenderInspection.inspect(scope.world(), plan).toString());
       SwingUtilities.invokeAndWait(() -> selectTopRender(panel, renders, top));
 
       // The local file changes while the panel is open. The earlier selection is no longer proof.

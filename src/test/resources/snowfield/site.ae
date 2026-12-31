@@ -1,0 +1,5 @@
+site snowfield {
+  language = 1
+  dimension = "minecraft:overworld"
+  bounds = { min = [0, -64, 96] max = [31, 319, 111] }
+}
