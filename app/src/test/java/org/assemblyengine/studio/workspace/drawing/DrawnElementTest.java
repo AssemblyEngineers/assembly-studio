@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.ToolClient;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.Test;
 /// element's block in the source text.
 class DrawnElementTest {
   private boolean checking;
+  private List<LanguageServer.Element> elements = List.of();
   private String source =
       """
       site demo {
@@ -57,6 +59,17 @@ class DrawnElementTest {
   }
 
   @Test
+  void aWorldDrawingReservesNamesAlreadyUsedInOtherDesignFiles() {
+    elements =
+        List.of(
+            new LanguageServer.Element(
+                "bay.earthwork_1", "earthwork", "fixture", "bay/other.ae", 0, 1, null));
+    var drawn = new DrawnElement(language(), path -> source, null, ignored -> {});
+    drawn.useAssembly("bay");
+    assertEquals("earthwork_3", drawn.uniqueName("earthwork", source));
+  }
+
+  @Test
   void aWorldDrawingSelectsTheQualifiedElementAtItsLocalDeclaration() {
     var selected = new ArrayList<String>();
     var drawn = new DrawnElement(language(), path -> source, null, ignored -> {});
@@ -66,7 +79,8 @@ class DrawnElementTest {
       assertEquals(new WorkspaceEdit.Position(3, 2), position);
     });
     drawn.scratch("earthwork", "bay/piece.ae", "earthwork_2");
-    var after = drawn.after(List.of(), source, new ToolClient.Box());
+    var after =
+        drawn.after(List.of(new Point(1, 2, 3), new Point(4, 5, 6)), source, new ToolClient.Box());
     assertEquals(List.of("bay.earthwork_2"), selected);
     assertEquals("bay.earthwork_2", after.elements().getFirst().id());
   }
@@ -112,7 +126,7 @@ class DrawnElementTest {
                   case "retainedTarget" -> Optional.empty();
                   case "checkingDesign" -> checking;
                   case "elementsSnapshot" -> Optional.empty();
-                  case "elements" -> List.of();
+                  case "elements" -> elements;
                   default -> throw new UnsupportedOperationException(method.getName());
                 });
   }

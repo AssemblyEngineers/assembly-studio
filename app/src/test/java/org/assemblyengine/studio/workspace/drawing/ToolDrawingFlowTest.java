@@ -71,6 +71,33 @@ class ToolDrawingFlowTest {
   private record Request(String method, Map<String, Object> params) {}
 
   @Test
+  void aLegacyScratchFinishedByPickingKeepsTheCurrentSelection() throws Exception {
+    var worker = new DrawingWorker();
+    worker.pickOnly = true;
+    var source = new DrawingSource();
+    try (var ui = onEdt(() -> new ToolPanelHarness(Theme.DARK, worker, source))) {
+      awaitState(() -> !ui.panel.loading(), "drawing tool catalog");
+      SwingUtilities.invokeAndWait(() -> {
+        source.attach(ui.panel);
+        var selection = new ElementSelection();
+        ui.panel.workspaceSelection(selection);
+        ui.panel.onSelectElement((element, position) -> selection.select(element.id()));
+        var events = new ArrayList<Viewport.Finished>();
+        var tool = startArea(ui, worker, source, events);
+        selection.select("earthwork_1", Path.of("pad.ae"));
+        var session = ui.panel.session();
+        session.pick("target", List.of("earthwork_1"));
+        assertEquals(List.of("earthwork_1"), session.picks().getFirst().elements());
+        session.commit();
+        assertEquals(1, source.applied.size());
+        assertEquals("earthwork_1", selection.current());
+        assertEquals("earthwork_1", events.getFirst().after().elements().getFirst().id());
+        tool.close();
+      });
+    }
+  }
+
+  @Test
   void numberedHeightEditsInTheCoordinateFieldKeepThePointChoiceThroughInsertion()
       throws Exception {
     var worker = new DrawingWorker();
@@ -351,42 +378,89 @@ class ToolDrawingFlowTest {
     Map<String, Object> edit = EDIT;
     private boolean refuseNextGesture = true;
     private boolean sequence;
+    private boolean pickOnly;
+
+    private static Map<String, Object> pickSpec() {
+      return Map.of("name", "target", "kinds", List.of("earthwork"), "min", 1L, "max", 1L);
+    }
+
+    private static Map<String, Object> pickState(List<String> elements) {
+      var pick = new java.util.HashMap<>(pickSpec());
+      pick.put("elements", elements);
+      return Map.of(
+          "session",
+          "1",
+          "handles",
+          List.of(),
+          "overlay",
+          List.of(),
+          "picks",
+          List.of(pick),
+          "ranges",
+          List.of());
+    }
 
     public CompletableFuture<Object> request(String method, Map<String, Object> params) {
       requests.add(new Request(method, params));
       return switch (method) {
-        case "ae/tool/list" ->
-            CompletableFuture.completedFuture(
+        case "ae/tool/list" -> {
+          if (pickOnly)
+            yield CompletableFuture.completedFuture(
                 Map.of(
                     "tools",
                     List.of(
                         Map.of(
-                            "component", "earthworks",
-                            "name", "grade_area",
-                            "kinds", List.of("earthwork"),
-                            "handles", List.of(),
-                            "picks", List.of(),
-                            "ranges", List.of(),
-                            "gesture",
-                                sequence
-                                    ? Map.of(
-                                        "type",
-                                        "sequence",
-                                        "min",
-                                        2L,
-                                        "max",
-                                        3L,
-                                        "closed",
-                                        false,
-                                        "preview",
-                                        true)
-                                    : Map.of("type", "box")))));
+                            "component",
+                            "earthworks",
+                            "name",
+                            "grade_area",
+                            "kinds",
+                            List.of("earthwork"),
+                            "handles",
+                            List.of(),
+                            "picks",
+                            List.of(pickSpec()),
+                            "ranges",
+                            List.of()))));
+          yield CompletableFuture.completedFuture(
+              Map.of(
+                  "tools",
+                  List.of(
+                      Map.of(
+                          "component", "earthworks",
+                          "name", "grade_area",
+                          "kinds", List.of("earthwork"),
+                          "handles", List.of(),
+                          "picks", List.of(),
+                          "ranges", List.of(),
+                          "gesture",
+                              sequence
+                                  ? Map.of(
+                                      "type",
+                                      "sequence",
+                                      "min",
+                                      2L,
+                                      "max",
+                                      3L,
+                                      "closed",
+                                      false,
+                                      "preview",
+                                      true)
+                                  : Map.of("type", "box")))));
+        }
         case "ae/job/list" -> CompletableFuture.completedFuture(Map.of("jobs", List.of()));
+        case "ae/tool/pick" -> {
+          var state = new java.util.HashMap<>(pickState(List.of("earthwork_1")));
+          state.remove("session");
+          yield CompletableFuture.completedFuture(state);
+        }
         case "ae/tool/scratch", "ae/tool/begin" ->
             CompletableFuture.completedFuture(
-                Map.of(
-                    "session", "1", "handles", List.of(), "overlay", List.of(), "picks", List.of(),
-                    "ranges", List.of()));
+                pickOnly
+                    ? pickState(List.of())
+                    : Map.of(
+                        "session", "1", "handles", List.of(), "overlay", List.of(), "picks",
+                        List.of(), "ranges", List.of()));
         case "ae/tool/preview-sequence" ->
             CompletableFuture.completedFuture(Map.of("session", "1", "overlay", List.of()));
         case "ae/tool/gesture" -> {

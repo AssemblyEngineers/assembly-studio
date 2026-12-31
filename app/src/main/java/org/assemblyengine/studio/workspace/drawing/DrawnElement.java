@@ -105,8 +105,8 @@ final class DrawnElement {
     return before;
   }
 
-  boolean isScratch() {
-    return drawingMembers == null;
+  boolean isWorldScratch() {
+    return assembly != null && drawingMembers == null;
   }
 
   /// The design file the drawing writes, or null before any tool drawing started.
@@ -179,7 +179,7 @@ final class DrawnElement {
 
   // Scratch starts use a declaration name. Bound members already carry the workspace identity.
   private String workspaceName(String name) {
-    return assembly != null && drawingMembers == null ? assembly + "." + name : name;
+    return isWorldScratch() ? assembly + "." + name : name;
   }
 
   private String localName(String name) {

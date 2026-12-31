@@ -988,9 +988,9 @@ public final class ToolPanel {
     if (edited && file != null) {
       String buffer = text.apply(file);
       var placement = session.placement();
-      // A pick-only tool can add a new element without a placement gesture.
+      // A world pick can create an element without a placement. Legacy tools keep the selection.
       after =
-          placement == null && !drawn.isScratch()
+          placement == null && !drawn.isWorldScratch()
               ? selection.snapshot()
               : drawn.after(points, buffer, placement);
       // The buffer cannot be read while the editor is busy, and a module takes no missing text.
