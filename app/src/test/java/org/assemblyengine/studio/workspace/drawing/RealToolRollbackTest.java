@@ -27,7 +27,8 @@ import java.util.stream.Stream;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ToolClient;
@@ -43,7 +44,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 class RealToolRollbackTest {
   private static final WorkspaceClient.ElementTarget PIECE =
-      new WorkspaceClient.ElementTarget("piece.ae", new WorkspaceEdit.Position(0, 0));
+      new WorkspaceClient.ElementTarget("bay/piece.ae", new WorkspaceEdit.Position(0, 0));
 
   @Test
   void cancelledDragAndInvalidCornerFormKeepTheLiveWorkerAndDesignUnchanged(@TempDir Path temporary)
@@ -51,8 +52,9 @@ class RealToolRollbackTest {
     var runtime = TestEngine.runtime().resolve("ae");
     assertTrue(Files.isExecutable(runtime), "The pinned Engine runtime is required");
     var site = copyFixture(temporary.resolve("site"));
-    var original = Files.readString(site.resolve(PIECE.path()));
-    try (var server = new LiveLanguageServer(List.of(runtime.toString(), "serve"), site)) {
+    var original = Files.readString(site.resolve("piece.ae"));
+    try (var server =
+        WorldServeFixture.connect(runtime, WorldServeFixture.convert(runtime, site))) {
       openFixture(server, site);
       var channel = ServeChannel.over(server);
       var members =
@@ -106,9 +108,9 @@ class RealToolRollbackTest {
     return site;
   }
 
-  private static void openFixture(LiveLanguageServer server, Path site) throws Exception {
-    var versions = Map.of("site.ae", 1, PIECE.path(), 1, "settings.ae", 1);
-    for (String file : List.of("site.ae", PIECE.path(), "settings.ae")) {
+  private static void openFixture(LanguageServerSession server, Path site) throws Exception {
+    var versions = Map.of("bay/assembly.ae", 1, PIECE.path(), 1, "bay/settings.ae", 1);
+    for (String file : List.of("bay/assembly.ae", PIECE.path(), "bay/settings.ae")) {
       server.openDocument(Path.of(file), Files.readString(site.resolve(file)));
     }
     awaitState(
