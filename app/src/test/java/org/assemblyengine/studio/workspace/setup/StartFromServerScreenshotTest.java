@@ -121,7 +121,7 @@ class StartFromServerScreenshotTest {
     StartHarness.onEdt(() ->
         h.journey.starterProbe = (engine, site, query) -> StarterExampleTest.flatGround(query, 63));
     h.click("startAddExample");
-    h.await("the example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
+    h.await("the example", () -> h.shown("startExampleNote").contains("Added main/plots/post.ae"));
     shoot("6-fetch-example", theme, h.wizard);
     h.close();
   }

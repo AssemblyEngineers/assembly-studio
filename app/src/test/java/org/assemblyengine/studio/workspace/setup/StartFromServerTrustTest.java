@@ -83,7 +83,8 @@ class StartFromServerTrustTest {
     assertTrue(StartHarness.onEdt(h.journey::trustMadeSite));
 
     var result = h.text("startFetchResult");
-    assertTrue(result.startsWith("Fetched the region into " + h.site()), result);
+    assertTrue(
+        result.startsWith("Fetched the region into\n" + h.site() + "\nOpen the world"), result);
     assertFalse(result.contains("Studio asks"), result);
 
     h.click("startNext");

@@ -519,9 +519,9 @@ final class FetchStep implements WizardStep {
 
   private void showSetupResult(Path site, SiteTrust trust, SetupReport report) {
     var summary =
-        "Fetched the region into "
+        "Fetched the region into\n"
             + site
-            + ". Open the world to see it in the 3D view."
+            + "\nOpen the world to see it in the 3D view."
             + (trust == SiteTrust.UNASKED ? " Studio asks whether to run the engine first." : "");
     result.setText(
         summary + (report.notes.isEmpty() ? "" : "\n" + String.join("\n", report.notes)));

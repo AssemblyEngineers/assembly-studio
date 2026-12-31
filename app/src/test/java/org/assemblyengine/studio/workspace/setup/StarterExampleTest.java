@@ -98,7 +98,11 @@ class StarterExampleTest {
         shortFit.fit(shortQuery, flatGround(shortQuery, 63), StarterExampleTest::unexpectedRetry);
     assertEquals(new StarterExample(13, 13, 64, 79), shortExample);
     assertEquals(72, shortExample.firstView(SiteState.empty()).view().camera().y());
-    assertTrue(shortExample.description().contains("canopy is at Y 79"));
+    assertTrue(
+        shortExample
+            .description("bay/")
+            .startsWith("Added bay/plots/post.ae and bay/plots/east.ae."));
+    assertTrue(shortExample.description("bay/").contains("canopy is at Y 79"));
     assertFalse(shortFit.hasRoomAtFixedHeight());
     assertThrows(IOException.class, shortFit::fixedHeight);
 

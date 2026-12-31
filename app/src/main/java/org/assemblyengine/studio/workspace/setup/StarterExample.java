@@ -21,7 +21,10 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
 
   private static final String POST = "plots/post.ae";
   private static final String CANOPY = "plots/east.ae";
-  static final String FILES = POST + " and " + CANOPY;
+
+  static String files(String prefix) {
+    return prefix + POST + " and " + prefix + CANOPY;
+  }
 
   StarterExample {
     if (postMinY >= roofY)
@@ -63,7 +66,7 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
     return state.withView(view).withTabs(new SiteState.Tabs(tabs, prefix + POST));
   }
 
-  String description() {
+  String description(String prefix) {
     long height = roofY - postMinY;
     var post =
         "The stone post at X %d, Z %d is %d %s tall, from Y %d through Y %d."
@@ -71,7 +74,7 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
     var roof =
         "The %d by %d glass canopy is at Y %d, from X %d to %d and Z %d to %d."
             .formatted(ROOF_SIZE, ROOF_SIZE, roofY, x, x + ROOF_SIZE - 1, z, z + ROOF_SIZE - 1);
-    return "Added " + FILES + ". " + post + " " + roof;
+    return "Added " + files(prefix) + ". " + post + " " + roof;
   }
 
   /// Writes the original geometry for preview fixtures that supply a known placement.
@@ -86,15 +89,16 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
   /// another writer arrives after the check.
   void write(Path site) throws IOException {
     NewerWorld.requireOlderForm(site);
-    writeDesign(site);
+    writeDesign(site, "");
   }
 
   void write(World world) throws IOException {
     world.checkCurrent();
-    writeDesign(world.format().root().resolve(world.assembly().name()));
+    writeDesign(
+        world.format().root().resolve(world.assembly().name()), world.assembly().name() + "/");
   }
 
-  private void writeDesign(Path site) throws IOException {
+  private void writeDesign(Path site, String prefix) throws IOException {
     var plots = site.resolve("plots");
     if (Files.exists(plots, LinkOption.NOFOLLOW_LINKS)) {
       if (!Files.isDirectory(plots, LinkOption.NOFOLLOW_LINKS))
@@ -105,7 +109,12 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
     if (Files.exists(post, LinkOption.NOFOLLOW_LINKS)
         || Files.exists(east, LinkOption.NOFOLLOW_LINKS))
       throw new IOException(
-          "plots/post.ae or plots/east.ae already exists. Open the world to use your files.");
+          prefix
+              + POST
+              + " or "
+              + prefix
+              + CANOPY
+              + " already exists. Open the world to use your files.");
     Files.writeString(
         post,
         box("post", x, postMinY, z, x, roofY - 1, z, STONE),
@@ -119,7 +128,13 @@ record StarterExample(long x, long z, long postMinY, long roofY) {
           StandardOpenOption.WRITE);
     } catch (IOException failure) {
       throw new IOException(
-          "Studio created plots/post.ae but could not create plots/east.ae. "
+          "Studio created "
+              + prefix
+              + POST
+              + " but could not create "
+              + prefix
+              + CANOPY
+              + ". "
               + "Open the world to review the file.",
           failure);
     }

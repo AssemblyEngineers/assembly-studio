@@ -84,7 +84,7 @@ class StarterPlacementWizardTest {
       fetch(wizard, new Terrain(-64, 384, !mode.equals("placement-clear")));
       var wire = useProbeFixture(wizard, mode);
       wizard.click("startAddExample");
-      var note = changeSite ? "world changed" : "Added plots/post.ae";
+      var note = changeSite ? "world changed" : "Added main/plots/post.ae";
       wizard.await("the placement decision", () -> wizard.shown("startExampleNote").contains(note));
       assertTrue(LiveLanguageServer.awaitClosed(Duration.ofSeconds(8)));
       var methods =
@@ -169,7 +169,7 @@ class StarterPlacementWizardTest {
           () -> StartHarness.pressable(wizard.find(JButton.class, "startNext")));
       var site = wizard.site();
       var note = wizard.text("startExampleNote");
-      assertTrue(note.contains("Added plots/post.ae"), note);
+      assertTrue(note.contains("Added main/plots/post.ae"), note);
       assertTrue(
           Files.readString(site.resolve("main").resolve(POST))
               .contains("min = [%d, 64, %d] max = [%d, %d, %d]".formatted(x, z, x, roof - 1, z)));

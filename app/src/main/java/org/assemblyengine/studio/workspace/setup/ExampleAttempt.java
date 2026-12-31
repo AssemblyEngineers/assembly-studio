@@ -28,10 +28,8 @@ final class ExampleAttempt {
   private final StarterFit fit;
   private final Query query;
   private Choice choice = Choice.TERRAIN;
-  private String note =
-      "Fit a stone post and glass canopy to the fetched terrain in "
-          + StarterExample.FILES
-          + ". Or open the world without a design.";
+  private final String prefix;
+  private String note;
   private boolean running;
   private volatile @Nullable Thread reader;
   private volatile boolean cancelled;
@@ -48,6 +46,11 @@ final class ExampleAttempt {
     this.journey = journey;
     this.review = review;
     this.site = site;
+    prefix = site.world().assembly().name() + "/";
+    note =
+        "Fit a stone post and glass canopy to the fetched terrain in "
+            + StarterExample.files(prefix)
+            + ". Or open the world without a design.";
     this.fit = StarterFit.in(review.region(), review.dimension());
     this.query = fit.query(snapshot, registry);
     this.admittedProbe = admittedProbe;
@@ -199,7 +202,7 @@ final class ExampleAttempt {
       finish(
           limitation
               + " Add the example in "
-              + StarterExample.FILES
+              + StarterExample.files(prefix)
               + " with the post starting at Y 70, or open the world without a design."
               + " Check the findings before creating a plan.",
           Choice.FIXED_HEIGHT);
@@ -213,9 +216,8 @@ final class ExampleAttempt {
   }
 
   private void exampleAdded(StarterExample design, boolean checked) {
-    if (journey.memory != null)
-      journey.memory.update(state -> design.firstView(state, site.world().assembly().name() + "/"));
-    var description = design.description();
+    if (journey.memory != null) journey.memory.update(state -> design.firstView(state, prefix));
+    var description = design.description(prefix);
     if (!checked) description += " The engine could not check the ground or clearance.";
     finish(
         description + " Open the world and check the findings before creating a plan.",

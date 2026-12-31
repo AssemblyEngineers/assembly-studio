@@ -1131,9 +1131,9 @@ class StartFromServerTest {
     var calls = h.calls().size();
     assertNull(queried.get());
     assertTrue(Files.notExists(h.site().resolve("main/plots")));
-    assertTrue(h.text("startExampleNote").contains("plots/post.ae and plots/east.ae"));
+    assertTrue(h.text("startExampleNote").contains("main/plots/post.ae and main/plots/east.ae"));
     h.click("startAddExample");
-    h.await("example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
+    h.await("example", () -> h.shown("startExampleNote").contains("Added main/plots/post.ae"));
     assertEquals(calls, h.calls().size());
     assertFalse(readOnEdt.get());
     assertEquals(h.site(), probedSite.get());
@@ -1188,7 +1188,7 @@ class StartFromServerTest {
         "Add example at Y 70",
         StartHarness.onEdt(() -> h.find(JButton.class, "startAddExample").getText()));
     h.click("startAddExample");
-    h.await("example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
+    h.await("example", () -> h.shown("startExampleNote").contains("Added main/plots/post.ae"));
     assertTrue(Files.readString(h.site().resolve("main/plots/post.ae")).contains("[13, 70, 13]"));
   }
 
@@ -1301,7 +1301,8 @@ class StartFromServerTest {
             });
     h.click("startAddExample");
     h.await(
-        "the fitted example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
+        "the fitted example",
+        () -> h.shown("startExampleNote").contains("Added main/plots/post.ae"));
     assertEquals("sha256:" + manifest, queried.get().snapshot());
     assertTrue(Files.isRegularFile(h.site().resolve("main/plots/east.ae")));
   }
