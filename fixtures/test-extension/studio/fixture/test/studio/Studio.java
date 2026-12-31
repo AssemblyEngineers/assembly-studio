@@ -117,7 +117,7 @@ public final class Studio implements StudioModule, ProfileSource {
     registrations.add(context.overlay("guide", () -> guide));
     var clearance = clearance();
     registrations.add(context.overlay("clearance", () -> clearance));
-    registrations.add(context.checkpointStore(".ae/fixture-test"));
+    registrations.add(context.checkpointStore(".ae/fixture.test"));
     registrations.add(context.profile("terrain-section", this));
     registrations.add(context.tokens().listen(this::applyTheme));
   }

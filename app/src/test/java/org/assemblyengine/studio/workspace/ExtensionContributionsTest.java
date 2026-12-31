@@ -533,12 +533,12 @@ class ExtensionContributionsTest {
       ExtensionUiFixture.edt(() -> {
         for (var invalid :
             List.of(
-                ".ae/components", ".ae/../outside", ".ae/fixture-test/sub", ".ae/FIXTURE-TEST")) {
+                ".ae/components", ".ae/../outside", ".ae/fixture.test/sub", ".ae/FIXTURE.TEST")) {
           assertThrows(IllegalArgumentException.class, () -> context.checkpointStore(invalid));
         }
         return null;
       });
-      var store = Files.createDirectories(opened.site().root().resolve(".ae/fixture-test"));
+      var store = Files.createDirectories(opened.site().root().resolve(".ae/fixture.test"));
       var existing = Files.writeString(store.resolve("result.json"), "{}");
       var sibling = Files.writeString(store.resolveSibling("other.json"), "original");
       var proposal = ExtensionUiFixture.edt(() -> proposals(view.proposals()).proposal());
@@ -550,7 +550,7 @@ class ExtensionContributionsTest {
       Files.writeString(sibling, "untracked");
       var files = proposal.review(Optional.empty(), "").files();
       assertEquals(
-          List.of(".ae/fixture-test/new.json", ".ae/fixture-test/result.json"),
+          List.of(".ae/fixture.test/new.json", ".ae/fixture.test/result.json"),
           files.stream().map(file -> file.path()).toList());
       var diff = files.getLast();
       assertEquals(FileChange.Kind.CHANGED, diff.kind());
