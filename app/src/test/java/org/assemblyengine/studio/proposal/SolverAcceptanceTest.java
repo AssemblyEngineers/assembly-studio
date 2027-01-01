@@ -930,6 +930,31 @@ class SolverAcceptanceTest {
   }
 
   @Test
+  void anOfferAndASolveAreUndoneAndRedoneAfterARejectedOfferInAnOldSite() throws Exception {
+    var start = snapshot();
+    var first = acceptToolOffer();
+    var offered = snapshot();
+    var solve = acceptSolve();
+    var solved = snapshot();
+    var draft = proposal.startNamed(Optional.empty(), new Proposal.NamedSource("Tool", "Example"));
+    put("extra.ae", "offered again");
+    put("later.ae", "later");
+    proposal.publishDraft(draft.id());
+    proposal.reject();
+    assertEquals(solved, snapshot());
+    undoAllAndRedo(List.of(start, offered, solved), first, solve);
+
+    // An offer rejected between a solve's undo and its redo leaves the redo too.
+    proposal.replayAcceptance(solve, false);
+    draft = proposal.startNamed(Optional.empty(), new Proposal.NamedSource("Tool", "Example"));
+    put("later.ae", "later");
+    proposal.publishDraft(draft.id());
+    proposal.reject();
+    proposal.replayAcceptance(solve, true);
+    assertEquals(solved, snapshot());
+  }
+
+  @Test
   void threeAcceptsAreAllUndoneAndRedoneInAnOldSite() throws Exception {
     var start = snapshot();
     var first = acceptToolOffer();

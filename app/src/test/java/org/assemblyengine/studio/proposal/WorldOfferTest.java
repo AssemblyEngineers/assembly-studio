@@ -1344,6 +1344,23 @@ class WorldOfferTest implements SolverAcceptance.Host {
   }
 
   @Test
+  void anOfferAndASolveAreUndoneAndRedoneAfterARejectedOffer() throws IOException {
+    publisher(false);
+    var start = siteBytes();
+    var offer = acceptOffer("bay/extra.ae", "offered", "sample.aekit");
+    var offered = siteBytes();
+    var solve = acceptSolve();
+    var solved = siteBytes();
+    var draft = proposal.startNamed(Optional.empty(), new Proposal.NamedSource("Tool", "Example"));
+    Files.writeString(site.resolve("bay/extra.ae"), "offered again");
+    Files.writeString(site.resolve("bay/later.ae"), "later");
+    proposal.publishDraft(draft.id());
+    proposal.reject();
+    assertEquals(solved, siteBytes());
+    undoAllAndRedo(List.of(start, offered, solved), offer, solve);
+  }
+
+  @Test
   void aSurveyAndThenASolveAreUndoneAndRedoneInOrder() throws IOException {
     var solveFiles = List.copyOf(files);
     var solveChanges = List.copyOf(changes);

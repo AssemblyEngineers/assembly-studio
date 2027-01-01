@@ -1359,7 +1359,7 @@ public final class Proposal {
     if (!accounted(decisions, path -> false)) return;
     respelled = spellings(keptRemovals(decisions));
     manualCheckpoint = false;
-    store.keepTentative();
+    store.keepRejected();
     open = false;
     undoable = false;
     prior = Prior.NONE;
@@ -1653,7 +1653,7 @@ public final class Proposal {
         writeState(decisions);
         return done;
       }
-      store.keepTentative();
+      store.keepRejected();
       respelled = spellings(Set.of());
       closeUndone(checkpoint);
       return done;

@@ -1263,6 +1263,52 @@ class JobResultWorkspaceTest {
     until("undo the Keep", () -> accepted.equals(read("decks.ae")) && settled());
   }
 
+  // Plant: a rejected offer leaves its own copy current, and editor history can't get past it.
+  @Test
+  void aKeptOfferAndASolveAreUndoneAndRedoneAfterARejectedOffer() throws Exception {
+    openVersionedDesign();
+    var extra = site.resolve("extra.ae");
+    // The offer leaves the design alone, so the job still solves the text it was made from.
+    var kept = agentTurn(() -> Files.writeString(extra, "# offered\n"));
+    runWhenAvailable("proposal.accept");
+    until("keep the offer", () -> ui(() -> !kept.isOpen()) && settled());
+    startedJobForTheDesign();
+    channel.offerDesignEdit(site);
+    channel.madeFromOpenText();
+    preview(JobSite.DONE);
+    acceptSolve();
+    var solved = "\n" + JobSite.BEFORE;
+    assertEquals(solved, read("decks.ae"));
+    var rejected = agentTurn(() -> Files.writeString(extra, "# rejected\n"));
+    runWhenAvailable("proposal.reject");
+    until(
+        "reject the second offer",
+        () -> ui(() -> !rejected.isOpen()) && "# offered\n".equals(read("extra.ae")) && settled());
+
+    pressHistory(false, "Undo Accept solve");
+    until(() -> JobSite.BEFORE.equals(tabText(Path.of("decks.ae"))) && settled());
+    assertEquals(JobSite.BEFORE, read("decks.ae"));
+    // The offer left the design alone, so the text's own Undo does not reach its step.
+    pressWindowHistory(false, "Undo Keep agent changes");
+    until(() -> !Files.exists(extra) && settled());
+    pressWindowHistory(true, "Redo Keep agent changes");
+    until(() -> Files.exists(extra) && settled());
+    assertEquals("# offered\n", read("extra.ae"));
+    pressHistory(true, "Redo Accept solve");
+    until(() -> solved.equals(tabText(Path.of("decks.ae"))) && settled());
+    assertEquals(solved, read("decks.ae"));
+  }
+
+  /// Runs the shared step's own Undo or Redo, as the Edit menu does for a step that leaves the open
+  /// text alone.
+  private void pressWindowHistory(boolean redo, String name) throws Exception {
+    until(() -> ui(() -> view.editorPanel().designHistoryReason(redo)) == null);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(name, view.editorPanel().historyName(redo, true));
+      view.run(redo ? "edit.redo-workspace-edit" : "edit.undo-workspace-edit");
+    });
+  }
+
   private void openTab(Path file) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
     until(

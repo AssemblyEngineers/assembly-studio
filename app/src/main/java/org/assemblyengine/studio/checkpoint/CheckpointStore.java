@@ -191,6 +191,9 @@ public final class CheckpointStore {
   private volatile List<String> storePaths = List.of();
   // The before side of a held review is always current. Only the accepted side needs another root.
   private StoreState state = StoreState.EMPTY;
+  // A rejected offer's copy that is no longer current. Whoever rejected the offer still reads the
+  // files it put back from there.
+  private @Nullable Checkpoint rejected;
   // What recovery did. Opening writes it, and so does a replay that finishes an interrupted one,
   // which changes several fields in turn under the lock. Read it only under the lock too.
   private Optional<AppliedRestore> recovered = Optional.empty();
@@ -584,6 +587,21 @@ public final class CheckpointStore {
     if (!state.tentative()) return;
     requireNoUnfinishedRestore();
     commit(Objects.requireNonNull(state.current()), state.previous());
+  }
+
+  /// Keeps a rejected offer's copy as [#keepTentative] does, except when every file is back. Such a
+  /// copy only repeats the one the offer was taken from, and editor history can go further from
+  /// that one alone.
+  public synchronized void keepRejected() throws IOException {
+    var current = Objects.requireNonNull(state.current());
+    var base = priorBase(current);
+    if (base.equals(current) || !changes().isEmpty()) {
+      keepTentative();
+      return;
+    }
+    requireNoUnfinishedRestore();
+    rejected = current;
+    commit(base, state.previous());
   }
 
   /// Drops the tentative checkpoint and restores only the store's preceding history. The state
@@ -1825,7 +1843,10 @@ public final class CheckpointStore {
       // What is left is wasted space and nothing else; the next sweep tries again.
       return;
     }
-    retention.sweep((name, id) -> (journal != null && journal.retains(id)) || state.names(name));
+    retention.sweep((name, id) ->
+        (journal != null && journal.retains(id))
+            || state.names(name)
+            || (rejected != null && rejected.id() == id));
   }
 
   private void load() throws IOException {
