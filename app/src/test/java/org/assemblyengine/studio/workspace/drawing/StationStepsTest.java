@@ -22,13 +22,16 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.LineWorker;
 import org.assemblyengine.studio.tools.StationGesture.Phase;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -380,6 +383,63 @@ class StationStepsTest {
       bench.click(ROAD_A.getFirst());
       assertEquals(1, bench.worker.count("ae/tool/pick"));
       assertEquals(Phase.FROM, bench.phase());
+    }
+  }
+
+  @Test
+  void thePickEditorUsesTheCapturedComponentAfterTheInspectorRefreshes() throws Exception {
+    var language = new ToolPanelHarness.CatalogLanguage();
+    language.elements =
+        List.of(element("road_a", "sample.brass"), element("road_b", "sample.wind"));
+    try (var bench = new StationBench(ViewMode.PLAN, language)) {
+      beginQualified(bench);
+      bench.edt(() -> {
+        language.elements =
+            List.of(element("road_a", "sample.wind"), element("road_b", "sample.brass"));
+        bench.ui.run("tools.pick");
+        select(bench, language.elements.getLast());
+        assertNotNull(bench.ui.unavailableReason("tools.pick-selected"));
+        bench.ui.run("tools.pick-selected");
+        select(bench, language.elements.getFirst());
+        assertNull(bench.ui.unavailableReason("tools.pick-selected"));
+        bench.ui.run("tools.pick-selected");
+        assertEquals(
+            "This element is already selected.", bench.ui.unavailableReason("tools.pick-selected"));
+        assertEquals(
+            List.of("road_a"),
+            StationBench.all(bench.ui.view, ToolPickEditor.class).getFirst().elements());
+        bench.ui.run("tools.pick");
+      });
+      assertEquals(
+          List.of("road_a"), onEdt(() -> bench.ui.panel.session().picks().getFirst().elements()));
+    }
+  }
+
+  private static void select(StationBench bench, LanguageServer.Element element) {
+    var members =
+        new WorkspaceClient.Members(
+            new Retained(2, "2", Map.of(), false),
+            new WorkspaceClient.ElementRef(element.name(), element.kind(), element.component()),
+            List.of(),
+            Map.of(),
+            Map.of(),
+            List.of());
+    var target = new WorkspaceClient.ElementTarget(element.path(), LineWorker.target().start());
+    bench.ui.panel.select(InspectorTestHooks.memberSelection(target, members, false));
+  }
+
+  @Test
+  void anInitialStationLineKeepsTheEmptyPickMessageVisible() throws Exception {
+    var language = new ToolPanelHarness.CatalogLanguage();
+    language.elements = List.of(element("road_a", "sample.wind"));
+    try (var bench = new StationBench(ViewMode.PLAN, language)) {
+      bench.worker.lineAtBegin = true;
+      beginQualified(bench);
+      assertEquals(Phase.FROM, bench.phase());
+      assertEquals(
+          "Nothing in this design fits.", onEdt(() -> bench.ui.unavailableReason("tools.pick")));
+      assertTrue(bench.said().contains("Nothing in this design fits."), bench.said());
+      assertFalse(bench.said().contains("sample.music:tunable"));
     }
   }
 
