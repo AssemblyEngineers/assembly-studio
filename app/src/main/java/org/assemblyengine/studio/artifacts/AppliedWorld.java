@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -35,14 +36,59 @@ public final class AppliedWorld {
   public static boolean holds(
       Path site, String planId, @Nullable String before, @Nullable String after) {
     if (before == null || after == null || before.equals(after)) return false;
-    var plan = PlanCellFiles.read(site.resolve(".ae").resolve("plans").resolve(planId));
+    var scope = ArtifactScope.site(site);
+    var plan = PlanCellFiles.read(scope.plans().resolve(planId));
     if (plan.status() != PlanCellFiles.Status.AVAILABLE || plan.truncated()) return false;
     try {
-      return differsOnlyBy(volume(site, before), volume(site, after), plan.cells());
+      return differsOnlyBy(volume(scope, before), volume(scope, after), plan.cells());
     } catch (IOException | IllegalArgumentException | ClassCastException | NullPointerException e) {
       // A snapshot that does not read as one proves nothing, and neither does its absence.
       return false;
     }
+  }
+
+  /// A world needs the same applied plan and history the catalog read. Inspect its cells against
+  /// the manifest and check the catalog again after reading the snapshots.
+  public static boolean holds(
+      WorldFormat world,
+      SiteArtifacts.Snapshot catalog,
+      String planId,
+      @Nullable String before,
+      @Nullable String after) {
+    if (before == null || after == null || before.equals(after)) return false;
+    var plan = catalog.plans().stream().filter(p -> p.id().equals(planId)).findFirst().orElse(null);
+    if (plan == null || !plan.applied() || plan.historical() || plan.designInputs() == null)
+      return false;
+    var inspected = PlanInspection.inspect(world, planId);
+    if (!plan.designInputs().manifestFingerprint().equals(inspected.version())
+        || inspected.cells().status() != PlanCells.Status.AVAILABLE) return false;
+    var scope = ArtifactScope.world(world);
+    try {
+      var changes = changes(inspected.cells());
+      return differsOnlyBy(volume(scope, before), volume(scope, after), changes)
+          && catalog.equals(SiteArtifacts.read(world, catalog.server()));
+    } catch (IOException
+        | IllegalArgumentException
+        | ClassCastException
+        | NullPointerException
+        | SecurityException e) {
+      return false;
+    }
+  }
+
+  private static List<PlanCellFiles.Change> changes(PlanCells.Result cells) {
+    return cells.cells().stream()
+        .filter(cell -> cell.kind() != PlanCells.Kind.CONFIRM)
+        .map(cell -> {
+          var from = Objects.requireNonNull(cell.from());
+          var to = cell.to();
+          if (cell.kind() == PlanCells.Kind.CONFLICT
+              || from.payload() != null
+              || to != null && to.payload() != null)
+            throw new IllegalArgumentException("Cannot prove this cell from a snapshot.");
+          return new PlanCellFiles.Change(cell.x(), cell.y(), cell.z(), null, from, to);
+        })
+        .toList();
   }
 
   private static boolean differsOnlyBy(
@@ -143,18 +189,22 @@ public final class AppliedWorld {
   }
 
   /// A snapshot, or a manifest's tiles read as the one world they cover.
-  private static Volume volume(Path site, String digest) throws IOException {
-    var store = site.resolve(".ae");
-    var manifest = store.resolve("manifests").resolve(digest + ".json");
+  private static Volume volume(ArtifactScope scope, String digest) throws IOException {
+    if (scope.format() != null && WorldSnapshotFacts.read(scope, digest) == null)
+      throw new IOException("Missing or changed world snapshot.");
+    var manifest = scope.manifests().resolve(digest + ".json");
     var chunks = new HashMap<List<?>, Map<?, ?>>();
     int[] left = {MAX_SNAPSHOT_BYTES};
     if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS))
-      return volume(snapshot(store, digest, left), chunks);
+      return volume(snapshot(scope, digest, left), chunks);
     Volume volume = null;
-    for (var tile : (List<?>) Objects.requireNonNull(json(manifest, left).get("tiles"))) {
+    for (var tile :
+        (List<?>)
+            Objects.requireNonNull(
+                json(manifest, left, scope.format() == null ? null : digest).get("tiles"))) {
       var name = SiteArtifacts.digest(((Map<?, ?>) tile).get("digest"));
       if (name == null) throw new IOException("A tile names no snapshot.");
-      var next = volume(snapshot(store, name, left), chunks);
+      var next = volume(snapshot(scope, name, left), chunks);
       if (volume != null
           && (!volume.dimension().equals(next.dimension())
               || volume.minY() != next.minY()
@@ -179,12 +229,17 @@ public final class AppliedWorld {
         chunks);
   }
 
-  private static Map<?, ?> snapshot(Path store, String digest, int[] left) throws IOException {
-    return json(store.resolve("snapshots").resolve(digest + ".json"), left);
+  private static Map<?, ?> snapshot(ArtifactScope scope, String digest, int[] left)
+      throws IOException {
+    return json(
+        scope.snapshots().resolve(digest + ".json"), left, scope.format() == null ? null : digest);
   }
 
-  private static Map<?, ?> json(Path file, int[] left) throws IOException {
+  private static Map<?, ?> json(Path file, int[] left, @Nullable String digest) throws IOException {
     var text = ArtifactJson.read(file, left[0]);
+    if (digest != null
+        && !digest.equals(ArtifactSha256.hexDigest(text.getBytes(StandardCharsets.UTF_8))))
+      throw new IOException("Snapshot content changed.");
     left[0] -= text.length();
     return (Map<?, ?>) Objects.requireNonNull(Json.parse(text));
   }

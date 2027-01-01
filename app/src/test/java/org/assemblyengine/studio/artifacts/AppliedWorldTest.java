@@ -4,10 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.assemblyengine.studio.artifacts.BuiltSnapshots.Block;
+import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -94,6 +96,47 @@ class AppliedWorldTest {
     Files.writeString(manifests.resolve(fetched + ".json"), manifest(after));
 
     assertTrue(AppliedWorld.holds(site, "deck", before, fetched));
+  }
+
+  @Test
+  void aWorldBuildNeedsTheOpenAssemblyAndTheSameAppliedRecord() throws IOException {
+    var root = site.toRealPath().resolve("hall");
+    var store = Files.createDirectories(root.resolve(".ae-world"));
+    Files.writeString(store.resolve("format.json"), WorldFormat.newDeclaration("hall", "bay"));
+    var world = WorldFormat.read(root, "hall", "bay");
+    var plan = WorldPlanFixtures.current(root);
+    var snapshots = Files.createDirectory(store.resolve("snapshots"));
+    String snapshot =
+        CanonicalJson.encode(
+            Json.parse(
+                WORLD
+                    .replace(
+                        "\"chunks\"",
+                        "\"box\":{\"count_x\":2,\"count_z\":1,\"cx\":0,\"cz\":0},\"chunks\"")
+                    .replace("{\"block\":\"minecraft:stone\",\"properties\":{}},", "")
+                    .replace("0,256,1,3840", "0,4096")));
+    var before = ArtifactSha256.hexDigest(snapshot.getBytes(StandardCharsets.UTF_8));
+    Files.writeString(snapshots.resolve(before + ".json"), snapshot);
+    assertTrue(WorldSnapshotFacts.read(ArtifactScope.world(world), before) != null);
+    var manifest = store.resolve("plans").resolve(plan).resolve("manifest.json");
+    Files.writeString(
+        manifest,
+        Files.readString(manifest)
+            .replace("\"snapshot\":\"sha256:" + BEFORE, "\"snapshot\":\"sha256:" + before));
+    var after = BuiltSnapshots.save(world, before, List.of(new Block(0, 0, 0, "minecraft:stone")));
+    assertFalse(AppliedWorld.holds(world, SiteArtifacts.read(world), plan, before, after));
+
+    WorldPlanFixtures.recordApply(world, plan);
+    var catalog = SiteArtifacts.read(world);
+    assertTrue(catalog.plans().getFirst().applied(), catalog::toString);
+    assertTrue(
+        AppliedWorld.holds(world, catalog, plan, before, after),
+        () -> PlanInspection.inspect(world, plan).toString());
+    assertFalse(
+        AppliedWorld.holds(WorldFormat.read(root, "hall", "other"), catalog, plan, before, after));
+    var receipt = store.resolve("history/entries/r-000000000001/receipt.json");
+    Files.writeString(receipt, Files.readString(receipt).replace("sandbox", "outside"));
+    assertFalse(AppliedWorld.holds(world, catalog, plan, before, after));
   }
 
   private static String manifest(String tile) {

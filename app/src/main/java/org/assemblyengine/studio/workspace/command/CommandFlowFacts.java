@@ -64,21 +64,28 @@ public final class CommandFlowFacts {
             applied,
             madeFrom,
             designMatches.matches());
-    if (scope.world() != null
-        || plan == null
-        || !applied
-        || facts.design(plan.id()) != PlanDesignMatch.CONFIRMED) return facts;
-    return facts.withBuiltSnapshot(built(scope.root(), plan.id(), madeFrom.snapshot(), snapshots));
+    if (plan == null || !applied || facts.design(plan.id()) != PlanDesignMatch.CONFIRMED)
+      return facts;
+    return facts.withBuiltSnapshot(
+        built(scope, artifacts, plan.id(), madeFrom.snapshot(), snapshots));
   }
 
   /// The newest fetched snapshot when it holds the plan and no other change, or null. Only that one
   /// is read, since it is the one the fetch after an apply saves.
   private static @Nullable String built(
-      Path site, String planId, @Nullable String before, List<StoredInputs.Stored> snapshots) {
+      SiteScope scope,
+      SiteArtifacts.Snapshot artifacts,
+      String planId,
+      @Nullable String before,
+      List<StoredInputs.Stored> snapshots) {
     var newest = snapshots.stream().filter(file -> !file.partOfFetch()).findFirst().orElse(null);
-    return newest != null && AppliedWorld.holds(site, planId, before, newest.digest())
-        ? newest.digest()
-        : null;
+    if (newest == null) return null;
+    var world = scope.world();
+    boolean holds =
+        world == null
+            ? AppliedWorld.holds(scope.root(), planId, before, newest.digest())
+            : AppliedWorld.holds(world, artifacts, planId, before, newest.digest());
+    return holds ? newest.digest() : null;
   }
 
   /// The confirmation for this generation, or null when the manifest has newer evidence.
