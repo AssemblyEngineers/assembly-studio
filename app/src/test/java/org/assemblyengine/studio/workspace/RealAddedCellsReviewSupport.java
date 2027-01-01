@@ -8,8 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import java.io.IOException;
-import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -24,6 +22,7 @@ import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -91,16 +90,6 @@ abstract class RealAddedCellsReviewSupport {
     return open(blockList, java.util.Map.of());
   }
 
-  /// Puts a cached terrain file in a site. A link is instant and takes no room, but cannot reach
-  /// the cache from a temporary folder on another disk.
-  static void share(Path target, Path cached) throws IOException {
-    try {
-      Files.createLink(target, cached);
-    } catch (FileSystemException otherDisk) {
-      Files.copy(cached, target);
-    }
-  }
-
   /// @param others design files the site has before the turn, which the agent does not change
   Review open(boolean blockList, java.util.Map<String, String> others) throws Exception {
     var ae = runtime().resolve("ae").toAbsolutePath().normalize();
@@ -120,16 +109,18 @@ abstract class RealAddedCellsReviewSupport {
         """);
     for (var other : others.entrySet())
       Files.writeString(site.resolve(other.getKey()), other.getValue());
+    Files.writeString(site.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}");
+    site = WorldServeFixture.convert(ae, site);
+    // The Engine requires private files. Copy the capture into the world after conversion.
     for (var store : List.of("manifests", "snapshots", "registry")) {
-      var target = Files.createDirectories(site.resolve(".ae").resolve(store));
+      var target = Files.createDirectories(site.resolve(".ae-world").resolve(store));
       if (store.equals("registry") && !blockList) continue;
       try (var files = Files.list(terrain.resolve(store))) {
         for (var file : files.toList())
-          if (Files.isRegularFile(file)) share(target.resolve(file.getFileName()), file);
+          if (Files.isRegularFile(file)) Files.copy(file, target.resolve(file.getFileName()));
       }
     }
-    site = site.toRealPath();
-    var model = DemoSite.openLocal(site);
+    var model = DemoSite.openWorld(WorldServeFixture.scope(ae, site).inspection());
     var engine = (LanguageServerSession) model.lsp();
     var preferences =
         new StudioPreferences(
@@ -159,7 +150,7 @@ abstract class RealAddedCellsReviewSupport {
       }
       // The agent writes the file itself, as the real one does.
       Files.writeString(
-          site.resolve("platform.ae"),
+          site.resolve("bay/platform.ae"),
           """
           # A platform the agent adds.
           cells platform {
@@ -274,7 +265,7 @@ abstract class RealAddedCellsReviewSupport {
             return out;
           });
       assertEquals(1, listed.size(), "the review lists the finding it counts: " + listed);
-      assertTrue(listed.getFirst().startsWith("AE4091 · platform.ae:"), listed.toString());
+      assertTrue(listed.getFirst().startsWith("AE4091 · bay/platform.ae:"), listed.toString());
     }
 
     /// Selecting a changed element frames it in both views, after the reviewer has looked away.
@@ -284,7 +275,7 @@ abstract class RealAddedCellsReviewSupport {
         pane.frameReview(new double[] {0, 60, 0}, new double[] {10, 70, 10});
       });
       assertTrue(edt(pane::reviewCameraForTest).x() < 20, "looked away");
-      SwingUtilities.invokeAndWait(() -> view.selectElementForTest("platform_clearance"));
+      SwingUtilities.invokeAndWait(() -> view.selectElementForTest("bay.platform_clearance"));
       var camera = edt(pane::reviewCameraForTest);
       assertTrue(
           Math.abs(camera.x() - 126) < 2 && Math.abs(camera.z() - 120) < 2,

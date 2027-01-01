@@ -280,7 +280,7 @@ class ApplyDryRunPanelTest {
   @Test
   void anUnreachableServerNamesTheFailureAndOffersRetryWithoutChangingTheWorld() throws Exception {
     var fixture = EarthworksPlanFixture.create(temporary);
-    var site = fixture.site();
+    var site = fixture.scope().root();
     var engine = fixture.engine();
     var plan = fixture.planId();
     var config = temporary.resolve("servers.json");
@@ -301,12 +301,22 @@ class ApplyDryRunPanelTest {
                       true,
                       "sites",
                       List.of(site.toString())))));
+      var defaults =
+          CommandTestHooks.loadDefaults(
+              fixture.scope(),
+              new org.assemblyengine.studio.settings.StudioPreferences(
+                  temporary.resolve("preferences")),
+              new org.assemblyengine.studio.lsp.LanguageContext(0, null, null),
+              org.assemblyengine.studio.settings.SiteState.empty()
+                  .withServers(config, "offline", null),
+              java.util.Set.of(org.assemblyengine.studio.workspace.command.CommandForm.DRY_RUN));
       SwingUtilities.invokeAndWait(() -> {
         var p =
             LocalCommandPanel.withEngine(
                 new ApplyDryRunPanel(
                     site, (org.assemblyengine.studio.settings.StudioPreferences) null, () -> {}),
                 WorkspaceEngine.fixed(engine));
+        LocalCommandPanel.withDefaults(p, defaults);
         panel.set(p);
         field(p, "Configuration").setText(config.toString());
         field(p, "Server").setText("offline");
@@ -344,7 +354,7 @@ class ApplyDryRunPanelTest {
       });
       waitFor(() -> "Retry".equals(button(panel.get(), "Run").getText()), 45);
       assertTrue(
-          org.assemblyengine.studio.artifacts.ReceiptInspection.discover(site)
+          org.assemblyengine.studio.artifacts.ReceiptInspection.discover(fixture.scope().world())
               .receiptIds()
               .isEmpty());
     } finally {

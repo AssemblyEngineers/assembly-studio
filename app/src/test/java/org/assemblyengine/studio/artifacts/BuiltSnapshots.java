@@ -24,7 +24,15 @@ public final class BuiltSnapshots {
 
   /// The cells a plan leaves behind it.
   public static List<Block> of(Path site, String plan) {
-    return PlanCellFiles.read(site.resolve(".ae/plans").resolve(plan)).cells().stream()
+    return blocks(PlanCellFiles.read(site.resolve(".ae/plans").resolve(plan)));
+  }
+
+  public static List<Block> of(WorldFormat world, String plan) {
+    return blocks(PlanCellFiles.read(world, plan));
+  }
+
+  private static List<Block> blocks(PlanCellFiles.Result plan) {
+    return plan.cells().stream()
         .map(change -> {
           if (change.to() != null && !change.to().properties().isEmpty())
             throw new IllegalStateException("This helper writes no block state: " + change);
@@ -39,7 +47,16 @@ public final class BuiltSnapshots {
 
   /// The digest of the new snapshot: `before` with `blocks` in it.
   public static String save(Path site, String before, List<Block> blocks) throws IOException {
-    var snapshots = site.resolve(".ae/snapshots");
+    return saveIn(site.resolve(".ae/snapshots"), before, blocks);
+  }
+
+  public static String save(WorldFormat world, String before, List<Block> blocks)
+      throws IOException {
+    return saveIn(ArtifactScope.world(world).snapshots(), before, blocks);
+  }
+
+  private static String saveIn(Path snapshots, String before, List<Block> blocks)
+      throws IOException {
     var snapshot =
         new TreeMap<>(
             Json.object(Json.parse(Files.readString(snapshots.resolve(before + ".json")))));

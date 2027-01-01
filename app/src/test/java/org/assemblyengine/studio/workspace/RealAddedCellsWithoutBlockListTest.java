@@ -56,9 +56,9 @@ class RealAddedCellsWithoutBlockListTest extends RealAddedCellsReviewSupport {
           () -> "The check never reported the missing block list: " + review.state());
 
       // The builder chooses the block list with the review still open.
-      var registry = review.site().resolve(".ae/registry");
+      var registry = review.site().resolve(".ae-world/registry");
       try (var files = Files.list(review.terrain().resolve("registry"))) {
-        for (var file : files.toList()) share(registry.resolve(file.getFileName()), file);
+        for (var file : files.toList()) Files.copy(file, registry.resolve(file.getFileName()));
       }
       review
           .engine()

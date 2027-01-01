@@ -35,9 +35,9 @@ import org.assemblyengine.studio.RealTerrainFixture;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.BuiltSnapshots;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
+import org.assemblyengine.studio.artifacts.WorldPlanFixtures;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineNotice;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -55,6 +55,7 @@ import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.plan.PlanGenerationPanel;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.PendingSolves;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.io.TempDir;
@@ -63,16 +64,16 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class PlanFreshnessWorkspaceTest {
-  private static final String SOLVED = "data/solved/grade.solved";
-  private static final String GROUND = "data/stores/earthworks/grade/ground.aeground";
-  private static final String SOLVE_STEP = "Solve grade first.";
+  private static final String SOLVED = "bay/data/solved/grade.solved";
+  private static final String GROUND = "bay/data/stores/earthworks/grade/ground.aeground";
+  private static final String SOLVE_STEP = "Solve bay.grade first.";
   @TempDir Path temporary;
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void repeatAndCreateOfferTheSameSolveForASavedEdit(boolean saveBeforeRepeat) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var view = fixture.open(Theme.LIGHT, model);
     var engine = (LanguageServerSession) model.lsp();
     // A stop is cleared when the next check publishes, so a failure message that asks afterwards
@@ -84,7 +85,7 @@ class PlanFreshnessWorkspaceTest {
       openGrade(view, engine, fixture);
       SwingUtilities.invokeAndWait(() ->
           view.configurePlanPanel(path -> {
-            var panel = PlanTestHooks.planGenerationPanel(path, () -> {});
+            var panel = PlanTestHooks.planGenerationPanel(new SiteScope(model), () -> {});
             forms.add(panel);
             return panel;
           }));
@@ -143,7 +144,7 @@ class PlanFreshnessWorkspaceTest {
       throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     var site = fixture.site();
-    var model = DemoSite.openLocal(site);
+    var model = fixture.world();
     var view = fixture.open(Theme.LIGHT, model);
     var engine = (LanguageServerSession) model.lsp();
     try {
@@ -153,20 +154,21 @@ class PlanFreshnessWorkspaceTest {
       var plan = createPlan(view, site, "");
       awaitCurrent(view, plan);
 
-      var before = EarthworksSite.digest(site.resolve(".ae/snapshots"));
-      var blocks = new ArrayList<>(BuiltSnapshots.of(site, plan));
+      var world = model.world().orElseThrow().format();
+      var before = EarthworksSite.digest(site.resolve(".ae-world/snapshots"));
+      var blocks = new ArrayList<>(BuiltSnapshots.of(world, plan));
       // Under the pad, where the grade's solve reads the ground and the plan writes nothing.
       if (alsoChanged) blocks.add(new BuiltSnapshots.Block(2, -64, 2, "minecraft:gold_block"));
-      var fetched = BuiltSnapshots.save(site, before, blocks);
-      new ApplyReceiptFixture("r-000000000001", plan, "sandbox").save(site);
-      var registry = EarthworksSite.selector(site.resolve(".ae/registry"));
+      var fetched = BuiltSnapshots.save(world, before, blocks);
+      WorldPlanFixtures.recordApply(world, plan);
+      var registry = EarthworksSite.selector(site.resolve(".ae-world/registry"));
       new EarthworksWorkspaceFixture.Inputs(fetched.substring(0, 12), registry).select(engine);
       SwingUtilities.invokeAndWait(view::refreshArtifacts);
 
       var expected =
           alsoChanged
               ? SOLVE_STEP
-              : "The build is in the world. Solve grade once more before the next plan.";
+              : "The build is in the world. Solve bay.grade once more before the next plan.";
       try {
         awaitState(
             () -> needsSolve(engine) && expected.equals(view.currentDesignPlan().text()),
@@ -219,8 +221,8 @@ class PlanFreshnessWorkspaceTest {
   void undoingAndRedoingASolveUpdatesTheSavedPlanAndTheCurrentDesign(Theme theme) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     var site = fixture.site();
+    var model = fixture.world();
     var earlier = solution(site);
-    var model = DemoSite.openLocal(site);
     var standIns = new StandIns();
     var view = fixture.open(theme, model, fixture.executable(), new SessionOperations(), standIns);
     var engine = (LanguageServerSession) model.lsp();
@@ -229,28 +231,30 @@ class PlanFreshnessWorkspaceTest {
       openGrade(view, engine, fixture);
       editAndAccept(view, engine);
       var accepted = solution(site);
-      byte[] source = Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN));
+      byte[] source = Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.WORLD_DESIGN));
       plan = createPlan(view, site);
-      assertEquals(List.of(SOLVED), PlanDesignInputs.read(site, plan).dataFiles());
+      assertEquals(
+          List.of(SOLVED),
+          PlanDesignInputs.read(model.world().orElseThrow().format(), plan).dataFiles());
       renderPlan(view, site, plan);
       awaitCurrent(view, plan);
 
       checkUndoWhileReading(view, standIns, engine, plan, theme);
       earlier.assertRestored(site);
       assertArrayEquals(
-          source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN)));
+          source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.WORLD_DESIGN)));
       assertUndoStatus(view, plan, theme);
       assertApplySetup(view, fixture, engine, plan, theme);
 
       checkRedoWhileReading(view, standIns, engine, plan, theme);
       accepted.assertRestored(site);
       assertArrayEquals(
-          source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN)));
+          source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.WORLD_DESIGN)));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
 
-    var reopened = fixture.open(theme, DemoSite.openLocal(site));
+    var reopened = fixture.open(theme, fixture.world());
     try {
       WorkspaceTestSupport.awaitLoaded(reopened);
       awaitCurrent(reopened, plan);
@@ -327,12 +331,12 @@ class PlanFreshnessWorkspaceTest {
       throws Exception {
     WorkspaceTestSupport.awaitLoaded(view);
     onEdt(view::extensionSession).ready().get(30, TimeUnit.SECONDS);
-    fixture.selectStoredInputs(engine);
-    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    fixture.selectWorldInputs(engine);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
     SwingUtilities.invokeAndWait(
-        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
     awaitState(
-        () -> EarthworksWorkspaceFixture.DESIGN.equals(view.editorPanel().currentFile()),
+        () -> EarthworksWorkspaceFixture.WORLD_DESIGN.equals(view.editorPanel().currentFile()),
         "the grade design file",
         30);
   }
@@ -415,7 +419,8 @@ class PlanFreshnessWorkspaceTest {
       throws Exception {
     var defaults = openForm(view, CommandForm.PLAN, CommandFlow.PLAN, null);
     var panel =
-        onEdt(() -> prepare(PlanTestHooks.planGenerationPanel(site, () -> {}), view, defaults));
+        onEdt(() ->
+            prepare(PlanTestHooks.planGenerationPanel(defaults.scope(), () -> {}), view, defaults));
     try {
       SwingUtilities.invokeAndWait(() -> field(panel, "planGenerationStage").setText(stageLimit));
       startForm(panel, "planGenerationRun");
@@ -452,7 +457,8 @@ class PlanFreshnessWorkspaceTest {
           () -> ((JComboBox<?>) named(panel, "renderAllView")).setSelectedItem("iso"));
       startForm(panel, "renderAllRun");
       completed(view, site, "renderAll");
-      assertTrue(Files.isRegularFile(site.resolve(".ae/plans/" + id + "/renders/iso.change.png")));
+      assertTrue(
+          Files.isRegularFile(site.resolve(".ae-world/plans/" + id + "/renders/iso.change.png")));
       SwingUtilities.invokeAndWait(() -> {
         view.selectStoredPlan(id);
         view.view3dPane().setMode(ViewMode.RENDER);
@@ -552,7 +558,7 @@ class PlanFreshnessWorkspaceTest {
     var state = onEdt(() -> view.siteMemory().state());
     var defaults =
         CommandTestHooks.loadDefaults(
-            fixture.site(),
+            target.scope(),
             fixture.preferences(),
             engine.context().orElseThrow(),
             state,

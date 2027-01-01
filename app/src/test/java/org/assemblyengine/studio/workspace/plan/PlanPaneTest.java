@@ -92,9 +92,9 @@ class PlanPaneTest {
   @EnumSource(Theme.class)
   void showsStagingAndDistinctMaterialsForAnEnginePlan(Theme theme) throws Exception {
     var fixture = EarthworksPlanFixture.create(site, "5");
-    var root = fixture.site();
+    var root = fixture.scope().root();
     var id = fixture.planId();
-    var result = PlanInspection.inspect(root, id);
+    var result = PlanInspection.inspect(fixture.scope().world(), id);
     assertEquals(PlanCells.Status.AVAILABLE, result.cells().status());
     assertEquals(new PlanInspection.Staging(8, 5), result.manifest().staging().orElseThrow());
     var pane =
@@ -104,7 +104,9 @@ class PlanPaneTest {
         });
     try {
       var metadata = new PlanPane.Metadata("File date", PlanPane.ApplyReceipt.NOT_FOUND, "Current");
-      edt(() -> pane.showPlan(id, result, metadata, SiteArtifacts.planModified(root, id)))
+      edt(() ->
+              pane.showPlan(
+                  id, result, metadata, SiteArtifacts.planModified(fixture.scope().world(), id)))
           .get(10, TimeUnit.SECONDS);
       capture(pane, 240, 240, "staged-plan-summary-" + theme.id());
       edt(() -> {

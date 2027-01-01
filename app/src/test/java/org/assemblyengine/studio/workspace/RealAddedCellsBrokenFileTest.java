@@ -39,10 +39,11 @@ class RealAddedCellsBrokenFileTest extends RealAddedCellsReviewSupport {
               ((javax.swing.text.JTextComponent) named(view, "agentFindingsElsewhere")).getText());
       var outside =
           review.engine().diagnostics().stream()
-              .filter(d -> d.severity() == 1 && !d.file().equals("platform.ae"))
+              .filter(d -> d.severity() == 1 && !d.file().equals("bay/platform.ae"))
               .toList();
       assertFalse(outside.isEmpty(), "the engine reports the untouched file: " + review.state());
-      assertTrue(outside.stream().allMatch(d -> d.file().equals("other.ae")), outside.toString());
+      assertTrue(
+          outside.stream().allMatch(d -> d.file().equals("bay/other.ae")), outside.toString());
       assertEquals(ReviewTestHooks.elsewhereText(outside.size()), elsewhere, review.state());
       edt(() -> {
         var listed = new java.util.ArrayList<String>();
@@ -53,7 +54,7 @@ class RealAddedCellsBrokenFileTest extends RealAddedCellsReviewSupport {
             listed.stream().noneMatch(place -> place.contains("other.ae")),
             "the list is of the changed files: " + listed);
         assertTrue(
-            listed.stream().anyMatch(place -> place.startsWith("AE2005 · platform.ae:")),
+            listed.stream().anyMatch(place -> place.startsWith("AE2005 · bay/platform.ae:")),
             listed.toString());
         var meaning = (javax.swing.text.JTextComponent) named(view, "agentKeepMeaning");
         assertTrue(meaning.isVisible());

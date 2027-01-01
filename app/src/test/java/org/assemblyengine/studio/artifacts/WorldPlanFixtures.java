@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.json.Json;
 
 /// A one-cell world plan with a checked directory and manifest, for tests of the command adapters.
 public final class WorldPlanFixtures {
@@ -16,6 +17,42 @@ public final class WorldPlanFixtures {
           "src/test/resources/contracts/plan-directory/one-box/.ae/plans/p-49bcd844612d72ac/registry.json");
 
   private WorldPlanFixtures() {}
+
+  /// A completed Apply for the plan catalog. Only the record is read, not the requested cells.
+  public static void recordApply(WorldFormat world, String plan) throws IOException {
+    var directory = RecordFixtures.apply(world.root().resolve("staging"), 1, 1);
+    var request = directory.resolve("request.json");
+    var file = directory.resolve("receipt.json");
+    var fields = new HashMap<>(Json.object(Json.read(file)));
+    String key = plan + ":" + RecordFixtures.id(1);
+    Files.writeString(request, Files.readString(request).replace("p-0123456789abcdef", plan));
+    String fingerprint = RecordReader.fingerprint(request);
+    fields.put("plan_id", plan);
+    fields.put("request", fingerprint);
+    fields.put("format", 2L);
+    fields.put("world", world.world());
+    fields.put("assembly", world.assembly());
+    fields.put(
+        "result",
+        Map.of(
+            "cells",
+            1L,
+            "finished_tick",
+            100L,
+            "id",
+            RecordReader.transactionId(key),
+            "key",
+            key,
+            "request",
+            fingerprint,
+            "state",
+            "done",
+            "written",
+            1L));
+    Files.writeString(file, CanonicalJson.encode(fields));
+    var history = Files.createDirectories(ArtifactScope.world(world).receipts());
+    Files.move(directory, history.resolve(directory.getFileName()));
+  }
 
   public static String current(Path root) throws IOException {
     return current(root, "hall", "bay");

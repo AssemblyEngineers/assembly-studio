@@ -32,6 +32,7 @@ import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -54,7 +55,9 @@ class RealStaleReviewTest {
     var site = fixture.site();
     var state = Files.createDirectories(temporary.resolve("state"));
     var closedPreferences = new StudioPreferences(state.resolve("preferences.properties"));
-    var grade = site.resolve("grade.ae");
+    var model = EarthworksWorkspaceFixture.world(fixture);
+    var world = model.world().orElseThrow().format();
+    var grade = site.resolve("bay/grade.ae");
     var pristine = Files.readString(grade);
 
     // An earlier session: the area was at 5 to 11 when the review began, the agent moved it again,
@@ -63,7 +66,7 @@ class RealStaleReviewTest {
         grade,
         pristine.replace("min = [4, -64, 4]", "min = [5, -64, 4]").replace("[10, -56", "[11, -56"));
     var store =
-        CheckpointStore.open(closedPreferences.checkpointsDirectory(), site, crashingWrites());
+        CheckpointStore.open(closedPreferences.checkpointsDirectory(), world, crashingWrites());
     var checkpoint = store.create(Optional.empty());
     Files.writeString(grade, Files.readString(grade).replace("[5, -64, 4]", "[6, -64, 4]"));
     try {
@@ -83,7 +86,6 @@ class RealStaleReviewTest {
     // The folder is replaced by a pristine copy at the same path.
     Files.writeString(grade, pristine);
     var preferences = fixture.preferences(state);
-    var model = DemoSite.openLocal(site);
     var view =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
@@ -107,7 +109,7 @@ class RealStaleReviewTest {
     var again =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return WorkspaceView.of(DemoSite.openLocal(site))
+          return WorkspaceView.of(DemoSite.openWorld(model.world().orElseThrow()))
               .changeTheme(t -> {})
               .preferences(preferences)
               .build();
@@ -131,8 +133,8 @@ class RealStaleReviewTest {
     assumeTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
     var original = "test_link a {\n  guard = { min = [10, 4, 2] max = [14, 6, 5] }\n}\n";
     var site = LinkSite.create(temporary.resolve("guarded"), original);
-    var links = site.resolve("links.ae");
-    var solved = site.resolve("data/solved/a.solution");
+    var links = site.resolve("bay/links.ae");
+    var solved = site.resolve("bay/data/solved/a.solution");
 
     var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
     var state = Files.createDirectories(temporary.resolve("state"));
@@ -143,7 +145,8 @@ class RealStaleReviewTest {
     var preferences = new StudioPreferences(state.resolve("preferences.properties"));
     preferences.setSiteTrust(site, true);
     preferences.setEnginePath(ae);
-    var model = DemoSite.openLocal(site);
+    WorldServeFixture.convert(ae, site);
+    var model = DemoSite.openWorld(WorldServeFixture.scope(ae, site).inspection());
     var engine = (LanguageServerSession) model.lsp();
     var view =
         edt(() -> {
@@ -175,7 +178,7 @@ class RealStaleReviewTest {
           () -> edt(() -> view.unavailableReason("proposal.accept")) == null);
 
       var shown = edt(() -> texts(proposals(view.proposals()).pane().component()));
-      assertTrue(shown.contains("1. a\n"), shown);
+      assertTrue(shown.contains("1. bay.a\n"), shown);
       assertTrue(shown.contains("protection a_guard {"), shown);
       var boxes = edt(() -> view.view3dPane().proposedBoxesForTest());
       assertTrue(

@@ -18,6 +18,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.preview.SceneAssets;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 
 /// Reaches the plan package's package-private seams from tests in other packages, so the seams stay
 /// out of the public surface the window uses. The command forms come back as the
@@ -54,6 +55,10 @@ public final class PlanTestHooks {
 
   public static PlanGenerationPanel planGenerationPanel(Path site, Runnable closeDialog) {
     return new PlanGenerationPanel(site, closeDialog);
+  }
+
+  public static PlanGenerationPanel planGenerationPanel(SiteScope scope, Runnable closeDialog) {
+    return new PlanGenerationPanel(scope, closeDialog);
   }
 
   public static PlanGenerationPanel planGenerationPanel(
