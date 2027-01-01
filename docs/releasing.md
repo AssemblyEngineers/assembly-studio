@@ -54,7 +54,7 @@ In `assembly-site`:
    engine at the tag `ae-<version>`:
 
    ```sh
-   node scripts/new-version.mjs 0.5
+   node scripts/new-version.mjs 0.6
    node scripts/sync-engine.mjs ../assembly-engine
    ```
 
