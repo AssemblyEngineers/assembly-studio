@@ -5,15 +5,17 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Locale;
 import org.slf4j.Logger;
 
 /// Puts what is printed in the log, where private details are masked.
 ///
 /// Masking looks at one log entry at a time, and a key can stand on the line after its name. So a
 /// text that is printed in one call becomes one entry, however many lines it has. Bytes that are
-/// written directly, as Java's console handler does, wait for a flush, as they do in Java's own
-/// standard output. A line without its end waits for the rest, because masking can't recognize half
-/// a path or half a key.
+/// written directly wait for a flush or the next printed line, because Java's console handler
+/// writes a long record in several parts. Only a line that another thread prints between two of
+/// them still divides such a record. A line without its end waits for the rest, because masking
+/// can't recognize half a path or half a key. What still waits when Studio exits is lost.
 final class PrintedLines extends PrintStream {
   // Far above any real text. It only keeps output without line ends from filling the memory.
   private static final int LONGEST_TEXT = 1 << 20;
@@ -40,6 +42,19 @@ final class PrintedLines extends PrintStream {
   @Override
   public void print(Object value) {
     print(String.valueOf(value));
+  }
+
+  /// Java would print the parts of a formatted text one by one.
+  @Override
+  public PrintStream format(String format, Object... arguments) {
+    print(String.format(format, arguments));
+    return this;
+  }
+
+  @Override
+  public PrintStream format(Locale locale, String format, Object... arguments) {
+    print(String.format(locale, format, arguments));
+    return this;
   }
 
   @Override
