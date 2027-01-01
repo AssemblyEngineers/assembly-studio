@@ -222,25 +222,7 @@ class EditorAndInspectorLiveTest {
                       .equals(solve.getClientProperty("studio.actionId")),
           () -> solve.getText() + " / " + solve.getToolTipText(),
           "Solve bay.grade to appear");
-      // Replant has no site value, so its Remove explains the effect of clearing the override.
-      SwingUtilities.invokeAndWait(() -> {
-        var remove = (JButton) named(view.elementInspector(), "remove-replant--1");
-        assertNotNull(remove);
-        assertEquals("Remove", remove.getText());
-        assertEquals(
-            "Removes this value. Choose how to plant changed ground here. Leave blank to"
-                + " follow Default replanting, except when clearing throughout the work"
-                + " areas, which turns matching off.",
-            remove.getToolTipText());
-        var slope = (ValueSource) named(view.elementInspector(), "source-cut_slope--1-null");
-        assertNotNull(slope);
-        assertEquals(ValueSource.Source.HERE, slope.source());
-        var reset = findAction(slope, "inspector.resetToSite");
-        assertNotNull(reset);
-        assertEquals(
-            "Reset to assembly value 1/3", reset.getAccessibleContext().getAccessibleName());
-        assertEquals("Reset to assembly value 1/3", reset.getToolTipText());
-      });
+      assertOverrideActions(view);
       var placed =
           edt(() -> {
             layout(view);
@@ -287,6 +269,27 @@ class EditorAndInspectorLiveTest {
     } finally {
       live.close();
     }
+  }
+
+  private static void assertOverrideActions(WorkspaceView view) throws Exception {
+    // Replant has no assembly value, so its Remove explains the effect of clearing the override.
+    SwingUtilities.invokeAndWait(() -> {
+      var remove = (JButton) named(view.elementInspector(), "remove-replant--1");
+      assertNotNull(remove);
+      assertEquals("Remove", remove.getText());
+      assertEquals(
+          "Removes this value. Choose how to plant changed ground here. Leave blank to"
+              + " follow Default replanting, except when clearing throughout the work"
+              + " areas, which turns matching off.",
+          remove.getToolTipText());
+      var slope = (ValueSource) named(view.elementInspector(), "source-cut_slope--1-null");
+      assertNotNull(slope);
+      assertEquals(ValueSource.Source.HERE, slope.source());
+      var reset = findAction(slope, "inspector.resetToSite");
+      assertNotNull(reset);
+      assertEquals("Reset to assembly value 1/3", reset.getAccessibleContext().getAccessibleName());
+      assertEquals("Reset to assembly value 1/3", reset.getToolTipText());
+    });
   }
 
   private static void awaitRememberedSolve(

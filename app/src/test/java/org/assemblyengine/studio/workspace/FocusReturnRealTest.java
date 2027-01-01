@@ -669,11 +669,14 @@ class FocusReturnRealTest {
       ReviewScreenshotTest.shootEveryTheme("focus-site-row", view, WINDOW);
 
       // A file not yet open opens in its own tab, and the keys stay on the row.
-      var siteFile = edt(() -> SiteTreeTest.path(tree, "file:world.ae"));
-      SwingUtilities.invokeAndWait(() -> tree.setSelectionPath(siteFile));
+      var assembly = Path.of("bay/assembly.ae");
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(view.editorPanel().hasTab(assembly));
+        tree.setSelectionPath(SiteTreeTest.path(tree, "file:" + assembly));
+      });
       until(
-          () -> edt(() -> Path.of("world.ae").equals(view.editorPanel().currentFile())),
-          "world.ae did not open");
+          () -> edt(() -> assembly.equals(view.editorPanel().currentFile())),
+          "bay/assembly.ae did not open");
       live.flush();
       SwingUtilities.invokeAndWait(
           () -> assertSame(tree, window.getFocusOwner(), () -> describe(window.getFocusOwner())));
