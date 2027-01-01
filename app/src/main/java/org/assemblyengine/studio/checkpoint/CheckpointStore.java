@@ -321,20 +321,28 @@ public final class CheckpointStore {
       restoreRecord.delete();
       interruptedRestore = null;
     }
-    commit(priorDraftBase(current), null);
+    commit(priorBase(current), null);
   }
 
-  /// Undoing a published draft returns to its own checkpoint so Review still has its preview. Once
-  /// the builder lets it go, return to the identical, retained side of the earlier decision.
-  private Checkpoint priorDraftBase(Checkpoint current) {
-    var base = retention.draftBase(current);
-    if (base == null || !current.sameFiles(base)) return current;
+  /// A draft or a solve takes its own copy of a state an earlier accept may already hold. Work that
+  /// leads back to that state has to end on the accept's copy, or editor history can't go further.
+  /// Returns that copy while history retains it and it holds the same files, else `taken`.
+  private Checkpoint priorBase(Checkpoint taken) {
+    var base = retention.base(taken);
+    if (base == null || !taken.sameFiles(base)) return taken;
     try {
-      return base.equals(read(base.id())) ? base : current;
+      return base.equals(read(base.id())) ? base : taken;
     } catch (IOException missing) {
-      // A missing older checkpoint must not prevent closing the current review.
-      return current;
+      // A missing older checkpoint must not prevent closing what is current.
+      return taken;
     }
+  }
+
+  /// Notes which retained checkpoint `taken` repeats. Call it before `taken` becomes current, while
+  /// the state still names the checkpoint it follows.
+  private void rememberBase(Checkpoint taken) {
+    var current = state.current();
+    if (current != null) retention.rememberBase(taken, priorBase(current));
   }
 
   /// Records what closing over the checkpoint numbered `next` means, before anything names it.
@@ -529,6 +537,7 @@ public final class CheckpointStore {
   public synchronized Checkpoint create(Optional<String> designCells) throws IOException {
     requireNoUnfinishedRestore();
     var taken = snapshot(designCells);
+    rememberBase(taken);
     commit(taken, null);
     return taken;
   }
@@ -541,6 +550,7 @@ public final class CheckpointStore {
     if (state.held() != null) throw new IllegalStateException("Decide the held review first.");
     requireNoUnfinishedRestore();
     var taken = snapshot(designCells);
+    rememberBase(taken);
     publish(state.tentative(taken));
     sweep();
     return taken;
@@ -573,10 +583,7 @@ public final class CheckpointStore {
   public synchronized void keepTentative() throws IOException {
     if (!state.tentative()) return;
     requireNoUnfinishedRestore();
-    var draft = Objects.requireNonNull(state.current());
-    var base = state.previous() == null ? state.retainedCurrent() : null;
-    commit(draft, state.previous());
-    if (base != null) retention.rememberDraft(draft, base);
+    commit(Objects.requireNonNull(state.current()), state.previous());
   }
 
   /// Drops the tentative checkpoint and restores only the store's preceding history. The state
@@ -1043,6 +1050,9 @@ public final class CheckpointStore {
     var previous = state.previous();
     if (current == null || previous == null)
       throw new IllegalStateException("There is no accepted checkpoint to keep.");
+    // Undoing a solve has to end on the earlier accept's copy of the state before it. A proposal's
+    // undo keeps its own checkpoint, whose preview the reopened review shows.
+    if (!paths.isEmpty()) previous = priorBase(previous);
     var selected = new java.util.TreeSet<String>();
     if (paths.isEmpty()) {
       selected.addAll(previous.digests().keySet());
