@@ -13,9 +13,9 @@ import org.slf4j.Logger;
 /// Masking looks at one log entry at a time, and a key can stand on the line after its name. So a
 /// text that is printed in one call becomes one entry, however many lines it has. Bytes that are
 /// written directly wait for a flush or the next printed line, because Java's console handler
-/// writes a long record in several parts. Only a line that another thread prints between two of
-/// them still divides such a record. A line without its end waits for the rest, because masking
-/// can't recognize half a path or half a key. What still waits when Studio exits is lost.
+/// writes a long record in several parts. Another thread that prints or flushes between two of them
+/// still divides such a record. A line without its end waits for the rest, because masking can't
+/// recognize half a path or half a key. What still waits when Studio exits is lost.
 final class PrintedLines extends PrintStream {
   // Far above any real text. It only keeps output without line ends from filling the memory.
   private static final int LONGEST_TEXT = 1 << 20;
