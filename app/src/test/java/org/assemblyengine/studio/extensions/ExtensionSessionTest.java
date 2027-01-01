@@ -66,6 +66,133 @@ class ExtensionSessionTest {
   }
 
   @Test
+  void aLegacySiteWithEitherDeclarationCannotStartEvenItsPreapprovedPeer() throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    var state = temporary.resolve("state");
+    var first = session(site, state, (name, digest) -> true, () -> {});
+    first.ready().get(5, TimeUnit.SECONDS);
+    assertEquals(List.of("fixture.test"), edt(() -> names(first)));
+    SwingUtilities.invokeAndWait(first::close);
+    StandInComponent.pinEngineOnly(site, "pulse", List.of());
+    StandInComponent.pinEngineOnly(site, "chime", List.of("pulse"));
+    ExtensionFixtures.replace(site, "pulse", Map.of("compatibleSince", "1.0.0"), "1.0.0");
+    assertLegacyRefused(site, state);
+    StandInComponent.pinEngineOnly(site, "pulse", List.of());
+    ExtensionFixtures.replace(
+        site, "chime", Map.of("minimumVersions", Map.of("pulse", "1.0.0")), "1.0.0");
+    assertLegacyRefused(site, state);
+  }
+
+  private void assertLegacyRefused(Path site, Path state) throws Exception {
+    var starts = new AtomicInteger();
+    var refused =
+        edt(() -> {
+          var session =
+              new ExtensionSession(
+                  site,
+                  state,
+                  host(site, starts::incrementAndGet),
+                  (name, digest) -> fail("No consent before a verdict"),
+                  notices::add,
+                  notices::add);
+          sessions.add(session);
+          session.start();
+          return session;
+        });
+    refused.ready().get(5, TimeUnit.SECONDS);
+    assertEquals(0, starts.get());
+    assertTrue(edt(() -> refused.loadedModules().isEmpty()));
+    assertTrue(edt(() -> notices.getLast().message().contains("Convert it to a world")));
+    SwingUtilities.invokeAndWait(refused::close);
+  }
+
+  @Test
+  void aQueuedSavedApprovalCannotStartAfterTheWatcherDetectsNewBytes() throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    var state = temporary.resolve("state");
+    var first = session(site, state, (name, digest) -> true, () -> {});
+    first.ready().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(first::close);
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var consent = new ExtensionConsent(state.resolve("extension-consent"), tasks::add);
+    var starts = new AtomicInteger();
+    var session =
+        edt(() -> {
+          var opening =
+              new ExtensionSession(
+                  site,
+                  state,
+                  host(site, starts::incrementAndGet),
+                  (name, digest) -> fail("The consent was saved"),
+                  notices::add,
+                  notices::add,
+                  consent);
+          sessions.add(opening);
+          opening.start();
+          return opening;
+        });
+    var lookup = tasks.poll(5, TimeUnit.SECONDS);
+    assertNotNull(lookup);
+    var blocked = new CountDownLatch(1);
+    var resume = new CountDownLatch(1);
+    SwingUtilities.invokeLater(() -> {
+      blocked.countDown();
+      try {
+        resume.await(5, TimeUnit.SECONDS);
+      } catch (InterruptedException failure) {
+        Thread.currentThread().interrupt();
+      }
+    });
+    try {
+      assertTrue(blocked.await(5, TimeUnit.SECONDS));
+      lookup.run();
+      Files.writeString(site.resolve("ae.lock"), "\n", StandardOpenOption.APPEND);
+      session.lockObsolete().get(4, TimeUnit.SECONDS);
+    } finally {
+      resume.countDown();
+    }
+    session.ready().get(5, TimeUnit.SECONDS);
+    assertEquals(0, starts.get());
+    assertTrue(edt(() -> session.loadedModules().isEmpty()));
+  }
+
+  @Test
+  void aMalformedWorldLockRequestsTheEngineFindingAndRejectsAnUnexpectedApproval()
+      throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    Files.writeString(site.resolve("ae.lock"), "{\"components\":");
+    var engine = new ComponentCompatibilityTest.Engine();
+    var asks = new AtomicInteger();
+    var session = openWorld(site, engine, asks);
+    var request = engine.next();
+    assertEquals(
+        LockedModules.digest(Files.readAllBytes(site.resolve("world.lock"))), request.lock());
+    request
+        .reply()
+        .complete(
+            Map.of(
+                "state",
+                "unavailable",
+                "finding",
+                Map.of(
+                    "code",
+                    "AE8005",
+                    "message",
+                    "Invalid world.lock.",
+                    "help",
+                    "Repair the lock.")));
+    session.ready().get(5, TimeUnit.SECONDS);
+    assertEquals(
+        "AE8005 Invalid world.lock.\nRepair the lock.", edt(() -> notices.getFirst().message()));
+    assertTrue(edt(session::canRetry));
+    SwingUtilities.invokeAndWait(session::retry);
+    engine.next().compatible();
+    SwingTestSignals.awaitState(session::canRetry, "the malformed lock to stay unavailable");
+    assertEquals(0, asks.get());
+    assertTrue(edt(() -> session.loadedModules().isEmpty()));
+  }
+
+  @Test
   void refusedWorldStartsNothingAndALockRepairNeedsNoReopen() throws Exception {
     var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
     StandInComponent.pin(site, "pulse", List.of());
@@ -863,6 +990,10 @@ class ExtensionSessionTest {
   }
 
   private ExtensionSession.Host host(Path site) {
+    return host(site, () -> {});
+  }
+
+  private ExtensionSession.Host host(Path site, Runnable started) {
     List<Consumer<Workspace.Selected>> selectedListeners = new ArrayList<>();
     Workspace.Selection selection =
         new Workspace.Selection() {
@@ -904,6 +1035,7 @@ class ExtensionSessionTest {
       }
 
       public void started(ExtensionSession.LoadedModule module) {
+        started.run();
         mounted.add(module);
       }
 

@@ -76,7 +76,9 @@ final class LockedModules {
       Optional<String> lockFingerprint,
       Set<String> components,
       List<Module> modules,
-      Map<String, Notice> failures) {
+      Map<String, Notice> failures,
+      boolean versioned,
+      boolean malformed) {
     Snapshot {
       components = Set.copyOf(components);
       modules = List.copyOf(modules);
@@ -96,10 +98,29 @@ final class LockedModules {
       throws IOException {
     var lock = lockBytes(site, world);
     if (lock.isEmpty()) {
-      return new Snapshot(Optional.empty(), Set.of(), List.of(), Map.of());
+      return new Snapshot(Optional.empty(), Set.of(), List.of(), Map.of(), false, false);
     }
     byte[] lockBytes = lock.orElseThrow();
-    var components = components(lockBytes, world == null ? "ae.lock" : "world.lock");
+    var fingerprint = Optional.of(digest(lockBytes));
+    Map<String, Object> components;
+    try {
+      components = components(lockBytes, world == null ? "ae.lock" : "world.lock");
+    } catch (IOException | IllegalArgumentException failure) {
+      if (world == null) throw failure;
+      // Keep the bytes' identity so the Engine can report its own lock finding. An unreadable
+      // declaration is distinct from an empty lock, even if the Engine replies unexpectedly.
+      return new Snapshot(fingerprint, Set.of(), List.of(), Map.of(), false, true);
+    }
+    return readModules(site, cache, world, fingerprint, components);
+  }
+
+  private static Snapshot readModules(
+      Path site,
+      Path cache,
+      WorldInspection.@Nullable World world,
+      Optional<String> lockFingerprint,
+      Map<String, Object> components) {
+    boolean versioned = false;
     List<Module> modules = new ArrayList<>();
     Map<String, Notice> failures = new LinkedHashMap<>();
     Map<String, List<String>> requires = new HashMap<>();
@@ -118,21 +139,16 @@ final class LockedModules {
                 ? bytes(site.resolve(component), MAX_JAR)
                 : checkedBytes(site, component, MAX_JAR)
                     .orElseThrow(() -> new IOException("Missing component: " + component));
-        String actual = "sha256:" + digest(jar);
-        if (!fingerprint.equals(actual)) {
-          throw new IOException(
-              "Component fingerprint does not match ae.lock."
-                  + "\nExpected fingerprint: "
-                  + fingerprint
-                  + "\nFile fingerprint: "
-                  + actual);
-        }
-        Map<String, byte[]> entries = archive(jar, false);
+        var entries = verifiedEntries(jar, fingerprint);
         byte[] descriptor = entries.get("component.json");
         if (descriptor == null || descriptor.length > MAX_LOCK) {
           throw new IOException("Missing or oversized component.json");
         }
-        Map<String, Object> metadata = metadata(Json.parse(utf8(descriptor)));
+        var declaration = object(Json.parse(utf8(descriptor)), "component.json");
+        versioned |=
+            declaration.containsKey("minimumVersions")
+                || declaration.containsKey("compatibleSince");
+        var metadata = metadata(declaration);
         if (!name.equals(metadata.get("id")))
           throw new IOException("Component id does not match ae.lock");
         // metadata() requires this member and checks that it lists names.
@@ -172,7 +188,26 @@ final class LockedModules {
       }
     }
     return new Snapshot(
-        Optional.of(digest(lockBytes)), components.keySet(), ordered(modules, requires), failures);
+        lockFingerprint,
+        components.keySet(),
+        ordered(modules, requires),
+        failures,
+        versioned,
+        false);
+  }
+
+  private static Map<String, byte[]> verifiedEntries(byte[] jar, String fingerprint)
+      throws IOException {
+    String actual = "sha256:" + digest(jar);
+    if (!fingerprint.equals(actual)) {
+      throw new IOException(
+          "Component fingerprint does not match ae.lock."
+              + "\nExpected fingerprint: "
+              + fingerprint
+              + "\nFile fingerprint: "
+              + actual);
+    }
+    return archive(jar, false);
   }
 
   private static Map<String, Object> components(byte[] bytes, String name) throws IOException {
@@ -472,8 +507,7 @@ final class LockedModules {
     return Integer.toUnsignedLong(bytes.getInt(offset));
   }
 
-  private static Map<String, Object> metadata(@Nullable Object value) throws IOException {
-    Map<String, Object> metadata = object(value, "component.json");
+  private static Map<String, Object> metadata(Map<String, Object> metadata) throws IOException {
     exact(
         metadata,
         Set.of(

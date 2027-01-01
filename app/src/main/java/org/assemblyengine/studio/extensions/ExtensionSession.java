@@ -73,11 +73,12 @@ public final class ExtensionSession implements AutoCloseable {
   private static final class Check {
     final boolean retried;
     volatile @Nullable Optional<String> fingerprint;
+    final CompletableFuture<Void> obsolete = new CompletableFuture<>();
     @Nullable Future<?> work;
     @Nullable Long connection;
     boolean checking = true;
     boolean retryable;
-    boolean retryOnly;
+    volatile boolean retryOnly;
 
     Check(boolean retried) {
       this.retried = retried;
@@ -437,8 +438,11 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private void reportChange(Check check) {
+    // An approved start may already be waiting on the EDT. Revoke its authority before posting
+    // the cleanup, even when a dialog or other work prevents the EDT from running immediately.
+    if (check.retryOnly || !check.obsolete.complete(null)) return;
     SwingUtilities.invokeLater(() -> {
-      if (active(check) && !check.retryOnly) lockChanged();
+      if (live() && current == check && !check.retryOnly) lockChanged();
     });
   }
 
@@ -482,7 +486,16 @@ public final class ExtensionSession implements AutoCloseable {
 
   private ComponentCompatibility.Answer compatibility(LockedModules.Snapshot snapshot)
       throws InterruptedException {
-    if (world == null || snapshot.components().isEmpty())
+    if (world == null && snapshot.versioned())
+      return new ComponentCompatibility.Answer(
+          ComponentCompatibility.State.REFUSED,
+          Set.of(),
+          List.of(
+              new Notice(
+                  "Studio can’t check extension versions for this site. Convert it to a world before using these extensions.",
+                  null)),
+          -1);
+    if (world == null || (snapshot.components().isEmpty() && !snapshot.malformed()))
       return new ComponentCompatibility.Answer(
           ComponentCompatibility.State.COMPATIBLE, Set.of(), List.of(), -1);
     if (language == null) return ComponentCompatibility.Answer.unavailable();
@@ -513,7 +526,11 @@ public final class ExtensionSession implements AutoCloseable {
         return;
       }
       case COMPATIBLE, REFUSED -> {
-        if (world != null && !snapshot.components().isEmpty()) {
+        if (snapshot.malformed() && answer.state() == ComponentCompatibility.State.COMPATIBLE) {
+          unavailable(check, List.of());
+          return;
+        }
+        if (answer.connection() >= 0) {
           check.connection = answer.connection();
         }
       }
@@ -693,7 +710,12 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private boolean active(Check check) {
-    return live() && current == check;
+    return live() && current == check && !check.obsolete.isDone();
+  }
+
+  /// A watcher can revoke the current lock while the EDT is busy.
+  CompletableFuture<Void> lockObsolete() {
+    return current.obsolete.copy();
   }
 
   private boolean connected(Check check) {
