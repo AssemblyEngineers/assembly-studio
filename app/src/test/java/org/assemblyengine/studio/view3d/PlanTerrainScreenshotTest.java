@@ -40,8 +40,19 @@ class PlanTerrainScreenshotTest {
   // Enough of the capture's tiles to find one that is mostly land, without reading them all.
   private static final int LOOKED_AT = 12;
 
-  /// The tile with the least water of the first few of the capture.
-  private static Terrain terrain() throws IOException {
+  // The path reaches four cells left of the pit, the deck reaches twelve to its right.
+  private static final int LEFT = 4;
+  private static final int WIDTH = LEFT + 13;
+  private static final int DEPTH = 9;
+
+  private record Site(Terrain terrain, int x0, int z0, int[][] heights) {
+    int ground(int x, int z) {
+      return heights[x - x0 + LEFT][z - z0];
+    }
+  }
+
+  /// Prefer the least water among tiles with ground throughout the plan.
+  private static Site site() throws IOException {
     RealTerrainFixture.requireRegionCapture();
     List<Path> files;
     try (var all = Files.list(SITE.resolve(".ae-world/scene/tiles"))) {
@@ -51,17 +62,23 @@ class PlanTerrainScreenshotTest {
               .limit(LOOKED_AT)
               .toList();
     }
-    SceneTile chosen = null;
+    var candidates = new ArrayList<SceneTile>();
     for (var file : files) {
       var tile = SceneTile.read(SITE, SITE.relativize(file).toString());
-      if (tile.detail() != TilePlan.ENGINE_DETAIL || tile.layer() != SceneTile.Layer.WORLD)
-        continue;
-      if (chosen == null || water(tile) < water(chosen)) chosen = tile;
+      if (tile.detail() == TilePlan.ENGINE_DETAIL
+          && tile.layer() == SceneTile.Layer.WORLD
+          && tile.quads().count() > 0) candidates.add(tile);
     }
-    var atlas =
-        new AtlasBuilder(chosen.assets().orElse("none"), Optional.of(RealTerrainFixture.archive()));
-    var mesh = MeshBuilder.build("world", chosen, atlas, MeshBuilder.Form.FULL).mesh();
-    return new Terrain(atlas, List.of(mesh));
+    candidates.sort(Comparator.comparingInt(PlanTerrainScreenshotTest::water));
+    for (var tile : candidates) {
+      var atlas =
+          new AtlasBuilder(tile.assets().orElse("none"), Optional.of(RealTerrainFixture.archive()));
+      var mesh = MeshBuilder.build("world", tile, atlas, MeshBuilder.Form.FULL).mesh();
+      var site = centeredSite(new Terrain(atlas, List.of(mesh)));
+      if (site.isPresent()) return site.get();
+    }
+    throw new AssertionError(
+        "No tile with ground under the whole plan among the first " + files.size());
   }
 
   private static int water(SceneTile tile) {
@@ -70,33 +87,43 @@ class PlanTerrainScreenshotTest {
     return water;
   }
 
-  private static int ground(Terrain terrain, int x, int z) {
-    var down = new Ray(new double[] {x + 0.5, 400, z + 0.5}, new double[] {0, -1, 0});
-    var hit = WorldCellPick.pick(down, null, terrain.meshes());
-    return (int) hit.cell().y();
+  private static Optional<Site> centeredSite(Terrain terrain) {
+    var bounds = terrain.meshes().getFirst().bounds();
+    int left = bounds.ox() + (TilePlan.TILE_BLOCKS - WIDTH) / 2;
+    int front = bounds.oz() + (TilePlan.TILE_BLOCKS - DEPTH) / 2;
+    int[][] heights = new int[WIDTH][DEPTH];
+    for (int dx = 0; dx < WIDTH; dx++) {
+      for (int dz = 0; dz < DEPTH; dz++) {
+        var down =
+            new Ray(new double[] {left + dx + 0.5, 400, front + dz + 0.5}, new double[] {0, -1, 0});
+        var hit = WorldCellPick.pick(down, null, terrain.meshes());
+        if (hit == null || hit.cell() == null) return Optional.empty();
+        heights[dx][dz] = (int) hit.cell().y();
+      }
+    }
+    return Optional.of(new Site(terrain, left + LEFT, front, heights));
   }
 
   @ParameterizedTest
   @EnumSource(Theme.class)
   void theChangedBlocksAreDrawnInPlaceOfTheWorlds(Theme theme) throws Exception {
-    var terrain = terrain();
-    var bounds = terrain.meshes().getFirst().bounds();
-    int x0 = bounds.ox() + 26;
-    int z0 = bounds.oz() + 26;
+    var site = site();
+    int x0 = site.x0();
+    int z0 = site.z0();
     var cells = new ArrayList<Change>();
     for (int x = x0; x < x0 + 6; x++)
       for (int z = z0; z < z0 + 5; z++) {
-        int top = ground(terrain, x, z);
+        int top = site.ground(x, z);
         for (int y = top - 3; y <= top; y++) cells.add(PlanChanges.remove(x, y, z));
       }
-    for (int x = x0 - 4; x < x0 + 12; x++)
-      for (int z = z0 + 7; z < z0 + 9; z++)
-        cells.add(PlanChanges.replace(x, ground(terrain, x, z), z));
-    int deck = ground(terrain, x0 + 9, z0) + 3;
-    for (int x = x0 + 8; x < x0 + 13; x++)
+    for (int x = x0 - LEFT; x < x0 + 12; x++)
+      for (int z = z0 + 7; z < z0 + DEPTH; z++)
+        cells.add(PlanChanges.replace(x, site.ground(x, z), z));
+    int deck = site.ground(x0 + 9, z0) + 3;
+    for (int x = x0 + 8; x < x0 + WIDTH - LEFT; x++)
       for (int z = z0; z < z0 + 5; z++) cells.add(PlanChanges.add(x, deck, z));
 
-    var scene = new LayeredScene(terrain);
+    var scene = new LayeredScene(site.terrain());
     var pane = new View3dPane[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
