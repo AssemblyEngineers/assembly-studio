@@ -45,6 +45,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shell.WorldOpening;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -53,8 +54,8 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.VertexLayout;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.command.CommandFixture;
-import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.FileBrowser;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
@@ -92,7 +93,8 @@ class SceneArchiveIntegrationTest {
     var preferences = new StudioPreferences(temp.resolve("preferences/studio.properties"));
     preferences.setSiteTrust(root, true);
     preferences.setEnginePath(engine);
-    var site = DemoSite.openLocal(root);
+    WorldServeFixture.convert(engine, root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, root).inspection());
     var session = (LanguageServerSession) site.lsp();
     var view =
         edt(() -> {
@@ -105,7 +107,9 @@ class SceneArchiveIntegrationTest {
       session
           .setContext(Change.select(SNAPSHOT), Change.select(BLOCK_LIST))
           .get(30, TimeUnit.SECONDS);
-      verifyHandoff(view, root, preferences, archive, replacement);
+      var store =
+          AssetArchiveStore.forSite(preferences, root, site.world().orElseThrow().format().world());
+      verifyHandoff(view, root, store, archive, replacement);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -263,7 +267,7 @@ class SceneArchiveIntegrationTest {
   }
 
   private static void verifyHandoff(
-      WorkspaceView view, Path root, StudioPreferences preferences, Path archive, Path replacement)
+      WorkspaceView view, Path root, AssetArchiveStore store, Path archive, Path replacement)
       throws Exception {
     var untextured = awaitWorld(view, false);
     var panel = edt(() -> renderForm(view, root, replacement));
@@ -284,7 +288,7 @@ class SceneArchiveIntegrationTest {
       var cleared = awaitWorld(view, false);
       assertTrue(textured.isClosed());
       assertReviewedArchive(panel, archive);
-      assertEquals("", CommandTestHooks.localFiles(root, preferences).archive());
+      assertEquals(Optional.empty(), store.read());
       SwingUtilities.invokeAndWait(() -> button(panel, "renderAllAssetsChoose").doClick(0));
 
       var updated = awaitWorld(view, true);
@@ -295,8 +299,7 @@ class SceneArchiveIntegrationTest {
         assertEquals(Optional.of(replacement), view.localScene().selectedArchive());
         assertFalse(view.localScene().offeringAssets());
       });
-      assertEquals(
-          replacement.toString(), CommandTestHooks.localFiles(root, preferences).archive());
+      assertEquals(Optional.of(replacement), store.read());
       assertFalse(Files.exists(root.resolve("asset-archives")));
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
