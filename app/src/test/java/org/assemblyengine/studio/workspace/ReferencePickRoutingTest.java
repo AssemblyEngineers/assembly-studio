@@ -62,20 +62,20 @@ class ReferencePickRoutingTest {
       throws Exception {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine));
-    var opened = ExtensionUiFixture.open(temp, Theme.DARK, null, engine);
+    var opened = ExtensionUiFixture.openWorld(temp, Theme.DARK, engine);
     var view = opened.view();
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       var language = opened.site().lsp();
       ExtensionUiFixture.edt(() -> {
-        view.editorPanel().open(Path.of("piece.ae"));
+        view.editorPanel().open(Path.of("bay/piece.ae"));
         return null;
       });
       // A pick reads the engine's elements as they are, and a running check can withdraw them.
       EngineWaits.await(
           language,
           () ->
-              ExtensionWorkspace.referenceByName(SAMPLE, language).isPresent()
+              ExtensionWorkspace.referenceByName("bay." + SAMPLE, language).isPresent()
                   && language instanceof LanguageServerSession session
                   && session.completedDesignCheck().isPresent()
                   && !session.checkingDesign(),
@@ -84,7 +84,7 @@ class ReferencePickRoutingTest {
       ExtensionUiFixture.edt(() -> {
         try (var focus = new Focus()) {
           var module = view.extensionSession().loadedModules().getFirst().context();
-          var canvas = preview(view.view3dPane(), mode);
+          var canvas = preview(view.view3dPane(), mode, "bay." + SAMPLE);
           assertSectionWithdrawal(focus, module, view, canvas);
         }
         return null;
@@ -295,15 +295,19 @@ class ReferencePickRoutingTest {
   }
 
   private static JComponent preview(View3dPane view, ViewMode mode) {
+    return preview(view, mode, SAMPLE);
+  }
+
+  private static JComponent preview(View3dPane view, ViewMode mode, String element) {
     view.setSize(800, 580);
     view.setMode(mode);
-    view.elementPickSource(() -> List.of(SAMPLE), ray -> Optional.empty());
-    if (mode == ViewMode.PLAN) view.useSlices(sampleSlice());
+    view.elementPickSource(() -> List.of(element), ray -> Optional.empty());
+    if (mode == ViewMode.PLAN) view.useSlices(sampleSlice(element));
     layout(view);
     return mode == ViewMode.SCENE ? view : view.sliceView();
   }
 
-  private static SliceSource sampleSlice() {
+  private static SliceSource sampleSlice(String element) {
     return new SliceSource() {
       @Override
       public Slice slice(Plane plane, int at, int limit) {
@@ -311,7 +315,7 @@ class ReferencePickRoutingTest {
         if (at != layer) return new Slice(List.of(), false);
         return new Slice(
             List.of(
-                new CellRun(4, 0, 4, 1, CellRun.Kind.WRITE, List.of(SAMPLE), "minecraft:stone")),
+                new CellRun(4, 0, 4, 1, CellRun.Kind.WRITE, List.of(element), "minecraft:stone")),
             false);
       }
 
