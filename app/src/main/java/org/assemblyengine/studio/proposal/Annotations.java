@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
@@ -42,6 +43,8 @@ public final class Annotations {
   // Studio's own fields. The contract allows additional properties, which other readers ignore.
   private static final String LOST = "studioAssociationLost";
   private static final String UNCERTAIN = "studioAssociationUncertain";
+  private static final String PHYSICAL = "studioWorldFile";
+  private static final String REVISION = "studioLinkRevision";
   private static final String KIND = "studioElementKind";
 
   private final SiteWriteLock layout;
@@ -77,7 +80,11 @@ public final class Annotations {
   ///   strongest evidence that a same-named element is the one the note was made on.
   /// @param uncertain whether Studio saw the noted element give way to another of the same name,
   ///   and the builder has not yet linked the note again
-  public record Link(Optional<String> kind, boolean uncertain) {
+  public record Link(Optional<String> kind, boolean uncertain, Optional<String> revision) {
+    public Link(Optional<String> kind, boolean uncertain) {
+      this(kind, uncertain, Optional.empty());
+    }
+
     static final Link NONE = new Link(Optional.empty(), false);
   }
 
@@ -134,7 +141,10 @@ public final class Annotations {
   }
 
   private static Link link(Map<String, @Nullable Object> entry) {
-    return new Link(optionalString(entry, KIND), Boolean.TRUE.equals(entry.get(UNCERTAIN)));
+    return new Link(
+        optionalString(entry, KIND),
+        Boolean.TRUE.equals(entry.get(UNCERTAIN)),
+        optionalString(entry, REVISION));
   }
 
   private record Data(
@@ -204,7 +214,8 @@ public final class Annotations {
           line,
           memberAddress,
           note,
-          Boolean.TRUE.equals(entry.get(LOST)));
+          Boolean.TRUE.equals(entry.get(LOST)),
+          Boolean.TRUE.equals(entry.get(PHYSICAL)));
     } catch (RuntimeException malformed) {
       throw new IOException("Invalid annotation", malformed);
     }
@@ -324,23 +335,29 @@ public final class Annotations {
       throws IOException {
     var context = new LinkedHashMap<String, @Nullable Object>();
     context.put("proposal", checkpoint);
+    if (layout.world() != null && element.isEmpty() && file.isPresent())
+      context.put(PHYSICAL, true);
     element.ifPresent(value -> context.put("element", value));
     file.ifPresent(value -> context.put("file", value));
     line.ifPresent(value -> context.put("line", value.longValue()));
     return append(note, context, beforeMove).note();
   }
 
-  /// A converted note's local file belongs under the inspected assembly. A qualified note already
-  /// names a physical design. Reject mixed spellings and paths outside the assembly.
+  /// Readers of annotations.json should treat studioWorldFile=true as a physical path from the
+  /// world root. An unmarked file-only comment can also be a copied site-relative path. When both
+  /// interpretations exist, the agent refuses the attachment. Other readers should preserve
+  /// studioWorldFile and studioLinkRevision, the identity of an explicit relink. A converted note's
+  /// local file belongs under the inspected assembly. A qualified note already names a physical
+  /// design. Reject mixed spellings and paths outside the assembly.
   public static Optional<Path> worldDesign(WorldFormat world, Annotation note) {
     var name = note.element().orElse("");
     var file = note.file().orElse("");
     var assembly = Path.of(world.assembly());
-    // A file-only review comment in a world already names the physical design. Only a
-    // site-relative spelling needs projection. Local element names still identify old notes.
+    // The draft checks both possible spellings of unmarked, assembly-prefixed file-only notes
+    // on its worker. A local element name identifies the old spelling without a disk lookup.
     boolean local =
         name.isEmpty() ? !file.startsWith(world.assembly() + "/") : name.matches("[a-z][a-z0-9_]*");
-    if (world.converted() && local) {
+    if (world.converted() && local && !note.physicalFile()) {
       if (file.equals("assembly.ae")) file = Objects.requireNonNullElse(world.renamedDesign(), "");
       file = world.assembly() + "/" + file;
     } else if (!name.isEmpty() && !name.startsWith(world.assembly() + ".")) return Optional.empty();
@@ -749,11 +766,15 @@ public final class Annotations {
           next.remove("line");
           next.remove(LOST);
           next.remove(UNCERTAIN);
+          next.remove(PHYSICAL);
+          // A same-target relink is a new association too. Undo restores its previous identity.
+          if (layout.world() != null) next.put(REVISION, UUID.randomUUID().toString());
           return changeEntry(
               current,
               entry,
               next,
-              List.of("element", "file", "line", "address", KIND, LOST, UNCERTAIN));
+              List.of(
+                  "element", "file", "line", "address", KIND, LOST, UNCERTAIN, PHYSICAL, REVISION));
         },
         NO_INTERLEAVING);
   }
@@ -802,6 +823,7 @@ public final class Annotations {
         && original.proposal().equals(latest.proposal())
         && original.element().equals(latest.element())
         && original.file().equals(latest.file())
+        && original.physicalFile() == latest.physicalFile()
         && original.memberAddress().equals(latest.memberAddress());
   }
 

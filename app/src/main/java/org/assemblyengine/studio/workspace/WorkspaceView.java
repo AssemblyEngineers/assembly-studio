@@ -606,7 +606,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       recordedPreview = configureSceneView(worldScene);
       planPane = createPlanPane();
       plans = createPlans();
-      annotations = createAnnotations();
+      annotations = createAnnotations(siteMemory);
       marks = new SceneMarks(view3d, layers);
       // Review is built once its scene parts exist and before the preview's design state is first
       // synced, which reads whether a review is open. Its pick claim follows the finding marks'.
@@ -1646,8 +1646,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : localScene.archiveChoices().renderArchive().map(Checked::path).orElse(null);
   }
 
-  private AnnotationsPanel createAnnotations() {
-    var panel = new AnnotationsPanel(site, layers.annotations(), view3d, this);
+  private AnnotationsPanel createAnnotations(SiteMemory.@Nullable Prepared memory) {
+    var panel =
+        new AnnotationsPanel(
+            site,
+            layers.annotations(),
+            view3d,
+            this,
+            memory == null ? null : memory.store().directory());
     panel.onChanged(() -> stateChanged.run());
     new AnnotationLinks(selection, lsp, this::inspectorMembers, () -> inspector.currentAddress())
         .connect(panel, shapes);

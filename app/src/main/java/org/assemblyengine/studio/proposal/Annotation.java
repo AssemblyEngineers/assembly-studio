@@ -22,11 +22,43 @@ public record Annotation(
     Optional<Integer> line,
     Optional<MemberAddress> memberAddress,
     String note,
-    boolean lostAssociation) {
+    boolean lostAssociation,
+    boolean physicalFile) {
   public Annotation {
     if (at.isPresent() && box.isPresent()) {
       throw new IllegalArgumentException("Annotation cannot have both point and box");
     }
+  }
+
+  public Annotation(
+      String id,
+      Optional<Instant> created,
+      Optional<Long> proposal,
+      Optional<Position> at,
+      Optional<Box> box,
+      Optional<String> snapshot,
+      Status status,
+      Optional<String> element,
+      Optional<String> file,
+      Optional<Integer> line,
+      Optional<MemberAddress> memberAddress,
+      String note,
+      boolean lostAssociation) {
+    this(
+        id,
+        created,
+        proposal,
+        at,
+        box,
+        snapshot,
+        status,
+        element,
+        file,
+        line,
+        memberAddress,
+        note,
+        lostAssociation,
+        false);
   }
 
   public Annotation(

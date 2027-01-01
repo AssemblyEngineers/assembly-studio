@@ -198,7 +198,18 @@ class AgentDraftTest {
             Optional.of("grade.ae"),
             Optional.of(3),
             "Check the original");
+    var ambiguous =
+        Annotations.append(
+            root,
+            1,
+            Optional.empty(),
+            Optional.of("bay/grade.ae"),
+            Optional.of(3),
+            "Check the nested design");
     WorldServeFixture.convert(fixture.engine(), root);
+    // Conversion reserves the assembly directory. A nested design can appear afterward.
+    var nested = Files.createDirectories(root.resolve("bay/bay")).resolve("grade.ae");
+    Files.writeString(nested, "cells sample {}");
     var world = WorldServeFixture.scope(fixture.engine(), root).world();
     var notes = new Annotations(root, world);
     var current =
@@ -208,9 +219,13 @@ class AgentDraftTest {
             Optional.of("bay/grade.ae"),
             Optional.of(3),
             "Check the new design");
+    assertTrue(notes.read().getLast().physicalFile());
+    assertFalse(notes.read().get(1).physicalFile());
+    assertTrue(Files.isRegularFile(root.resolve("bay/bay/grade.ae")));
     var holder = new AtomicReference<AgentDraft>();
     SwingUtilities.invokeAndWait(() -> {
-      var draft = new AgentDraft(root, () -> List.of(legacy, current), () -> "", () -> {});
+      var draft =
+          new AgentDraft(root, () -> List.of(legacy, ambiguous, current), () -> "", () -> {});
       draft.world(world);
       draft.attach(legacy);
       draft.attach(current);
@@ -225,6 +240,11 @@ class AgentDraftTest {
           && System.nanoTime() < deadline) Thread.sleep(20);
       assertEquals(AgentDraft.Freshness.FILE_CHANGED, freshness(draft, current.id()));
       assertEquals(AgentDraft.Freshness.FILE_CHANGED, freshness(draft, legacy.id()));
+      SwingUtilities.invokeAndWait(() -> draft.attach(ambiguous));
+      deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (freshness(draft, ambiguous.id()) != AgentDraft.Freshness.FILE_AMBIGUOUS
+          && System.nanoTime() < deadline) Thread.sleep(20);
+      assertEquals(AgentDraft.Freshness.FILE_AMBIGUOUS, freshness(draft, ambiguous.id()));
     } finally {
       SwingUtilities.invokeAndWait(draft::close);
     }

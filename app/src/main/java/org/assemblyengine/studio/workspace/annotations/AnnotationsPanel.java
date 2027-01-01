@@ -134,6 +134,8 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   private Supplier<Optional<Annotations.Target>> selection = Optional::empty;
   private Supplier<Optional<List<LanguageServer.Element>>> settledDesign = Optional::empty;
   private final NoteLinks links;
+  private final NoteDoubts doubts;
+  private Set<String> remembered = Set.of();
   private final Annotations storage;
   private Annotations.Notes recorded = new Annotations.Notes(List.of(), Map.of());
   private Function<ShapeId, Optional<ElementShapes.Shape>> addressedShape =
@@ -143,7 +145,8 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
   /// A link Studio saw go missing or become doubtful, kept until the file records it or the note's
   /// association changes. A name that returns later does not restore a link seen missing.
-  private record Observed(Annotation note, NoteLink link, boolean persist) {}
+  private record Observed(
+      Annotation note, NoteLink link, boolean persist, Optional<String> revision) {}
 
   private final Map<String, Observed> observed = new LinkedHashMap<>();
   private final Set<String> savingLinks = new HashSet<>();
@@ -157,11 +160,21 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
   public AnnotationsPanel(
       DemoSite site, AnnotationLayer layer, View3dPane scene, ActionContext actions) {
+    this(site, layer, scene, actions, null);
+  }
+
+  public AnnotationsPanel(
+      DemoSite site,
+      AnnotationLayer layer,
+      View3dPane scene,
+      ActionContext actions,
+      @Nullable Path state) {
     super(new BorderLayout());
     this.site = site;
     var world = site.world().map(inspection -> inspection.format()).orElse(null);
     storage = new Annotations(site.root(), world);
     links = new NoteLinks(world);
+    doubts = new NoteDoubts(world, state);
     this.layer = layer;
     this.scene = scene;
     this.actions = actions;
@@ -465,14 +478,22 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
   private void observeLink(Annotation note) {
     var seen = observed.get(note.id());
+    var saved = recorded.link(note.id());
     if (seen != null
-        && (recordedState(note, seen.link()) || !Annotations.sameAssociation(seen.note(), note)))
-      observed.remove(note.id());
+        && (recordedState(note, seen.link())
+            || !Annotations.sameAssociation(seen.note(), note)
+            || !seen.revision().equals(saved.revision()))) observed.remove(note.id());
     if (observed.containsKey(note.id())) return;
-    var link = links.judge(note, recorded.link(note.id()), settledDesign.get());
+    var link =
+        remembered.contains(note.id()) && !note.lostAssociation()
+            ? new NoteLink.Uncertain(NoteLinks.REPLACED)
+            : links.judge(note, saved, settledDesign.get());
     if ((link instanceof NoteLink.Missing || link instanceof NoteLink.Uncertain)
-        && !recordedState(note, link))
-      observed.put(note.id(), new Observed(note, link, links.needsRecording(note.id())));
+        && !recordedState(note, link)) {
+      boolean persist = !remembered.contains(note.id()) && links.needsRecording(note.id());
+      observed.put(note.id(), new Observed(note, link, persist, saved.revision()));
+      if (!persist && !closed && !site.isDemo()) worker.execute(() -> doubts.remember(note, saved));
+    }
   }
 
   private boolean recordedState(Annotation note, NoteLink link) {
@@ -1166,10 +1187,12 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
         read = Annotations.parseNotes(Files.readString(recording));
       } else read = storage.readNotes();
       var next = read.annotations();
+      var local = doubts.read(read);
       SwingUtilities.invokeLater(() -> {
         if (!closed) {
           loading = false;
           recorded = read;
+          remembered = local;
           replaceNotes(next);
           rememberLinks();
           list.repaint();

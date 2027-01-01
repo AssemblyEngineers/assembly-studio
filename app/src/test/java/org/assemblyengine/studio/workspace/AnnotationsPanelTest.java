@@ -58,6 +58,7 @@ import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -1073,6 +1074,24 @@ class AnnotationsPanelTest {
     var saved = edt(() -> panel.notes().getFirst());
     assertEquals(Optional.of("bay.later"), saved.element());
     assertEquals("Linked", edt(() -> AnnotationsTestHooks.link(panel, saved)));
+    undoWithKeys(find(panel, JList.class), "Undo Link to selected element");
+    awaitAnnotation(() -> edtUnchecked(() -> !panel.saving()));
+    assertEquals("Uncertain", edt(() -> AnnotationsTestHooks.link(panel, note)));
+    close();
+    panel.writerShutdown().get(5, TimeUnit.SECONDS);
+    view = null;
+    // The declaration is already present when the next window first checks the design.
+    var model = EarthworksWorkspaceFixture.world(fixture);
+    var state = new StudioPreferences(root.resolve("state/preferences.json"));
+    SwingUtilities.invokeAndWait(() -> {
+      view = WorkspaceView.of(model).preferences(state).build();
+      panel = find(view, AnnotationsPanel.class);
+      var later =
+          new LanguageServer.Element("bay.later", "cells", "core", "bay/grade.ae", 0, 0, null);
+      AnnotationsTestHooks.settledDesign(panel, () -> Optional.of(List.of(later)));
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    assertEquals("Uncertain", edt(() -> AnnotationsTestHooks.link(panel, note)));
   }
 
   @Test

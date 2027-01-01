@@ -8,6 +8,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -64,6 +65,7 @@ final class AgentDraft {
   /// What a note's file looked like when the note was attached, so a later change can be seen.
   record FileStamp(long modified, long size) {
     static final FileStamp ABSENT = new FileStamp(-1, -1);
+    static final FileStamp AMBIGUOUS = new FileStamp(-1, -2);
 
     static FileStamp of(Path file) {
       try {
@@ -82,6 +84,7 @@ final class AgentDraft {
     CURRENT(""),
     NOTE_CHANGED("This note changed after you attached it."),
     FILE_CHANGED("The file this note is about changed after you attached it."),
+    FILE_AMBIGUOUS("This note’s file could refer to two designs. Remove the attachment."),
     NOTE_REMOVED("This note was deleted after you attached it.");
 
     private final String says;
@@ -266,6 +269,21 @@ final class AgentDraft {
     return note.file().map(name -> site.resolve(name).normalize());
   }
 
+  /// Before conversion, a site could have a directory named like its future assembly. Only an
+  /// explicit physical origin rules out that reading when both paths are possible.
+  private FileStamp stampFile(Annotation note, Path file) {
+    var scope = world;
+    if (scope != null
+        && scope.converted()
+        && note.element().isEmpty()
+        && !note.physicalFile()
+        && note.file().orElse("").startsWith(scope.assembly() + "/")) {
+      var nested = site.resolve(scope.assembly()).resolve(site.relativize(file));
+      if (!Files.notExists(nested, LinkOption.NOFOLLOW_LINKS)) return FileStamp.AMBIGUOUS;
+    }
+    return stamps.apply(file);
+  }
+
   private void poll() {
     if (stopNotes == null) check();
     if (reading) return;
@@ -280,7 +298,7 @@ final class AgentDraft {
         .start(() -> {
           var read = new LinkedHashMap<Chip, FileStamp>();
           try {
-            files.forEach((chip, file) -> read.put(chip, stamps.apply(file)));
+            files.forEach((chip, file) -> read.put(chip, stampFile(chip.attached.note(), file)));
           } finally {
             SwingUtilities.invokeLater(() -> {
               reading = false;
@@ -405,7 +423,7 @@ final class AgentDraft {
       reader.execute(() -> {
         var read = FileStamp.ABSENT;
         try {
-          read = stamps.apply(file);
+          read = stampFile(note, file);
         } finally {
           var stamp = read;
           SwingUtilities.invokeLater(() -> land(chip, request, note, stamp));
@@ -432,6 +450,9 @@ final class AgentDraft {
     var now = notes.get().stream().filter(note -> note.id().equals(id)).findFirst();
     if (now.isEmpty()) return Freshness.NOTE_REMOVED;
     if (!now.get().equals(chip.attached.note())) return Freshness.NOTE_CHANGED;
+    if (chip.onDisk.filter(FileStamp.AMBIGUOUS::equals).isPresent()
+        || chip.attached.file().filter(FileStamp.AMBIGUOUS::equals).isPresent())
+      return Freshness.FILE_AMBIGUOUS;
     return chip.onDisk.equals(chip.attached.file()) ? Freshness.CURRENT : Freshness.FILE_CHANGED;
   }
 
@@ -572,7 +593,10 @@ final class AgentDraft {
       shown = now;
       problem.setText(now.says());
       problem.setVisible(now != Freshness.CURRENT);
-      refreshButton.setVisible(now != Freshness.CURRENT && now != Freshness.NOTE_REMOVED);
+      refreshButton.setVisible(
+          now != Freshness.CURRENT
+              && now != Freshness.NOTE_REMOVED
+              && now != Freshness.FILE_AMBIGUOUS);
       refreshButton.setEnabled(!locked);
       revalidate();
     }
