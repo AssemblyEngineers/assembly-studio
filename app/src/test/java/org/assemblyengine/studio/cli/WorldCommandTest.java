@@ -112,6 +112,8 @@ class WorldCommandTest {
             .strip()
             .replace(RECEIPT, receipt);
     var path = Files.writeString(index.resolve("manifest.json"), manifest);
+    // The engine takes this lock whenever it plans, and the file stays.
+    Files.write(index.resolve("lock"), new byte[0]);
     var hash = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path));
     members.put("index", Map.of("after", "sha256:" + HexFormat.of().formatHex(hash)));
     Files.writeString(file, Json.encode(members));
