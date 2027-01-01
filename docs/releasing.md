@@ -35,7 +35,7 @@ These are in [assembly-engine](https://github.com/AssemblyEngineers/assembly-eng
 
    ```sh
    git fetch origin && git checkout --detach origin/main
-   tools/macos-app/release.py --ae 0.5.0
+   tools/macos-app/release.py --ae 0.6.0
    ```
 
    It refuses a version that is released already, a commit whose checks have not passed, and an `ae`
@@ -54,7 +54,7 @@ In `assembly-site`:
    engine at the tag `ae-<version>`:
 
    ```sh
-   node scripts/new-version.mjs 0.5
+   node scripts/new-version.mjs 0.6
    node scripts/sync-engine.mjs ../assembly-engine
    ```
 

@@ -5,18 +5,20 @@
 From the repository root, run `./launch` and choose **Open sample** in Welcome. Explore the
 pavilion in 3D and Top, and inspect its elements beside their source. The preview uses recorded
 Engine data and stays fixed as you edit. Saved edits live in a temporary copy until you quit.
-You can also open a local site that contains a `site.ae` file.
+You can also open a world of your own, which is a folder with a `world.ae` file. That needs `ae`
+0.6.0 or later, and the next paragraphs say how Studio gets it. A site from Studio 0.5 still opens,
+but convert it with **Convert site…** in the File menu before you plan or apply.
 
 ```sh
 ./launch
-./launch --site /path/to/site
+./launch --site /path/to/world
 ```
 
-The Gradle wrapper builds the app and uses a Java 25 toolchain. To replay recorded data for a named
-site folder, use `./launch --demo-site demo/sites/neotrains-east`. The packaged 3D preview currently
+The Gradle wrapper builds the app and uses a Java 25 toolchain. To replay recorded data from a
+named folder, use `./launch --demo-site demo/sites/neotrains-east`. The packaged 3D preview currently
 includes native libraries for macOS on Apple silicon.
 
-For live checks and commands, choose a runnable `ae` executable in **Settings > Engine**, or use `./studio --site /path/to/site` to install the pinned Engine before launching. The installer uses Git, Python 3 and an [Assembly Engine](https://github.com/AssemblyEngineers/assembly-engine) checkout named `assembly-engine` beside this one. Set `AE_ENGINE_CHECKOUT` to select a different checkout. The installed runtime goes under `~/.config/assembly-studio/runtimes/`. Studio also discovers `ae` on `PATH`.
+To open a world, and for live checks and commands, choose a runnable `ae` executable in **Settings > Engine**, or use `./studio --site /path/to/world` to install the pinned Engine before launching. The installer uses Git, Python 3 and an [Assembly Engine](https://github.com/AssemblyEngineers/assembly-engine) checkout named `assembly-engine` beside this one. Set `AE_ENGINE_CHECKOUT` to select a different checkout. The installed runtime goes under `~/.config/assembly-studio/runtimes/`. Studio also discovers `ae` on `PATH`.
 
 New installations include the Vanilla 1.20.1 physics pack beside the launcher at `packs/vanilla-1.20.1/vanilla-1.20.1.jar`. The installer records SHA-256 hashes for the launcher, libraries and bundled pack and checks them before reusing that installation. Earlier installations use their saved module inventory.
 
@@ -36,7 +38,7 @@ silicon on macOS 12 or later. It takes the packaged `ae` for `macos-arm64` from 
 runs on the Java runtime in that package. `studioVersion` in `gradle.properties` is its version.
 
 ```sh
-tools/macos-app/package.py --engine ae-0.5.0-macos-arm64.tar.gz
+tools/macos-app/package.py --engine ae-0.6.0-macos-arm64.tar.gz
 ```
 
 This writes an app for trying the packaging to `build/mac-app`. For a disk image that opens on any
@@ -44,7 +46,7 @@ Mac, sign with a Developer ID Application certificate and have Apple notarize it
 credentials for that in your keychain once with `xcrun notarytool store-credentials assembly-studio`.
 
 ```sh
-tools/macos-app/package.py --engine ae-0.5.0-macos-arm64.tar.gz \
+tools/macos-app/package.py --engine ae-0.6.0-macos-arm64.tar.gz \
   --sign "Developer ID Application" --notarize assembly-studio
 ```
 
@@ -53,7 +55,7 @@ The downloaded app uses the `ae` it comes with unless you choose another in **Se
 `tools/macos-app/try_download.py` tries a notarized disk image on a clean virtual Mac. To release the
 app, follow [Releasing](releasing.md).
 
-## Work in a site
+## Work in a world
 
 - Open **Explore** or the command palette to find actions and extension tools. Edit design files beside the preview and use **Findings** to return to the affected source.
 - Use **Plan** to see what the plan would change, and its History for what was applied to the world. Use **Notes** to pin a comment to a cell or discuss it with an agent.
@@ -89,7 +91,7 @@ Studio also reads guarded offers from engines that support `ae check-solve`. In
 and `serve-tool-session` schemas match the pinned Engine. The `check-solve` and `serve-job`
 schemas also cover guarded world surveys. Check these contracts when updating the pin and
 keep the survey rules for engines that support them. To accept such an offer, keep the same engine, world
-snapshot and block list. Studio checks the entire review against the open documents and site
+snapshot and block list. Studio checks the entire review against the open documents and world
 before saving any files. If it refuses, resolve the reported condition and solve again.
 
 For a candidate and test extension update, add `--runtime "$installed_runtime" --work build/engine-pin-review` to the same command. Use Python 3.12 or a Python release with the tar data filter. The work directory must be new. The script checks that the installation's JDK is of the pinned feature release and that its launcher is the approved one, rebuilds the exact Engine archive with the approved wrapper, distribution and dependency verification metadata, and compares the JARs and physics pack with the supplied installation. It emits a patch only after verification passes. The build log and archive stay in the work directory.
@@ -116,7 +118,7 @@ or a site whose component does not match the digest in its `ae.lock`, fails the 
 two paths under `../` are relative to the Studio checkout, so set the variables when you work in a
 Git worktree somewhere else. For each sibling's package credentials and runtime setup, see
 [Earthworks integration checks](https://github.com/AssemblyEngineers/assembly-earthworks/blob/main/docs/reference.md#offline-integration-checks)
-and [Urban Infrastructure build and check](https://github.com/AssemblyEngineers/assembly-urban-infrastructure#build-and-check).
+and [Urban Infrastructure build and check](https://github.com/AssemblyEngineers/assembly-urban-infrastructure/blob/main/docs/reference.md#build-and-check).
 
 `AE_TEST_RUNTIME` names another runtime directory for the live tests, and `AE_EARTHWORKS_RUNTIME`
 does so for the Earthworks tests when `AE_TEST_RUNTIME` is unset. `AE_EARTHWORKS_COMPONENT` names
