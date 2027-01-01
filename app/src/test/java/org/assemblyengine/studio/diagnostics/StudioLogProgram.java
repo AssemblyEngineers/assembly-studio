@@ -36,6 +36,7 @@ final class StudioLogProgram {
       System.getLogger("program").log(Level.WARNING, "long", failure);
     }
     System.out.printf("number %d%n", 7);
+    System.out.printf("token:%n%s%n", "made-up-key");
     System.out.println(8);
   }
 }
