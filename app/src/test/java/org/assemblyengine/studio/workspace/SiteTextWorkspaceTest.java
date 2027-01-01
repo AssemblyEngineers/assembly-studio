@@ -146,7 +146,7 @@ class SiteTextWorkspaceTest {
   void undoReplaceAllAfterFollowingAnEngineFinding(Theme theme) throws Exception {
     var fixture =
         EarthworksWorkspaceFixture.copyTo(temporary.resolve("site"), temporary.resolve("state"));
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var view = fixture.open(theme, model);
     try {
       onEdt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
@@ -155,18 +155,22 @@ class SiteTextWorkspaceTest {
           model.lsp(),
           () -> model.lsp().state() == LanguageServer.State.READY,
           "the engine to check the original source");
-      var original = Files.readString(fixture.site().resolve(SITE));
+      var assembly = Path.of("bay/assembly.ae");
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(assembly));
+      awaitState(
+          () -> assembly.equals(view.editorPanel().currentFile()), "the assembly header", 15);
+      var original = Files.readString(fixture.site().resolve(assembly));
       SwingUtilities.invokeAndWait(() -> replaceBoundsWithUnexpectedToken(view, original));
       awaitState(
           () ->
               FindingsTestHooks.live(view.allFindings()).stream()
                   .anyMatch(SiteTextWorkspaceTest::unexpectedAt),
-          "the engine finding Unexpected @ on site.ae",
+          "the engine finding Unexpected @ on bay/assembly.ae",
           15);
       SwingUtilities.invokeAndWait(() -> {
         openUnexpectedTokenFinding(view);
         var editor = view.editorPanel();
-        assertEquals(5, editor.caretLine());
+        assertEquals(3, editor.caretLine());
         undoFromSourceShortcut(editor);
         assertEquals(original, editor.currentText());
         assertFalse(editor.currentDirty());
@@ -230,7 +234,7 @@ class SiteTextWorkspaceTest {
 
   private static boolean unexpectedAt(Finding finding) {
     return finding.diagnostic() != null
-        && finding.diagnostic().file().equals("site.ae")
+        && finding.diagnostic().file().equals("bay/assembly.ae")
         && "Unexpected @".equals(FindingCopy.title(finding));
   }
 

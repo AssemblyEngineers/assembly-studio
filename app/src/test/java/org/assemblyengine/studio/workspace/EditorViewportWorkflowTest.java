@@ -16,7 +16,6 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.Theme;
@@ -28,7 +27,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 class EditorViewportWorkflowTest {
   private static final Dimension WIDE = new Dimension(1440, 900);
   private static final Dimension COMPACT = new Dimension(1024, 680);
-  private static final Path PIERS = Path.of("piers.ae");
+  private static final Path PIERS = Path.of("bay/piers.ae");
   private static final String SOURCE =
       "# Approach\n".repeat(52)
           + """
@@ -49,12 +48,12 @@ class EditorViewportWorkflowTest {
   void sourceStaysVisibleAfterClosingFixReviewAndShrinkingTheWorkArea(
       Change change, @TempDir Path temporary) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    Files.writeString(fixture.site().resolve(PIERS), SOURCE);
-    var model = DemoSite.openLocal(fixture.site());
+    Files.writeString(fixture.site().resolve("piers.ae"), SOURCE);
+    var model = fixture.world();
     var view = fixture.open(Theme.DARK, model);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      fixture.selectStoredInputs((LanguageServerSession) model.lsp());
+      fixture.selectWorldInputs((LanguageServerSession) model.lsp());
       openFindings(view);
       var editor = visitFindingAndCloseComparison(view);
       checkLayout(view, editor, change);
@@ -120,11 +119,20 @@ class EditorViewportWorkflowTest {
           .actionPerformed(new ActionEvent(view, ActionEvent.ACTION_PERFORMED, binding.toString()));
     });
     awaitState(
-        () ->
-            PIERS.equals(view.editorPanel().currentFile())
-                && view.editorPanel().caretLine() == 55
-                && view.editorPanel().caretColumn() == 11,
-        "F8 to reach the pier block");
+        () -> PIERS.equals(view.editorPanel().currentFile()) && !view.editorPanel().opening(),
+        "F8 to reach the pier file");
+    onEdt(() -> {
+      var editor = view.editorPanel();
+      var findings = FindingsTestHooks.navigable(view.allFindings());
+      var pier =
+          findings.stream()
+              .filter(f -> PIERS.toString().equals(f.diagnostic().file()))
+              .findFirst()
+              .orElseThrow();
+      assertEquals(53, editor.caretLine(), pier.diagnostic().toString());
+      assertEquals(7, editor.caretColumn(), pier.diagnostic().toString());
+      return null;
+    });
     awaitState(
         () -> {
           if (view.unavailableReason(FindingsTestHooks.REVIEW) != null) return false;
