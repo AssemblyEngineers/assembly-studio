@@ -185,6 +185,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
         new ExtensionSession(
             scope.root(),
             scope.inspection(),
+            language,
             preferencesDirectory,
             (name, fingerprint, reply) -> host().loadsModule(name, fingerprint, reply),
             this::report,
@@ -197,6 +198,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
   private void connectionChanged() {
     if (closed) return;
+    if (session != null) session.connectionChanged();
     List.copyOf(jobs.values()).forEach(ExtensionJobs::connectionChanged);
   }
 

@@ -198,7 +198,7 @@ class WorkspaceAvailabilityTest {
           file.toggle-missing-sites file.remove-missing-site view.overlay-layers view.pick-profile-marker view.pick-overlay-item
           app.reopen-sites app.reduce-motion view.show-commands app.skip-solve-preview go.source-change
           site.snapshots site.snapshot-details plan.compare plan.show-history plan.staging plan.render plan.note
-          extensions.disable extensions.manage
+          extensions.disable extensions.manage extensions.retry
           language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
           engine.change-snapshot engine.change-block-list engine.output view.profile-panel view.tasks
           edit.undo edit.redo edit.complete
@@ -309,7 +309,7 @@ class WorkspaceAvailabilityTest {
           site.snapshots site.snapshot-details
           app.reopen-sites app.reduce-motion view.show-commands app.skip-solve-preview go.source-change
           file.locate-recent-site engine.change-snapshot engine.change-block-list engine.output view.tasks
-          extensions.disable extensions.manage
+          extensions.disable extensions.manage extensions.retry
           edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.adoptSetting inspector.removeSetting inspector.removeRow
           inspector.addRow inspector.redraw inspector.changeHeight inspector.pickLevel inspector.editWithKeys inspector.addPoint inspector.removeField
           inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick inspector.chooseFile inspector.openFile inspector.browseFile

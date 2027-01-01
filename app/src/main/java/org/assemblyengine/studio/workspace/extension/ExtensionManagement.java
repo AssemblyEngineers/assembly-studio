@@ -52,6 +52,13 @@ public final class ExtensionManagement {
 
   public void bind(CommandBindings commands) {
     commands.bind(
+        "extensions.retry",
+        () -> opened().retry(),
+        () ->
+            session.get() != null && session.get().canRetry()
+                ? null
+                : "There’s no extension check to retry.");
+    commands.bind(
         DISABLE,
         this::disable,
         () ->

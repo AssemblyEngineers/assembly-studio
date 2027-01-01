@@ -11,10 +11,12 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -24,16 +26,17 @@ import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.extensions.ExtensionConsent.LoadDecision;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.jspecify.annotations.Nullable;
 
 /// Owns the consented Studio parts of one open site, separately from its language service. Disk
 /// verification runs in the background; module startup, shutdown and contributions use the EDT. A
 /// module's place is a required module before the one that requires it, then by component id,
-/// whenever it loads. A changed lock closes these modules and asks to reopen, never silently loads
-/// different code.
+/// whenever it loads. A world lock change retires its offers and modules before another check.
 public final class ExtensionSession implements AutoCloseable {
   private final Path site;
   private final WorldInspection.@Nullable World world;
+  private final @Nullable LanguageServer language;
   private final Path cache;
   private final ExtensionConsent consent;
   private final Path stateDirectory;
@@ -61,6 +64,25 @@ public final class ExtensionSession implements AutoCloseable {
   private boolean started;
   private boolean stale;
   private boolean checkIncomplete;
+  private volatile Check current = new Check(false);
+  private int lifecycleDepth;
+  private @Nullable Check deferred;
+
+  /// Identity for one lock check, including prompts or saved answers that arrive after it. Only the
+  /// fingerprint is shared with the watcher. The remaining state belongs to the EDT.
+  private static final class Check {
+    final boolean retried;
+    volatile @Nullable Optional<String> fingerprint;
+    @Nullable Future<?> work;
+    @Nullable Long connection;
+    boolean checking = true;
+    boolean retryable;
+    boolean retryOnly;
+
+    Check(boolean retried) {
+      this.retried = retried;
+    }
+  }
 
   /// A session whose host arrives with `start(Host)`, once every place a module mounts into exists.
   public ExtensionSession(
@@ -79,7 +101,7 @@ public final class ExtensionSession implements AutoCloseable {
       LoadPrompt prompt,
       Consumer<Notice> notice,
       Consumer<Notice> invalidated) {
-    this(site, null, stateDirectory, prompt, notice, invalidated);
+    this(site, null, null, stateDirectory, prompt, notice, invalidated);
   }
 
   public ExtensionSession(
@@ -89,9 +111,21 @@ public final class ExtensionSession implements AutoCloseable {
       LoadPrompt prompt,
       Consumer<Notice> notice,
       Consumer<Notice> invalidated) {
+    this(site, world, null, stateDirectory, prompt, notice, invalidated);
+  }
+
+  public ExtensionSession(
+      Path site,
+      WorldInspection.@Nullable World world,
+      @Nullable LanguageServer language,
+      Path stateDirectory,
+      LoadPrompt prompt,
+      Consumer<Notice> notice,
+      Consumer<Notice> invalidated) {
     this(
         site,
         world,
+        language,
         stateDirectory,
         null,
         prompt,
@@ -137,12 +171,13 @@ public final class ExtensionSession implements AutoCloseable {
       Consumer<Notice> notice,
       Consumer<Notice> invalidated,
       ExtensionConsent consent) {
-    this(site, null, stateDirectory, host, prompt, notice, invalidated, consent);
+    this(site, null, null, stateDirectory, host, prompt, notice, invalidated, consent);
   }
 
   private ExtensionSession(
       Path site,
       WorldInspection.@Nullable World world,
+      @Nullable LanguageServer language,
       Path stateDirectory,
       @Nullable Host host,
       LoadPrompt prompt,
@@ -151,6 +186,7 @@ public final class ExtensionSession implements AutoCloseable {
       ExtensionConsent consent) {
     this.site = site.toAbsolutePath().normalize();
     this.world = world;
+    this.language = language;
     if (world != null && !world.format().root().equals(this.site))
       throw new IllegalArgumentException("Inspection belongs to another root.");
     this.stateDirectory = stateDirectory;
@@ -262,7 +298,7 @@ public final class ExtensionSession implements AutoCloseable {
     if (stale)
       return new Availability(
           false, List.of(new UnavailableExtension(Optional.empty(), Recovery.REOPEN_SITE)));
-    if (!ready.isDone()) return new Availability(true, List.of());
+    if (current.checking) return new Availability(true, List.of());
     var unavailable = new ArrayList<UnavailableExtension>();
     var active =
         loaded.stream()
@@ -288,9 +324,27 @@ public final class ExtensionSession implements AutoCloseable {
     for (var listener : List.copyOf(availabilityListeners)) listener.run();
   }
 
-  private void checksFinished() {
+  private void checksFinished(Check check) {
+    if (!active(check)) return;
+    check.checking = false;
     ready.complete(null);
     availabilityChanged();
+  }
+
+  public boolean canRetry() {
+    edt();
+    return live() && current.retryable;
+  }
+
+  /// A retry starts with a fresh lock and a fresh connection, never a cached verdict.
+  public void retry() {
+    if (canRetry()) reload(false);
+  }
+
+  /// A restart while a question is open retires that offer before its answer can start code.
+  public void connectionChanged() {
+    edt();
+    if (live() && current.checking) connected(current);
   }
 
   /// The started modules and their live, application-owned contribution contexts.
@@ -336,7 +390,6 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private void readAndWatch() {
-    boolean prepared = false;
     try (WatchService watch = site.getFileSystem().newWatchService()) {
       watcher = watch;
       if (closed) return;
@@ -345,13 +398,7 @@ public final class ExtensionSession implements AutoCloseable {
           StandardWatchEventKinds.ENTRY_CREATE,
           StandardWatchEventKinds.ENTRY_DELETE,
           StandardWatchEventKinds.ENTRY_MODIFY);
-      LockedModules.Snapshot snapshot = LockedModules.read(site, cache, world);
-      if (!snapshot.lockFingerprint().equals(LockedModules.lockFingerprint(site, world))) {
-        SwingUtilities.invokeLater(this::lockChanged);
-        return;
-      }
-      SwingUtilities.invokeLater(() -> accept(snapshot));
-      prepared = true;
+      SwingUtilities.invokeLater(() -> verify(current));
       while (!closed) {
         var key = watch.take();
         boolean relevant =
@@ -361,21 +408,64 @@ public final class ExtensionSession implements AutoCloseable {
                         || Path.of(world == null ? "ae.lock" : "world.lock")
                             .equals(event.context()));
         if (!key.reset()) throw new IOException("The site directory is no longer watched");
-        if (relevant
-            && !snapshot.lockFingerprint().equals(LockedModules.lockFingerprint(site, world))) {
-          SwingUtilities.invokeLater(this::lockChanged);
-          return;
-        }
+        if (relevant) checkForChange();
       }
     } catch (InterruptedException stopped) {
       Thread.currentThread().interrupt();
     } catch (ClosedWatchServiceException stopped) {
       if (!closed) SwingUtilities.invokeLater(() -> watchFailed(stopped));
     } catch (IOException | RuntimeException failure) {
-      boolean wasPrepared = prepared;
+      SwingUtilities.invokeLater(() -> watchFailed(failure));
+    } finally {
+      watcher = null;
+    }
+  }
+
+  private void checkForChange() {
+    var check = current;
+    if (!sameLock(check)) reportChange(check);
+  }
+
+  private boolean sameLock(Check check) {
+    var expected = check.fingerprint;
+    try {
+      return expected != null && expected.equals(LockedModules.lockFingerprint(site, world));
+    } catch (IOException | RuntimeException failure) {
+      // A temporarily unreadable lock cannot vouch for the current modules.
+      return false;
+    }
+  }
+
+  private void reportChange(Check check) {
+    SwingUtilities.invokeLater(() -> {
+      if (active(check) && !check.retryOnly) lockChanged();
+    });
+  }
+
+  private void verify(Check check) {
+    if (!active(check)) return;
+    check.work = io.submit(() -> read(check));
+  }
+
+  private void read(Check check) {
+    try {
+      var snapshot = LockedModules.read(site, cache, world);
+      check.fingerprint = snapshot.lockFingerprint();
+      var answer = compatibility(snapshot);
+      // A watcher event can arrive after a reply. Check the actual bytes before asking for
+      // consent, including for a saved decision.
+      boolean same = sameLock(check);
       SwingUtilities.invokeLater(() -> {
-        if (closed) return;
-        if (wasPrepared) watchFailed(failure);
+        if (!active(check)) return;
+        if (!same) lockChanged();
+        else accept(check, snapshot, answer);
+      });
+    } catch (InterruptedException cancelled) {
+      Thread.currentThread().interrupt();
+    } catch (IOException | RuntimeException failure) {
+      SwingUtilities.invokeLater(() -> {
+        if (!active(check)) return;
+        if (world != null) unavailable(check, List.of());
         else {
           checkIncomplete = true;
           host()
@@ -384,12 +474,20 @@ public final class ExtensionSession implements AutoCloseable {
                       new Notice(
                           "Studio couldn’t check this site’s extensions. Close and reopen the site after correcting the problem.",
                           ExtensionCalls.details(failure))));
-          checksFinished();
+          checksFinished(check);
         }
       });
-    } finally {
-      watcher = null;
     }
+  }
+
+  private ComponentCompatibility.Answer compatibility(LockedModules.Snapshot snapshot)
+      throws InterruptedException {
+    if (world == null || snapshot.components().isEmpty())
+      return new ComponentCompatibility.Answer(
+          ComponentCompatibility.State.COMPATIBLE, Set.of(), List.of(), -1);
+    if (language == null) return ComponentCompatibility.Answer.unavailable();
+    return ComponentCompatibility.ask(
+        language, snapshot.lockFingerprint().orElseThrow(), snapshot.components());
   }
 
   // Only start() leads here, and it refuses to run without a host.
@@ -397,17 +495,65 @@ public final class ExtensionSession implements AutoCloseable {
     return Objects.requireNonNull(host);
   }
 
-  private void accept(LockedModules.Snapshot snapshot) {
-    if (!live()) {
-      ready.complete(null);
+  private void accept(
+      Check check, LockedModules.Snapshot snapshot, ComponentCompatibility.Answer answer) {
+    if (answer.connection() >= 0
+        && language != null
+        && !ComponentCompatibility.current(language, answer.connection())) {
+      unavailable(check, List.of());
       return;
     }
-    checkIncomplete = !snapshot.notices().isEmpty();
-    loadNotices.addAll(snapshot.notices());
+    switch (answer.state()) {
+      case CHANGED -> {
+        changedDuringCheck(check);
+        return;
+      }
+      case UNAVAILABLE -> {
+        unavailable(check, answer.notices());
+        return;
+      }
+      case COMPATIBLE, REFUSED -> {
+        if (world != null && !snapshot.components().isEmpty()) {
+          check.connection = answer.connection();
+        }
+      }
+    }
+    loadNotices.addAll(answer.notices());
+    if (answer.state() == ComponentCompatibility.State.COMPATIBLE) {
+      snapshot
+          .failures()
+          .forEach((name, failure) -> {
+            if (!answer.blocked().contains(name)) loadNotices.add(failure);
+          });
+    }
+    checkIncomplete = !loadNotices.isEmpty();
     host().loadNotices(List.copyOf(loadNotices));
-    // The host can close or invalidate this session before it acquires its subscriptions.
-    if (!live()) return;
-    requestFrom(snapshot.modules(), new ArrayList<>());
+    if (!active(check)) return;
+    if (answer.state() == ComponentCompatibility.State.REFUSED) {
+      checksFinished(check);
+      return;
+    }
+    var eligible =
+        snapshot.modules().stream()
+            .filter(module -> !answer.blocked().contains(module.name()))
+            .toList();
+    requestFrom(check, eligible, new ArrayList<>());
+  }
+
+  private void unavailable(Check check, List<Notice> findings) {
+    if (!active(check)) return;
+    check.retryable = true;
+    checkIncomplete = true;
+    loadNotices.clear();
+    loadNotices.addAll(findings);
+    loadNotices.add(
+        new Notice(
+            "Studio couldn’t check this world’s extensions. Check the engine and retry.",
+            null,
+            "extensions.retry",
+            null));
+    host().loadNotices(List.copyOf(loadNotices));
+    checksFinished(check);
   }
 
   // Each module is looked up after the one before it, without waiting for that one's answer. A
@@ -415,33 +561,48 @@ public final class ExtensionSession implements AutoCloseable {
   // This window offers to ask even where another has the same question: the first to get to it
   // asks, and one is left to ask if that window goes away.
   private void requestFrom(
-      List<LockedModules.Module> modules, List<CompletableFuture<Void>> settled) {
-    if (!live()) return;
+      Check check, List<LockedModules.Module> modules, List<CompletableFuture<Void>> settled) {
+    if (!active(check) || !connected(check)) return;
     int place = settled.size();
     if (place == modules.size()) {
       CompletableFuture.allOf(settled.toArray(CompletableFuture<?>[]::new))
-          .whenComplete((unused, failure) -> checksFinished());
+          .whenComplete((unused, failure) -> checksFinished(check));
       return;
     }
     var module = modules.get(place);
     LoadDecision decision = consent.request(module.name(), module.fingerprint(), prompt, asker);
-    settled.add(requestLoad(module, place, decision));
+    settled.add(requestLoad(check, module, place, decision));
     decision
         .lookedUp()
-        .whenComplete(
-            (unused, failure) -> SwingUtilities.invokeLater(() -> requestFrom(modules, settled)));
+        .whenComplete((unused, failure) ->
+            SwingUtilities.invokeLater(() -> requestFrom(check, modules, settled)));
   }
 
   private CompletableFuture<Void> requestLoad(
-      LockedModules.Module module, int place, LoadDecision decision) {
+      Check check, LockedModules.Module module, int place, LoadDecision decision) {
     var answer = decision.answer();
     var retirement = decision.onRetired(this::availabilityChanged);
     attempts.add(new LoadAttempt(module.name(), decision, answer, retirement));
     var settled = new CompletableFuture<Void>();
-    answer.whenComplete((allowed, failure) ->
+    // A saved choice or a long-lived prompt can outlast the lock. Check again before giving
+    // the EDT permission to construct a class loader, even if the watcher has not fired yet.
+    var verified =
+        world == null
+            ? answer
+            : answer.thenApplyAsync(
+                allowed -> {
+                  if (allowed && !sameLock(check)) {
+                    reportChange(check);
+                    return false;
+                  }
+                  return allowed;
+                },
+                io);
+    verified.whenComplete((allowed, failure) ->
         SwingUtilities.invokeLater(() -> {
           try {
-            if (mayLoad(decision)) finishLoad(module, place, decision, allowed, failure);
+            if (mayLoad(check, decision))
+              finishLoad(check, module, place, decision, allowed, failure);
           } finally {
             settled.complete(null);
           }
@@ -466,6 +627,7 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private void finishLoad(
+      Check check,
       LockedModules.Module module,
       int place,
       LoadDecision decision,
@@ -478,28 +640,38 @@ public final class ExtensionSession implements AutoCloseable {
               "Fingerprint: " + module.fingerprint() + "\n" + ExtensionCalls.details(failure)));
       host().loadNotices(List.copyOf(loadNotices));
     } else if (allowed) {
-      load(module, place, decision);
+      load(check, module, place, decision);
     }
   }
 
-  private void load(LockedModules.Module prepared, int place, LoadDecision decision) {
+  private void load(Check check, LockedModules.Module prepared, int place, LoadDecision decision) {
+    lifecycleDepth++;
+    try {
+      startCandidate(check, prepared, place, decision);
+    } finally {
+      leaveLifecycle();
+    }
+  }
+
+  private void startCandidate(
+      Check check, LockedModules.Module prepared, int place, LoadDecision decision) {
     ModuleRuntime runtime = registerRuntime(prepared);
     ModuleContext context = null;
     Loaded candidate = null;
     boolean published = false;
     try {
       context = host().createContext(prepared.name());
-      if (!mayLoad(decision)) return;
+      if (!mayLoad(check, decision)) return;
       Class<? extends StudioModule> entry =
           Class.forName(prepared.entry(), true, runtime.loader()).asSubclass(StudioModule.class);
-      if (!mayLoad(decision)) return;
+      if (!mayLoad(check, decision)) return;
       var starting = new Loaded(runtime, entry.getConstructor().newInstance(), place, context);
       candidate = starting;
       // Module code can pump a nested EDT loop. This call owns rollback until publication.
-      if (!mayLoad(decision)) return;
-      if (!startModule(starting) || !mayLoad(decision)) return;
+      if (!mayLoad(check, decision)) return;
+      if (!startModule(starting) || !mayLoad(check, decision)) return;
       host().started(starting.view());
-      if (live()) published = decision.publish(() -> insert(starting));
+      if (mayLoad(check, decision)) published = decision.publish(() -> insert(starting));
     } catch (Throwable failure) {
       ExtensionCalls.report(prepared.name(), "Studio module construction", failure);
     } finally {
@@ -516,8 +688,22 @@ public final class ExtensionSession implements AutoCloseable {
     loaded.add(at, module);
   }
 
-  private boolean mayLoad(LoadDecision decision) {
-    return live() && decision.current();
+  private boolean mayLoad(Check check, LoadDecision decision) {
+    return active(check) && connected(check) && decision.current();
+  }
+
+  private boolean active(Check check) {
+    return live() && current == check;
+  }
+
+  private boolean connected(Check check) {
+    var connection = check.connection;
+    if (connection == null) return true;
+    if (language != null && ComponentCompatibility.current(language, connection)) return true;
+    var replacement = retire(false);
+    replacement.fingerprint = check.fingerprint;
+    unavailable(replacement, List.of());
+    return false;
   }
 
   private boolean live() {
@@ -567,12 +753,58 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private void lockChanged() {
+    if (world != null) {
+      if (current.checking && current.connection == null) changedDuringCheck(current);
+      else reload(false);
+      return;
+    }
     invalidate(
         new Notice(
-            "The site’s "
-                + (world == null ? "ae.lock" : "world.lock")
-                + " changed, so Studio turned off its extensions. Close and reopen the site to load the current extensions.",
+            "The site’s ae.lock changed, so Studio turned off its extensions. Close and reopen the site to load the current extensions.",
             null));
+  }
+
+  private void changedDuringCheck(Check check) {
+    if (!check.retried) {
+      reload(true);
+      return;
+    }
+    var stopped = retire(false);
+    stopped.retryOnly = true;
+    unavailable(stopped, List.of());
+  }
+
+  private void reload(boolean retried) {
+    var next = retire(retried);
+    if (!active(next)) return;
+    host().loadNotices(List.of());
+    availabilityChanged();
+    if (!active(next)) return;
+    // A module can pump the event loop while it starts or closes. Roll back that candidate
+    // before letting the replacement mount contributions into the same places.
+    if (lifecycleDepth == 0) verify(next);
+    else deferred = next;
+  }
+
+  private Check retire(boolean retried) {
+    var previous = current;
+    var next = new Check(retried);
+    current = next;
+    if (previous.work != null) previous.work.cancel(true);
+    clearAttempts();
+    loadNotices.clear();
+    checkIncomplete = false;
+    closeModules();
+    return next;
+  }
+
+  private void leaveLifecycle() {
+    lifecycleDepth--;
+    if (lifecycleDepth == 0 && deferred != null) {
+      var next = deferred;
+      deferred = null;
+      verify(next);
+    }
   }
 
   private void watchFailed(Throwable failure) {
@@ -585,10 +817,12 @@ public final class ExtensionSession implements AutoCloseable {
   private void invalidate(Notice problem) {
     if (!live()) return;
     stale = true;
+    if (current.work != null) current.work.cancel(true);
     clearAttempts();
     closeModules();
     invalidated.accept(problem);
-    checksFinished();
+    ready.complete(null);
+    availabilityChanged();
   }
 
   // A site can close or change while its question is queued or pumping a nested event loop.
@@ -603,7 +837,12 @@ public final class ExtensionSession implements AutoCloseable {
 
   private void closeModules() {
     // Shutdown can also pump events. Transfer ownership before calling out to the module.
-    while (!loaded.isEmpty()) stop(loaded.removeLast());
+    lifecycleDepth++;
+    try {
+      while (!loaded.isEmpty()) stop(loaded.removeLast());
+    } finally {
+      leaveLifecycle();
+    }
   }
 
   private void stop(Loaded module) {
@@ -623,6 +862,7 @@ public final class ExtensionSession implements AutoCloseable {
     edt();
     if (closed) return;
     closed = true;
+    if (current.work != null) current.work.cancel(true);
     availabilityListeners.clear();
     clearAttempts();
     closeModules();

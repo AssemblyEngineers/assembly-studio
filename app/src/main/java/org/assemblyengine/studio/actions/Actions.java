@@ -523,6 +523,7 @@ public final class Actions {
     addLocal("view.theme-hc", "High contrast");
     addLocal("extensions.disable", "Disable extension…");
     addLocal("extensions.manage", "Manage extensions…");
+    addLocal("extensions.retry", "Retry checking extensions");
 
     addKeyedNonWorldCommand(
         "plan.again",
@@ -907,6 +908,7 @@ public final class Actions {
           "servers.add-site",
           "extensions.disable",
           "extensions.manage",
+          "extensions.retry",
           "annotations.add-at",
           "annotations.add-by-click",
           "annotations.add-box",

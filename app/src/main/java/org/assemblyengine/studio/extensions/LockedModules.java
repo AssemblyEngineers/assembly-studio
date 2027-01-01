@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -71,10 +72,19 @@ final class LockedModules {
 
   /// The modules are in their order, which what they contribute keeps: a required module comes
   /// before the one that requires it, then by component id.
-  record Snapshot(Optional<String> lockFingerprint, List<Module> modules, List<Notice> notices) {
+  record Snapshot(
+      Optional<String> lockFingerprint,
+      Set<String> components,
+      List<Module> modules,
+      Map<String, Notice> failures) {
     Snapshot {
+      components = Set.copyOf(components);
       modules = List.copyOf(modules);
-      notices = List.copyOf(notices);
+      failures = Collections.unmodifiableMap(new LinkedHashMap<>(failures));
+    }
+
+    List<Notice> notices() {
+      return List.copyOf(failures.values());
     }
   }
 
@@ -86,15 +96,12 @@ final class LockedModules {
       throws IOException {
     var lock = lockBytes(site, world);
     if (lock.isEmpty()) {
-      return new Snapshot(Optional.empty(), List.of(), List.of());
+      return new Snapshot(Optional.empty(), Set.of(), List.of(), Map.of());
     }
     byte[] lockBytes = lock.orElseThrow();
-    Map<String, Object> object = object(Json.parse(utf8(lockBytes)), "ae.lock");
-    exact(object, Set.of("components", "libraries"), Set.of("components", "libraries"), "ae.lock");
-    Map<String, Object> components = pins(object.get("components"));
-    pins(object.get("libraries"));
+    var components = components(lockBytes, world == null ? "ae.lock" : "world.lock");
     List<Module> modules = new ArrayList<>();
-    List<Notice> notices = new ArrayList<>();
+    Map<String, Notice> failures = new LinkedHashMap<>();
     Map<String, List<String>> requires = new HashMap<>();
     for (var pin : components.entrySet()) {
       String name = pin.getKey();
@@ -134,7 +141,8 @@ final class LockedModules {
         if (!metadata.containsKey("studio")) continue;
         Map<String, Object> studio = object(metadata.get("studio"), "studio");
         if (!LOADABLE_APIS.contains(studio.get("api"))) {
-          notices.add(
+          failures.put(
+              name,
               new Notice(
                   "This version of "
                       + name
@@ -158,11 +166,21 @@ final class LockedModules {
         Path cached = extract(cache, nestedDigest, nested);
         modules.add(new Module(name, fingerprint, entry, nestedDigest, cached, studioEntries));
       } catch (IOException | IllegalArgumentException failure) {
-        notices.add(
+        failures.put(
+            name,
             new Notice("Studio couldn’t load " + name + ".", ExtensionCalls.details(failure)));
       }
     }
-    return new Snapshot(Optional.of(digest(lockBytes)), ordered(modules, requires), notices);
+    return new Snapshot(
+        Optional.of(digest(lockBytes)), components.keySet(), ordered(modules, requires), failures);
+  }
+
+  private static Map<String, Object> components(byte[] bytes, String name) throws IOException {
+    var lock = object(Json.parse(utf8(bytes)), name);
+    var members = Set.of("components", "libraries");
+    exact(lock, members, members, name);
+    pins(lock.get("libraries"));
+    return pins(lock.get("components"));
   }
 
   private static List<Module> ordered(List<Module> modules, Map<String, List<String>> requires) {
@@ -458,7 +476,16 @@ final class LockedModules {
     Map<String, Object> metadata = object(value, "component.json");
     exact(
         metadata,
-        Set.of("id", "api", "requires", "exports", "entry", "authoring", "studio"),
+        Set.of(
+            "id",
+            "api",
+            "requires",
+            "exports",
+            "entry",
+            "authoring",
+            "studio",
+            "minimumVersions",
+            "compatibleSince"),
         Set.of("id", "api", "requires", "exports", "entry"),
         "component.json");
     matching(metadata.get("id"), ID, "component id");

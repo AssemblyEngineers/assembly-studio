@@ -18,8 +18,6 @@ import java.util.Objects;
 import javax.swing.SwingUtilities;
 import javax.tools.ToolProvider;
 import org.assemblyengine.studio.api.StudioModule;
-import org.assemblyengine.studio.artifacts.WorldFormat;
-import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.testkit.FakeStudioContext;
 import org.assemblyengine.studio.testkit.StudioModuleChecks;
@@ -34,25 +32,7 @@ class LockedModulesTest {
   @Test
   void worldDiscoveryUsesTheSharedLockAndComponentsWithoutALegacyRoot() throws Exception {
     var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
-    Files.move(site.resolve(".ae"), site.resolve(".ae-world"));
-    Files.move(site.resolve("ae.lock"), site.resolve("world.lock"));
-    Files.delete(site.resolve("site.ae"));
-    Files.writeString(
-        site.resolve(".ae-world/format.json"), "{\"features\":[],\"format\":2,\"world\":\"hall\"}");
-    Files.writeString(site.resolve("world.ae"), "world hall { format = 2 language = 1 }");
-    Files.createDirectory(site.resolve("bay"));
-    Files.writeString(
-        site.resolve("bay/assembly.ae"),
-        "assembly bay { dimension = \"minecraft:overworld\" bounds = { min = [0,0,0] max = [1,2,3] } }");
-    var world =
-        new WorldInspection.World(
-            WorldFormat.read(site, "hall", "bay"),
-            new WorldInspection.Assembly(
-                "bay",
-                "minecraft:overworld",
-                new WorldInspection.Point(0, 0, 0),
-                new WorldInspection.Point(1, 2, 3)),
-            null);
+    var world = ExtensionFixtures.world(site);
     var snapshot = LockedModules.read(site, temporary.resolve("cache"), world);
     assertTrue(snapshot.notices().isEmpty(), snapshot.notices()::toString);
     assertEquals("fixture.test", snapshot.modules().getFirst().name());
