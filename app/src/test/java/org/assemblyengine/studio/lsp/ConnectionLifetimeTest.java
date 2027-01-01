@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.ManualEngineTimer;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LiveLanguageServer.RequestFailure;
 import org.junit.jupiter.api.AfterEach;
@@ -139,6 +140,37 @@ class ConnectionLifetimeTest {
     old.next("exit");
     old.exit(0);
     assertFalse(old.killed().isDone());
+  }
+
+  @Test
+  void theExitOfAReplacedEngineIsLogged() throws Exception {
+    var log = new CapturedLog();
+    var old = ready();
+
+    server.restart();
+    var shutdown = old.next("shutdown");
+    old.reply(shutdown, null);
+    old.next("exit");
+    old.exit(0);
+
+    log.await("engine exited status=0 generation=1 pid=");
+    assertExitLevel(log, "status=0 generation=1", " INFO ");
+  }
+
+  @Test
+  void anExitNobodyAskedForIsLoggedAsAWarning() throws Exception {
+    var log = new CapturedLog();
+    var serve = ready();
+
+    serve.exit(3);
+
+    log.await("engine exited status=3 generation=1 pid=");
+    assertExitLevel(log, "status=3 generation=1", " WARN ");
+  }
+
+  private static void assertExitLevel(CapturedLog log, String exit, String level) throws Exception {
+    var line = log.text().lines().filter(l -> l.contains("engine exited " + exit)).findFirst();
+    assertTrue(line.orElseThrow().contains(level), line::orElseThrow);
   }
 
   @Test

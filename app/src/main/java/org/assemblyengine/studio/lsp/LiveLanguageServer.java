@@ -831,6 +831,7 @@ public final class LiveLanguageServer implements LanguageServer {
     // A descendant that outlives ae serve, such as a process still writing scene tiles, has no
     // client left; ending it here is what lets the site's next process start.
     kill(p);
+    logExit(p, target, status);
     synchronized (this) {
       // Inside the lock, so the requests it fails are told only after the state below has left
       // ready and a replacement, if any, holds the next generation.
@@ -848,6 +849,15 @@ public final class LiveLanguageServer implements LanguageServer {
       }
     }
     changed();
+  }
+
+  /// Logged for a replaced connection too. Both flags are volatile and set before Studio asks a
+  /// server to end, so they are read without the lock.
+  private void logExit(Process p, ServeTransport target, int status) {
+    var line =
+        "engine exited status=" + status + " generation=" + target.epoch() + " pid=" + p.pid();
+    if (target.retiring() || closed) StudioDiagnostics.record(line);
+    else StudioDiagnostics.warn(line);
   }
 
   /// The server's side of the site watch: which connection owns a batch, under this lock.

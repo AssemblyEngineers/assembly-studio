@@ -42,8 +42,12 @@ import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 class ServerEditPanelTest {
+  /// What the log writer puts in place of a text it takes for a secret.
+  private static final String MASK = "[removed]";
+
   // Synthetic keys in the shape the schema gives a key.
   private static final String MAIN_KEY = "bWFpbi1rZXktZm9yLXRlc3RzLW9ubHk=";
   private static final String SANDBOX_KEY = "c2FuZGJveC1rZXktZm9yLXRlc3RzLW9ubHk=";
@@ -178,7 +182,13 @@ class ServerEditPanelTest {
     for (var key : List.of(MAIN_KEY, SANDBOX_KEY, TYPED_KEY)) {
       assertFalse(text.contains(key), "the component tree shows a key");
     }
+    assertNoKeyLogged();
+  }
+
+  /// The captured text is the masked file, so a key that the code logged may show only as the mask.
+  private void assertNoKeyLogged() throws InterruptedException {
     var logged = log.text();
+    assertFalse(logged.contains(MASK), logged);
     for (var key : List.of(MAIN_KEY, SANDBOX_KEY, TYPED_KEY)) assertFalse(logged.contains(key));
   }
 
@@ -434,9 +444,18 @@ class ServerEditPanelTest {
     for (var shown : List.of(servers.toString(), servers.servers().get(2).toString())) {
       for (var key : List.of(MAIN_KEY, SANDBOX_KEY, TYPED_KEY)) assertFalse(shown.contains(key));
     }
-    var logged = log.text();
-    assertFalse(logged.contains(TYPED_KEY));
-    assertFalse(logged.contains(MAIN_KEY));
+    assertNoKeyLogged();
+  }
+
+  /// What `assertNoKeyLogged` looks for does show when code logs a key.
+  @Test
+  void aLoggedKeyWouldBeSeen() throws Exception {
+    for (var line : List.of("typed " + TYPED_KEY, "{\"key\": \"" + TYPED_KEY + "\"}")) {
+      var seen = new CapturedLog();
+      LoggerFactory.getLogger(ServerEditPanelTest.class).info(line);
+      var text = seen.text();
+      assertTrue(text.contains(TYPED_KEY) || text.contains(MASK), text);
+    }
   }
 
   @Test

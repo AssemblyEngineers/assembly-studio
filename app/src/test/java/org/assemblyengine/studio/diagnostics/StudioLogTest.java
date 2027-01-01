@@ -36,8 +36,10 @@ class StudioLogTest {
     assertTrue(ended.errors().lines().findFirst().orElseThrow().endsWith("\" " + failure));
     var log = log();
     assertTrue(log.contains("Studio started with Java"), log);
-    assertTrue(log.contains(failure), log);
+    // The class and the frames say what failed. A message can quote what the log must not keep.
+    assertTrue(log.contains("java.lang.IllegalStateException"), log);
     assertTrue(log.contains("at " + StudioLogProgram.class.getName()), log);
+    assertFalse(log.contains("no first window"), log);
   }
 
   @Test
@@ -83,7 +85,9 @@ class StudioLogTest {
     }
     assertFalse(log.contains(home.toString()), log);
     assertFalse(log.contains("made-up-key"), log);
-    assertEquals(1, log.split("no first window", -1).length - 1, log);
+    // Logged once and not also printed, which would have put the message in the log.
+    assertEquals(1, log.split("Nothing caught this exception", -1).length - 1, log);
+    assertFalse(log.contains("no first window"), log);
   }
 
   @Test

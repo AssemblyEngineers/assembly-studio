@@ -68,6 +68,8 @@ public final class StudioLog {
       System.err.print("Exception in thread \"" + thread.getName() + "\" ");
       failure.printStackTrace();
     }
-    LoggerFactory.getLogger(StudioLog.class).error("Nothing caught this exception", failure);
+    // Extension, agent and Engine code can throw here, and their messages stay out of the log.
+    LoggerFactory.getLogger(StudioLog.class)
+        .error("Nothing caught this exception", TraceOnly.of(failure));
   }
 }

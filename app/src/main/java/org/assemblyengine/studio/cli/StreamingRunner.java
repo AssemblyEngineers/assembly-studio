@@ -96,9 +96,11 @@ public final class StreamingRunner {
   /// A generic invocation cannot opt in to a world launch by carrying an inspection.
   ProcessRunner.Result staleSolve(Invocation invocation, Listener listener) {
     if (!StaleSolve.matches(invocation))
-      return new ProcessRunner.StartupFailure(
-          new IOException("Choose the solve for the open assembly again."),
-          ProcessRunner.Lifecycle.notLaunched());
+      return CommandLog.note(
+          invocation,
+          new ProcessRunner.StartupFailure(
+              new IOException("Choose the solve for the open assembly again."),
+              ProcessRunner.Lifecycle.notLaunched()));
     return inspected(invocation, listener);
   }
 
@@ -119,12 +121,16 @@ public final class StreamingRunner {
       return run(invocation, listener, current);
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
       if (cancelled)
-        return new ProcessRunner.Cancelled(
-            new ProcessRunner.Evidence(java.util.OptionalInt.empty(), new byte[0], new byte[0]),
-            ProcessRunner.Lifecycle.notLaunched());
-      return new ProcessRunner.StartupFailure(
-          new IOException(CommandSupport.message(failure), failure),
-          ProcessRunner.Lifecycle.notLaunched());
+        return CommandLog.note(
+            invocation,
+            new ProcessRunner.Cancelled(
+                new ProcessRunner.Evidence(java.util.OptionalInt.empty(), new byte[0], new byte[0]),
+                ProcessRunner.Lifecycle.notLaunched()));
+      return CommandLog.note(
+          invocation,
+          new ProcessRunner.StartupFailure(
+              new IOException(CommandSupport.message(failure), failure),
+              ProcessRunner.Lifecycle.notLaunched()));
     }
   }
 
@@ -146,8 +152,11 @@ public final class StreamingRunner {
     } catch (RuntimeException e) {
       // The listener must hear that the run is over, whatever the reason.
       result =
-          new ProcessRunner.StartupFailure(
-              new IOException(CommandSupport.message(e), e), ProcessRunner.Lifecycle.notLaunched());
+          CommandLog.note(
+              invocation,
+              new ProcessRunner.StartupFailure(
+                  new IOException(CommandSupport.message(e), e),
+                  ProcessRunner.Lifecycle.notLaunched()));
       throw e;
     } finally {
       lines.finish();
