@@ -56,4 +56,78 @@ class DrawingDraftTest {
     assertNull(draft.finishError());
     assertTrue(draft.heightFixed());
   }
+
+  @Test
+  void aTypedFirstCornerStaysTheBottomThroughItsSizeAndTypedHeight() {
+    typed(new Point(66, 54, 50));
+    draft.append(draft.band(draft.sizedCorner(13, 71)));
+    draft.setHeight(80, true);
+    assertEquals(List.of(new Point(66, 54, 50), new Point(78, 80, 120)), draft.gesturePoints());
+
+    draft.resize(draft.sizedCorner(3, 3));
+    assertEquals(List.of(new Point(66, 54, 50), new Point(68, 80, 52)), draft.gesturePoints());
+
+    // Moving the bottom itself is asking for the change.
+    draft.nudgeBoxEdge(true, -1);
+    assertEquals(53, draft.points().getFirst().y());
+  }
+
+  @Test
+  void aPickedSecondCornerLeavesTheTypedBottomWhereverTheGroundIs() {
+    var first = new Point(1, 54, 1);
+    for (long ground : new long[] {40, 60}) {
+      draft.clear();
+      typed(first);
+      var top = draft.band(new Point(5, ground, 5));
+      assertEquals(new Point(5, Math.max(54, ground) + 8, 5), top);
+      assertEquals(first, draft.points().getFirst());
+    }
+  }
+
+  @Test
+  void aTypedSecondCornerLeavesThePickedFirstCornerAsItWas() {
+    draft.append(new Point(1, 10, 1));
+    draft.append(new Point(5, 30, 5));
+    assertEquals(List.of(new Point(1, 10, 1), new Point(5, 30, 5)), draft.gesturePoints());
+  }
+
+  @Test
+  void theCornerThatReplacesTheFirstOneDecidesWhereTheBottomIs() {
+    typed(new Point(1, 54, 1));
+    draft.removeLast();
+    draft.append(new Point(1, 10, 1));
+    draft.band(new Point(5, 12, 5));
+    assertEquals(6, draft.points().getFirst().y());
+
+    draft.removeLast();
+    typed(new Point(1, 54, 1));
+    draft.band(new Point(5, 12, 5));
+    assertEquals(54, draft.points().getFirst().y());
+  }
+
+  @Test
+  void removingTheSecondCornerKeepsTheTypedOne() {
+    var first = new Point(1, 54, 1);
+    typed(first);
+    draft.append(draft.band(new Point(5, 60, 5)));
+    draft.removeLast();
+    assertEquals(List.of(first), draft.points());
+    draft.append(draft.band(new Point(5, 30, 5)));
+    assertEquals(first, draft.points().getFirst());
+  }
+
+  @Test
+  void aTypedCornerBelowTheSiteIsRefused() {
+    draft.siteBounds(new Span(new Point(0, 0, 0), new Point(10, 100, 10)));
+    assertEquals(
+        new DrawingDraft.DraftChange.Refused("Choose a height from Y 0 to 100.", false),
+        draft.append(new Point(1, -5, 1)));
+    assertTrue(draft.points().isEmpty());
+  }
+
+  /// A first corner from the coordinate field.
+  private void typed(Point point) {
+    draft.append(point);
+    draft.firstCornerTyped();
+  }
 }

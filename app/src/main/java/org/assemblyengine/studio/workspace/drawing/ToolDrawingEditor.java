@@ -193,7 +193,7 @@ final class ToolDrawingEditor extends JTextField {
         return;
       }
       if (session.heightStep()) session.setHeight(point.y(), false);
-      else session.addCell(point);
+      else session.addTypedCell(point);
       if (session.drawingError() != null) {
         selectAll();
         return;

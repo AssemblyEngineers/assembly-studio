@@ -139,6 +139,28 @@ class ToolDrawingFlowTest {
   }
 
   @Test
+  void aCornerTypedInTheCoordinateFieldIsTheBottomOfASizedBox() throws Exception {
+    var worker = new DrawingWorker();
+    var source = new DrawingSource();
+    try (var ui = onEdt(() -> new ToolPanelHarness(Theme.DARK, worker, source))) {
+      awaitState(() -> !ui.panel.loading(), "box worker catalog");
+      SwingUtilities.invokeAndWait(() -> {
+        source.attach(ui.panel);
+        var tool = startArea(ui, worker, source, new ArrayList<>());
+        var session = ui.panel.session();
+        ui.panel.layer().siteBounds(new Span(new Point(0, -64, 0), new Point(15, 0, 15)));
+        ui.panel.run("tools.draw");
+        var field = field(ui.view, "Drawing point X, Y, Z in blocks");
+        field.setText("2,-40,2");
+        field.postActionEvent();
+        assertTrue(session.setBoxDimensions(4, 4));
+        assertEquals(-40, session.drawing().getFirst().y());
+        tool.close();
+      });
+    }
+  }
+
+  @Test
   void enterKeepsTheDrawingAfterAWorkerRefusalAndRebasesOntoChangedText() throws Exception {
     var worker = new DrawingWorker();
     var source = new DrawingSource();

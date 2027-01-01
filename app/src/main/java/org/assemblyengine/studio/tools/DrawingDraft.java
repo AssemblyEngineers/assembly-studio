@@ -18,7 +18,8 @@ import org.jspecify.annotations.Nullable;
 ///
 /// It keeps these rules, which no caller needs to repeat:
 /// - a box has at most two corners, and the second one marks the height step
-/// - removing the second corner restores the first one to the ground it was picked on
+/// - removing the second corner restores the first one to where it was picked or typed
+/// - a typed first Y is a box's bottom, while a picked one is lowered into a band around the ground
 /// - a height chosen with a click is not picked again by the next click
 /// - an error caused by a refused height stays until a valid height replaces it
 /// - a footprint's level is chosen from its two corners and forgotten whenever they change
@@ -96,6 +97,7 @@ final class DrawingDraft {
   private final List<Point> view = Collections.unmodifiableList(points);
   private SiteLimits limits = SiteLimits.UNKNOWN;
   private @Nullable Point groundCorner;
+  private boolean typedCorner;
   private boolean heightFixed;
   private boolean refusedHeight;
   private @Nullable String error;
@@ -137,8 +139,15 @@ final class DrawingDraft {
     heightFixed = false;
     refusedHeight = false;
     groundCorner = null;
+    typedCorner = false;
     levelChoice.clear();
     error = null;
+  }
+
+  /// Keeps the first corner's Y as the bottom of a box, since somebody typed it. The next first
+  /// corner decides again.
+  void firstCornerTyped() {
+    typedCorner = true;
   }
 
   /// Whether a footprint with a level setting has both corners, so its level is chosen now.
@@ -278,7 +287,10 @@ final class DrawingDraft {
       if (reason == null && !points.isEmpty())
         reason = limits.footprintError(points.getFirst(), point);
       if (reason != null) return new DraftChange.Refused(reason, false);
-      if (points.isEmpty()) groundCorner = point;
+      if (points.isEmpty()) {
+        groundCorner = point;
+        typedCorner = false;
+      }
     } else if (now.hostFootprint()) {
       String reason = typedPointError(point);
       if (reason != null) return new DraftChange.Refused(reason, false);
@@ -358,14 +370,18 @@ final class DrawingDraft {
   }
 
   /// A box drawn with two clicks gets a band around the ground the clicks landed on, not the site's
-  /// whole height: a full height box reaches bedrock and anything built far above. Lowers the first
-  /// corner to the band's floor and returns the opposite corner at its top.
+  /// whole height: a full height box reaches bedrock and anything built far above. Lowers a picked
+  /// first corner to the band's floor, leaves a typed one where it is, and returns the opposite
+  /// corner at the band's top.
   Point band(Point point) {
     var now = kind.get();
     var first = points.getFirst();
     long groundMin = Math.min(first.y(), point.y());
     long groundMax = Math.max(first.y(), point.y());
-    long floor = Math.max(Long.MIN_VALUE + BOX_BELOW_GROUND, groundMin) - BOX_BELOW_GROUND;
+    long floor =
+        typedCorner && !now.footprint()
+            ? first.y()
+            : Math.max(Long.MIN_VALUE + BOX_BELOW_GROUND, groundMin) - BOX_BELOW_GROUND;
     long top = Math.min(Long.MAX_VALUE - BOX_ABOVE_GROUND, groundMax) + BOX_ABOVE_GROUND;
     var heights = now.footprint() ? footprintHeights() : null;
     if (heights != null) {

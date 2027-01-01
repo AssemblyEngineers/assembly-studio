@@ -735,6 +735,13 @@ public final class ToolSession implements AutoCloseable {
     commit();
   }
 
+  /// Adds a point whose coordinates somebody typed, so its Y isn't moved as a picked one is.
+  public void addTypedCell(Point point) {
+    boolean first = drawing().isEmpty();
+    addCell(point);
+    if (first && !drawing().isEmpty()) drawingDraft.firstCornerTyped();
+  }
+
   public void addCell(Point point) {
     if (!available("place") || placement() == null) return;
     if (hostDraft() != null && hostDraft().pickLevel()) {
