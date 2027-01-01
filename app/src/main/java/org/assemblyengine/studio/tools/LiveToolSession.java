@@ -18,6 +18,7 @@ import org.assemblyengine.studio.serve.ToolClient.HandleSpec;
 import org.assemblyengine.studio.serve.ToolClient.OverlayMark;
 import org.assemblyengine.studio.serve.ToolClient.PickState;
 import org.assemblyengine.studio.serve.ToolClient.RangeState;
+import org.assemblyengine.studio.serve.WorkspaceClient.ElementRef;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.jspecify.annotations.Nullable;
 
@@ -93,14 +94,24 @@ final class LiveToolSession {
     return availablePicks.contains(pick.spec());
   }
 
+  /// A newer Inspector selection supplies the name. Its kind and component are a fallback only for
+  /// older hosts without a binding.
+  @Nullable ElementRef pickTarget(ElementRef selected) {
+    return pickElements.isEmpty() ? selected : capturedElement(selected.name());
+  }
+
+  private @Nullable ElementRef capturedElement(String name) {
+    return pickElements.orElse(List.of()).stream()
+        .filter(candidate -> candidate.name().equals(name))
+        .map(element -> new ElementRef(element.name(), element.kind(), element.component()))
+        .findFirst()
+        .orElse(null);
+  }
+
   @Nullable String pickRefusal(PickState pick, String name) {
     if (pickElements.isEmpty() && pick.spec().rule().isEmpty()) return null;
-    var element =
-        pickElements.orElse(List.of()).stream()
-            .filter(candidate -> candidate.name().equals(name))
-            .findFirst();
-    if (element.isPresent() && pick.accepts(element.get().component(), element.get().kind()))
-      return null;
+    var element = capturedElement(name);
+    if (element != null && pick.accepts(element.component(), element.kind())) return null;
     return "Choose a different element. This selection doesn’t accept " + name + ".";
   }
 

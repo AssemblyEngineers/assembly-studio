@@ -18,6 +18,7 @@ import javax.swing.AbstractButton;
 import javax.swing.DefaultListModel;
 import javax.swing.JList;
 import javax.swing.JTextField;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.ToolClient;
@@ -854,6 +855,27 @@ class TwoFormToolTest {
   void aSinglePointToolNamesOnePoint() throws Exception {
     try (var bench = added(LineWorker.twoForms(new ToolClient.Sequence(1, 4, false)))) {
       assertEquals("Place a point or pick an element first.", refusal(bench, "tools.commit"));
+    }
+  }
+
+  @Test
+  void aScratchBoxStillShowsWhyThereIsNothingToPick() throws Exception {
+    var language = new ToolPanelHarness.CatalogLanguage();
+    language.elements =
+        List.of(
+            new LanguageServer.Element("a", "test_piece", "sample.wind", "ends.ae", 0, 0, null));
+    try (var bench = new StationBench(ViewMode.PLAN, language)) {
+      bench.worker.pickFields =
+          Map.of(
+              "aspect", "sample.music:tunable",
+              "explicitKinds", List.of(),
+              "matches", List.of(Map.of("component", "sample.brass", "kind", "test_piece")));
+      add(bench, LineWorker.twoForms(new ToolClient.Box()));
+      assertEquals("Nothing in this design fits.", refusal(bench, "tools.pick"));
+      assertEquals(POINTS, refusal(bench, "tools.commit"));
+      assertTrue(bench.said().contains("Nothing in this design fits."), bench.said());
+      assertTrue(bench.said().contains("First corner"), bench.said());
+      assertFalse(bench.said().contains("sample.music:tunable"));
     }
   }
 

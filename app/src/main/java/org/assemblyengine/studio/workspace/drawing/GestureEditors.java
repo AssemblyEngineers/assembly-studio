@@ -228,11 +228,9 @@ final class GestureEditors {
     if (!session.hasCandidates(pickEditor.state())) return ToolSession.NO_PICK_CANDIDATES;
     var selected = selection.current();
     if (selected == null) return "Select an element in 3D or Site.";
-    var element = selected.members().element();
-    String refusal = pickEditor.addReason(element.name(), element.component(), element.kind());
-    return refusal != null
-        ? refusal
-        : session.pickTargetRefusal(pickEditor.state(), element.name());
+    var element = session.pickTarget(selected.members().element());
+    if (element == null) return "Choose an element that was in the design when the tool opened.";
+    return pickEditor.addReason(element.name(), element.component(), element.kind());
   }
 
   /// Each pick needs the state returned by the preceding one. The session only calls the

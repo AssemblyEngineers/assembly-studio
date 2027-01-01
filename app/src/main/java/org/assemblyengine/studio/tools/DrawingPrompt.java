@@ -89,6 +89,7 @@ public final class DrawingPrompt extends StudioPanel {
   private @Nullable Function<String, @Nullable String> refusal;
   private @Nullable String title;
   private boolean standaloneLevelPick;
+  private boolean noPickCandidates;
   private @Nullable JComponent pickEditor;
   private @Nullable StationGesture stations;
   private @Nullable JComponent coordinateField;
@@ -655,6 +656,7 @@ public final class DrawingPrompt extends StudioPanel {
     if (!drawing) throughPointer(null);
     instruction.setVisible(false);
     standaloneLevelPick = false;
+    noPickCandidates = session.noPickCandidates();
     if (tookPrompt(session, notice)) return;
     var placement = neededPlacement(session);
     var draft = session.hostDraft();
@@ -801,15 +803,11 @@ public final class DrawingPrompt extends StudioPanel {
 
   private String sequenceHints(
       ToolSession session, ToolClient.@Nullable Placement placement, boolean pickLevel, int count) {
-    String hints =
-        pickLevel
-            ? "Esc cancels"
-            : placement == null
-                ? session.tool() == null
-                    ? "Esc dismisses the notice"
-                    : "Enter finishes · Esc cancels"
-                : keyHints(count != 0, count < placement.max() ? "Type X, Y, Z" : "");
-    return session.noPickCandidates() ? join(ToolSession.NO_PICK_CANDIDATES, hints) : hints;
+    return pickLevel
+        ? "Esc cancels"
+        : placement == null
+            ? session.tool() == null ? "Esc dismisses the notice" : "Enter finishes · Esc cancels"
+            : keyHints(count != 0, count < placement.max() ? "Type X, Y, Z" : "");
   }
 
   private String sequenceInstruction(
@@ -1171,6 +1169,7 @@ public final class DrawingPrompt extends StudioPanel {
 
   private void render(String name, String guidance, @Nullable String failure) {
     var sentence = new StringBuilder();
+    if (noPickCandidates) sentence.append(ToolSession.NO_PICK_CANDIDATES);
     var keyHints = new StringBuilder();
     for (var line : guidance.split("\\n")) {
       String text = line.trim();

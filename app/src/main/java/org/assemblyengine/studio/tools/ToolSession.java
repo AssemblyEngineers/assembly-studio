@@ -1123,10 +1123,10 @@ public final class ToolSession implements AutoCloseable {
     return worker != null && worker.hasCandidates(pick);
   }
 
-  public @Nullable String pickTargetRefusal(ToolClient.PickState pick, String element) {
+  public WorkspaceClient.@Nullable ElementRef pickTarget(WorkspaceClient.ElementRef selected) {
     requireEdt();
     var worker = live();
-    return worker == null ? "No tool session is open." : worker.pickRefusal(pick, element);
+    return worker == null ? null : worker.pickTarget(selected);
   }
 
   public boolean noPickCandidates() {
