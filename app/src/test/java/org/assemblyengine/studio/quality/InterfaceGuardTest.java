@@ -96,9 +96,12 @@ class InterfaceGuardTest {
     assertEquals(List.of(), violations(BUTTON, UI + "Buttons.java"));
   }
 
+  /// The log writes its times for a file that people send on, so they are not interface text.
   @Test
   void datesAreFormattedOnlyByDates() throws Exception {
-    assertEquals(List.of(), violations(DATE, UI + "Dates.java"));
+    assertEquals(
+        List.of(),
+        violations(DATE, UI + "Dates.java", "org/assemblyengine/logging/LogWriter.java"));
   }
 
   @Test
