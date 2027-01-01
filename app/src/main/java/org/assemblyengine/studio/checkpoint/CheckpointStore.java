@@ -595,13 +595,22 @@ public final class CheckpointStore {
   public synchronized void keepRejected() throws IOException {
     var current = Objects.requireNonNull(state.current());
     var base = priorBase(current);
-    if (base.equals(current) || !changes().isEmpty()) {
+    if (base.equals(current) || !everyFileIsBack()) {
       keepTentative();
       return;
     }
     requireNoUnfinishedRestore();
     rejected = current;
     commit(base, state.previous());
+  }
+
+  private boolean everyFileIsBack() {
+    try {
+      return changes().isEmpty();
+    } catch (IOException unreadable) {
+      // The offer is already rejected. A file that can't be read only keeps history from going on.
+      return false;
+    }
   }
 
   /// Drops the tentative checkpoint and restores only the store's preceding history. The state
