@@ -327,6 +327,36 @@ class ExtensionSessionTest {
   }
 
   @Test
+  void repeatedLockEventsAtTheRetryLimitWaitForAnExplicitRetry() throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    var engine = new ComponentCompatibilityTest.Engine();
+    var asks = new AtomicInteger();
+    var session = openWorld(site, engine, asks);
+    var lock = site.resolve("world.lock");
+    var first = engine.next();
+    Files.writeString(lock, "\n", StandardOpenOption.APPEND);
+    var second = engine.next();
+    assertFalse(first.lock().equals(second.lock()));
+    var obsolete = session.lockObsolete();
+    Files.writeString(lock, "\n", StandardOpenOption.APPEND);
+    obsolete.get(5, TimeUnit.SECONDS);
+    Files.writeString(lock, "\n", StandardOpenOption.APPEND);
+    Files.writeString(lock, "\n", StandardOpenOption.APPEND);
+    session.ready().get(5, TimeUnit.SECONDS);
+    second.compatible();
+    assertTrue(edt(session::canRetry));
+    assertTrue(engine.idle());
+    assertEquals(0, asks.get());
+    SwingUtilities.invokeAndWait(session::retry);
+    var retry = engine.next();
+    assertEquals(LockedModules.digest(Files.readAllBytes(lock)), retry.lock());
+    retry.compatible();
+    SwingTestSignals.awaitState(() -> session.loadedModules().size() == 1, "the manual retry");
+    assertEquals(1, asks.get());
+    assertTrue(engine.idle());
+  }
+
+  @Test
   void aChangedLockWithdrawsTheOldRequestBeforeConsent() throws Exception {
     var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
     var engine = new ComponentCompatibilityTest.Engine();
