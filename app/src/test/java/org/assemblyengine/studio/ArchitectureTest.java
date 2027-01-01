@@ -26,6 +26,10 @@ import org.junit.jupiter.api.io.TempDir;
 class ArchitectureTest {
   private static final String STUDIO = "org.assemblyengine.studio";
 
+  /// Studio compiles its own copy of the Engine's logging code, which loggingCopy keeps equal to
+  /// the original. Only the class that starts the log may use it: other code logs through SLF4J.
+  private static final String LOGGING = "org.assemblyengine.logging";
+
   // Count compiled literals, including inlined constants and string concatenations. A display
   // sentence mentioning a file is not a path. The bare "libraries" catches split Path.of calls.
   private static final Pattern LAYOUT_NAME =
@@ -183,6 +187,8 @@ class ArchitectureTest {
     assertTrue(
         productionPackages.contains(STUDIO + ".workspace.editor"),
         () -> "the app's own packages were not found: " + productionPackages);
+    assertTrue(
+        packages(main).contains(LOGGING), "the logging code must be Studio's copy, not a library");
     assertFalse(
         hasCycle(mainEdges, productionPackages),
         () -> "production package dependencies contain a cycle: " + mainEdges);
@@ -204,9 +210,16 @@ class ArchitectureTest {
             Set.of("other", STUDIO)));
     assertEquals(1, forbidden(List.of(new Edge(STUDIO, "org.assemblyengine.engine"))).size());
     assertEquals(1, forbidden(List.of(new Edge(STUDIO, "org.assemblyengine"))).size());
+    String diagnostics = STUDIO + ".diagnostics";
+    assertEquals(1, forbidden(List.of(new Edge(STUDIO + ".ui", LOGGING))).size());
+    assertEquals(1, forbidden(List.of(new Edge(diagnostics, LOGGING + ".other"))).size());
+    assertEquals(1, forbidden(List.of(new Edge(diagnostics, "org.assemblyengine.world"))).size());
+    assertEquals(1, forbidden(List.of(new Edge(LOGGING, "org.assemblyengine.engine"))).size());
     assertTrue(
         forbidden(
                 List.of(
+                    new Edge(diagnostics, LOGGING),
+                    new Edge(LOGGING, LOGGING),
                     new Edge(STUDIO, STUDIO + ".demo"),
                     new Edge(STUDIO, STUDIO + ".api"),
                     new Edge(STUDIO + ".api", "java.lang")))
@@ -411,8 +424,14 @@ class ArchitectureTest {
     return edges.stream()
         .filter(edge ->
             (edge.to().equals("org.assemblyengine") || edge.to().startsWith("org.assemblyengine."))
-                && !isStudio(edge.to()))
+                && !isStudio(edge.to())
+                && !usesLogging(edge))
         .toList();
+  }
+
+  private static boolean usesLogging(Edge edge) {
+    return edge.to().equals(LOGGING)
+        && (edge.from().equals(LOGGING) || edge.from().equals(STUDIO + ".diagnostics"));
   }
 
   private static boolean isStudio(String name) {
