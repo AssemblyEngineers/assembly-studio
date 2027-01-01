@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Container;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.lang.reflect.InvocationHandler;
@@ -31,6 +32,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JToggleButton;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.api.Jobs;
@@ -658,15 +660,93 @@ class SolvePreviewTest {
     return new SolveContent("Solve", "Note.", List.of(row), List.of(), "", SHOWN, null);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aCommandChangeBetweenPressAndReleaseNeedsASeparatePress(boolean mouse) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      content.set(fromFindings(SHOWN, null));
+      ask();
+      pressAcrossRefresh(mouse, fromFindings(SHOWN + "a", null));
+      assertEquals(List.of(), answers);
+      assertEquals(SHOWN + "a", command(card()));
+      assertConfirmation();
+      var button = (JButton) find(card(), "solvePreviewStart");
+      buttonInput(button, mouse, false);
+      buttonInput(button, mouse, true);
+    });
+    assertEquals(List.of("start"), answers);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aLateExplanationBetweenPressAndReleaseLetsTheSolveStart(boolean mouse) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      content.set(previewOf(new SolveContent.Row("trunk", null, null, false, null)));
+      ask();
+      pressAcrossRefresh(mouse, previewOf(explained("trunk")));
+    });
+    assertEquals(List.of("start"), answers);
+  }
+
+  private void pressAcrossRefresh(boolean mouse, SolveContent next) {
+    layOut(preview);
+    var button = (JButton) find(card(), "solvePreviewStart");
+    buttonInput(button, mouse, false);
+    assertTrue(button.getModel().isPressed());
+    content.set(next);
+    preview.refresh();
+    buttonInput(button, mouse, true);
+  }
+
+  @Test
+  void holdingEnterCannotConfirmTheChangedCommand() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      content.set(fromFindings(SHOWN, null));
+      ask();
+      var field = find(card(), "solvePreviewNote");
+      content.set(fromFindings(SHOWN + "a", null));
+      // In a headless test the focus manager dispatches the key but has no focused window
+      // to invoke the card's binding. Invoke it only for presses that got through.
+      var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      KeyEventDispatcher binding =
+          event -> {
+            if (event.getID() == KeyEvent.KEY_PRESSED) press(card(), KeyEvent.VK_ENTER);
+            return true;
+          };
+      keys.addKeyEventDispatcher(binding);
+      try {
+        send(field, KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER);
+        assertConfirmation();
+        send(field, KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER);
+        assertEquals(List.of(), answers);
+        send(field, KeyEvent.KEY_RELEASED, KeyEvent.VK_ENTER);
+        send(field, KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER);
+      } finally {
+        keys.removeKeyEventDispatcher(binding);
+      }
+    });
+    assertEquals(List.of("start"), answers);
+  }
+
   private void start(boolean mouse) {
     if (!mouse) {
       press(card(), KeyEvent.VK_ENTER);
       return;
     }
     layOut(preview);
-    var button = find(card(), "solvePreviewStart");
-    for (int id : List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) {
+    var button = (JButton) find(card(), "solvePreviewStart");
+    buttonInput(button, true, false);
+    buttonInput(button, true, true);
+  }
+
+  private static void buttonInput(JButton button, boolean mouse, boolean release) {
+    if (mouse) {
+      int id = release ? MouseEvent.MOUSE_RELEASED : MouseEvent.MOUSE_PRESSED;
       button.dispatchEvent(new MouseEvent(button, id, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1));
+    } else {
+      var key = KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0, release);
+      var action = button.getInputMap().get(key);
+      button.getActionMap().get(action).actionPerformed(new ActionEvent(button, 0, null));
     }
   }
 

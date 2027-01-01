@@ -146,6 +146,16 @@ final class SolvePreviewCard extends StudioPanel {
     show(first);
   }
 
+  /// A mouse or Space press answers on release. Disarm first so releasing the button cannot fire
+  /// its action for a run that changed while it was down.
+  boolean cancelPendingStart() {
+    var model = solve.getModel();
+    if (!model.isPressed()) return false;
+    model.setArmed(false);
+    model.setPressed(false);
+    return true;
+  }
+
   /// Keep the request to confirm through background refreshes of the preview.
   void confirmChange(SolveContent next) {
     confirmingChange = true;

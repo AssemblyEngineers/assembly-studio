@@ -189,6 +189,10 @@ final class SolvePreview extends StudioLayers {
     if (question == null) return;
     var content = question.read().get();
     if (content.equals(card.content())) return;
+    if (!content.sameRunAs(requireNonNull(card.content())) && card.cancelPendingStart()) {
+      confirmChange(content);
+      return;
+    }
     card.show(content);
     revalidate();
     repaint();
@@ -209,14 +213,20 @@ final class SolvePreview extends StudioLayers {
     // Show the very answer that needs another confirmation, even if the engine changes again.
     var content = asked.read().get();
     if (!content.sameRunAs(requireNonNull(card.content()))) {
-      card.confirmChange(content);
-      revalidate();
-      repaint();
+      confirmChange(content);
       return;
     }
     if (content.unavailable() != null) return;
     close();
     asked.start().run();
+  }
+
+  private void confirmChange(SolveContent content) {
+    // A repeat of the key that brought up the new preview cannot confirm it.
+    heldOver.addAll(down);
+    card.confirmChange(content);
+    revalidate();
+    repaint();
   }
 
   /// Takes the waiting solve down without starting it.
