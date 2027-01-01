@@ -19,7 +19,8 @@ public final class WorldPlanFixtures {
   private WorldPlanFixtures() {}
 
   /// A completed Apply for the plan catalog. Only the record is read, not the requested cells.
-  public static void recordApply(WorldFormat world, String plan) throws IOException {
+  public static void recordApply(WorldFormat world, String plan, long finishedTick)
+      throws IOException {
     var directory = RecordFixtures.apply(world.root().resolve("staging"), 1, 1);
     var request = directory.resolve("request.json");
     var file = directory.resolve("receipt.json");
@@ -38,7 +39,7 @@ public final class WorldPlanFixtures {
             "cells",
             1L,
             "finished_tick",
-            100L,
+            finishedTick,
             "id",
             RecordReader.transactionId(key),
             "key",

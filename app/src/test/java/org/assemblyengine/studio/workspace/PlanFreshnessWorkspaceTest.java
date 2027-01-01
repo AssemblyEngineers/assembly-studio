@@ -35,6 +35,7 @@ import org.assemblyengine.studio.RealTerrainFixture;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.BuiltSnapshots;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.artifacts.WorldPlanFixtures;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -160,7 +161,7 @@ class PlanFreshnessWorkspaceTest {
       // Under the pad, where the grade's solve reads the ground and the plan writes nothing.
       if (alsoChanged) blocks.add(new BuiltSnapshots.Block(2, -64, 2, "minecraft:gold_block"));
       var fetched = BuiltSnapshots.save(world, before, blocks);
-      WorldPlanFixtures.recordApply(world, plan);
+      WorldPlanFixtures.recordApply(world, plan, SiteArtifacts.snapshotTick(world, fetched));
       var registry = EarthworksSite.selector(site.resolve(".ae-world/registry"));
       new EarthworksWorkspaceFixture.Inputs(fetched.substring(0, 12), registry).select(engine);
       SwingUtilities.invokeAndWait(view::refreshArtifacts);

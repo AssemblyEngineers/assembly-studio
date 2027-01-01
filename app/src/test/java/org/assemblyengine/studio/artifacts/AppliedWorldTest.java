@@ -99,6 +99,29 @@ class AppliedWorldTest {
   }
 
   @Test
+  void anUnreadNeighborCannotProveTheBuildEvenWhenUnchanged() throws IOException {
+    var after = BuiltSnapshots.save(site, BEFORE, List.of(DECK, CLEARED));
+    for (var digest : List.of(BEFORE, after)) {
+      var file = site.resolve(".ae/snapshots/" + digest + ".json");
+      var text = Files.readString(file);
+      assertTrue(text.contains(chunk(1)));
+      Files.writeString(
+          file, text.replace(chunk(1), "{\"chunk\":[1,0],\"status\":\"ungenerated\"}"));
+    }
+    assertFalse(AppliedWorld.holds(site, "deck", BEFORE, after));
+  }
+
+  @Test
+  void invalidRunsAndPaletteIndicesCannotProveTheBuild() throws IOException {
+    var after = BuiltSnapshots.save(site, BEFORE, List.of(DECK, CLEARED));
+    var file = site.resolve(".ae/snapshots/" + BEFORE + ".json");
+    for (var runs : List.of("2,256,1,3840", "0,256,1,9223372036854775807", "0,256,1,3840,0")) {
+      Files.writeString(file, WORLD.replace("0,256,1,3840", runs));
+      assertFalse(AppliedWorld.holds(site, "deck", BEFORE, after), runs);
+    }
+  }
+
+  @Test
   void aWorldBuildNeedsTheOpenAssemblyAndTheSameAppliedRecord() throws IOException {
     var root = site.toRealPath().resolve("hall");
     var store = Files.createDirectories(root.resolve(".ae-world"));
@@ -114,7 +137,8 @@ class AppliedWorldTest {
                         "\"chunks\"",
                         "\"box\":{\"count_x\":2,\"count_z\":1,\"cx\":0,\"cz\":0},\"chunks\"")
                     .replace("{\"block\":\"minecraft:stone\",\"properties\":{}},", "")
-                    .replace("0,256,1,3840", "0,4096")));
+                    .replace("0,256,1,3840", "0,4096")
+                    .replace("\"tick\":1", "\"tick\":99")));
     var before = ArtifactSha256.hexDigest(snapshot.getBytes(StandardCharsets.UTF_8));
     Files.writeString(snapshots.resolve(before + ".json"), snapshot);
     assertTrue(WorldSnapshotFacts.read(ArtifactScope.world(world), before) != null);
@@ -126,7 +150,7 @@ class AppliedWorldTest {
     var after = BuiltSnapshots.save(world, before, List.of(new Block(0, 0, 0, "minecraft:stone")));
     assertFalse(AppliedWorld.holds(world, SiteArtifacts.read(world), plan, before, after));
 
-    WorldPlanFixtures.recordApply(world, plan);
+    WorldPlanFixtures.recordApply(world, plan, 100);
     var catalog = SiteArtifacts.read(world);
     assertTrue(catalog.plans().getFirst().applied(), catalog::toString);
     assertTrue(
@@ -134,6 +158,24 @@ class AppliedWorldTest {
         () -> PlanInspection.inspect(world, plan).toString());
     assertFalse(
         AppliedWorld.holds(WorldFormat.read(root, "hall", "other"), catalog, plan, before, after));
+    var fetched = Files.readString(snapshots.resolve(after + ".json"));
+    for (var invalid :
+        List.of(
+            fetched.replace("\"tick\":100", "\"tick\":99"),
+            fetched.replace("minecraft:overworld", "minecraft:the_nether"))) {
+      var digest = ArtifactSha256.hexDigest(invalid.getBytes(StandardCharsets.UTF_8));
+      Files.writeString(snapshots.resolve(digest + ".json"), invalid);
+      assertFalse(AppliedWorld.holds(world, catalog, plan, before, digest));
+    }
+
+    var request = store.resolve("history/entries/r-000000000001/request.json");
+    var original = Files.readString(request);
+    Files.writeString(request, original.replace("minecraft:stone", "minecraft:gold_block"));
+    assertFalse(AppliedWorld.holds(world, catalog, plan, before, after));
+    Files.delete(request);
+    assertFalse(AppliedWorld.holds(world, catalog, plan, before, after));
+    Files.writeString(request, original);
+    assertTrue(AppliedWorld.holds(world, catalog, plan, before, after));
     var receipt = store.resolve("history/entries/r-000000000001/receipt.json");
     Files.writeString(receipt, Files.readString(receipt).replace("sandbox", "outside"));
     assertFalse(AppliedWorld.holds(world, catalog, plan, before, after));

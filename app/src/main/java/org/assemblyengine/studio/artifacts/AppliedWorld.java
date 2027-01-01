@@ -55,7 +55,11 @@ public final class AppliedWorld {
       String planId,
       @Nullable String before,
       @Nullable String after) {
-    if (before == null || after == null || before.equals(after)) return false;
+    if (before == null
+        || after == null
+        || before.equals(after)
+        || !before.matches("[0-9a-f]{64}")
+        || !after.matches("[0-9a-f]{64}")) return false;
     var plan = catalog.plans().stream().filter(p -> p.id().equals(planId)).findFirst().orElse(null);
     if (plan == null || !plan.applied() || plan.historical() || plan.designInputs() == null)
       return false;
@@ -64,6 +68,7 @@ public final class AppliedWorld {
         || inspected.cells().status() != PlanCells.Status.AVAILABLE) return false;
     var scope = ArtifactScope.world(world);
     try {
+      if (!completed(scope, catalog, plan, before, after)) return false;
       var changes = changes(inspected.cells());
       return differsOnlyBy(volume(scope, before), volume(scope, after), changes)
           && catalog.equals(SiteArtifacts.read(world, catalog.server()));
@@ -74,6 +79,72 @@ public final class AppliedWorld {
         | SecurityException e) {
       return false;
     }
+  }
+
+  /// The catalog reads only headers. Require the full request for the holding Apply of each stage,
+  /// all on the same server and between the snapshots.
+  private static boolean completed(
+      ArtifactScope scope,
+      SiteArtifacts.Snapshot catalog,
+      SiteArtifacts.Plan plan,
+      String before,
+      String after)
+      throws IOException {
+    var earlier = WorldSnapshotFacts.read(scope, before);
+    var fetched = WorldSnapshotFacts.read(scope, after);
+    if (earlier == null
+        || fetched == null
+        || !earlier.dimension().equals(plan.dimension())
+        || !fetched.dimension().equals(plan.dimension())) return false;
+    var latest = holdingReceipts(catalog, plan);
+    if (latest.size() != (plan.stages() == null ? 1 : plan.stages())) return false;
+    String server = null;
+    for (var receipt : latest.values()) {
+      if (server != null && !server.equals(receipt.server())) return false;
+      server = receipt.server();
+      if (!verified(scope, receipt, plan.dimension(), earlier.tick(), fetched.tick())) return false;
+    }
+    return true;
+  }
+
+  private static Map<Long, SiteArtifacts.Receipt> holdingReceipts(
+      SiteArtifacts.Snapshot catalog, SiteArtifacts.Plan plan) {
+    var latest = new HashMap<Long, SiteArtifacts.Receipt>();
+    for (var receipt : catalog.receipts()) {
+      if (!receipt.kind().equals("apply")
+          || !receipt.planId().equals(plan.id())
+          || catalog.server() != null && !catalog.server().equals(receipt.server())) continue;
+      if (plan.stages() == null && !receipt.state().equals("done")) continue;
+      long stage = receipt.stage() == null ? 0 : receipt.stage();
+      var previous = latest.get(stage);
+      if (previous == null || previous.id().compareTo(receipt.id()) < 0) latest.put(stage, receipt);
+    }
+    return latest;
+  }
+
+  private static boolean verified(
+      ArtifactScope scope,
+      SiteArtifacts.Receipt receipt,
+      @Nullable String dimension,
+      long before,
+      long after) {
+    // The same full inspection as ReceiptInspection.inspect, including the request's dimension.
+    var read = ReceiptInspection.read(scope, receipt.id(), true, RecordLimits.DEFAULT);
+    var header = read.header();
+    var request = read.request();
+    if (header == null || request == null || !request.dimension().equals(dimension)) return false;
+    var fields = header.members();
+    return "done".equals(fields.get("state"))
+        && "apply".equals(fields.get("kind"))
+        && receipt.planId().equals(fields.get("plan_id"))
+        && receipt.server().equals(fields.get("server"))
+        && Objects.equals(receipt.stage(), fields.get("stage"))
+        && request.fingerprint().equals(receipt.request())
+        && fields.get("result") instanceof Map<?, ?> result
+        && result.get("finished_tick") instanceof Long tick
+        && tick.equals(receipt.changedTick())
+        && tick >= before
+        && tick <= after;
   }
 
   private static List<PlanCellFiles.Change> changes(PlanCells.Result cells) {
@@ -113,11 +184,11 @@ public final class AppliedWorld {
               .anyMatch(c ->
                   Math.floorDiv(c.x(), SIDE) * SIDE == origin.x()
                       && Math.floorDiv(c.z(), SIDE) * SIDE == origin.z());
+      if (!readInFull(was, is)) return false;
       if (!touched) {
         if (!was.equals(is)) return false;
         continue;
       }
-      if (!readInFull(was, is)) return false;
       int here = built(cells(was, after.height()), cells(is, after.height()), origin, planned);
       if (here < 0) return false;
       built += here;
@@ -176,22 +247,40 @@ public final class AppliedWorld {
   private static Object[] cells(Map<?, ?> chunk, long height) {
     var palette = (List<?>) Objects.requireNonNull(chunk.get("palette"));
     var runs = (List<?>) Objects.requireNonNull(chunk.get("runs"));
-    var cells = new Object[Math.toIntExact(height * SIDE * SIDE)];
+    var cells = new Object[cellCount(height)];
     int at = 0;
-    for (int i = 0; i + 1 < runs.size(); i += 2) {
-      var content = palette.get(Math.toIntExact((Long) runs.get(i)));
-      int end = Math.toIntExact(at + (Long) runs.get(i + 1));
-      if (end <= at || end > cells.length) throw new IllegalArgumentException("A run is too long.");
+    for (int i = 0; i < runs.size(); i += 2) {
+      var content = palette.get(((Long) runs.get(i)).intValue());
+      int end = at + ((Long) runs.get(i + 1)).intValue();
       while (at < end) cells[at++] = content;
     }
-    if (at != cells.length) throw new IllegalArgumentException("The runs stop short.");
     return cells;
+  }
+
+  private static int cellCount(long height) {
+    if (height <= 0 || height > Integer.MAX_VALUE / (SIDE * SIDE))
+      throw new IllegalArgumentException("Invalid snapshot height.");
+    return (int) height * SIDE * SIDE;
+  }
+
+  /// Validate even unchanged chunks, before allocating the arrays for the touched ones.
+  private static void checkRuns(Map<?, ?> chunk, long height) {
+    var palette = (List<?>) Objects.requireNonNull(chunk.get("palette"));
+    var runs = (List<?>) Objects.requireNonNull(chunk.get("runs"));
+    if (runs.size() % 2 != 0) throw new IllegalArgumentException("Incomplete run.");
+    int remaining = cellCount(height);
+    for (int i = 0; i < runs.size(); i += 2) {
+      long index = (Long) runs.get(i);
+      long length = (Long) runs.get(i + 1);
+      if (index < 0 || index >= palette.size() || length <= 0 || length > remaining)
+        throw new IllegalArgumentException("Invalid palette index or run length.");
+      remaining -= (int) length;
+    }
+    if (remaining != 0) throw new IllegalArgumentException("The runs stop short.");
   }
 
   /// A snapshot, or a manifest's tiles read as the one world they cover.
   private static Volume volume(ArtifactScope scope, String digest) throws IOException {
-    if (scope.format() != null && WorldSnapshotFacts.read(scope, digest) == null)
-      throw new IOException("Missing or changed world snapshot.");
     var manifest = scope.manifests().resolve(digest + ".json");
     var chunks = new HashMap<List<?>, Map<?, ?>>();
     int[] left = {MAX_SNAPSHOT_BYTES};
@@ -218,14 +307,18 @@ public final class AppliedWorld {
 
   private static Volume volume(Map<?, ?> snapshot, Map<List<?>, Map<?, ?>> chunks) {
     // holds() takes the throw for a member left out as proving nothing.
+    long height = (Long) Objects.requireNonNull(snapshot.get("height"));
     for (var item : (List<?>) Objects.requireNonNull(snapshot.get("chunks"))) {
       var chunk = (Map<?, ?>) item;
-      chunks.put((List<?>) chunk.get("chunk"), chunk);
+      if (!"ok".equals(chunk.get("status"))) throw new IllegalArgumentException("Unread chunk.");
+      checkRuns(chunk, height);
+      if (chunks.put((List<?>) chunk.get("chunk"), chunk) != null)
+        throw new IllegalArgumentException("Duplicate chunk.");
     }
     return new Volume(
         Objects.requireNonNull(snapshot.get("dimension")),
         (Long) Objects.requireNonNull(snapshot.get("min_y")),
-        (Long) Objects.requireNonNull(snapshot.get("height")),
+        height,
         chunks);
   }
 
