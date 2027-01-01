@@ -20,6 +20,7 @@ public final class PlanGeneration {
 
   private final WorldInspection.@Nullable World inspection;
   private final WorldInspect inspect = new WorldInspect();
+  private volatile boolean cancelled;
 
   public PlanGeneration() {
     this(null);
@@ -59,6 +60,7 @@ public final class PlanGeneration {
   }
 
   public void cancel() {
+    cancelled = true;
     runner.cancel();
     inspect.cancel();
   }
@@ -71,7 +73,7 @@ public final class PlanGeneration {
     var world = inspection == null ? null : inspection.format();
     int stage = world == null ? 6 : 8;
     if (!matches(invocation, world, stage))
-      return invalid("arguments must match the fixed plan command.");
+      return refused(invocation, "arguments must match the fixed plan command.");
     try {
       validateDigest(args.get(3));
       validateDigest(args.get(5));
@@ -80,10 +82,11 @@ public final class PlanGeneration {
         if (args.get(stage + 1).isBlank()) throw new IllegalArgumentException("stage is blank");
       }
     } catch (IllegalArgumentException e) {
+      CommandLog.refused(invocation, "an argument is not valid.");
       return invalid(e.getMessage());
     }
     String invalid = CommandSupport.validatePaths(invocation);
-    if (invalid != null) return invalid(invalid);
+    if (invalid != null) return refused(invocation, invalid);
     ProcessRunner.Result result;
     try {
       if (inspection == null) {
@@ -93,6 +96,7 @@ public final class PlanGeneration {
         result = runner.plan(invocation, inspectWorld(inspect, invocation, inspection, true));
       }
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      CommandLog.failed(invocation, null, failure, cancelled);
       return invalid(CommandSupport.message(failure));
     }
     return report(result, args.get(3), args.get(5), invocation.directory(), world);
@@ -229,6 +233,12 @@ public final class PlanGeneration {
             || parsed instanceof PlanEvents.Refused refused && refused.needsSolve()
         ? report
         : CommandSupport.uncertainWrites(report, UNCERTAIN);
+  }
+
+  /// For a reason in Studio's own words, which the log can take as it is.
+  private static CommandReport refused(Invocation invocation, String reason) {
+    CommandLog.refused(invocation, reason);
+    return invalid(reason);
   }
 
   private static CommandReport invalid(@Nullable String message) {

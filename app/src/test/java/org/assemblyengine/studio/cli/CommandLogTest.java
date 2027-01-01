@@ -17,25 +17,38 @@ class CommandLogTest {
   @TempDir Path site;
 
   @Test
-  void aCommandThatDidNotStartIsLoggedWithoutItsArguments() throws Exception {
+  void aCommandThatDidNotStartIsLoggedWithTheSystemsReasonAndNoArguments() throws Exception {
     var log = new CapturedLog();
     var missing = site.resolve("no-such-program");
     var invocation =
         new Invocation(
             missing,
             site,
-            List.of("--json", "world", "settle", "--servers", site.toString(), "--server", SERVER));
+            List.of("--json", "apply", "--servers", site.toString(), "--server", SERVER));
 
     var result = new ProcessRunner(1024).run(invocation);
 
     assertInstanceOf(ProcessRunner.StartupFailure.class, result);
     var entry = only(log);
     assertTrue(entry.contains(" WARN "), entry);
-    assertTrue(entry.contains("ae world settle ended with StartupFailure"), entry);
-    assertTrue(entry.contains("IOException"), entry);
+    assertTrue(entry.contains("ae apply ended with StartupFailure: Cannot run"), entry);
+    assertTrue(entry.contains("no-such-program"), entry);
+    assertTrue(entry.contains("error=2") || entry.contains("error: 2"), entry);
     assertFalse(entry.contains(SERVER), entry);
-    assertFalse(entry.contains(site.getFileName().toString()), entry);
-    assertFalse(entry.contains("no-such-program"), entry);
+    assertFalse(entry.contains("--servers"), entry);
+  }
+
+  /// The runner's own refusals are I/O failures too, and their words are not the system's.
+  @Test
+  void aCommandTheRunnerRefusesIsLoggedWithoutThatRefusalsMessage() throws Exception {
+    var log = new CapturedLog();
+    var invocation = new Invocation(site.resolve("ae"), site, List.of("--json", "world", "settle"));
+
+    new ProcessRunner(1024).run(invocation);
+
+    var entry = only(log);
+    assertTrue(entry.contains("ae world settle ended with StartupFailure"), entry);
+    assertFalse(entry.contains("Review the world command"), entry);
   }
 
   @Test
@@ -82,10 +95,13 @@ class CommandLogTest {
 
     var entries = log.from(CommandLog.class);
     assertEquals(2, entries.size(), entries::toString);
+    // Studio's own reason is an IOException too, but not one the system threw for the start.
+    assertFalse(entries.get(0).contains("Expected a scoped"), entries::toString);
     for (var entry : entries) {
       assertTrue(entry.contains("ae fmt ended with StartupFailure"), entry);
       assertFalse(entry.contains(SERVER), entry);
     }
+    assertTrue(entries.get(1).contains(": not the solve of the open assembly"), entries::toString);
   }
 
   @Test

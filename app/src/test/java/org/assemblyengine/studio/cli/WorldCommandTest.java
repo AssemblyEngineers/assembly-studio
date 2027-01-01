@@ -22,6 +22,7 @@ import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.RecordFixtures;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.artifacts.WorldPlanFixtures;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.workspace.command.CommandForm;
@@ -531,7 +532,9 @@ class WorldCommandTest {
         {"event":"finished"}
         """);
     var unconfirmed = new WorldSettlement(engine, pending, config);
+    var unverified = new CapturedLog();
     assertNull(unconfirmed.run(unconfirmed.invocation()).observation());
+    assertOneLine(unverified, "ae world settle completed, but Studio could not verify the outcome");
     Files.writeString(root.resolve("after"), WORLD);
     var review = new WorldSettlement(engine, pending, config);
     var report = review.run(review.invocation());
@@ -549,13 +552,24 @@ class WorldCommandTest {
     var pending = inspect();
     var stale = new WorldSettlement(engine, pending, config);
     Files.writeString(file, "other");
+    var refused = new CapturedLog();
     assertNull(stale.run(stale.invocation()).observation());
+    assertOneLine(
+        refused,
+        "ae world settle was refused by Studio: Settlement inputs changed. Review the command"
+            + " again.");
     var changed = new WorldSettlement(engine, pending, config);
     Files.writeString(config, Files.readString(config).replace("port\":1", "port\":2"));
     assertNull(changed.run(changed.invocation()).observation());
     var link = Files.createSymbolicLink(temp.resolve("alias"), file);
     assertThrows(IOException.class, () -> new WorldSettlement(engine, pending, link));
     assertEquals("", Files.readString(log));
+  }
+
+  private static void assertOneLine(CapturedLog log, String end) throws InterruptedException {
+    var entries = log.from(CommandLog.class);
+    assertEquals(1, entries.size(), entries::toString);
+    assertTrue(entries.getFirst().endsWith(end), entries::toString);
   }
 
   @Test

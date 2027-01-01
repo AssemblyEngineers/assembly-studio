@@ -219,6 +219,7 @@ public final class ProcessRunner {
   private final Bytes stdout = new Bytes();
   private final Bytes stderr = new Bytes();
   private @Nullable Process process;
+  private @Nullable IOException unstartable;
   private ChildProcesses.@Nullable CommandTracking tracking;
   private boolean cancelled;
   private boolean started;
@@ -452,7 +453,15 @@ public final class ProcessRunner {
       byte @Nullable [] input,
       @Nullable WorldFormat world,
       @Nullable Inspection inspection) {
-    return CommandLog.note(invocation, execute(invocation, stdoutTap, input, world, inspection));
+    var result = execute(invocation, stdoutTap, input, world, inspection);
+    var refused = unstartable;
+    // Only the system's refusal to start the process is known to hold no more than the program, the
+    // folder and the reason.
+    var why =
+        refused != null && result instanceof StartupFailure failure && failure.cause() == refused
+            ? refused.getMessage()
+            : null;
+    return CommandLog.note(invocation, result, why);
   }
 
   private Result execute(
@@ -543,7 +552,12 @@ public final class ProcessRunner {
       builder.environment().clear();
       builder.environment().putAll(environment);
     }
-    process = launcher.start(builder);
+    try {
+      process = launcher.start(builder);
+    } catch (IOException e) {
+      unstartable = e;
+      throw e;
+    }
     tracking =
         children.trackCommand(
             String.valueOf(invocation.executable().getFileName()), process, DESCENDANT_LIMIT);

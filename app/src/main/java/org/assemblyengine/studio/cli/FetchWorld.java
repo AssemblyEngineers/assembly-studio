@@ -179,7 +179,10 @@ public final class FetchWorld {
       return new CommandReport(
           "Invalid: run must not execute on the event dispatch thread.", "", "");
     var pathError = CommandSupport.validatePaths(invocation);
-    if (pathError != null) return new CommandReport("Invalid: " + pathError, "", "");
+    if (pathError != null) {
+      CommandLog.refused(invocation, pathError);
+      return new CommandReport("Invalid: " + pathError, "", "");
+    }
     var args = invocation.arguments();
     boolean snapshot = args.get(2).equals("snapshot");
     if (progress != null) progress.update(snapshot, 0, 0);
@@ -190,7 +193,10 @@ public final class FetchWorld {
       // A cancel that arrived before this runner existed still stops it.
       if (cancelled) current.cancel();
     }
-    if (!matchesReadTarget(invocation)) return new CommandReport(TARGET_CHANGED, "", "");
+    if (!matchesReadTarget(invocation)) {
+      CommandLog.refused(invocation, "target changed");
+      return new CommandReport(TARGET_CHANGED, "", "");
+    }
     var reusedTile = new AtomicBoolean();
     var result =
         current.fetch(

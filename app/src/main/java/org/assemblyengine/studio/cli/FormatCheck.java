@@ -32,7 +32,11 @@ public final class FormatCheck {
           "Invalid: run must not execute on the event dispatch thread.", "", "");
     }
     String invalid = validate(invocation);
-    if (invalid != null) return new CommandReport("Invalid: " + invalid, "", "");
+    if (invalid != null) {
+      // Every reason validation gives is in Studio's own words.
+      if (invocation != null) CommandLog.refused(invocation, invalid);
+      return new CommandReport("Invalid: " + invalid, "", "");
+    }
     var result = runner.run(invocation);
     return report(result);
   }

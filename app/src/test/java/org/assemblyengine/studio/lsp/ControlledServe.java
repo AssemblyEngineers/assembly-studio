@@ -188,6 +188,16 @@ final class ControlledServe extends Process {
     toStudio.write(text.getBytes(StandardCharsets.US_ASCII));
   }
 
+  /// Ends standard output while the process goes on.
+  void endOutput() {
+    toStudio.close();
+  }
+
+  /// Makes Studio's next write to standard input fail, as a write to a closed pipe does.
+  void breakInput() {
+    fromStudio.close();
+  }
+
   /// Makes Studio's next read of standard output throw `error` in place of a frame, as a read that
   /// runs out of memory would.
   void failRead(Error error) {

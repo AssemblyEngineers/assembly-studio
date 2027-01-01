@@ -39,9 +39,9 @@ final class SiteWatch {
     /// owns `process`.
     boolean adopt(long epoch, Process process, Runnable install);
 
-    /// The watch of `epoch` overflowed, or failed when `overflow` is false; the server may end
-    /// `process` so a fresh one sees the site again.
-    void fault(long epoch, Process process, boolean overflow);
+    /// The watch of `epoch` overflowed when `failure` is null, or failed with it; the server may
+    /// end `process` so a fresh one sees the site again.
+    void fault(long epoch, Process process, @Nullable Exception failure);
 
     /// Sends `changes` to the engine; returns false when the connection has moved on.
     boolean report(List<Map<String, Object>> changes, boolean sourceChanged, long epoch);
@@ -87,8 +87,8 @@ final class SiteWatch {
                 changed(reported, epoch);
                 if (reported.isEmpty()) registered.complete(null);
               },
-              () -> changes.fault(epoch, p, true),
-              failure -> changes.fault(epoch, p, false),
+              () -> changes.fault(epoch, p, null),
+              failure -> changes.fault(epoch, p, failure),
               false);
       if (!changes.adopt(epoch, p, () -> watcher = active)) {
         active.close();
@@ -96,7 +96,7 @@ final class SiteWatch {
       }
       active.run();
     } catch (IOException e) {
-      changes.fault(epoch, p, false);
+      changes.fault(epoch, p, e);
     }
   }
 

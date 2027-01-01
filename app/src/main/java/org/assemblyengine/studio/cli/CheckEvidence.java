@@ -27,8 +27,10 @@ public final class CheckEvidence {
   }
 
   private final WorldInspect inspect = new WorldInspect();
+  private volatile boolean cancelled;
 
   public void cancel() {
+    cancelled = true;
     inspect.cancel();
     runner.cancel();
   }
@@ -42,26 +44,29 @@ public final class CheckEvidence {
         || !args.get(0).equals("--json")
         || !args.get(1).equals("check")
         || !args.get(3).equals("--snapshot"))
-      return invalid("arguments must match the fixed check command.");
+      return refused(invocation, "arguments must match the fixed check command.");
     try {
       CheckEvents.validateReceipt(args.get(2));
       CheckEvents.digest(args.get(4), true);
     } catch (IllegalArgumentException e) {
+      CommandLog.refused(invocation, "an argument is not valid.");
       return invalid(e.getMessage());
     }
     String pathError = CommandSupport.validatePaths(invocation);
-    if (pathError != null) return invalid(pathError);
+    if (pathError != null) return refused(invocation, pathError);
     var expected = invocation.world();
     if (expected == null) return report(runner.run(invocation), args.get(2), args.get(4));
+    ProcessRunner.Result result = null;
     try {
       var current = PlanGeneration.inspectWorld(inspect, invocation, expected, false);
       var receipt = ReceiptInspection.inspect(current.format(), args.get(2));
       var saved = receipt.receipt();
       if (saved == null || !checkable(current.format(), receipt, saved))
-        return invalid("Choose a completed Apply in this world.");
-      return report(
-          runner.scoped(invocation, current, null), args.get(2), args.get(4), saved.planId());
+        return refused(invocation, "Choose a completed Apply in this world.");
+      result = runner.scoped(invocation, current, null);
+      return report(result, args.get(2), args.get(4), saved.planId());
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      CommandLog.failed(invocation, result, failure, cancelled);
       return invalid(CommandSupport.message(failure));
     }
   }
@@ -153,6 +158,12 @@ public final class CheckEvidence {
         + (coverage == CheckEvents.Coverage.NONE
             ? ""
             : " The server may have changed since this world snapshot was fetched.");
+  }
+
+  /// For a reason in Studio's own words, which the log can take as it is.
+  private static CommandReport refused(Invocation invocation, String reason) {
+    CommandLog.refused(invocation, reason);
+    return invalid(reason);
   }
 
   private static CommandReport invalid(@Nullable String message) {

@@ -666,6 +666,12 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private void startupFailed(ServeTransport target, String reason, @Nullable Throwable failure) {
+    startupFailed(target, reason, failure, null);
+  }
+
+  /// @param why the system's reason for not starting the process, for the log
+  private void startupFailed(
+      ServeTransport target, String reason, @Nullable Throwable failure, @Nullable String why) {
     synchronized (this) {
       if (closed || target != transport || target.terminal() || initialized) return;
       target.finish(ConnectionEnding.EXITED);
@@ -683,7 +689,10 @@ public final class LiveLanguageServer implements LanguageServer {
           "engine startup failed generation="
               + target.epoch()
               + " pid="
-              + (target.process() == null ? "not started" : target.process().pid());
+              + (target.process() == null ? "not started" : target.process().pid())
+              + (why == null ? "" : ": " + why);
+      // A process that had already ended did so by itself.
+      if (target.process() != null && target.process().isAlive()) target.stopLogged();
       if (failure == null) StudioDiagnostics.warn(words);
       else StudioDiagnostics.warn(words, TraceOnly.of(failure));
     }
@@ -711,6 +720,7 @@ public final class LiveLanguageServer implements LanguageServer {
       return;
     }
     Process spawned = null;
+    IOException unstartable = null;
     try {
       var read = worldLaunch == null ? null : worldLaunch.inspect(target, argv, environment);
       var world = read == null ? null : read.world();
@@ -729,11 +739,19 @@ public final class LiveLanguageServer implements LanguageServer {
         target.ended().complete(null);
         return;
       }
-      Process p = spawned = starter.start(builder);
+      Process p;
+      try {
+        p = spawned = starter.start(builder);
+      } catch (IOException e) {
+        unstartable = e;
+        throw e;
+      }
       target.markLaunchReturned();
       registerChildProcess(p, target);
       synchronized (this) {
         if (closed || target != transport || target.terminal() || target.startupExpired()) {
+          // Whatever ended the connection before it had a process has been logged.
+          target.stopLogged();
           kill(p);
           return;
         }
@@ -750,11 +768,29 @@ public final class LiveLanguageServer implements LanguageServer {
                   target,
                   (result, failure) -> completeInitialization(p, target, read, result, failure)));
     } catch (IOException | RuntimeException e) {
-      if (spawned == null) target.ended().complete(null);
-      else if (target.process() == null) kill(spawned);
-      StudioDiagnostics.warn("engine startup error type=" + e.getClass().getSimpleName());
-      startupFailed(target, START_FAILURE, e);
+      launchFailed(target, spawned, e, unstartable);
     }
+  }
+
+  /// @param unstartable what the system threw for a process it did not start, or null
+  private void launchFailed(
+      ServeTransport target,
+      @Nullable Process spawned,
+      Exception failure,
+      @Nullable IOException unstartable) {
+    if (spawned == null) target.ended().complete(null);
+    else if (target.process() == null) {
+      target.stopLogged();
+      kill(spawned);
+    }
+    // Only the system's refusal to start the process is known to hold no more than the program, the
+    // folder and the reason.
+    var why = unstartable == null ? null : unstartable.getMessage();
+    StudioDiagnostics.warn(
+        "engine startup error type="
+            + failure.getClass().getSimpleName()
+            + (why == null ? "" : ": " + why));
+    startupFailed(target, START_FAILURE, failure, why);
   }
 
   private void registerChildProcess(Process p, ServeTransport target) {
@@ -851,17 +887,17 @@ public final class LiveLanguageServer implements LanguageServer {
     changed();
   }
 
-  /// Logged for a replaced connection too. Both flags are volatile and set before Studio asks a
-  /// server to end, so they are read without the lock.
+  /// Logged for a replaced connection too. What is read here is set before Studio asks a server to
+  /// end, and needs no lock.
   private void logExit(Process p, ServeTransport target, int status) {
     var line =
         "engine exited status=" + status + " generation=" + target.epoch() + " pid=" + p.pid();
-    if (target.retiring() || closed) StudioDiagnostics.record(line);
+    if (target.endedByStudio() || closed) StudioDiagnostics.record(line);
     else StudioDiagnostics.warn(line);
   }
 
   /// The server's side of the site watch: which connection owns a batch, under this lock.
-  private SiteWatch.Changes watchedChanges() {
+  SiteWatch.Changes watchedChanges() {
     return new SiteWatch.Changes() {
       @Override
       public boolean accepting(long epoch) {
@@ -878,8 +914,18 @@ public final class LiveLanguageServer implements LanguageServer {
       }
 
       @Override
-      public void fault(long epoch, Process p, boolean overflow) {
-        if (epoch == generation && p.isAlive() && (overflow || !closed)) kill(p);
+      public void fault(long epoch, Process p, @Nullable Exception failure) {
+        boolean overflow = failure == null;
+        if (epoch != generation || !p.isAlive() || !overflow && closed) return;
+        var target = transport;
+        if (!closed && target.epoch() == epoch) {
+          // A file system failure names a path and the system's reason. Anything else may quote
+          // a document.
+          var logged =
+              failure == null || failure instanceof IOException ? failure : TraceOnly.of(failure);
+          target.logStop(overflow ? "watch overflow" : "watch failure", logged);
+        }
+        kill(p);
       }
 
       @Override
@@ -913,7 +959,10 @@ public final class LiveLanguageServer implements LanguageServer {
         throw error;
       }
     } catch (EOFException e) {
-      if (!target.terminal()) kill(p);
+      if (!target.terminal()) {
+        if (!closed && ServeTransport.stillRunning(p)) target.logStop("output ended", null);
+        kill(p);
+      }
     } catch (IOException | RuntimeException e) {
       fail(target, "Invalid language server frame: " + e.getMessage(), e);
     }

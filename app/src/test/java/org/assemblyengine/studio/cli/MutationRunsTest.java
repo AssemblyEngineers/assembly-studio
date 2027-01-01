@@ -442,9 +442,15 @@ class MutationRunsTest {
               throw new AssertionError();
             },
             Duration.ofSeconds(5));
+    var log = new CapturedLog();
     var run = runs.submit(review);
     var result = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
     assertEquals(MutationReview.Failure.CHANGED, result.reviewFailure());
+    var entries = log.from(CommandLog.class);
+    assertEquals(1, entries.size(), entries::toString);
+    assertTrue(
+        entries.getFirst().endsWith("ae rollback was refused by Studio: CHANGED"),
+        entries::toString);
     assertNull(result.process());
     assertFalse(run.savedFilesMayHaveChanged());
     assertEquals(0, created.get());

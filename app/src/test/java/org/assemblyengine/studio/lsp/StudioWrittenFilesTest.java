@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.lsp.DocumentLifecycle.Buffer;
 import org.assemblyengine.studio.lsp.LanguageServer.FileEvent;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -45,7 +46,7 @@ class StudioWrittenFilesTest {
           }
 
           @Override
-          public void fault(long epoch, Process process, boolean overflow) {}
+          public void fault(long epoch, Process process, @Nullable Exception failure) {}
 
           @Override
           public boolean report(
