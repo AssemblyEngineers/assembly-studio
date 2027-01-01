@@ -45,9 +45,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ReviewProvenanceTest {
-  private static final Path DESIGN = Path.of("grade.ae");
-  private static final Path AUXILIARY = Path.of("landform.ae");
-  private static final Path PLATFORM = Path.of("platform.ae");
+  private Path design = Path.of("grade.ae");
+  private Path auxiliary = Path.of("landform.ae");
+  private Path platform = Path.of("platform.ae");
   private static final String AUXILIARY_SAVED = "# A separate design file.\n";
   private static final String UNCOUNTED = "Cell counts are not known yet";
   private static final String CHECKED = "Checked as proposed. No findings in the changed files.";
@@ -161,14 +161,14 @@ class ReviewProvenanceTest {
     refresh();
     awaitState(() -> cellsInReview("extra") == 2 && counts().isEmpty(), "the counted cells");
 
-    engine.changeDocument(AUXILIARY, "cells extra {");
+    engine.changeDocument(auxiliary, "cells extra {");
     EngineWaits.await(
         engine,
         () ->
             !engine.checkingDesign()
                 && engine.completedDesignCheck().filter(check -> !check.bound()).isPresent()
                 && engine.diagnostics().stream()
-                    .anyMatch(f -> f.file().equals(AUXILIARY.toString())),
+                    .anyMatch(f -> f.file().equals(auxiliary.toString())),
         "the failed source check");
     assertEquals(compile, engine.elementsSnapshot().orElseThrow(), "the retained binding");
 
@@ -187,15 +187,15 @@ class ReviewProvenanceTest {
   @Test
   void anUnchangedFileWithUnsavedEditsCannotSupplyTheSavedFileVerdict() throws Exception {
     makeSite();
-    var saved = Files.readString(fixture.site().resolve(DESIGN));
+    var saved = Files.readString(fixture.site().resolve(design));
     int declaration = saved.indexOf("landform berm");
     assertTrue(declaration > 0);
     open(null);
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(AUXILIARY));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(auxiliary));
     awaitState(
-        () -> AUXILIARY.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy(),
+        () -> auxiliary.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy(),
         "the unchanged design file to open");
-    propose(DESIGN, saved.substring(0, declaration) + cells("platform", 2, "air"));
+    propose(design, saved.substring(0, declaration) + cells("platform", 2, "air"));
 
     awaitState(() -> hasVisibleFindings() && check().contains("finding"), "the saved-file finding");
     assertTrue(engine.diagnostics().stream().anyMatch(f -> f.message().contains("berm")));
@@ -210,9 +210,9 @@ class ReviewProvenanceTest {
         () -> cellsInReview("platform") == 2 && (CHECKED.equals(check()) || findingsAreStale()),
         "the Review publication of the check with the open file");
 
-    assertEquals(AUXILIARY_SAVED, Files.readString(fixture.site().resolve(AUXILIARY)));
+    assertEquals(AUXILIARY_SAVED, Files.readString(fixture.site().resolve(auxiliary)));
     assertEquals(
-        List.of(DESIGN.toString()),
+        List.of(design.toString()),
         onEdt(() ->
             proposals(view.proposals()).review().files().stream()
                 .map(file -> file.path())
@@ -232,9 +232,9 @@ class ReviewProvenanceTest {
   void reviewWithholdsLiveEvidenceUntilTheBufferMatchesTheSavedDiff(boolean extension)
       throws Exception {
     makeSiteWithCheckpointCells();
-    var original = Files.readString(fixture.site().resolve(DESIGN));
+    var original = Files.readString(fixture.site().resolve(design));
     open(null);
-    openFile(DESIGN);
+    openFile(design);
     var moved = moveArea(original);
     var saved = moved + cells("platform", 2, "stone");
     openSavedReview(extension, original, saved);
@@ -260,10 +260,10 @@ class ReviewProvenanceTest {
   @Test
   void undoKeepShowsTheDecidedCellsWithoutFindingsFromTheRestoredFile() throws Exception {
     makeSiteWithCheckpointCells();
-    var original = Files.readString(fixture.site().resolve(DESIGN)) + cells("original", 2, "stone");
-    write(DESIGN, original);
+    var original = Files.readString(fixture.site().resolve(design)) + cells("original", 2, "stone");
+    write(design, original);
     open(null);
-    openFile(DESIGN);
+    openFile(design);
     saveCheckpoint();
     var saved = movedAreaWithFinding(original);
     saveAndOpenCheckpoint(saved);
@@ -278,13 +278,14 @@ class ReviewProvenanceTest {
         () ->
             engine.designCurrent()
                 && !platformFinding()
-                && engine.diagnostics().stream().anyMatch(f -> "original".equals(f.namedPart())),
+                && engine.diagnostics().stream()
+                    .anyMatch(f -> elementName("original").equals(f.namedPart())),
         "the findings of the restored file");
     refresh();
     awaitState(
         () -> proposals(view.proposals()).proposal().reopened() && cellsInReview("platform") == 2,
         "the reopened comparison of the decided cells");
-    assertEquals(original, Files.readString(fixture.site().resolve(DESIGN)));
+    assertEquals(original, Files.readString(fixture.site().resolve(design)));
     assertEquals(
         saved, onEdt(() -> proposals(view.proposals()).review().files().getFirst().after()));
     assertEquals(0, onEdt(this::checkpointFindingCount), "the restored file has a different check");
@@ -295,10 +296,10 @@ class ReviewProvenanceTest {
     makeSiteWithCheckpointCells();
     var replies = new ReviewEngineReplies();
     open(replies);
-    openFile(DESIGN);
+    openFile(design);
     EngineWaits.await(engine, engine::designCurrent, "the open checkpoint files to bind");
     saveCheckpoint();
-    var valid = movedAreaWithFinding(Files.readString(fixture.site().resolve(DESIGN)));
+    var valid = movedAreaWithFinding(Files.readString(fixture.site().resolve(design)));
     replaceOpenDesign(valid);
     saveOpenDesign();
     EngineWaits.await(
@@ -339,7 +340,7 @@ class ReviewProvenanceTest {
   void unchangedSavedFilesRegainCellsAndAddressesAfterChangingSelectedInputs() throws Exception {
     makeSiteWithCheckpointCells();
     open(null);
-    openFile(DESIGN);
+    openFile(design);
     var replies = new AddressReplies(engine);
     SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).addressesForTest(replies));
     saveCheckpoint();
@@ -361,7 +362,7 @@ class ReviewProvenanceTest {
           saved, onEdt(() -> proposals(view.proposals()).review().files().getFirst().after()));
 
       try (var selectedAgain = onEdt(replies::hold)) {
-        fixture.selectStoredInputs(engine);
+        fixture.selectWorldInputs(engine);
         awaitSavedFindingsAndCells();
         selectedAgain.answered().get(20, TimeUnit.SECONDS);
         originalInput.deliver();
@@ -369,7 +370,7 @@ class ReviewProvenanceTest {
       }
     }
     awaitMovedArea();
-    assertEquals(saved, Files.readString(fixture.site().resolve(DESIGN)));
+    assertEquals(saved, Files.readString(fixture.site().resolve(design)));
   }
 
   @ParameterizedTest
@@ -378,7 +379,7 @@ class ReviewProvenanceTest {
       throws Exception {
     makeSiteWithCheckpointCells();
     open(null);
-    openFile(DESIGN);
+    openFile(design);
     var replies = new AddressReplies(engine);
     SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).addressesForTest(replies));
     saveCheckpoint();
@@ -399,7 +400,7 @@ class ReviewProvenanceTest {
   void checkpointKeepsItsBoundAddressesWhenTheReplyArrivesAfterEditing() throws Exception {
     makeSiteWithCheckpointCells();
     open(null);
-    openFile(DESIGN);
+    openFile(design);
     var replies = new AddressReplies(engine);
     SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).addressesForTest(replies));
     try (var before = onEdt(replies::hold)) {
@@ -408,7 +409,7 @@ class ReviewProvenanceTest {
       before.answered().get(20, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> replies.held = null);
 
-      var original = Files.readString(fixture.site().resolve(DESIGN));
+      var original = Files.readString(fixture.site().resolve(design));
       replaceOpenDesign(movedAreaWithFinding(original));
       before.deliver();
       saveAndOpenCheckpointFromEditor();
@@ -421,7 +422,7 @@ class ReviewProvenanceTest {
   void keepUsesTheNewCheckWhenReviewStillShowsTheEarlierCheck() throws Exception {
     makeSiteWithCheckpointCells();
     open(null);
-    openFile(DESIGN);
+    openFile(design);
     var replies = new AddressReplies(engine);
     SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).addressesForTest(replies));
     saveCheckpoint();
@@ -436,14 +437,16 @@ class ReviewProvenanceTest {
             engine,
             () ->
                 engine.designCurrent()
-                    && engine.elements().stream().anyMatch(e -> e.name().equals("extra")),
+                    && engine.elements().stream()
+                        .anyMatch(e -> e.name().equals(elementName("extra"))),
             "the engine to check the edit");
         replaceOpenDesign(saved);
         EngineWaits.await(
             engine,
             () ->
                 engine.designCurrent()
-                    && engine.elements().stream().noneMatch(e -> e.name().equals("extra")),
+                    && engine.elements().stream()
+                        .noneMatch(e -> e.name().equals(elementName("extra"))),
             "the engine to check the restored text");
         awaitState(
             () -> findingsAreStale() && !view.editorPanel().currentDirty(),
@@ -460,7 +463,7 @@ class ReviewProvenanceTest {
   }
 
   private String openReviewBeforeAddressesAreReady(AddressReplies replies) throws Exception {
-    var original = Files.readString(fixture.site().resolve(DESIGN));
+    var original = Files.readString(fixture.site().resolve(design));
     SwingUtilities.invokeAndWait(() -> replies.checking = true);
     var saved = movedAreaWithFinding(original);
     saveAndOpenCheckpoint(saved);
@@ -500,7 +503,7 @@ class ReviewProvenanceTest {
   void aChangeHeardBetweenTwoNoticesOfAnEarlierWriteWithholdsTheAddresses() throws Exception {
     makeSiteWithCheckpointCells();
     open(null);
-    openFile(DESIGN);
+    openFile(design);
     var replies = new AddressReplies(engine);
     long number = onEdt(() -> proposals(view.proposals()).proposal().nextNumber());
     long earlier = System.nanoTime();
@@ -526,8 +529,8 @@ class ReviewProvenanceTest {
   void anUnsavedDependencyRetiresAnAddressAnswerEvenAfterItsTextIsRestored() throws Exception {
     makeSiteWithCheckpointCells();
     open(null);
-    openFile(AUXILIARY);
-    openFile(DESIGN);
+    openFile(auxiliary);
+    openFile(design);
     var replies = new AddressReplies(engine);
     long number = onEdt(() -> proposals(view.proposals()).proposal().nextNumber());
     SwingUtilities.invokeAndWait(() -> {
@@ -547,22 +550,23 @@ class ReviewProvenanceTest {
         () -> proposals(view.proposals()).addressesCapturedForTest(number),
         "the original addresses");
     var saved =
-        moveArea(Files.readString(fixture.site().resolve(DESIGN))) + cells("platform", 2, "stone");
+        moveArea(Files.readString(fixture.site().resolve(design))) + cells("platform", 2, "stone");
 
     try (var earlier = onEdt(replies::hold)) {
       saveAndOpenCheckpoint(saved);
       awaitSavedFindingsAndCells();
       earlier.answered().get(20, TimeUnit.SECONDS);
-      SwingUtilities.invokeAndWait(() -> assertTrue(view.editorPanel().selectPath(AUXILIARY)));
+      SwingUtilities.invokeAndWait(() -> assertTrue(view.editorPanel().selectPath(auxiliary)));
       SwingUtilities.invokeAndWait(
           () -> view.editorPanel().selectedEditor().area().append(cells("extra", 4, "air")));
       EngineWaits.await(
           engine,
           () ->
               engine.designCurrent()
-                  && engine.elements().stream().anyMatch(e -> e.name().equals("extra")),
+                  && engine.elements().stream()
+                      .anyMatch(e -> e.name().equals(elementName("extra"))),
           "the live check of the dependency");
-      assertEquals(AUXILIARY_SAVED, Files.readString(fixture.site().resolve(AUXILIARY)));
+      assertEquals(AUXILIARY_SAVED, Files.readString(fixture.site().resolve(auxiliary)));
       assertCheckpointEvidenceWithheld(saved);
 
       try (var restored = onEdt(replies::hold)) {
@@ -592,7 +596,7 @@ class ReviewProvenanceTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         var pane = proposals(view.proposals()).pane();
-        pane.selectElementQuietly("platform");
+        pane.selectElementQuietly(elementName("platform"));
         assertNull(view.unavailableReason(ReviewTestHooks.REVEAL_CHANGE));
         pane.chooseView("AFTER");
         pane.findingList().setSelectedIndex(0);
@@ -633,7 +637,8 @@ class ReviewProvenanceTest {
 
   private void openExtensionReview(String original, String saved) throws Exception {
     onEdt(view::extensionSession).ready().get(20, TimeUnit.SECONDS);
-    var change = new ProposedEdits.Replace(DESIGN.toString(), original, saved);
+    var change =
+        new ProposedEdits.Replace(EarthworksWorkspaceFixture.DESIGN.toString(), original, saved);
     var proposal = new ProposedEdits.Proposal("Move grading area", List.of(change));
     SwingUtilities.invokeAndWait(() -> {
       var module = view.extensionSession().loadedModules().getFirst();
@@ -645,7 +650,7 @@ class ReviewProvenanceTest {
                 && proposals(view.proposals()).proposal().namedSource().isPresent(),
         "the extension review to open",
         20);
-    assertEquals(saved, Files.readString(fixture.site().resolve(DESIGN)));
+    assertEquals(saved, Files.readString(fixture.site().resolve(design)));
   }
 
   private void saveCheckpoint() throws Exception {
@@ -689,7 +694,8 @@ class ReviewProvenanceTest {
   }
 
   private boolean platformFinding() {
-    return engine.diagnostics().stream().anyMatch(f -> "platform".equals(f.namedPart()));
+    return engine.diagnostics().stream()
+        .anyMatch(f -> elementName("platform").equals(f.namedPart()));
   }
 
   private int checkpointFindingCount() {
@@ -729,7 +735,7 @@ class ReviewProvenanceTest {
   }
 
   private void assertCheckpointEvidenceWithheld(String saved) throws Exception {
-    assertEquals(saved, Files.readString(fixture.site().resolve(DESIGN)));
+    assertEquals(saved, Files.readString(fixture.site().resolve(design)));
     onEdt(() -> {
       var pane = proposals(view.proposals()).pane();
       var review = pane.review();
@@ -767,16 +773,22 @@ class ReviewProvenanceTest {
 
   private void makeSite() throws Exception {
     fixture = EarthworksWorkspaceFixture.copy(temporary);
-    write(AUXILIARY, AUXILIARY_SAVED);
+    write(auxiliary, AUXILIARY_SAVED);
   }
 
   private void makeSiteWithCheckpointCells() throws Exception {
     makeSite();
-    write(PLATFORM, cells("reference", 1, "air"));
+    write(platform, cells("reference", 1, "air"));
   }
 
   private void open(ReviewEngineReplies replies) throws Exception {
-    var model = DemoSite.openLocal(fixture.site());
+    // Only the reply-controlling proxy uses the original layout. Normal startup opens a world.
+    var model = replies == null ? fixture.world() : DemoSite.openLocal(fixture.site());
+    if (replies == null) {
+      design = EarthworksWorkspaceFixture.WORLD_DESIGN;
+      auxiliary = Path.of("bay").resolve(auxiliary);
+      platform = Path.of("bay").resolve(platform);
+    }
     engine = (LanguageServerSession) model.lsp();
     if (replies != null) {
       // The proxy controls Review replies. Extension loading belongs to the normal startup path.
@@ -786,7 +798,8 @@ class ReviewProvenanceTest {
     }
     view = fixture.open(Theme.DARK, model);
     WorkspaceTestSupport.awaitLoaded(view);
-    fixture.selectStoredInputs(engine);
+    if (replies == null) fixture.selectWorldInputs(engine);
+    else fixture.selectStoredInputs(engine);
     EngineWaits.await(engine, engine::designCurrent, "the initial design check");
     awaitState(
         () -> proposals(view.proposals()).agentTurnUnavailableReason() == null,
@@ -796,11 +809,11 @@ class ReviewProvenanceTest {
   private ReviewEngineReplies openProposalForManualRefresh() throws Exception {
     replies = new ReviewEngineReplies();
     makeSite();
-    write(PLATFORM, cells("platform", 1, "air"));
+    write(platform, cells("platform", 1, "air"));
     open(replies);
     SwingUtilities.invokeAndWait(replies::manualRefresh);
     var before = engine.elementsSnapshot().orElseThrow();
-    var opened = propose(PLATFORM, cells("platform", 2, "air"));
+    var opened = propose(platform, cells("platform", 2, "air"));
     assertNotNull(opened);
     assertTrue(opened.before().isPresent(), "the checkpoint already has its cells");
     // The agent step clears old refreshes. Adoption still schedules one of its own even when
@@ -842,8 +855,8 @@ class ReviewProvenanceTest {
 
   private String changeOverlay(String source) throws Exception {
     var previous = engine.elementsSnapshot().orElseThrow();
-    if (engine.buffer(AUXILIARY).isPresent()) engine.changeDocument(AUXILIARY, source);
-    else engine.openDocument(AUXILIARY, source);
+    if (engine.buffer(auxiliary).isPresent()) engine.changeDocument(auxiliary, source);
+    else engine.openDocument(auxiliary, source);
     EngineWaits.await(
         engine,
         () -> engine.designCurrent() && !engine.elementsSnapshot().orElseThrow().equals(previous),
@@ -882,12 +895,16 @@ class ReviewProvenanceTest {
     return note != null && note.isVisible();
   }
 
+  private String elementName(String local) {
+    return design.equals(EarthworksWorkspaceFixture.WORLD_DESIGN) ? "bay." + local : local;
+  }
+
   private long cellsInReview(String element) {
     var review = proposals(view.proposals()).review();
     if (review == null) return 0;
     return review.after().stream()
         .flatMap(cells -> cells.runs().stream())
-        .filter(run -> run.elements().contains(element))
+        .filter(run -> run.elements().contains(elementName(element)))
         .mapToLong(DesignCellsFile.Run::length)
         .sum();
   }
@@ -937,7 +954,9 @@ class ReviewProvenanceTest {
 
     @Override
     public List<LanguageServer.Element> elements() {
-      return live.elements().stream().filter(element -> element.name().equals("grade")).toList();
+      return live.elements().stream()
+          .filter(element -> element.name().equals("bay.grade"))
+          .toList();
     }
 
     @Override
