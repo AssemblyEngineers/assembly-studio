@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.proposal;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -132,6 +133,11 @@ record ReviewedDesigns(
         .filter(entry -> paths.contains(Path.of(entry.getKey())))
         .collect(
             java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
+  }
+
+  /// Whether the open `text` of the file at `path` is what the disk held when these were read.
+  boolean saved(String path, String text) {
+    return StoreDisk.hash(text.getBytes(StandardCharsets.UTF_8)).equals(files.get(Path.of(path)));
   }
 
   void verify(Map<Path, String> expected) throws IOException {

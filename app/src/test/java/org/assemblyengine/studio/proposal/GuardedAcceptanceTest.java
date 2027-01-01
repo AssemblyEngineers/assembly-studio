@@ -39,6 +39,7 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
   private SolverAcceptance acceptance;
   private final Map<String, SolverAcceptance.Buffer> buffers = new LinkedHashMap<>();
   private int accepted;
+  private boolean savedFiles;
   private Proposal proposal;
 
   @BeforeEach
@@ -157,6 +158,11 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
   @Override
   public SolverAcceptance.Buffer buffer(Path design) {
     return buffers.get(design.toString());
+  }
+
+  @Override
+  public boolean solvedSavedFiles() {
+    return savedFiles;
   }
 
   @Override
@@ -541,6 +547,65 @@ class GuardedAcceptanceTest implements SolverAcceptance.Host {
     buffers.put("new.ae", new SolverAcceptance.Buffer("new text", null));
     assertThrows(IOException.class, () -> acceptance.accept(offer, this));
     assertFalse(Files.exists(temp.resolve("request")));
+    assertUnchanged();
+  }
+
+  // Plants: sending every open text, whose version the offers of a set solved from the saved files
+  // can't name; leaving out the unsaved text too, which the Engine then never sees.
+  @Test
+  void aSetOfSavedFilesSendsOnlyTheOpenTextThatIsNotSaved() throws IOException {
+    savedFiles = true;
+    var first = offer("first", "a", true);
+    var second = offer("second", "b", true);
+    buffers.put(
+        "first.ae", new SolverAcceptance.Buffer(Files.readString(site.resolve("first.ae")), 4L));
+    Files.writeString(site.resolve("other.ae"), "saved");
+    buffers.put("other.ae", new SolverAcceptance.Buffer("unsaved", 5L));
+    buffers.put("new.ae", new SolverAcceptance.Buffer("never saved", 6L));
+    acceptance.acceptSet(List.of(first, second), this);
+    assertEquals(
+        Map.of(
+            "other.ae",
+            Map.of("version", 5L, "text", "unsaved"),
+            "new.ae",
+            Map.of("version", 6L, "text", "never saved")),
+        Json.object(Json.read(temp.resolve("request"))).get("open"));
+    assertEquals(1, accepted);
+  }
+
+  @Test
+  void theOpenTextOfADeletedFileIsStillSent() throws IOException {
+    savedFiles = true;
+    var first = offer("first", "a", true);
+    var other = site.resolve("other.ae");
+    Files.writeString(other, "saved");
+    Files.delete(other);
+    buffers.put("other.ae", new SolverAcceptance.Buffer("saved", 5L));
+    acceptance.acceptSet(List.of(first), this);
+    assertEquals(
+        Map.of("other.ae", Map.of("version", 5L, "text", "saved")),
+        Json.object(Json.read(temp.resolve("request"))).get("open"));
+  }
+
+  // Plants: comparing the tab with the disk only once, before the Engine reads the same file.
+  @Test
+  void aDesignThatChangesOnDiskDuringTheCheckRefusesASetOfSavedFiles() throws IOException {
+    savedFiles = true;
+    var first = offer("first", "a", true);
+    var design = site.resolve("first.ae");
+    buffers.put("first.ae", new SolverAcceptance.Buffer(Files.readString(design), 4L));
+    launcher("printf 'changed' > '" + design + "'\nprintf '%s\\n' '" + APPROVAL + "'");
+    assertThrows(IOException.class, () -> acceptance.acceptSet(List.of(first), this));
+    assertFalse(Files.exists(site.resolve("data/solved/first.answer")));
+    assertEquals(0, accepted);
+  }
+
+  @Test
+  void aSetOfSavedFilesIsRefusedWhileItsOwnDesignHasUnsavedText() throws IOException {
+    savedFiles = true;
+    var first = offer("first", "a", true);
+    buffers.put("first.ae", new SolverAcceptance.Buffer("unsaved", 4L));
+    assertThrows(IOException.class, () -> acceptance.acceptSet(List.of(first), this));
     assertUnchanged();
   }
 

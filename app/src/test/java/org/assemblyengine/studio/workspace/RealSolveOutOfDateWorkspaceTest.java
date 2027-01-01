@@ -159,6 +159,58 @@ class RealSolveOutOfDateWorkspaceTest {
     assertEquals(accepted, files(site));
   }
 
+  // Plants: sending the version of an open tab to the Engine, which these offers can't name. Accept
+  // then refuses every set while a design is open.
+  @Test
+  void aSetIsAcceptedWhileTheDesignsItSolvesAreOpen() throws Exception {
+    var site = openWorldLinks("test_link b {\n  from = a\n}\n\ntest_link a {}\n", "b");
+    var second = "bay/more.ae";
+    Files.writeString(site.resolve(second), "test_link d {\n  from = b\n}\n");
+    until("list d", () -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.d")));
+    editAndKeepOpen(site, second, "from = b", "from = a");
+    editAndKeepOpen(site, "bay/links.ae", "test_link a {}", "test_link a {\n}");
+    solveAndAcceptSet(List.of("bay.a", "bay.b", "bay.d"));
+    for (var element : List.of("a", "b", "d"))
+      assertTrue(Files.isRegularFile(site.resolve("bay/data/solved/" + element + ".solution")));
+
+    editAndKeepOpen(site, second, "from = a", "from = b");
+    solveAndAcceptSet(List.of("bay.d"));
+    for (var file : List.of("bay/links.ae", second))
+      assertTrue(edt(() -> view.editorPanel().hasTab(Path.of(file))), file);
+  }
+
+  // Plants: leaving Accept on offer after a design of the set has new text in its tab.
+  @Test
+  void acceptIsWithdrawnOnceADesignOfTheSetHasUnsavedText() throws Exception {
+    var site = openWorldLinks("test_link b {\n  from = a\n}\n\ntest_link a {}\n", "b");
+    editAndKeepOpen(site, "bay/links.ae", "test_link a {}", "test_link a {\n}");
+    runWhenAvailable(SOLVE);
+    listed(2);
+    SolvePreviewSteps.start(view);
+    until("open the set for review", () -> reason(ACCEPT) == null && !busy());
+    type("bay/links.ae", "from = a", "from = a\n  hold = 1");
+    until("withdraw Accept", () -> reason(ACCEPT) != null);
+    assertFalse(Files.exists(site.resolve("bay/data/solved/a.solution")));
+  }
+
+  private void solveAndAcceptSet(List<String> elements) throws Exception {
+    until(
+        "list what is out of date",
+        () ->
+            engine.diagnostics().stream()
+                    .filter(d -> org.assemblyengine.studio.lsp.SolveStanding.of(d).needed())
+                    .count()
+                == elements.size());
+    runWhenAvailable(SOLVE);
+    assertEquals(elements, listed(elements.size()).elements().stream().sorted().toList());
+    SolvePreviewSteps.start(view);
+    until("open the set for review", () -> reason(ACCEPT) == null && !busy());
+    runWhenAvailable(ACCEPT);
+    until("finish accepting", () -> !busy() && reason(ACCEPT) != null);
+    var said = statusText() + paneText();
+    assertTrue(said.contains("Solve accepted."), said);
+  }
+
   // Plants: a binding that reads its solved member names from the kind rather than ae serve
   // binds solution under the wrong name, and Accept refuses the set; a preview in the order of the
   // engine's findings, which names c first.
@@ -838,6 +890,23 @@ class RealSolveOutOfDateWorkspaceTest {
 
   /// Opens a design file, makes one edit, saves it and closes it, as Accept needs.
   private void edit(Path site, String file, String from, String to) throws Exception {
+    editAndKeepOpen(site, file, from, to);
+    SwingUtilities.invokeAndWait(() -> view.run("file.close-tab"));
+    until("close " + file, () -> !ui(() -> view.editorPanel().hasTab(Path.of(file))));
+  }
+
+  private void editAndKeepOpen(Path site, String file, String from, String to) throws Exception {
+    type(file, from, to);
+    SwingUtilities.invokeAndWait(() -> view.run("file.save"));
+    until(
+        "save " + file,
+        () ->
+            Files.readString(site.resolve(file)).contains(to)
+                && !ui(() -> view.editorPanel().dirty()));
+  }
+
+  /// Opens `file` and changes its text in the editor, without saving.
+  private void type(String file, String from, String to) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of(file), 1, 1));
     until(
         "open " + file,
@@ -853,14 +922,6 @@ class RealSolveOutOfDateWorkspaceTest {
       int at = source.getText().indexOf(from);
       source.replaceRange(to, at, at + from.length());
     });
-    SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-    until(
-        "save " + file,
-        () ->
-            Files.readString(site.resolve(file)).contains(to)
-                && !ui(() -> view.editorPanel().dirty()));
-    SwingUtilities.invokeAndWait(() -> view.run("file.close-tab"));
-    until("close " + file, () -> !ui(() -> view.editorPanel().hasTab(Path.of(file))));
   }
 
   /// Solves one element with the real command and accepts its result with Studio's acceptance.

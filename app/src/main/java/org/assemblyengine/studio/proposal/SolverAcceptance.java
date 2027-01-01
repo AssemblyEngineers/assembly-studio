@@ -535,6 +535,9 @@ public final class SolverAcceptance {
         throw new Refusal(
             Check.CONFLICT,
             new Told("Studio can’t verify the open text. Solve again. No files changed."));
+      // These offers name no version of an open design. The Engine reads the same text on disk, and
+      // would refuse the version of a tab as a change to the offer.
+      if (host.solvedSavedFiles() && designs.saved(entry.getKey(), buffer.text())) continue;
       buffers.put(entry.getKey(), Map.of("text", buffer.text(), "version", buffer.version()));
     }
     var reason = CheckSolve.refusal(invocation, results, buffers, world);
