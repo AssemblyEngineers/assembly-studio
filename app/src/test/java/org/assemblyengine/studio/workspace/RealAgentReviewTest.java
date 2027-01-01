@@ -21,11 +21,8 @@ import javax.swing.JLabel;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
-import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,7 +32,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// An agent's edit to `grade.ae` on the Earthworks fixture, through the proposal path the agent
 /// uses and the real engine: the review lists the change by address however the site stood before.
 class RealAgentReviewTest {
-  private static final Path GRADE = Path.of("grade.ae");
+  private static final Path GRADE = EarthworksWorkspaceFixture.WORLD_DESIGN;
   private static final Dimension WINDOW = new Dimension(1440, 900);
 
   private enum ReviewScenario {
@@ -115,19 +112,15 @@ class RealAgentReviewTest {
   }
 
   private void review(Theme theme, ReviewScenario scenario) throws Exception {
-    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
-    var grade = fixture.site().resolve(GRADE);
-    var original = scenario.initialSource(Files.readString(grade));
-    if (scenario != ReviewScenario.SOLVED) Files.writeString(grade, original);
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var source = fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN);
+    var original = scenario.initialSource(Files.readString(source));
+    if (scenario != ReviewScenario.SOLVED) Files.writeString(source, original);
 
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
+    var grade = fixture.site().resolve(GRADE);
     var engine = (LanguageServerSession) model.lsp();
-    var preferences = fixture.preferences(temporary.resolve("state"));
-    var view =
-        edt(() -> {
-          StudioTheme.install(theme);
-          return WorkspaceView.of(model).changeTheme(t -> {}).preferences(preferences).build();
-        });
+    var view = fixture.open(theme, model);
     try {
       openGradeForAgent(view, engine);
       // A turn goes ahead after four seconds without the addresses this test compares.
@@ -164,7 +157,7 @@ class RealAgentReviewTest {
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     await(
         () ->
-            engine.elements().stream().anyMatch(e -> e.name().equals("grade"))
+            engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade"))
                 && engine.elementsSnapshot().isPresent()
                 && !engine.checkingDesign(),
         () -> "The engine did not publish grade: " + engine.state() + engine.diagnostics());
@@ -227,7 +220,7 @@ class RealAgentReviewTest {
     assertTrue(
         edt(() ->
             note.isVisible()
-                && note.getText().startsWith("You changed grade.ae while the agent was working.")));
+                && note.getText().startsWith("You changed bay/grade.ae while the agent was working.")));
     for (String action :
         List.of(
             "proposal.accept-file", "proposal.reject-file", "proposal.accept", "proposal.reject")) {
