@@ -407,11 +407,12 @@ public final class LiveLanguageServer implements LanguageServer {
     this.cwd = cwd.toAbsolutePath().normalize();
     this.worldLaunch = launch;
     this.site = launch == null ? realPath(this.cwd) : launch.expected().format().root();
-    this.decoder = new DiagnosticDecoder(site);
+    var assembly = launch == null ? null : Path.of(launch.expected().assembly().name());
+    this.decoder = new DiagnosticDecoder(site, assembly);
     this.siteWatch =
         new SiteWatch(
             site,
-            launch == null ? null : Path.of(launch.expected().assembly().name()),
+            assembly,
             written,
             relative -> {
               synchronized (this) {

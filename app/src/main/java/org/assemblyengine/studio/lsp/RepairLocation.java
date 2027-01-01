@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.lsp;
 
 import java.net.URI;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,13 +62,20 @@ public final class RepairLocation {
       URI document,
       Map<String, @Nullable Object> diagnostic,
       SourceRange primary,
-      @Nullable String text) {
+      @Nullable String text,
+      @Nullable Path assembly) {
     if (text == null || !advertised(diagnostic)) return null;
     // advertised() has found both members.
     var data = (Map<?, ?>) Objects.requireNonNull(diagnostic.get("data"));
-    if (!(data.get("name") instanceof String name)
-        || name.isEmpty()
-        || !matches(text, primary, name)) return null;
+    if (!(data.get("name") instanceof String name)) return null;
+    // A world reports a qualified element, while the declaration spells its local name.
+    if (assembly != null) {
+      var prefix = assembly + ".";
+      if (!name.startsWith(prefix)) return null;
+      name = name.substring(prefix.length());
+      if (name.contains(".")) return null;
+    }
+    if (name.isEmpty() || !matches(text, primary, name)) return null;
     var related =
         relatedRange(
             document, (List<?>) Objects.requireNonNull(diagnostic.get("relatedInformation")));

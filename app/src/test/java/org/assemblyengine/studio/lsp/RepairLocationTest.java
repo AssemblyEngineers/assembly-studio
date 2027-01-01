@@ -42,7 +42,8 @@ class RepairLocationTest {
 
   @Test
   void aCheckedLocationBelongsToTheExactSourceItWasReadFrom() {
-    var location = RepairLocation.checked(FILE, diagnostic(List.of(RELATED)), PRIMARY, SOURCE);
+    var location =
+        RepairLocation.checked(FILE, diagnostic(List.of(RELATED)), PRIMARY, SOURCE, null);
     assertEquals(BLOCK, location.range());
     assertTrue(location.matches(SOURCE));
     assertFalse(location.matches(SOURCE + "# later edit"));
@@ -51,10 +52,45 @@ class RepairLocationTest {
     assertEquals(SOURCE.indexOf("\"minecraft:stnoe\""), BLOCK.offsetIn(SOURCE));
   }
 
+  @Test
+  void aWorldRepairRequiresTheSelectedAssemblyAndTheExactLocalSpelling() {
+    var world = URI.create("file:///site/bay/pier.ae");
+    var data = new HashMap<>(DATA);
+    var diagnostic =
+        diagnostic(List.of(related(world.toString(), position(3, 10), position(3, 27))));
+    diagnostic.put("data", data);
+    data.put("name", "bay.pier");
+    var assembly = Path.of("bay");
+    var checked = RepairLocation.checked(world, diagnostic, PRIMARY, SOURCE, assembly);
+    assertEquals(BLOCK, checked.range());
+    assertTrue(checked.matches(SOURCE));
+    diagnostic.put("range", Map.of("start", position(1, 6), "end", position(1, 10)));
+    diagnostic.put("severity", 1L);
+    diagnostic.put("message", "Unlisted block");
+    assertEquals(
+        BLOCK,
+        DiagnosticDecoder.decode("bay/pier.ae", null, world, SOURCE, assembly, diagnostic)
+            .displayRange());
+    for (var file : List.of("east/pier.ae", "bay/assembly.ae", "bay/../east/pier.ae")) {
+      assertNull(
+          DiagnosticDecoder.decode(file, null, world, SOURCE, assembly, diagnostic)
+              .repairLocation(),
+          file);
+    }
+    assertNull(RepairLocation.checked(world, diagnostic, PRIMARY, SOURCE, null));
+    assertNull(
+        RepairLocation.checked(
+            world, diagnostic, PRIMARY, SOURCE.replace("pier", "deck"), assembly));
+    for (var name : List.of("east.pier", "pier", "bay.pier.extra", "bay.")) {
+      data.put("name", name);
+      assertNull(RepairLocation.checked(world, diagnostic, PRIMARY, SOURCE, assembly), name);
+    }
+  }
+
   @ParameterizedTest
   @MethodSource("unusableRelatedLocations")
   void ignoresUnusableOptionalEvidence(List<?> related) {
-    assertNull(RepairLocation.checked(FILE, diagnostic(related), PRIMARY, SOURCE));
+    assertNull(RepairLocation.checked(FILE, diagnostic(related), PRIMARY, SOURCE, null));
   }
 
   static Stream<List<?>> unusableRelatedLocations() {
@@ -77,22 +113,24 @@ class RepairLocationTest {
   @Test
   void requiresTheStructuredCauseAndBothSourceAnchors() {
     var diagnostic = diagnostic(List.of(RELATED));
-    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, null));
-    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE.replace("stnoe", "stone")));
-    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE.replace("pier", "deck")));
+    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, null, null));
+    assertNull(
+        RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE.replace("stnoe", "stone"), null));
+    assertNull(
+        RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE.replace("pier", "deck"), null));
     diagnostic.put("code", "AE3001");
-    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE));
+    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE, null));
     diagnostic.put("code", "AE5001");
     var data = new HashMap<>(DATA);
     data.put("cause", "invalid_state");
     diagnostic.put("data", data);
-    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE));
+    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE, null));
     data.put("cause", "unlisted_block");
     data.put("root", Map.of("code", "AE3001"));
-    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE));
+    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE, null));
     data.remove("root");
     data.remove("facts");
-    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE));
+    assertNull(RepairLocation.checked(FILE, diagnostic, PRIMARY, SOURCE, null));
   }
 
   @Test

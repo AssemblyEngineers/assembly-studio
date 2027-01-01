@@ -27,7 +27,7 @@ class DiagnosticDecoderTest {
   }
 
   private static LanguageServer.Diagnostic decode(Map<String, Object> d) {
-    return DiagnosticDecoder.decode("site.ae", null, DOCUMENT, null, d);
+    return DiagnosticDecoder.decode("site.ae", null, DOCUMENT, null, null, d);
   }
 
   @Test

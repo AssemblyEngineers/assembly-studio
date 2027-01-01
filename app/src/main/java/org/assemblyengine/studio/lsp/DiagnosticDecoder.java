@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.FindingCells;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
@@ -29,9 +30,11 @@ final class DiagnosticDecoder {
   private static final int MAX_REPAIR_SOURCE = 1024 * 1024;
 
   private final Path site;
+  private final @Nullable Path assembly;
 
-  DiagnosticDecoder(Path site) {
+  DiagnosticDecoder(Path site, @Nullable Path assembly) {
     this.site = site;
+    this.assembly = assembly;
   }
 
   /// The findings `raw` lists for the publication's document.
@@ -50,6 +53,7 @@ final class DiagnosticDecoder {
               publication.open(),
               document,
               repairText,
+              assembly,
               Json.object(Objects.requireNonNull(item, "Missing member"))));
     return findings;
   }
@@ -87,6 +91,7 @@ final class DiagnosticDecoder {
       @Nullable Buffer source,
       URI document,
       @Nullable String repairText,
+      @Nullable Path assembly,
       Map<String, @Nullable Object> d) {
     var primary = primaryRange(d.get("range"));
     var data =
@@ -119,7 +124,9 @@ final class DiagnosticDecoder {
         positioned,
         str(data.get("standing")),
         choiceSource(source, data, primary),
-        positioned ? RepairLocation.checked(document, d, primary, repairText) : null);
+        positioned && (assembly == null || DesignFiles.acceptsElements(Path.of(path), assembly))
+            ? RepairLocation.checked(document, d, primary, repairText, assembly)
+            : null);
   }
 
   private static Diagnostic.SourceRange primaryRange(@Nullable Object value) {
