@@ -17,10 +17,13 @@ maintainer reads it and publishes it.
 These are in [assembly-engine](https://github.com/AssemblyEngineers/assembly-engine).
 
 1. Check that `releaseVersion` in `engine/gradle.properties` on `main` is the version you want.
-2. Start the Release workflow on `main`. It packages `ae` for each system, plans a site with each
-   package, and drafts `ae-<version>`.
-3. Put the mod from the draft on a test server, then run `ae info`, a plan, an apply and a rollback
-   against it. The workflow does not start a server.
+2. Start the Release workflow on `main`. It packages `ae` for each system and plans a world
+   with each package. Then it plans, applies and rolls back on a new Minecraft server with the
+   packaged `ae` and mod, and drafts `ae-<version>` only if all of that works.
+3. The workflow only knows a new server. If the release changes the mod, the protocol, the format of
+   a world's files or the conversion, also try the drafted files on a copy of a world that an
+   earlier release built. Convert or open it, then plan, apply and roll back. Always use a copy of
+   both the world's folder and the Minecraft world, never the originals.
 4. Publish the draft.
 5. Raise `releaseVersion` on `main`, so that no later build has the number of this one.
 
@@ -35,7 +38,7 @@ These are in [assembly-engine](https://github.com/AssemblyEngineers/assembly-eng
 
    ```sh
    git fetch origin && git checkout --detach origin/main
-   tools/macos-app/release.py --ae 0.6.0
+   tools/macos-app/release.py --ae <version>
    ```
 
    It refuses a version that is released already, a commit whose checks have not passed, and an `ae`
@@ -54,7 +57,7 @@ In `assembly-site`:
    engine at the tag `ae-<version>`:
 
    ```sh
-   node scripts/new-version.mjs 0.6
+   node scripts/new-version.mjs <major.minor>
    node scripts/sync-engine.mjs ../assembly-engine
    ```
 
@@ -69,8 +72,8 @@ it, run this after each of the two is public, then commit and push to `main`:
 
 ```sh
 git pull
-./update.py ae 0.6.0
-./update.py studio 0.6.0
+./update.py ae <version>
+./update.py studio <version>
 ```
 
 The Check workflow installs them on macOS and Linux. Wait for it to pass.
