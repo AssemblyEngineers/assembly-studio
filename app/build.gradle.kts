@@ -193,6 +193,7 @@ val displayTests = listOf(
     "*KitSettingWindowTest",
     "*PicturePickerFocusWindowTest",
     "*ModuleQuestionWindowTest",
+    "*DrawingPickWindowTest",
     "*MemberDataFileTest.inAWindow*",
     "*SolveSetWorkspaceTest.inAWindow*",
     "*ToolGestureEditorsTest.rangeSheetGrowsToShowTheRangeLineNote",

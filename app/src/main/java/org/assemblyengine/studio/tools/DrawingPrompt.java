@@ -25,6 +25,8 @@ import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.UIManager;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -72,6 +74,11 @@ public final class DrawingPrompt extends StudioPanel {
   // In the compact strip each key sits beside the button it presses, not in a column of its own.
   private final JLabel cancelKey = Ui.caption("Esc", "text-muted");
   private final JLabel finishKey = Ui.caption("Enter", "text-muted");
+  // The other way to give a tool that takes points what it needs. Its name and key are the
+  // action's.
+  private final StudioAction pickAction;
+  private final JButton pickStart;
+  private final JLabel pickKey;
   private final JLabel stage = new JLabel();
   private final JTextArea compactTitle = line("ui-title", "text-primary");
   private final JPanel heading = new StudioPanel();
@@ -98,7 +105,14 @@ public final class DrawingPrompt extends StudioPanel {
   private Consumer<String> measurementEdit = text -> {};
 
   public DrawingPrompt() {
+    this(Actions.get("tools.pick"));
+  }
+
+  DrawingPrompt(StudioAction pickAction) {
     super(new BorderLayout(StudioTheme.px("space-8"), StudioTheme.px("space-4")));
+    this.pickAction = pickAction;
+    pickStart = Buttons.secondary(pickAction.name(), Buttons.Height.COMPACT);
+    pickKey = Ui.caption(pickAction.keyText(), "text-muted");
     StudioTheme.bg(this, "surface-panel");
     int x = StudioTheme.px("space-12"), y = StudioTheme.px("space-8");
     setBorder(
@@ -184,6 +198,7 @@ public final class DrawingPrompt extends StudioPanel {
     measurementControl.add(measurementField, BorderLayout.CENTER);
     measurementControl.setVisible(false);
     footerActions.add(measurementControl, BorderLayout.NORTH);
+    initializePick();
     buttons.add(back);
     buttons.add(backWhy, buttonGap);
     buttons.add(cancel, buttonGap);
@@ -314,6 +329,7 @@ public final class DrawingPrompt extends StudioPanel {
       Function<String, @Nullable String> unavailable, java.util.function.Consumer<String> run) {
     refusal = unavailable;
     bind(finish, "tools.commit", run);
+    bind(pickStart, "tools.pick", run);
     bind(back, "tools.draw-remove", run);
     bind(cancel, "tools.cancel", run);
     bind(nextStep, "tools.retry-drawing", run);
@@ -357,6 +373,29 @@ public final class DrawingPrompt extends StudioPanel {
                 else if (canCancel) cancel.doClick(0);
               }
             });
+  }
+
+  private void initializePick() {
+    pickStart.setName("drawingPick");
+    pickKey.setName("drawingPickKey");
+    showPick(false);
+    buttons.add(pickStart);
+    buttons.add(pickKey);
+  }
+
+  /// Offers picking exactly while the action would start it and nothing is picked yet, so the
+  /// prompt and the action can't disagree.
+  private void offerPick(ToolSession session) {
+    buttonState(pickStart, "tools.pick", pickAction.keyText(), session.unavailableReason("pick"));
+    showPick(
+        session.takesEitherForm()
+            && session.picks().stream().allMatch(pick -> pick.elements().isEmpty())
+            && unavailable(pickStart) == null);
+  }
+
+  private void showPick(boolean shown) {
+    pickStart.setVisible(shown);
+    pickKey.setVisible(shown && !pickKey.getText().isEmpty());
   }
 
   private static void bind(JButton button, String id, java.util.function.Consumer<String> run) {
@@ -430,6 +469,7 @@ public final class DrawingPrompt extends StudioPanel {
       if (!session.drawing().isEmpty()) showReason(backWhy, unavailable(back), "");
     }
     buttonState(cancel, "tools.cancel", "Esc", session.unavailableReason("cancel"));
+    offerPick(session);
   }
 
   private void finishButton(ToolSession session, @Nullable String reason) {
@@ -533,8 +573,10 @@ public final class DrawingPrompt extends StudioPanel {
         FlatClientProperties.STYLE_CLASS,
         button != finish ? null : unavailable == null ? "primary" : "secondary");
     StudioTheme.fg(button, unavailable == null && button == finish ? "on-accent" : "text-primary");
+    // A command can be bound to no key.
+    String shortcut = key.isEmpty() ? "" : " (" + key + ")";
     button.setToolTipText(
-        button.getText() + " (" + key + ")" + (unavailable == null ? "" : ". " + unavailable));
+        button.getText() + shortcut + (unavailable == null ? "" : ". " + unavailable));
     button.getAccessibleContext().setAccessibleDescription(button.getToolTipText());
   }
 
@@ -640,7 +682,9 @@ public final class DrawingPrompt extends StudioPanel {
     var quietFont = next ? StudioTheme.font("ui-caption") : UIManager.getFont("Button.font");
     back.setFont(quietFont);
     cancel.setFont(quietFont);
-    finish.setFont(next ? StudioTheme.font("ui-small") : UIManager.getFont("Button.font"));
+    var actionFont = next ? StudioTheme.font("ui-small") : UIManager.getFont("Button.font");
+    finish.setFont(actionFont);
+    pickStart.setFont(actionFont);
     heading.setVisible(next);
     step.setVisible(!next);
     revalidate();
@@ -867,6 +911,7 @@ public final class DrawingPrompt extends StudioPanel {
     finish.setVisible(true);
     back.setVisible(true);
     finish.setText("Preview selection");
+    showPick(false);
     buttonState(finish, "tools.pick", "Enter", null);
     buttonState(back, "tools.draw-remove", "Backspace", null);
     buttonState(cancel, "tools.cancel", "Esc", null);
@@ -905,6 +950,7 @@ public final class DrawingPrompt extends StudioPanel {
     backWhy.setVisible(false);
     finishWhy.setVisible(false);
     finishButton(session, refusal == null ? session.finishRefusal() : null);
+    offerPick(session);
     buttonState(back, "tools.draw-remove", "Backspace", null);
     buttonState(cancel, "tools.cancel", "Esc", session.unavailableReason("cancel"));
     if (phase != StationGesture.Phase.ELEMENT) cancel.setToolTipText(cancel.getText());
@@ -1219,27 +1265,39 @@ public final class DrawingPrompt extends StudioPanel {
     return placement;
   }
 
+  /// Stacks the buttons, and gives picking a row of its own where the first row then has no room.
+  private void stackWithin(boolean stacked, int width) {
+    stackButtons(stacked, false);
+    if (pickStart.isVisible() && buttons.getPreferredSize().width > width)
+      stackButtons(stacked, true);
+  }
+
   /// Stacked, the finish button sits under Cancel and each key stays in the column after its
-  /// button, so Esc and Enter line up and the reason takes the columns before them.
-  private void stackButtons(boolean stacked) {
+  /// button, so Esc and Enter line up and the reason takes the columns before them. Picking leads
+  /// the first row, or takes a row of its own above it where that row has no room.
+  private void stackButtons(boolean stacked, boolean pickAbove) {
     var layout = (GridBagLayout) buttons.getLayout();
     int gap = StudioTheme.px("space-2");
-    layout.setConstraints(back, buttonCell(0, 0, 0, 0));
-    int cancelColumn = 1;
+    int first = pickStart.isVisible() && !pickAbove ? 2 : 0;
+    int top = pickAbove ? 1 : 0;
+    int below = pickAbove ? gap : 0;
+    layout.setConstraints(back, buttonCell(first, top, 0, below));
+    int cancelColumn = first + 1;
     if (backWhy.isVisible()) {
-      layout.setConstraints(backWhy, buttonCell(1, 0, gap, 0));
+      layout.setConstraints(backWhy, buttonCell(cancelColumn, top, gap, below));
       cancelColumn++;
     }
-    layout.setConstraints(cancel, buttonCell(cancelColumn, 0, gap, 0));
-    layout.setConstraints(cancelKey, keyCell(cancelColumn + 1, 0, 0));
+    layout.setConstraints(cancel, buttonCell(cancelColumn, top, gap, below));
+    layout.setConstraints(cancelKey, keyCell(cancelColumn + 1, top, below));
+    placePick(layout, pickAbove, cancelColumn);
     if (stacked) {
       if (finishWhy.isVisible()) {
-        var reason = buttonCell(0, 1, 0, gap);
+        var reason = buttonCell(0, top + 1, 0, gap);
         reason.gridwidth = cancelColumn;
         layout.setConstraints(finishWhy, reason);
       }
-      layout.setConstraints(finish, buttonCell(cancelColumn, 1, gap, gap));
-      layout.setConstraints(finishKey, keyCell(cancelColumn + 1, 1, gap));
+      layout.setConstraints(finish, buttonCell(cancelColumn, top + 1, gap, gap));
+      layout.setConstraints(finishKey, keyCell(cancelColumn + 1, top + 1, gap));
     } else {
       // A wider gap after Esc keeps it reading as Cancel's key rather than the next button's.
       int afterKey = StudioTheme.px("space-8");
@@ -1253,6 +1311,27 @@ public final class DrawingPrompt extends StudioPanel {
       layout.setConstraints(finishKey, keyCell(finishColumn + 1, 0, 0));
     }
     buttons.invalidate();
+  }
+
+  /// On its own row the button ends where Cancel does and its key joins the other keys.
+  private void placePick(GridBagLayout layout, boolean above, int cancelColumn) {
+    var button = buttonCell(0, 0, 0, 0);
+    var key = keyCell(above ? cancelColumn + 1 : 1, 0, 0);
+    if (above) button.gridwidth = cancelColumn + 1;
+    else {
+      // As after Esc, a wider gap keeps the key from reading as the next button's.
+      var last = pickKey.isVisible() ? key : button;
+      last.insets.right = StudioTheme.px("space-8");
+    }
+    layout.setConstraints(pickStart, button);
+    layout.setConstraints(pickKey, key);
+  }
+
+  /// The room picking takes at the head of the first row, with the gap after it.
+  private int pickWidth() {
+    return pickStart.isVisible()
+        ? pickStart.getPreferredSize().width + keyWidth(pickKey) + StudioTheme.px("space-8")
+        : 0;
   }
 
   private static void wrapReason(JTextArea area, String text, int width) {
@@ -1295,7 +1374,7 @@ public final class DrawingPrompt extends StudioPanel {
     if (buttons.isVisible() && finish.isVisible()) {
       finish.setPreferredSize(null);
       wrapReason(finishWhy, finishWhy.getToolTipText(), width);
-      stackButtons(false);
+      stackButtons(false, false);
     }
     int buttonWidth = buttons.isVisible() ? buttons.getPreferredSize().width : 0;
     int fieldWidth =
@@ -1402,8 +1481,10 @@ public final class DrawingPrompt extends StudioPanel {
       int finishWidth = finish.getPreferredSize().width;
       int backReasonWidth = visibleWidth(backWhy);
       int finishReasonWidth = visibleWidth(finishWhy);
+      int pickWidth = pickWidth();
       int unstackedWidth =
-          backWidth
+          pickWidth
+              + backWidth
               + backReasonWidth
               + cancelWidth
               + finishReasonWidth
@@ -1411,6 +1492,7 @@ public final class DrawingPrompt extends StudioPanel {
               + gap * visibleCount(back, backWhy, cancel, finishWhy);
       int reasonCapacity =
           actionWidth
+              - pickWidth
               - backWidth
               - backReasonWidth
               - cancelWidth
@@ -1427,7 +1509,7 @@ public final class DrawingPrompt extends StudioPanel {
       if (wrapButtons)
         reasonCapacity = actionWidth - finishWidth - (finishWhy.isVisible() ? gap : 0);
       wrapReason(finishWhy, finishWhy.getToolTipText(), Math.max(1, reasonCapacity));
-      stackButtons(wrapButtons);
+      stackWithin(wrapButtons, actionWidth);
       limitFinishWidth(actionWidth, gap, wrapButtons);
     }
   }
@@ -1450,7 +1532,7 @@ public final class DrawingPrompt extends StudioPanel {
       if (finish.getClientProperty("studio.fullLabel") instanceof String label)
         finish.setText(label);
       if (finishWhy.isVisible()) wrapReason(finishWhy, finishWhy.getToolTipText(), maxButtons);
-      stackButtons(false);
+      stackButtons(false, false);
       int backWidth = visibleWidth(back);
       int cancelWidth = visibleWidth(cancel) + keyWidth(cancelKey);
       int finishWidth = finish.getPreferredSize().width + keyWidth(finishKey);
@@ -1469,7 +1551,8 @@ public final class DrawingPrompt extends StudioPanel {
         wrapReason(finishWhy, finishWhy.getToolTipText(), reasonWidth);
       } else {
         int unstackedWidth =
-            backWidth
+            pickWidth()
+                + backWidth
                 + backReasonWidth
                 + cancelWidth
                 + finishWidth
@@ -1480,7 +1563,7 @@ public final class DrawingPrompt extends StudioPanel {
                         + 1);
         stackedFinish = unstackedWidth > maxButtons;
       }
-      stackButtons(stackedFinish);
+      stackWithin(stackedFinish, maxButtons);
       limitCompactFinishWidth(maxButtons, stackedFinish);
     }
   }
