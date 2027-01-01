@@ -61,6 +61,9 @@ In `assembly-site`:
    node scripts/sync-engine.mjs ../assembly-engine
    ```
 
+   A patch release, such as 0.6.1, stays in the documentation of its version, and the first script
+   refuses it. Set `release` in `src/docs/latest/version.json` instead, then run the second script.
+
 2. Set the new versions in `src/docs/latest/downloads.ts`, which the install pages and the home page
    link to, and follow each link.
 3. Run the site's checks, then deploy it.
