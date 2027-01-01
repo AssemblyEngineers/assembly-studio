@@ -296,7 +296,7 @@ public final class QuitCoordinator {
     try {
       request.cleanup().accept(complete);
     } catch (RuntimeException | Error failure) {
-      LOG.error("Final quit cleanup failed; continuing exit", failure);
+      LOG.error("Final quit cleanup failed; continuing exit", TraceOnly.of(failure));
       complete.run();
     }
   }

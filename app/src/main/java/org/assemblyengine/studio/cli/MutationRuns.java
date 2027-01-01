@@ -296,6 +296,7 @@ public final class MutationRuns {
       } catch (Throwable e) {
         // Once the command is entered, no failure of the executor says whether a process began or
         // ended, whatever its type. Observation.commandNeverEntered relies on this.
+        LOG.error("The command runner failed, so its outcome is unknown", TraceOnly.of(e));
         return new Execution(null, null, true);
       } finally {
         alarm.cancel(false);

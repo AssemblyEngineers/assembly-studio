@@ -29,6 +29,7 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
 import org.assemblyengine.studio.contracts.RollbackLeft;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -581,12 +582,18 @@ class MutationRunsTest {
                   public void cancel() {}
                 },
             Duration.ofSeconds(20));
+    var log = new CapturedLog();
     var run = runs.submit(review);
     var observation = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
     assertTrue(observation.unexpectedFailure());
     assertNull(observation.process());
     assertTrue(run.ownershipUnresolved());
     assertTrue(runs.active());
+    log.await("The command runner failed, so its outcome is unknown");
+    var entry = log.from(MutationRuns.class).getFirst();
+    assertTrue(entry.contains(" ERROR "), entry);
+    assertTrue(entry.contains("AssertionError"), entry);
+    assertFalse(entry.contains("possible launch"), entry);
     assertThrows(IllegalStateException.class, () -> runs.submit(review));
   }
 

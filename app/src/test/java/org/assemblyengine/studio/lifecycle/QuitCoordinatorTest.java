@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator.PreparedClose;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -278,6 +279,25 @@ class QuitCoordinatorTest {
 
     coordinator.requestQuit(() -> events.add("duplicate"), () -> events.add("busy"));
     assertEquals(List.of("complete", "busy"), events);
+  }
+
+  @Test
+  void aFailedFinalCleanupIsLoggedWithoutItsMessage() throws Exception {
+    var log = new CapturedLog();
+
+    coordinator()
+        .requestQuit(
+            () -> {},
+            () -> {},
+            done -> {
+              throw new IllegalStateException("private detail of the cleanup");
+            });
+
+    log.await("Final quit cleanup failed; continuing exit");
+    var entry = log.from(QuitCoordinator.class).getFirst();
+    assertTrue(entry.contains(" ERROR "), entry);
+    assertTrue(entry.contains("java.lang.IllegalStateException"), entry);
+    assertFalse(entry.contains("private detail"), entry);
   }
 
   private static QuitCoordinator coordinator() {

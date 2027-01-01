@@ -382,8 +382,10 @@ public final class ProcessRunner {
   Result plan(Invocation invocation, WorldInspection.World world) {
     var engine = invocation.engine();
     if (engine == null || !PlanGeneration.matches(invocation, world.format(), 8))
-      return new StartupFailure(
-          new IOException("Expected a scoped plan command."), Lifecycle.notLaunched());
+      return CommandLog.note(
+          invocation,
+          new StartupFailure(
+              new IOException("Expected a scoped plan command."), Lifecycle.notLaunched()));
     return scoped(invocation, world, null);
   }
 
@@ -393,8 +395,10 @@ public final class ProcessRunner {
       Invocation invocation, WorldInspection.World world, @Nullable Consumer<byte[]> output) {
     var engine = invocation.engine();
     if (engine == null || !world.format().root().equals(invocation.directory()))
-      return new StartupFailure(
-          new IOException("World command scope mismatch."), Lifecycle.notLaunched());
+      return CommandLog.note(
+          invocation,
+          new StartupFailure(
+              new IOException("World command scope mismatch."), Lifecycle.notLaunched()));
     return run(
         invocation, output, null, null, new Inspection(engine.environment(), null, world, false));
   }
@@ -443,6 +447,15 @@ public final class ProcessRunner {
   }
 
   private Result run(
+      Invocation invocation,
+      @Nullable Consumer<byte[]> stdoutTap,
+      byte @Nullable [] input,
+      @Nullable WorldFormat world,
+      @Nullable Inspection inspection) {
+    return CommandLog.note(invocation, execute(invocation, stdoutTap, input, world, inspection));
+  }
+
+  private Result execute(
       Invocation invocation,
       @Nullable Consumer<byte[]> stdoutTap,
       byte @Nullable [] input,
