@@ -24,9 +24,27 @@
       "type": "object",
       "required": ["name", "kinds", "min", "max"],
       "additionalProperties": false,
+      "if": {"required": ["aspect"]},
+      "then": {"required": ["explicitKinds", "matches"]},
+      "else": {
+        "properties": {"kinds": {"minItems": 1}},
+        "not": {"anyOf": [{"required": ["explicitKinds"]}, {"required": ["matches"]}]}
+      },
       "properties": {
         "name": {"$ref": "#/$defs/name"},
-        "kinds": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+        "kinds": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+        "aspect": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*:[a-z][a-z0-9_]*$"},
+        "explicitKinds": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+        "matches": {
+          "type": "array", "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["component", "kind"],
+            "properties": {
+              "component": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"},
+              "kind": {"$ref": "#/$defs/name"}
+            }
+          }
+        },
         "min": {"type": "integer", "minimum": 0, "maximum": 64},
         "max": {"type": "integer", "minimum": 0, "maximum": 64}
       }
