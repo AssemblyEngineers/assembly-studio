@@ -14,7 +14,9 @@ but convert it with **Convert site…** in the File menu before you plan or appl
 ./launch --site /path/to/world
 ```
 
-The Gradle wrapper builds the app and uses a Java 25 toolchain. To replay recorded data from a
+The Gradle wrapper builds the app and uses a Java 25 toolchain. Gradle itself runs on Java 25 too,
+set in `gradle/gradle-daemon-jvm.properties`. On Java 21 the formatter does not know `///` comments
+and removes the imports that only they use. To replay recorded data from a
 named folder, use `./launch --demo-site demo/sites/neotrains-east`. The packaged 3D preview currently
 includes native libraries for macOS on Apple silicon.
 
