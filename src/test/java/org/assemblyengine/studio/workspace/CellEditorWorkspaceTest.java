@@ -303,13 +303,17 @@ class CellEditorWorkspaceTest {
             .get(action)
             .actionPerformed(new ActionEvent(block, 0, action.toString()));
       });
+      // The Engine reports the declaration, but F8 opens the checked repair on the block literal.
       await(
           "the first finding",
           () ->
-              "bay/blocks.ae:1".equals(surface.view().caretPlace())
-                  && surface.view().editorPanel().caretColumn() == 7);
+              "bay/blocks.ae:3".equals(surface.view().caretPlace())
+                  && surface.view().editorPanel().caretColumn() == 11);
       edt(() -> {
         var view = surface.view();
+        var finding = FindingsTestHooks.selectedLiveFinding(view.allFindings());
+        assertNotNull(finding);
+        assertEquals("bay/blocks.ae:1:7", finding.place());
         var block = surface.block();
         assertSame(origin, block, "The finding should leave the Block field mounted");
 
