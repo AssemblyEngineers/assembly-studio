@@ -37,6 +37,13 @@ static int runtime_log(const struct dirent *entry) {
   return 1;
 }
 
+// By time, which the names begin with. The legacy log is from before the names had one.
+static int oldest_first(const struct dirent **a, const struct dirent **b) {
+  int legacy = (strcmp((*b)->d_name, "runtime-legacy.log") == 0) -
+      (strcmp((*a)->d_name, "runtime-legacy.log") == 0);
+  return legacy != 0 ? legacy : strcmp((*a)->d_name, (*b)->d_name);
+}
+
 static int active_launch(const char *name) {
   const char *last_dash = strrchr(name, '-');
   char *end;
@@ -82,12 +89,11 @@ static void rotate(const char *latest, const char *directory, const char *curren
     return;
   }
   struct dirent **entries = NULL;
-  int count = scandir(directory, &entries, runtime_log, alphasort);
+  int count = scandir(directory, &entries, runtime_log, oldest_first);
   if (count > 0) {
     // Keep all active launches as well as the latest finished launches.
     const char *newest = entries[count - 1]->d_name;
-    if (strcmp(newest, "runtime-legacy.log") == 0)
-      newest = count > 1 ? entries[count - 2]->d_name : current;
+    if (strcmp(newest, "runtime-legacy.log") == 0) newest = current;
     record_latest(latest, directory, newest);
     int finished = 0;
     long long bytes = 0;

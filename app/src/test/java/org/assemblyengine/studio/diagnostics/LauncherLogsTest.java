@@ -86,6 +86,19 @@ class LauncherLogsTest {
     assertFalse(Files.exists(large));
   }
 
+  @Test
+  void theLogFromBeforeEachLaunchHadItsOwnIsTheFirstToGo() throws Exception {
+    try (var file = new RandomAccessFile(logs.resolve("runtime-legacy.log").toFile(), "rw")) {
+      file.setLength(50_000_001);
+    }
+    var recent = finished("20260101T000000.000000001Z");
+
+    launch(1);
+
+    assertTrue(Files.exists(recent));
+    assertFalse(Files.exists(logs.resolve("runtime-legacy.log")));
+  }
+
   /// The log of a launch whose process no longer runs: no process has this id.
   private Path finished(String time) throws Exception {
     return Files.createFile(logs.resolve("runtime-" + time + "-999999999.log"));

@@ -56,8 +56,8 @@ public final class StudioLog {
         "The log has started. What Studio prints from here on is in the newest studio-*.log in "
             + folder.getFileName()
             + ".");
-    System.setOut(PrintedLines.stream(LoggerFactory.getLogger("stdout")));
-    System.setErr(PrintedLines.stream(LoggerFactory.getLogger("stderr")));
+    System.setOut(new PrintedLines(LoggerFactory.getLogger("stdout")));
+    System.setErr(new PrintedLines(LoggerFactory.getLogger("stderr")));
     printsIntoLog = true;
   }
 
