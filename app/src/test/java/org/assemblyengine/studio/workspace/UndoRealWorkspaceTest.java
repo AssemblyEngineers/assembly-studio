@@ -43,6 +43,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
@@ -63,7 +64,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// The real workspace against the real engine: an Inspector edit says how to undo it, and the Edit
 /// menu and the Undo link beside the message both undo it from a toolbar button.
 class UndoRealWorkspaceTest {
-  private static final Path GRADE = Path.of("grade.ae");
+  private static final Path GRADE = EarthworksWorkspaceFixture.WORLD_DESIGN;
   private static final String CUT_SLOPE = "field-cut_slope";
   private static final String CUT_SLOPE_UPDATED = "Cut slope updated.";
   private static final String PAD_RESIZED = "Pad 1 resized.";
@@ -71,7 +72,7 @@ class UndoRealWorkspaceTest {
   @TempDir Path temporary;
 
   @Test
-  void removingAnOverrideNamesTheRestoredSiteValue() throws Exception {
+  void removingAnOverrideNamesTheRestoredAssemblyValue() throws Exception {
     var view =
         openEarthworks(
             """
@@ -82,10 +83,10 @@ class UndoRealWorkspaceTest {
             }
             """);
     try {
-      SwingUtilities.invokeAndWait(() -> view.reveal("resettable"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.resettable"));
       var inspector = edt(view::elementInspector);
       var sourceControl =
-          waitFor(() -> find(inspector, "source-cut_slope--1-null"), "site value source");
+          waitFor(() -> find(inspector, "source-cut_slope--1-null"), "assembly value source");
       var reset =
           (AbstractButton)
               find(
@@ -93,15 +94,15 @@ class UndoRealWorkspaceTest {
                   component ->
                       component instanceof AbstractButton button
                           && "inspector.resetToSite".equals(button.getActionCommand()));
-      assertNotNull(reset, "Reset to site value button");
+      assertNotNull(reset, "Reset to assembly value button");
       assertTrue(edt(() -> source(view).getText().contains("cut_slope = 3/4")));
       var resetName = edt(() -> reset.getAccessibleContext().getAccessibleName());
-      assertTrue(resetName.startsWith("Reset to site value "), resetName);
+      assertTrue(resetName.startsWith("Reset to assembly value "), resetName);
       assertEquals("inspector.resetToSite", edt(reset::getActionCommand));
       SwingUtilities.invokeAndWait(() -> reset.doClick(0));
       awaitState(
-          () -> messageText(view).startsWith("Cut slope uses the site value again."),
-          "outcome naming the restored site value",
+          () -> messageText(view).startsWith("Cut slope uses the assembly value again."),
+          "outcome naming the restored assembly value",
           30);
       assertFalse(edt(() -> source(view).getText().contains("cut_slope =")));
     } finally {
@@ -117,7 +118,7 @@ class UndoRealWorkspaceTest {
   void typingDuringAGripDragRefusesTheDragAndKeepsTheTyping() throws Exception {
     var view = openEarthworks("");
     try (var focus = new DesignEditUndoTest.Focus()) {
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       var shapes = edt(view::shapesForTest);
       var pad = new ShapeId("pads", 0, "box");
       var preview = edt(view::view3dPane);
@@ -158,7 +159,7 @@ class UndoRealWorkspaceTest {
         assertTrue(
             preview
                 .readoutText()
-                .contains("Drag cancelled: grade.ae changed while you were dragging."),
+                .contains("Drag cancelled: bay/grade.ae changed while you were dragging."),
             preview.readoutText());
         assertEquals(typed, source.getText());
         assertNotNull(preview.selectedGripUnavailable(), "No grip stays for the old text");
@@ -188,7 +189,7 @@ class UndoRealWorkspaceTest {
     var opened = openEarthworks("", Theme.DARK, null, null);
     var view = opened.view();
     try {
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       var first = waitFor(() -> currentSlopeField(opened), "cut slope field of the current design");
       var source = edt(() -> source(view));
       String before = edt(source::getText);
@@ -316,7 +317,7 @@ class UndoRealWorkspaceTest {
     var selected = opened.view().elementInspector().currentMembers();
     if (selected == null || selected.readOnly() || engine.checkingDesign()) return false;
     var members = selected.members();
-    return "grade".equals(members.element().name())
+    return "bay.grade".equals(members.element().name())
         && engine.elementsSnapshot().filter(members.retained().snapshot()::equals).isPresent()
         && members.retained().versions().equals(engine.fileVersions());
   }
@@ -336,7 +337,7 @@ class UndoRealWorkspaceTest {
     var opened = openEarthworks(bowl, Theme.DARK, null, null);
     var view = opened.view();
     try (var focus = new DesignEditUndoTest.Focus()) {
-      SwingUtilities.invokeAndWait(() -> view.reveal("basin"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.basin"));
       var initial = awaitFloor(view, "-60");
       String original = edt(() -> source(view).getText());
       assertTrue(original.endsWith(bowl));
@@ -371,7 +372,7 @@ class UndoRealWorkspaceTest {
     var opened = openEarthworks("", theme, gate, clock);
     var view = opened.view();
     try (var focus = new DesignEditUndoTest.Focus()) {
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       var inspector = edt(view::elementInspector);
       var saving = new ManualSaveClock();
       SwingUtilities.invokeAndWait(() -> InspectorTestHooks.useSaveClock(inspector, saving));
@@ -705,12 +706,16 @@ class UndoRealWorkspaceTest {
     var fixture =
         EarthworksWorkspaceFixture.copyTo(
             temporary.resolve("earthworks"), temporary.resolve("earthworks-state"));
+    if (!extraDesign.isEmpty())
+      Files.writeString(
+          fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN),
+          extraDesign,
+          StandardOpenOption.APPEND);
+    var root = WorldServeFixture.convert(fixture.executable(), fixture.site());
+    var world = WorldServeFixture.scope(fixture.executable(), root).inspection();
     var file = fixture.site().resolve(GRADE);
-    if (!extraDesign.isEmpty()) Files.writeString(file, extraDesign, StandardOpenOption.APPEND);
     var model =
-        clock == null
-            ? DemoSite.openLocal(fixture.site())
-            : DemoSite.openLocal(fixture.site(), clock.timers());
+        clock == null ? DemoSite.openWorld(world) : DemoSite.openWorld(world, clock.timers());
     var engine = (LanguageServerSession) model.lsp();
     var operations = new SessionOperations();
     var launcher = gate == null ? fixture.executable() : gate.launcher(fixture.executable());
@@ -723,10 +728,10 @@ class UndoRealWorkspaceTest {
       WorkspaceTestSupport.awaitLoaded(view);
       edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> view.editorPanel().open(GRADE, 1, 1));
-      fixture.selectStoredInputs(engine);
+      fixture.selectWorldInputs(engine);
       EngineWaits.await(
           engine,
-          () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+          () -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade")),
           "the engine to publish grade");
       awaitState(
           () -> GRADE.equals(view.editorPanel().currentFile()), "grade.ae in the editor", 30);

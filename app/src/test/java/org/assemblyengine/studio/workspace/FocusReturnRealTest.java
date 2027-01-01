@@ -37,7 +37,6 @@ import javax.swing.JList;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -630,7 +629,7 @@ class FocusReturnRealTest {
     }
   }
 
-  /// Clicking a Site tree row reveals its source and keeps keyboard focus on the row, even when
+  /// Clicking a World tree row reveals its source and keeps keyboard focus on the row, even when
   /// Studio must open the file. Enter moves focus to the editor.
   @Test
   void aSiteTreeRowKeepsTheKeysUntilEnter() throws Exception {
@@ -639,17 +638,17 @@ class FocusReturnRealTest {
     var window = live.window();
     try {
       SwingUtilities.invokeAndWait(() -> view.dockHost().showPane("site"));
-      var tree = await(() -> siteTree(view), "the Site tree");
+      var tree = await(() -> siteTree(view), "the World tree");
       var berm =
           await(
               () -> {
                 try {
-                  return SiteTreeTest.path(tree, "element:berm");
+                  return SiteTreeTest.path(tree, "element:bay.berm");
                 } catch (AssertionError missing) {
                   return null;
                 }
               },
-              "berm in the Site tree");
+              "berm in the World tree");
       SwingUtilities.invokeAndWait(() -> {
         window.grant(tree);
         tree.setSelectionPath(berm);
@@ -670,11 +669,11 @@ class FocusReturnRealTest {
       ReviewScreenshotTest.shootEveryTheme("focus-site-row", view, WINDOW);
 
       // A file not yet open opens in its own tab, and the keys stay on the row.
-      var siteFile = edt(() -> SiteTreeTest.path(tree, "file:site.ae"));
+      var siteFile = edt(() -> SiteTreeTest.path(tree, "file:world.ae"));
       SwingUtilities.invokeAndWait(() -> tree.setSelectionPath(siteFile));
       until(
-          () -> edt(() -> Path.of("site.ae").equals(view.editorPanel().currentFile())),
-          "site.ae did not open");
+          () -> edt(() -> Path.of("world.ae").equals(view.editorPanel().currentFile())),
+          "world.ae did not open");
       live.flush();
       SwingUtilities.invokeAndWait(
           () -> assertSame(tree, window.getFocusOwner(), () -> describe(window.getFocusOwner())));
@@ -697,7 +696,7 @@ class FocusReturnRealTest {
 
   private static javax.swing.JTree siteTree(Component root) {
     if (root instanceof javax.swing.JTree tree
-        && "Site tree".equals(tree.getAccessibleContext().getAccessibleName())) return tree;
+        && "World tree".equals(tree.getAccessibleContext().getAccessibleName())) return tree;
     if (root instanceof Container container)
       for (var child : container.getComponents()) {
         var found = siteTree(child);
@@ -787,7 +786,7 @@ class FocusReturnRealTest {
     var view = live.view();
     var window = live.window();
     try {
-      var grade = live.site().resolve("grade.ae");
+      var grade = live.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN);
       String original = Files.readString(grade);
       var editor = live.editor();
 
@@ -989,7 +988,7 @@ class FocusReturnRealTest {
       Earthwork live, String original, String typed, String outside, String answer)
       throws Exception {
     var view = live.view();
-    var grade = live.site().resolve("grade.ae");
+    var grade = live.site().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN);
     SwingUtilities.invokeAndWait(
         () -> view.editorPanel().selectedEditor().area().setText(original + typed));
     Files.writeString(grade, original + outside);
@@ -1014,7 +1013,7 @@ class FocusReturnRealTest {
               ? solve
               : null;
         },
-        "Solve grade in the run widget");
+        "Solve bay.grade in the run widget");
   }
 
   private static AbstractButton toolStripButton(
@@ -1058,7 +1057,7 @@ class FocusReturnRealTest {
   }
 
   private static Earthwork open(Theme theme, EarthworksWorkspaceFixture fixture) throws Exception {
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var window = new Platform();
     var view =
         edt(() -> {
@@ -1094,12 +1093,12 @@ class FocusReturnRealTest {
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
     SwingUtilities.invokeAndWait(
-        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
     EngineWaits.awaitResponsive(engine, 60);
-    fixture.savedInputs().select(engine);
-    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    fixture.worldInputs().select(engine);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("grade");
+      view.reveal("bay.grade");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     SwingTestSignals.awaitState(
