@@ -5,10 +5,12 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import javax.swing.Timer;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.ToolClient.HandlePoint;
@@ -25,6 +27,8 @@ final class LiveToolSession {
   private record Key(String handle, long index) {}
 
   private final ToolClient client;
+  private final Optional<List<LanguageServer.Element>> pickElements;
+  private final Set<ToolClient.PickSpec> availablePicks = new HashSet<>();
   private final String id;
   private final long connectionLifetime;
   private final Timer moves;
@@ -47,13 +51,22 @@ final class LiveToolSession {
       ToolClient client,
       ToolClient.Session opened,
       long connectionLifetime,
+      Optional<List<LanguageServer.Element>> pickElements,
       Consumer<LiveToolSession> flush) {
     this.client = client;
+    this.pickElements = pickElements.map(List::copyOf);
     id = opened.session();
     this.connectionLifetime = connectionLifetime;
     handles = opened.handles();
     overlay = opened.overlay();
     picks = opened.picks();
+    for (var pick : picks) {
+      if (pickElements
+          .map(elements ->
+              elements.stream()
+                  .anyMatch(element -> pick.accepts(element.component(), element.kind())))
+          .orElse(pick.spec().rule().isEmpty())) availablePicks.add(pick.spec());
+    }
     ranges = opened.ranges();
     lines = opened.lines();
     moves = new Timer(16, event -> flush.accept(this));
@@ -74,6 +87,21 @@ final class LiveToolSession {
 
   List<PickState> picks() {
     return picks;
+  }
+
+  boolean hasCandidates(PickState pick) {
+    return availablePicks.contains(pick.spec());
+  }
+
+  @Nullable String pickRefusal(PickState pick, String name) {
+    if (pickElements.isEmpty() && pick.spec().rule().isEmpty()) return null;
+    var element =
+        pickElements.orElse(List.of()).stream()
+            .filter(candidate -> candidate.name().equals(name))
+            .findFirst();
+    if (element.isPresent() && pick.accepts(element.get().component(), element.get().kind()))
+      return null;
+    return "Choose a different element. This selection doesn’t accept " + name + ".";
   }
 
   List<RangeState> ranges() {

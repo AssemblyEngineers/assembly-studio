@@ -82,6 +82,9 @@ public final class LineWorker implements ServeChannel {
   /// The kind of each element that the pick does not take.
   public final Map<String, String> others = new HashMap<>();
 
+  /// Additional fields of a qualified pick, carried in every session reply.
+  public Map<String, Object> pickFields = Map.of();
+
   /// Ranges that get no line, so their stations can only be typed.
   public final Set<String> unlined = new HashSet<>();
 
@@ -267,18 +270,22 @@ public final class LineWorker implements ServeChannel {
     reply.put(
         "picks",
         begun.picks().stream()
-            .map(spec ->
-                Map.<String, Object>of(
-                    "name",
-                    spec.name(),
-                    "kinds",
-                    spec.kinds(),
-                    "min",
-                    (long) spec.min(),
-                    "max",
-                    (long) spec.max(),
-                    "elements",
-                    selections.getOrDefault(spec.name(), List.of())))
+            .map(spec -> {
+              var pick = new LinkedHashMap<>(pickFields);
+              pick.putAll(
+                  Map.of(
+                      "name",
+                      spec.name(),
+                      "kinds",
+                      spec.kinds(),
+                      "min",
+                      (long) spec.min(),
+                      "max",
+                      (long) spec.max(),
+                      "elements",
+                      selections.getOrDefault(spec.name(), List.of())));
+              return pick;
+            })
             .toList());
     reply.put(
         "ranges",

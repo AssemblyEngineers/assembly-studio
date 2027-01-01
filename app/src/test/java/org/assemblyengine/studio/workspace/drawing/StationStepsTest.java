@@ -21,6 +21,7 @@ import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -349,6 +350,55 @@ class StationStepsTest {
         assertEquals(phase, bench.phase());
         assertEquals(from, bench.from());
       }
+    }
+  }
+
+  private static LanguageServer.Element element(String name, String owner) {
+    return new LanguageServer.Element(name, "test_piece", owner, "a.ae", 0, 0, null);
+  }
+
+  private static void beginQualified(StationBench bench) throws Exception {
+    bench.worker.pickFields =
+        Map.of(
+            "aspect", "sample.music:tunable",
+            "explicitKinds", List.of(),
+            "matches", List.of(Map.of("component", "sample.brass", "kind", "test_piece")));
+    bench.begin();
+  }
+
+  @Test
+  void aClickUsesTheSessionRuleAndTheComponentOfTheElementAtOpen() throws Exception {
+    var language = new ToolPanelHarness.CatalogLanguage();
+    language.elements =
+        List.of(element("road_a", "sample.brass"), element("road_b", "sample.wind"));
+    try (var bench = new StationBench(ViewMode.PLAN, language)) {
+      beginQualified(bench);
+      language.elements = List.of(element("road_b", "sample.brass"));
+      bench.click(ROAD_B.getFirst());
+      assertEquals(0, bench.worker.count("ae/tool/pick"));
+      assertEquals(Phase.ELEMENT, bench.phase());
+      bench.click(ROAD_A.getFirst());
+      assertEquals(1, bench.worker.count("ae/tool/pick"));
+      assertEquals(Phase.FROM, bench.phase());
+    }
+  }
+
+  @Test
+  void aKindWithNoMatchingElementOffersNeitherTheChooserNorAStationClick() throws Exception {
+    var language = new ToolPanelHarness.CatalogLanguage();
+    language.elements = List.of(element("road_a", "sample.wind"));
+    try (var bench = new StationBench(ViewMode.PLAN, language)) {
+      beginQualified(bench);
+      String message = "Nothing in this design fits.";
+      assertEquals(message, onEdt(() -> bench.ui.unavailableReason("tools.pick")));
+      assertTrue(bench.said().contains(message), bench.said());
+      assertFalse(bench.said().contains("sample.music:tunable"));
+      assertFalse(bench.said().contains("Pick elements"));
+      bench.edt(() -> bench.ui.run("tools.pick"));
+      assertTrue(StationBench.all(bench.ui.view, ToolPickEditor.class).isEmpty());
+      bench.click(ROAD_A.getFirst());
+      assertEquals(0, bench.worker.count("ae/tool/pick"));
+      assertEquals("road_a", onEdt(() -> bench.ui.view.sliceView().selected()));
     }
   }
 

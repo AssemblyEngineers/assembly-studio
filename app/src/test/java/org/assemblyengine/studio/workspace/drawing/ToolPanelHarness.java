@@ -106,6 +106,7 @@ public final class ToolPanelHarness implements ActionContext, AutoCloseable {
     private final List<Runnable> listeners = new ArrayList<>();
     private LanguageServer.State state;
     private final boolean findings;
+    List<LanguageServer.Element> elements = List.of();
     final LanguageServer server;
 
     CatalogLanguage() {
@@ -124,6 +125,11 @@ public final class ToolPanelHarness implements ActionContext, AutoCloseable {
                   (proxy, method, args) ->
                       switch (method.getName()) {
                         case "state" -> state;
+                        case "elements" -> elements;
+                        case "elementsSnapshot" ->
+                            elements.isEmpty()
+                                ? java.util.Optional.empty()
+                                : java.util.Optional.of("1");
                         case "connectionGeneration" -> 1L;
                         case "elementsStale" -> this.findings;
                         case "onChange" -> listen((Runnable) args[0]);

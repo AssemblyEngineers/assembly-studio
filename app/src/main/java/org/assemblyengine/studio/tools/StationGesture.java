@@ -246,17 +246,18 @@ public final class StationGesture {
   public void choose(String element) {
     if (phase != Phase.ELEMENT || session.busy() || !allows.test("tools.pick")) return;
     // The element step is shown only while its tool is open.
-    var pick = Objects.requireNonNull(session.tool()).picks().getFirst();
+    var pick = session.picks().getFirst();
     session.pick(pick.name(), List.of(element), this::picked);
   }
 
   /// Why stations can't be pointed at on a line now, or null.
   public @Nullable String startRefusal() {
     if (session.session() == null) return "No tool session is open.";
-    if (session.needsDrawing())
-      return session.takesEitherForm() && session.drawing().isEmpty()
-          ? "Pick an element first."
-          : "Finish this drawing first.";
+    if (session.needsDrawing()) {
+      if (!session.takesEitherForm() || !session.drawing().isEmpty())
+        return "Finish this drawing first.";
+      return session.noPickCandidates() ? ToolSession.NO_PICK_CANDIDATES : "Pick an element first.";
+    }
     if (session.rangeLines().isEmpty())
       return "This tool has no range line to point at. Use Edit range.";
     return session.unavailableReason("range");
@@ -388,8 +389,9 @@ public final class StationGesture {
     var tool = session.tool();
     return tool != null
         && !tool.ranges().isEmpty()
-        && tool.picks().size() == 1
-        && tool.picks().getFirst().max() == 1
+        && session.picks().size() == 1
+        && session.picks().getFirst().max() == 1
+        && !session.noPickCandidates()
         && tool.handles().isEmpty()
         && !session.needsDrawing();
   }

@@ -801,11 +801,15 @@ public final class DrawingPrompt extends StudioPanel {
 
   private String sequenceHints(
       ToolSession session, ToolClient.@Nullable Placement placement, boolean pickLevel, int count) {
-    return pickLevel
-        ? "Esc cancels"
-        : placement == null
-            ? session.tool() == null ? "Esc dismisses the notice" : "Enter finishes · Esc cancels"
-            : keyHints(count != 0, count < placement.max() ? "Type X, Y, Z" : "");
+    String hints =
+        pickLevel
+            ? "Esc cancels"
+            : placement == null
+                ? session.tool() == null
+                    ? "Esc dismisses the notice"
+                    : "Enter finishes · Esc cancels"
+                : keyHints(count != 0, count < placement.max() ? "Type X, Y, Z" : "");
+    return session.noPickCandidates() ? join(ToolSession.NO_PICK_CANDIDATES, hints) : hints;
   }
 
   private String sequenceInstruction(
@@ -944,8 +948,7 @@ public final class DrawingPrompt extends StudioPanel {
       case IDLE -> "";
       case ELEMENT ->
           "Click a "
-              + String.join(
-                  " or ", Objects.requireNonNull(session.tool()).picks().getFirst().kinds())
+              + String.join(" or ", session.picks().getFirst().kinds())
               + " in the view, or select it in Site and use Pick elements.\nEsc cancels";
       case FROM ->
           join(

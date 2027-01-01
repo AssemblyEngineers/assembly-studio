@@ -20,6 +20,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.ExactNumber;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.MalformedReply;
@@ -71,6 +72,12 @@ public final class ToolSession implements AutoCloseable {
       return null;
     }
 
+    /// The elements in the open assembly at the start of the worker session. A host without a
+    /// binding can still use an older tool whose picks are checked by the worker.
+    default Optional<List<LanguageServer.Element>> pickElements() {
+      return Optional.empty();
+    }
+
     /// Points-only tools may receive canonical replacement text even for an empty worker proposal.
     default boolean editsDesign() {
       return true;
@@ -92,6 +99,8 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private record LocalApply(List<Point> points, long connectionLifetime) {}
+
+  public static final String NO_PICK_CANDIDATES = "Nothing in this design fits.";
 
   private static final String EDIT_NOT_APPLIED =
       "The design changed. The tool edit was not applied.";
@@ -935,6 +944,7 @@ public final class ToolSession implements AutoCloseable {
     }
     var settled = new CompletableFuture<Void>();
     earlierStart = new EarlierStart(connection, settled);
+    var elements = host.pickElements();
     openDraft(owner, client)
         .whenCompleteAsync(
             (fresh, failure) -> {
@@ -953,7 +963,8 @@ public final class ToolSession implements AutoCloseable {
                     failure);
                 return;
               }
-              link.adopt(new LiveToolSession(client, fresh, connection, this::flushMoves));
+              link.adopt(
+                  new LiveToolSession(client, fresh, connection, elements, this::flushMoves));
               String lost = lostPick;
               lostPick = null;
               if (finish) finishDrawing(true);
@@ -978,8 +989,8 @@ public final class ToolSession implements AutoCloseable {
                 return CompletableFuture.failedFuture(new CancellationException());
               if (!tools.contains(tool))
                 throw new ReopenRefused(
-                    "The drawing tool changed on this connection. Your draft is still here. "
-                        + "Retry with a tool that supports sequence previews and explicit heights.");
+                    "The drawing tool changed on this connection. Your draft is still here. Retry"
+                        + " with a tool that supports sequence previews and explicit heights.");
               verifyDeclarationOnReopen = false;
               return opening.open(owner, client);
             },
@@ -1106,6 +1117,22 @@ public final class ToolSession implements AutoCloseable {
     return live() == null ? List.of() : live().overlay();
   }
 
+  public boolean hasCandidates(ToolClient.PickState pick) {
+    requireEdt();
+    var worker = live();
+    return worker != null && worker.hasCandidates(pick);
+  }
+
+  public @Nullable String pickTargetRefusal(ToolClient.PickState pick, String element) {
+    requireEdt();
+    var worker = live();
+    return worker == null ? "No tool session is open." : worker.pickRefusal(pick, element);
+  }
+
+  public boolean noPickCandidates() {
+    return !picks().isEmpty() && picks().stream().noneMatch(this::hasCandidates);
+  }
+
   public List<ToolClient.PickState> picks() {
     requireEdt();
     return live() == null ? List.of() : live().picks();
@@ -1226,7 +1253,8 @@ public final class ToolSession implements AutoCloseable {
     int minimum = Objects.requireNonNull(placement()).min();
     String points = minimum == 1 ? "Place a point" : "Place at least " + minimum + " points";
     // Once a point is placed, only the drawing can finish the tool.
-    boolean eitherWay = drawing().isEmpty() && tool != null && !tool.picks().isEmpty();
+    boolean eitherWay =
+        drawing().isEmpty() && tool != null && !tool.picks().isEmpty() && !noPickCandidates();
     return points + (eitherWay ? " or pick an element first." : " first.");
   }
 
@@ -1384,6 +1412,7 @@ public final class ToolSession implements AutoCloseable {
       boolean scratch,
       Runnable onOpened) {
     var settled = new CompletableFuture<Void>();
+    var elements = host.pickElements();
     var opened = afterEarlierStart(owner, connection, request);
     earlierStart = new EarlierStart(connection, settled);
     opened.whenComplete((begun, failure) ->
@@ -1408,7 +1437,7 @@ public final class ToolSession implements AutoCloseable {
             return;
           }
           retryStart = null;
-          link.adopt(new LiveToolSession(client, begun, connection, this::flushMoves));
+          link.adopt(new LiveToolSession(client, begun, connection, elements, this::flushMoves));
           phase = Phase.ACTIVE;
           say(
               switch (placement()) {
@@ -1556,13 +1585,19 @@ public final class ToolSession implements AutoCloseable {
     }
     // Only a live worker offers picks.
     var worker = Objects.requireNonNull(live());
+    for (String element : elements) {
+      String reason = worker.pickRefusal(spec.get(), element);
+      if (reason != null) {
+        refuseInput(reason, null);
+        return;
+      }
+    }
     if (!flushMoves(worker)) return;
     phase = Phase.CHANGING;
-    var kinds = spec.get().kinds();
     handled(
         worker,
         worker.pick(name, elements),
-        failure -> pickRefusal(name, kinds, failure),
+        failure -> pickRefusal(spec.get(), failure),
         new Effects(
             worker::outdateRanges,
             () -> {
@@ -1573,13 +1608,16 @@ public final class ToolSession implements AutoCloseable {
         null);
   }
 
-  private static String pickRefusal(String pick, List<String> kinds, Throwable failure) {
+  private static String pickRefusal(ToolClient.PickState pick, Throwable failure) {
     if (failure instanceof ServeError refusal
         && "Wrong kind".equals(refusal.getMessage())
         && refusal.data().get("element") instanceof String element
         && refusal.data().get("kind") instanceof String kind)
-      return "The element %s has the kind %s, and the %s pick takes %s."
-          .formatted(element, kind, pick, String.join(" or ", kinds));
+      return pick.spec().rule().isPresent()
+          ? "The %s pick doesn’t accept %s. Choose a different element."
+              .formatted(pick.name(), element)
+          : "The element %s has the kind %s, and the %s pick takes %s."
+              .formatted(element, kind, pick.name(), String.join(" or ", pick.kinds()));
     return RefusalReason.or(
         failure, "The selection didn’t change. Check the selected elements and preview again.");
   }
