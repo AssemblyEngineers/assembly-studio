@@ -330,6 +330,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     this.site = site;
     this.connect = connect;
     this.proposals = proposals;
+    agentOptions.holdWhile(this::restoreReason);
     turns =
         new AgentTurnLifecycle(
             site, saveTabs, context, proposals, this::ownsReviewFocus, this::showTurnEvent);
@@ -928,6 +929,11 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private void optionsChanged() {
     optionChips.refresh();
     changed.run();
+  }
+
+  /// Why the agent may be given nothing new because a restore waits, or null.
+  @Nullable String restoreReason() {
+    return proposals == null ? null : proposals.restoreReason();
   }
 
   private void optionProblem(String line) {

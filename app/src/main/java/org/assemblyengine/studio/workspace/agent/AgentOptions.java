@@ -31,6 +31,7 @@ final class AgentOptions {
   private final Runnable changed;
   private final Consumer<String> problem;
   private final Consumer<String> overridden;
+  private Supplier<@Nullable String> held = () -> null;
   private final Map<String, Long> latest = new HashMap<>();
   // The values Studio chose this session that the agent took, by option, until the agent moves
   // off one on its own. An agent may switch models mid-turn (a fallback when a quota runs out),
@@ -231,11 +232,18 @@ final class AgentOptions {
     };
   }
 
+  /// Sets why no choice goes to the agent now, or null.
+  void holdWhile(Supplier<@Nullable String> reason) {
+    held = reason;
+  }
+
   /// Chooses a value for an option. The builder's choice is remembered once the agent has taken it.
   void choose(String id, String value) {
     var option = find(id);
-    if (session != null && option.isPresent() && !option.get().currentValue().equals(value))
-      send(option.get(), value, true);
+    if (session == null || option.isEmpty() || option.get().currentValue().equals(value)) return;
+    var waiting = held.get();
+    if (waiting != null) problem.accept(waiting);
+    else send(option.get(), value, true);
   }
 
   private static boolean offered(ConfigOption option, String value) {

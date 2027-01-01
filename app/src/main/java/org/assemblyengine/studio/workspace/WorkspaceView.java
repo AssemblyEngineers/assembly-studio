@@ -324,7 +324,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// What docking, tools and extension modules add to this window. Each window has its own, so a
   /// second site never sees the first one's actions.
-  private final SiteActions siteActions = new SiteActions();
+  private final SiteActions siteActions = heldActions();
 
   private final CommandBindings commands = new CommandBindings();
   private final PreviewCommands previewCommands;
@@ -1370,6 +1370,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return issues;
   }
 
+  /// The window's own commands, each held back by the same rule as a built-in one.
+  private SiteActions heldActions() {
+    var actions = new SiteActions();
+    actions.holdWhile(this::entryRefusal);
+    return actions;
+  }
+
   private void configureEditorActions() {
     editor.reportCaretPositionTo(status::right);
     if (preferences != null) {
@@ -1635,7 +1642,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             site.isDemo()
                 ? null
                 : new RenderCameraRuns(
-                    scope(), engines::current, this::renderArchivePath, mutationRuns.ownership()));
+                    scope(),
+                    engines::current,
+                    this::renderArchivePath,
+                    mutationRuns.ownership(),
+                    this::restoreWait));
     view3d.renders().onShowPlan(() -> run("view.plan"));
   }
 
@@ -1655,6 +1666,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             memory == null ? null : memory.store().directory());
     panel.onChanged(() -> stateChanged.run());
+    panel.holdWhile(this::restoreWait);
     new AnnotationLinks(selection, lsp, this::inspectorMembers, () -> inspector.currentAddress())
         .connect(panel, shapes);
     editor.onElementRename(panel::renaming);
@@ -2805,6 +2817,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (disposed) return;
       updateEditorRestoreReason(proposals);
       inspector.refreshDrawingAvailability();
+      view3d.renders().cameraHeldChanged();
       fillStatus();
       notifyCommandAvailability();
       stateChanged.run();
@@ -4520,16 +4533,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
     // The Run pane asks about actions before the review controller is constructed.
     if (proposals == null) return null;
-    var waiting = proposals.restoreReason();
+    var waiting = restoreWait();
     if (waiting == null) return null;
     // Recovery can lift a temporary block, but renaming stays unavailable in a world.
     if (site.world().isPresent() && ElementRenameWorkflow.ACTION.equals(id))
       return commands.unavailableReason(id);
-    if (site.world().isPresent()
-        && (id.equals("language.trust")
-            || id.equals("language.start")
-            || id.equals("language.restart"))) return waiting;
-    return siteActions.has(id) || RestoreCommands.blocked(id) ? waiting : null;
+    return RestoreCommands.blocked(id) ? waiting : null;
+  }
+
+  /// Why changes wait for a restore, or null when nothing waits.
+  private @Nullable String restoreWait() {
+    return proposals == null ? null : proposals.restoreReason();
   }
 
   public FormatSession formatSession() {

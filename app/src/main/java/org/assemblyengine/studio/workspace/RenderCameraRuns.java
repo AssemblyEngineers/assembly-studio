@@ -28,6 +28,7 @@ final class RenderCameraRuns implements CameraRunner {
   private final Supplier<Optional<Engine>> engine;
   private final Supplier<Path> archive;
   private final SiteCommandOwnership ownership;
+  private final Supplier<@Nullable String> held;
   // A process runner runs once, so each move gets its own and cancel reaches the current one.
   private volatile RenderGeneration render = new RenderGeneration();
 
@@ -47,6 +48,17 @@ final class RenderCameraRuns implements CameraRunner {
       Supplier<Optional<Engine>> engine,
       Supplier<Path> archive,
       SiteCommandOwnership ownership) {
+    this(scope, engine, archive, ownership, () -> null);
+  }
+
+  /// @param held why the window lets no camera move now, or null
+  RenderCameraRuns(
+      SiteScope scope,
+      Supplier<Optional<Engine>> engine,
+      Supplier<Path> archive,
+      SiteCommandOwnership ownership,
+      Supplier<@Nullable String> held) {
+    this.held = held;
     this.scope = scope;
     this.site = scope.root();
     this.engine = engine;
@@ -56,6 +68,8 @@ final class RenderCameraRuns implements CameraRunner {
 
   @Override
   public @Nullable String unavailable() {
+    var waiting = held.get();
+    if (waiting != null) return waiting;
     return engine.get().isEmpty() ? WorkspaceEngine.NO_ENGINE : null;
   }
 

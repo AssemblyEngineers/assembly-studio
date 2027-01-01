@@ -69,6 +69,27 @@ class ModuleToolActivationTest {
   }
 
   @Test
+  void aModuleCannotStartItsToolWhileTheWindowHoldsTheCommand() throws Exception {
+    var worker = new RecordedWorker();
+    var members = new WorkspaceClient(worker).members(PIECE.path(), PIECE.start()).join();
+    try (var ui = onEdt(() -> new ToolPanelHarness(worker))) {
+      awaitState(() -> !ui.panel.loading(), "module worker catalog");
+      SwingUtilities.invokeAndWait(() -> {
+        ui.panel.select(InspectorTestHooks.memberSelection(PIECE, members, false));
+        var registration = register(ui.panel, "fixture.test", "Reshape from module", ACTIVATE);
+        ui.actions.holdWhile(id -> ACTIVATE.equals(id) ? "Wait for the restore." : null);
+        registration.requestActivation();
+        assertEquals(0, worker.count("ae/tool/begin"));
+        assertTrue(ui.messages.contains("Wait for the restore."), ui.messages.toString());
+        ui.actions.holdWhile(id -> null);
+        registration.requestActivation();
+        assertEquals(1, worker.count("ae/tool/begin"));
+        registration.close();
+      });
+    }
+  }
+
+  @Test
   void anEditFromAToolWithoutAResultLabelIsNamedByTheToolInHistory() throws Exception {
     var worker = new RecordedWorker();
     var members = new WorkspaceClient(worker).members(PIECE.path(), PIECE.start()).join();

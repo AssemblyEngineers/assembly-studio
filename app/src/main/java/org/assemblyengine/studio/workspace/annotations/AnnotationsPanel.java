@@ -152,6 +152,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   private final Set<String> savingLinks = new HashSet<>();
   private boolean loading = true;
   private Runnable changed = () -> {};
+  private Supplier<@Nullable String> held = () -> null;
   private final List<Runnable> notesChanged = new CopyOnWriteArrayList<>();
   private boolean writing;
   private boolean refreshingList;
@@ -386,6 +387,12 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
   public void onChanged(Runnable listener) {
     changed = listener;
+  }
+
+  /// Sets why the window lets no note change now, for the popover and the canvas, which change
+  /// notes without a command.
+  public void holdWhile(Supplier<@Nullable String> reason) {
+    held = reason;
   }
 
   /// Calls the listener on the event thread each time the list of notes changes, whether Studio
@@ -783,7 +790,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
     @Override
     public boolean canEdit() {
-      return !closed && !site.isDemo() && !writing;
+      return !closed && !site.isDemo() && !writing && held.get() == null;
     }
 
     @Override
@@ -1114,8 +1121,10 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
   private <T extends @Nullable Object> CompletableFuture<T> write(Save<T> save) {
     var result = new CompletableFuture<T>();
-    if (closed || site.isDemo() || writing) {
-      result.completeExceptionally(new IllegalStateException("Annotations cannot be saved now."));
+    var waiting = held.get();
+    if (closed || site.isDemo() || writing || waiting != null) {
+      var reason = waiting != null ? waiting : "Annotations cannot be saved now.";
+      result.completeExceptionally(new IllegalStateException(reason));
       return result;
     }
     writing = true;

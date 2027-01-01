@@ -880,7 +880,12 @@ final class AgentPermissionCards {
       var choice = Buttons.secondary(choiceName(offered.kind()), Buttons.Height.COMPACT);
       choice.setName("agentChoice:" + position);
       choice.setDefaultCapable(false);
-      choice.addActionListener(e -> answer(offered));
+      // No command answers with a choice of another kind, so the wait is asked about here.
+      choice.addActionListener(e -> {
+        var waiting = panel.restoreReason();
+        if (waiting != null && !AgentPermissions.rejects(offered)) actions.status(waiting);
+        else answer(offered);
+      });
       return choice;
     }
 

@@ -5,6 +5,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.proposal.AgentHandoff;
+import org.jspecify.annotations.Nullable;
 
 /// Review as the Agent pane works with it: the checkpoint each turn is taken against and the review
 /// it ends in, and what Review tells the pane of the agent's changes. Every method runs on the
@@ -13,6 +14,9 @@ public interface AgentReview {
   /// Reserves the proposal checkpoint before the agent may write. All disk work finishes before the
   /// returned future resolves, on the event thread.
   CompletableFuture<ProposalController.AgentTurn> prepareAgentTurn();
+
+  /// Why the agent may be given nothing new because a restore waits, or null.
+  @Nullable String restoreReason();
 
   /// Opens the review of what the turn changed, comparing it on screen while `openComparison`
   /// holds, and resolves with what to tell the builder.

@@ -1249,13 +1249,19 @@ class AnnotationsPanelTest {
     SwingUtilities.invokeAndWait(view::dispose);
     view = null;
     var model = EarthworksWorkspaceFixture.world(fixture);
+    // A world window without preferences can never check for an unfinished change, and holds every
+    // note change.
+    var preferences = fixture.preferences(root.resolve("state"));
     var reopened =
         edt(() -> {
-          view = new WorkspaceView(model);
+          view = WorkspaceView.of(model).preferences(preferences).build();
           panel = find(view, AnnotationsPanel.class);
           return view;
         });
     WorkspaceTestSupport.awaitLoaded(reopened);
+    // No note changes until the world is checked for unfinished changes.
+    awaitAnnotation(
+        () -> edtUnchecked(() -> reopened.unavailableReason("annotations.add-at") == null));
   }
 
   private void editReopenedAnnotation(Annotations notes, String id) throws Exception {

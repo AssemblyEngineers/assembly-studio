@@ -178,6 +178,19 @@ class AgentOptionsTest {
   }
 
   @Test
+  void aChoiceMadeWhileTheWindowHoldsItIsNotSentAndSaysWhy() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of());
+    SwingUtilities.invokeAndWait(() -> {
+      options.holdWhile(() -> "Wait for the restore.");
+      options.choose("thinking", "high");
+      assertEquals("medium", options.find("thinking").orElseThrow().currentValue());
+    });
+    assertTrue(problems.contains("Wait for the restore."), problems.toString());
+  }
+
+  @Test
   void aRefusalBringsTheOldValueBackWithOneLine() throws Exception {
     open(
         Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),

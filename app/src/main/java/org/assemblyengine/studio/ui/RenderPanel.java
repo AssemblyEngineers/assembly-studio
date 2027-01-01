@@ -1047,6 +1047,11 @@ public final class RenderPanel extends StudioPanel {
     camera.runner(runner);
   }
 
+  /// The runner's answer to whether the camera may move changed without the selection changing.
+  public void cameraHeldChanged() {
+    updateCameraControls();
+  }
+
   /// The component the camera keys belong to: the image's viewport, so plain keys never reach the
   /// editor.
   public JComponent cameraKeyTarget() {

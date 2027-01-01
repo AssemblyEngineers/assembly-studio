@@ -574,6 +574,13 @@ public final class ToolPanel {
         session.cancel();
         return;
       }
+      // Extension code asks for its tool here, past the command's own dispatch.
+      var held = actions.heldReason(declaration.actionId());
+      if (held != null) {
+        choiceRefused(declaration.actionId());
+        context.status(held);
+        return;
+      }
       var result = catalog.current();
       var choice = result == null ? null : workerChoice(result);
       if (choice == null) {

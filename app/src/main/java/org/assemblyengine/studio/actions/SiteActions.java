@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
@@ -102,6 +103,7 @@ public final class SiteActions {
   private final Map<String, RuntimeException> availabilityFailures = new LinkedHashMap<>();
   private final List<Listener> listeners = new ArrayList<>();
   private final List<Consumer<String>> refusalListeners = new ArrayList<>();
+  private Function<String, @Nullable String> held = id -> null;
   private boolean closed;
 
   public SiteActions() {}
@@ -138,6 +140,18 @@ public final class SiteActions {
     for (var listener : List.copyOf(listeners)) {
       listener.added(action.studioAction());
     }
+  }
+
+  /// Sets the window's own reason to hold back a command now, whatever the command says itself. A
+  /// held action reads as unavailable and does not run.
+  public void holdWhile(Function<String, @Nullable String> reason) {
+    held = reason;
+  }
+
+  /// Why the window holds back the command with this id now, or null. The id need not be in the
+  /// layer.
+  public @Nullable String heldReason(String id) {
+    return held.apply(id);
   }
 
   /// Removes the action with this id.
@@ -241,6 +255,8 @@ public final class SiteActions {
   /// @throws IllegalArgumentException if the layer has no action with the id
   public @Nullable String unavailableReason(String id) {
     var action = require(id);
+    var waiting = held.apply(id);
+    if (waiting != null) return waiting;
     String reason;
     RuntimeException failed = null;
     try {
@@ -287,7 +303,7 @@ public final class SiteActions {
   }
 
   private void runNow(SiteAction action) {
-    if (actions.get(action.id()) == action) {
+    if (actions.get(action.id()) == action && held.apply(action.id()) == null) {
       action.handler().run();
     }
   }

@@ -53,6 +53,7 @@ import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointTestHooks;
@@ -3683,6 +3684,47 @@ class ProposalWorkspaceTest {
     assertEquals(GATE, read("gate.ae"));
     assertNull(reason("checkpoint.save"));
     assertEquals(1, opened.get());
+  }
+
+  @Test
+  void aCommandNobodySortedWaitsForTheRestoreHoweverItIsRun() throws Exception {
+    interruptRestore();
+    var ran = new AtomicInteger();
+    var action =
+        SiteActions.SiteAction.of("sample.do-something", "Do something", ran::incrementAndGet);
+    var lockFile = site.resolve(".ae/solver-store-accept.lock");
+    try (var channel = FileChannel.open(lockFile, StandardOpenOption.WRITE);
+        var lock = channel.lock()) {
+      assertTrue(lock.isValid());
+      openWindow();
+      var waiting = ui(() -> view.proposals().restoreReason());
+      assertNotNull(waiting);
+      SwingUtilities.invokeAndWait(() -> {
+        view.siteActions().register(action);
+        assertEquals(waiting, view.unavailableReason(action.id()));
+        assertEquals(waiting, view.siteActions().unavailableReason(action.id()));
+        view.run(action.id());
+        assertEquals(waiting, view.statusBar().message());
+        view.siteActions().run(action.id());
+        assertTrue(view.siteActions().availableInvocation(action.id()).isEmpty());
+        assertEquals(0, ran.get());
+        // The Render view's buttons move the camera without going through a command.
+        var renders = view.view3dPane().renders();
+        assertEquals(waiting, renders.cameraUnavailable("render.orbit-left"));
+        // Neither does an extension that asks for its tool, or a note added on the canvas.
+        assertEquals(waiting, view.siteActions().heldReason("extension.sample.tool.shape"));
+        var note =
+            AnnotationsTestHooks.addAt(
+                WorkspaceTestSupport.component(view, AnnotationsPanel.class),
+                new Annotation.Position(1, 2, 3),
+                "Check the edge");
+        assertTrue(note.isCompletedExceptionally());
+      });
+    }
+    until(() -> ui(() -> view.proposals().restoreReason() == null));
+    assertNull(reason(action.id()));
+    run(action.id());
+    assertEquals(1, ran.get());
   }
 
   private void assertConversionBlocked(String waiting) throws Exception {
