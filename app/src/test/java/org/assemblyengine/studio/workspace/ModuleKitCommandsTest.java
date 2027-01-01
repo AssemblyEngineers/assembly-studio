@@ -25,6 +25,7 @@ import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.LinkSite;
+import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions;
@@ -298,13 +299,9 @@ class ModuleKitCommandsTest {
   }
 
   private void select(String element, String kit) throws Exception {
-    awaitState(
-        () -> {
-          view.reveal("bay." + element);
-          return kit(module).equals(Optional.of(kit));
-        },
-        "the kit of " + element,
-        60);
+    WorkspaceTestSupport.awaitLoaded(view);
+    SwingUtilities.invokeAndWait(() -> view.reveal("bay." + element));
+    awaitState(() -> kit(module).equals(Optional.of(kit)), "the kit of " + element, 60);
   }
 
   private static String action(String local) {

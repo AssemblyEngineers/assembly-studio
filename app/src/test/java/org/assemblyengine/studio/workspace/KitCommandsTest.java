@@ -908,12 +908,19 @@ class KitCommandsTest {
 
       var refused = site.ask("kit.new");
       site.type("kitName", "during_a_turn");
-      edt(() -> {
-        refused.primaryButton().doClick(0);
-        // An agent begins before the engine has answered.
-        site.view.proposals().prepareAgentTurn();
-        return null;
-      });
+      var review =
+          org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals(
+              site.view.proposals());
+      awaitState(
+          () -> {
+            if (review.agentTurnUnavailableReason() != null) return false;
+            refused.primaryButton().doClick(0);
+            // An agent begins before the engine has answered.
+            site.view.proposals().prepareAgentTurn();
+            assertTrue(site.view.proposals().agentOwnsDisk());
+            return true;
+          },
+          "agent checkpoint controls");
       site.awaitProblem(refused, "Wait for the agent to finish before creating a kit.");
       assertFalse(Files.exists(site.root().resolve("bay/data/kits/during_a_turn.aekit")));
     }
