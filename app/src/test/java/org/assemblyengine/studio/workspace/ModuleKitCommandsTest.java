@@ -76,7 +76,6 @@ class ModuleKitCommandsTest {
     write("data/kits/yard.aekit", YARD);
     write("data/kits/other.aekit", YARD.replace("kit yard", "kit other"));
     write("data/kits/broken.aekit", YARD.replace("s = stone", "s = stone q = rim"));
-    write(".cache/hidden.aekit", YARD);
     write("data/a/b/c/d/e/f/g/deep.aekit", YARD);
     write("data/tables/rows.csv", "a\n");
     write("data/kits/huge.aekit", "#".repeat(1024 * 1024 + 1));
@@ -200,6 +199,7 @@ class ModuleKitCommandsTest {
 
   @Test
   void aKitStudiosChooserWouldNotOpenIsRefusedWithASentence() throws Exception {
+    write("bay/.cache/hidden.aekit", YARD);
     write("bay/data/.old/kept.aekit", YARD.replace("kit yard", "kit kept"));
     var outside = Files.writeString(temporary.resolve("outside.aekit"), YARD);
     Files.createSymbolicLink(site.resolve("bay/data/kits/away.aekit"), outside);
@@ -219,11 +219,17 @@ class ModuleKitCommandsTest {
     // There is a file at each of these, and only the command finds that Studio doesn't open it.
     var searched =
         Map.of(
-            "../../outside.aekit", "There’s no kit ../../outside.aekit in this site.",
+            "../../../outside.aekit", "There’s no kit ../../../outside.aekit in this site.",
             "../.cache/hidden.aekit", "There’s no kit ../.cache/hidden.aekit in this site.",
             "a/b/c/d/e/f/g/deep.aekit", "There’s no kit a/b/c/d/e/f/g/deep.aekit in this site.",
             "kits/huge.aekit", "Studio couldn’t read bay/data/kits/huge.aekit.");
-    for (var refusal : searched.entrySet()) assertRefused(refusal.getKey(), refusal.getValue());
+    var data = site.resolve("bay/data");
+    assertTrue(Files.isSameFile(outside, data.resolve("../../../outside.aekit")));
+    for (var refusal : searched.entrySet()) {
+      var file = data.resolve(refusal.getKey()).normalize();
+      assertTrue(Files.isRegularFile(file), file.toString());
+      assertRefused(refusal.getKey(), refusal.getValue());
+    }
     // An absolute path is no name a design writes.
     var absolute = temporary.resolve("outside.aekit").toString();
     ask("kit.open", absolute);
