@@ -28,10 +28,38 @@ final class ExtensionFixtures {
   }
 
   static Map<String, byte[]> component(Path site) throws Exception {
+    return component(site, "fixture.test");
+  }
+
+  private static Map<String, byte[]> component(Path site, String id) throws Exception {
     var lock = Json.object(Json.read(site.resolve("ae.lock")));
-    String fingerprint = (String) Json.object(lock.get("components")).get("fixture.test");
+    String fingerprint = (String) Json.object(lock.get("components")).get(id);
     return entries(
         Files.readAllBytes(site.resolve(".ae/components/" + fingerprint.substring(7) + ".jar")));
+  }
+
+  /// Change one component's declaration and release, keeping all other pins and libraries.
+  static void replace(
+      Path site, String id, Map<String, Object> members, String release) throws Exception {
+    var entries = component(site, id);
+    var descriptor =
+        Json.object(Json.parse(new String(entries.get("component.json"), StandardCharsets.UTF_8)));
+    descriptor.putAll(members);
+    entries.put("component.json", Json.encode(descriptor).getBytes(StandardCharsets.UTF_8));
+    if (release.isEmpty()) {
+      entries.remove("META-INF/MANIFEST.MF");
+    } else {
+      entries.put(
+          "META-INF/MANIFEST.MF",
+          ("Manifest-Version: 1.0\r\nImplementation-Version: " + release + "\r\n\r\n")
+              .getBytes(StandardCharsets.UTF_8));
+    }
+    byte[] jar = archive(entries);
+    String digest = LockedModules.digest(jar);
+    Files.write(site.resolve(".ae/components/" + digest + ".jar"), jar);
+    var lock = Json.object(Json.read(site.resolve("ae.lock")));
+    Json.object(lock.get("components")).put(id, "sha256:" + digest);
+    Files.writeString(site.resolve("ae.lock"), Json.encode(lock));
   }
 
   static String pin(Path site, Map<String, byte[]> entries) throws Exception {
