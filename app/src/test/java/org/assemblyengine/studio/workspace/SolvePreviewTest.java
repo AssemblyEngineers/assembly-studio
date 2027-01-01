@@ -15,6 +15,7 @@ import java.awt.Container;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -603,6 +604,79 @@ class SolvePreviewTest {
     assertEquals(List.of("start", "cancel"), answers);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aLateExplanationLetsTheFirstPressStartTheSolve(boolean mouse) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      content.set(previewOf(new SolveContent.Row("trunk", null, null, false, null)));
+      ask();
+      content.set(previewOf(explained("trunk")));
+      start(mouse);
+      assertFalse(preview.waiting());
+    });
+    assertEquals(List.of("start"), answers);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aChangedElementNeedsConfirmationEvenWithTheSameCommand(boolean mouse) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      content.set(previewOf(explained("trunk")));
+      ask();
+      content.set(previewOf(new SolveContent.Row("branch", null, null, false, null)));
+      start(mouse);
+      assertEquals(List.of(), answers);
+      assertEquals(List.of("branch"), labels(card(), "solvePreviewElement"));
+      content.set(previewOf(explained("branch")));
+      preview.refresh();
+      assertEquals(
+          List.of("Changed since the last solve"), labels(card(), "solvePreviewElementReason"));
+      assertConfirmation();
+      start(mouse);
+    });
+    assertEquals(List.of("start"), answers);
+  }
+
+  @Test
+  void aChangedSurveyInputNeedsConfirmation() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      content.set(previewOf(SolveContent.Row.field("From", "X 1, Y 2, Z 3")));
+      ask();
+      content.set(previewOf(SolveContent.Row.field("From", "X 4, Y 2, Z 3")));
+      start(false);
+      assertEquals(List.of(), answers);
+      assertConfirmation();
+    });
+  }
+
+  private static SolveContent.Row explained(String name) {
+    return new SolveContent.Row(
+        name, "Changed since the last solve", "The solved data is stale.", false, null);
+  }
+
+  private static SolveContent previewOf(SolveContent.Row row) {
+    return new SolveContent("Solve", "Note.", List.of(row), List.of(), "", SHOWN, null);
+  }
+
+  private void start(boolean mouse) {
+    if (!mouse) {
+      press(card(), KeyEvent.VK_ENTER);
+      return;
+    }
+    layOut(preview);
+    var button = find(card(), "solvePreviewStart");
+    for (int id : List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) {
+      button.dispatchEvent(new MouseEvent(button, id, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1));
+    }
+  }
+
+  private void assertConfirmation() {
+    assertTrue(find(card(), "solvePreviewReason").isVisible());
+    assertEquals(
+        "The preview changed. Check it and press Solve again to continue.",
+        text(card(), "solvePreviewReason"));
+  }
+
   // Plant: Enter runs a command the builder has not seen after the site changed under the preview.
   @Test
   void aChangeIsShownBeforeEnterRunsIt() throws Exception {
@@ -613,6 +687,7 @@ class SolvePreviewTest {
       press(card(), KeyEvent.VK_ENTER);
       assertEquals(SHOWN + "a", command(card()));
       assertEquals(List.of(), answers);
+      assertConfirmation();
       press(card(), KeyEvent.VK_ENTER);
     });
     assertEquals(List.of("start"), answers);

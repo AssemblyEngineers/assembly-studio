@@ -52,6 +52,7 @@ final class SolvePreviewCard extends StudioPanel {
   private final JButton cancel = Buttons.secondary("Cancel");
   private final JButton solve = Buttons.primary("Solve");
   private @Nullable SolveContent content;
+  private boolean confirmingChange;
 
   SolvePreviewCard(Runnable start, Runnable dismiss) {
     super(new BorderLayout(0, StudioTheme.px("space-12")));
@@ -140,8 +141,15 @@ final class SolvePreviewCard extends StudioPanel {
   /// Shows a solve the builder has just asked for, with its command unfolded whatever was folded on
   /// the card before.
   void ask(SolveContent first) {
+    confirmingChange = false;
     command.open();
     show(first);
+  }
+
+  /// Keep the request to confirm through background refreshes of the preview.
+  void confirmChange(SolveContent next) {
+    confirmingChange = true;
+    show(next);
   }
 
   /// What the card shows now.
@@ -170,12 +178,16 @@ final class SolvePreviewCard extends StudioPanel {
           next.command());
     var why = next.unavailable();
     Buttons.block(solve, why);
-    reason.setText(why == null ? "" : why);
-    reason.setVisible(why != null);
+    if (why != null) confirmingChange = false;
+    reason.setText(
+        confirmingChange
+            ? "The preview changed. Check it and press " + next.run() + " again to continue."
+            : why == null ? "" : why);
+    reason.setVisible(why != null || confirmingChange);
     revalidate();
     repaint();
     if (held != null) restore(held);
-    else if (focused == reason && why == null) takeFocus();
+    else if (focused == reason && !reason.isVisible()) takeFocus();
   }
 
   /// The line that has the keys, by what it says and which of the lines saying that it is.

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -71,6 +72,16 @@ record SolveContent(
     static Row field(String label, String value) {
       return new Row(label, value, null, false, null, true);
     }
+
+    /// A late explanation of why an element needs solving leaves the run unchanged. A survey field
+    /// uses the same slot for an input to the run.
+    boolean sameRunAs(Row other) {
+      return element.equals(other.element)
+          && waiting == other.waiting
+          && Objects.equals(problem, other.problem)
+          && field == other.field
+          && (!field || Objects.equals(reason, other.reason));
+    }
   }
 
   private static final String EVERYTHING = "Solve everything out of date";
@@ -84,6 +95,19 @@ record SolveContent(
   SolveContent {
     rows = List.copyOf(rows);
     findings = List.copyOf(findings);
+  }
+
+  boolean sameRunAs(SolveContent other) {
+    if (!title.equals(other.title)
+        || !findings.equals(other.findings)
+        || !Objects.equals(command, other.command)
+        || !run.equals(other.run)
+        || !Objects.equals(unavailable, other.unavailable)
+        || rows.size() != other.rows.size()) return false;
+    for (int i = 0; i < rows.size(); i++) {
+      if (!rows.get(i).sameRunAs(other.rows.get(i))) return false;
+    }
+    return true;
   }
 
   /// A solve's content.

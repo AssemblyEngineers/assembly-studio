@@ -206,12 +206,15 @@ final class SolvePreview extends StudioLayers {
   private void start() {
     var asked = question;
     if (asked == null) return;
-    // What runs is what was shown: a change the builder has not seen is shown first.
+    // Show the very answer that needs another confirmation, even if the engine changes again.
     var content = asked.read().get();
-    if (!content.equals(card.content()) || content.unavailable() != null) {
-      refresh();
+    if (!content.sameRunAs(requireNonNull(card.content()))) {
+      card.confirmChange(content);
+      revalidate();
+      repaint();
       return;
     }
+    if (content.unavailable() != null) return;
     close();
     asked.start().run();
   }
