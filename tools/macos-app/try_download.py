@@ -76,17 +76,19 @@ END
 # mark it leaves on the app when a person clicks Open.
 OPEN = """
 app="/Applications/Assembly Studio.app"
-log="$HOME/Library/Logs/Assembly Studio/runtime.log"
+logs="$HOME/Library/Logs/Assembly Studio"
+# Studio's own log. The launcher's runtime.log beside it says why a start failed.
+says() { grep -rhE --include='studio-*.log' "$1" "$logs" 2>/dev/null; }
 mark=$(xattr -p com.apple.quarantine "$app")
 xattr -w com.apple.quarantine "01c1;${mark#*;}" "$app"
 open "$app" --args --site ~/world > /tmp/open.log 2>&1 &
 for i in {1..60}; do
-  grep -qs 'stage=first-window-shown' "$log" && grep -q 'engine ready' "$log" && break
+  says 'stage=first-window-shown' >/dev/null && says 'engine ready' >/dev/null && break
   sleep 1
 done
-grep -E 'first-window-shown|engine ready' "$log" 2>/dev/null
-grep -q 'stage=first-window-shown' "$log" && grep -q 'engine ready' "$log" || {
-  echo "Studio did not open the world."; cat /tmp/open.log "$log"; exit 1
+says 'first-window-shown|engine ready'
+says 'stage=first-window-shown' >/dev/null && says 'engine ready' >/dev/null || {
+  echo "Studio did not open the world."; cat /tmp/open.log "$logs"/*.log; exit 1
 }
 ps -axo command | grep -q "^$app/Contents/app/engine/jdk/bin/java .*Main serve" || {
   echo "Studio is not using the engine it comes with."; exit 1
