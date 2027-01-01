@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepares a release of the Assembly Studio app, as a draft on GitHub for a maintainer to publish.
 
-    tools/macos-app/release.py --ae 0.6.0
+    tools/macos-app/release.py --ae <version>
 
 It releases the commit at the end of main, under studioVersion in gradle.properties, with the `ae`
 of a published engine release inside. It builds the app, has Apple notarize it, and tries the disk
