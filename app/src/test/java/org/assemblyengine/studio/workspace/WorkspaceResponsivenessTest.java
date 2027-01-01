@@ -29,7 +29,6 @@ import jdk.jfr.StackTrace;
 import jdk.jfr.Timespan;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.EdtBenchmark;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -88,7 +87,7 @@ class WorkspaceResponsivenessTest {
     for (int i = 0; i < 2_000; i++)
       Files.writeString(site.resolve("survey-" + i + ".txt"), "Survey note\n");
     var preferences = fixture.preferences(temporary.resolve("studio"));
-    var model = DemoSite.openLocal(site);
+    var model = EarthworksWorkspaceFixture.world(fixture);
     var engine = (LanguageServerSession) model.lsp();
     try {
       onEdt(() -> {
@@ -113,15 +112,16 @@ class WorkspaceResponsivenessTest {
     EngineWaits.awaitResponsive(engine, 60);
     engine
         .setContext(
-            LanguageContext.Change.select(selector(workspace.site().resolve(".ae/snapshots"))),
-            LanguageContext.Change.select(selector(workspace.site().resolve(".ae/registry"))))
+            LanguageContext.Change.select(
+                selector(workspace.site().resolve(".ae-world/snapshots"))),
+            LanguageContext.Change.select(selector(workspace.site().resolve(".ae-world/registry"))))
         .get(60, TimeUnit.SECONDS);
     await(
-        () -> engine.elements().stream().anyMatch(element -> element.name().equals("grade")),
+        () -> engine.elements().stream().anyMatch(element -> element.name().equals("bay.grade")),
         "grade compiled");
     onEdt(() -> {
       view.setSize(WIDTH, HEIGHT);
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
     await(
         () ->
@@ -267,7 +267,7 @@ class WorkspaceResponsivenessTest {
     assertNotNull(site);
     meter.start("views-and-selection");
     for (int i = 0; i < 12; i++) {
-      var element = i % 2 == 0 ? "berm" : "grade";
+      var element = i % 2 == 0 ? "bay.berm" : "bay.grade";
       var mode = modes[i % modes.length];
       frame(() -> {
         preview.setMode(mode);
@@ -318,7 +318,7 @@ class WorkspaceResponsivenessTest {
       int at = source.getText().indexOf("level = -60");
       assertTrue(at >= 0);
       source.replaceRange("level = -61", at, at + "level = -60".length());
-      view.reveal("grade");
+      view.reveal("bay.grade");
     });
     await(() -> edt(() -> view.unavailableReason(SOLVE) == null), "Solve available");
     meter.start("solve-review");
