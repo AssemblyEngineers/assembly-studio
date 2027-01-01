@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -35,6 +36,7 @@ import org.assemblyengine.studio.extensions.ExtensionSession.UnavailableExtensio
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.SwingTestSignals;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,6 +62,238 @@ class ExtensionSessionTest {
     edt(() -> {
       for (var session : sessions) session.close();
       return null;
+    });
+  }
+
+  @Test
+  void refusedWorldStartsNothingAndALockRepairNeedsNoReopen() throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    StandInComponent.pin(site, "pulse", List.of());
+    StandInComponent.pin(site, "chime", List.of("pulse"));
+    ExtensionFixtures.replace(
+        site, "chime", Map.of("minimumVersions", Map.of("pulse", "2.0.0")), "1.0.0");
+    ExtensionFixtures.replace(site, "pulse", Map.of("compatibleSince", "1.0.0"), "1.9.0");
+    var engine = new ComponentCompatibilityTest.Engine();
+    var asks = new AtomicInteger();
+    var session = openWorld(site, engine, asks);
+    var request = engine.next();
+    assertEquals(
+        LockedModules.digest(Files.readAllBytes(site.resolve("world.lock"))), request.lock());
+    assertEquals(0, asks.get());
+    var message = "chime requires pulse 2.0.0 or later, but the world locks pulse 1.9.0.";
+    var help = "Run ae component add chime pulse --distribution <file> --replace.";
+    request
+        .reply()
+        .complete(
+            Map.of(
+                "state",
+                "refused",
+                "lock",
+                request.lock(),
+                "findings",
+                List.of(Map.of("code", "AE8006", "message", message, "help", help))));
+    session.ready().get(5, TimeUnit.SECONDS);
+    assertTrue(edt(() -> session.loadedModules().isEmpty()));
+    assertEquals(0, asks.get());
+    assertEquals("AE8006 " + message + "\n" + help, edt(() -> notices.getFirst().message()));
+
+    ExtensionFixtures.replace(site, "pulse", Map.of("compatibleSince", "1.0.0"), "2.0.0");
+    var next = engine.next();
+    assertEquals(LockedModules.digest(Files.readAllBytes(site.resolve("world.lock"))), next.lock());
+    next.compatible();
+    SwingTestSignals.awaitState(() -> session.loadedModules().size() == 3, "the repaired modules");
+    assertEquals(List.of("fixture.test", "pulse", "chime"), edt(() -> names(session)));
+    assertEquals(3, asks.get());
+  }
+
+  @Test
+  void aProviderFloorAndMissingReleaseKeepAllPartsOffWithEachFindingIntact() throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    StandInComponent.pin(site, "pulse", List.of());
+    StandInComponent.pin(site, "chime", List.of("pulse"));
+    StandInComponent.pin(site, "echo", List.of());
+    StandInComponent.pin(site, "note", List.of("echo"));
+    ExtensionFixtures.replace(site, "pulse", Map.of("compatibleSince", "2.0.0"), "2.1.0");
+    ExtensionFixtures.replace(
+        site, "chime", Map.of("minimumVersions", Map.of("pulse", "1.0.0")), "1.0.0");
+    ExtensionFixtures.replace(
+        site, "note", Map.of("minimumVersions", Map.of("echo", "1.0.0")), "1.0.0");
+    var engine = new ComponentCompatibilityTest.Engine();
+    var asks = new AtomicInteger();
+    var session = openWorld(site, engine, asks);
+    var request = engine.next();
+    var first = "pulse 2.1.0 supports consumers from 2.0.0, but chime asks for 1.0.0.";
+    var second = "note requires echo 1.0.0, but echo has no release.";
+    var help = "Replace the locked components.";
+    request
+        .reply()
+        .complete(
+            Map.of(
+                "state",
+                "refused",
+                "lock",
+                request.lock(),
+                "findings",
+                List.of(
+                    Map.of("code", "AE8006", "message", first, "help", help),
+                    Map.of("code", "AE8006", "message", second, "help", help))));
+    session.ready().get(5, TimeUnit.SECONDS);
+    assertEquals(0, asks.get());
+    assertTrue(edt(() -> session.loadedModules().isEmpty()));
+    assertEquals(
+        List.of("AE8006 " + first + "\n" + help, "AE8006 " + second + "\n" + help),
+        edt(() -> notices.stream().map(Notice::message).toList()));
+  }
+
+  @Test
+  void aMissingPartBlocksItsDependentButNotTheIndependentModule() throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    var digest = StandInComponent.pin(site, "pulse", List.of());
+    StandInComponent.pin(site, "chime", List.of("pulse"));
+    Files.delete(site.resolve(".ae/components/" + digest + ".jar"));
+    var engine = new ComponentCompatibilityTest.Engine();
+    var asks = new AtomicInteger();
+    var session = openWorld(site, engine, asks);
+    var request = engine.next();
+    var missing = Map.of("code", "AE8006", "message", "Missing pulse.", "help", "Restore pulse.");
+    var dependent =
+        Map.of("code", "AE8006", "message", "chime requires pulse.", "help", "Restore pulse.");
+    request
+        .reply()
+        .complete(
+            Map.of(
+                "state",
+                "compatible",
+                "lock",
+                request.lock(),
+                "blocked",
+                List.of(
+                    Map.of("id", "chime", "finding", dependent),
+                    Map.of("id", "pulse", "finding", missing))));
+    session.ready().get(5, TimeUnit.SECONDS);
+    assertEquals(List.of("fixture.test"), edt(() -> names(session)));
+    assertEquals(1, asks.get());
+    assertEquals(
+        List.of(
+            "AE8006 chime requires pulse.\nRestore pulse.",
+            "AE8006 Missing pulse.\nRestore pulse."),
+        edt(() -> notices.stream().map(Notice::message).toList()));
+  }
+
+  @Test
+  void changedTwiceRequiresAnExplicitRetryAndAClosedWindowCancelsIt() throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    var engine = new ComponentCompatibilityTest.Engine();
+    var asks = new AtomicInteger();
+    var session = openWorld(site, engine, asks);
+    engine.next().reply().complete(Map.of("state", "changed"));
+    engine.next().reply().complete(Map.of("state", "changed"));
+    session.ready().get(5, TimeUnit.SECONDS);
+    assertTrue(edt(session::canRetry));
+    assertTrue(engine.idle());
+    assertEquals(0, asks.get());
+    SwingUtilities.invokeAndWait(session::retry);
+    var pending = engine.next();
+    SwingUtilities.invokeAndWait(session::close);
+    SwingTestSignals.awaitState(pending.reply()::isCancelled, "the withdrawn request");
+    assertEquals(0, asks.get());
+  }
+
+  @Test
+  void aChangedLockWithdrawsTheOldRequestBeforeConsent() throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    var engine = new ComponentCompatibilityTest.Engine();
+    var asks = new AtomicInteger();
+    var session = openWorld(site, engine, asks);
+    var previous = engine.next();
+    Files.writeString(site.resolve("world.lock"), "\n", StandardOpenOption.APPEND);
+    var next = engine.next();
+    assertFalse(previous.lock().equals(next.lock()));
+    previous.compatible();
+    assertEquals(0, asks.get());
+    next.compatible();
+    session.ready().get(5, TimeUnit.SECONDS);
+    assertEquals(1, asks.get());
+    assertEquals(List.of("fixture.test"), edt(() -> names(session)));
+  }
+
+  @Test
+  void aLockChangedInsideThePromptCannotSaveOrUseThatAnswer() throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    var world = ExtensionFixtures.world(site);
+    var engine = new ComponentCompatibilityTest.Engine();
+    var session =
+        edt(() -> {
+          var opening =
+              new ExtensionSession(
+                  site,
+                  world,
+                  engine.server(),
+                  temporary.resolve("state"),
+                  (name, fingerprint, reply) -> {
+                    var loop =
+                        java.awt.Toolkit.getDefaultToolkit()
+                            .getSystemEventQueue()
+                            .createSecondaryLoop();
+                    Thread.startVirtualThread(() -> {
+                      try {
+                        Files.writeString(
+                            site.resolve("world.lock"), "\n", StandardOpenOption.APPEND);
+                        engine.next().reply().complete(Map.of("state", "unavailable"));
+                      } catch (Exception failure) {
+                        throw new IllegalStateException(failure);
+                      } finally {
+                        SwingUtilities.invokeLater(loop::exit);
+                      }
+                    });
+                    loop.enter();
+                    return true;
+                  },
+                  notices::add,
+                  notices::add);
+          sessions.add(opening);
+          opening.start(host(site));
+          return opening;
+        });
+    engine.next().compatible();
+    session.ready().get(5, TimeUnit.SECONDS);
+    assertTrue(edt(session::canRetry));
+    assertTrue(edt(() -> session.loadedModules().isEmpty()));
+    assertTrue(edt(session::rememberedDecisions).get(5, TimeUnit.SECONDS).isEmpty());
+  }
+
+  @Test
+  void aWorldWithoutComponentsNeedsNoAnswer() throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve("site")).toRealPath();
+    Files.writeString(site.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}");
+    var engine = new ComponentCompatibilityTest.Engine();
+    var asks = new AtomicInteger();
+    var session = openWorld(site, engine, asks);
+    session.ready().get(5, TimeUnit.SECONDS);
+    assertTrue(engine.idle());
+    assertEquals(0, asks.get());
+    assertFalse(edt(session::canRetry));
+  }
+
+  private ExtensionSession openWorld(
+      Path site, ComponentCompatibilityTest.Engine engine, AtomicInteger asks) throws Exception {
+    var world = ExtensionFixtures.world(site);
+    return edt(() -> {
+      var session =
+          new ExtensionSession(
+              site,
+              world,
+              engine.server(),
+              temporary.resolve("state"),
+              (name, fingerprint, reply) -> {
+                asks.incrementAndGet();
+                return true;
+              },
+              notices::add,
+              notices::add);
+      sessions.add(session);
+      session.start(host(site));
+      return session;
     });
   }
 
