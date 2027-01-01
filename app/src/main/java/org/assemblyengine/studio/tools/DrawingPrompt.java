@@ -1544,8 +1544,10 @@ public final class DrawingPrompt extends StudioPanel {
       }
       boolean stackedFinish = finishWhy.isVisible();
       if (finishWhy.isVisible()) {
-        // Stacked, the keys share a column, so the wider of the two is beside the finish.
-        int keyColumn = Math.max(keyWidth(cancelKey), keyWidth(finishKey));
+        // Stacked, the keys share a column, so the widest of them is beside the finish. Picking's
+        // key joins them where it has a row of its own, which isn't decided yet.
+        int keyColumn =
+            Math.max(keyWidth(pickKey), Math.max(keyWidth(cancelKey), keyWidth(finishKey)));
         int reasonWidth =
             Math.max(1, maxButtons - finish.getPreferredSize().width - keyColumn - buttonGap);
         wrapReason(finishWhy, finishWhy.getToolTipText(), reasonWidth);

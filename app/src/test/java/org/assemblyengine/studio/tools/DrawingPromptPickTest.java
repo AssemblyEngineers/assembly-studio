@@ -23,6 +23,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// When the prompt offers to pick elements, and what the button says and does.
@@ -188,8 +189,39 @@ class DrawingPromptPickTest {
     });
   }
 
+  /// From the narrowest pane the dock allows, the finish button keeps its whole label beside the
+  /// reason why it waits and the keys, also when picking has a longer shortcut.
+  @ParameterizedTest
+  @CsvSource({
+    "NEW, alt shift P",
+    "EXISTING, alt shift P",
+    "NEW, ctrl alt shift meta P",
+    "EXISTING, ctrl alt shift meta P"
+  })
+  void theFinishKeepsItsWholeLabelBesideItsReason(String element, String keys) throws Exception {
+    var session = open(BOTH, Element.valueOf(element));
+    var reason = "Place at least 2 points or pick an element first.";
+    SwingUtilities.invokeAndWait(() -> {
+      for (int width = 300; width <= 700; width++) {
+        var prompt = new DrawingPrompt(action(keys));
+        prompt.commands(id -> "tools.commit".equals(id) ? reason : null, id -> {});
+        update(prompt, session);
+        layOut(prompt, width);
+        assertFits(prompt);
+        var finish = button(prompt, "Save edit");
+        var at = bounds(prompt, finish);
+        assertTrue(new Rectangle(prompt.getSize()).contains(at), "Inside at " + width);
+        finish.setPreferredSize(null);
+        assertEquals(finish.getPreferredSize().width, at.width, "Not cut short at " + width);
+      }
+    });
+  }
+
   private static DrawingPrompt layOut(ToolSession session, int width) {
-    var prompt = prompt(new DrawingPrompt(), session);
+    return layOut(prompt(new DrawingPrompt(), session), width);
+  }
+
+  private static DrawingPrompt layOut(DrawingPrompt prompt, int width) {
     var size = prompt.fit(width);
     prompt.setSize(width, size.height);
     layoutAll(prompt);
