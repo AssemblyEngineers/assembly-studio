@@ -343,6 +343,22 @@ class ServerEditPanelTest {
   }
 
   @Test
+  void aServersFileInsideAWorldSuggestsTheConfigurationFolder() throws Exception {
+    Files.writeString(directory.resolve("world.ae"), "world hall { language = 1 }\n");
+    var written = new AtomicBoolean();
+    var panel = panel(ServerEditPanel.Mode.ADD_SERVER, null, written);
+    fill(panel, "second", "25590", TYPED_KEY, "/sites/new");
+    onEdt(panel::review);
+    onEdt(() -> ((JButton) find(panel, "serverEditWrite")).doClick());
+    waitFor(() -> !((JTextArea) find(panel, "serverEditFailure")).getText().isEmpty());
+    var message = ((JTextArea) find(panel, "serverEditFailure")).getText();
+    assertTrue(message.contains("inside a world folder"), message);
+    assertTrue(message.contains("Studio’s configuration folder"), message);
+    assertFalse(written.get());
+    assertEquals(FILE, Files.readString(path));
+  }
+
+  @Test
   void aFileThatChangedAfterTheDiffWasShownIsNotOverwritten() throws Exception {
     var written = new AtomicBoolean();
     var panel = panel(ServerEditPanel.Mode.ADD_SERVER, null, written);

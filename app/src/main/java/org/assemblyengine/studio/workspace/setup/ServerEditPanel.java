@@ -568,12 +568,7 @@ final class ServerEditPanel extends DialogScaffold {
         } catch (ExecutionException e) {
           var cause = e.getCause();
           needsFreshFile = true;
-          var headline =
-              cause instanceof ServersFile.ChangedException
-                      || cause instanceof ServersFile.WriteException
-                      || cause instanceof NewerWorld.Refused
-                  ? cause.getMessage()
-                  : "Studio couldn’t save the servers file.";
+          var headline = writeFailure(cause);
           String detail =
               cause instanceof IOException io && io.getCause() != null
                   ? io.getCause().getMessage()
@@ -590,6 +585,15 @@ final class ServerEditPanel extends DialogScaffold {
   @Override
   protected boolean canDismiss() {
     return !writing;
+  }
+
+  private static @Nullable String writeFailure(@Nullable Throwable cause) {
+    if (cause instanceof NewerWorld.Refused)
+      return "This servers file is inside a world folder. Studio can’t change it there. "
+          + "Choose a servers.json outside the world, such as the one in Studio’s configuration folder.";
+    if (cause instanceof ServersFile.ChangedException
+        || cause instanceof ServersFile.WriteException) return cause.getMessage();
+    return "Studio couldn’t save the servers file.";
   }
 
   private void showRetry(@Nullable String headline, @Nullable String detail) {
