@@ -21,7 +21,6 @@ import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.Theme;
@@ -39,7 +38,7 @@ import org.junit.jupiter.api.io.TempDir;
 /// settled compile stale whenever it has a finding, a pending solve among them, so everything that
 /// asks whether the design it reads is current must not take that flag for the answer.
 class RealDesignCurrentTest {
-  private static final Path GRADE = Path.of("grade.ae");
+  private static final Path GRADE = EarthworksWorkspaceFixture.WORLD_DESIGN;
   @TempDir Path temporary;
 
   @Test
@@ -51,7 +50,7 @@ class RealDesignCurrentTest {
       assertTrue(
           engine.diagnostics().stream().anyMatch(d -> "AE3005".equals(d.code())),
           "The fixture must report a pending solve: " + engine.diagnostics());
-      var now = awaitReaders(design, "Engine cells", List.of("grade", "berm"));
+      var now = awaitReaders(design, "Engine cells", List.of("bay.grade", "bay.berm"));
       SwingUtilities.invokeAndWait(() -> chooseGrade(view));
       assertEquals(
           ViewMode.PROFILE,
@@ -65,13 +64,14 @@ class RealDesignCurrentTest {
       assertEquals("Engine cells", now.summary(), "The preview is not old: " + now);
       assertEquals("", now.reason(), "Nothing asks to fix findings to update: " + now);
       assertEquals("2 elements, 1 element to solve", now.lastCheck());
-      assertTrue(now.treeBound().containsAll(List.of("grade", "berm")), now.toString());
+      assertTrue(now.treeBound().containsAll(List.of("bay.grade", "bay.berm")), now.toString());
       assertTrue(now.findings().contains("AE3005"), "the module sees the pending solve: " + now);
       assertPendingSolveCount(counted);
       assertTrue(
           engine.elements().stream()
               .anyMatch(e ->
-                  e.name().equals("grade") && engine.diagnostics().stream().anyMatch(e::contains)),
+                  e.name().equals("bay.grade")
+                      && engine.diagnostics().stream().anyMatch(e::contains)),
           "the scene can name the element that needs a solve");
       solveFromPlanRecovery(view, engine);
     } finally {
@@ -120,11 +120,12 @@ class RealDesignCurrentTest {
   private PendingDesign openPendingDesign() throws Exception {
     var fixture =
         EarthworksWorkspaceFixture.copyTo(temporary.resolve("site"), temporary.resolve("state"));
-    var grade = fixture.site().resolve(GRADE);
+    var source = fixture.site().resolve("grade.ae");
     // The saved solution no longer matches the declaration, so the engine reports AE3005.
-    var good = Files.readString(grade).replace("max = [10, -56, 10]", "max = [11, -56, 10]");
-    Files.writeString(grade, good);
-    var model = DemoSite.openLocal(fixture.site());
+    var good = Files.readString(source).replace("max = [10, -56, 10]", "max = [11, -56, 10]");
+    Files.writeString(source, good);
+    var model = fixture.world();
+    var grade = fixture.site().resolve(GRADE);
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);
     try {
@@ -133,7 +134,7 @@ class RealDesignCurrentTest {
       EngineWaits.await(
           engine,
           () ->
-              engine.elements().stream().anyMatch(e -> e.name().equals("grade"))
+              engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade"))
                   && engine.elementsSnapshot().isPresent()
                   && !engine.checkingDesign()
                   && engine.diagnostics().stream().anyMatch(d -> "AE3005".equals(d.code())),
@@ -172,7 +173,7 @@ class RealDesignCurrentTest {
     assertEquals(List.of("1 element to solve"), counted.listChips(), about);
     assertEquals(List.of("needs solve"), counted.listSeverities(), about);
     assertNull(counted.treeNote(), "no finding count on the file row: " + about);
-    assertEquals("grade.ae, needs solve", counted.treeDescription(), about);
+    assertEquals("bay/grade.ae, needs solve", counted.treeDescription(), about);
     assertEquals("NEEDS_SOLVE", counted.treeMark(), about);
     assertEquals(List.of("Needs solve"), counted.gutter(), about);
     assertEquals(0, counted.notices(), "no underline or hover for a pending step: " + about);
@@ -184,7 +185,7 @@ class RealDesignCurrentTest {
     assertEquals(List.of("1 error"), counted.listChips(), about);
     assertEquals(List.of("error"), counted.listSeverities(), about);
     assertEquals("1", counted.treeNote(), about);
-    assertEquals("grade.ae, 1 finding", counted.treeDescription(), about);
+    assertEquals("bay/grade.ae, 1 finding", counted.treeDescription(), about);
     assertEquals("ERROR", counted.treeMark(), about);
     assertEquals(1, counted.gutter().size(), about);
     assertEquals(1, counted.notices(), about);
@@ -193,10 +194,10 @@ class RealDesignCurrentTest {
   private static void solveFromPlanRecovery(WorkspaceView view, LanguageServerSession engine)
       throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      view.reveal("berm");
+      view.reveal("bay.berm");
       MenuBars.dispatch(view, "plan.again");
       var message = (JLabel) ExtensionUiFixture.named(view, "statusMessage");
-      assertEquals("Solve grade first.", message.getText());
+      assertEquals("Solve bay.grade first.", message.getText());
       var solve = (JButton) ExtensionUiFixture.named(view, "statusRecovery");
       assertTrue(solve.isVisible() && solve.isEnabled());
       assertEquals("Solve", solve.getText());
@@ -208,7 +209,8 @@ class RealDesignCurrentTest {
     } catch (AssertionError failure) {
       throw new AssertionError(onEdt(() -> solveRecoveryState(view, engine)), failure);
     }
-    assertEquals("grade", onEdt(() -> InspectorTestHooks.shownElement(view.elementInspector())));
+    assertEquals(
+        "bay.grade", onEdt(() -> InspectorTestHooks.shownElement(view.elementInspector())));
   }
 
   private static String solveRecoveryState(WorkspaceView view, LanguageServerSession engine) {
@@ -351,7 +353,7 @@ class RealDesignCurrentTest {
     var tree = WorkspaceTestSupport.component(view, JTree.class);
     for (int row = 0; row < tree.getRowCount(); row++) {
       var item = SiteTreeTest.item(tree.getPathForRow(row));
-      if (item.declaration() != null && item.declaration().name().equals("grade"))
+      if (item.declaration() != null && item.declaration().name().equals("bay.grade"))
         tree.setSelectionPath(tree.getPathForRow(row));
       if (GRADE.equals(item.file())) tree.expandPath(tree.getPathForRow(row));
     }

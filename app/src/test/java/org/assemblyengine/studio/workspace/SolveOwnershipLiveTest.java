@@ -47,6 +47,7 @@ import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -57,8 +58,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class SolveOwnershipLiveTest {
-  private static final Path PIERS = Path.of("piers.ae");
-  private static final String PIER = "pier_0034";
+  private static final Path PIERS = Path.of("bay/piers.ae");
+  private static final String PIER = "bay.pier_0034";
   private static final String SPRUCE = "\"minecraft:spruce_planks\"";
   private static final String GRADE_ACTION = "extension.earthworks.action.solve";
   private static final String GRADE_UNDO = "extension.earthworks.action.undo-grade";
@@ -72,14 +73,14 @@ class SolveOwnershipLiveTest {
   void keyboardSolveOptionsUndoThePublishedResultWithAnUnrelatedTopEdit(Theme theme)
       throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var unrelated = fixture.site().resolve("notes.ae");
-    Files.writeString(unrelated, "# before\n");
-    var model = DemoSite.openLocal(fixture.site());
+    Files.writeString(fixture.site().resolve("notes.ae"), "# before\n");
+    var model = fixture.world();
+    var unrelated = fixture.site().resolve("bay/notes.ae");
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(theme, model);
     try {
-      fixture.selectStoredInputs(engine);
-      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      fixture.selectWorldInputs(engine);
+      openElement(view, engine, EarthworksWorkspaceFixture.WORLD_DESIGN, "bay.grade");
       awaitGradeSolve(view);
       long sources = engine.designSourceRevision();
       DesignEditUndoTest.apply(view, unrelated, "# before", "# after");
@@ -89,7 +90,7 @@ class SolveOwnershipLiveTest {
       // opens on its result.
       assertTrue(engine.designSourceRevision() > sources, "the engine heard of notes.ae");
       awaitState(engine::designCurrent, "the engine to check notes.ae", 10);
-      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      openElement(view, engine, EarthworksWorkspaceFixture.WORLD_DESIGN, "bay.grade");
       awaitGradeSolve(view);
       awaitGradeSurface(view);
       assertPublishedUndo(view, theme);
@@ -173,12 +174,12 @@ class SolveOwnershipLiveTest {
   @Test
   void anOpenSolvePopupExpiresOnRegistrationSelectionOrConnectionChanges() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.LIGHT, model);
     try {
-      fixture.selectStoredInputs(engine);
-      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      fixture.selectWorldInputs(engine);
+      openElement(view, engine, EarthworksWorkspaceFixture.WORLD_DESIGN, "bay.grade");
       awaitGradeSolve(view);
       awaitGradeSurface(view);
       var runs = new AtomicInteger();
@@ -193,11 +194,11 @@ class SolveOwnershipLiveTest {
         assertReportReplacementClosesPopup(view, published, runs);
         var popup = openPublishedUndo(view);
         var stale = enabledGradeUndo(popup);
-        view.reveal("berm");
-        assertEquals("berm", InspectorTestHooks.shownElement(view.elementInspector()));
+        view.reveal("bay.berm");
+        assertEquals("bay.berm", InspectorTestHooks.shownElement(view.elementInspector()));
         assertExpired(popup, stale, runs);
       });
-      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      openElement(view, engine, EarthworksWorkspaceFixture.WORLD_DESIGN, "bay.grade");
       awaitGradeSolve(view);
       SwingUtilities.invokeAndWait(() -> {
         var popup = openPublishedUndo(view);
@@ -275,16 +276,16 @@ class SolveOwnershipLiveTest {
   @Test
   void workspaceUndoFallbackCannotReplayANewerStepWithTheSameName() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var unrelated = fixture.site().resolve("notes.ae");
-    Files.writeString(unrelated, "# before\n");
-    var model = DemoSite.openLocal(fixture.site());
+    Files.writeString(fixture.site().resolve("notes.ae"), "# before\n");
+    var model = fixture.world();
+    var unrelated = fixture.site().resolve("bay/notes.ae");
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.LIGHT, model);
     try {
-      fixture.selectStoredInputs(engine);
+      fixture.selectWorldInputs(engine);
       DesignEditUndoTest.apply(view, unrelated, "# before", "# first");
       DesignEditUndoTest.awaitAction(view, HISTORY_UNDO);
-      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      openElement(view, engine, EarthworksWorkspaceFixture.WORLD_DESIGN, "bay.grade");
       awaitGradeSolve(view);
       var stale =
           onEdt(() -> {
@@ -380,14 +381,16 @@ class SolveOwnershipLiveTest {
         }
         """);
     Files.writeString(
-        site.resolve(PIERS),
+        site.resolve("piers.ae"),
         """
         cells pier_0034 {
           box = { min = [24, 64, 99] max = [24, 69, 99] }
           block = "minecraft:spruce_planks"
         }
         """);
-    var model = DemoSite.openLocal(site);
+    var model =
+        DemoSite.openWorld(
+            WorldServeFixture.scope(engine, WorldServeFixture.convert(engine, site)).inspection());
     var preferences = EarthworksSite.preferences(temporary.resolve("state"), site, null, engine);
     var view =
         onEdt(() -> {
@@ -422,24 +425,24 @@ class SolveOwnershipLiveTest {
   @EnumSource(Theme.class)
   void selectingCellsInAnEarthworksSiteHidesTheLastSolve(Theme theme) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var marker = Path.of("marker.ae");
+    var marker = Path.of("bay/marker.ae");
     Files.writeString(
-        fixture.site().resolve(marker),
+        fixture.site().resolve("marker.ae"),
         """
         cells marker {
           box = { min = [1, -60, 1] max = [1, -60, 1] }
           block = "minecraft:stone"
         }
         """);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(theme, model);
     try {
-      fixture.selectStoredInputs(engine);
-      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      fixture.selectWorldInputs(engine);
+      openElement(view, engine, EarthworksWorkspaceFixture.WORLD_DESIGN, "bay.grade");
       awaitGradeSolve(view);
       SwingUtilities.invokeAndWait(() -> assertSolvePublicationRetiresWithItsAction(view));
-      openElement(view, engine, marker, "marker");
+      openElement(view, engine, marker, "bay.marker");
       assertNoSolve(view);
       SwingUtilities.invokeAndWait(() -> {
         var earthworks = context(view, "earthworks");
@@ -466,7 +469,7 @@ class SolveOwnershipLiveTest {
     var registration = earthworks.action(action);
     earthworks.publishSolveStatus(Optional.of(report("grade", action.id())));
     var binding = earthworks.solveBinding().orElseThrow();
-    assertEquals(EarthworksWorkspaceFixture.DESIGN.toString(), binding.declaration().path());
+    assertEquals(EarthworksWorkspaceFixture.WORLD_DESIGN.toString(), binding.declaration().path());
     registration.close();
     var replacement = earthworks.action(action);
     try {
@@ -481,32 +484,33 @@ class SolveOwnershipLiveTest {
   @Test
   void anEarthworkKeepsItsRepairReasonAndTheLandformKeepsItsSolveOwner() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    WorldServeFixture.convert(fixture.executable(), fixture.site());
     installOtherModule(fixture.site());
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var view = fixture.open(Theme.LIGHT, model);
     var engine = (LanguageServerSession) model.lsp();
     try {
-      fixture.selectStoredInputs(engine);
-      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      fixture.selectWorldInputs(engine);
+      openElement(view, engine, EarthworksWorkspaceFixture.WORLD_DESIGN, "bay.grade");
       awaitGradeSolve(view);
       assertReportsCannotRetargetGrade(view);
       replace(view, "replant = none", "replant = \"none");
-      awaitSource(view, engine, "grade", true);
+      awaitSource(view, engine, "bay.grade", true);
       var reason = "Fix the error in grade.ae to solve";
       awaitState(() -> reason.equals(solve(view).getToolTipText()), reason, 20);
       onEdt(() -> {
         var solve = solve(view);
-        assertEquals("Solve grade", solve.getText());
+        assertEquals("Solve bay.grade", solve.getText());
         assertEquals(reason, solve.getAccessibleContext().getAccessibleName());
         assertFalse(solve.isEnabled());
         assertNull(solve.getClientProperty("studio.actionId"));
         return null;
       });
       replace(view, "replant = \"none", "replant = none");
-      awaitSource(view, engine, "grade", false);
+      awaitSource(view, engine, "bay.grade", false);
       awaitGradeSolve(view);
-      SwingUtilities.invokeAndWait(() -> view.reveal("berm"));
-      var owner = "Select grade for berm’s solve controls.";
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.berm"));
+      var owner = "Select bay.grade for bay.berm’s solve controls.";
       awaitState(() -> owner.equals(solve(view).getToolTipText()), owner, 20);
       onEdt(() -> {
         var earthworks = context(view, "earthworks");
@@ -529,17 +533,18 @@ class SolveOwnershipLiveTest {
     var fixtureLock = Json.object(Json.read(testSite.resolve("ae.lock")));
     var pin = (String) Json.object(fixtureLock.get("components")).get("fixture.test");
     var jar = Path.of(".ae/components", pin.substring("sha256:".length()) + ".jar");
-    Files.copy(testSite.resolve(jar), site.resolve(jar));
-    var lockFile = site.resolve("ae.lock");
+    Files.copy(
+        testSite.resolve(jar), site.resolve(".ae-world/components").resolve(jar.getFileName()));
+    var lockFile = site.resolve("world.lock");
     var lock = Json.object(Json.read(lockFile));
     Json.object(lock.get("components")).put("fixture.test", pin);
     Files.writeString(lockFile, Json.encode(lock));
-    var siteFile = site.resolve("site.ae");
+    var siteFile = site.resolve("world.ae");
     var design = Files.readString(siteFile);
     Files.writeString(
         siteFile,
         design.replace("uses = [\"earthworks\"]", "uses = [\"earthworks\", \"fixture.test\"]"));
-    ExtensionUiFixture.rememberConsent(site, temporary.resolve("state"));
+    ExtensionUiFixture.rememberConsent(testSite, temporary.resolve("state"));
   }
 
   private static void assertReportsCannotRetargetGrade(WorkspaceView view) throws Exception {
@@ -550,10 +555,10 @@ class SolveOwnershipLiveTest {
       earthworks.publishSolveStatus(Optional.of(report("berm", "solve")));
       other.publishSolveStatus(Optional.of(report("grade", "greet")));
       other.refreshActionAvailability();
-      assertEquals("grade", InspectorTestHooks.shownElement(view.elementInspector()));
-      assertEquals("Solve grade", solve(view).getText());
+      assertEquals("bay.grade", InspectorTestHooks.shownElement(view.elementInspector()));
+      assertEquals("Solve bay.grade", solve(view).getText());
       assertEquals(
-          "Needs solve. The extension doesn’t offer Solve in Studio for grade.",
+          "Needs solve. The extension doesn’t offer Solve in Studio for bay.grade.",
           solve(view).getToolTipText());
       assertFalse(solve(view).isEnabled());
       assertNull(solve(view).getClientProperty("studio.actionId"));

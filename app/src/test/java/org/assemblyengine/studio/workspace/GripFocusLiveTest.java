@@ -26,7 +26,6 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -44,14 +43,14 @@ final class GripFocusLiveTest {
 
   private enum Grip {
     EAST_CORNER(
-        "grade",
+        "bay.grade",
         ViewMode.SCENE,
         "top north east corner",
         "[10, -56, 10]",
         "[11, -56, 10]",
         "[12, -56, 10]"),
-    SECOND_POINT_TOP("berm", ViewMode.PLAN, "point 2", "[8, 0, 4]", "[9, 0, 4]", "[10, 0, 4]"),
-    SECOND_POINT_3D("berm", ViewMode.SCENE, "point 2", "[8, 0, 4]", "[9, 0, 4]", "[10, 0, 4]");
+    SECOND_POINT_TOP("bay.berm", ViewMode.PLAN, "point 2", "[8, 0, 4]", "[9, 0, 4]", "[10, 0, 4]"),
+    SECOND_POINT_3D("bay.berm", ViewMode.SCENE, "point 2", "[8, 0, 4]", "[9, 0, 4]", "[10, 0, 4]");
 
     final String element;
     final ViewMode mode;
@@ -75,7 +74,7 @@ final class GripFocusLiveTest {
     DRAG
   }
 
-  private static final String BERM = "berm";
+  private static final String BERM = "bay.berm";
   private static final String SECOND_POINT = "[8, 0, 4]";
   private static final ShapeId POINT_TWO = new ShapeId("points", 1, null);
 
@@ -83,7 +82,7 @@ final class GripFocusLiveTest {
   @EnumSource(TopGesture.class)
   void topPointerGripSurvivesFocusRestorationBeforeRight(TopGesture gesture) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);
     var platform = onEdt(HeadlessFocus::new);
@@ -148,7 +147,7 @@ final class GripFocusLiveTest {
   @Test
   void permanentFocusTransferDisarmsTopAndTheNoticeNamesThePointActuallyMoved() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);
     var platform = onEdt(HeadlessFocus::new);
@@ -315,7 +314,7 @@ final class GripFocusLiveTest {
   @EnumSource(Grip.class)
   void twoRightKeysEditTheSameGripAcrossLiveInspections(Grip grip) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);
     try (var focus = new DesignEditUndoTest.Focus()) {
@@ -363,8 +362,8 @@ final class GripFocusLiveTest {
       throws Exception {
     WorkspaceTestSupport.awaitLoaded(view);
     onEdt(view::extensionSession).ready().get(15, SECONDS);
-    fixture.selectStoredInputs(engine);
-    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    fixture.selectWorldInputs(engine);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
       view.dockHost().showPane("inspector");
       view.reveal(grip.element);
@@ -392,7 +391,7 @@ final class GripFocusLiveTest {
           if (current == null
               || current.readOnly()
               || engine.checkingDesign()
-              || !EarthworksWorkspaceFixture.DESIGN.equals(view.editorPanel().currentFile())
+              || !EarthworksWorkspaceFixture.WORLD_DESIGN.equals(view.editorPanel().currentFile())
               || view.editorPanel().isBusy()) return false;
           var reply = current.members();
           var retained = reply.retained();

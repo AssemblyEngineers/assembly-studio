@@ -34,7 +34,6 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions.LevelRange;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -71,20 +70,21 @@ class EditorAndInspectorLiveTest {
         EarthworksWorkspaceFixture.copyTo(temporary.resolve("site"), temporary.resolve("state"));
     var design = fixture.site().resolve("grade.ae");
     Files.writeString(design, fixtureEdit.apply(Files.readString(design)));
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var view = fixture.open(theme, model);
     try {
       var engine = (LanguageServerSession) model.lsp();
       edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
       WorkspaceTestSupport.awaitLoaded(view);
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
-      fixture.selectStoredInputs(engine);
+      SwingUtilities.invokeAndWait(
+          () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
+      fixture.selectWorldInputs(engine);
       EngineWaits.await(
           engine,
-          () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+          () -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade")),
           "the engine to publish grade");
       SwingUtilities.invokeAndWait(() -> {
-        view.reveal("grade");
+        view.reveal("bay.grade");
         view.view3dPane().setMode(ViewMode.PLAN);
       });
       awaitState(() -> view.elementInspector().currentAddress() != null, "grade in Inspector", 60);
@@ -118,7 +118,7 @@ class EditorAndInspectorLiveTest {
       addPadAtCheckedLevel(view, source);
       SwingUtilities.invokeAndWait(() -> assertPadSourceNavigation(view, source));
       assertEquals(
-          before, Files.readString(live.root().resolve(EarthworksWorkspaceFixture.DESIGN)));
+          before, Files.readString(live.root().resolve(EarthworksWorkspaceFixture.WORLD_DESIGN)));
     } finally {
       live.close();
     }
@@ -215,9 +215,13 @@ class EditorAndInspectorLiveTest {
       var source = edt(() -> view.editorPanel().selectedEditor().area());
       var solve = (JButton) edt(() -> named(view, "workspaceSolve"));
       awaitPublished(
-          () -> solve.getParent().isVisible() && solve.getText().equals("Solve grade"),
+          () ->
+              solve.getParent().isVisible()
+                  && solve.getText().equals("Solve bay.grade")
+                  && "extension.earthworks.action.solve"
+                      .equals(solve.getClientProperty("studio.actionId")),
           () -> solve.getText() + " / " + solve.getToolTipText(),
-          "Solve grade to appear");
+          "Solve bay.grade to appear");
       // Replant has no site value, so its Remove explains the effect of clearing the override.
       SwingUtilities.invokeAndWait(() -> {
         var remove = (JButton) named(view.elementInspector(), "remove-replant--1");
@@ -233,8 +237,9 @@ class EditorAndInspectorLiveTest {
         assertEquals(ValueSource.Source.HERE, slope.source());
         var reset = findAction(slope, "inspector.resetToSite");
         assertNotNull(reset);
-        assertEquals("Reset to site value 1/3", reset.getAccessibleContext().getAccessibleName());
-        assertEquals("Reset to site value 1/3", reset.getToolTipText());
+        assertEquals(
+            "Reset to assembly value 1/3", reset.getAccessibleContext().getAccessibleName());
+        assertEquals("Reset to assembly value 1/3", reset.getToolTipText());
       });
       var placed =
           edt(() -> {
@@ -251,16 +256,19 @@ class EditorAndInspectorLiveTest {
       awaitPublished(
           () ->
               view.elementInspector().currentAddress() == null
-                  && text(view.elementInspector()).contains("No element selected"),
+                  && text(view.elementInspector()).contains("No element selected")
+                  && solve.isVisible()
+                  && solve.getParent().isVisible()
+                  && "Solve bay.grade".equals(solve.getText()),
           () -> text(view.elementInspector()),
           "the Inspector to empty");
       awaitRememberedSolve(view, solve, placed, previewMinimum);
       SwingUtilities.invokeAndWait(() -> {
         // Solve keeps targeting grade, the element last selected, as a run configuration does.
         assertTrue(solve.isVisible() && solve.getParent().isVisible());
-        assertEquals("Solve grade", solve.getText());
+        assertEquals("Solve bay.grade", solve.getText());
         assertTrue(solve.isEnabled());
-        assertEquals("Selects grade and solves it.", solve.getToolTipText());
+        assertEquals("Selects bay.grade and solves it.", solve.getToolTipText());
         assertSolveLayout(view, solve, placed, previewMinimum);
       });
       ReviewScreenshotTest.shoot("caret-outside-elements", theme, view, WINDOW);
@@ -271,7 +279,7 @@ class EditorAndInspectorLiveTest {
                   && "extension.earthworks.action.solve"
                       .equals(solve.getClientProperty("studio.actionId")),
           () -> solve.getText() + " / " + solve.getToolTipText(),
-          "the selected Solve grade action after the caret returns");
+          "the selected Solve bay.grade action after the caret returns");
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         assertEquals(placed[1], bounds(view.editorPanel(), view));
@@ -286,9 +294,9 @@ class EditorAndInspectorLiveTest {
     SwingUtilities.invokeAndWait(() -> {
       assertNull(view.selectedElementForTest());
       assertTrue(solve.isVisible() && solve.getParent().isVisible());
-      assertEquals("Solve grade", solve.getText());
+      assertEquals("Solve bay.grade", solve.getText());
       if (!solve.isEnabled()) {
-        assertEquals("Loading solve options for grade.", solve.getToolTipText());
+        assertEquals("Loading solve options for bay.grade.", solve.getToolTipText());
         assertNull(solve.getClientProperty("studio.actionId"));
       }
       assertSolveLayout(view, solve, placed, previewMinimum);
@@ -298,7 +306,7 @@ class EditorAndInspectorLiveTest {
             solve.isEnabled()
                 && "solve.last-element".equals(solve.getClientProperty("studio.actionId")),
         () -> solve.getText() + " / " + solve.getToolTipText(),
-        "the remembered Solve grade action");
+        "the remembered Solve bay.grade action");
   }
 
   private static void assertSolveLayout(
@@ -316,7 +324,7 @@ class EditorAndInspectorLiveTest {
     var live = open(theme, text -> text.replace("shape = hill", "shape = bowl"));
     var view = live.view();
     try {
-      SwingUtilities.invokeAndWait(() -> view.reveal("berm"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.berm"));
       awaitPublished(
           () -> text(view.elementInspector()).contains("Bowl floor not set"),
           () -> text(view.elementInspector()),
